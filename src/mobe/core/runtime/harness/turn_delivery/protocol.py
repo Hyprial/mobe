@@ -48,7 +48,7 @@ def is_hook_request(message: InboxMessage) -> bool:
         return False
     try:
         body = json.loads(message.payload)
-    except (json.JSONDecodeError, UnicodeError):
+    except (ValueError, RecursionError):
         return False
     return isinstance(body, dict) and body.get(HOOK_REQUEST_MARKER) is True
 

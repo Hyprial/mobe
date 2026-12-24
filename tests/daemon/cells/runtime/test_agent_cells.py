@@ -32,6 +32,7 @@ def test_the_agent_cell_spec_binds_the_agent_id_and_one_harness_member() -> None
     assert spec.scope == CellScope.of_org()
     assert tuple(spec.members) == (CellMember(agent.uri, "harness"),)
     assert spec.name == "worker"
+    assert spec.params == {"agent.device": agent.machine}
 
 
 def test_register_agents_ensures_cells_whose_id_is_agent_cell_id(tmp_path: Path) -> None:
@@ -44,7 +45,7 @@ def test_register_agents_ensures_cells_whose_id_is_agent_cell_id(tmp_path: Path)
     assert cells.lookup(theirs.cell_id) is None
     assert register_agents(cells, (mine,)) == registered
     cells.run_once()
-    content, _ = fs.read_text(space, f"cells/agent/{mine.cell_id}.json")
+    content, _ = fs.read_text(space, f"cells/agent/alice/{mine.cell_id}.json")
     assert mine.agent_id in content
 
 
@@ -83,3 +84,21 @@ def test_register_agents_preserves_document_edited_members_for_daemon_agent(
     [after] = register_agents(cells, (agent,))
     assert after.revision == edited.revision
     assert [m.ref for m in after.members] == ["w1", "w2"]
+
+
+def test_registration_backfills_only_the_device_after_a_machine_rename(tmp_path):
+    from dataclasses import replace
+
+    fs, _ = org_fs()
+    agent = _agent()
+    rt, _ = runtime(tmp_path, fs, agent_holder=lambda aid: aid == agent.agent_id)
+    try:
+        spec = replace(agent_cell_spec(agent), name="kept", params={"owner.setting": {"key": [1]}})
+        before = rt.ensure(spec)
+        [after] = register_agents(rt, (agent,))
+        assert after == replace(before, revision=2, updated_at_ms=after.updated_at_ms,
+                                params={**spec.params, "agent.device": agent.machine})
+        rt.run_once()
+        assert not rt.dirty()
+    finally:
+        rt.close()

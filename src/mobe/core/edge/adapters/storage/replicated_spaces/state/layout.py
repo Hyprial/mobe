@@ -14,10 +14,10 @@
 #   the predicate and the classification of a directory.
 # - ``space.json`` is the commit point of space creation: the directory and
 #   ``docs/`` are created first, ``space.json`` is renamed into place last.  A
-#   directory without it and without ``journal.sqlite3`` is ``uninitialized`` and
-#   may be created again.  ``journal.sqlite3`` without a v3 ``space.json`` is the
-#   old layout (section 2.7).  A ``space.json`` that is not a v3 object for this
-#   space is refused with the same ``ORGFS_LAYOUT_UNSUPPORTED`` and a ``reason``;
+#   directory without a marker or tree payload may be created again. The
+#   journal or old tree checkpoint identifies legacy data (section 2.7).
+#   A tree payload without a layout marker, or a marker that does not describe
+#   this v3 space, is refused with ``ORGFS_LAYOUT_UNSUPPORTED`` and a ``reason``;
 #   the design names no other code for it (see the C1 report, design issues).
 """On-disk layout of one OrgFS space (design 2.1, 2.7)."""
 
@@ -29,6 +29,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from mobe.core.edge.adapters.storage.replicated_spaces.state.codec import MAGIC_BYTES
 from mobe.core.edge.adapters.storage.replicated_spaces.state.interface import (
     DIRECTORY_DOC_IDS,
     LAYOUT_VERSION,
@@ -41,9 +42,14 @@ SpaceDirectoryKind = Literal["v3", "legacy", "invalid", "uninitialized"]
 
 SPACE_FILE = "space.json"
 LEGACY_JOURNAL = "journal.sqlite3"
+LEGACY_TREE = "tree.loro"
 PENDING_FILE = "batch.pending"
 DOCS_DIR = "docs"
+DISCARD_PREFIX = ".discard-"
+REFUSED_PURGE_GUARD_PREFIX = ".purge-v3-"
+JOIN_MARKER = "join.pending"
 TEMP_SUFFIX = ".tmp"
+REFUSED_PURGE_REASONS = frozenset({"unknown-space-json", "owner-metadata-missing"})
 
 
 def is_space_directory_name(name: str) -> bool:
@@ -83,9 +89,9 @@ def space_directory_kind(space_dir: Path) -> SpaceDirectoryKind:
     value = read_space_json(space_dir)
     if _is_v3(value):
         return "v3"
-    if (space_dir / LEGACY_JOURNAL).exists():
+    if (space_dir / LEGACY_JOURNAL).exists() or (space_dir / LEGACY_TREE).exists(follow_symlinks=False):
         return "legacy"
-    if value is not None:
+    if value is not None or has_tree_payload(space_dir):
         return "invalid"
     return "uninitialized"
 
@@ -104,7 +110,8 @@ def unsupported(space_id: str, reason: str) -> StoreError:
 def check_space_json(space_dir: Path, space_id: str) -> None:
     kind = space_directory_kind(space_dir)
     if kind == "legacy":
-        raise unsupported(space_id, "legacy-journal")
+        reason = "legacy-journal" if (space_dir / LEGACY_JOURNAL).exists() else "legacy-tree-checkpoint"
+        raise unsupported(space_id, reason)
     if kind == "invalid":
         raise unsupported(space_id, "unknown-space-json")
     if kind == "uninitialized":
@@ -128,6 +135,31 @@ def document_paths(space_dir: Path, doc_id: str) -> tuple[Path, Path]:
     else:
         base = space_dir / DOCS_DIR / document_file_stem(doc_id)
     return base.with_name(base.name + ".state"), base.with_name(base.name + ".delta")
+
+
+def has_tree_payload(space_dir: Path) -> bool:
+    """Whether either tree file has bytes beyond its header, regardless of validity."""
+
+    for path in document_paths(space_dir, "tree"):
+        try:
+            if path.stat().st_size > MAGIC_BYTES:
+                return True
+        except FileNotFoundError:
+            continue
+    return False
+
+
+def has_document_payload(space_dir: Path) -> bool:
+    """Whether the content directory holds entries or has an unexpected type."""
+    docs = space_dir / DOCS_DIR
+    if docs.is_symlink():
+        return True
+    try:
+        return next(docs.iterdir(), None) is not None
+    except FileNotFoundError:
+        return False
+    except NotADirectoryError:
+        return True
 
 
 def temp_path(path: Path) -> Path:

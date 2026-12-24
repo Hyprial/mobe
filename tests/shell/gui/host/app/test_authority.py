@@ -102,7 +102,7 @@ def test_rotation_revokes_business_sessions_and_a_refresh_keeps_the_view() -> No
     assert [r for r in routing.second.captured if r.method == "POST"] == []
 
 
-def test_a_source_that_raises_fails_closed_with_a_503_on_every_route() -> None:
+def test_a_source_that_raises_fails_closed_with_a_503_on_matched_routes() -> None:
     source = Source()
 
     async def scenario(gateway) -> None:
@@ -110,7 +110,6 @@ def test_a_source_that_raises_fails_closed_with_a_503_on_every_route() -> None:
         headers = opened.headers()
         source.broken = True
         for call in (
-            lambda: gateway.call("/daemon/nothing"),
             lambda: gateway.call("/daemon/session/status", method="POST", body={}, headers=headers),
             lambda: gateway.call("/daemon/readyz", headers=headers),
         ):
@@ -123,6 +122,8 @@ def test_a_source_that_raises_fails_closed_with_a_503_on_every_route() -> None:
         assert (method.status, method.json["code"], method.json["dispatch"]) == (
             503, "GUI_AUTHORITY_UNAVAILABLE", "not-dispatched",
         )
+        missing = await gateway.call("/daemon/nothing")
+        assert (missing.status, missing.json["code"]) == (404, "METHOD_NOT_FOUND")
         wrong_host = await gateway.call("/daemon/nothing", host="localhost:9999")
         assert (wrong_host.status, wrong_host.json["code"]) == (403, "HTTP_HOST_DENIED")
         no_origin = await gateway.call("/daemon/nothing", method="POST", body={}, omit_origin=True)

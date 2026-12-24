@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from mobe.core.app.composition.actors import ActorHostRegistry
+from mobe.core.domain.cells.kinds.user.interface import LocalMailbox
 from mobe.core.domain.cells.kinds.org import interface as org_interface
 from mobe.core.domain.cells.kinds.org.cell_actor.registry import close_org_cell_actors
 from mobe.core.domain.cells.kinds.org.network import ipc as org_ipc
@@ -33,7 +34,8 @@ from mobe.core.domain.cells.kinds.org.network.request import (
     read_accept_requests,
     read_private_mailbox,
 )
-from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
+from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.identity import (
     CasbinOrgPolicy,
@@ -136,6 +138,11 @@ class _FakeMailboxPort:
         if self._on_lookup is not None:
             self._on_lookup()
         return self._by_org_id.get(org_id)
+
+    def local_mailboxes(self) -> tuple[LocalMailbox, ...]:
+        return tuple(
+            LocalMailbox(org_id, row.mailbox_id, row.created_at_ms or 0) for org_id, row in self._by_org_id.items()
+        )
 
     def list_requests(
         self, mailbox_id: str, *, cursor: str | None = None, limit: int | None = None, timeout: float | None = None
@@ -316,7 +323,7 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         holder_candidates=lambda: network.peers_of("node-owner"),
         observe_supplier_online=network.observe_for("node-owner"),
     )
-    owner_svc = OrgNetworkService(
+    owner_svc = make_org_network_service(
         fs=owner_rt.facade,
         home=owner_home,
         node_id="node-owner",
@@ -364,7 +371,7 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         holder_candidates=lambda: network.peers_of("node-member"),
         observe_supplier_online=network.observe_for("node-member"),
     )
-    member_svc = OrgNetworkService(
+    member_svc = make_org_network_service(
         fs=member_rt.facade,
         home=member_home,
         node_id="node-member",
@@ -424,7 +431,7 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         store_lock_in_turn.clear()
         notify_in_turn.clear()
 
-        from mobe.identity import MailboxNotLoggedIn
+        from mobe.core.domain.cells.kinds.user.interface import MailboxNotLoggedIn
 
         def expired_session(_space_id):
             raise MailboxNotLoggedIn("relogin-required")
@@ -498,7 +505,7 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
 
         grants = role_grants_from_document(default_role_grants_document())
         admin_policy = CasbinOrgPolicy({ORG: {OWNER: ROLE_OWNER, ADMIN: ROLE_ADMIN}}, grants)
-        admin_svc = OrgNetworkService(
+        admin_svc = make_org_network_service(
             fs=owner_rt.facade,
             home=owner_home,
             node_id="node-owner",
@@ -555,19 +562,19 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
             (MailboxRateLimited(retry_after_ms=0), "RATE_LIMITED", {"retryAfterMs": 5000}),
             (MailboxRateLimited(), "RATE_LIMITED", {"retryAfterMs": 5000}),
             (MailboxConflict("request-not-pending", status_code=409, remote_error="request_not_pending"),
-             None, None),
+             "SERVICE_UNAVAILABLE", {"phase": "mailbox", "reason": "refused"}),
         ):
             with monkeypatch.context() as patch:
                 refuse = Mock(side_effect=failure)
                 patch.setattr(mailbox_port, "create_mailbox", refuse)
                 with pytest.raises(DaemonRequestError) as denied:
                     issue_for_account(owner_app, ORG)
-                assert denied.value.code == (code or "SERVICE_UNAVAILABLE")
+                assert denied.value.code == code
                 assert denied.value.data == details
                 assert refuse.call_count == 1
                 with pytest.raises(DaemonRequestError) as blocked:
                     ipc_org_request_policy_set(owner_app, {"org": ORG, "accept": True})
-                assert blocked.value.code == (code or "AUTHORITY_UNREACHABLE")
+                assert blocked.value.code == code
                 assert blocked.value.data == details
                 assert refuse.call_count == 2
                 assert not read_accept_requests(owner_rt.facade, space_id)
@@ -696,7 +703,7 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
                 ipc_org_request_policy_set(owner_app, bad_params)
             assert bad.value.code == ipc_errors.INVALID_ARGUMENT
 
-        unwired_svc = OrgNetworkService(
+        unwired_svc = make_org_network_service(
             fs=owner_rt.facade,
             home=owner_home,
             node_id="node-owner",
@@ -757,7 +764,7 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
                 issuer=_UnusedPort(),
                 deployed_issuer=lambda: ISSUER,
             )
-            guarded_svc = OrgNetworkService(
+            guarded_svc = make_org_network_service(
                 fs=owner_rt.facade,
                 home=owner_home,
                 node_id="node-owner",
@@ -842,7 +849,7 @@ def test_policy_operation_lock_serializes_concurrent_enable_and_close(
         holder_candidates=lambda: network.peers_of("node-owner"),
         observe_supplier_online=network.observe_for("node-owner"),
     )
-    owner_svc = OrgNetworkService(
+    owner_svc = make_org_network_service(
         fs=owner_rt.facade,
         home=owner_home,
         node_id="node-owner",

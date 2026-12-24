@@ -116,3 +116,19 @@ def test_lock_is_not_inherited_by_a_child(tmp_path: Path) -> None:
     finally:
         child.kill()
         child.wait(timeout=30)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX lock descriptor inheritance")
+def test_inheritable_fd_and_kwargs_only_while_held(tmp_path: Path) -> None:
+    lock = ProcessFileLock(tmp_path / "stage.lock")
+    assert lock.inheritable_fd() is None
+    assert lock.inherit_kwargs() == {}
+    lock.acquire(1.0)
+    try:
+        fd = lock.inheritable_fd()
+        assert isinstance(fd, int) and fd >= 0
+        assert lock.inherit_kwargs() == {"pass_fds": (fd,)}
+    finally:
+        lock.release()
+    assert lock.inheritable_fd() is None
+    assert lock.inherit_kwargs() == {}

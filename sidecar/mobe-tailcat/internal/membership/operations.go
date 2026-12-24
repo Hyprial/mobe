@@ -66,6 +66,8 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		return m.setAuthorities(p)
 	case dmRosterOp:
 		return m.dmRoster(ctx, r)
+	case signingKeySetOp:
+		return m.setSigningKey(r)
 	case "invite-create":
 		var p CreateParams
 		json.Unmarshal(r.Params, &p)
@@ -117,23 +119,6 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 			return nil, err
 		}
 		return bounded(status)
-	}
-	if r.Op == admissionFetchOp {
-		if tn == nil {
-			m.mu.Unlock()
-			return nil, fail("MEMBERSHIP_NOT_INITIALIZED")
-		}
-		if isAuthority(tn.Authority, m.self) {
-			m.mu.Unlock()
-			return nil, fail("AUTHORITY_REQUIRED")
-		}
-		if !m.valid(tn, time.Now()) {
-			m.mu.Unlock()
-			return nil, fail("MEMBER_REVOKED")
-		}
-		pin, self := tn.Authority, m.self
-		m.mu.Unlock()
-		return m.fetchAdmissionDescription(ctx, pin, r, self)
 	}
 	if checkOp(r.Op) && tn != nil && isAuthority(tn.Authority, m.self) {
 		m.mu.Unlock()
@@ -271,6 +256,7 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		// inventing a full roster at the authority's new revision.
 		m.mu.Lock()
 		delete(m.leases, id)
+		m.keySchedule.Forget(id)
 		m.codes[id] = "MEMBER_REVOKED"
 		hook := m.changed
 		m.mu.Unlock()
@@ -362,7 +348,7 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 			if !sameIdentity(row, s) {
 				return nil, fail("MEMBER_CONFLICT")
 			}
-			if r.Op == admissionFetchOp || r.Op == dmRosterOp {
+			if r.Op == dmRosterOp || r.Op == memberSigningKeyOp {
 				if tn.Closed || s.DeviceID == m.self.DeviceID {
 					return nil, fail("AUTHORITY_REQUIRED")
 				}
@@ -516,6 +502,7 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 		if err != nil {
 			return nil, err
 		}
+		withdrawApprovalsForLastDevices(current, p.DeviceIDs)
 		current.Revision++
 		for _, device := range p.DeviceIDs {
 			row := current.Members[device]
@@ -639,6 +626,7 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 	}
 	if r.Op == "tailnet-forget" {
 		delete(m.pendingRosters, id)
+		m.keySchedule.Forget(id)
 		delete(m.leases, id)
 		delete(m.suspended, id)
 		delete(m.codes, id)
@@ -804,7 +792,7 @@ func (m *DecisionStore) admissionLocked(p RedeemParams, s Sender, peer string) (
 	row, ok := tn.Invites[inv.InviteID]
 	if !ok || inv.Authority != tn.Authority || inv.ExpiresAtMs != row.ExpiresAtMs ||
 		subtle.ConstantTimeCompare([]byte(inv.Token), []byte(row.Token)) != 1 ||
-		(row.State != InviteStateIssued && row.State != InviteStateRedeemed) {
+		(row.State == InviteStateWithdrawn && (row.BoundOwner == "" || row.DeviceID != "")) {
 		return InvitationRecord{}, fail("INVITE_INVALID")
 	}
 	if !address(s.Address, s.ServerPublic, false) || len(p.ClientPublicByServer) != 1 || !validPeerBinding(p.ClientPublicByServer, m.self.ServerPublic, peer, s) {
@@ -812,6 +800,9 @@ func (m *DecisionStore) admissionLocked(p RedeemParams, s Sender, peer string) (
 	}
 	if row.BoundOwner != "" && (row.BoundOwner != s.Owner || row.BoundClientPublic != peer) {
 		return InvitationRecord{}, fail("INVITE_INVALID")
+	}
+	if row.State == InviteStateWithdrawn {
+		return InvitationRecord{}, fail("INVITE_WITHDRAWN")
 	}
 	if row.expired(time.Now().UnixMilli()) {
 		return InvitationRecord{}, fail("INVITE_EXPIRED")
@@ -987,14 +978,4 @@ func (m *DecisionStore) Withdraw(p WithdrawParams) (WithdrawResult, error) {
 		return WithdrawResult{}, err
 	}
 	return out, nil
-}
-
-const maxResultBytes = MaxFrame - 1024
-
-func bounded(v any) (json.RawMessage, error) {
-	b := marshal(v)
-	if len(b) > maxResultBytes {
-		return nil, fail("MEMBERSHIP_LIMIT_EXCEEDED")
-	}
-	return b, nil
 }

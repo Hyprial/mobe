@@ -10,7 +10,7 @@ from typing import Any
 import yaml
 from yaml.events import AliasEvent
 
-from mobe.identity import PAC_EXPANSION_INVALID, PacError
+from mobe.error.pac import PAC_EXPANSION_INVALID, PacError
 
 MAX_EXPANSION_TEXT = 65_536
 MAX_DOCUMENT_DEPTH = 64

@@ -96,7 +96,7 @@ export class HttpTransport {
     if (signal.aborted) return 'refused';
     try {
       const response = await this.#resolveFetch()(`${this.#baseUrl}/daemon/request/${method}`, {
-        method: 'POST', headers, body, signal, credentials: this.#credentials(), redirect: 'error', cache: 'no-store',
+        method: 'POST', headers, body, signal, credentials: 'omit', redirect: 'error', cache: 'no-store',
       });
       const media = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
       if (response.status !== 200 || media !== 'text/event-stream' || !response.body
@@ -268,7 +268,7 @@ export class HttpTransport {
           headers,
           body,
           signal: controller.signal,
-          credentials: this.#credentials(),
+          credentials: 'omit',
           redirect: 'error',
           cache: 'no-store',
         });
@@ -386,7 +386,8 @@ export class HttpTransport {
       if (status === 401 || (TRANSPORT_HTTP_CODES.has(status) && reportedDispatch === 'not-dispatched')) {
         throw this.#remember(new HttpError(code, message, status, errorDiagnostics));
       }
-      throw this.#remember(new DomainError(code, message, parsed.data, errorDiagnostics));
+      throw this.#remember(new DomainError(code, message, parsed.data, errorDiagnostics,
+        parsed.method === method ? method : undefined));
     }
 
     if (parsed.method !== method) {
@@ -511,7 +512,7 @@ export class HttpTransport {
           method: 'GET',
           headers,
           signal: controller.signal,
-          credentials: this.#credentials(),
+          credentials: 'omit',
           redirect: 'error',
           cache: 'no-store',
         });
@@ -700,20 +701,13 @@ export class HttpTransport {
       const token = await this.#credential(this.#auth.token, 'bearer token');
       return { authorization: `Bearer ${token}` };
     }
-    const [view, generation, csrf] = await Promise.all([
-      this.#credential(this.#auth.view, 'view proof'),
-      this.#credential(this.#auth.generation, 'generation'),
-      includeCsrf ? this.#credential(this.#auth.csrf, 'CSRF') : Promise.resolve(''),
-    ]);
+    const { view, generation, csrf } = this.#auth.session();
+    if (!view || !generation || (includeCsrf && !csrf)) throw new Error('the session authorization is incomplete');
     return {
       'x-mobe-view': view,
       'x-mobe-generation': generation,
       ...(includeCsrf ? { 'x-mobe-csrf': csrf } : {}),
     };
-  }
-
-  #credentials(): RequestCredentials {
-    return this.#auth.mode === 'same-origin-session' ? 'include' : 'omit';
   }
 
   #resolveFetch(): typeof fetch {

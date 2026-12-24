@@ -34,17 +34,20 @@ _REMOVAL_PROMPT = ConfirmationPrompt(
     question='Confirm this removal?',
     unconfirmed=('CONFIRMATION_REQUIRED', 'Re-run with --yes to confirm this exact removal.'),
 )
+_REMOVED_DEVICES_REJOIN_WARNING = 'Removed devices currently cannot rejoin this organization.'
 
 
 def _describe_removal(params, preview) -> None:
     if preview.get('membershipAction') == 'preserved':
         notice(f"Revoke selected devices {preview['deviceIds']}; retain user memberships; "
                f"remaining active devices {preview.get('remainingDeviceIds', [])}. "
-               'Affected business connections will close; global propagation is lease-bounded (300 seconds).')
+               'Affected business connections will close; global propagation is lease-bounded (300 seconds). '
+               f'{_REMOVED_DEVICES_REJOIN_WARNING}')
     else:
         notice(f"Cut off owner {params.get('user', 'self')}; devices {preview.get('deviceIds', [])}; "
                f"tailnet {preview.get('tailnetId')}; authority {preview.get('authorityDeviceId')}. "
-               'Affected business connections will close; global propagation is lease-bounded (300 seconds).')
+               'Affected business connections will close; global propagation is lease-bounded (300 seconds). '
+               f'{_REMOVED_DEVICES_REJOIN_WARNING}')
     refresh = preview.get('revisionRefresh')
     if isinstance(refresh, dict):
         notice(f"Revision changed {refresh.get('oldRevision')} → {refresh.get('newRevision')}; "

@@ -91,6 +91,9 @@
 #   pins the two tables to each other.  The bind is a module attribute so tests
 #   can script the port sequence; the development host's range never yields a
 #   bad port.
+# - The listener sets TCP_NODELAY and accepted connections inherit it.  asyncio
+#   sets it only on a socket whose proto is TCP, which accepted ones here are
+#   not.  Without it Linux delayed every response by about 40 ms.
 """Entry point: ``python -m mobe.gui.host serve``."""
 
 from __future__ import annotations
@@ -170,6 +173,7 @@ def _listen(host: str, port: int) -> socket.socket:
     try:
         exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
         listener.setsockopt(socket.SOL_SOCKET, exclusive if exclusive is not None else socket.SO_REUSEADDR, 1)
+        listener.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         listener.bind(("127.0.0.1" if host == "localhost" else host, port))
         listener.listen(BIND_BACKLOG)
     except OSError:
@@ -203,13 +207,12 @@ def _bind_listener(host: str, port: int, *, bind: Callable[[str, int], socket.so
 def _ready_payload(
     config: HostConfig, host: str, port: int, *, live: bool = False, dev_tools: bool = False, api_docs: bool = False
 ) -> dict[str, Any]:
-    shown = "127.0.0.1" if host == "localhost" else host
-    origin_host = f"[{shown}]" if ":" in shown else shown
+    origin_host = f"[{host}]" if ":" in host else host
     return {
         "service": SERVICE,
         "mode": "development" if live else "production",
         "dataMode": "hosted",
-        "host": shown,
+        "host": host,
         "port": port,
         "url": f"http://{origin_host}:{port}",
         "driver": config.driver,
@@ -475,10 +478,10 @@ def serve(argv: Sequence[str] | None = None) -> int:
     except OSError as error:
         _report("GUI_BIND_FAILED", f"cannot listen on {args.host}:{args.port}: {error.strerror or error}")
         return EXIT_BIND_FAILED
-    port = listener.getsockname()[1]
+    bound_host, port = listener.getsockname()[:2]
     payload = _ready_payload(
         config,
-        args.host,
+        bound_host,
         port,
         live=live is not None,
         dev_tools=dev_tools is not None,

@@ -1,6 +1,4 @@
-# Decision notes (authority-side OrgFS admission and description exchange):
-# - Lives alongside serve_org_admission in the app layer to satisfy M2/M7
-#   module boundaries and avoid adding a new daemon resident inventory file.
+# Decision notes (authority-side OrgFS admission):
 # - Shares one active org parent-chain walker (_walk_active_org_chain) between
 #   _admission_scope and admit_org_member, and one idempotent two-space CAS
 #   commit path (_apply_redemption_writes) between first write and retry.
@@ -19,7 +17,7 @@
 #   zero OrgFS/record writes have occurred on a deterministic business
 #   rejection; any historical record, post-record write failure, unreadable
 #   target/ancestor, or protocol error returns the plain code (fail closed).
-"""Authenticated fixed-authority OrgFS description exchange and member admission."""
+"""Authority-side OrgFS member admission and redemption records."""
 
 from __future__ import annotations
 
@@ -35,7 +33,7 @@ from typing import Any
 from mobe.core.app.application.messaging.notifications import member_joined
 from mobe.core.domain.cells.kinds.org.interface import read_org_name
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
-from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceMember
+from mobe.core.runtime.ports import SpaceMember
 from mobe.identity import (
     ORG_META_DOC,
     IdentityRecordError,
@@ -229,72 +227,6 @@ def _admission_scope(fs: Any, space_id: str) -> tuple[str, str, str]:
     except _AdmitFailure as error:
         raise OrgFsError("invalid-argument", {"reason": "invalid-org-admission-binding"}) from error
     return directory_id, root_tailnet, target.owner
-
-
-def serve_org_admission(app: Any, tailnet_id: str, space_id: str, requester: str) -> dict[str, object] | None:
-    runtime = app._orgfs_runtime
-    if runtime is None:
-        return None
-    try:
-        fs = runtime.facade
-        scope = _admission_scope(fs, space_id)
-        if scope[1] != tailnet_id:
-            return None
-        raw = runtime.admission_description(space_id, canonical_user_uri(requester))
-        return json.loads(raw) if _admission_scope(fs, space_id) == scope else None
-    except (OrgFsError, ValueError):
-        return None
-
-
-def _ready_authority(status: dict[str, Any], tailnet_id: str) -> tuple[str, str]:
-    rows = status.get("tailnets")
-    tables = [row for row in rows if isinstance(row, dict) and row.get("tailnetId") == tailnet_id] if isinstance(rows, list) else []
-    if len(tables) == 1 and tables[0].get("closed") is False and tables[0].get("memberReady") is True:
-        table = tables[0]
-        device_id = table.get("authorityDeviceId")
-        members = table.get("members")
-        if isinstance(device_id, str) and device_id and isinstance(members, list):
-            matches = [row for row in members if isinstance(row, dict) and row.get("deviceId") == device_id]
-            if len(matches) == 1 and matches[0].get("state") == "active":
-                owner = matches[0].get("owner")
-                if isinstance(owner, str):
-                    try:
-                        return device_id, canonical_user_uri(owner)
-                    except ValueError:
-                        pass
-    raise OrgFsError("unavailable", {"reason": "admission-authority-unavailable"})
-
-
-def refresh_org_admission(app: Any, directory_id: str, space_id: str) -> SpaceAdmissionSnapshot:
-    """Pull a newer description after the caller synchronizes the OrgFS roster."""
-    from mobe.core.runtime.ports import Scope
-
-    runtime = app._require_orgfs_runtime()
-    fs = runtime.facade
-    bound_directory, tailnet_id, owner = scope = _admission_scope(fs, space_id)
-    if directory_id != bound_directory:
-        raise OrgFsError("unknown-space", {"spaceId": space_id})
-    current = fs.read_admission_snapshot(space_id)
-    app._start_forwarding_supervisor()
-    tailnet = getattr(app, "_tailnet_service", None)
-    if tailnet is None:
-        raise OrgFsError("unavailable", {"reason": "admission-authority-unavailable"})
-    target = tailnet.bind(Scope(local_scope_id=tailnet_id))
-    if getattr(app, "_forwarding_supervisor", None) is None and tailnet.status(target).source == "unavailable":
-        raise OrgFsError("unavailable", {"reason": "admission-authority-unavailable"})
-    reply = tailnet.fetch_admission_description(target, space_id)
-    status = tailnet.status(target).to_dict()
-    device_id, authority_owner = _ready_authority(status, tailnet_id)
-    if (
-        reply.get("tailnetId") != tailnet_id
-        or reply.get("spaceId") != space_id
-        or reply.get("authorityDeviceId") != device_id
-        or authority_owner != owner
-        or _admission_scope(fs, space_id) != scope
-    ):
-        raise OrgFsError("not-owner", {"reason": "admission-authority-mismatch"})
-    raw = json.dumps(reply.get("description"), separators=(",", ":")).encode()
-    return runtime.receive_admission_description(space_id, raw, expected_version=current.version if current else None)
 
 
 def _valid_field(value: object) -> str:
@@ -991,6 +923,6 @@ def admit_org_member(
 
 __all__ = [
     "admission_facade", "admit_org_member", "precheck_org_member_admission",
-    "read_redemption_record", "redemption_key", "refresh_org_admission",
-    "serialized_redemption", "serve_org_admission", "write_redemption_record",
+    "read_redemption_record", "redemption_key",
+    "serialized_redemption", "write_redemption_record",
 ]

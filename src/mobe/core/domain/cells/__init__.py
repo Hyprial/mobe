@@ -7,7 +7,18 @@ and ``cells.ports``; the runtime lives in ``cells.runtime`` and is composed by
 ``composition.cells``.
 """
 
-__all__ = ["new_run_ledger", "refuse_legacy_agent_method"]
+from collections.abc import Mapping
+
+__all__ = ["handle_service_grants", "new_run_ledger", "refuse_legacy_agent_method"]
+
+
+def handle_service_grants(
+    app: object, method: str, params: Mapping[str, object]
+) -> dict[str, object]:
+    """Load the grant implementation only when dispatching a grant request."""
+    from .service_grants.ipc import handle_service_grants as handle
+
+    return handle(app, method, params)
 
 
 def refuse_legacy_agent_method(*args, **kwargs):

@@ -38,7 +38,7 @@ class FakePolicy:
 class Management:
     version = None
 
-    def open_session(self):
+    def open_session(self, *, connect_only=False):
         return self
 
     def __init__(self):
@@ -59,7 +59,7 @@ class Management:
         }
         self.calls = []
 
-    def request(self, path, body=None):
+    def request(self, path, body=None, *, connect_only=False):
         self.calls.append((path, body))
         if path == "providers":
             return {"providers": [deepcopy(self.row)]}
@@ -213,7 +213,7 @@ def test_unknown_preset_is_rejected_before_save():
 
 def test_partial_catalog_cannot_confirm_absence():
     management = Management()
-    management.request = lambda *args: {"providers": [], "fileError": "/private/path"}
+    management.request = lambda path, *, connect_only: {"providers": [], "fileError": "/private/path"}
     with pytest.raises(ModelProviderError, match="gateway_response"):
         MagpieAccounts(management, policy=FakePolicy()).list_accounts()
 

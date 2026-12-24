@@ -8,6 +8,7 @@ decides when the stream opens, beats, reports a catalog change or ends.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import queue
@@ -17,6 +18,7 @@ import time
 import pytest
 
 from mobe.gui.request.request_http.bootstrap import gui
+from mobe.gui.request.request_http.errors import HttpFailure
 from mobe.gui.request.request_http.server import RequestHttpServer
 from mobe.gui.request.request_http.streams import watch
 from mobe.kernel import canonical_user_uri, ipc_errors
@@ -89,7 +91,7 @@ def entry(tmp_path, monkeypatch):
     opener = Opener()
     monkeypatch.setattr(watch, "open_frames", opener)
     host = new_host(tmp_path)
-    server = RequestHttpServer(gui_config(tmp_path, owner=OWNER), request_once=host, listen=False)
+    server = RequestHttpServer(gui_config(tmp_path, owner=OWNER), request_once=host)
     server.start()
     try:
         yield daemon, server, opener, host
@@ -374,7 +376,7 @@ def test_a_stream_reopened_on_a_returned_daemon_does_not_hide_its_new_epoch(tmp_
     opener = Opener()
     monkeypatch.setattr(watch, "open_frames", opener)
     host = new_host(tmp_path)
-    server = RequestHttpServer(gui_config(tmp_path), request_once=host, listen=False)
+    server = RequestHttpServer(gui_config(tmp_path), request_once=host)
     server.start()
     reopened = threading.Event()
 
@@ -537,3 +539,262 @@ def test_a_timed_out_check_refuses_with_its_code_and_is_not_retried(entry, capsy
         host("targets", {"kind": "user"}, socket_path=host.socket_path, timeout=5)
     assert calls_of(daemon, "targets") == 1
     assert _target_events(capsys) == [{"event": "targets_refused", "reason": reason}]
+
+
+HANG_SECONDS = 30
+
+
+class CountingRefreshLock:
+    def __init__(self, lock, attempts):
+        self._lock = lock
+        self._attempts_required = attempts
+        self._attempts = 0
+        self._count_lock = threading.Lock()
+        self.ready = threading.Event()
+
+    def __enter__(self):
+        with self._count_lock:
+            self._attempts += 1
+            if self._attempts == self._attempts_required:
+                self.ready.set()
+        self._lock.acquire()
+        return self
+
+    def __exit__(self, *args):
+        self._lock.release()
+
+
+def run_probe_requests(server, lock, first_probe, release_probe, count, after_first_probe=None):
+    """Hold the first request in its probe, let the others arrive and wait, then release it."""
+    with ThreadPoolExecutor(max_workers=count) as executor:
+        try:
+            futures = [executor.submit(invoke, server)]
+            assert first_probe.wait(HANG_SECONDS)
+            if after_first_probe is not None:
+                after_first_probe()
+            futures += [executor.submit(invoke, server) for _ in range(count - 1)]
+            assert lock.ready.wait(HANG_SECONDS)
+        finally:
+            release_probe.set()
+        return [future.result() for future in futures]
+
+
+def test_simultaneous_requests_share_a_probe(entry, monkeypatch):
+    daemon, server, opener, _host = entry
+    healthy(server, opener, daemon)
+    monkeypatch.setattr(server._host_stream, "proves", lambda view: False)
+    daemon.calls.clear()
+
+    real_ping = daemon._ping
+    first_probe = threading.Event()
+    release_probe = threading.Event()
+    ping_count = 0
+    ping_lock = threading.Lock()
+
+    def slow_ping():
+        nonlocal ping_count
+        with ping_lock:
+            ping_count += 1
+            first = ping_count == 1
+        if first:
+            first_probe.set()
+            assert release_probe.wait(HANG_SECONDS)
+        return real_ping()
+
+    monkeypatch.setattr(daemon, "_ping", slow_ping)
+    lock = CountingRefreshLock(server._refresh_lock, 8)
+    monkeypatch.setattr(server, "_refresh_lock", lock)
+    results = run_probe_requests(server, lock, first_probe, release_probe, 8)
+
+    assert all(result.status == 200 for result in results)
+    assert calls_of(daemon, "ping") == 2
+    assert calls_of(daemon, "conversations.list") == 8
+
+
+def test_request_after_probe_start_cannot_reuse_the_older_epoch(entry, monkeypatch):
+    daemon, server, opener, _host = entry
+    healthy(server, opener, daemon)
+    monkeypatch.setattr(server._host_stream, "proves", lambda view: False)
+    daemon.calls.clear()
+
+    real_ping = daemon._ping
+    first_probe = threading.Event()
+    release_probe = threading.Event()
+
+    def slow_ping():
+        response = real_ping()
+        first_probe.set()
+        assert release_probe.wait(HANG_SECONDS)
+        return response
+
+    monkeypatch.setattr(daemon, "_ping", slow_ping)
+    lock = CountingRefreshLock(server._refresh_lock, 2)
+    monkeypatch.setattr(server, "_refresh_lock", lock)
+
+    def restart():
+        daemon.epoch = "daemon-epoch-new"
+
+    results = run_probe_requests(server, lock, first_probe, release_probe, 2, restart)
+
+    assert all(result.status == 200 for result in results)
+    assert results[1].backend.epoch == "daemon-epoch-new"
+    assert server.current_view().backend.epoch == "daemon-epoch-new"
+
+
+def test_a_reopened_stream_requires_a_new_probe(entry, monkeypatch):
+    daemon, server, _opener, _host = entry
+    stream = server._host_stream
+    binding = server._binding
+    assert stream._submit(stream._generation, frame(daemon, 1))
+    previous_session = stream.session()
+    assert not stream._submit(stream._generation, None)
+    view, phase = server.refresh(force=True, binding=binding)
+    assert stream.session() == -1
+    daemon.calls.clear()
+
+    waiting = threading.Event()
+    reopened = threading.Event()
+    waiter_thread = None
+
+    class DelayedWaiterLock(CountingRefreshLock):
+        def __enter__(self):
+            if threading.current_thread() is waiter_thread:
+                waiting.set()
+                assert reopened.wait(HANG_SECONDS)
+            return super().__enter__()
+
+    def wait_for_refresh():
+        nonlocal waiter_thread
+        waiter_thread = threading.current_thread()
+        return server.refresh(force=False, binding=binding)
+
+    monkeypatch.setattr(server, "_refresh_lock", DelayedWaiterLock(server._refresh_lock, 2))
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        waiter = executor.submit(wait_for_refresh)
+        try:
+            assert waiting.wait(HANG_SECONDS)
+            assert server.refresh(force=False, binding=binding) == (view, phase)
+            assert calls_of(daemon, "ping") == 1
+            assert stream._submit(stream._generation, frame(daemon, 1))
+            assert stream.session() == previous_session + 1
+            assert server._binding is binding
+            assert server.current_view() is view
+            assert not server._needs_rehandshake
+            assert not stream.proves(view)
+        finally:
+            reopened.set()
+        assert waiter.result(timeout=HANG_SECONDS) == (view, phase)
+
+    assert calls_of(daemon, "ping") == 2
+    assert stream.proves(view)
+
+
+def test_failed_probe_is_not_shared_with_a_waiter(entry, monkeypatch):
+    daemon, server, opener, _host = entry
+    healthy(server, opener, daemon)
+    monkeypatch.setattr(server._host_stream, "proves", lambda view: False)
+    daemon.calls.clear()
+
+    real_ping = daemon._ping
+    first_probe = threading.Event()
+    release_probe = threading.Event()
+    ping_count = 0
+
+    def second_ping_fails():
+        nonlocal ping_count
+        ping_count += 1
+        if ping_count == 1:
+            first_probe.set()
+            assert release_probe.wait(HANG_SECONDS)
+        if ping_count == 2:
+            raise ipc_errors.DaemonUnavailableError("probe failed")
+        return real_ping()
+
+    monkeypatch.setattr(daemon, "_ping", second_ping_fails)
+    lock = CountingRefreshLock(server._refresh_lock, 3)
+    monkeypatch.setattr(server, "_refresh_lock", lock)
+    results = run_probe_requests(server, lock, first_probe, release_probe, 3)
+
+    assert results[0].status == 200
+    assert sorted(result.status for result in results[1:]) == [200, 503]
+    assert calls_of(daemon, "ping") == 3
+
+
+def test_a_shared_probe_does_not_replace_the_owner_check(entry, monkeypatch):
+    daemon, server, opener, _host = entry
+    example = _mock_example("agent.list")
+    daemon.handlers["agent.list"] = lambda _params: example["result"]
+    healthy(server, opener, daemon)
+    monkeypatch.setattr(server._host_stream, "proves", lambda view: False)
+    daemon.calls.clear()
+
+    def list_agents():
+        return server._invoke("agent.list", "test", time.monotonic(), dict(example["params"]), None)
+
+    real_prove = server._host_stream.prove
+    proved = [threading.Event(), threading.Event()]
+    release = [threading.Event(), threading.Event()]
+    probes = iter(range(2))
+
+    def hold_after_the_owner_was_read(session, view):
+        real_prove(session, view)
+        current = next(probes)
+        proved[current].set()
+        assert release[current].wait(HANG_SECONDS)
+
+    monkeypatch.setattr(server._host_stream, "prove", hold_after_the_owner_was_read)
+    lock = CountingRefreshLock(server._refresh_lock, 3)
+    monkeypatch.setattr(server, "_refresh_lock", lock)
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        try:
+            futures = [executor.submit(list_agents)]
+            assert proved[0].wait(HANG_SECONDS)
+            futures += [executor.submit(list_agents) for _ in range(2)]
+            assert lock.ready.wait(HANG_SECONDS)
+            release[0].set()
+            assert proved[1].wait(HANG_SECONDS)
+            assert futures[0].result(timeout=HANG_SECONDS).status == 200
+            daemon.become_serving(OTHER)
+        finally:
+            for event in release:
+                event.set()
+        waiters = [future.result(timeout=HANG_SECONDS) for future in futures[1:]]
+
+    refused = [result for result in waiters if result.status == 503]
+    assert len(refused) == 1
+    assert (refused[0].code, refused[0].dispatch) == (ipc_errors.DAEMON_UNAVAILABLE, "not-dispatched")
+    assert calls_of(daemon, "ping") == 2
+    assert calls_of(daemon, "agent.list") == 2
+
+
+def test_a_replaced_binding_cannot_use_a_shared_probe(entry, tmp_path, monkeypatch):
+    daemon, server, opener, _host = entry
+    healthy(server, opener, daemon)
+    monkeypatch.setattr(server._host_stream, "proves", lambda view: False)
+    old_binding = server._binding
+    old_view = server.current_view()
+    server.refresh(force=False, binding=old_binding)
+    replacement = new_host(tmp_path)
+    try:
+        server.rebind(server.config, request_once=replacement)
+        stream = server._host_stream
+        assert stream.probes.serves(0, server._binding, old_view, stream.session()) is None
+        with pytest.raises(HttpFailure) as failure:
+            server.refresh(force=False, binding=old_binding)
+        assert failure.value.code == ipc_errors.DAEMON_UNAVAILABLE
+        assert not daemon.dispatched("conversations.list")
+    finally:
+        server.shutdown()
+        replacement.close()
+
+
+def test_a_later_request_starts_its_own_probe(entry, monkeypatch):
+    daemon, server, opener, _host = entry
+    healthy(server, opener, daemon)
+    monkeypatch.setattr(server._host_stream, "proves", lambda view: False)
+    daemon.calls.clear()
+
+    assert invoke(server).status == 200
+    daemon.calls.clear()
+    assert invoke(server).status == 200
+    assert calls_of(daemon, "ping") == 1

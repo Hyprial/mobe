@@ -5,17 +5,20 @@ from __future__ import annotations
 from dataclasses import replace
 from urllib.parse import quote
 import hashlib
+import json
+import re
 import threading
 import time
 
 from mobe.core.domain.messaging.interface import (
-    ENTRY_MAX_BYTES, EVENT_CREATED, GroupEntry, GroupLog, GroupRead, MEMBER_USER, RecordUnavailable, fold_group, ordered,
+    ENTRY_MAX_BYTES, EVENT_CREATED, GroupEntry, GroupLog, GroupRead, MEMBER_USER, RecordOutcomeUnknown, RecordUnavailable,
+    fold_group, ordered,
 )
-from mobe.kernel import canonical_user_uri, parse_agent_uri
+from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, parse_agent_uri
 
 from ....subscription import notify_history
 from . import seats
-from .channel import FAILURES, GroupChannel
+from .channel import FAILURES, GroupChannel, PostTooLarge
 
 
 def _owner(app):
@@ -72,12 +75,21 @@ def _project(read, route):
     return lines
 
 
+def _snapshot_entry(line):
+    """Read one snapshot line; text that cannot be written as UTF-8 is shown as its escape."""
+    entry = GroupEntry.from_line(line) if isinstance(line, str) else None
+    if entry is None or "\\ud" not in line.lower():
+        return entry
+    text = json.dumps(json.loads(entry.to_line()), ensure_ascii=False)
+    return GroupEntry.from_line(re.sub("[\ud800-\udfff]", lambda found: f"\\\\u{ord(found[0]):04x}", text))
+
+
 def _snapshot(app, route, cid, lines):
     if not isinstance(lines, list) or not lines or not seats.owns(app, route, route.peer["owner"]):
         return None
     entries = []
     for line in lines:
-        entry = GroupEntry.from_line(line) if isinstance(line, str) else None
+        entry = _snapshot_entry(line)
         if entry is None or entry.conversation_id != cid or len(line.encode()) > ENTRY_MAX_BYTES:
             return None
         entries.append(entry)
@@ -277,7 +289,7 @@ class GroupExchange:
             return False
         if set(data) != {"entry", "join", "mentions"}:
             return False
-        entry = GroupEntry.from_line(data["entry"])
+        entry = GroupEntry.from_line(data["entry"], require_summary=True)
         if (entry is None or entry.system or entry.conversation_id != cid or entry.kind != "message"
                 or entry.body_omitted or not entry.body.strip() or len(data["entry"].encode()) > ENTRY_MAX_BYTES):
             return False
@@ -359,8 +371,16 @@ class SharedLog(GroupLog):
         data = {"entry": item.to_line(), "join": allowed[item.sender],
                 "mentions": [joins[mid] for mid in item.mentions]}
         try:
-            if self.exchange.channel.direct._current(route) and self.exchange.channel.send(route, group_id, "post", data):
+            if self.exchange.channel.direct._current(route) and self.exchange.channel.send(
+                route, group_id, "post", data, unknown_on_missing=True
+            ):
                 return {item.entry_id: item}
+        except PostTooLarge:
+            raise DaemonRequestError(
+                ipc_errors.INVALID_ARGUMENT, "the message is too long for the remote group; shorten it"
+            ) from None
+        except RecordOutcomeUnknown:
+            raise
         except FAILURES:
             pass
         raise RecordUnavailable("remote-group-not-confirmed")

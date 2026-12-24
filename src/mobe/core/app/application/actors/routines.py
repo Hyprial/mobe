@@ -228,6 +228,9 @@ class _RoutinesMixin:
             and self.routine_actor_key(binding) == key
         ]
 
+    def routines_bound_to_agent(self, agent: Any) -> list[dict[str, object]]:
+        return self.routines_bound_to(agent.uri)
+
     def _compensate_default_agent_incarnation(
         self, settlement_id: str, actor: str, expected_entity_token: str
     ) -> bool:
@@ -270,7 +273,7 @@ class _RoutinesMixin:
                 authority = self._pac_graph_authority
                 if in_flight and authority is None:
                     raise DaemonRequestError(ipc_errors.ROUTINE_UNAVAILABLE, 'PAC graph authority is not running')
-                from mobe.identity import PAC_GRAPH_NOT_FOUND, PacError
+                from mobe.error.pac import PAC_GRAPH_NOT_FOUND, PacError
 
                 for task in in_flight:
                     graph_id = task['runId']
@@ -659,7 +662,7 @@ class _RoutinesMixin:
                         ipc_errors.ROUTINE_UNAVAILABLE,
                         "PAC graph authority is not running",
                     )
-                from mobe.identity import PAC_GRAPH_NOT_FOUND, PacError
+                from mobe.error.pac import PAC_GRAPH_NOT_FOUND, PacError
 
                 for task in in_flight:
                     graph_id = task["runId"]
@@ -774,7 +777,7 @@ class _RoutinesMixin:
                 target = local_entity.uri
             elif self._remote_workflow is not None and self._remote_workflow.remote(target):
                 from types import SimpleNamespace
-                from mobe.identity import PacError
+                from mobe.error.pac import PacError
 
                 try:
                     self._remote_workflow.admit(

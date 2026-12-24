@@ -7,7 +7,7 @@ from mobe.core.domain.messaging.inbox.contracts.api  import (
 from mobe.core.domain.messaging.inbox.contracts.ports  import (
     SubmitProgressCommand,
 )
-from mobe.core.domain.messaging.inbox.tracking.progress  import PROGRESS_INTENT, encode_progress_event
+from mobe.core.domain.messaging.inbox.tracking.progress import PROGRESS_INTENT
 
 from ..events import (
     DispatchIoKind,
@@ -16,7 +16,7 @@ from ..events import (
 )
 
 class DeliveryCustodyProgressMixin:
-    def _submit_progress(self, command: SubmitProgressCommand) -> None:
+    def _submit_progress(self, command: SubmitProgressCommand, payload: bytes) -> None:
         event = command.event
         message = InboxMessage(
             message_id=str(
@@ -28,7 +28,7 @@ class DeliveryCustodyProgressMixin:
             conversation_id=event.conversation_id,
             sender=event.actor,
             recipient=command.recipient,
-            payload=encode_progress_event(event),
+            payload=payload,
             intent=PROGRESS_INTENT,
             lifecycle=DeliveryLifecycle.ONLINE_ONLY,
             idempotency_key=f"progress:{event.delivery_id}:{event.seq}",

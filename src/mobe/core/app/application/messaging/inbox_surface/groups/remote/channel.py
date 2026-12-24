@@ -7,12 +7,16 @@ import time
 from uuid import uuid4
 
 from mobe.core.app.application.messaging.direct_users import peer
-from mobe.core.domain.messaging.interface import RecordUnavailable
+from mobe.core.domain.messaging.interface import RecordOutcomeUnknown, RecordUnavailable
 from mobe.kernel import DaemonRequestError, is_group_id_segment
 
 FAILURES = (RecordUnavailable, DaemonRequestError, KeyError, TypeError, ValueError, OSError, RuntimeError)
 PROTOCOL = "mobe.group.v1"
 MAX_BYTES = 700000
+
+
+class PostTooLarge(Exception):
+    """A group post exceeded the channel limit before submission."""
 
 
 def _binding(route, cid, mid, body, *, incoming):
@@ -22,6 +26,10 @@ def _binding(route, cid, mid, body, *, incoming):
         "senderDeviceId": sender["deviceId"], "recipientDeviceId": recipient["deviceId"],
         "conversationId": cid, "messageId": mid, "digest": hashlib.sha256(body).hexdigest(),
     }
+
+
+def _body_bytes(frame):
+    return json.dumps(frame, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
 class GroupChannel:
@@ -38,20 +46,29 @@ class GroupChannel:
     def close(self):
         self.registration.close()
 
-    def send(self, route, cid, action, data):
-        body = json.dumps([PROTOCOL, time.time_ns() // 1000000, cid, action, data],
-                          separators=(",", ":"), ensure_ascii=False).encode()
+    def send(self, route, cid, action, data, *, unknown_on_missing=False):
+        body = _body_bytes([PROTOCOL, time.time_ns() // 1000000, cid, action, data])
         if len(body) > MAX_BYTES:
+            if action == "post":
+                raise PostTooLarge
             return False
         signed = _binding(route, cid, str(uuid4()), body, incoming=False)
         sealed = self.direct._seal(route, "body", signed, body)
-        for sample in self.direct.session.query(self.key(route.peer["deviceId"]), sealed, timeout=5.0, all_replies=True):
-            try:
-                opened = self.direct._open(route, "receipt", peer._frame(sample.payload))
-                if opened == {"binding": signed, "payload": ""} and self.direct._current(route):
-                    return True
-            except FAILURES:
-                continue
+        key = self.key(route.peer["deviceId"])
+        try:
+            for sample in self.direct.session.query(key, sealed, timeout=5.0, all_replies=True):
+                try:
+                    opened = self.direct._open(route, "receipt", peer._frame(sample.payload))
+                    if opened == {"binding": signed, "payload": ""} and self.direct._current(route):
+                        return True
+                except FAILURES:
+                    continue
+        except Exception as error:
+            if unknown_on_missing:
+                raise RecordOutcomeUnknown("unknown") from error
+            raise
+        if unknown_on_missing:
+            raise RecordOutcomeUnknown("unknown")
         return False
 
     def answer(self, selector, payload):
@@ -65,7 +82,8 @@ class GroupChannel:
             opened = self.direct._open(route, "body", frame)
             body = base64.b64decode(opened["payload"] + "==", altchars=b"-_")
             signed = opened["binding"]
-            proto, stamp, cid, action, data = json.loads(body)
+            decoded = json.loads(body)
+            proto, stamp, cid, action, data = decoded
             if (
                 proto != PROTOCOL or type(stamp) is not int or len(body) > MAX_BYTES
                 or abs(time.time_ns() // 1000000 - stamp) > 30000
@@ -74,6 +92,7 @@ class GroupChannel:
                 or not self.direct._current(route)
             ):
                 return
+            _body_bytes(decoded)
             if self.receive(route, cid, action, data) and self.direct._current(route):
                 yield self.key(self.app.node_id), self.direct._seal(route, "receipt", signed, b"")
         except FAILURES:

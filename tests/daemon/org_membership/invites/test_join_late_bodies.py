@@ -35,6 +35,7 @@ from mobe.core.domain.cells.kinds.org.network import binding as org_binding
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceQuarantine
 from mobe.core.domain.cells.kinds.org.network.policy import ACL_POLICY_DOC
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.domain.cells.kinds.org.network.tailnet.budget import JoinBudget
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, SpaceInfo
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
@@ -115,7 +116,7 @@ def _service(
             rpc=membership_rpc,
             own_address=values.get("read_own_address"),
         )
-    return OrgNetworkService(**values)
+    return make_org_network_service(**values)
 
 
 def _sync_request(space_id: str, payload: bytes) -> SyncRequest | None:

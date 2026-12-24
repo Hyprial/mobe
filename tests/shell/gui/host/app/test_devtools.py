@@ -1,14 +1,4 @@
-# Decision record (developer tools on the session host, PR 4b-H, 2026-11-16):
-# - Every case has its "off" twin: a host built without the DevTools record
-#   answers 404 for the developer routes and says nothing about them in the
-#   session body, whatever the request carries.
-# - The attach cases compare with the live session a refresh would mint and
-#   prove that attach rotates nothing: no Set-Cookie, the same values on a
-#   second call, and the opener's own next call still validates.
-# - The schema cases use a fake upstream that records what the host sent, so
-#   the bearer is checked on the upstream side and its absence on the browser
-#   side, against the token of the run.
-"""Developer routes: the session capability, session attach and the schema relay."""
+"""Flag-gated developer schema and independent docs sessions."""
 
 from __future__ import annotations
 
@@ -18,7 +8,7 @@ from typing import Any
 import httpx
 import pytest
 
-from mobe.gui.host.web.devtools import ATTACH_PATH, SCHEMA_PATH, DevTools
+from mobe.gui.host.web.devtools import SCHEMA_PATH, DevTools
 from tests.shell.gui.host.support import (
     ENDPOINT,
     UPSTREAM_TOKEN,
@@ -71,24 +61,10 @@ def mock_transport() -> httpx.MockTransport:
     return httpx.MockTransport(handle)
 
 
-def control_cookie(opened: Opened) -> str:
-    return next(part for part in opened.cookies.split("; ") if part.startswith("mobe_gui_control="))
-
-
-def session_cookie(opened: Opened) -> str:
-    return next(part for part in opened.cookies.split("; ") if part.startswith("mobe_gui_session="))
-
-
-def proof(opened: Opened, **overrides: str) -> dict[str, str]:
-    headers = {"cookie": opened.cookies, "x-mobe-view": str(opened.session["view"])}
-    headers.update(overrides)
-    return {name: value for name, value in headers.items() if value != ""}
-
-
-async def attach(gateway: Gateway, opened: Opened, **options: Any):
-    options.setdefault("headers", proof(opened))
+async def refresh(gateway: Gateway, opened: Opened, **options):
+    options.setdefault("headers", {"x-mobe-view": opened.session["view"]})
     options.setdefault("body", {})
-    return await gateway.call(ATTACH_PATH, method="POST", **options)
+    return await gateway.call("/daemon/session", method="POST", **options)
 
 
 def test_a_host_without_developer_tools_says_nothing_about_them() -> None:
@@ -119,7 +95,7 @@ def test_the_session_reports_the_capability_only_with_developer_tools(
             "/daemon/session",
             method="POST",
             body={},
-            headers={"cookie": control_cookie(opened), "x-mobe-view": str(opened.session["view"])},
+            headers={"x-mobe-view": opened.session["view"]},
         )
         assert refreshed.status == 200 and refreshed.json["devTools"] == expected
         health = await gateway.call("/__gui/healthz")
@@ -130,104 +106,69 @@ def test_the_session_reports_the_capability_only_with_developer_tools(
 
 
 @pytest.mark.parametrize("method", ["POST", "GET"])
-def test_attach_and_the_schema_are_unknown_paths_without_developer_tools(method: str) -> None:
+@pytest.mark.parametrize("dev_tools", [None, WITH_DOCS])
+def test_the_attach_route_is_removed_and_schema_remains_gated(method: str, dev_tools) -> None:
     async def scenario(gateway: Gateway) -> None:
         opened = await gateway.open()
-        for path in (ATTACH_PATH, SCHEMA_PATH):
-            body = {} if method == "POST" else None
-            reply = await gateway.call(path, method=method, body=body, headers=opened.headers())
-            assert (reply.status, reply.json["code"]) == (404, "METHOD_NOT_FOUND"), path
-            assert reply.json["dispatch"] == "not-dispatched"
-
-    run_gateway(scenario)
-
-
-def test_attach_returns_the_live_session_without_rotating_anything() -> None:
-    upstream = FakeUpstream()
-
-    async def scenario(gateway: Gateway) -> None:
-        opened = await gateway.open()
-        probes = len(upstream.captured)
-        first = await attach(gateway, opened)
-        assert first.status == 200
-        assert set(first.json) == {"schemaVersion", "ok", "requestId", "generation", "csrf", "expiresAt"}
-        for key in ("generation", "csrf", "expiresAt"):
-            assert first.json[key] == opened.session[key], key
-        assert first.headers.get_list("set-cookie") == []
-        assert first.headers["cache-control"] == "no-store"
-        second = await attach(gateway, opened)
-        assert {key: second.json[key] for key in ("generation", "csrf", "expiresAt")} == {
-            key: first.json[key] for key in ("generation", "csrf", "expiresAt")
-        }
-        assert len(upstream.captured) == probes
-        ready = await gateway.call("/daemon/readyz", headers=opened.headers())
-        assert ready.status == 200
-        write = await gateway.call(
-            "/daemon/request/agent.create", method="POST", body={}, headers=opened.headers()
+        body = {} if method == "POST" else None
+        reply = await gateway.call("/daemon/session/attach", method=method, body=body, headers=opened.headers())
+        assert (reply.status, reply.json["code"], reply.json["dispatch"]) == (
+            404, "METHOD_NOT_FOUND", "not-dispatched",
         )
-        assert write.status == 200
+        if dev_tools is None:
+            reply = await gateway.call(SCHEMA_PATH, method=method, body=body, headers=opened.headers())
+            assert (reply.status, reply.json["code"]) == (404, "METHOD_NOT_FOUND")
+
+    run_gateway(scenario, dev_tools=dev_tools)
+
+
+def test_docs_refresh_preserves_the_opener_and_has_the_same_permissions() -> None:
+    upstream = FakeUpstream(openapi=SCHEMA)
+
+    async def scenario(gateway: Gateway) -> None:
+        opener = await gateway.open()
+        docs = Opened(await refresh(gateway, opener))
+        assert docs.reply.status == 200
+        assert "set-cookie" not in docs.reply.headers and docs.reply.headers["cache-control"] == "no-store"
+        for key in ("view", "principal", "catalog", "devTools"):
+            assert docs.session[key] == opener.session[key]
+        for key in ("generation", "csrf"):
+            assert docs.session[key] != opener.session[key]
+        for current, other in ((docs, opener), (opener, docs)):
+            ready = await gateway.call("/daemon/readyz", headers=current.headers())
+            assert ready.status == 200
+            schema = await gateway.call(SCHEMA_PATH, headers=current.headers())
+            assert schema.status == 200
+            forbidden = await gateway.call(
+                "/daemon/request/agent.create", method="POST", body={},
+                headers=current.headers(csrf=other.session["csrf"]),
+            )
+            assert (forbidden.status, forbidden.json["code"]) == (403, "CSRF_REJECTED")
+            write = await gateway.call("/daemon/request/agent.create", method="POST", body={}, headers=current.headers())
+            assert write.status == 200
 
     run_gateway(scenario, upstream=upstream, dev_tools=WITH_DOCS)
 
 
-def test_attach_follows_a_refresh_of_the_opener() -> None:
+def test_docs_refresh_requires_same_origin_an_empty_body_and_a_live_view() -> None:
     async def scenario(gateway: Gateway) -> None:
         opened = await gateway.open()
-        refreshed = Opened(
-            await gateway.call(
-                "/daemon/session",
-                method="POST",
-                body={},
-                headers={"cookie": control_cookie(opened), "x-mobe-view": str(opened.session["view"])},
-            )
-        )
-        assert refreshed.session["generation"] != opened.session["generation"]
-        live = await attach(gateway, refreshed)
-        assert live.status == 200
-        assert live.json["generation"] == refreshed.session["generation"]
-        assert live.json["csrf"] == refreshed.session["csrf"]
-        retired = await attach(gateway, opened)
-        assert (retired.status, retired.json["code"]) == (401, "SESSION_REQUIRED")
-
-    run_gateway(scenario, dev_tools=WITH_DOCS)
-
-
-def test_attach_refuses_every_incomplete_or_wrong_proof() -> None:
-    async def scenario(gateway: Gateway) -> None:
-        opened = await gateway.open()
-        wrong_method = await gateway.call(ATTACH_PATH, headers=proof(opened))
+        wrong_method = await gateway.call("/daemon/session", headers=opened.headers())
         assert (wrong_method.status, wrong_method.json["code"]) == (405, "HTTP_METHOD_NOT_ALLOWED")
-        no_origin = await attach(gateway, opened, omit_origin=True)
-        assert (no_origin.status, no_origin.json["code"]) == (403, "ORIGIN_REQUIRED")
-        foreign = await attach(gateway, opened, origin="http://127.0.0.1:9999")
-        assert (foreign.status, foreign.json["code"]) == (403, "ORIGIN_REJECTED")
-        with_keys = await attach(gateway, opened, body={"x": 1})
-        assert (with_keys.status, with_keys.json["code"]) == (400, "INVALID_REQUEST")
-        refusals = {
-            "no control cookie": proof(opened, cookie=session_cookie(opened)),
-            "no session cookie": proof(opened, cookie=control_cookie(opened)),
-            "no cookie": proof(opened, cookie=""),
-            "no view": {"cookie": opened.cookies},
-            "wrong view": proof(opened, **{"x-mobe-view": "another-view"}),
-            "unknown session": proof(opened, cookie=f"{control_cookie(opened)}; mobe_gui_session=unknown"),
-            "unknown control": proof(opened, cookie=f"mobe_gui_control=unknown; {session_cookie(opened)}"),
-        }
-        for name, headers in refusals.items():
-            reply = await attach(gateway, opened, headers=headers)
-            assert (reply.status, reply.json["code"]) == (401, "SESSION_REQUIRED"), name
-            assert "generation" not in reply.json and "csrf" not in reply.json, name
-        still = await attach(gateway, opened)
-        assert still.status == 200 and still.json["generation"] == opened.session["generation"]
-
-    run_gateway(scenario, dev_tools=WITH_DOCS)
-
-
-def test_attach_is_refused_after_logout() -> None:
-    async def scenario(gateway: Gateway) -> None:
-        opened = await gateway.open()
+        for options, expected in (
+            ({"omit_origin": True}, (403, "ORIGIN_REQUIRED")),
+            ({"origin": "http://127.0.0.1:9999"}, (403, "ORIGIN_REJECTED")),
+            ({"body": {"x": 1}}, (400, "INVALID_REQUEST")),
+            ({"headers": {}}, (401, "SESSION_REQUIRED")),
+            ({"headers": {"x-mobe-view": "wrong"}}, (401, "SESSION_REQUIRED")),
+            ({"headers": {"cookie": "mobe_gui_session=old; mobe_gui_control=old"}}, (401, "SESSION_REQUIRED")),
+        ):
+            reply = await refresh(gateway, opened, **options)
+            assert (reply.status, reply.json["code"]) == expected
+            assert {"generation", "csrf"}.isdisjoint(reply.json)
         logout = await gateway.call("/daemon/session/logout", method="POST", body={}, headers=opened.headers())
         assert logout.status == 200
-        reply = await attach(gateway, opened)
+        reply = await refresh(gateway, opened)
         assert (reply.status, reply.json["code"]) == (401, "SESSION_REQUIRED")
 
     run_gateway(scenario, dev_tools=WITH_DOCS)
@@ -272,7 +213,7 @@ def test_the_schema_relay_needs_a_live_session_and_get() -> None:
         anonymous = await gateway.call(SCHEMA_PATH)
         assert (anonymous.status, anonymous.json["code"]) == (401, "SESSION_REQUIRED")
         stale = await gateway.call(SCHEMA_PATH, headers={**opened.headers(), "x-mobe-generation": "retired"})
-        assert (stale.status, stale.json["code"]) == (403, "GENERATION_REJECTED")
+        assert (stale.status, stale.json["code"]) == (401, "SESSION_REQUIRED")
         posted = await gateway.call(SCHEMA_PATH, method="POST", body={}, headers=opened.headers())
         assert (posted.status, posted.json["code"]) == (405, "HTTP_METHOD_NOT_ALLOWED")
         assert [request for request in upstream.captured if request.url.path == "/openapi.json"] == []

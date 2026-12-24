@@ -82,6 +82,9 @@ def test_the_two_reads_are_declared_by_exact_name_and_the_family_stays_open() ->
         {
             "agent.list",
             "agent.resolve",
+            "agent.org.list",
+            "agent.org.remove",
+            "agent.org.add",
             "agent.secret.list",
             "agent.home-census",
             "agent.harness-args.get",
@@ -369,6 +372,32 @@ def test_member_reports_are_unknown_to_the_serving_daemon(app, method):
     assert refused.value.code == ipc_errors.METHOD_NOT_FOUND
 
 
+def test_member_turn_end_reports_content_validation_refusal():
+    from unittest.mock import Mock
+
+    from mobe.core.edge.api import invoke_member_report
+    from mobe.core.runtime.harness import MemberCarrierBinding, MemberCarrierReports
+    from mobe.kernel import RequestPortError
+
+    inbox = Mock()
+    inbox.complete_member_turns.side_effect = RequestPortError(
+        ipc_errors.INBOX_CONTENT_INVALID, "turn content validation",
+    )
+    binding = MemberCarrierBinding("agent-a", "member-a", "launch-a", "session-a", 10, "process-a")
+    reports = MemberCarrierReports(binding, "daemon-a", Mock(), inbox=inbox, drain_member_turns=Mock())
+    reports.ready = True
+    reports.producer = "producer-a"
+    params = {
+        "actor": binding.actor, "member": binding.member, "sessionRef": binding.session_ref,
+        "producerEpoch": reports.producer, "daemonEpoch": reports.daemon_epoch, "reportIds": ["report-a"],
+    }
+
+    with pytest.raises(DaemonRequestError) as refused:
+        invoke_member_report(reports, "agent.member.turn.ended", params)
+    assert refused.value.code == ipc_errors.INBOX_CONTENT_INVALID
+    inbox.complete_member_turns.assert_called_once()
+
+
 def test_an_unmigrated_agent_method_still_routes_through_the_legacy_branch(
     app: DaemonApplication,
 ) -> None:
@@ -380,17 +409,20 @@ def test_an_unmigrated_agent_method_still_routes_through_the_legacy_branch(
 def test_start_failure_projection_is_fenced_and_does_not_echo_worker_output():
     from dataclasses import replace
     from types import SimpleNamespace
-    from mobe.core.app.application.messaging.status.snapshots import _WorkerSnapshotMixin
+    from mobe.core.app.application.messaging.status.snapshots import _WorkerSnapshotMixin, _WorkerStatusSnapshot
     from mobe.core.app.lifecycle_manager import LifecycleOperation
+    from mobe.core.runtime.agent.desired_state import DesiredState
     from tests.daemon.lifecycle.process.manager.support import _spec
 
     target = _spec("worker")
     operation = replace(LifecycleOperation.create("failed", target),
                         observed_entity_token="incarnation")
-    snapshot = SimpleNamespace(start_failures={target.actor: (operation,
-        "configured Pi model is unavailable; secret=do-not-display", 42)})
+    snapshot = _WorkerStatusSnapshot(
+        statuses=(), running_by_actor={}, session_ref_by_actor={}, desired=DesiredState(),
+        start_failures={target.actor: (operation, "configured Pi model is unavailable; secret=do-not-display", 42)},
+    )
     app = SimpleNamespace(_current_worker_snapshot=lambda: snapshot)
-    agent = SimpleNamespace(uri=target.actor, entity_token="incarnation", model=None,
+    agent = SimpleNamespace(uri=target.actor, agent_id="a.fixture", entity_token="incarnation", model=None,
                             provider=None, cwd=None, preferred_harness="codex", last_harness=None)
     def read():
         return _WorkerSnapshotMixin._startup_failure_field(app, agent)
@@ -407,3 +439,12 @@ def test_start_failure_projection_is_fenced_and_does_not_echo_worker_output():
     agent.provider = None
     agent.cwd = "/new/location"
     assert read() == {}
+
+
+def test_agent_list_row_accepts_the_deleting_status() -> None:
+    """``status`` stays an open string, so ``deleting`` is valid and no value is outlawed."""
+    spec = METHOD_REGISTRY.get("agent.list").spec
+    status = spec.result_schema["properties"]["agents"]["items"]["properties"]["status"]
+    assert status["type"] == "string" and "enum" not in status
+    assert "deleting" in status["description"]
+    Draft202012Validator(status).validate("deleting")

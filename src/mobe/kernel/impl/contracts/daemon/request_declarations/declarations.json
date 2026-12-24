@@ -1572,6 +1572,18 @@
     "params": {
      "operationId": "expired"
     }
+   },
+   {
+    "description": "Unreadable scheduled tasks leave the confirmed deletion incomplete; earlier steps may already have run.",
+    "error": {
+     "code": "ROUTINE_UNAVAILABLE",
+     "message": "Scheduled tasks cannot be read."
+    },
+    "kind": "domain-error",
+    "name": "routines-unreadable",
+    "params": {
+     "operationId": "example-destroy-operation"
+    }
    }
   ],
   "agent.destroy.preview": [
@@ -1650,6 +1662,18 @@
     "name": "main-agent-by-agent-id",
     "params": {
      "name": "a.mobeaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   },
+   {
+    "description": "Unreadable scheduled tasks refuse the preview instead of looking like none.",
+    "error": {
+     "code": "ROUTINE_UNAVAILABLE",
+     "message": "Scheduled tasks cannot be read."
+    },
+    "kind": "domain-error",
+    "name": "routines-unreadable",
+    "params": {
+     "name": "worker"
     }
    }
   ],
@@ -2459,6 +2483,260 @@
     }
    }
   ],
+  "agent.org.add": [
+   {
+    "description": "An Agent selector is required.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Missing required parameter 'name'."
+    },
+    "kind": "invalid-params",
+    "name": "missing-name",
+    "params": {}
+   },
+   {
+    "description": "The local setting was saved and will be published asynchronously.",
+    "kind": "success",
+    "name": "saved",
+    "params": {
+     "name": "release-bot",
+     "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+    },
+    "result": {
+     "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "changed": true,
+     "listed": true,
+     "org": "Build team",
+     "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+    }
+   },
+   {
+    "description": "A repeat finds the requested preference already set.",
+    "kind": "success",
+    "name": "already-set",
+    "params": {
+     "name": "release-bot",
+     "org": "Build team"
+    },
+    "result": {
+     "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "changed": false,
+     "listed": true,
+     "org": "Build team",
+     "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+    }
+   },
+   {
+    "description": "Select one of the matching organizations by spaceId.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "data": {
+      "candidates": [
+       "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+       "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeef"
+      ]
+     },
+     "message": "Organization name 'Build team' is ambiguous."
+    },
+    "kind": "domain-error",
+    "name": "ambiguous-name",
+    "params": {
+     "name": "release-bot",
+     "org": "Build team"
+    }
+   },
+   {
+    "description": "The owner has no active membership for that organization.",
+    "error": {
+     "code": "ORG_SPACE_NOT_JOINED",
+     "message": "Organization membership is not active."
+    },
+    "kind": "domain-error",
+    "name": "not-joined",
+    "params": {
+     "name": "release-bot",
+     "org": "Other team"
+    }
+   },
+   {
+    "description": "The Agent's transferred settings still await adoption.",
+    "error": {
+     "code": "SERVICE_UNAVAILABLE",
+     "data": {
+      "retryable": true
+     },
+     "message": "Carried Agent settings are awaiting adoption."
+    },
+    "kind": "domain-error",
+    "name": "pending-adoption",
+    "params": {
+     "name": "release-bot",
+     "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+    }
+   }
+  ],
+  "agent.org.list": [
+   {
+    "description": "An Agent selector is required.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Missing required parameter 'name'."
+    },
+    "kind": "invalid-params",
+    "name": "missing-name",
+    "params": {}
+   },
+   {
+    "description": "Report the local listing preferences for joined organizations.",
+    "kind": "success",
+    "name": "joined-organizations",
+    "params": {
+     "name": "release-bot"
+    },
+    "result": {
+     "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "orgs": [
+      {
+       "listed": true,
+       "org": "Build team",
+       "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+      }
+     ]
+    }
+   },
+   {
+    "description": "The owner has no joined organizations.",
+    "kind": "empty",
+    "name": "no-organizations",
+    "params": {
+     "name": "release-bot"
+    },
+    "reason": "A local Agent can exist before its owner joins an organization.",
+    "result": {
+     "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "orgs": []
+    }
+   },
+   {
+    "description": "No Agent matches the selector.",
+    "error": {
+     "code": "AGENT_NOT_FOUND",
+     "message": "Agent 'missing' was not found."
+    },
+    "kind": "domain-error",
+    "name": "agent-unknown",
+    "params": {
+     "name": "missing"
+    }
+   },
+   {
+    "description": "Direct the owner to the device with the Agent.",
+    "error": {
+     "code": "AGENT_NOT_ON_THIS_DEVICE",
+     "data": {
+      "deviceId": "other-device"
+     },
+     "message": "Agent 'release-bot' is on device 'other-device'. Run this command on that device."
+    },
+    "kind": "domain-error",
+    "name": "agent-on-another-device",
+    "params": {
+     "name": "release-bot"
+    }
+   }
+  ],
+  "agent.org.remove": [
+   {
+    "description": "An Agent selector is required.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Missing required parameter 'name'."
+    },
+    "kind": "invalid-params",
+    "name": "missing-name",
+    "params": {}
+   },
+   {
+    "description": "The local setting was saved and will be published asynchronously.",
+    "kind": "success",
+    "name": "saved",
+    "params": {
+     "name": "release-bot",
+     "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+    },
+    "result": {
+     "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "changed": true,
+     "listed": false,
+     "org": "Build team",
+     "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+    }
+   },
+   {
+    "description": "A repeat finds the requested preference already set.",
+    "kind": "success",
+    "name": "already-set",
+    "params": {
+     "name": "release-bot",
+     "org": "Build team"
+    },
+    "result": {
+     "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "changed": false,
+     "listed": false,
+     "org": "Build team",
+     "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+    }
+   },
+   {
+    "description": "Select one of the matching organizations by spaceId.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "data": {
+      "candidates": [
+       "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+       "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeef"
+      ]
+     },
+     "message": "Organization name 'Build team' is ambiguous."
+    },
+    "kind": "domain-error",
+    "name": "ambiguous-name",
+    "params": {
+     "name": "release-bot",
+     "org": "Build team"
+    }
+   },
+   {
+    "description": "The owner has no active membership for that organization.",
+    "error": {
+     "code": "ORG_SPACE_NOT_JOINED",
+     "message": "Organization membership is not active."
+    },
+    "kind": "domain-error",
+    "name": "not-joined",
+    "params": {
+     "name": "release-bot",
+     "org": "Other team"
+    }
+   },
+   {
+    "description": "The Agent's transferred settings still await adoption.",
+    "error": {
+     "code": "SERVICE_UNAVAILABLE",
+     "data": {
+      "retryable": true
+     },
+     "message": "Carried Agent settings are awaiting adoption."
+    },
+    "kind": "domain-error",
+    "name": "pending-adoption",
+    "params": {
+     "name": "release-bot",
+     "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+    }
+   }
+  ],
   "agent.provider.default": [
    {
     "description": "a provider is the current default",
@@ -2666,11 +2944,13 @@
      "actor": "agent:example:host:mobe",
      "agent": "mobe",
      "cleared": [
+      "customDeny",
+      "customAllow",
       "harness",
       "modelBindings",
+      "cwd",
       "launchSpecs",
       "harnessArgs",
-      "cwd",
       "preferredHarness",
       "provider",
       "model",
@@ -2678,6 +2958,7 @@
       "lastSessionId",
       "runtimeCapabilities"
      ],
+     "displayName": "My-Mobe",
      "kept": [
       "address",
       "displayName",
@@ -2685,10 +2966,14 @@
       "memory",
       "conversations",
       "groups",
+      "adapters",
       "main"
      ],
      "main": true,
      "ok": true,
+     "removedMembers": [
+      "mobe-codex"
+     ],
      "reset": true,
      "stopped": [
       "agent:example:host:mobe"
@@ -2718,6 +3003,18 @@
     "params": {
      "operationId": "stale"
     }
+   },
+   {
+    "description": "The Agent's workspace is not private; nothing was changed and the same operationId works after the fix.",
+    "error": {
+     "code": "AGENT_HOME_ACCESS_FAILED",
+     "message": "Agent reset was refused and nothing was changed: the Agent's workspace is not a private directory of this account; the daemon log has the details. Fix it, then reset again"
+    },
+    "kind": "domain-error",
+    "name": "workspace-refused",
+    "params": {
+     "operationId": "workspace-not-private"
+    }
    }
   ],
   "agent.reset.preview": [
@@ -2732,11 +3029,13 @@
      "actor": "agent:example:host:mobe",
      "agent": "mobe",
      "clears": [
+      "customDeny",
+      "customAllow",
       "harness",
       "modelBindings",
+      "cwd",
       "launchSpecs",
       "harnessArgs",
-      "cwd",
       "preferredHarness",
       "provider",
       "model",
@@ -2744,6 +3043,7 @@
       "lastSessionId",
       "runtimeCapabilities"
      ],
+     "displayName": "My-Mobe",
      "expiresAt": 4102444800000,
      "keeps": [
       "address",
@@ -2752,11 +3052,15 @@
       "memory",
       "conversations",
       "groups",
+      "adapters",
       "main"
      ],
      "main": true,
      "ok": true,
      "operationId": "example-reset-operation",
+     "removedMembers": [
+      "mobe-codex"
+     ],
      "running": true,
      "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
     }
@@ -2772,11 +3076,13 @@
      "actor": "agent:example:host:mobe",
      "agent": "mobe",
      "clears": [
+      "customDeny",
+      "customAllow",
       "harness",
       "modelBindings",
+      "cwd",
       "launchSpecs",
       "harnessArgs",
-      "cwd",
       "preferredHarness",
       "provider",
       "model",
@@ -2784,6 +3090,7 @@
       "lastSessionId",
       "runtimeCapabilities"
      ],
+     "displayName": "My-Mobe",
      "expiresAt": 4102444800000,
      "keeps": [
       "address",
@@ -2792,12 +3099,57 @@
       "memory",
       "conversations",
       "groups",
+      "adapters",
       "main"
      ],
      "main": true,
      "ok": true,
      "operationId": "example-reset-operation",
+     "removedMembers": [
+      "mobe-codex"
+     ],
      "running": true,
+     "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
+    }
+   },
+   {
+    "description": "An ordinary Agent without a display name, a platform, custom tool rules or extra harness members.",
+    "kind": "success",
+    "name": "ready-ordinary",
+    "params": {
+     "name": "worker"
+    },
+    "result": {
+     "actor": "agent:example:host:worker",
+     "agent": "worker",
+     "clears": [
+      "harness",
+      "modelBindings",
+      "cwd",
+      "launchSpecs",
+      "harnessArgs",
+      "preferredHarness",
+      "provider",
+      "model",
+      "lastHarness",
+      "lastSessionId",
+      "runtimeCapabilities"
+     ],
+     "displayName": null,
+     "expiresAt": 4102444800000,
+     "keeps": [
+      "address",
+      "displayName",
+      "avatar",
+      "memory",
+      "conversations",
+      "groups"
+     ],
+     "main": false,
+     "ok": true,
+     "operationId": "example-reset-operation",
+     "removedMembers": [],
+     "running": false,
      "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
     }
    },
@@ -4063,6 +4415,7 @@
      "nextRunAt": "2026-11-04T03:00:00+00:00",
      "ok": true,
      "pending": false,
+     "retryAt": null,
      "running": true,
      "schedule": [
       {
@@ -9791,7 +10144,7 @@
     }
    },
    {
-    "description": "the confirmed delete tombstones the org and shuts its tailnet down",
+    "description": "the confirmed delete shuts down the tailnet and leaves mailbox closure to the background worker",
     "kind": "success",
     "name": "confirmed-complete",
     "params": {
@@ -9808,6 +10161,7 @@
      ],
      "expectedRevision": 3,
      "irreversible": true,
+     "mailboxClosePending": true,
      "migrationDoc": "docs/guides/migration-oc7-org-lifecycle.md",
      "operationId": "00000000000000000000000000000002",
      "org": "group-mobe-dev",
@@ -10154,6 +10508,23 @@
     },
     "kind": "domain-error",
     "name": "holder-offline",
+    "params": {
+     "link": "mobe://join#v3.example-payload"
+    }
+   },
+   {
+    "description": "an earlier join request of this device is still being answered",
+    "error": {
+     "code": "REQUEST_PENDING",
+     "data": {
+      "earlierRequest": true,
+      "requestId": "AgICAgICAgICAgICAgICAg",
+      "retryAfterMs": 65000
+     },
+     "message": "an earlier request of this device is still being answered"
+    },
+    "kind": "domain-error",
+    "name": "earlier-request",
     "params": {
      "link": "mobe://join#v3.example-payload"
     }
@@ -12483,6 +12854,7 @@
      "holders_online": [],
      "rejected_updates": 0,
      "space_id": "b363d762-a06e-496d-94d0-e4695b66e206",
+     "sync_blocked": null,
      "synced": null
     }
    },
@@ -14079,6 +14451,21 @@
     "params": {}
    },
    {
+    "description": "An automatic read cannot start a stopped gateway.",
+    "error": {
+     "code": "SERVICE_UNAVAILABLE",
+     "data": {
+      "reason": "gateway-offline"
+     },
+     "message": "Model account service unavailable."
+    },
+    "kind": "domain-error",
+    "name": "offline",
+    "params": {
+     "connectOnly": true
+    }
+   },
+   {
     "description": "Only an admitted local operator may access accounts.",
     "error": {
      "code": "LOCAL_OPERATOR_REQUIRED",
@@ -14093,6 +14480,113 @@
     "kind": "success",
     "name": "directory",
     "params": {
+     "includeDirectory": true
+    },
+    "result": {
+     "capabilities": [
+      {
+       "accounts": [],
+       "canAddAccount": false,
+       "canImportKey": true,
+       "canSetEnabled": true,
+       "keys": [
+        {
+         "canRemove": true,
+         "canSetEnabled": true,
+         "keyId": "sample-key-id"
+        }
+       ],
+       "provider": "example"
+      },
+      {
+       "accounts": [],
+       "canAddAccount": false,
+       "canImportKey": false,
+       "canSetEnabled": false,
+       "keys": [
+        {
+         "canRemove": false,
+         "canSetEnabled": false,
+         "keyId": "managed-key-id"
+        }
+       ],
+       "provider": "example-managed"
+      }
+     ],
+     "choices": [
+      {
+       "kind": "api-key",
+       "label": "Example API",
+       "provider": "example"
+      },
+      {
+       "kind": "subscription",
+       "label": "Example Subscription",
+       "provider": "example-sub"
+      }
+     ],
+     "directory": {
+      "groups": [
+       {
+        "id": "group/work",
+        "name": "Work"
+       }
+      ],
+      "presets": [
+       {
+        "added": true,
+        "category": "vendor",
+        "icon": "deepseek-color",
+        "name": "Example API",
+        "provider": "example"
+       }
+      ],
+      "providers": [
+       {
+        "canEditModels": true,
+        "fallback": [
+         "group/work"
+        ],
+        "hasKey": true,
+        "mode": "selected",
+        "models": [
+         {
+          "context": 8192,
+          "efforts": [
+           "low",
+           "high"
+          ],
+          "id": "demo",
+          "imageOverride": false,
+          "images": false,
+          "name": "Demo",
+          "on": true,
+          "selectedEfforts": [
+           "low",
+           "high"
+          ]
+         }
+        ],
+        "name": "Example API",
+        "provider": "example",
+        "ready": true,
+        "revision": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+        "selected": [
+         "demo"
+        ],
+        "subscription": false,
+        "unlisted": false
+       }
+      ]
+     }
+    }
+   },
+   {
+    "description": "Read the directory from the running gateway.",
+    "kind": "success",
+    "name": "connected-directory",
+    "params": {
+     "connectOnly": true,
      "includeDirectory": true
     },
     "result": {
@@ -14266,6 +14760,45 @@
     "kind": "domain-error",
     "name": "unavailable",
     "params": {}
+   },
+   {
+    "description": "An automatic read cannot start a stopped gateway.",
+    "error": {
+     "code": "SERVICE_UNAVAILABLE",
+     "data": {
+      "reason": "gateway-offline"
+     },
+     "message": "Model account service unavailable."
+    },
+    "kind": "domain-error",
+    "name": "offline",
+    "params": {
+     "connectOnly": true
+    }
+   },
+   {
+    "description": "Read accounts from the running gateway.",
+    "kind": "success",
+    "name": "connected",
+    "params": {
+     "connectOnly": true
+    },
+    "result": {
+     "providers": [
+      {
+       "accounts": [],
+       "enabled": true,
+       "icon": "deepseek-color",
+       "keys": [
+        {
+         "enabled": true,
+         "keyId": "sample-key-id"
+        }
+       ],
+       "provider": "example"
+      }
+     ]
+    }
    },
    {
     "description": "Only an admitted local operator may access accounts.",
@@ -14695,6 +15228,22 @@
     }
    },
    {
+    "description": "An automatic read cannot start a stopped gateway.",
+    "error": {
+     "code": "SERVICE_UNAVAILABLE",
+     "data": {
+      "reason": "gateway-offline"
+     },
+     "message": "Model account service unavailable."
+    },
+    "kind": "domain-error",
+    "name": "offline",
+    "params": {
+     "connectOnly": true,
+     "harness": "pi"
+    }
+   },
+   {
     "description": "Malformed directory rows were skipped.",
     "kind": "success",
     "name": "partial",
@@ -14719,6 +15268,166 @@
       }
      ],
      "partial": true
+    }
+   },
+   {
+    "description": "Read models after gateway consent.",
+    "kind": "success",
+    "name": "codex",
+    "params": {
+     "harness": "codex"
+    },
+    "result": {
+     "models": [
+      {
+       "id": "group/work",
+       "kind": "group",
+       "name": "Work"
+      },
+      {
+       "context": 8192,
+       "icon": "deepseek-color",
+       "id": "example/demo",
+       "kind": "model",
+       "label": "Example API",
+       "name": "Demo",
+       "provider": "example"
+      }
+     ]
+    }
+   },
+   {
+    "description": "Read models after gateway consent.",
+    "kind": "success",
+    "name": "claude",
+    "params": {
+     "harness": "claude"
+    },
+    "result": {
+     "models": [
+      {
+       "id": "group/work",
+       "kind": "group",
+       "name": "Work"
+      },
+      {
+       "context": 8192,
+       "icon": "deepseek-color",
+       "id": "example/demo",
+       "kind": "model",
+       "label": "Example API",
+       "name": "Demo",
+       "provider": "example"
+      }
+     ]
+    }
+   },
+   {
+    "description": "Read models from the running gateway.",
+    "kind": "success",
+    "name": "connected-codex",
+    "params": {
+     "connectOnly": true,
+     "harness": "codex"
+    },
+    "result": {
+     "models": [
+      {
+       "id": "group/work",
+       "kind": "group",
+       "name": "Work"
+      },
+      {
+       "context": 8192,
+       "icon": "deepseek-color",
+       "id": "example/demo",
+       "kind": "model",
+       "label": "Example API",
+       "name": "Demo",
+       "provider": "example"
+      }
+     ]
+    }
+   },
+   {
+    "description": "Read models from the running gateway.",
+    "kind": "success",
+    "name": "connected-claude",
+    "params": {
+     "connectOnly": true,
+     "harness": "claude"
+    },
+    "result": {
+     "models": [
+      {
+       "id": "group/work",
+       "kind": "group",
+       "name": "Work"
+      },
+      {
+       "context": 8192,
+       "icon": "deepseek-color",
+       "id": "example/demo",
+       "kind": "model",
+       "label": "Example API",
+       "name": "Demo",
+       "provider": "example"
+      }
+     ]
+    }
+   },
+   {
+    "description": "Read models from the running gateway.",
+    "kind": "success",
+    "name": "connected-pi",
+    "params": {
+     "connectOnly": true,
+     "harness": "pi"
+    },
+    "result": {
+     "models": [
+      {
+       "id": "group/work",
+       "kind": "group",
+       "name": "Work"
+      },
+      {
+       "context": 8192,
+       "icon": "deepseek-color",
+       "id": "example/demo",
+       "kind": "model",
+       "label": "Example API",
+       "name": "Demo",
+       "provider": "example"
+      }
+     ]
+    }
+   },
+   {
+    "description": "Read models from the running gateway.",
+    "kind": "success",
+    "name": "connected-jev",
+    "params": {
+     "connectOnly": true,
+     "harness": "jev"
+    },
+    "result": {
+     "models": [
+      {
+       "id": "group/work",
+       "kind": "group",
+       "name": "Work"
+      },
+      {
+       "context": 8192,
+       "icon": "deepseek-color",
+       "id": "example/demo",
+       "kind": "model",
+       "label": "Example API",
+       "name": "Demo",
+       "provider": "example"
+      }
+     ]
     }
    },
    {
@@ -15012,6 +15721,57 @@
     "name": "unavailable",
     "params": {
      "tool": "pi"
+    }
+   },
+   {
+    "description": "Magpie is installed without a user service.",
+    "kind": "success",
+    "name": "magpie-unregistered",
+    "params": {
+     "tool": "magpie"
+    },
+    "result": {
+     "automatic": false,
+     "compatibility": "unknown",
+     "platform": "Linux/x86_64",
+     "service": "unregistered",
+     "state": "installed",
+     "tool": "magpie",
+     "version": "0.1.6569"
+    }
+   },
+   {
+    "description": "Inspect the selected command-line tool.",
+    "kind": "success",
+    "name": "codex",
+    "params": {
+     "tool": "codex"
+    },
+    "result": {
+     "automatic": false,
+     "compatibility": "unknown",
+     "platform": "Linux/x86_64",
+     "service": "on-demand",
+     "state": "installed",
+     "tool": "codex",
+     "version": "0.174.0"
+    }
+   },
+   {
+    "description": "Inspect the selected command-line tool.",
+    "kind": "success",
+    "name": "claude",
+    "params": {
+     "tool": "claude"
+    },
+    "result": {
+     "automatic": false,
+     "compatibility": "unknown",
+     "platform": "Linux/x86_64",
+     "service": "on-demand",
+     "state": "installed",
+     "tool": "claude",
+     "version": "2.0.0"
     }
    },
    {
@@ -19366,6 +20126,7 @@
         "object"
        ]
       },
+      "description": "Replaces the entire params map. Omit params to leave it unchanged. If the Agent has a registered machine, omit agent.device, supply that machine, or repeat the value stored at expectedRevision. The daemon writes the registered machine in the same update and rejects any other value with INVALID_ARGUMENT.",
       "properties": {
        "responsibility": {
         "description": "What the agent is responsible for, in the owner's words; shown on its card.",
@@ -20830,6 +21591,7 @@
         "type": "object"
        },
        "status": {
+        "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
         "minLength": 1,
         "type": "string"
        },
@@ -21452,6 +22214,21 @@
      "code": "MAIN_AGENT_UNDELETABLE",
      "dataSchema": null,
      "description": ""
+    },
+    {
+     "code": "ROUTINE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_EXISTS",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "TARGET_UNRESOLVED",
+     "dataSchema": null,
+     "description": ""
     }
    ],
    "httpBinding": {
@@ -21701,6 +22478,21 @@
     },
     {
      "code": "MAIN_AGENT_UNDELETABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "ROUTINE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "AGENT_EXISTS",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "TARGET_UNRESOLVED",
      "dataSchema": null,
      "description": ""
     },
@@ -22620,6 +23412,7 @@
         "type": "object"
        },
        "status": {
+        "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
         "minLength": 1,
         "type": "string"
        },
@@ -24080,6 +24873,7 @@
         "type": "object"
        },
        "status": {
+        "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
         "minLength": 1,
         "type": "string"
        },
@@ -24774,6 +25568,7 @@
         "type": "object"
        },
        "status": {
+        "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
         "minLength": 1,
         "type": "string"
        },
@@ -25701,6 +26496,7 @@
         "type": "object"
        },
        "status": {
+        "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
         "minLength": 1,
         "type": "string"
        },
@@ -26960,6 +27756,7 @@
          "type": "object"
         },
         "status": {
+         "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
          "minLength": 1,
          "type": "string"
         },
@@ -29418,6 +30215,443 @@
   },
   {
    "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "candidates": {
+        "items": {
+         "format": "uuid",
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "candidates"
+      ],
+      "type": "object"
+     },
+     "description": "Invalid input or ambiguous organization name."
+    },
+    {
+     "code": "AGENT_NOT_FOUND",
+     "dataSchema": null,
+     "description": "The Agent is unknown."
+    },
+    {
+     "code": "AGENT_NOT_ON_THIS_DEVICE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "deviceId": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "deviceId"
+      ],
+      "type": "object"
+     },
+     "description": "The Agent is on another device belonging to the owner. The ID is included if exactly one device matches."
+    },
+    {
+     "code": "ORG_SPACE_NOT_JOINED",
+     "dataSchema": null,
+     "description": "Organization membership is not active."
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "retryable": {
+        "const": true,
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "retryable"
+      ],
+      "type": "object"
+     },
+     "description": "Settings or membership are unavailable, or transferred settings still await adoption. Retry later."
+    },
+    {
+     "code": "ORG_ACTOR_TIMEOUT",
+     "dataSchema": null,
+     "description": "The organization actor did not reply in time."
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": "This operation requires local IPC."
+    },
+    {
+     "code": "AGENT_ERROR",
+     "dataSchema": null,
+     "description": "The local Agent registry could not be read."
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": true,
+   "name": "agent.org.add",
+   "owner": "daemon.agent",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "name": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "org": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "org"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "agentId": {
+      "pattern": "^a\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "changed": {
+      "type": "boolean"
+     },
+     "listed": {
+      "const": true,
+      "type": "boolean"
+     },
+     "org": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "spaceId": {
+      "format": "uuid",
+      "type": "string"
+     }
+    },
+    "required": [
+     "agentId",
+     "org",
+     "spaceId",
+     "listed",
+     "changed"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": "Invalid input or ambiguous organization name."
+    },
+    {
+     "code": "AGENT_NOT_FOUND",
+     "dataSchema": null,
+     "description": "The Agent is unknown."
+    },
+    {
+     "code": "AGENT_NOT_ON_THIS_DEVICE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "deviceId": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "deviceId"
+      ],
+      "type": "object"
+     },
+     "description": "The Agent is on another device belonging to the owner. The ID is included if exactly one device matches."
+    },
+    {
+     "code": "ORG_SPACE_NOT_JOINED",
+     "dataSchema": null,
+     "description": "Organization membership is not active."
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "retryable": {
+        "const": true,
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "retryable"
+      ],
+      "type": "object"
+     },
+     "description": "Settings or membership are unavailable, or transferred settings still await adoption. Retry later."
+    },
+    {
+     "code": "ORG_ACTOR_TIMEOUT",
+     "dataSchema": null,
+     "description": "The organization actor did not reply in time."
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": "This operation requires local IPC."
+    },
+    {
+     "code": "AGENT_ERROR",
+     "dataSchema": null,
+     "description": "The local Agent registry could not be read."
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": false,
+   "name": "agent.org.list",
+   "owner": "daemon.agent",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "name": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "agentId": {
+      "pattern": "^a\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "orgs": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "listed": {
+         "type": "boolean"
+        },
+        "org": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "spaceId": {
+         "format": "uuid",
+         "type": "string"
+        }
+       },
+       "required": [
+        "org",
+        "spaceId",
+        "listed"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     }
+    },
+    "required": [
+     "agentId",
+     "orgs"
+    ],
+    "type": "object"
+   },
+   "retry": "safe"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "candidates": {
+        "items": {
+         "format": "uuid",
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "candidates"
+      ],
+      "type": "object"
+     },
+     "description": "Invalid input or ambiguous organization name."
+    },
+    {
+     "code": "AGENT_NOT_FOUND",
+     "dataSchema": null,
+     "description": "The Agent is unknown."
+    },
+    {
+     "code": "AGENT_NOT_ON_THIS_DEVICE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "deviceId": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "deviceId"
+      ],
+      "type": "object"
+     },
+     "description": "The Agent is on another device belonging to the owner. The ID is included if exactly one device matches."
+    },
+    {
+     "code": "ORG_SPACE_NOT_JOINED",
+     "dataSchema": null,
+     "description": "Organization membership is not active."
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "retryable": {
+        "const": true,
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "retryable"
+      ],
+      "type": "object"
+     },
+     "description": "Settings or membership are unavailable, or transferred settings still await adoption. Retry later."
+    },
+    {
+     "code": "ORG_ACTOR_TIMEOUT",
+     "dataSchema": null,
+     "description": "The organization actor did not reply in time."
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": "This operation requires local IPC."
+    },
+    {
+     "code": "AGENT_ERROR",
+     "dataSchema": null,
+     "description": "The local Agent registry could not be read."
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": true,
+   "name": "agent.org.remove",
+   "owner": "daemon.agent",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "name": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "org": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "org"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "agentId": {
+      "pattern": "^a\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "changed": {
+      "type": "boolean"
+     },
+     "listed": {
+      "const": false,
+      "type": "boolean"
+     },
+     "org": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "spaceId": {
+      "format": "uuid",
+      "type": "string"
+     }
+    },
+    "required": [
+     "agentId",
+     "org",
+     "spaceId",
+     "listed",
+     "changed"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
     "local-operator",
     "bound-agent"
    ],
@@ -30768,6 +32002,7 @@
         "type": "object"
        },
        "status": {
+        "description": "online or offline for presence; deleting while a confirmed deletion is in progress, which clients show ahead of runState.",
         "minLength": 1,
         "type": "string"
        },
@@ -30909,6 +32144,16 @@
      "code": "USER_AGENT_IMMUTABLE",
      "dataSchema": null,
      "description": "The named agent is the owner's user agent, which is never administered; no data payload."
+    },
+    {
+     "code": "AGENT_HOME_ACCESS_FAILED",
+     "dataSchema": null,
+     "description": "The Agent's private workspace failed its check; no setting was changed and the message states the reason; no data payload."
+    },
+    {
+     "code": "ORG_SOURCE_UNREACHABLE",
+     "dataSchema": null,
+     "description": "The cell cannot be written because the organization source is unavailable; no setting was changed; no data payload."
     }
    ],
    "httpBinding": {
@@ -30951,11 +32196,13 @@
      "cleared": {
       "items": {
        "enum": [
+        "customDeny",
+        "customAllow",
         "harness",
         "modelBindings",
+        "cwd",
         "launchSpecs",
         "harnessArgs",
-        "cwd",
         "preferredHarness",
         "provider",
         "model",
@@ -30966,6 +32213,12 @@
       },
       "type": "array"
      },
+     "displayName": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
      "kept": {
       "items": {
        "enum": [
@@ -30975,6 +32228,7 @@
         "memory",
         "conversations",
         "groups",
+        "adapters",
         "main"
        ]
       },
@@ -30985,6 +32239,13 @@
      },
      "ok": {
       "const": true
+     },
+     "removedMembers": {
+      "items": {
+       "minLength": 1,
+       "type": "string"
+      },
+      "type": "array"
      },
      "reset": {
       "const": true
@@ -31002,9 +32263,11 @@
      "reset",
      "actor",
      "agent",
+     "displayName",
      "main",
      "stopped",
      "cleared",
+     "removedMembers",
      "kept"
     ],
     "type": "object"
@@ -31155,11 +32418,13 @@
      "clears": {
       "items": {
        "enum": [
+        "customDeny",
+        "customAllow",
         "harness",
         "modelBindings",
+        "cwd",
         "launchSpecs",
         "harnessArgs",
-        "cwd",
         "preferredHarness",
         "provider",
         "model",
@@ -31169,6 +32434,12 @@
        ]
       },
       "type": "array"
+     },
+     "displayName": {
+      "type": [
+       "string",
+       "null"
+      ]
      },
      "expiresAt": {
       "minimum": 0,
@@ -31183,6 +32454,7 @@
         "memory",
         "conversations",
         "groups",
+        "adapters",
         "main"
        ]
       },
@@ -31198,6 +32470,13 @@
       "minLength": 1,
       "type": "string"
      },
+     "removedMembers": {
+      "items": {
+       "minLength": 1,
+       "type": "string"
+      },
+      "type": "array"
+     },
      "running": {
       "type": "boolean"
      },
@@ -31210,12 +32489,14 @@
      "ok",
      "actor",
      "agent",
+     "displayName",
      "main",
      "operationId",
      "expiresAt",
      "summary",
      "running",
      "clears",
+     "removedMembers",
      "keeps"
     ],
     "type": "object"
@@ -38052,6 +39333,7 @@
         "object"
        ]
       },
+      "description": "Last upgrade result. UPGRADE_INTERRUPTED in code means a run ended without a result.",
       "properties": {},
       "type": [
        "object",
@@ -38087,6 +39369,13 @@
      },
      "pending": {
       "type": "boolean"
+     },
+     "retryAt": {
+      "description": "Scheduled retry time, or null when no retry is pending.",
+      "type": [
+       "string",
+       "null"
+      ]
      },
      "running": {
       "type": "boolean"
@@ -38150,6 +39439,7 @@
      "active",
      "pending",
      "nextRunAt",
+     "retryAt",
      "lastTriggeredAt",
      "lastTrigger",
      "lastExitCode",
@@ -38257,6 +39547,7 @@
           "object"
          ]
         },
+        "description": "Last upgrade result. UPGRADE_INTERRUPTED in code means a run ended without a result.",
         "properties": {},
         "type": [
          "object",
@@ -38290,6 +39581,13 @@
        "pending": {
         "type": "boolean"
        },
+       "retryAt": {
+        "description": "Scheduled retry time, or null when no retry is pending.",
+        "type": [
+         "string",
+         "null"
+        ]
+       },
        "running": {
         "type": "boolean"
        }
@@ -38299,6 +39597,7 @@
        "active",
        "pending",
        "nextRunAt",
+       "retryAt",
        "lastTriggeredAt",
        "lastTrigger",
        "lastExitCode",
@@ -40210,7 +41509,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     },
     {
      "code": "BLOCK_NOT_FOUND",
@@ -40533,7 +41832,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -41418,7 +42717,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -42878,7 +44177,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -43196,7 +44495,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     },
     {
      "code": "CALLER_NOT_AUTHORIZED",
@@ -43464,7 +44763,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -43812,6 +45111,11 @@
      "description": "the group document cannot be read or written now; retry the same call"
     },
     {
+     "code": "INBOX_CONTENT_INVALID",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "SUBMIT_OUTCOME_UNKNOWN",
      "dataSchema": {
       "additionalProperties": false,
@@ -43829,7 +45133,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -44152,7 +45456,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     },
     {
      "code": "CONVERSATION_NOT_FOUND",
@@ -44450,7 +45754,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     },
     {
      "code": "CONVERSATION_NOT_FOUND",
@@ -47761,6 +49065,26 @@
       "type": "object"
      },
      "description": "this conversation has no block with this id"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the feed write may or may not be saved; read the block state before writing again"
     }
    ],
    "httpBinding": {
@@ -48512,6 +49836,26 @@
      "description": "only recap blocks can be published to the feed"
     },
     {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the feed write may or may not be saved; read the block state before writing again"
+    },
+    {
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the stored state cannot be read or written now; retry the same call"
@@ -48774,6 +50118,26 @@
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the stored state cannot be read or written now; retry the same call"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the feed write may or may not be saved; read the block state before writing again"
     }
    ],
    "httpBinding": {
@@ -50495,6 +51859,26 @@
       "type": "object"
      },
      "description": "this conversation has no block with this id"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the feed write may or may not be saved; read the block state before writing again"
     }
    ],
    "httpBinding": {
@@ -52009,6 +53393,11 @@
      "code": "SESSION_SUPERSEDED",
      "dataSchema": null,
      "description": ""
+    },
+    {
+     "code": "INBOX_CONTENT_INVALID",
+     "dataSchema": null,
+     "description": ""
     }
    ],
    "httpBinding": null,
@@ -52123,6 +53512,11 @@
      "description": ""
     },
     {
+     "code": "INBOX_CONTENT_INVALID",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "INVALID_ARGUMENT",
      "dataSchema": {
       "additionalProperties": false,
@@ -52222,6 +53616,11 @@
     },
     {
      "code": "INBOX_BATCH_SPILL_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "INBOX_CONTENT_INVALID",
      "dataSchema": null,
      "description": ""
     },
@@ -52724,6 +54123,11 @@
      "code": "SESSION_SUPERSEDED",
      "dataSchema": null,
      "description": ""
+    },
+    {
+     "code": "INBOX_CONTENT_INVALID",
+     "dataSchema": null,
+     "description": ""
     }
    ],
    "httpBinding": null,
@@ -53026,6 +54430,11 @@
     },
     {
      "code": "SESSION_SUPERSEDED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "INBOX_CONTENT_INVALID",
      "dataSchema": null,
      "description": ""
     }
@@ -53551,6 +54960,11 @@
      "description": ""
     },
     {
+     "code": "INBOX_CONTENT_INVALID",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "MESSAGE_BODY_UNAVAILABLE",
      "dataSchema": {
       "additionalProperties": false,
@@ -53856,6 +55270,11 @@
      "description": ""
     },
     {
+     "code": "INBOX_CONTENT_INVALID",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "SUMMARY_REQUIRED",
      "dataSchema": {
       "additionalProperties": false,
@@ -54000,7 +55419,7 @@
       ],
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": null,
@@ -54236,6 +55655,11 @@
       "type": "object"
      },
      "description": ""
+    },
+    {
+     "code": "INBOX_CONTENT_INVALID",
+     "dataSchema": null,
+     "description": "the command was refused during content validation"
     },
     {
      "code": "SENDER_UNRESOLVED",
@@ -57308,7 +58732,7 @@
     {
      "code": "FORWARD_PROTOCOL",
      "dataSchema": null,
-     "description": ""
+     "description": "the saved network exposures cannot be read or have an unsupported format"
     }
    ],
    "httpBinding": {
@@ -57427,7 +58851,7 @@
     {
      "code": "FORWARD_PROTOCOL",
      "dataSchema": null,
-     "description": ""
+     "description": "the saved network exposures cannot be read or have an unsupported format"
     }
    ],
    "httpBinding": {
@@ -57648,7 +59072,8 @@
          "enum": [
           "SERVICE_NOT_AUTHORIZED",
           "SERVICE_NOT_REGISTERED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "SUBMIT_OUTCOME_UNKNOWN"
          ]
         },
         "grantId": {
@@ -60242,6 +61667,22 @@
      "description": "The organization actor did not finish within the wait budget. The operation outcome is unknown."
     },
     {
+     "code": "ORGFS_SPACES_FULL",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "spaceId": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "spaceId"
+      ],
+      "type": "object"
+     },
+     "description": "this device already syncs as many spaces as its transport can hold"
+    },
+    {
      "code": "invalid-argument",
      "dataSchema": {
       "additionalProperties": false,
@@ -60346,6 +61787,9 @@
         "type": "string"
        },
        "message": {
+        "type": "string"
+       },
+       "reason": {
         "type": "string"
        },
        "spaceId": {
@@ -60740,7 +62184,7 @@
     {
      "code": "FORWARD_PROTOCOL",
      "dataSchema": null,
-     "description": "the forwarding sidecar exited or closed its pipe"
+     "description": "the forwarding sidecar was overloaded, exited, closed its pipe, sent an invalid reply or reported an unspecified failure"
     },
     {
      "code": "SIDECAR_PROTOCOL_MISMATCH",
@@ -60813,6 +62257,10 @@
       "type": "integer"
      },
      "irreversible": {
+      "type": "boolean"
+     },
+     "mailboxClosePending": {
+      "description": "True on a completed deletion when a durable mailbox close is pending in the background.",
       "type": "boolean"
      },
      "migrationDoc": {
@@ -61032,6 +62480,9 @@
         "type": "string"
        },
        "message": {
+        "type": "string"
+       },
+       "reason": {
         "type": "string"
        },
        "spaceId": {
@@ -61298,6 +62749,9 @@
        "message": {
         "type": "string"
        },
+       "reason": {
+        "type": "string"
+       },
        "spaceId": {
         "type": "string"
        }
@@ -61353,8 +62807,38 @@
     },
     {
      "code": "SERVICE_UNAVAILABLE",
-     "dataSchema": null,
-     "description": "the mailbox service is unavailable"
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "phase": {
+        "enum": [
+         "discovery",
+         "token",
+         "mailbox",
+         "local-state",
+         "daemon"
+        ],
+        "type": "string"
+       },
+       "reason": {
+        "enum": [
+         "timeout",
+         "unreachable",
+         "refused",
+         "invalid-response",
+         "unavailable",
+         "unexpected"
+        ],
+        "type": "string"
+       }
+      },
+      "required": [
+       "phase",
+       "reason"
+      ],
+      "type": "object"
+     },
+     "description": "a mailbox step failed: phases discovery, token and mailbox are requests to the issuer, local-state is this device's mailbox records, and daemon is an unexpected error; no data means the service is not configured"
     },
     {
      "code": "ORG_REQUEST_AUTHORITY_CHANGED",
@@ -61535,6 +63019,11 @@
      "description": "the link or its tailnet invite expired"
     },
     {
+     "code": "INVITE_WITHDRAWN",
+     "dataSchema": null,
+     "description": "the device approval was withdrawn and a new link is needed"
+    },
+    {
      "code": "INVITE_INVALID",
      "dataSchema": null,
      "description": "the invitation is invalid or was issued with a recipient on v2"
@@ -61694,6 +63183,22 @@
      "description": "the forwarding reconcile a bootstrap step's redial waited on failed without a typed code; the wire data names the reconcile reason"
     },
     {
+     "code": "ORGFS_SPACES_FULL",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "spaceId": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "spaceId"
+      ],
+      "type": "object"
+     },
+     "description": "this device already syncs as many spaces as its transport can hold"
+    },
+    {
      "code": "no-holder-online",
      "dataSchema": {
       "additionalProperties": false,
@@ -61817,6 +63322,9 @@
        "message": {
         "type": "string"
        },
+       "reason": {
+        "type": "string"
+       },
        "spaceId": {
         "type": "string"
        }
@@ -61897,6 +63405,11 @@
      "description": "the invitation mailbox is closed"
     },
     {
+     "code": "INVITE_SUPERSEDED",
+     "dataSchema": null,
+     "description": "this device is using a newer invitation"
+    },
+    {
      "code": "ORG_REQUEST_AUTHORITY_CHANGED",
      "dataSchema": null,
      "description": "the invitation authority changed"
@@ -61911,6 +63424,10 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "earlierRequest": {
+        "description": "an earlier join request of this device is still being answered; join again with the same link after the delay, at most once",
+        "type": "boolean"
+       },
        "requestId": {
         "minLength": 1,
         "type": "string"
@@ -61926,7 +63443,7 @@
       ],
       "type": "object"
      },
-     "description": "check this same invitation with org.join after the indicated delay"
+     "description": "check this same invitation with org.join after the indicated delay; with earlierRequest an earlier request of this device is still being answered, wait that long and then join with the same link once more"
     },
     {
      "code": "MEMBER_REVOKED",
@@ -62052,6 +63569,11 @@
      "code": "SERVICE_UNAVAILABLE",
      "dataSchema": null,
      "description": "invitation service unavailable"
+    },
+    {
+     "code": "INVITE_WITHDRAWN",
+     "dataSchema": null,
+     "description": "the device approval was withdrawn and a new link is needed"
     }
    ],
    "httpBinding": {
@@ -62801,6 +64323,9 @@
        "message": {
         "type": "string"
        },
+       "reason": {
+        "type": "string"
+       },
        "spaceId": {
         "type": "string"
        }
@@ -63088,6 +64613,9 @@
         "type": "string"
        },
        "message": {
+        "type": "string"
+       },
+       "reason": {
         "type": "string"
        },
        "spaceId": {
@@ -64143,6 +65671,11 @@
      "code": "ORG_NETWORK_ERROR",
      "dataSchema": null,
      "description": "an unexpected org-network failure"
+    },
+    {
+     "code": "INVALID_STATUS",
+     "dataSchema": null,
+     "description": "the membership status is incomplete or malformed"
     }
    ],
    "httpBinding": {
@@ -64477,6 +66010,9 @@
        "message": {
         "type": "string"
        },
+       "reason": {
+        "type": "string"
+       },
        "spaceId": {
         "type": "string"
        }
@@ -64580,6 +66116,22 @@
       "type": "object"
      },
      "description": "The organization actor did not finish within the wait budget. The operation outcome is unknown."
+    },
+    {
+     "code": "ORGFS_SPACES_FULL",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "spaceId": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "spaceId"
+      ],
+      "type": "object"
+     },
+     "description": "this device already syncs as many spaces as its transport can hold"
     },
     {
      "code": "invalid-argument",
@@ -64686,6 +66238,9 @@
         "type": "string"
        },
        "message": {
+        "type": "string"
+       },
+       "reason": {
         "type": "string"
        },
        "spaceId": {
@@ -65126,6 +66681,22 @@
      "description": "the forwarding reconcile a bootstrap step's redial waited on failed without a typed code; the wire data names the reconcile reason"
     },
     {
+     "code": "ORGFS_SPACES_FULL",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "spaceId": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "spaceId"
+      ],
+      "type": "object"
+     },
+     "description": "this device already syncs as many spaces as its transport can hold"
+    },
+    {
      "code": "no-holder-online",
      "dataSchema": {
       "additionalProperties": false,
@@ -65247,6 +66818,9 @@
         "type": "string"
        },
        "message": {
+        "type": "string"
+       },
+       "reason": {
         "type": "string"
        },
        "spaceId": {
@@ -65547,8 +67121,38 @@
     },
     {
      "code": "SERVICE_UNAVAILABLE",
-     "dataSchema": null,
-     "description": "the mailbox service is unavailable"
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "phase": {
+        "enum": [
+         "discovery",
+         "token",
+         "mailbox",
+         "local-state",
+         "daemon"
+        ],
+        "type": "string"
+       },
+       "reason": {
+        "enum": [
+         "timeout",
+         "unreachable",
+         "refused",
+         "invalid-response",
+         "unavailable",
+         "unexpected"
+        ],
+        "type": "string"
+       }
+      },
+      "required": [
+       "phase",
+       "reason"
+      ],
+      "type": "object"
+     },
+     "description": "a mailbox step failed: phases discovery, token and mailbox are requests to the issuer, local-state is this device's mailbox records, and daemon is an unexpected error; no data means the service is not configured"
     },
     {
      "code": "RATE_LIMITED",
@@ -65691,6 +67295,9 @@
        "message": {
         "type": "string"
        },
+       "reason": {
+        "type": "string"
+       },
        "spaceId": {
         "type": "string"
        }
@@ -65820,6 +67427,9 @@
         "type": "string"
        },
        "message": {
+        "type": "string"
+       },
+       "reason": {
         "type": "string"
        },
        "spaceId": {
@@ -66925,6 +68535,42 @@
       "type": "object"
      },
      "description": "orgfs runtime error"
+    },
+    {
+     "code": "ORGFS_SPACES_FULL",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "spaceId": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "spaceId"
+      ],
+      "type": "object"
+     },
+     "description": "this device already syncs as many spaces as its transport can hold"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -68271,6 +69917,26 @@
       "type": "object"
      },
      "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -68929,6 +70595,26 @@
      "description": "the space is stored in a layout this daemon does not open; see guide"
     },
     {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
+    },
+    {
      "code": "ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG",
      "dataSchema": {
       "additionalProperties": false,
@@ -69520,6 +71206,22 @@
       "type": "object"
      },
      "description": "orgfs runtime error"
+    },
+    {
+     "code": "ORGFS_SPACES_FULL",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "spaceId": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "spaceId"
+      ],
+      "type": "object"
+     },
+     "description": "this device already syncs as many spaces as its transport can hold"
     }
    ],
    "httpBinding": {
@@ -71202,6 +72904,26 @@
       "type": "object"
      },
      "description": "the space is stored in a layout this daemon does not open; see guide"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -71851,6 +73573,26 @@
       "type": "object"
      },
      "description": "the space is stored in a layout this daemon does not open; see guide"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -73155,6 +74897,26 @@
       "type": "object"
      },
      "description": "the space is stored in a layout this daemon does not open; see guide"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -73726,6 +75488,26 @@
       "type": "object"
      },
      "description": "the space is stored in a layout this daemon does not open; see guide"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     },
     {
      "code": "ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG",
@@ -74894,6 +76676,26 @@
       "type": "object"
      },
      "description": "the space is stored in a layout this daemon does not open; see guide"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -77113,6 +78915,13 @@
      "space_id": {
       "type": "string"
      },
+     "sync_blocked": {
+      "enum": [
+       "registrations-full",
+       "bind-failed",
+       null
+      ]
+     },
      "synced": {
       "type": [
        "boolean",
@@ -77125,7 +78934,8 @@
      "synced",
      "holders_online",
      "content_pending",
-     "rejected_updates"
+     "rejected_updates",
+     "sync_blocked"
     ],
     "type": "object"
    },
@@ -78806,6 +80616,26 @@
       "type": "object"
      },
      "description": "the space is stored in a layout this daemon does not open; see guide"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -88451,6 +90281,26 @@
      "code": "DAEMON_ERROR",
      "dataSchema": null,
      "description": ""
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the service grant write may or may not be saved; read the grant state before writing again"
     }
    ],
    "httpBinding": {
@@ -89694,6 +91544,26 @@
      "code": "DAEMON_ERROR",
      "dataSchema": null,
      "description": ""
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the service grant write may or may not be saved; read the grant state before writing again"
     }
    ],
    "httpBinding": {
@@ -89904,6 +91774,7 @@
         "unavailable"
        ]
       },
+      "description": "Completeness of each organization's agent list, by organization. ok: every current member's agent records arrived and were verified. partial: the listed agents are usable, but some may be missing or not yet verified. unavailable: the organization could not be read and none of its agents are listed.",
       "type": "object"
      },
      "targets": {
@@ -90919,6 +92790,26 @@
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "The owner-home device history could not be confirmed."
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the device write may or may not be saved; read device state before writing again"
     }
    ],
    "httpBinding": null,
@@ -92460,6 +94351,26 @@
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "The owner-home device history could not be confirmed."
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the device write may or may not be saved; read device state before writing again"
     }
    ],
    "httpBinding": null,
@@ -93046,6 +94957,10 @@
    "paramsSchema": {
     "additionalProperties": false,
     "properties": {
+     "connectOnly": {
+      "const": true,
+      "type": "boolean"
+     },
      "includeDirectory": {
       "type": "boolean"
      }
@@ -93508,6 +95423,10 @@
    "paramsSchema": {
     "additionalProperties": false,
     "properties": {
+     "connectOnly": {
+      "const": true,
+      "type": "boolean"
+     },
      "provider": {
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
       "type": "string"
@@ -94557,6 +96476,10 @@
    "paramsSchema": {
     "additionalProperties": false,
     "properties": {
+     "connectOnly": {
+      "const": true,
+      "type": "boolean"
+     },
      "harness": {
       "enum": [
        "claude",
@@ -96716,6 +98639,11 @@
      "description": ""
     },
     {
+     "code": "INBOX_CONTENT_INVALID",
+     "dataSchema": null,
+     "description": "the command was refused during content validation"
+    },
+    {
      "code": "INVALID_AGENT_NAME",
      "dataSchema": null,
      "description": ""
@@ -97555,7 +99483,7 @@
       "properties": {},
       "type": "object"
      },
-     "description": "the write may or may not be saved; read the conversation before writing again"
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     },
     {
      "code": "SUMMARY_REQUIRED",

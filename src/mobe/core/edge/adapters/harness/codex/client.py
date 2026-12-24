@@ -69,6 +69,7 @@ from mobe.core.edge.adapters.harness.codex.process import (
     resolve_codex_executable,
     _spawn_managed_codex,
     _thread_id,
+    encode_app_server_message,
 )
 from mobe.core.edge.adapters.harness.codex.app_server import (
     THREAD_START_TIMEOUT_SECONDS_DEFAULT,
@@ -715,7 +716,7 @@ class CodexAppServerClient(
         async def _write(self, message: dict[str, object]) -> None:
             process = self._require_running_process()
             assert process.stdin is not None
-            payload = json.dumps(message, separators=(",", ":")).encode("utf-8") + b"\n"
+            payload = encode_app_server_message(message) + b"\n"
             async with self._write_lock:
                 process.stdin.write(payload)
                 try:

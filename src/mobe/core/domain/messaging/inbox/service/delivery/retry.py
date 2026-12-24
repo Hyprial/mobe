@@ -1,7 +1,7 @@
 from __future__ import annotations
 import sqlite3
 from mobe.core.domain.messaging.alarm import Alarm, audience_for_sender
-from mobe.kernel import ipc_errors
+from mobe.kernel import ipc_errors, member_actor_parts, parse_agent_uri
 from mobe.core.domain.messaging.inbox.contracts.api  import (
     AckResult,
     FailureResult,
@@ -11,6 +11,7 @@ from mobe.core.domain.messaging.inbox.contracts.api  import (
     OutboxItem,
     SubmissionResult,
 )
+from mobe.core.domain.messaging.inbox.contracts.content import harness_failure_input_error
 from mobe.core.domain.messaging.inbox.links.pull  import (
     HoldReason,
     TerminalState,
@@ -207,12 +208,9 @@ class InboxServiceRetryMixin:
         contain credentials and therefore never crosses this boundary.
         """
 
-        if not failure_code or len(failure_code) > 200:
-            raise ValueError("failure_code must be a bounded non-empty string")
-        if max_attempts < 1:
-            raise ValueError("max_attempts must be positive")
-        if not backoff_ms or any(delay < 1 for delay in backoff_ms):
-            raise ValueError("backoff_ms must contain positive delays")
+        error = harness_failure_input_error(failure_code, max_attempts, backoff_ms)
+        if error is not None:
+            raise ValueError(error)
         now = self._now_ms() if now_ms is None else now_ms
         with self._db:
             prior = self._db.execute(
@@ -453,6 +451,9 @@ class InboxServiceRetryMixin:
         ).fetchone()
         if existing is not None:
             return AckResult(message.message_id, True)
+        refusal = self._retry_discarded(message) or self._deleting_refusal(message)
+        if refusal is not None:
+            return AckResult(message.message_id, False, refusal.code)
         if used + len(message.payload) > self.max_custody_bytes:
             return AckResult(message.message_id, False, "MAILBOX_CAPACITY_EXCEEDED")
         with self._db:
@@ -640,31 +641,43 @@ class InboxServiceRetryMixin:
             conversation_id=message.conversation_id,
             idempotency_key=message.idempotency_key,
         )
+    @_synchronized
+    def discard_retries(self, *, owner: str, machine: str, name: str, display: str | None, agent_id: str) -> None:
+        """Settle queued submissions and remove both holders in one transaction."""
+        now, reason = self._now_ms(), ipc_errors.TARGET_UNRESOLVED
+        with self._db:
+            for table in ("outbox", "custody"):
+                for row in self._db.execute(f"SELECT * FROM {table}").fetchall():  # noqa: S608
+                    parsed = parse_agent_uri(row["recipient"])
+                    if parsed is not None and parsed[:2] != (owner, machine):
+                        continue
+                    segment = parsed[2] if parsed else row["recipient"]
+                    member = member_actor_parts(segment)
+                    if (member[0] if member else segment) not in {name, display, agent_id}:
+                        continue
+                    holder = row["mailbox_node"] if table == "custody" else None
+                    self._retry_to_dlq_locked(row, reason, now, holder=holder, discarded=True)
+                    if table == "outbox":
+                        self._db.execute(
+                            "UPDATE actor_submission_receipts SET accepted = 0, queued = 0, code = ?, "
+                            "recorded_at_ms = ? WHERE message_id = ? AND queued = 1",
+                            (reason, now, row["message_id"]),
+                        )
+
+    def _retry_discarded(self, message: InboxMessage) -> SubmissionResult | None:
+        if self._db.execute(
+            "SELECT 1 FROM dlq WHERE message_id = ? AND discarded = json_array(?, ?)",
+            (message.message_id, message.sender, message.recipient),
+        ).fetchone() is not None:
+            return SubmissionResult(message.message_id, False, code=ipc_errors.TARGET_UNRESOLVED)
+        return None
+
     def _custody_to_dlq(self, row: sqlite3.Row, reason: str, now_ms: int) -> None:
         """Mailbox-side twin of ``_outbox_to_dlq``: evict, but observably."""
 
         message = self._row_message(row)
         with self._db:
-            self._record_terminal(
-                message,
-                state=TerminalState.EXPIRED,
-                reason=reason,
-                now_ms=now_ms,
-                holder=str(row["mailbox_node"]),
-            )
-            self._db.execute(
-                "INSERT INTO dlq(message_id, owner, payload, reason, failed_at_ms) VALUES (?, ?, ?, ?, ?)",
-                (
-                    message.message_id,
-                    row["mailbox_node"],
-                    message.payload,
-                    reason,
-                    now_ms,
-                ),
-            )
-            self._db.execute(
-                "DELETE FROM custody WHERE message_id = ?", (message.message_id,)
-            )
+            self._retry_to_dlq_locked(row, reason, now_ms, holder=str(row["mailbox_node"]))
         self._emit_failure(message, reason)
     def _enforce_hold_capacity(self, table: str, now_ms: int) -> None:
         """Cap how many unfetched messages one holder keeps (section 6).
@@ -706,6 +719,13 @@ class InboxServiceRetryMixin:
         from deleting a row owned by another sender.
         """
 
+        now = self._now_ms() if now_ms is None else now_ms
+        with self._db:
+            retired = self._retire_outbox_receipt_locked(sender, message_id, now)
+        _record_committed_change(self, retired)
+        return retired
+
+    def _retire_outbox_receipt_locked(self, sender: str, message_id: str, now: int) -> bool:
         row = self._db.execute(
             "SELECT * FROM outbox WHERE message_id = ? AND sender = ?",
             (message_id, sender),
@@ -715,19 +735,16 @@ class InboxServiceRetryMixin:
         message = self._row_message(row)
         if message.direct_user:
             return False
-        confirmed_at_ms = self._now_ms() if now_ms is None else now_ms
-        with self._db:
-            self._record_terminal(
-                message,
-                state=TerminalState.FETCHED,
-                reason=HoldReason.ACK_RECEIVED,
-                now_ms=confirmed_at_ms,
-            )
-            self._db.execute(
-                "DELETE FROM outbox WHERE message_id = ? AND sender = ?",
-                (message_id, sender),
-            )
-        _record_committed_change(self)
+        self._record_terminal(
+            message,
+            state=TerminalState.FETCHED,
+            reason=HoldReason.ACK_RECEIVED,
+            now_ms=now,
+        )
+        self._db.execute(
+            "DELETE FROM outbox WHERE message_id = ? AND sender = ?",
+            (message_id, sender),
+        )
         return True
     def _outbox_to_dlq(
         self,
@@ -761,24 +778,30 @@ class InboxServiceRetryMixin:
         local_notice: InboxMessage | None = None,
     ) -> None:
         """Apply the durable DLQ transition inside the caller's transaction."""
+        self._retry_to_dlq_locked(row, reason, now_ms)
+        if local_notice is not None:
+            self._persist_system_notice_locked(local_notice)
 
+    def _retry_to_dlq_locked(
+        self, row: sqlite3.Row, reason: str, now_ms: int, *,
+        holder: str | None = None, discarded: bool = False,
+    ) -> None:
         message = self._row_message(row)
         self._record_terminal(
             message,
             state=TerminalState.EXPIRED,
             reason=reason,
             now_ms=now_ms,
+            holder=holder,
         )
         self._db.execute(
-            "INSERT INTO dlq(message_id, owner, payload, reason, failed_at_ms) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (row["message_id"], row["sender"], row["payload"], reason, now_ms),
+            "INSERT INTO dlq(message_id, owner, payload, reason, failed_at_ms, discarded) "
+            "VALUES (?, ?, ?, ?, ?, CASE WHEN ? THEN json_array(?, ?) ELSE 0 END)",
+            (message.message_id, message.sender if holder is None else holder, row["payload"], reason, now_ms,
+             discarded, message.sender, message.recipient),
         )
-        self._db.execute(
-            "DELETE FROM outbox WHERE message_id = ?", (row["message_id"],)
-        )
-        if local_notice is not None:
-            self._persist_system_notice_locked(local_notice)
+        table = "outbox" if holder is None else "custody"
+        self._db.execute(f"DELETE FROM {table} WHERE message_id = ?", (row["message_id"],))  # noqa: S608
 
     def _receipt_committed(self, message: InboxMessage) -> None:
         """Notify human history subscribers without changing a committed outcome."""

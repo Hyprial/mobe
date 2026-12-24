@@ -9,6 +9,12 @@ from mobe.core.domain.messaging.inbox.contracts.api  import (
     InboxMessage,
     ReceiveResult,
 )
+from mobe.core.domain.messaging.inbox.contracts.content import (
+    ContentRefusalWarnings,
+    InboxContentInvalid,
+    require_sqlite_integer,
+    validate_command_content,
+)
 from mobe.core.domain.messaging.inbox.contracts.ports  import (
     AcceptCustodyCommand,
     AckMemberTurnCommand,
@@ -27,6 +33,7 @@ from mobe.core.domain.messaging.inbox.contracts.ports  import (
     BatchSnapshotCompleted,
     ClaimOriginCommand,
     CloseInboxCommand,
+    DiscardRetriesCommand,
     DismissSystemNoticeCommand,
     DrainSystemNoticesCommand,
     EmitAlarmCommand,
@@ -125,6 +132,7 @@ class DeliveryCustodyLifecycleMixin:
             node_id=node_id,
             service_options=service_options,
         )
+        self._content_warnings = ContentRefusalWarnings(self._service._alarm._safe_log)
         self._create_submission_receipts()
         self._refresh_projection()
     def __call__(self, command: object) -> None:
@@ -155,7 +163,49 @@ class DeliveryCustodyLifecycleMixin:
             finally:
                 self._service.close()
             raise
+    def _validate_deadlines(self, command: object) -> None:
+        service = self._service
+        status_retention = service.hold_policy.status_retention_ms
+        if isinstance(command, SettleHarnessFailureCommand) and not command.permanent:
+            now = service._now_ms() if command.now_ms is None else command.now_ms
+            require_sqlite_integer(now + max(command.backoff_ms) + service.durable_ttl_ms, "retry deadline")
+        elif isinstance(command, (SubmitMessageCommand, ReceiveMessageCommand, AcceptCustodyCommand)):
+            now = command.now_ms
+            if now is None or (isinstance(command, ReceiveMessageCommand) and command.message.intent == PROGRESS_INTENT):
+                return
+            ttl = service.custody_ttl_ms if isinstance(command, AcceptCustodyCommand) else service.durable_ttl_ms
+            hold_ttl = ttl if command.message.expires_at_ms is None else 0
+            dedup_ttl = service.dedup_window_ms if isinstance(command, ReceiveMessageCommand) else 0
+            require_sqlite_integer(now + max(hold_ttl, dedup_ttl, status_retention), "now_ms")
+        elif isinstance(command, RefreshHoldCommand) and command.now_ms is not None:
+            require_sqlite_integer(command.now_ms + service.durable_ttl_ms, "hold deadline")
+        elif isinstance(command, (RetryDueCommand, RetryCustodyCommand, PruneOutboxCommand, RetireOutboxReceiptCommand)):
+            if command.now_ms is not None:
+                require_sqlite_integer(command.now_ms + status_retention, "status deadline")
+
+    def _warn_ingress_content_refused(self, command: object, error: InboxContentInvalid) -> None:
+        if error.field is not None and isinstance(command, (
+            ReceiveMessageCommand, ReceiveProgressCommand, AcceptCustodyCommand, ReceiveSystemNoticeCommand,
+        )):
+            self._content_warnings.warn(type(command).__name__, error.code, error.field)
+
     def _handle(self, command: object) -> None:
+        try:
+            progress_payload = validate_command_content(command)
+            self._validate_deadlines(command)
+        except InboxContentInvalid as error:
+            self._warn_ingress_content_refused(command, error)
+            self._publish(
+                PortCommandRejected(
+                    correlation_id=command.correlation_id,
+                    domain="inbox",
+                    generation=self._generation,
+                    version=self._version,
+                    code=error.code,
+                    detail=str(error),
+                )
+            )
+            return
         self._reconcile_handoffs()
         if isinstance(command, SubmitMessageCommand):
             self._stage_submit(command)
@@ -409,7 +459,8 @@ class DeliveryCustodyLifecycleMixin:
             )
             return
         if isinstance(command, BatchSnapshotCommand):
-            captured_seq: list[int | None] = [None]
+            captured_seq: int | None = None
+            new_claim_ids: tuple[str, ...] = ()
             claim_filter = None
             if command.origin_claim is not None:
                 claimant = command.origin_claim
@@ -417,12 +468,15 @@ class DeliveryCustodyLifecycleMixin:
                 def _batch_claim_filter(
                     messages: tuple[InboxMessage, ...],
                 ) -> tuple[InboxMessage, ...]:
-                    claimed = self._origin_claims.claim_origins(
-                        tuple(m.message_id for m in messages),
-                        claimant,
-                    )
-                    captured_seq[0] = claimed.claim_seq
-                    allowed = frozenset(claimed.claimed_ids)
+                    nonlocal captured_seq, new_claim_ids
+                    ids = tuple(m.message_id for m in messages)
+                    if command.require_all_members:
+                        allowed = frozenset(self._origin_claims.confirmable_origins(ids, claimant))
+                    else:
+                        claimed = self._origin_claims.claim_origins(ids, claimant)
+                        captured_seq = claimed.claim_seq
+                        new_claim_ids = claimed.new_claim_ids
+                        allowed = frozenset(claimed.claimed_ids)
                     return tuple(m for m in messages if m.message_id in allowed)
 
                 claim_filter = _batch_claim_filter
@@ -438,9 +492,12 @@ class DeliveryCustodyLifecycleMixin:
                     only=command.only,
                     mark_fetched=command.mark_fetched,
                     claim_filter=claim_filter,
+                    require_all_members=command.require_all_members,
                 )
-            if captured_seq[0] is not None:
-                selection = replace(selection, origin_claim_seq=captured_seq[0])
+            if captured_seq is not None:
+                selection = replace(
+                    selection, origin_claim_seq=captured_seq, new_origin_claim_ids=new_claim_ids,
+                )
             self._publish(
                 BatchSnapshotCompleted(
                     command.correlation_id,
@@ -451,7 +508,8 @@ class DeliveryCustodyLifecycleMixin:
             )
             return
         if isinstance(command, SubmitProgressCommand):
-            self._submit_progress(command)
+            assert progress_payload is not None
+            self._submit_progress(command, progress_payload)
             return
         if isinstance(command, ReceiveProgressCommand):
             received = self._service.receive_progress_event(command.message)
@@ -526,10 +584,11 @@ class DeliveryCustodyLifecycleMixin:
             )
             return
         if isinstance(command, ReleaseOriginClaimsCommand):
-            released = self._origin_claims.release_headless_claims(
+            released = self._origin_claims.release_claims(
                 command.message_ids,
                 owner_actor=command.owner_actor,
                 claim_seq=command.claim_seq,
+                session_ref=command.session_ref,
             )
             self._publish_bool(
                 command.correlation_id,
@@ -571,6 +630,14 @@ class DeliveryCustodyLifecycleMixin:
                 messages,
             )
             return
+        if isinstance(command, DiscardRetriesCommand):
+            self._service.discard_retries(
+                owner=command.owner, machine=command.machine, name=command.name,
+                display=command.display, agent_id=command.agent_id,
+            )
+            self._committed_version()
+            self._publish_bool(command.correlation_id, "discard_retries", True)
+            return
         if isinstance(command, PruneOutboxCommand):
             if not self._current_fence(command.generation, command.version):
                 self._reject_stale(command.correlation_id)
@@ -601,7 +668,7 @@ class DeliveryCustodyLifecycleMixin:
             self._emit_explicit_alarm(command)
             return
         if isinstance(command, ReassociateIoCompletion):
-            if self._receipts.is_settled(command.completion.receipt_token):
+            if not self._receipts.can_reassociate(command.completion.receipt_token):
                 return
             settled = self._reassociate_io_completion(command)
             self._acknowledge_completion(
@@ -609,6 +676,7 @@ class DeliveryCustodyLifecycleMixin:
                 CompletionReceiptState.SETTLED
                 if settled
                 else CompletionReceiptState.RETRY,
+                generation=command.generation,
             )
             return
         if isinstance(command, DispatchIoCompleted):
@@ -620,6 +688,7 @@ class DeliveryCustodyLifecycleMixin:
                 CompletionReceiptState.SETTLED
                 if settled
                 else CompletionReceiptState.RETRY,
+                generation=command.generation,
             )
             return
         if isinstance(command, DispatchIoFailed):
@@ -631,6 +700,7 @@ class DeliveryCustodyLifecycleMixin:
                 CompletionReceiptState.SETTLED
                 if settled
                 else CompletionReceiptState.RETRY,
+                generation=command.generation,
             )
             return
         if isinstance(command, GrantBodyReleaseCommand):
@@ -760,8 +830,10 @@ class DeliveryCustodyLifecycleMixin:
             )
         )
     def _reconcile_handoffs(self) -> None:
-        for correlation_id in self._handoffs.consume_all():
-            self._pending_io.pop(correlation_id, None)
+        for correlation_id, token in self._handoffs.consume_all():
+            pending = self._pending_io.get(correlation_id)
+            if pending is not None and pending.request.receipt_token == token:
+                del self._pending_io[correlation_id]
         self._refresh_claimed_projection()
 
     def _refresh_claimed_projection(self) -> None:

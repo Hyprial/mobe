@@ -48,7 +48,7 @@ for (const scenario of [
         process.stdout.write(
           `PASS actual-cli dev-tools ${scenario.name} driver=${scenario.driver} flag=${scenario.devTools} ` +
           `layer=${browser.layer} apiDocs=${browser.apiDocs} toolRequests=${browser.toolRequests} ` +
-          `docsStatus=${browser.docsStatus} attach=${browser.attachCalls}\n`,
+          `docsStatus=${browser.docsStatus} docsHandshakes=${browser.docsHandshakes}\n`,
         );
       } finally {
         if (gui !== null && gui.child.exitCode === null) await stopChild(gui.child);

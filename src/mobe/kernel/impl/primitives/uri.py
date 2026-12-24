@@ -33,6 +33,19 @@ from urllib.parse import quote, unquote
 
 AGENT_URI_PREFIX = "agent:"
 _AGENT_URI_SEGMENTS = 4
+ACCOUNT_INVITATION_PREFIXES = ("mobe://join#v4.", "mobe-invite:v4:", "v4.")
+
+
+def account_invitation_payload(value: object) -> str | None:
+    """Recognize an account invitation without decoding or validating it."""
+    if isinstance(value, str):
+        text = value.strip()
+        if len(text) > 1 and text[0] in ("'", '"') and text[-1] == text[0]:
+            text = text[1:-1].strip()
+        for prefix in ACCOUNT_INVITATION_PREFIXES:
+            if text.startswith(prefix):
+                return text[len(prefix):]
+    return None
 
 _FEISHU_USER_ID_SEGMENT = re.compile(r"u\.ou_[0-9a-f]{16,64}")
 _UUID_USER_ID_SEGMENT = re.compile(  # any UUID version

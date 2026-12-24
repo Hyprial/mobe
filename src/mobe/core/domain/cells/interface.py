@@ -1,11 +1,14 @@
 """Identity-checked local Cell storage and public cell governance operations."""
 
+from . import handle_service_grants
 from . import observability as cell_observation
 from .actor.contracts import CellDispatchEnvelope
 from .adapter_routing.index import (
     agent_adapter_bindings,
     agent_adapter_bindings_or_unknown,
 )
+from .documents.repair import CellDocuments
+from .org_agents import AgentCell, OrgAgentView, OrgBindings, SpaceAgents
 from .persistence.cache_identity import CellRuntimeUnavailable, committed_user_storage, open_identity_cache
 from .reconcile.effects import (
     CELL_MEMBER_EFFECT_NAMES,
@@ -18,7 +21,7 @@ from .runtime.agents import (
     is_user_agent_cell, owned_harness_members, refuse_external_launch,
     refuse_foreign_owner_launch, require_agent_cell,
 )
-from .runtime.layout import cell_filename, kind_directory
+from .runtime.layout import CELL_PATH_RULES
 from .user_agent.admin import refuse_user_agent_method
 from .user_agent.local_target import canonical_user_end
 from .user_agent.naming import (
@@ -30,23 +33,28 @@ from .user_agent.naming import (
 )
 
 __all__ = [
+    "AgentCell",
     "CELL_MEMBER_EFFECT_NAMES",
     "CELL_MEMBER_ENSURE",
     "CELL_MEMBER_POLICY_APPLY",
     "CELL_MEMBER_STOP",
+    "CELL_PATH_RULES",
     "CellDispatchEnvelope",
+    "CellDocuments",
     "CellRuntimeUnavailable",
+    "OrgAgentView",
+    "OrgBindings",
+    "SpaceAgents",
     "USER_AGENT_TEMPLATE",
     "agent_adapter_bindings",
     "agent_adapter_bindings_or_unknown",
     "canonical_user_end",
     "cell_cache_identity_conflict",
-    "cell_filename",
     "cell_observation",
     "committed_user_storage",
+    "handle_service_grants",
     "is_user_agent_address",
     "is_user_agent_cell",
-    "kind_directory",
     "open_identity_cache",
     "owned_harness_members",
     "refuse_external_launch",

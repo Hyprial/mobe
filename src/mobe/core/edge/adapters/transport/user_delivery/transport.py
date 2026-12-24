@@ -80,7 +80,10 @@ class ZenohUserDeliveryEndpoint:
             raise
 
     def _on_delivery(self, sample: DeliverySample) -> None:
-        request = decode_user_delivery(sample.payload)
+        try:
+            request = decode_user_delivery(sample.payload)
+        except (ValueError, RecursionError):
+            return
         if _user_sender(request.sender):
             return
         admission = self._authority.admit(request)
@@ -168,7 +171,10 @@ class ZenohUserDeliveryTransport:
         while time.monotonic() < deadline:
             timeout = min(0.2, max(0.01, deadline - time.monotonic()))
             for sample in self._session.get(receipt_key, timeout=timeout):
-                result = decode_user_result(sample.payload)
+                try:
+                    result = decode_user_result(sample.payload)
+                except (ValueError, RecursionError):
+                    continue
                 if result.message_id != request.message_id:
                     continue
                 self._safe_log(

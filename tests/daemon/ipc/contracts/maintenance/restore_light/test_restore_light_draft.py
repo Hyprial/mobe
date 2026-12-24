@@ -38,6 +38,8 @@ from mobe.kernel import (
     validate_method_specs,
 )
 
+from tests.support.application_port.daemon import FakeDaemonPort
+
 from .support import (
     INVALID_EXPECTED_EPOCHS,
     LEGACY_EXTENSION_PARAMS,
@@ -94,12 +96,11 @@ def test_catalog_probe_samples_the_same_live_readiness_inputs_without_changing_d
     app: Any = MinimalRestoreRouter(restoring=False, epoch="epoch-probe")
     registry = _standalone_registry()
     assert "catalogReadiness" not in registry.invoke(app, "ping", {})
-    app._onboarding_http_ready = lambda: True
-    app._inbox = object()
-    app._lark_client = None
+    app.has_onboarding_host = True
+    app.inbox_service_ready = True
     probe = registry.invoke(app, "ping", {"catalogReadiness": True})
     assert probe["catalogReadiness"] == {"onboarding": True, "inbox-service": True, "lark-service": False}
-    app._inbox = None
+    app.inbox_service_ready = False
     assert not registry.invoke(app, "ping", {"catalogReadiness": True})["catalogReadiness"]["inbox-service"]
 
 
@@ -123,12 +124,12 @@ def test_callbacks_preserve_call_signatures_and_shallow_copy_semantics() -> None
     ping_calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
     shutdown_received: list[Any] = []
 
-    class _SpyApp:
-        def _ipc_ping(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+    class _SpyApp(FakeDaemonPort):
+        def read_daemon_ping(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
             ping_calls.append((args, kwargs))
             return {"probe": True}
 
-        def _ipc_shutdown(self, params: Any) -> dict[str, Any]:
+        def request_daemon_shutdown(self, params: Any) -> dict[str, Any]:
             shutdown_received.append(params)
             params["mutatedInside"] = True
             return {"ok": True}
@@ -568,7 +569,7 @@ def test_standalone_registry_refuses_undeclared_closed_fields_without_leak(
             valid = app.handle("ping", {})
         else:
             app._request_stop = lambda source, sig=None: None  # type: ignore[method-assign]
-            valid = app._ipc_shutdown({})
+            valid = app.request_daemon_shutdown({})
 
     mutated = {**valid, "unexpectedTopLevel": marker}
     isolated = MethodRegistry.from_bindings(((spec, lambda _a, _p, **_: mutated),))

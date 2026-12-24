@@ -1,0 +1,22 @@
+mode today
+idle serial actors=16 thread_delta= 16 after_stop_delta= 0
+initial data=6 stale-write store=6 unavailable healthy_pairs=12 failures=0
+initial bad_messages= 4 rejected= 0 generation= 4 failures= 4 state= quarantined
+healthy writes after local quarantine=2/2
+PASS today
+mode naive
+initial data=6 stale-write store=6 unavailable healthy_pairs=12 failures=0
+initial bad_messages= 4 rejected= 0 generation= 4 failures= 4 state= quarantined
+FAIL healthy writes after shared quarantine=0/2 unavailable unavailable
+mode guard
+initial data=6 stale-write store=6 unavailable healthy_pairs=12 failures=0
+initial bad_messages= 6 rejected= 6 generation= 1 failures= 0 state= running
+initial pre_submit_errors=6 healthy_pairs=12 outstanding=0 failures=0
+initial forced_restart=1 in_flight_executions=1 further_store_errors=6 healthy_pairs=12 failures=1
+initial broken_spaces=1 unavailable=6 healthy_pairs=12 failures=1
+reopened data=6 stale-write store=6 unavailable healthy_pairs=12 failures=0
+reopened bad_messages= 6 rejected= 6 generation= 1 failures= 0 state= running
+reopened pre_submit_errors=6 healthy_pairs=12 outstanding=0 failures=0
+reopened forced_restart=1 in_flight_executions=1 further_store_errors=6 healthy_pairs=12 failures=1
+reopened broken_spaces=1 unavailable=6 healthy_pairs=12 failures=1
+PASS guard

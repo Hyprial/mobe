@@ -7,7 +7,6 @@
 # decided here.
 from __future__ import annotations
 from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
-from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import asyncio
 import contextlib
@@ -19,6 +18,7 @@ from pathlib import Path
 import pytest
 from mobe.core.edge.adapters.harness.codex import _managed_process_group, _spawn_managed_codex, CodexAppServerClient, _OwnedProcessGroup, _process_birth_identity
 from mobe.core.runtime.harness.streaming import StreamingTurnProcess
+from tests.support.actor_hosts import new_actor_host
 
 from ..support import (
     _FakeWindowsProcessGroup,
@@ -402,7 +402,7 @@ def test_process_stop_before_spawn_rejects_late_generation_within_deadline(
         "mobe.core.edge.adapters.harness.codex.process.asyncio.create_subprocess_exec", delayed_spawn
     )
     monkeypatch.setattr("mobe.core.edge.adapters.harness.codex.client.PROCESS_STOP_TIMEOUT_SECONDS", 0.1)
-    process = fake_process("complete")
+    process = fake_process("complete", actor_host=new_actor_host())
     stop_error: list[BaseException] = []
 
     def stop() -> None:
@@ -449,7 +449,7 @@ def test_process_stop_during_identity_rejects_generation_within_deadline(
 
     monkeypatch.setattr("mobe.core.edge.adapters.harness.codex.process._process_birth_identity", delayed_identity)
     monkeypatch.setattr("mobe.core.edge.adapters.harness.codex.client.PROCESS_STOP_TIMEOUT_SECONDS", 0.1)
-    process = fake_process("complete")
+    process = fake_process("complete", actor_host=new_actor_host())
     stop_error: list[BaseException] = []
 
     def stop() -> None:
@@ -480,15 +480,19 @@ def test_process_stop_during_identity_rejects_generation_within_deadline(
             _kill_group(pid)
 
 
-def test_repeated_process_stop_finishes_an_incomplete_forced_cleanup() -> None:
+@pytest.mark.parametrize("releases", [True, False])
+def test_repeated_process_stop_finishes_an_incomplete_forced_cleanup(releases: bool) -> None:
+    """The second forced stop is what frees the client; one that frees nothing still fails."""
+
     entered = threading.Event()
     release = threading.Event()
-    force_calls = 0
+    released: list[bool] = []
+    alive_when_forced: list[bool] = []
 
     class BlockedClient:
         async def __aenter__(self):
             entered.set()
-            assert await asyncio.to_thread(release.wait, 2.0)
+            released.append(await asyncio.to_thread(release.wait, 30.0))
             return self
 
         async def __aexit__(self, *_args: object) -> None:
@@ -505,9 +509,9 @@ def test_repeated_process_stop_finishes_an_incomplete_forced_cleanup() -> None:
             return None
 
     def force_stop() -> None:
-        nonlocal force_calls
-        force_calls += 1
-        if force_calls >= 2:
+        alive_when_forced.append(process._thread.is_alive())
+        if len(alive_when_forced) == 2 and releases:
+            process._force_stop_join_seconds = process._stop_timeout_seconds = 2.0
             release.set()
 
     process = StreamingTurnProcess(
@@ -517,21 +521,32 @@ def test_repeated_process_stop_finishes_an_incomplete_forced_cleanup() -> None:
         thread_name="test-repeat-stop",
         stop_timeout_seconds=0.01,
         force_stop=force_stop,
-        force_stopped=lambda: force_calls >= 2,
+        force_stopped=lambda: len(alive_when_forced) >= 2,
         force_stop_join_seconds=0.1,
-    actor_host_fallback=standalone_actor_host_registry)
+        actor_host=new_actor_host(),
+    )
     try:
         assert entered.wait(2.0)
         with pytest.raises(RuntimeError, match="did not stop"):
             process.stop()
+        assert released == []
 
-        process.stop()
-
-        assert force_calls == 2
-        assert not process._thread.is_alive()
+        if releases:
+            process.stop()
+            assert released == [True]
+            assert not process._thread.is_alive()
+            assert process._turn_runtime_drained.is_set()
+        else:
+            with pytest.raises(RuntimeError, match="did not stop after forced cleanup"):
+                process.stop()
+            assert released == []
+            assert process._thread.is_alive()
+        assert alive_when_forced == [True, True]
     finally:
         release.set()
         process._thread.join(2.0)
+        if not process._turn_runtime_drained.is_set():
+            process._turn_runtime.drain(2.0)
 
 
 def test_thread_start_timeout_still_fails_closed_with_the_method_named(

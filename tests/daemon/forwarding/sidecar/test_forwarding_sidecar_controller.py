@@ -47,6 +47,67 @@ def _up(tmp_path: Path) -> dict[str, object]:
     }
 
 
+@pytest.mark.parametrize('op', ['org-roster-evidence', 'org-roster-seal', 'org-roster-open'])
+def test_reject_empty_local_roster_result(tmp_path: Path, op: str) -> None:
+    receipt = tmp_path / 'commands.jsonl'
+    controller = ForwardingSidecarController(
+        (sys.executable, str(FIXTURE)), _up(tmp_path),
+        environ={'FAKE_FORWARD_RECEIPT': str(receipt), 'FAKE_INVALID_ORG_RESULT': '1'},
+    )
+    try:
+        assert controller.org_read_local_capable
+        with pytest.raises(ForwardingSidecarError) as exc:
+            controller.membership_request(op, {})
+        assert exc.value.code == 'BAD_REQUEST'
+        assert controller.status() == ((), {})
+        assert [json.loads(line)['op'] for line in receipt.read_text().splitlines()] == ['up', op, 'status']
+    finally:
+        controller.close()
+
+
+def test_old_sidecar_never_receives_local_roster_commands(tmp_path: Path) -> None:
+    receipt = tmp_path / 'commands.jsonl'
+    controller = ForwardingSidecarController(
+        (sys.executable, str(FIXTURE)), _up(tmp_path),
+        environ={'FAKE_FORWARD_RECEIPT': str(receipt)},
+    )
+    try:
+        assert controller.org_read_local_capable is False
+        for op in ('org-roster-evidence', 'org-roster-seal', 'org-roster-open'):
+            with pytest.raises(ForwardingSidecarError) as exc:
+                controller.membership_request(op, {})
+            assert exc.value.code == 'PEER_UPGRADE_REQUIRED'
+        assert controller.status() == ((), {})
+        assert [json.loads(line)['op'] for line in receipt.read_text().splitlines()] == ['up', 'status']
+    finally:
+        controller.close()
+
+
+def test_old_sidecar_startup_drops_retired_read_and_answers_roster(tmp_path: Path) -> None:
+    receipt = tmp_path / "commands.jsonl"
+    calls = []
+
+    def roster(*args):
+        calls.append(args)
+        return {"seats": []}
+
+    controller = ForwardingSidecarController(
+        (sys.executable, str(FIXTURE)), _up(tmp_path),
+        environ={"FAKE_FORWARD_RECEIPT": str(receipt), "FAKE_FORWARD_STARTUP_CALLBACKS": "1"},
+        dm_roster_source=roster,
+    )
+    try:
+        assert controller.status() == ((), {})
+        assert calls == [("root", "child", "peer", {})]
+        commands = [json.loads(line) for line in receipt.read_text().splitlines()]
+        assert [cmd["op"] for cmd in commands] == ["up", "dm-roster-description", "status"]
+        assert commands[1] == {
+            "v": 8, "op": "dm-roster-description", "requestId": "dm-2", "description": {"seats": []},
+        }
+    finally:
+        controller.close()
+
+
 def test_controller_owns_v5_process_and_exact_map_lifecycle(tmp_path: Path, forwarding_slots) -> None:
     receipt = tmp_path / "receipt.jsonl"
     up = _up(tmp_path)
@@ -100,7 +161,8 @@ def test_invalid_forwarding_values_are_rejected_locally_without_buffering(
         with pytest.raises(ForwardingSidecarError, match="BAD_REQUEST"):
             getattr(controller, operation)(*arguments)
         assert time.monotonic() - started < 1.0
-        assert list(controller._response_buffer) == []  # noqa: SLF001
+        assert not controller._replies._waiters
+        assert controller._replies._untagged_waiter is None
         commands = [json.loads(line) for line in receipt.read_text().splitlines()]
         assert [item["op"] for item in commands] == ["up"]
     finally:

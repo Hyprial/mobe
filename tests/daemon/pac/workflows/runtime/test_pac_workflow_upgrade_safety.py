@@ -25,7 +25,7 @@ import mobe.core.domain.pac.graphs.authority as pac_authority
 import mobe.core.domain.pac.storage.legacy as legacy_workflows
 from mobe.kernel import ipc_errors
 from mobe.core.app.application import DaemonApplication
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.core.domain.pac.storage.legacy import cutover
 from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
@@ -806,8 +806,9 @@ def _check_cleanup_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: s
         assert any(is_cleanup(event) for event in events), "injected workflow cleanup event missing"
 
 
-def test_remote_constructor_partial_failure_cleans_wire(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, actor_host,
+@pytest.mark.parametrize("broken_step", [None, "stop", "drain"])
+def test_remote_constructor_partial_failure_cleans_every_owner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, actor_host, broken_step: str | None,
 ) -> None:
     database = tmp_path / "pac-graph.sqlite3"
     from mobe.core.domain.pac.storage.store import PacGraphStore
@@ -819,23 +820,35 @@ def test_remote_constructor_partial_failure_cleans_wire(
         def __init__(self, *_args: Any) -> None:
             pass
 
+        def _step(self, name: str) -> None:
+            wire_events.append(name)
+            if name == broken_step:
+                raise RuntimeError(f"{name} failed")
+
         def stop(self) -> None:
-            wire_events.append("stop")
+            self._step("stop")
 
         def drain(self, _timeout: float) -> bool:
-            wire_events.append("drain")
+            self._step("drain")
             return True
 
-    class Thread:
-        def __init__(self, **_kwargs: Any) -> None:
-            pass
-
+    class Thread(threading.Thread):
         def start(self) -> None:
             raise RuntimeError("thread start failed")
 
-        def join(self, _timeout: float) -> None:
-            wire_events.append("join")
+    class Host:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(actor_host, name)
 
+        def spawn(self, spec: Any) -> Any:
+            cells.append(actor_host.spawn(spec))
+            return cells[-1]
+
+    def effect_threads() -> int:
+        return sum(t.name.startswith("pac-remote-effect") for t in threading.enumerate())
+
+    cells: list[Any] = []
+    before = effect_threads()
     real_threading = remote_workflow.threading
 
     class _ThreadingProxy:
@@ -852,7 +865,7 @@ def test_remote_constructor_partial_failure_cleans_wire(
         _dispatch_service_actor="agent:owner:node:daemon",
         _workflow_service=object(),
         _agent_session_domains=SimpleNamespace(
-            actor_hosts=SimpleNamespace(host_for=lambda _owner: actor_host),
+            actor_hosts=SimpleNamespace(host_for=lambda _owner: Host()),
         ),
     )
     monkeypatch.setattr(remote_workflow, "RemoteWire", Wire)
@@ -861,7 +874,9 @@ def test_remote_constructor_partial_failure_cleans_wire(
     monkeypatch.setattr(remote_workflow, "threading", _ThreadingProxy())
     with pytest.raises(RuntimeError, match="thread start failed"):
         remote_workflow.RemoteWorkflow(application, object())
-    assert wire_events == ["stop", "drain", "join"]
+    assert wire_events == ["stop", "drain"]
+    assert effect_threads() == before
+    assert [cell.snapshot().state.value for cell in cells] == ["stopped"]
 
 
 def test_healthy_startup_keeps_all_workflow_services(

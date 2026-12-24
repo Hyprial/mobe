@@ -11,7 +11,8 @@ from mobe.core.app.application.onboarding.service import BootstrapOnboardingGate
 from mobe.core.app.user_key.issuer import bridge
 from mobe.core.app.user_key.issuer.client import IssuerError
 from mobe.core.app.user_key.login_key import ensure_login_user_key
-from mobe.identity import IdentityTransactionLock, UserKey, machine_fingerprint
+from mobe.kernel import machine_identity, MachineIdentity
+from mobe.identity import IdentityTransactionLock, UserKey
 from mobe.core.app.user_key.issuer.bridge import login_user_key_step, user_key_binding
 
 
@@ -114,7 +115,10 @@ def test_login_user_key_step_composes_profile_identity_and_binding(monkeypatch):
         clock=lambda: 12.5,
     )
 
-    result = step("/home", "/state", "owner", SimpleNamespace(owner="owner"))
+    result = step(
+        "/home", "/state", "owner", SimpleNamespace(owner="owner"),
+        MachineIdentity("known", "test", "fingerprint"),
+    )
 
     assert result == {"state": "bound", "code": None}
     assert identity.closed is True
@@ -138,7 +142,10 @@ def test_login_user_key_step_falls_back_to_local_key_when_profile_fails(monkeypa
         transport=SimpleNamespace(),
     )
 
-    assert step("/home", "/state", "owner", None) == {"state": "local", "code": None}
+    assert step(
+        "/home", "/state", "owner", None,
+        MachineIdentity("known", "test", "fingerprint"),
+    ) == {"state": "local", "code": None}
 
 
 OWNER = "alice@test.invalid"
@@ -204,7 +211,7 @@ def test_bootstrap_gateway_passes_the_identity_lock_to_the_binding_step(
     ensure_login_user_key(home, state_dir, OWNER, device)
     record = UserKey.Store(
         state_dir=state_dir, owner=OWNER, subject=SUBJECT,
-        device_uid=device.device_uid, fingerprint=machine_fingerprint(),
+        device_uid=device.device_uid, identity=machine_identity(),
     ).load_for_signing()
     identity.public_key = record.public_key
 

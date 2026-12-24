@@ -6,7 +6,7 @@ Decision record (org-members batch 1, 2026-11-02)
   live in the legacy router; closing the family would turn them all into
   ``METHOD_NOT_FOUND``.
 - Both handlers forward to the existing implementations instead of copying
-  their logic: ``ipc_org_list`` for the read, ``app._ipc_org_fetch`` for the
+  their logic: ``ipc_org_list`` for the read, ``app.fetch_org_context`` for the
   write.  The declarations describe what those handlers already return.
 - ``org.fetch`` is a write: it stages candidates in this node's org-context
   store.  It is declared ``mutates=True``/``retry=never``.  ``requestMode``
@@ -132,6 +132,7 @@ from mobe.kernel import (
     ipc_errors,
 )
 
+from ...ports import OrgPort
 from .membership import MEMBERSHIP_BINDINGS
 from .membership.schemas import LIST_RESULT
 from .acl import BATCH6_ACL_BINDINGS
@@ -160,7 +161,10 @@ from .wire import (
     AMBIGUOUS_SPACE_DATA as _AMBIGUOUS_SPACE_DATA,
     CREATE_ERRORS as _ORG_CREATE_ERRORS,
     EMPTY_PARAMS as _EMPTY_PARAMS,
+    INVITE_REDEMPTION_FIELDS as _INVITE_REDEMPTION_FIELDS,
+    NO_HOLDER_ONLINE_ERROR,
     ORG_ACTOR_TIMEOUT_ERROR,
+    SPACES_FULL_ERROR,
     UNAVAILABLE_DATA as _UNAVAILABLE_DATA,
     UNKNOWN_SPACE_DATA as _UNKNOWN_SPACE_DATA,
 )
@@ -392,26 +396,6 @@ _ORG_JOIN_RESULT = {
         "steps": {"type": "array", "items": _ORG_JOIN_STEP},
     },
     "required": ["org", "spaceId", "steps"],
-    "additionalProperties": False,
-}
-
-_INVITE_REDEMPTION_FIELDS = {
-    "status": {"type": "string"},
-    "missingStep": {"type": "string"},
-    "inviteId": {"type": "string"},
-}
-
-_NO_HOLDER_DATA = {
-    "type": "object",
-    "properties": {
-        "spaceId": {"type": "string"},
-        "reason": {"type": "string"},
-        "pages": {"type": "integer", "minimum": 0},
-        "requestBytes": {"type": "integer", "minimum": 0},
-        "responseBytes": {"type": "integer", "minimum": 0},
-        "elapsedMs": {"type": "integer", "minimum": 0},
-        **_INVITE_REDEMPTION_FIELDS,
-    },
     "additionalProperties": False,
 }
 
@@ -695,6 +679,7 @@ _ORG_JOIN_ERRORS = (
         description="workflow_sha256 does not match the embedded workflow",
     ),
     MethodError("INVITE_EXPIRED", description="the link or its tailnet invite expired"),
+    MethodError("INVITE_WITHDRAWN", description="the device approval was withdrawn and a new link is needed"),
     MethodError(
         "INVITE_INVALID",
         description="the invitation is invalid or was issued with a recipient on v2",
@@ -753,11 +738,8 @@ _ORG_JOIN_ERRORS = (
             "without a typed code; the wire data names the reconcile reason"
         ),
     ),
-    MethodError(
-        "no-holder-online",
-        _NO_HOLDER_DATA,
-        description="no other device holding a space answered within the join budget",
-    ),
+    SPACES_FULL_ERROR,
+    NO_HOLDER_ONLINE_ERROR,
     MethodError(
         "not-a-member",
         _NOT_A_MEMBER_DATA,
@@ -838,7 +820,7 @@ def _checked_method(confirmation: bool):
             MethodError(ipc_errors.INVALID_ARGUMENT, description="invalid invitation request"),
             MethodError("INVITE_INVALID", description="check the invitation again"),
             MethodError(ipc_errors.SERVICE_UNAVAILABLE, description="invitation service unavailable"),
-        ),
+        ) + tuple(error for error in _ORG_JOIN_ERRORS if confirmation and error.code == "INVITE_WITHDRAWN"),
         mode="unary", mutates=confirmation, retry=retry,
         audience=("local-operator",),
         http_exposed=True, http_binding=HttpBinding(IdentityBinding("none")),
@@ -939,12 +921,12 @@ def org_list(
 
 
 def org_fetch(
-    app: Any,
+    app: OrgPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    handler = getattr(app, "_ipc_org_fetch", None)
+    handler = app.fetch_org_context
     if handler is None:
         raise DaemonRequestError(
             ipc_errors.DAEMON_NOT_READY, "org-context fetch is not wired"

@@ -22,6 +22,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
+from mobe.core.domain.cells.kinds.user.interface import MailboxCapabilityMissing
+from mobe.identity import MailboxError
+
+from .store import MailboxStoreError
+
 DEFAULT_MAX_APPROVALS_PER_24H = 50
 DEFAULT_CLOCK_SKEW_MS = 30_000
 
@@ -62,6 +67,34 @@ class MailboxReplyTerminal(Exception):
         super().__init__(code)
         self.code = code
         self.status = status
+
+
+_ISSUER_STEPS = frozenset({"discovery", "token", "mailbox"})
+_LOCAL_DETAILS = frozenset({"credential-io", "identity-busy"})
+_ISSUER_REASONS = {
+    "timeout": "timeout",
+    **dict.fromkeys(
+        ("issuer-unreachable", "network-unreachable", "refresh-unanswered", "refresh-incomplete", "server-error"),
+        "unreachable",
+    ),
+    **dict.fromkeys(
+        ("http-malformed", "issuer-answer-malformed", "mailbox-mismatch", "response-invalid", "response-too-large"),
+        "invalid-response",
+    ),
+}
+
+
+def mailbox_failure_cause(error: Exception) -> tuple[str, str]:
+    """The declared ``(phase, reason)`` of a failure; text outside the vocabulary never passes."""
+
+    if isinstance(error, (MailboxStoreError, MailboxCapabilityMissing)):
+        return "local-state", "unavailable"
+    if not isinstance(error, MailboxError):
+        return "daemon", "unexpected"
+    if error.detail in _LOCAL_DETAILS:
+        return "local-state", "unavailable"
+    phase = error.step if error.step in _ISSUER_STEPS else "mailbox"
+    return phase, _ISSUER_REASONS.get(error.detail, "refused")
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +201,17 @@ class IssuedCredentialReply:
     expires_at_ms: int
 
 
+class LocalMailbox(Protocol):
+    @property
+    def org_id(self) -> str: ...
+
+    @property
+    def mailbox_id(self) -> str: ...
+
+    @property
+    def created_at_ms(self) -> int: ...
+
+
 class OrgRequestMailboxPort(Protocol):
     def create_mailbox(
         self, org_id: str, *, timeout: float | None = None
@@ -176,6 +220,12 @@ class OrgRequestMailboxPort(Protocol):
         ...
 
     def lookup_mailbox_for_org(self, org_id: str) -> MailboxCreated | None: ...
+
+    def local_mailboxes(self) -> tuple[LocalMailbox, ...]:
+        """Every mailbox this home can still operate."""
+        ...
+
+    def forget_mailbox_capability(self, mailbox_id: str) -> bool: ...
 
     def list_requests(
         self,
@@ -274,6 +324,7 @@ __all__ = [
     "CredentialIssuerPort",
     "InvitationProof",
     "IssuedCredentialReply",
+    "LocalMailbox",
     "MailboxCapacityReached",
     "MailboxClosed",
     "MailboxCreated",
@@ -290,4 +341,5 @@ __all__ = [
     "RequestMailboxPorts",
     "RequestVerifierPort",
     "VerifiedMailboxRequest",
+    "mailbox_failure_cause",
 ]

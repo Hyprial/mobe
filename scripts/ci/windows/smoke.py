@@ -358,18 +358,16 @@ def step_four(
         status_code, opened, headers = _post_json(
             origin + "/daemon/session",
             {"grant": grant},
-            {"Origin": origin},
+            {"Origin": origin, "X-Mobe-Session-Contract": "2"},
         )
         if status_code != 200:
             raise RuntimeError(f"GUI session open returned {status_code}: {opened}")
-        cookies = "; ".join(value.split(";", 1)[0] for value in headers.get_all("Set-Cookie") or [])
-        if not cookies:
-            raise RuntimeError("GUI session open did not set cookies")
+        if headers.get_all("Set-Cookie") or opened.get("sessionContract") != {"version": 2, "min": 2, "max": 2}:
+            raise RuntimeError("GUI session open did not follow contract v2")
         raw_catalog = opened.get("catalog")
         catalog: dict[str, Any] = raw_catalog if isinstance(raw_catalog, dict) else {}
         session_headers = {
             "Origin": origin,
-            "Cookie": cookies,
             "X-Mobe-View": str(opened.get("view", "")),
             "X-Mobe-Generation": str(opened.get("generation", "")),
             "X-Mobe-Csrf": str(opened.get("csrf", "")),

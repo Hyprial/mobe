@@ -14,6 +14,14 @@
 #   ``CLOSED``, whether at its first submit or from the deferred queue, is
 #   answered "effects are closed" together with every command waiting on it,
 #   and its ``running`` entry goes, so a later command is not parked on it.
+# - Lead ruling r3 item 3: a join that gave up because nobody waited
+#   (``unwaited``) settles none of its callers.  The commands that joined it
+#   meanwhile are dispatched again in the same completion turn, after its
+#   cleanup: the first runs, the rest become its aliases, each with its own
+#   deadline.  One whose caller is gone or whose time is over is dropped; it
+#   ends with its own timeout.  While closing they are answered with the
+#   closing error.  The first join is complete by then, so no two joins of
+#   one space run at once.
 from __future__ import annotations
 
 
@@ -37,9 +45,10 @@ from mobe.kernel import EffectCompleted, EffectRequest
 
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api  import OrgFsError, SpaceInfo
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.holders import JoinNotAwaited
 
 
-from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import _CheckoutSpace, _DirectoryCallOperation, _JoinSpace, _LifecycleAuthority, _LifecycleCommand, _LifecycleFailure, _LifecycleOutcome, _LifecycleWaiter, _MeshCreation, _OpenSpaceMesh, _SpaceResourceHandle
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import LIFECYCLE_CLOSING, _CheckoutSpace, _DirectoryCallOperation, _JoinSpace, _LifecycleAuthority, _LifecycleCommand, _LifecycleFailure, _LifecycleOutcome, _LifecycleWaiter, _MeshCreation, _OpenSpaceMesh, _SpaceResourceHandle
 
 ORGFS_LIFECYCLE_WAIT_SECONDS = 120.0
 
@@ -52,6 +61,12 @@ def _coalescing_key(operation: object) -> tuple[str, str] | None:
     return None
 
 
+def _frozen_detail(value: object) -> object:
+    """Numbers stay numbers, as the methods declare them; the rest becomes text."""
+
+    return value if type(value) in (bool, int, float) else str(value)
+
+
 class RuntimeLifecycle:
     """Responsibility methods on the sole OrgFsRuntime state host.
 
@@ -62,7 +77,7 @@ class RuntimeLifecycle:
         with self._lifecycle_lock:
             if self._lifecycle_closing:
                 raise OrgFsError(
-                    "unavailable", {"message": "directory lifecycle is closing"}
+                    "unavailable", {"message": LIFECYCLE_CLOSING}
                 )
             if self._lifecycle_authority is not None:
                 return self._lifecycle_authority
@@ -128,7 +143,7 @@ class RuntimeLifecycle:
             if isinstance(operation, _JoinSpace):
                 value = self._join_sync(operation.space_id)
             elif isinstance(operation, _CheckoutSpace):
-                value = self._checkout_sync(operation.space_id, operation.enabled)
+                value = self._checkout_sync(operation.space_id, operation.enabled, operation.ticket)
             elif isinstance(operation, _OpenSpaceMesh):
                 value = self._ensure_mesh_sync(operation.space_id)
             else:
@@ -139,7 +154,7 @@ class RuntimeLifecycle:
         except Exception as error:
             details = getattr(error, "details", {})
             frozen = (
-                tuple(sorted((str(key), str(value)) for key, value in dict(details).items()))
+                tuple(sorted((str(key), _frozen_detail(value)) for key, value in dict(details).items()))
                 if isinstance(details, dict)
                 else ()
             )
@@ -153,7 +168,8 @@ class RuntimeLifecycle:
                         else str(error)
                     ),
                     frozen,
-                )
+                ),
+                unwaited=isinstance(error, JoinNotAwaited),
             )
         finally:
             self._lifecycle_context.running = False
@@ -177,8 +193,15 @@ class RuntimeLifecycle:
                     key = _coalescing_key(current.operation)
                     if key is not None and authority.running.get(key) == command.operation_id:
                         authority.running.pop(key, None)
+            outcome = command.result
+            if isinstance(outcome, _LifecycleOutcome) and outcome.unwaited:
+                again = self._join_again(authority, waiter, aliases)
+                authority.effects.acknowledge(command.operation_id, command.generation)
+                for call in again:
+                    self._on_lifecycle_command(call)
+                self._pump_lifecycle(authority)
+                return
             if waiter is not None:
-                outcome = command.result
                 if isinstance(outcome, _LifecycleOutcome):
                     waiter.value = outcome.value
                     waiter.error = outcome.error
@@ -188,7 +211,6 @@ class RuntimeLifecycle:
                     )
                 waiter.done.set()
             if aliases:
-                outcome = command.result
                 for alias_id in aliases:
                     with self._lifecycle_lock:
                         alias_waiter = authority.waiters.pop(alias_id, None)
@@ -240,6 +262,35 @@ class RuntimeLifecycle:
             ]
             self._fail_closed_command(authority, command)
 
+
+    def _join_again(
+        self, authority: _LifecycleAuthority, waiter: _LifecycleWaiter | None, aliases: tuple[str, ...],
+    ) -> list[_LifecycleCommand]:
+        """The commands of callers that came after a join gave up for want of one; see the header."""
+
+        closing_error = _LifecycleFailure("OrgFsError", "unavailable", LIFECYCLE_CLOSING, ())
+        settle: list[_LifecycleWaiter] = []
+        again: list[_LifecycleCommand] = []
+        now = time.monotonic()
+        with self._lifecycle_lock:
+            closing = self._lifecycle_closing or self._closed_event.is_set()
+            if closing and waiter is not None:
+                settle.append(waiter)
+            for alias_id in aliases:
+                call = authority.commands.pop(alias_id, None)
+                alias_waiter = authority.waiters.get(alias_id)
+                if closing:
+                    authority.waiters.pop(alias_id, None)
+                    if alias_waiter is not None:
+                        settle.append(alias_waiter)
+                elif call is not None and alias_waiter is not None and alias_waiter.deadline > now:
+                    call = _LifecycleCommand(alias_id, authority.generation, call.operation)
+                    authority.commands[alias_id] = call
+                    again.append(call)
+        for settled in settle:
+            settled.error = closing_error
+            settled.done.set()
+        return again
 
     def _fail_closed_command(self, authority: _LifecycleAuthority, command: _LifecycleCommand) -> None:
         """Answer a command the closed effect lane refused, and every command waiting on it."""
@@ -313,15 +364,16 @@ class RuntimeLifecycle:
             if isinstance(operation, _JoinSpace):
                 return self._join_sync(operation.space_id)
             if isinstance(operation, _CheckoutSpace):
-                return self._checkout_sync(operation.space_id, operation.enabled)
+                return self._checkout_sync(operation.space_id, operation.enabled, operation.ticket)
             if isinstance(operation, _OpenSpaceMesh):
                 return self._ensure_mesh_sync(operation.space_id)
         authority = self._ensure_lifecycle_authority()
         operation_id = uuid.uuid4().hex
-        waiter = _LifecycleWaiter(threading.Event())
+        wait = ORGFS_LIFECYCLE_WAIT_SECONDS if timeout is None else timeout
+        waiter = _LifecycleWaiter(threading.Event(), deadline=time.monotonic() + wait)
         with self._lifecycle_lock:
             if self._lifecycle_closing:
-                raise OrgFsError("unavailable", {"message": "directory lifecycle is closing"})
+                raise OrgFsError("unavailable", {"message": LIFECYCLE_CLOSING})
             command = _LifecycleCommand(operation_id, authority.generation, operation)
             authority.commands[operation_id] = command
             authority.waiters[operation_id] = waiter
@@ -340,7 +392,6 @@ class RuntimeLifecycle:
                 "resource-exhausted" if admission is AdmissionResult.OVERLOADED else "unavailable",
                 {"message": "directory lifecycle admission was " + admission.value},
             )
-        wait = ORGFS_LIFECYCLE_WAIT_SECONDS if timeout is None else timeout
         started = time.monotonic()
         if not waiter.done.wait(wait):
             with self._lifecycle_lock:
@@ -465,6 +516,17 @@ class RuntimeLifecycle:
         if info is not None:
             return info
         return self._ask_lifecycle(_JoinSpace(space_id), timeout=timeout)  # type: ignore[return-value]
+
+    def _join_deadline(self, space_id: str) -> float | None:
+        """Until when a caller waits for the running join of ``space_id``; None when none waits."""
+
+        with self._lifecycle_lock:
+            authority = self._lifecycle_authority
+            running = authority.running.get(("join", space_id)) if authority is not None else None
+            if authority is None or running is None:
+                return float("inf")
+            return max((authority.waiters[item].deadline for item in (running, *authority.aliases.get(running, ()))
+                        if item in authority.waiters), default=None)
 
     def _join_shortcut(self, space_id: str) -> SpaceInfo | None:
         """A space whose join already finished, answered without queueing."""

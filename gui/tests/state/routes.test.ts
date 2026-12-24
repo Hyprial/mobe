@@ -97,9 +97,9 @@ describe('the route a target selection writes', () => {
 
 describe('shell state across an identity change', () => {
   const withShell = () => {
-    const withPanel = appReducer(stateWithTargets(), { type: 'shell-panel', subject: { kind: 'agent', agentId: 'a' } });
-    const withOrg = appReducer(withPanel, { type: 'shell-current-org', orgId: 'org.x' });
-    return appReducer(withOrg, { type: 'navigate', page: 'chat', conversationId: 'a' });
+    const withOrg = appReducer(stateWithTargets(), { type: 'shell-current-org', orgId: 'org.x' });
+    const withChat = appReducer(withOrg, { type: 'navigate', page: 'chat', conversationId: 'a' });
+    return appReducer(withChat, { type: 'shell-panel', subject: { kind: 'agent', agentId: 'a' } });
   };
 
   it('limits the return to group creation to the current organisation visit and identity', () => {

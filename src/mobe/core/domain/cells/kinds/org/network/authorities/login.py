@@ -1,6 +1,7 @@
 """Use the authenticated creator session to publish this device's v2 mailbox."""
 
 from dataclasses import dataclass
+import time
 
 from mobe.core.runtime.ports import AuthoritySeed, Op, Scope, TailnetError
 from mobe.identity import directory_owner_principal
@@ -25,6 +26,7 @@ class WaitingAuthority:
     org: str
     address: OrgAddressV2
     principal: object
+    started_at_ms: int | None = None
 
 
 def waiting(app):
@@ -81,9 +83,10 @@ def activate_authority(admission, registry, record, principal, replica) -> bool:
         if admission.principal() != principal:
             raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "The login changed.")
         if replica is None:
-            app._org_waiting_authorities = {
-                **waiting(app), root: WaitingAuthority(org, address, principal),
-            }
+            pending = waiting(app).get(root)
+            if pending is None or (pending.address, pending.principal) != (address, principal):
+                pending = WaitingAuthority(org, address, principal, started_at_ms=int(time.time() * 1000))
+            app._org_waiting_authorities = {**waiting(app), root: pending}
         else:
             commit_request_policy_set(service, org, True, issuer=issuer, mailbox_id=mailbox)
         notify_request_policy_enabled(service, org, root)

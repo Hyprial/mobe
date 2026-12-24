@@ -69,7 +69,7 @@ class InboxServiceCoreMixin:
         interactive_recipient: Callable[[str], bool] | None = None,
         notice_recipient_resolver: Callable[[str], str | None] | None = None,
         human_wake_gate: HumanWakeGate | None = None,
-        recipient_claimed: Callable[[str], bool] | None = None,
+        recipient_claimed: Callable[[str], bool | None] | None = None,
         on_history_commit: Callable[[InboxMessage], None] | None = None,
         _serialized_by_actor: bool = False,
     ) -> None:
@@ -361,6 +361,9 @@ class InboxServiceCoreMixin:
             );
             """
         )
+        if "discarded" not in {row["name"] for row in self._db.execute("PRAGMA table_info(dlq)")}:
+            self._db.execute("ALTER TABLE dlq ADD COLUMN discarded INTEGER NOT NULL DEFAULT 0")
+        self._db.execute("CREATE INDEX IF NOT EXISTS dlq_discarded_message ON dlq(message_id, discarded)")
         inbox_columns = {
             str(row["name"])
             for row in self._db.execute("PRAGMA table_info(inbox)").fetchall()
@@ -626,6 +629,9 @@ class InboxServiceCoreMixin:
         now_ms: int | None = None,
         defer_direct: bool = False,
     ) -> SubmissionResult:
+        refusal = self._retry_discarded(message) or self._deleting_refusal(message)
+        if refusal is not None:
+            return refusal
         now = self._now_ms() if now_ms is None else now_ms
         if (
             message.lifecycle == DeliveryLifecycle.ONLINE_ONLY

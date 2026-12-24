@@ -6,9 +6,10 @@
 #   id encodes (node, then old parent, then new parent).  It was a bare
 #   ``not-a-member``.  The refusal itself stays: protected ids are derived
 #   from the path, so a renamed or moved row would no longer match its id.
-# - #1747: nobody moves or renames ``cells/org`` or ``cells`` in an org
-#   directory space, because the owner-only rule for the documents below reads
-#   their path.
+# - #1747, #1689: nobody moves, renames or removes a shared directory named by
+#   ``path_rules.shared`` in an org directory space, because path-based write
+#   rules depend on its path.  Two devices can create the same directory before
+#   they sync; the space owner may then remove the empty one.
 from __future__ import annotations
 
 
@@ -27,8 +28,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api  import (
     OrgFsError)
 
 
-from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _Space, _facade_locked
-from mobe.core.edge.adapters.storage.replicated_spaces.membership.policy import holds_owner_cells
+from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _Node, _Space, _facade_locked
 
 class FacadeTreeHistory:
     """Responsibility methods on the sole LocalOrgFs state host.
@@ -73,7 +73,7 @@ class FacadeTreeHistory:
             )
         old_parent = node.parent
         if org_from_space_name(space.info.name) is not None:
-            if holds_owner_cells(old_path):
+            if self._path_rules is not None and self._path_rules.shared(old_path):
                 raise OrgFsError(
                     "protected-path", {"message": f"protected path: {old_path}", "path": old_path}
                 )
@@ -121,9 +121,25 @@ class FacadeTreeHistory:
         return False
 
 
+    def _check_shared_directory_removal(self, space: _Space, node: _Node) -> None:
+        """Only the space owner removes a shared directory, and only an empty double."""
+
+        path = self._path(space, node.node_id)
+        if (
+            org_from_space_name(space.info.name) is None
+            or self._path_rules is None
+            or not self._path_rules.shared(path)
+        ):
+            return
+        rows = [row for row in space.nodes.values() if not row.deleted and row.node_id != node.node_id]
+        double = any(self._path(space, row.node_id) == path for row in rows if row.name == node.name)
+        used = any(row.parent == node.node_id for row in rows)
+        if self.author != space.info.owner or not double or used:
+            raise OrgFsError("protected-path", {"message": f"protected path: {path}", "path": path})
+
     @_facade_locked
     def trash(self, space_id: str, limit: int = 100) -> tuple[NodeInfo, ...]:
-        space = self._space(space_id)
+        space = self._readable_space(space_id)
         removed = [node for node in space.nodes.values() if node.deleted]
         return tuple(
             self._node_info(space, node.node_id) for node in removed[: max(0, limit)]

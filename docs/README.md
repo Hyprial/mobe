@@ -58,7 +58,7 @@ time they are edited.
 | [Service connect](guides/service-connect.md) | Connect to an operator-approved service |
 | [Zenoh two-machine setup](guides/zenoh-two-machine.md) · [Network isolation](guides/network-isolation.md) | Explicit endpoints and isolated test daemons |
 | [Agent secrets](guides/agent-secrets.md) · [Agent readiness preflight](guides/agent-readiness-preflight.md) | Manage agent credentials and check an agent before start |
-| [Daemon recovery runbook](guides/daemon-recovery-runbook.md) · [Pi projection recovery](guides/pi-projection-recovery.md) | Recover a broken daemon or Pi setup |
+| [Daemon recovery runbook](guides/daemon-recovery-runbook.md) · [Pi projection recovery](guides/pi-projection-recovery.md) · [Unfinished organization space join](guides/orgfs-unfinished-join.md) | Recover a broken daemon, Pi setup or organization space |
 | [Agent teleport](design/agent-teleport-handoff.md) | Transfer an agent between devices owned by the same user with `mobe agent teleport` |
 | [Retired TypeScript install](guides/cutover-runbook.md) | Remove an old TypeScript install before a fresh install |
 | [GUI source mode](guides/gui-dev-mode.md) | Run `mobe gui` and `mobe gui dev` |
@@ -105,6 +105,7 @@ Frontend work: [frontend components](guides/frontend-components.md),
 - [Architecture boundaries and dependency rules](design/architecture-boundaries-2026-12-03.md) — concise conceptual architecture, Deep Module boundaries, Agent Runtime → Provider Port direction, and CI-checkable dependency rules.
 - [Target module structure and migration](design/module-structure-target-2026-12-03.md) — Cell-centred `core` with domain / runtime / edge rings, clients at the top level, concept-to-code map and migration order.
 - [Tauri desktop and mobile client architecture](design/tauri-mobile-client-core-2026-12-06.md) — proposed `mobe-client-core`, host daemon responsibilities, remote admission and release gates.
+- [One way to run every agent: the hc terminal](design/hc-only-agents/design.md) · [research report](design/hc-only-agents/report.md) — replaces the interactive and headless modes; approved, not implemented.
 - [AST migration toolchain](design/ast-migration-toolchain-2026-12-03.md) — per-step LibCST coverage, boundary gates and a read-only PAC migration preview.
 - [Agent lifecycle and routine decoupling](design/agent-lifecycle-routine-decoupling-wip-2026-11-30.md) · [Implementation and merge evidence](design/routine-detach/implementation-tracker.md#合并证据)
 - [Product rename: mobe → mobe](design/product-rename-mobe-2026-12-03.md) — one breaking rename of the command, package, home (`~/.mobe`), `MOBE_*` variables, wire identifiers and the earlier name mobe; company identifiers stay.

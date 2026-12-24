@@ -117,7 +117,6 @@ class SecretEnvironmentNameRejected(ValueError):
 
 
 class SecretCustody(str, Enum):
-    USER_LOGIN = "user-login"
     USER_PROVIDER = "user-provider"
     ADAPTER = "adapter"
     AGENT_PRIVATE = "agent-private"
@@ -269,11 +268,7 @@ class SecretResolver:
         """Describe one named item without listing directories or reading it."""
 
         _validate_entry(entry_id)
-        if custody is SecretCustody.USER_LOGIN:
-            if entry_id != "login":
-                raise ValueError("the user login catalog id is fixed")
-            path = self.mobe_home / "secrets" / "login.json"
-        elif custody is SecretCustody.USER_PROVIDER:
+        if custody is SecretCustody.USER_PROVIDER:
             path = self.mobe_home / "secrets" / "providers" / f"{entry_id}.json"
         elif custody is SecretCustody.ADAPTER:
             path = self.mobe_home / "secrets" / f"lark-{entry_id}.json"

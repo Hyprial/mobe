@@ -22,7 +22,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator import commit as commit_module
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.registry import BaseTexts
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import Accepted, decode_vector, vector_advanced
-from mobe.core.edge.adapters.storage.replicated_spaces.state import COMPACTION_RECORDS
+from mobe.core.edge.adapters.storage.replicated_spaces.state import COMPACTION_RECORDS, MemoryStateStore
 from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
 
 from .support import EMPTY, OWNER, Node, RecordingSync, clone_node, eventually
@@ -65,6 +65,19 @@ def _kinds(node: Node, space_id: str, names: tuple[str, ...]) -> list[str]:
         name.removeprefix("+") if name.startswith("+") else ("content" if name == "a" else name)
         for name in names
     )
+
+
+def test_remove_rejects_a_stale_expected_version() -> None:
+    node = Node(OWNER, "node-a")
+    try:
+        space_id = _seed(node)
+        version = node.fs.stat(space_id, "folder/a.md").version
+        node.fs.write_text(space_id, "folder/a.md", "new")
+        with pytest.raises(OrgFsError) as raised:
+            node.fs.remove(space_id, "folder/a.md", expect_version=version)
+        assert raised.value.code == "stale-write"
+    finally:
+        node.close()
 
 
 def _observable(node: Node, space_id: str) -> tuple[object, ...]:
@@ -181,6 +194,154 @@ def test_a_store_that_cannot_be_reopened_makes_the_space_unavailable(monkeypatch
         assert error.value.code == "unavailable"
     finally:
         node.close()
+
+
+@pytest.mark.parametrize("entry", ["remote", "local", "history"])
+@pytest.mark.parametrize("mode", ["retry", "rebuild", "unavailable"])
+def test_removal_projection_recovers_before_reply(monkeypatch, entry, mode) -> None:
+    logs = []
+    node = Node(OWNER, "node-a", logger=lambda level, event, **fields: logs.append((event, fields)))
+    fs = node.fs
+    peer = None
+    try:
+        space_id = fs.create_space("projection").space_id
+        removed = fs.write_text(space_id, "removed.md", "removed content")
+        kept = fs.write_text(space_id, "kept.md", "kept content")
+        registry = fs._registry(space_id)
+        space = fs._space(space_id)
+        assert removed.doc_id is not None
+        assert fs.read_text(space_id, "removed.md")[0] == "removed content"
+        indexed = fs._doc_node(space, removed.doc_id)
+        assert indexed is not None and indexed.node_id == removed.node_id
+        assert removed.doc_id in node.backing(space_id).documents
+        cursor = fs.change_cursor(space_id)
+        notified = []
+        watcher = fs.watch(space_id, "*", notified.append)
+        commits = node.backing(space_id).commits
+        faults = []
+        limit = 1 if mode == "retry" else 2
+
+        def fail_projection():
+            fault = _projection_fault(entry, len(faults) + 1)
+            faults.append(fault)
+            if mode == "unavailable" and len(faults) == 2:
+                store = registry.store
+                assert isinstance(store, MemoryStateStore)
+                store.fail_next("load", OSError("injected final rebuild failure"))
+            raise RuntimeError(fault)
+
+        if entry == "remote":
+            peer = clone_node(node, space_id, OWNER, "node-b")
+            peer.fs.remove(space_id, "removed.md", permanent=True)
+            result = peer.fs.sync_host(space_id).read_update("tree", EMPTY)
+            assert result is not None
+            update, vector = result
+            project = fs._project_remote
+
+            def project_with_fault(*args):
+                if not faults:
+                    project(*args)
+                if len(faults) < limit:
+                    fail_projection()
+                project(*args)
+
+            monkeypatch.setattr(fs, "_project_remote", project_with_fault)
+
+            def apply_removal():
+                return fs.sync_host(space_id).apply_remote("tree", update, vector, "node-b")
+
+            remove = apply_removal
+
+        else:
+            info = fs._node_info
+
+            def info_with_fault(space_, node_id, nodes=None):
+                if node_id == removed.node_id and len(faults) < limit:
+                    fail_projection()
+                return info(space_, node_id) if nodes is None else info(space_, node_id, nodes)
+
+            monkeypatch.setattr(fs, "_node_info", info_with_fault)
+            if entry == "history":
+                commit = registry.store.commit
+
+                def commit_without_receipt(batch):
+                    commit(batch)
+                    raise OSError("injected missing commit receipt")
+
+                monkeypatch.setattr(registry.store, "commit", commit_without_receipt)
+
+            def remove_locally():
+                return fs.remove(space_id, "removed.md", permanent=True)
+
+            remove = remove_locally
+
+        if mode == "retry" and entry != "history":
+            assert remove() == (Accepted() if entry == "remote" else None)
+        else:
+            with pytest.raises(OrgFsError) as error:
+                remove()
+            assert error.value.code == SUBMIT_OUTCOME_UNKNOWN
+            if entry == "history":
+                assert error.value.details["commitState"] == "unknown"
+                assert "read it back before writing again" in error.value.message
+            else:
+                assert error.value.details["commitState"] == "saved"
+                assert _projection_fault(entry, 2) in error.value.message
+
+        assert faults == [_projection_fault(entry, attempt) for attempt in range(1, limit + 1)]
+        assert node.backing(space_id).commits == commits + 1
+        assert removed.doc_id not in node.backing(space_id).documents
+        reloaded = clone_node(node, space_id, OWNER, "node-reload")
+        try:
+            stored_paths = [item.path for item in reloaded.fs.listdir(space_id, "")]
+            assert stored_paths == ["kept.md"]
+            assert reloaded.fs.read_text(space_id, "kept.md") == ("kept content", kept.version)
+        finally:
+            reloaded.close()
+
+        assert notified == watcher.events
+        assert [(event.kind, event.node.node_id) for event in watcher.events] == (
+            [("removed", removed.node_id)] if mode == "retry" else []
+        ), "the removal event was not delivered exactly when the retry succeeded"
+        assert any(
+            event == "orgfs.state.after-commit-failed" and fields["error"] == faults[-1]
+            for event, fields in logs
+        )
+
+        if mode == "unavailable":
+            assert registry.broken, "the final rebuild failure did not break the space"
+            assert not registry.snapshots
+            for read in (
+                lambda: fs.listdir(space_id, ""),
+                lambda: fs.stat(space_id, f"id:{removed.node_id}"),
+                lambda: fs.read_text(space_id, "kept.md"),
+                lambda: fs.changes_since(space_id, "*", cursor),
+            ):
+                with pytest.raises(OrgFsError) as error:
+                    read()
+                assert error.value.code == "unavailable"
+            assert any(
+                event == "orgfs.state.rebuild-failed" and fields["error"] == "injected final rebuild failure"
+                for event, fields in logs
+            )
+        else:
+            assert fs._doc_node(space, removed.doc_id) is None, "removed content still in the live index"
+            assert removed.node_id not in space.nodes
+            assert [item.path for item in fs.listdir(space_id, "")] == stored_paths
+            assert fs.read_text(space_id, "kept.md") == ("kept content", kept.version)
+            for ref in ("removed.md", f"id:{removed.node_id}"):
+                with pytest.raises(OrgFsError) as error:
+                    fs.stat(space_id, ref)
+                assert error.value.code == "unknown-doc"
+            assert fs.changes_since(space_id, "*", cursor) == tuple(watcher.events)
+    finally:
+        if peer is not None:
+            peer.close()
+        node.close()
+
+
+def _projection_fault(entry: str, attempt: int) -> str:
+    return f"injected {entry} failure {attempt}"
 
 
 def test_new_methods_run_serially_on_the_space_command_loop(monkeypatch) -> None:

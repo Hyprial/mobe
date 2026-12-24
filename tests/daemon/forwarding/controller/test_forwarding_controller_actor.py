@@ -2,7 +2,16 @@ from __future__ import annotations
 
 import threading
 
-from mobe.core.edge.services.forwarding import ForwardingControllerAuthority
+import pytest
+
+from mobe.core.edge.services.forwarding import ForwardingControllerAuthority, ForwardingSidecarError
+from mobe.core.edge.services.forwarding.authority import _MembershipSidecar, _SidecarReply
+from tests.support.runtime.parked_calls import (
+    ParkedCall,
+    assert_still_parked,
+    release,
+    returns_while_parked,
+)
 
 
 def test_native_sidecar_io_has_one_typed_owner_and_immutable_status(actor_host) -> None:
@@ -75,35 +84,133 @@ def test_membership_calls_from_a_request_path_are_bounded_with_a_stable_code(act
     allowance; from a CLI request path (`invite-create`, redeem, status) that
     is past the CLI's 15s roundtrip.  A caller-supplied bound returns a
     ForwardingSidecarError with the stable MEMBERSHIP_SIDECAR_TIMEOUT code.
-    """
-    import time
 
+    #1975: judged by the event, not by "the error came within 2s".  The
+    controller's command is parked until this test releases it, so it cannot
+    finish on its own, and the error must surface while that command is still
+    parked.  A slower machine changes only when the error surfaces.  A product
+    that kept waiting for the command would not raise within the guard's
+    bound, which fails with the command's state.  The command is released
+    before close(), because the owner lane is serial and close() queues
+    behind it.
+    """
     import pytest
 
     from mobe.core.edge.services.forwarding import ForwardingSidecarError
     from mobe.kernel import ipc_errors
+    from mobe.kernel.impl.contracts.channels.forwarding import (
+        MEMBERSHIP_REPLY_MARGIN_SECONDS,
+    )
 
-    entered = threading.Event()
-    release = threading.Event()
+    parked = ParkedCall()
+    command_timeout = 0.05
 
     class Controller:
         def membership_request(self, op: str, params: dict, *, timeout=None) -> dict:  # type: ignore[type-arg]
-            entered.set()
-            assert release.wait(5)
+            parked()
             return {"op": op, **params}
 
         def close(self) -> None:
             pass
 
     owner = ForwardingControllerAuthority(Controller(), actor_host=actor_host)
-    started = time.monotonic()
-    with pytest.raises(ForwardingSidecarError) as caught:
-        owner.membership_request("invite-create", {"tailnetId": "t"}, timeout=0.05)
-    assert time.monotonic() - started < 2.0
-    assert caught.value.code == ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT
-    assert entered.is_set()
-    release.set()
-    owner.close()
+    try:
+        with pytest.raises(ForwardingSidecarError) as caught:
+            returns_while_parked(
+                owner.membership_request,
+                "invite-create",
+                {"tailnetId": "t"},
+                timeout=command_timeout,
+                parked=parked,
+                patience=command_timeout + MEMBERSHIP_REPLY_MARGIN_SECONDS,
+                patience_name="command timeout + MEMBERSHIP_REPLY_MARGIN_SECONDS",
+            )
+        assert_still_parked(parked, "membership command")
+        assert caught.value.code == ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT
+        assert parked.entered.is_set()
+    finally:
+        release(parked)
+        owner.close()
+
+
+def test_membership_operations_log_durations_and_outcomes(actor_host) -> None:
+    events: list[tuple[str, dict[str, object]]] = []
+    actor_threads: set[int] = set()
+    logger_threads: set[int] = set()
+
+    def log(_level, event, **fields):
+        logger_threads.add(threading.get_ident())
+        events.append((event, fields))
+
+    class Controller:
+        def membership_request(self, op: str, params: dict, *, timeout=None) -> dict:  # type: ignore[type-arg]
+            actor_threads.add(threading.get_ident())
+            raise ForwardingSidecarError(
+                f"{op} failed with {params}", code="FORWARD_PROTOCOL", cause="remote-error"
+            )
+
+        def close(self) -> None:
+            pass
+
+    owner = ForwardingControllerAuthority(Controller(), actor_host=actor_host, logger=log)
+    params = {"organization": "private-org", "deviceId": "private-node", "member": "private-member"}
+    try:
+        with pytest.raises(ForwardingSidecarError):
+            owner.membership_request("membership-status", params)
+        with pytest.raises(ForwardingSidecarError):
+            owner.membership_request("dm-roster", params)
+        with pytest.raises(ForwardingSidecarError):
+            owner.membership_request("invite-create", params)
+    finally:
+        owner.close()
+
+    assert actor_threads and actor_threads.isdisjoint(logger_threads)
+    assert logger_threads == {threading.get_ident()}
+    assert [event for event, _fields in events] == ["forwarding.operation.finished"] * 3
+    for event, fields in events:
+        assert event == "forwarding.operation.finished"
+        assert fields["operation"] in {"membership-status", "dm-roster", "invite-create"}
+        assert fields["totalDurationMs"] >= fields["queueDurationMs"] >= 0
+        assert fields["leg"] == fields["operation"]
+        assert fields["outcome"] == "error"
+        assert fields["cause"] == "remote-error"
+        assert set(fields) == {
+            "operation", "totalDurationMs", "queueDurationMs", "leg", "outcome", "cause", "suppressed",
+        }
+        assert all(value not in repr(fields) for value in params.values())
+
+
+def test_duration_logging_suppresses_repeated_outcomes_and_reports_the_count() -> None:
+    events: list[tuple[str, dict[str, object]]] = []
+    owner = object.__new__(ForwardingControllerAuthority)
+    owner._logger = lambda _level, event, **fields: events.append((event, fields))
+    owner._duration_logs = {}
+    owner._guard = threading.Lock()
+    command = _MembershipSidecar("operation", "membership-status", {}, 1.0, 1.0)
+    reply = _SidecarReply()
+    reply.admitted_at = 0.0
+    reply.started_at = 0.5
+    reply.leg = "membership-status"
+
+    owner._log_operation(command, reply, None, 2.0)
+    assert not events
+    owner._log_operation(command, reply, None, 2.5)
+    assert events[-1][1] == {
+        "operation": "membership-status", "totalDurationMs": 2500.0, "queueDurationMs": 500.0,
+        "leg": "membership-status", "outcome": "success", "suppressed": 0,
+    }
+    owner._log_operation(command, reply, ForwardingSidecarError(
+        "failed", code="FORWARD_PROTOCOL", cause="remote-error",
+    ), 3.0)
+    owner._log_operation(command, reply, ForwardingSidecarError(
+        "closed", code="FORWARD_PROTOCOL", cause="pipe-closed",
+    ), 4.0)
+    owner._log_operation(command, reply, ForwardingSidecarError(
+        "failed", code="FORWARD_PROTOCOL", cause="remote-error",
+    ), 14.0)
+
+    assert len(events) == 3
+    assert events[-1][1]["suppressed"] == 1
 
 
 def test_membership_wait_budget_nests_inside_the_cli_roundtrip() -> None:

@@ -11,7 +11,7 @@ from tests.support.pac.migrations import strip_tick_v19
 
 import mobe.core.domain.pac.storage.migrations as migrations
 from mobe.core.domain.pac.storage.journal import EVENT_TYPES, EventEnvelope, append_event
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.core.domain.pac.graphs.projection import ProjectionState, fold_event
 from mobe.core.domain.pac.graphs.reactor import NullSender, PacReactor
 from mobe.core.domain.pac.storage.store import PacGraphStore

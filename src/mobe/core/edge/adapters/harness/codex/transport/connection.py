@@ -37,7 +37,10 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from mobe.core.edge.adapters.harness.codex.process import _notification_turn_id
+from mobe.core.edge.adapters.harness.codex.process import (
+    _notification_turn_id,
+    encode_app_server_message,
+)
 from mobe.kernel import connect_local_ipc
 
 _READER_JOIN_SECONDS = 5.0
@@ -85,7 +88,7 @@ class _UnixWebSocket:
         self._send_lock = threading.Lock()
 
     def send_json(self, value: dict[str, object]) -> None:
-        payload = json.dumps(value, separators=(",", ":")).encode()
+        payload = encode_app_server_message(value)
         mask = secrets.token_bytes(4)
         masked = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
         length = len(masked)

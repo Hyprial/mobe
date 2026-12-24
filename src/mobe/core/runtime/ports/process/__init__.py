@@ -52,6 +52,7 @@ from .result import (
     HarnessResult,
     HarnessResultStatus,
     classify_harness_failure,
+    harness_failure_code_error,
     harness_failure_is_permanent,
 )
 
@@ -96,6 +97,7 @@ __all__ = [
     "delivery_prompt",
     "describe_sender",
     "encode_progress_event",
+    "harness_failure_code_error",
     "harness_failure_is_permanent",
     "origin_sender",
     "published_message_origin",

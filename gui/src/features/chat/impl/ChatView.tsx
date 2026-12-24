@@ -11,7 +11,7 @@
  *   until settled; they are never a toast.
  * - A group the reader is not in, or a conversation without the send port, draws no input and says why.
  * - (main-agent S3a, 2026-12-20) In the main Agent's conversation the controller supplies `mainAgent`; its harness
- *   prompt and quick actions sit directly above the composer.
+ *   setup guidance replaces the composer until first start (#1304). Reading history is independent of setup.
  */
 import './chat.css';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
@@ -60,7 +60,7 @@ function Outgoing({ model, actions, onAbandon }: ChatViewProps & { readonly onAb
   );
 }
 
-function Body({ model, actions }: { readonly model: ChatViewModel; readonly actions: ChatActions }) {
+function Body({ model, actions, mainAgent }: ChatViewProps) {
   switch (model.status) {
     case 'landing':
       return <EmptyState title="选择一个对话" description="从最近对话里打开一个，或从通讯录选择对象。" />;
@@ -70,6 +70,16 @@ function Body({ model, actions }: { readonly model: ChatViewModel; readonly acti
       return <ErrorState title="消息读取失败" message={model.error ?? '对话暂时读不到。'}
         retryable={actions.onRetryRead !== undefined} onRetry={actions.onRetryRead} />;
     case 'empty':
+      if (mainAgent?.guidance && model.subject) {
+        const { title, description, label, onOpen } = mainAgent.guidance;
+        return (
+          <div className="chat-starters">
+            <Avatar subject={model.subject.avatar} size={72} decorative />
+            <EmptyState title={title} description={description}
+              action={mainAgent.settingUp && onOpen ? { label, onClick: onOpen } : undefined} />
+          </div>
+        );
+      }
       if (model.suggestions.length && model.subject) {
         return (
           <div className="chat-starters">
@@ -81,7 +91,8 @@ function Body({ model, actions }: { readonly model: ChatViewModel; readonly acti
           </div>
         );
       }
-      return <EmptyState title="还没有消息" description={model.subject ? `给 ${model.subject.title} 发第一条消息。` : undefined} />;
+      return <EmptyState title="还没有消息"
+        description={model.subject && model.composer.capability === 'ready' ? `给 ${model.subject.title} 发第一条消息。` : undefined} />;
     case 'ready':
       return (
         <MessageList
@@ -177,6 +188,24 @@ function DeviceHistoryHelp() {
   </>;
 }
 
+function PeerAddress({ address }: { readonly address: string }) {
+  const [result, setResult] = useState<string | null>(null);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(address);
+      setResult('已复制');
+    } catch {
+      setResult('未能复制，请手动选择地址');
+    }
+  }
+  return <details className="chat-view__line">
+    <summary>高级</summary>
+    <code>{address}</code>
+    <Button size="sm" variant="ghost" onClick={() => { void copy(); }}>复制地址</Button>
+    <span role="status">{result}</span>
+  </details>;
+}
+
 export interface ChatViewProps {
   readonly model: ChatViewModel;
   readonly actions: ChatActions;
@@ -224,15 +253,16 @@ export function ChatView({ model, actions, mainAgent }: ChatViewProps) {
         </div>
       )}
       <div className="chat-view__body">
-        <Body model={model} actions={actions} />
+        <Body model={model} actions={actions} mainAgent={mainAgent} />
       </div>
       <Outgoing model={model} actions={actions} onAbandon={abandon} />
       {closed && <p className="chat-view__line" role="note">{MEMBERSHIP_COPY}</p>}
       {!closed && model.subject && model.composer.capability === 'readonly' && (
         <p className="chat-view__line" role="note">{model.composer.readonlyReason ?? '当前连接不能发消息，只能查看。'}</p>
       )}
-      {mainAgent && <MainAgentAssist assist={mainAgent} />}
-      {model.subject && model.composer.capability === 'ready' && (
+      {model.subject?.address && <PeerAddress key={model.subject.address} address={model.subject.address} />}
+      {mainAgent && <MainAgentAssist assist={mainAgent} status={model.status} />}
+      {!mainAgent?.settingUp && model.subject && model.composer.capability === 'ready' && (
         <Composer model={model.composer} inputRef={composerInput} onDraftChange={actions.onDraftChange} onSend={actions.onSend}
           onRecapDraftChange={actions.onRecapDraftChange}
           onMentionsNeeded={actions.onMentionsNeeded} onMention={actions.onMention} onCancelQuote={actions.onCancelQuote} />

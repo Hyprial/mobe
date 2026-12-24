@@ -36,6 +36,7 @@ from mobe.core.domain.messaging.inbox.contracts.api import InboxMessage, InboxPr
 from mobe.kernel import AdmissionResult, ReadinessReport, harden_private_path
 from mobe.core.runtime.ports import (
     HarnessResult,
+    KeySpace,
 )
 from mobe.core.runtime.agent.desired_state  import DesiredStateStore
 from mobe.core.app.processes.supervisor  import ManagedHarnessRuntime
@@ -351,7 +352,7 @@ class DaemonEventBridge(
         try:
             if state.as_mailbox:
                 self._mailbox_registration = self.transport.declare_liveliness(
-                    f"mobe/v1/liveliness/mailbox/{self.node_id}"
+                    KeySpace().mailbox_liveliness(self.node_id)
                 )
         except (OSError, RuntimeError) as error:
             cleanup_errors = self._close_owned_resources()

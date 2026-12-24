@@ -19,10 +19,12 @@ with a group id.  Group posts over HTTP must not move a byte of any of these.
 2026-12-21（#1550）：``SUBMIT_OUTCOME_UNKNOWN`` 的错误数据增加 ``commitState``，``target`` 与
 ``messageId`` 不再必填：错误数据只有两种形状，用户投递带 ``target`` 与 ``messageId``，群发送带
 ``commitState``。请求与成功结果不变，摘要随之更新。
+2026-12-23：登记 ``INBOX_CONTENT_INVALID``，摘要随之更新。
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 import hashlib
 import json
 from typing import Any
@@ -40,8 +42,8 @@ from tests.daemon.conversations.group_surfaces.surface_support import (
 )
 from tests.support.golden.app import golden_daemon as golden_daemon
 
-OPERATION_SHA256 = "cfb48d0f683582c9cdec77142de6b8fb7f18054454ca31a6965c2a3bfc9fc271"
-METHOD_ENTRY_SHA256 = "ab8495554dd7e969228c44a18bd5ef44e049f159927b2e5bc11c0adddbfd1cf8"
+OPERATION_SHA256 = "92b44dd7b4f4e7e5652f238a46c00d6b8440b143d8164b1a4edd07ebe8f7a487"
+METHOD_ENTRY_SHA256 = "19371174925e342afe03fef5c1454e2ecdc718f62ccd1d90748137109c4dcb13"
 KEY = "direct-http-pin-key-0001"
 
 
@@ -104,6 +106,33 @@ def test_a_direct_http_send_is_answered_as_before(golden_daemon, monkeypatch) ->
     assert (delivery["target"], delivery["accepted"]) == (booted.address("alpha"), True)
     assert sorted(payload) == ["dispatch", "method", "ok", "requestId", "result", "schemaVersion"]
     assert payload["dispatch"] == "dispatched"
+
+
+def test_direct_http_send_reports_content_refusal_per_target(golden_daemon, monkeypatch) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    server = http_server(booted)
+    inbox = booted.app._inbox
+    submit = inbox.submit
+    generation = inbox.generation
+    with monkeypatch.context() as patch:
+        patch.setattr(inbox, "submit", lambda item, **kwargs: submit(
+            replace(item, summary=7), **kwargs,
+        ))
+        status, refused = http_call(server, "message.send", _direct(booted))
+
+    assert status == 200, refused
+    result = refused["result"]
+    delivery, = result["deliveries"]
+    assert result["ok"] is False
+    assert (delivery["accepted"], delivery["queued"], delivery["code"]) == (
+        False, False, "INBOX_CONTENT_INVALID",
+    )
+    assert inbox.pending_messages(booted.address("alpha")) == ()
+    assert inbox.generation == generation
+    status, retried = http_call(server, "message.send", _direct(booted))
+    assert status == 200, retried
+    assert retried["result"]["ok"] is True
+    assert retried["result"]["messageId"] == result["messageId"]
 
 
 def _refusal(message: str, *, dispatch: str = "not-dispatched") -> tuple[int, dict[str, Any]]:

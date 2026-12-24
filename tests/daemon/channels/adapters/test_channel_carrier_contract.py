@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import time
 from contextlib import ExitStack, asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -461,5 +462,41 @@ async def test_doorbell_listing_is_not_injection(tmp_path: Path) -> None:
         assert len(factory.of(TURN_STARTED)) == 1
         assert factory.of("message.settle_hint") == []
         assert _pending_ids(app) == ["e1"]
+    finally:
+        app.close()
+
+
+@pytest.mark.anyio
+async def test_text_of_all_fields_reaches_the_channel_the_same_way(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shown: list[str] = []
+
+    async def notify(_channel: _Channel, _method: str, params: dict[str, Any]) -> None:
+        shown.append(params["content"])
+
+    monkeypatch.setattr(_Channel, "notify", notify)
+    text = "text \ud800"
+    app, _, adapter, _, _ = _fixture(tmp_path)
+    try:
+        await adapter.start()
+        _seed(app, "r1", "request")
+        row = app.inbox.pending_messages(app.a_uri)[0]
+        sender = {"kind": text, "platformId": text, "displayName": text}
+        origin = {"via": text, "provider": text, "sender": sender}
+        payload = json.dumps({"message": text, "origin": origin}).encode()
+        assert app.inbox.receive(replace(row, message_id="r2", payload=payload)).accepted
+        _seed(app, "r3", "request")
+
+        await adapter.poll_once()
+
+        assert len(shown) == 1
+        assert all(f"messageId: {name}\n" in shown[0] for name in ("r1", "r2", "r3"))
+        assert "provider=text \ufffd" in shown[0]
+        read = await adapter.harness_read()
+        assert [row["messageId"] for row in read["items"]] == ["r1", "r2", "r3"]
+        for name in ("r1", "r2", "r3"):
+            await adapter.harness_ack(name)
+        assert _pending_ids(app) == []
     finally:
         app.close()

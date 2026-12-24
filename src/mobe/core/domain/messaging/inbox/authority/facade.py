@@ -8,6 +8,7 @@ from mobe.core.domain.messaging.alarm import Alarm, AlarmResult
 from mobe.kernel import PortAdmission
 from mobe.core.domain.messaging.inbox.actor.coordinator  import DeliveryCustodyCoordinator
 from mobe.core.domain.messaging.inbox.actor.errors  import InboxAuthorityTimeout
+from mobe.core.domain.messaging.inbox.contracts.content import InboxContentInvalid
 from mobe.core.domain.messaging.inbox.correlation import CorrelatedReply, CorrelatedRequest
 from mobe.core.domain.messaging.inbox.contracts.api  import (
     AckResult,
@@ -46,6 +47,7 @@ from mobe.core.domain.messaging.inbox.contracts.ports  import (
     RetryMemberDelivery,
     CompleteReplyReminderCommand,
     MemberTurnsCompleted,
+    DiscardRetriesCommand,
     DismissSystemNoticeCommand,
     DrainSystemNoticesCommand,
     EmitAlarmCommand,
@@ -113,10 +115,7 @@ class DeliveryCustodyFacade:
     """Compatibility/system-edge API; every mutation is an actor command."""
 
     def __init__(
-        self,
-        coordinator: DeliveryCustodyCoordinator,
-        database: Path,
-        *,
+        self, coordinator: DeliveryCustodyCoordinator, database: Path, *,
         timeout: float = DELIVERY_CUSTODY_CALL_TIMEOUT_SECONDS,
     ) -> None:
         self._coordinator = coordinator
@@ -246,14 +245,11 @@ class DeliveryCustodyFacade:
         correlation = correlation or self._correlation("submit")
         try:
             event = self._call(
-                SubmitMessageCommand(
-                    correlation,
-                    message,
-                    now_ms,
-                    defer_direct,
-                ),
+                SubmitMessageCommand(correlation, message, now_ms, defer_direct),
                 SubmissionCompleted,
             )
+        except InboxContentInvalid as error:
+            return SubmissionResult(message.message_id, False, code=error.code)
         except InboxAuthorityTimeout as error:
             if not correlation.startswith("inbox:reply-submit:"):
                 # call() raises this only after successful mailbox admission.
@@ -272,18 +268,19 @@ class DeliveryCustodyFacade:
             # succeeded while its actor completion is crossing the mailbox;
             # join only that same durable receipt for a small handoff grace.
             # Never resubmit the command or repeat external I/O.
-            deadline = (
-                time.monotonic() + _REPLY_COMPLETION_HANDOFF_GRACE_SECONDS
-            )
+            deadline = time.monotonic() + _REPLY_COMPLETION_HANDOFF_GRACE_SECONDS
             while True:
-                settled = self._reads.submission_result(
-                    correlation,
-                    message.message_id,
-                )
+                try:
+                    settled, read_failure = self._reads.submission_result(correlation, message.message_id), ""
+                except (sqlite3.Error, OSError) as failure:
+                    settled = None
+                    read_failure = f"receipt read failed: {type(failure).__name__}: {failure}"
                 if settled is not None:
                     return settled
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
+                    if read_failure:
+                        error.add_note(read_failure)
                     raise
                 time.sleep(min(0.01, remaining))
         assert isinstance(event, SubmissionCompleted)
@@ -457,7 +454,6 @@ class DeliveryCustodyFacade:
         assert isinstance(event, SubmissionBatchCompleted)
         return [self._submission(item) for item in event.results]
 
-
     def retire_outbox_receipt(
         self,
         sender: str,
@@ -509,6 +505,7 @@ class DeliveryCustodyFacade:
         only: tuple[str, ...] | None = None,
         mark_fetched: bool = True,
         origin_claim: OriginClaimant | None = None,
+        require_all_members: bool = False,
     ) -> object:
         """One frozen batch selection, admitted on the inbox actor thread."""
 
@@ -525,6 +522,7 @@ class DeliveryCustodyFacade:
                 only,
                 mark_fetched,
                 origin_claim,
+                require_all_members,
             ),
             BatchSnapshotCompleted,
         )
@@ -654,15 +652,16 @@ class DeliveryCustodyFacade:
         *,
         owner_actor: str,
         claim_seq: int,
+        session_ref: str | None = None,
     ) -> bool:
-        """CAS-release headless origin claims matching ``(owner_actor, claim_seq)``."""
+        """Release origin claims matching the owner and acquisition sequence."""
 
         return self._bool(
             ReleaseOriginClaimsCommand(
                 self._correlation("release-origin-claims"),
                 tuple(message_ids),
                 owner_actor,
-                claim_seq,
+                claim_seq, session_ref,
             )
         )
 
@@ -686,6 +685,8 @@ class DeliveryCustodyFacade:
         )
         assert isinstance(event, InboxPruneCompleted)
         return event.items
+    def discard_retries(self, *, owner: str, machine: str, name: str, display: str | None, agent_id: str) -> None:
+        self._bool(DiscardRetriesCommand(self._correlation("discard-retries"), owner, machine, name, display, agent_id))
 
     def prune_outbox(
         self,

@@ -9,6 +9,8 @@
     },
     "statusByCode": {
       "INVALID_ARGUMENT": 400,
+      "AGENT_NOT_FOUND": 404,
+      "AGENT_NOT_ON_THIS_DEVICE": 409,
       "INVALID_REQUEST": 400,
       "HTTP_HOST_DENIED": 403,
       "HTTP_ORIGIN_DENIED": 403,
@@ -2237,6 +2239,7 @@
                 "object"
               ]
             },
+            "description": "Replaces the entire params map. Omit params to leave it unchanged. If the Agent has a registered machine, omit agent.device, supply that machine, or repeat the value stored at expectedRevision. The daemon writes the registered machine in the same update and rejects any other value with INVALID_ARGUMENT.",
             "properties": {
               "responsibility": {
                 "description": "What the agent is responsible for, in the owner's words; shown on its card.",
@@ -2706,6 +2709,9 @@
           },
           {
             "operationId": "expired"
+          },
+          {
+            "operationId": "example-destroy-operation"
           }
         ],
         "properties": {
@@ -2780,6 +2786,18 @@
           "params": {
             "operationId": "expired"
           }
+        },
+        {
+          "description": "Unreadable scheduled tasks leave the confirmed deletion incomplete; earlier steps may already have run.",
+          "error": {
+            "code": "ROUTINE_UNAVAILABLE",
+            "message": "Scheduled tasks cannot be read."
+          },
+          "kind": "domain-error",
+          "name": "routines-unreadable",
+          "params": {
+            "operationId": "example-destroy-operation"
+          }
         }
       ]
     },
@@ -2799,6 +2817,9 @@
           },
           {
             "name": "a.mobeaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "name": "worker"
           }
         ],
         "properties": {
@@ -2894,6 +2915,18 @@
           "name": "main-agent-by-agent-id",
           "params": {
             "name": "a.mobeaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "Unreadable scheduled tasks refuse the preview instead of looking like none.",
+          "error": {
+            "code": "ROUTINE_UNAVAILABLE",
+            "message": "Scheduled tasks cannot be read."
+          },
+          "kind": "domain-error",
+          "name": "routines-unreadable",
+          "params": {
+            "name": "worker"
           }
         }
       ]
@@ -4162,6 +4195,396 @@
         }
       ]
     },
+    "agent.org.add": {
+      "path": "/daemon/request/agent.org.add",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "name": "release-bot",
+            "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          },
+          {
+            "name": "release-bot",
+            "org": "Build team"
+          },
+          {
+            "name": "release-bot",
+            "org": "Build team"
+          },
+          {
+            "name": "release-bot",
+            "org": "Other team"
+          },
+          {
+            "name": "release-bot",
+            "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        ],
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "org": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "org"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "org"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "A preference change always reports the organization and whether the setting changed."
+      },
+      "examples": [
+        {
+          "description": "An Agent selector is required.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Missing required parameter 'name'."
+          },
+          "kind": "invalid-params",
+          "name": "missing-name",
+          "params": {}
+        },
+        {
+          "description": "The local setting was saved and will be published asynchronously.",
+          "kind": "success",
+          "name": "saved",
+          "params": {
+            "name": "release-bot",
+            "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          },
+          "result": {
+            "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "changed": true,
+            "listed": true,
+            "org": "Build team",
+            "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        },
+        {
+          "description": "A repeat finds the requested preference already set.",
+          "kind": "success",
+          "name": "already-set",
+          "params": {
+            "name": "release-bot",
+            "org": "Build team"
+          },
+          "result": {
+            "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "changed": false,
+            "listed": true,
+            "org": "Build team",
+            "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        },
+        {
+          "description": "Select one of the matching organizations by spaceId.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "data": {
+              "candidates": [
+                "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeef"
+              ]
+            },
+            "message": "Organization name 'Build team' is ambiguous."
+          },
+          "kind": "domain-error",
+          "name": "ambiguous-name",
+          "params": {
+            "name": "release-bot",
+            "org": "Build team"
+          }
+        },
+        {
+          "description": "The owner has no active membership for that organization.",
+          "error": {
+            "code": "ORG_SPACE_NOT_JOINED",
+            "message": "Organization membership is not active."
+          },
+          "kind": "domain-error",
+          "name": "not-joined",
+          "params": {
+            "name": "release-bot",
+            "org": "Other team"
+          }
+        },
+        {
+          "description": "The Agent's transferred settings still await adoption.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "retryable": true
+            },
+            "message": "Carried Agent settings are awaiting adoption."
+          },
+          "kind": "domain-error",
+          "name": "pending-adoption",
+          "params": {
+            "name": "release-bot",
+            "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        }
+      ]
+    },
+    "agent.org.list": {
+      "path": "/daemon/request/agent.org.list",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "name": "release-bot"
+          },
+          {
+            "name": "release-bot"
+          },
+          {
+            "name": "missing"
+          },
+          {
+            "name": "release-bot"
+          }
+        ],
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "An Agent selector is required.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Missing required parameter 'name'."
+          },
+          "kind": "invalid-params",
+          "name": "missing-name",
+          "params": {}
+        },
+        {
+          "description": "Report the local listing preferences for joined organizations.",
+          "kind": "success",
+          "name": "joined-organizations",
+          "params": {
+            "name": "release-bot"
+          },
+          "result": {
+            "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "orgs": [
+              {
+                "listed": true,
+                "org": "Build team",
+                "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+              }
+            ]
+          }
+        },
+        {
+          "description": "The owner has no joined organizations.",
+          "kind": "empty",
+          "name": "no-organizations",
+          "params": {
+            "name": "release-bot"
+          },
+          "reason": "A local Agent can exist before its owner joins an organization.",
+          "result": {
+            "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "orgs": []
+          }
+        },
+        {
+          "description": "No Agent matches the selector.",
+          "error": {
+            "code": "AGENT_NOT_FOUND",
+            "message": "Agent 'missing' was not found."
+          },
+          "kind": "domain-error",
+          "name": "agent-unknown",
+          "params": {
+            "name": "missing"
+          }
+        },
+        {
+          "description": "Direct the owner to the device with the Agent.",
+          "error": {
+            "code": "AGENT_NOT_ON_THIS_DEVICE",
+            "data": {
+              "deviceId": "other-device"
+            },
+            "message": "Agent 'release-bot' is on device 'other-device'. Run this command on that device."
+          },
+          "kind": "domain-error",
+          "name": "agent-on-another-device",
+          "params": {
+            "name": "release-bot"
+          }
+        }
+      ]
+    },
+    "agent.org.remove": {
+      "path": "/daemon/request/agent.org.remove",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "name": "release-bot",
+            "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          },
+          {
+            "name": "release-bot",
+            "org": "Build team"
+          },
+          {
+            "name": "release-bot",
+            "org": "Build team"
+          },
+          {
+            "name": "release-bot",
+            "org": "Other team"
+          },
+          {
+            "name": "release-bot",
+            "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        ],
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "org": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "org"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "org"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "A preference change always reports the organization and whether the setting changed."
+      },
+      "examples": [
+        {
+          "description": "An Agent selector is required.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Missing required parameter 'name'."
+          },
+          "kind": "invalid-params",
+          "name": "missing-name",
+          "params": {}
+        },
+        {
+          "description": "The local setting was saved and will be published asynchronously.",
+          "kind": "success",
+          "name": "saved",
+          "params": {
+            "name": "release-bot",
+            "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          },
+          "result": {
+            "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "changed": true,
+            "listed": false,
+            "org": "Build team",
+            "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        },
+        {
+          "description": "A repeat finds the requested preference already set.",
+          "kind": "success",
+          "name": "already-set",
+          "params": {
+            "name": "release-bot",
+            "org": "Build team"
+          },
+          "result": {
+            "agentId": "a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "changed": false,
+            "listed": false,
+            "org": "Build team",
+            "spaceId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        },
+        {
+          "description": "Select one of the matching organizations by spaceId.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "data": {
+              "candidates": [
+                "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeef"
+              ]
+            },
+            "message": "Organization name 'Build team' is ambiguous."
+          },
+          "kind": "domain-error",
+          "name": "ambiguous-name",
+          "params": {
+            "name": "release-bot",
+            "org": "Build team"
+          }
+        },
+        {
+          "description": "The owner has no active membership for that organization.",
+          "error": {
+            "code": "ORG_SPACE_NOT_JOINED",
+            "message": "Organization membership is not active."
+          },
+          "kind": "domain-error",
+          "name": "not-joined",
+          "params": {
+            "name": "release-bot",
+            "org": "Other team"
+          }
+        },
+        {
+          "description": "The Agent's transferred settings still await adoption.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "retryable": true
+            },
+            "message": "Carried Agent settings are awaiting adoption."
+          },
+          "kind": "domain-error",
+          "name": "pending-adoption",
+          "params": {
+            "name": "release-bot",
+            "org": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        }
+      ]
+    },
     "agent.provider.default": {
       "path": "/daemon/request/agent.provider.default",
       "paramsSchema": {
@@ -4587,6 +5010,9 @@
           },
           {
             "operationId": "stale"
+          },
+          {
+            "operationId": "workspace-not-private"
           }
         ],
         "properties": {
@@ -4618,11 +5044,13 @@
             "actor": "agent:example:host:mobe",
             "agent": "mobe",
             "cleared": [
+              "customDeny",
+              "customAllow",
               "harness",
               "modelBindings",
+              "cwd",
               "launchSpecs",
               "harnessArgs",
-              "cwd",
               "preferredHarness",
               "provider",
               "model",
@@ -4630,6 +5058,7 @@
               "lastSessionId",
               "runtimeCapabilities"
             ],
+            "displayName": "My-Mobe",
             "kept": [
               "address",
               "displayName",
@@ -4637,10 +5066,14 @@
               "memory",
               "conversations",
               "groups",
+              "adapters",
               "main"
             ],
             "main": true,
             "ok": true,
+            "removedMembers": [
+              "mobe-codex"
+            ],
             "reset": true,
             "stopped": [
               "agent:example:host:mobe"
@@ -4670,6 +5103,18 @@
           "params": {
             "operationId": "stale"
           }
+        },
+        {
+          "description": "The Agent's workspace is not private; nothing was changed and the same operationId works after the fix.",
+          "error": {
+            "code": "AGENT_HOME_ACCESS_FAILED",
+            "message": "Agent reset was refused and nothing was changed: the Agent's workspace is not a private directory of this account; the daemon log has the details. Fix it, then reset again"
+          },
+          "kind": "domain-error",
+          "name": "workspace-refused",
+          "params": {
+            "operationId": "workspace-not-private"
+          }
         }
       ]
     },
@@ -4683,6 +5128,9 @@
           },
           {
             "name": "a.mobeaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "name": "worker"
           },
           {
             "name": "missing"
@@ -4720,11 +5168,13 @@
             "actor": "agent:example:host:mobe",
             "agent": "mobe",
             "clears": [
+              "customDeny",
+              "customAllow",
               "harness",
               "modelBindings",
+              "cwd",
               "launchSpecs",
               "harnessArgs",
-              "cwd",
               "preferredHarness",
               "provider",
               "model",
@@ -4732,6 +5182,7 @@
               "lastSessionId",
               "runtimeCapabilities"
             ],
+            "displayName": "My-Mobe",
             "expiresAt": 4102444800000,
             "keeps": [
               "address",
@@ -4740,11 +5191,15 @@
               "memory",
               "conversations",
               "groups",
+              "adapters",
               "main"
             ],
             "main": true,
             "ok": true,
             "operationId": "example-reset-operation",
+            "removedMembers": [
+              "mobe-codex"
+            ],
             "running": true,
             "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
           }
@@ -4760,11 +5215,13 @@
             "actor": "agent:example:host:mobe",
             "agent": "mobe",
             "clears": [
+              "customDeny",
+              "customAllow",
               "harness",
               "modelBindings",
+              "cwd",
               "launchSpecs",
               "harnessArgs",
-              "cwd",
               "preferredHarness",
               "provider",
               "model",
@@ -4772,6 +5229,7 @@
               "lastSessionId",
               "runtimeCapabilities"
             ],
+            "displayName": "My-Mobe",
             "expiresAt": 4102444800000,
             "keeps": [
               "address",
@@ -4780,12 +5238,57 @@
               "memory",
               "conversations",
               "groups",
+              "adapters",
               "main"
             ],
             "main": true,
             "ok": true,
             "operationId": "example-reset-operation",
+            "removedMembers": [
+              "mobe-codex"
+            ],
             "running": true,
+            "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
+          }
+        },
+        {
+          "description": "An ordinary Agent without a display name, a platform, custom tool rules or extra harness members.",
+          "kind": "success",
+          "name": "ready-ordinary",
+          "params": {
+            "name": "worker"
+          },
+          "result": {
+            "actor": "agent:example:host:worker",
+            "agent": "worker",
+            "clears": [
+              "harness",
+              "modelBindings",
+              "cwd",
+              "launchSpecs",
+              "harnessArgs",
+              "preferredHarness",
+              "provider",
+              "model",
+              "lastHarness",
+              "lastSessionId",
+              "runtimeCapabilities"
+            ],
+            "displayName": null,
+            "expiresAt": 4102444800000,
+            "keeps": [
+              "address",
+              "displayName",
+              "avatar",
+              "memory",
+              "conversations",
+              "groups"
+            ],
+            "main": false,
+            "ok": true,
+            "operationId": "example-reset-operation",
+            "removedMembers": [],
+            "running": false,
             "summary": "Stop this Agent and clear its harness, model and launch settings. Its address, name, memory, conversations and groups are kept."
           }
         },
@@ -6857,6 +7360,7 @@
             "nextRunAt": "2026-11-04T03:00:00+00:00",
             "ok": true,
             "pending": false,
+            "retryAt": null,
             "running": true,
             "schedule": [
               {
@@ -15912,7 +16416,7 @@
           }
         },
         {
-          "description": "the confirmed delete tombstones the org and shuts its tailnet down",
+          "description": "the confirmed delete shuts down the tailnet and leaves mailbox closure to the background worker",
           "kind": "success",
           "name": "confirmed-complete",
           "params": {
@@ -15929,6 +16433,7 @@
             ],
             "expectedRevision": 3,
             "irreversible": true,
+            "mailboxClosePending": true,
             "migrationDoc": "docs/guides/migration-oc7-org-lifecycle.md",
             "operationId": "00000000000000000000000000000002",
             "org": "group-mobe-dev",
@@ -16309,6 +16814,9 @@
           },
           {
             "link": "mobe://join#v3.example-payload"
+          },
+          {
+            "link": "mobe://join#v3.example-payload"
           }
         ],
         "properties": {
@@ -16408,6 +16916,23 @@
           },
           "kind": "domain-error",
           "name": "holder-offline",
+          "params": {
+            "link": "mobe://join#v3.example-payload"
+          }
+        },
+        {
+          "description": "an earlier join request of this device is still being answered",
+          "error": {
+            "code": "REQUEST_PENDING",
+            "data": {
+              "earlierRequest": true,
+              "requestId": "AgICAgICAgICAgICAgICAg",
+              "retryAfterMs": 65000
+            },
+            "message": "an earlier request of this device is still being answered"
+          },
+          "kind": "domain-error",
+          "name": "earlier-request",
           "params": {
             "link": "mobe://join#v3.example-payload"
           }
@@ -17961,7 +18486,7 @@
       "echo": {},
       "mutates": true,
       "gaps": {
-        "empty": "A successful create returns the complete new SpaceInfo; a blank name is refused."
+        "empty": "A successful request returns the complete new SpaceInfo. The request accepts only a name, not a space ID; repeating it with the same name allocates a new UUID. A blank name is refused. When org.create retries its internally reserved UUID, it can continue a complete local space only if the name and verified owner match, returning the original creation time. Deleted, purging, or locally departed spaces are not reused."
       },
       "examples": [
         {
@@ -19987,6 +20512,7 @@
             "holders_online": [],
             "rejected_updates": 0,
             "space_id": "b363d762-a06e-496d-94d0-e4695b66e206",
+            "sync_blocked": null,
             "synced": null
           }
         },
@@ -22401,14 +22927,25 @@
         "examples": [
           {},
           {},
+          {
+            "connectOnly": true
+          },
           {},
           {
+            "includeDirectory": true
+          },
+          {
+            "connectOnly": true,
             "includeDirectory": true
           },
           {},
           {}
         ],
         "properties": {
+          "connectOnly": {
+            "const": true,
+            "type": "boolean"
+          },
           "includeDirectory": {
             "type": "boolean"
           }
@@ -22497,6 +23034,21 @@
           "params": {}
         },
         {
+          "description": "An automatic read cannot start a stopped gateway.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-offline"
+            },
+            "message": "Model account service unavailable."
+          },
+          "kind": "domain-error",
+          "name": "offline",
+          "params": {
+            "connectOnly": true
+          }
+        },
+        {
           "description": "Only an admitted local operator may access accounts.",
           "error": {
             "code": "LOCAL_OPERATOR_REQUIRED",
@@ -22511,6 +23063,113 @@
           "kind": "success",
           "name": "directory",
           "params": {
+            "includeDirectory": true
+          },
+          "result": {
+            "capabilities": [
+              {
+                "accounts": [],
+                "canAddAccount": false,
+                "canImportKey": true,
+                "canSetEnabled": true,
+                "keys": [
+                  {
+                    "canRemove": true,
+                    "canSetEnabled": true,
+                    "keyId": "sample-key-id"
+                  }
+                ],
+                "provider": "example"
+              },
+              {
+                "accounts": [],
+                "canAddAccount": false,
+                "canImportKey": false,
+                "canSetEnabled": false,
+                "keys": [
+                  {
+                    "canRemove": false,
+                    "canSetEnabled": false,
+                    "keyId": "managed-key-id"
+                  }
+                ],
+                "provider": "example-managed"
+              }
+            ],
+            "choices": [
+              {
+                "kind": "api-key",
+                "label": "Example API",
+                "provider": "example"
+              },
+              {
+                "kind": "subscription",
+                "label": "Example Subscription",
+                "provider": "example-sub"
+              }
+            ],
+            "directory": {
+              "groups": [
+                {
+                  "id": "group/work",
+                  "name": "Work"
+                }
+              ],
+              "presets": [
+                {
+                  "added": true,
+                  "category": "vendor",
+                  "icon": "deepseek-color",
+                  "name": "Example API",
+                  "provider": "example"
+                }
+              ],
+              "providers": [
+                {
+                  "canEditModels": true,
+                  "fallback": [
+                    "group/work"
+                  ],
+                  "hasKey": true,
+                  "mode": "selected",
+                  "models": [
+                    {
+                      "context": 8192,
+                      "efforts": [
+                        "low",
+                        "high"
+                      ],
+                      "id": "demo",
+                      "imageOverride": false,
+                      "images": false,
+                      "name": "Demo",
+                      "on": true,
+                      "selectedEfforts": [
+                        "low",
+                        "high"
+                      ]
+                    }
+                  ],
+                  "name": "Example API",
+                  "provider": "example",
+                  "ready": true,
+                  "revision": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                  "selected": [
+                    "demo"
+                  ],
+                  "subscription": false,
+                  "unlisted": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "description": "Read the directory from the running gateway.",
+          "kind": "success",
+          "name": "connected-directory",
+          "params": {
+            "connectOnly": true,
             "includeDirectory": true
           },
           "result": {
@@ -22645,10 +23304,20 @@
         "examples": [
           {},
           {},
+          {
+            "connectOnly": true
+          },
+          {
+            "connectOnly": true
+          },
           {},
           {}
         ],
         "properties": {
+          "connectOnly": {
+            "const": true,
+            "type": "boolean"
+          },
           "provider": {
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
             "type": "string"
@@ -22710,6 +23379,45 @@
           "kind": "domain-error",
           "name": "unavailable",
           "params": {}
+        },
+        {
+          "description": "An automatic read cannot start a stopped gateway.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-offline"
+            },
+            "message": "Model account service unavailable."
+          },
+          "kind": "domain-error",
+          "name": "offline",
+          "params": {
+            "connectOnly": true
+          }
+        },
+        {
+          "description": "Read accounts from the running gateway.",
+          "kind": "success",
+          "name": "connected",
+          "params": {
+            "connectOnly": true
+          },
+          "result": {
+            "providers": [
+              {
+                "accounts": [],
+                "enabled": true,
+                "icon": "deepseek-color",
+                "keys": [
+                  {
+                    "enabled": true,
+                    "keyId": "sample-key-id"
+                  }
+                ],
+                "provider": "example"
+              }
+            ]
+          }
         },
         {
           "description": "Only an admitted local operator may access accounts.",
@@ -23396,7 +24104,33 @@
             "harness": "pi"
           },
           {
+            "connectOnly": true,
             "harness": "pi"
+          },
+          {
+            "harness": "pi"
+          },
+          {
+            "harness": "codex"
+          },
+          {
+            "harness": "claude"
+          },
+          {
+            "connectOnly": true,
+            "harness": "codex"
+          },
+          {
+            "connectOnly": true,
+            "harness": "claude"
+          },
+          {
+            "connectOnly": true,
+            "harness": "pi"
+          },
+          {
+            "connectOnly": true,
+            "harness": "jev"
           },
           {
             "harness": "pi"
@@ -23406,6 +24140,10 @@
           }
         ],
         "properties": {
+          "connectOnly": {
+            "const": true,
+            "type": "boolean"
+          },
           "harness": {
             "enum": [
               "claude",
@@ -23479,6 +24217,22 @@
           }
         },
         {
+          "description": "An automatic read cannot start a stopped gateway.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-offline"
+            },
+            "message": "Model account service unavailable."
+          },
+          "kind": "domain-error",
+          "name": "offline",
+          "params": {
+            "connectOnly": true,
+            "harness": "pi"
+          }
+        },
+        {
           "description": "Malformed directory rows were skipped.",
           "kind": "success",
           "name": "partial",
@@ -23503,6 +24257,166 @@
               }
             ],
             "partial": true
+          }
+        },
+        {
+          "description": "Read models after gateway consent.",
+          "kind": "success",
+          "name": "codex",
+          "params": {
+            "harness": "codex"
+          },
+          "result": {
+            "models": [
+              {
+                "id": "group/work",
+                "kind": "group",
+                "name": "Work"
+              },
+              {
+                "context": 8192,
+                "icon": "deepseek-color",
+                "id": "example/demo",
+                "kind": "model",
+                "label": "Example API",
+                "name": "Demo",
+                "provider": "example"
+              }
+            ]
+          }
+        },
+        {
+          "description": "Read models after gateway consent.",
+          "kind": "success",
+          "name": "claude",
+          "params": {
+            "harness": "claude"
+          },
+          "result": {
+            "models": [
+              {
+                "id": "group/work",
+                "kind": "group",
+                "name": "Work"
+              },
+              {
+                "context": 8192,
+                "icon": "deepseek-color",
+                "id": "example/demo",
+                "kind": "model",
+                "label": "Example API",
+                "name": "Demo",
+                "provider": "example"
+              }
+            ]
+          }
+        },
+        {
+          "description": "Read models from the running gateway.",
+          "kind": "success",
+          "name": "connected-codex",
+          "params": {
+            "connectOnly": true,
+            "harness": "codex"
+          },
+          "result": {
+            "models": [
+              {
+                "id": "group/work",
+                "kind": "group",
+                "name": "Work"
+              },
+              {
+                "context": 8192,
+                "icon": "deepseek-color",
+                "id": "example/demo",
+                "kind": "model",
+                "label": "Example API",
+                "name": "Demo",
+                "provider": "example"
+              }
+            ]
+          }
+        },
+        {
+          "description": "Read models from the running gateway.",
+          "kind": "success",
+          "name": "connected-claude",
+          "params": {
+            "connectOnly": true,
+            "harness": "claude"
+          },
+          "result": {
+            "models": [
+              {
+                "id": "group/work",
+                "kind": "group",
+                "name": "Work"
+              },
+              {
+                "context": 8192,
+                "icon": "deepseek-color",
+                "id": "example/demo",
+                "kind": "model",
+                "label": "Example API",
+                "name": "Demo",
+                "provider": "example"
+              }
+            ]
+          }
+        },
+        {
+          "description": "Read models from the running gateway.",
+          "kind": "success",
+          "name": "connected-pi",
+          "params": {
+            "connectOnly": true,
+            "harness": "pi"
+          },
+          "result": {
+            "models": [
+              {
+                "id": "group/work",
+                "kind": "group",
+                "name": "Work"
+              },
+              {
+                "context": 8192,
+                "icon": "deepseek-color",
+                "id": "example/demo",
+                "kind": "model",
+                "label": "Example API",
+                "name": "Demo",
+                "provider": "example"
+              }
+            ]
+          }
+        },
+        {
+          "description": "Read models from the running gateway.",
+          "kind": "success",
+          "name": "connected-jev",
+          "params": {
+            "connectOnly": true,
+            "harness": "jev"
+          },
+          "result": {
+            "models": [
+              {
+                "id": "group/work",
+                "kind": "group",
+                "name": "Work"
+              },
+              {
+                "context": 8192,
+                "icon": "deepseek-color",
+                "id": "example/demo",
+                "kind": "model",
+                "label": "Example API",
+                "name": "Demo",
+                "provider": "example"
+              }
+            ]
           }
         },
         {
@@ -23927,6 +24841,15 @@
             "tool": "pi"
           },
           {
+            "tool": "magpie"
+          },
+          {
+            "tool": "codex"
+          },
+          {
+            "tool": "claude"
+          },
+          {
             "tool": "pi"
           }
         ],
@@ -23997,6 +24920,57 @@
           "name": "unavailable",
           "params": {
             "tool": "pi"
+          }
+        },
+        {
+          "description": "Magpie is installed without a user service.",
+          "kind": "success",
+          "name": "magpie-unregistered",
+          "params": {
+            "tool": "magpie"
+          },
+          "result": {
+            "automatic": false,
+            "compatibility": "unknown",
+            "platform": "Linux/x86_64",
+            "service": "unregistered",
+            "state": "installed",
+            "tool": "magpie",
+            "version": "0.1.6569"
+          }
+        },
+        {
+          "description": "Inspect the selected command-line tool.",
+          "kind": "success",
+          "name": "codex",
+          "params": {
+            "tool": "codex"
+          },
+          "result": {
+            "automatic": false,
+            "compatibility": "unknown",
+            "platform": "Linux/x86_64",
+            "service": "on-demand",
+            "state": "installed",
+            "tool": "codex",
+            "version": "0.174.0"
+          }
+        },
+        {
+          "description": "Inspect the selected command-line tool.",
+          "kind": "success",
+          "name": "claude",
+          "params": {
+            "tool": "claude"
+          },
+          "result": {
+            "automatic": false,
+            "compatibility": "unknown",
+            "platform": "Linux/x86_64",
+            "service": "on-demand",
+            "state": "installed",
+            "tool": "claude",
+            "version": "2.0.0"
           }
         },
         {

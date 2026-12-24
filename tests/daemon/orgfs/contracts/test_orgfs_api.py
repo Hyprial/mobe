@@ -172,9 +172,11 @@ def test_remove_takes_permanent_and_restore_takes_no_version() -> None:
 
     for owner in (OrgFs, LocalOrgFs):
         remove = inspect.signature(owner.remove).parameters
-        assert tuple(remove) == ("self", "space_id", "node", "permanent")
+        assert tuple(remove) == ("self", "space_id", "node", "permanent", "expect_version")
         assert remove["permanent"].kind is inspect.Parameter.KEYWORD_ONLY
         assert remove["permanent"].default is False
+        assert remove["expect_version"].kind is inspect.Parameter.KEYWORD_ONLY
+        assert remove["expect_version"].default is None
         restore = inspect.signature(owner.restore).parameters
         assert tuple(restore) == ("self", "space_id", "node", "recursive")
         assert restore["recursive"].kind is inspect.Parameter.KEYWORD_ONLY
@@ -206,6 +208,7 @@ def test_space_status_is_the_one_status_type() -> None:
         "holders_online",
         "content_pending",
         "rejected_updates",
+        "sync_blocked",
     )
     assert inspect.signature(OrgFs.status).return_annotation in (SpaceStatus, "SpaceStatus")
     assert not hasattr(coordinator, "StateSpaceStatus")

@@ -14,6 +14,7 @@ an agent's session over IPC, which is the same handler.
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 from typing import Any
 
@@ -126,6 +127,25 @@ def test_a_replayed_http_post_writes_nothing_more(golden_daemon, monkeypatch) ->
                 if entry["messageClass"] == "interaction"]) == 1
 
 
+def test_http_post_reports_a_definite_content_refusal(golden_daemon, monkeypatch) -> None:
+    from mobe.core.app.application.messaging.inbox_surface.groups import messages as group_messages
+
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    server = http_server(booted)
+    before = _entries(booted, group)
+    original = group_messages._message
+    with monkeypatch.context() as patch:
+        patch.setattr(group_messages, "_message", lambda *args, **kw: replace(original(*args, **kw), summary=7))
+        status, refused = http_call(server, "conversations.post", _post("hello", FIRST_KEY, group))
+    assert (status, refused["ok"], refused["code"], refused["dispatch"]) == (
+        400, False, "INBOX_CONTENT_INVALID", "dispatched",
+    )
+    assert _entries(booted, group) == before
+    status, accepted = http_call(server, "conversations.post", _post("hello", FIRST_KEY, group))
+    assert (status, accepted["result"]["deliveries"][0]["accepted"]) == (200, True)
+
+
 def test_the_http_post_refusals(golden_daemon, monkeypatch) -> None:
     booted = group_daemon(golden_daemon, monkeypatch)
     group = make_group(booted)
@@ -195,3 +215,33 @@ def test_a_group_screen_needs_only_http_calls(golden_daemon, monkeypatch) -> Non
     assert [head["conversationId"] for head in listed if head["kind"] == "group"] == [group]
     entries = answers["conversations.history"][1]["result"]["entries"]
     assert entries[-1]["message"] == "please cut the release"
+
+
+def test_http_post_rejects_lone_surrogate_and_accepts_surrogate_pair_emoji(
+    golden_daemon, monkeypatch
+) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    server = http_server(booted)
+
+    bad_text = json.loads('"\\ud800"')
+    _, refused_post = http_call(
+        server,
+        "conversations.post",
+        {"conversationId": group, "message": bad_text, "summary": "valid summary",
+         "idempotencyKey": FIRST_KEY},
+    )
+
+    assert (refused_post["ok"], refused_post["code"], refused_post["dispatch"]) == (
+        False, "INVALID_ARGUMENT", "dispatched",
+    )
+    assert [entry for entry in _entries(booted, group)
+            if entry["messageClass"] == "interaction"] == []
+
+    emoji = json.loads('"\\ud83d\\ude00"')
+    good_text = f"release {emoji}"
+    status, posted = http_call(server, "conversations.post", _post(good_text, SECOND_KEY, group))
+
+    assert status == 200, posted
+    assert [entry["message"] for entry in _entries(booted, group)
+            if entry["messageClass"] == "interaction"] == [good_text]

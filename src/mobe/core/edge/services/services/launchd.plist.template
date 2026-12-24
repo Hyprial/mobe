@@ -24,13 +24,13 @@
     <string>launchd</string>
     <key>MOBE_SERVICE_UNIT</key>
     <string>{{LABEL}}</string>
-{{PROXY_ENV}}  </dict>
+{{UV_PATH_ENV}}{{PROXY_ENV}}  </dict>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
   <true/>
   <key>ProcessType</key>
-  <string>Background</string>
+  <string>Interactive</string>
   <key>ThrottleInterval</key>
   <integer>5</integer>
   <key>ExitTimeOut</key>

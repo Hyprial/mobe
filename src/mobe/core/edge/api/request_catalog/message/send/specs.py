@@ -137,6 +137,7 @@ from mobe.kernel import (
     ipc_errors,
 )
 
+from ....ports import MessagePort
 from ...address_errors import AGENT_ADDRESS_RETIRED_ERROR, TARGET_UNRESOLVED_ERROR
 from ...conversations.group_schema import TAGS
 from ...daemon.declared import COMMIT_STATE
@@ -312,6 +313,7 @@ MESSAGE_SEND_SPEC = MethodSpec(
         })),
         MethodError(ipc_errors.DAEMON_UNAVAILABLE),
         MethodError(ipc_errors.SUMMARY_REQUIRED, _SUMMARY_DATA),
+        MethodError(ipc_errors.INBOX_CONTENT_INVALID, description="the command was refused during content validation"),
         MethodError(ipc_errors.SENDER_UNRESOLVED, _SENDER_DATA),
         AGENT_ADDRESS_RETIRED_ERROR,
         _TARGET_UNRESOLVED_SEND_ERROR,
@@ -391,9 +393,9 @@ MESSAGE_SEND_SPEC = MethodSpec(
 
 
 def message_send(
-    app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None,
+    app: MessagePort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None,
 ) -> Any:
-    return app._ipc_message_send(
+    return app.submit_message(
         "message.send", dict(params), _trusted_message_origin=trusted_message_origin,
     )
 
@@ -479,9 +481,9 @@ MESSAGE_SEND_KEY_LOOKUP_SPEC = MethodSpec(
 
 
 def message_send_key_lookup(
-    app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None,
+    app: MessagePort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None,
 ) -> Any:
-    return app._ipc_message_send_key_lookup(
+    return app.lookup_message_by_key(
         "message.send.key_lookup", dict(params),
         _trusted_message_origin=trusted_message_origin,
     )

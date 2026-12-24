@@ -32,8 +32,8 @@ Two ways out, both explicit:
       `mobe org create` with that name fails with `ORG_ALREADY_DELETED`.
       There is no supported way to clear these tombstones.
    3. Invite every member to the new org; each member joins through the
-      fresh invite and, on their own machine, runs `mobe org leave <old
-      org>` to drop the old one.
+      fresh invite. The old org needs no cleanup (see
+      [After deletion](#after-deletion)).
 2. Delete (when the org is obsolete): run step 1 alone.
 
 ## Org deletion
@@ -60,6 +60,9 @@ It is a two-step, journaled operation:
    record is kept.
 
 If a step fails, re-run the same command: the journal resumes at its phase.
+For a retry after the `deleted` marker is written, use the full organization
+UUID or `group-<UUID>` selector. Name selectors cannot identify a deleted org
+because deleted rows are omitted from `org.list`.
 If the tailnet still moves between the check and the shutdown, the tombstone
 is already written; re-running `mobe org delete <org>` on the authority
 previews and finishes it. The same command also finishes an org whose
@@ -77,16 +80,22 @@ now previews that org again and shuts the tailnet down.
 The authority keeps the closed tailnet after deletion so that members which
 were offline or slow can still fetch the closed roster and learn of the
 deletion (OrgFS sync between devices rides tailnet admission, so the marker
-alone may not reach them). The owner drops it from the authority device with
-`mobe org leave <org>` once members have had time to see it. `leave` on
-the authority is refused with `LAST_AUTHORITY_REFUSED` while the org's
-tailnet is still open: finish `mobe org delete <org>` first.
+alone may not reach them).
 
-Members observe either the `deleted` marker or the closed roster; their
-`mobe org leave <org>` then reduces to local cleanup (no removal request
-to the owner). Until then `mobe org network --json` lists the org in
-`dataProblems` with reason `org-deleted` (path `directory/org.json` for the
-marker, `tailnet` for a closed roster) and `mobe doctor` warns about it.
+### After deletion
+
+No further step is needed on any device, and there is currently no supported
+command that removes the leftover local data. Do not run `mobe org leave
+<org>` for a deleted org, and do not leave it from another client: the command
+line cannot select an org that carries the `deleted` marker, and the preview
+request removes the local data before you confirm (#1889). On the authority
+device that also drops the closed roster which offline members still need.
+
+The leftover data can stay. Members observe either the `deleted` marker or the
+closed roster; `mobe org network --json` lists the org in `dataProblems` with
+reason `org-deleted` (path `directory/org.json` for the marker, `tailnet` for
+a closed roster) and `mobe doctor` warns about it. These entries stay until
+#1889 is fixed; ignore the `mobe org leave` command they suggest.
 
 Deletion never resurrects: creating an org with a name this home already
 deleted fails with `ORG_ALREADY_DELETED` once the tombstone is committed

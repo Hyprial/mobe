@@ -47,11 +47,11 @@ from mobe.identity import (
     IdentityPublicState,
     IdentityRecordError,
     IdentitySnapshot,
-    IdentityTransactionBusy,
     inspect_logout_artifacts,
     read_identity_admission,
     remove_logout_artifacts,
 )
+from mobe.kernel import IdentityTransactionBusy
 from mobe.kernel import DaemonRequestError, OnboardingGatewayError, ipc_errors
 
 ISSUER = "https://issuer.example.test"

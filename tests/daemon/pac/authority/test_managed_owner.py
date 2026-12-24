@@ -16,7 +16,7 @@ from mobe.core.domain.pac.actors.coordinator import ActorCoordinator, FileLaunch
 from mobe.core.domain.pac.graphs.authority import PacGraphAuthority
 from mobe.core.domain.pac.storage.store import PacGraphStore
 from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService, WorkflowServiceError
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.kernel import DaemonRequestError, HarnessLaunchSpec
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, pin_owner

@@ -66,7 +66,7 @@ def direct_metadata(payload: bytes) -> dict[str, Any]:
         data = json.loads(payload)
         if isinstance(data, dict) and data.get("kind") == "recap":
             return posted_block(data)
-    except ValueError:
+    except (ValueError, RecursionError):
         return {}
     return {}
 
@@ -90,7 +90,7 @@ def _dump_wire(doc: dict[str, Any]) -> str:
 def _load_wire(raw: str, fmt: str) -> dict[str, Any] | None:
     try:
         doc = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return doc if isinstance(doc, dict) and doc.get("format") == fmt else None
 

@@ -1,6 +1,7 @@
 from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 from unittest.mock import Mock
+import threading
 
 import pytest
 
@@ -10,7 +11,8 @@ from mobe.core.runtime.harness.protocol.common import HarnessStartError
 from mobe.core.runtime.harness.runtime.launcher import HarnessLauncher
 from mobe.core.runtime.harness.worker_channel import WorkerChannel
 from mobe.error import codes
-from mobe.identity import ChildEnvironmentLaunch, ModelConnection
+from mobe.identity import ChildEnvironmentLaunch
+from mobe.core.runtime.ports import ModelConnection
 from mobe.core.runtime.agent.home.environment import (
     CompleteChildEnvironment,
     build_complete_child_environment,
@@ -44,6 +46,86 @@ def test_legacy_headless_factories_still_dispatch_and_wait(harness, factory_name
     factory.assert_called_once_with(spec)
     process.wait_ready.assert_called_once()
     observer.assert_called_once_with(spec, process)
+
+
+def test_start_with_observer_reports_process_before_readiness() -> None:
+    created = threading.Event()
+    release = threading.Event()
+    process = Mock(p2_managed=True)
+    process.wait_ready.side_effect = lambda **_kwargs: release.wait(2.0)
+    launcher = HarnessLauncher(
+        pi_rpc_factory=lambda _spec: process,
+        actor_host_fallback=standalone_actor_host_registry,
+        python_delivery_gate=python_worker_delivery_gate,
+        recorded_codex_versions=recorded_codex_versions,
+    )
+    result: list[object] = []
+    worker = threading.Thread(
+        target=lambda: result.append(
+            launcher.start_with_observer(
+                HarnessLaunchSpec("pi", "agent", True),
+                lambda _process: created.set(),
+            )
+        )
+    )
+    worker.start()
+
+    assert created.wait(1.0)
+    assert result == []
+    release.set()
+    worker.join(2.0)
+    assert result == [process]
+
+
+@pytest.mark.parametrize(
+    ("harness", "factory_name", "headless"),
+    [
+        ("claude", "agent_sdk_factory", True),
+        ("pi", "pi_rpc_factory", True),
+        ("codex", "codex_app_server_factory", True),
+        ("agy", "acp_factory", True),
+        ("jev", "python_worker_factory", True),
+        ("pi", "interactive_connectors", False),
+    ],
+)
+def test_launch_stops_the_process_when_creation_observer_raises(harness, factory_name, headless):
+    process = Mock()
+    factory = Mock(return_value=process)
+    launcher = HarnessLauncher(
+        actor_host_fallback=standalone_actor_host_registry,
+        python_delivery_gate=python_worker_delivery_gate,
+        recorded_codex_versions=recorded_codex_versions,
+        **{factory_name: factory if headless else {harness: factory}},
+    )
+    failure = RuntimeError("creation observer failed")
+    observer = Mock(side_effect=failure)
+
+    with pytest.raises(RuntimeError) as caught:
+        launcher.start_with_observer(HarnessLaunchSpec(harness, "agent", headless), observer)
+
+    assert caught.value is failure
+    observer.assert_called_once_with(process)
+    process.stop.assert_called_once_with()
+
+
+def test_default_python_worker_is_observed_only_at_creation(monkeypatch):
+    process = Mock()
+    process.wait_ready.return_value = True
+    observer = Mock()
+
+    def create(_launcher, _spec, *, on_created):
+        on_created(process)
+        observer.assert_called_once_with(process)
+        return process
+
+    monkeypatch.setattr(HarnessLauncher, "_make_python_process", create)
+    launcher = HarnessLauncher(
+        actor_host_fallback=standalone_actor_host_registry,
+        python_delivery_gate=python_worker_delivery_gate,
+        recorded_codex_versions=recorded_codex_versions,
+    )
+    assert launcher.start_with_observer(HarnessLaunchSpec("jev", "agent", True), observer) is process
+    observer.assert_called_once_with(process)
 
 
 @pytest.mark.parametrize("harness", ["claude", "pi", "codex"])

@@ -10,12 +10,10 @@
 #   redemption retry on TailnetService with zero upward calls or callbacks.
 # Decision record (tailnet-module-unification slice 3, 2026-12-13):
 # - Exposes TailnetLeavePort (leave, authority_pin, clear_local_redemption)
-#   and TailnetRevokePort (revoke_devices, prepare_revoke, commit_revoke,
-#   mark_revoke_projected, pending_self_leaves, forget_removals) delegating
-#   into lifecycle/departure/ without adding direct files to lifecycle/.
+#   and TailnetRevokePort (revoke_devices). The organization service uses
+#   the per-home RemovalJournal separately for durable removal decisions.
 # Decision record (tailnet-module-unification slice 4, 2026-12-13):
-# - Exposes TailnetDestroyPort (destroy) and TailnetAdmissionPort
-#   (fetch_admission_description) on TailnetService.
+# - Exposes TailnetDestroyPort (destroy) on TailnetService.
 """Single per-home daemon tailnet lifecycle service."""
 
 from __future__ import annotations
@@ -24,7 +22,7 @@ import hashlib
 import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from mobe.core.runtime.ports import (
@@ -47,9 +45,7 @@ from mobe.core.runtime.ports import (
     Op,
     PreparedSpaceImport,
     Readiness,
-    RevokePlan,
     RevokeReceipt,
-    RevokeRequest,
     Scope,
     StatusSelection,
     TailnetDeviceKeyPort,
@@ -62,13 +58,8 @@ from .create import create_tailnet
 from .departure import (
     authority_pin as authority_pin_impl,
     clear_local_redemption as clear_local_redemption_impl,
-    commit_revoke as commit_revoke_impl,
     destroy_tailnet,
-    forget_removals as forget_removals_impl,
     leave_tailnet,
-    mark_revoke_projected as mark_revoke_projected_impl,
-    pending_self_leaves as pending_self_leaves_impl,
-    prepare_revoke as prepare_revoke_impl,
     revoke_devices as revoke_devices_impl,
 )
 from .invite import invite_tailnet
@@ -212,12 +203,18 @@ class TailnetService:
         self,
         selection: StatusSelection,
         deadline: float | None = None,
+        *,
+        refresh: bool = False,
     ) -> MembershipSnapshot:
         if not isinstance(selection, (AllLocal, Binding)):
             raise TypeError(f"unsupported status selection: {type(selection).__name__}")
         if isinstance(selection, Binding) and not selection.tailnet_id:
             raise ValueError("status selection Binding.tailnet_id must be non-empty")
-        if not self._rpc.available():
+        if refresh:
+            if not isinstance(selection, Binding):
+                raise ValueError("refresh requires a single network binding")
+            self._rpc.request("roster-fetch", {"tailnetId": selection.tailnet_id}, deadline=deadline)
+        elif not self._rpc.available():
             return MembershipSnapshot(
                 source="unavailable",
                 selection=selection,
@@ -353,87 +350,6 @@ class TailnetService:
             rpc=self._rpc,
         )
 
-    def prepare_revoke(
-        self,
-        target: Binding,
-        request: RevokeRequest,
-        *,
-        confirmed: bool,
-        operation_id: str | None,
-        device_ids: tuple[str, ...] | None,
-        seat_snapshot: Mapping[str, Mapping[str, Any]] | None,
-        local_device: str,
-        operator: str,
-        track_projection: bool = True,
-        require_seat: bool = False,
-        deadline: float | None = None,
-    ) -> RevokePlan:
-        return prepare_revoke_impl(
-            home=self._home,
-            rpc=self._rpc,
-            target=target,
-            request=request,
-            confirmed=confirmed,
-            operation_id=operation_id,
-            device_ids=device_ids,
-            seat_snapshot=seat_snapshot,
-            local_device=local_device,
-            operator=operator,
-            track_projection=track_projection,
-            require_seat=require_seat,
-            deadline=deadline,
-        )
-
-    def commit_revoke(
-        self,
-        target: Binding,
-        plan: RevokePlan,
-        *,
-        upper_receipt: Literal["committed", "preserved"],
-        local_device: str,
-        operator: str,
-        seat_snapshot: Mapping[str, Mapping[str, Any]] | None = None,
-        deadline: float | None = None,
-    ) -> RevokeReceipt:
-        return commit_revoke_impl(
-            home=self._home,
-            rpc=self._rpc,
-            target=target,
-            plan=plan,
-            upper_receipt=upper_receipt,
-            local_device=local_device,
-            operator=operator,
-            seat_snapshot=seat_snapshot,
-            deadline=deadline,
-        )
-
-    def mark_revoke_projected(
-        self,
-        target: Binding,
-        receipt: RevokePlan | RevokeReceipt,
-        *,
-        seat_snapshot: Mapping[str, Mapping[str, Any]],
-        local_device: str,
-        operator: str,
-        deadline: float | None = None,
-    ) -> RevokeReceipt:
-        return mark_revoke_projected_impl(
-            home=self._home,
-            rpc=self._rpc,
-            target=target,
-            receipt=receipt,
-            seat_snapshot=seat_snapshot,
-            local_device=local_device,
-            operator=operator,
-            deadline=deadline,
-        )
-
-    def pending_self_leaves(self, target: Binding) -> tuple[str, ...]:
-        return pending_self_leaves_impl(home=self._home, target=target)
-
-    def forget_removals(self, target: Binding) -> int:
-        return forget_removals_impl(home=self._home, target=target)
-
     def destroy(
         self,
         target: Binding,
@@ -447,22 +363,6 @@ class TailnetService:
             rpc=self._rpc,
         )
 
-    def fetch_admission_description(
-        self,
-        target: Binding,
-        space_id: str,
-        deadline: float | None = None,
-    ) -> Mapping[str, Any]:
-        if not isinstance(target, Binding):
-            raise TypeError(f"target must be a Binding, got {type(target).__name__}")
-        if not target.tailnet_id or not isinstance(space_id, str) or not space_id:
-            raise ValueError("tailnet_id and space_id must be non-empty strings")
-        return self._rpc.request(
-            "org-admission-fetch",
-            {"tailnetId": target.tailnet_id, "spaceId": space_id},
-            deadline=deadline,
-        )
-
     def fetch_dm_roster(self, target: Binding, deadline: float | None = None) -> Mapping[str, Any]:
         if not isinstance(target, Binding) or not target.local_scope_id or not target.tailnet_id:
             raise ValueError("Expected a bound scope")
@@ -471,6 +371,11 @@ class TailnetService:
             {"tailnetId": target.tailnet_id, "spaceId": target.local_scope_id},
             deadline=deadline,
         )
+
+    def set_signing_key(self, device_uid: str, public_key: str, *, deadline: float) -> None:
+        params = {"deviceUid": device_uid, "publicKey": public_key}
+        if self._rpc.request("signing-key-set", params, deadline=deadline) != params:
+            raise ForwardingSidecarError("Invalid signing key response.", code="BAD_REQUEST")
 
     def dm_seal(self, params: Mapping[str, Any], *, deadline: float | None = None) -> dict[str, Any]:
         return self._rpc.request("dm-seal", params, deadline=deadline)

@@ -1,3 +1,5 @@
+// During Down, the detached client pool owns transport shutdown. Lease
+// release still invalidates leases under the engine lock.
 package engine
 
 import (
@@ -76,7 +78,7 @@ func (e *Engine) acquireClientLocked(address string) (*clientLease, error) {
 		if entry != nil {
 			// Close the old DERP connection before publishing a replacement
 			// with the same derived key, then migrate every surviving lease.
-			if err := e.closeClientForHandoffLocked(entry); err != nil {
+			if err := entry.close(); err != nil {
 				return nil, fmt.Errorf("%w: previous client generation did not close", errClientUnavailable)
 			}
 			replacement.refs = entry.refs
@@ -145,11 +147,14 @@ func (e *Engine) releaseClientLocked(lease *clientLease) {
 	}
 	if e.clients[entry.poolKey] == entry {
 		delete(e.clients, entry.poolKey)
+		drainCtx, cancel := context.WithTimeout(context.Background(), tcpDrainTimeout)
+		entry.drainTCP(drainCtx)
+		cancel()
+		_ = entry.close()
 	}
-	e.closeClientLocked(entry)
 }
 
-func (e *Engine) closeClientForHandoffLocked(entry *pooledClient) error {
+func (entry *pooledClient) close() error {
 	entry.closeOnce.Do(func() {
 		if entry.closeForTest != nil {
 			entry.closeForTest()
@@ -162,22 +167,10 @@ func (e *Engine) closeClientForHandoffLocked(entry *pooledClient) error {
 	return entry.closeErr
 }
 
-func (e *Engine) closeClientLocked(entry *pooledClient) {
-	entry.closeOnce.Do(func() {
-		if entry.closeForTest != nil {
-			entry.closeForTest()
-			return
-		}
-		if entry.client == nil {
-			return
-		}
-		if entry.ready.Load() {
-			drainCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = entry.client.DrainTCP(drainCtx)
-			cancel()
-		}
-		_ = entry.client.Close()
-	})
+func (entry *pooledClient) drainTCP(ctx context.Context) {
+	if entry.client != nil && entry.ready.Load() {
+		_ = entry.client.DrainTCP(ctx)
+	}
 }
 
 func (e *Engine) clientLeaseCount(address string) int {
@@ -253,6 +246,9 @@ func (e *Engine) startMembership(cfg UpConfig) error {
 	member, err := membership.Open(cfg.MembershipStore, self, derive, e.dialControl)
 	if err != nil {
 		return err
+	}
+	if err := member.SigningKeyFileError(); err != nil && e.Logf != nil {
+		e.Logf("%v; every device submits its key again", err)
 	}
 	e.mu.Lock()
 	e.membership = member
@@ -432,6 +428,48 @@ func (e *Engine) DirectMessage(ctx context.Context, op string, c keys.DMContext,
 		return nil, err
 	}
 	return json.Marshal(result)
+}
+
+func (e *Engine) OrgRead(ctx context.Context, cmd membership.OrgRead) (json.RawMessage, error) {
+	e.mu.Lock()
+	if !e.up || e.membership == nil {
+		e.mu.Unlock()
+		return nil, ErrNotUp
+	}
+	m, self, material := e.membership, e.deviceID, e.material
+	e.mu.Unlock()
+	if cmd.Purpose == "" {
+		evidence, err := m.RosterEvidence(cmd.Scope, "")
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(evidence)
+	}
+	h := cmd.Header
+	local, peer := h.FromDeviceID, h.ToDeviceID
+	apply, field := material.SealRoster, "box"
+	if cmd.Opening {
+		local, peer = peer, local
+		apply, field = material.OpenRoster, "plaintext"
+	}
+	if local != self || !h.Valid(cmd.Purpose, time.Now().UnixMilli()) {
+		return nil, ErrBadInput
+	}
+	authority := h.ToDeviceID
+	if cmd.Purpose == "reply" {
+		authority = h.FromDeviceID
+	}
+	scope := membership.AdmissionFetchParams{TailnetID: h.TailnetID, SpaceID: h.SpaceID}
+	value, err := m.WithRosterPeer(scope, peer, authority, func(master, server string) (string, error) {
+		return apply(self, master, server, h, cmd.Purpose, cmd.Value)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if ctx.Err() != nil || !h.Valid(cmd.Purpose, time.Now().UnixMilli()) {
+		return nil, ErrBadInput
+	}
+	return json.Marshal(map[string]string{field: value})
 }
 
 func (e *Engine) Readiness() membership.Readiness {

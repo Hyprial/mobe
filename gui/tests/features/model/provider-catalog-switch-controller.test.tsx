@@ -14,6 +14,7 @@ import type { UserProviderCatalogResult, UserProviderSetEnabledParams } from '..
 import { connectContractMock, contractExamples } from '../../../src/dev/contract-mock/index.ts';
 import {
   createProviderAccountsApi,
+  LocalModelAccounts,
   ProviderRequestError,
   useProviderKeysController,
   type ProviderAccountsApi,
@@ -95,6 +96,43 @@ afterEach(() => {
 });
 
 describe('catalog reads, fail-closed null state, legacy fallback and generation fencing', () => {
+  it('does not restart a manual recovery while its read is pending', async () => {
+    const read = deferred<readonly ProviderEntry[]>();
+    const list = vi.fn<ProviderAccountsApi['list']>()
+      .mockRejectedValueOnce(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'dispatched', 'user.provider.list', 'gateway-offline'))
+      .mockReturnValue(read.promise);
+    const inspect = vi.fn().mockResolvedValue({ tool: 'magpie', state: 'installed', service: 'unregistered' });
+    const { get } = mountController(makeApi({ list, tools: { inspect } }));
+    await waitFor(() => expect(get().model.recovery?.title).toBe('Magpie 服务未注册'));
+    act(() => {
+      get().actions.onRefresh();
+      get().actions.onRefresh();
+    });
+    expect(list).toHaveBeenCalledTimes(2);
+    await act(async () => read.resolve([]));
+    expect(get().model.recovery).toBeUndefined();
+  });
+
+  it('drops a late Magpie diagnostic when the connection changes', async () => {
+    const probe = deferred<Awaited<ReturnType<NonNullable<ProviderAccountsApi['tools']>['inspect']>>>();
+    const inspect = vi.fn(() => probe.promise);
+    const old = makeApi({
+      list: vi.fn().mockRejectedValue(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'dispatched', 'user.provider.list', 'service-unavailable')),
+      tools: { inspect },
+    });
+    const { get, swap } = mountController(old);
+    await waitFor(() => expect(inspect).toHaveBeenCalledTimes(1));
+    swap(makeApi());
+    await waitFor(() => expect(get().model.gateway).toBe('running'));
+    await act(async () => probe.resolve({
+      tool: 'magpie', state: 'installed', service: 'unregistered', compatibility: 'unknown', version: '0.1.6569',
+      automatic: false, platform: 'Darwin/arm64',
+    }));
+    expect(get().model.gateway).toBe('running');
+    expect(get().model.recovery).toBeUndefined();
+    expect(get().model.catalog).toEqual(DECLARED_CATALOG);
+  });
+
   it('refuses stale editing, sends a confirmed removal once, and latches an uncertain outcome', async () => {
     const catalog = contractExamples('user.provider.catalog').find((item) => item.name === 'directory')!.result as unknown as UserProviderCatalogResult;
     const pending = deferred<void>();
@@ -218,21 +256,22 @@ describe('catalog reads, fail-closed null state, legacy fallback and generation 
         .mockResolvedValueOnce(DECLARED_CATALOG),
     });
     const { get } = mountController(api);
+    expect(api.catalog).not.toHaveBeenCalled();
+    await act(async () => { firstList.resolve([EXAMPLE_ENTRY]); });
+    expect(api.catalog).toHaveBeenCalledTimes(1);
 
     act(() => { get().actions.onRefresh(); });
     await waitFor(() => expect(get().model.gateway).toBe('running'));
     expect(get().model.providers[0]?.enabled).toBe(false);
     expect(get().model.catalog).toEqual(emptyCatalog);
 
-    await act(async () => {
-      firstList.resolve([EXAMPLE_ENTRY]);
-      firstCatalog.resolve(DECLARED_CATALOG);
-    });
+    await act(async () => { firstCatalog.resolve(DECLARED_CATALOG); });
     expect(get().model.providers[0]?.enabled).toBe(false);
     expect(get().model.catalog).toEqual(emptyCatalog);
 
     act(() => { get().actions.onRefresh(); });
     await waitFor(() => expect(get().model.gateway).toBe('read-failed'));
+    expect(api.catalog).toHaveBeenCalledTimes(2);
     expect(get().model.catalog).toBeNull();
     act(() => { get().actions.onSetEnabled?.({ provider: 'example', scope: 'provider', enabled: true }); });
     expect(api.setEnabled).not.toHaveBeenCalled();
@@ -262,16 +301,17 @@ describe('switch gating, duplicate-click guard, read-back verification and disti
 
     await act(async () => { writeGate.resolve(undefined); });
     await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
-    expect(api.catalog).toHaveBeenCalledTimes(2);
+    expect(api.catalog).toHaveBeenCalledTimes(1);
     expect(get().model.switchBusy).toBe(true);
 
     act(() => { get().actions.onSetEnabled?.({ provider: 'example', scope: 'provider', enabled: true }); });
     expect(api.setEnabled).toHaveBeenCalledTimes(1);
 
-    await act(async () => {
-      postListGate.resolve([{ ...EXAMPLE_ENTRY, enabled: false }]);
-      postCatalogGate.resolve(DECLARED_CATALOG);
-    });
+    await act(async () => { postListGate.resolve([{ ...EXAMPLE_ENTRY, enabled: false }]); });
+    expect(api.catalog).toHaveBeenCalledTimes(2);
+    expect(get().model.switchBusy).toBe(true);
+    expect(get().model.providers[0]?.enabled).toBe(true);
+    await act(async () => { postCatalogGate.resolve(DECLARED_CATALOG); });
     await waitFor(() => expect(get().model.switchBusy).toBe(false));
     expect(get().model.providers[0]?.enabled).toBe(false);
     expect(screen.getByText('已停用。')).toBeInTheDocument();
@@ -299,6 +339,40 @@ describe('switch gating, duplicate-click guard, read-back verification and disti
     expect(api.setEnabled).toHaveBeenCalledTimes(2);
     expect(screen.queryByText('已停用。')).toBeNull();
     expect(screen.getByText(/已不存在/)).toBeInTheDocument();
+  });
+
+  it.each(['leave', 'reconnect'] as const)('stops the refresh notice from reading old accounts after %s', async (change) => {
+    const running = async () => ({
+      tool: 'magpie', state: 'installed', service: 'running', version: '0.1.6569',
+      automatic: false, compatibility: 'supported', platform: 'Darwin/arm64',
+    } as const);
+    const api = makeApi({ tools: { inspect: vi.fn(running) } });
+    const other = makeApi({ tools: { inspect: vi.fn(running) } });
+    function Device() {
+      const [current, setCurrent] = useState<ProviderAccountsApi | null>(api);
+      return <>
+        <button onClick={() => setCurrent(change === 'leave' ? null : other)}>离开原连接</button>
+        {current && <LocalModelAccounts api={current} />}
+      </>;
+    }
+    renderWithNotifications(<Device />);
+    fireEvent.click(await screen.findByRole('switch', { name: '切换 example 启用状态' }));
+    const refresh = await screen.findByRole('button', { name: '刷新列表' });
+    expect(api.setEnabled).toHaveBeenCalledTimes(1);
+    await act(async () => { fireEvent.click(refresh); });
+    expect(api.list).toHaveBeenCalledTimes(3);
+    expect(api.catalog).toHaveBeenCalledTimes(3);
+    await act(async () => { fireEvent.click(screen.getByText('离开原连接')); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '刷新列表' })); });
+    expect.soft(api.tools?.inspect).toHaveBeenCalledTimes(3);
+    expect.soft(api.list).toHaveBeenCalledTimes(3);
+    expect.soft(api.catalog).toHaveBeenCalledTimes(3);
+    expect(api.setEnabled).toHaveBeenCalledTimes(1);
+    const expected = change === 'leave' ? 0 : 1;
+    expect(other.tools?.inspect).toHaveBeenCalledTimes(expected);
+    expect(other.list).toHaveBeenCalledTimes(expected);
+    expect(other.catalog).toHaveBeenCalledTimes(expected);
+    expect(screen.getByText('刷新列表暂不可用。')).toBeVisible();
   });
 
   it('never dispatches on account scope or false canSetEnabled capability booleans', async () => {

@@ -6,8 +6,10 @@
 // forgotten, empty, duplicated or misnamed section. It does not defend against
 // deliberately forged Markdown (raw HTML blocks, Setext headings); CHANGELOG.md
 // uses ATX headings only. Review findings: docs/notes/changelog-gate-review-2026-10-26/.
+// Fragments left in docs/changelog/next are a NOTE, not a failure: a pull request may
+// merge between assembling the notes and choosing the candidate.
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -31,6 +33,14 @@ function read(root, rev, path) {
   return execFileSync('git', ['-C', root, 'show', `${rev}:${path}`], {
     encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'],
   });
+}
+
+function unmerged(root, rev) {
+  const folder = 'docs/changelog/next';
+  if (!rev) return existsSync(resolve(root, folder)) ? readdirSync(resolve(root, folder)) : [];
+  return execFileSync('git', ['-C', root, 'ls-tree', '--name-only', rev, `${folder}/`], {
+    encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'],
+  }).split('\n').filter(Boolean);
 }
 
 // Only visible Markdown counts. Ignore fenced/indented code and HTML comments.
@@ -89,6 +99,8 @@ try {
   }
   requireNotes(read(opts.root, opts.rev, 'CHANGELOG.md'), version);
   console.log(`changelog gate: PASS version=${version} source=${opts.rev ?? 'worktree'}`);
+  const left = unmerged(opts.root, opts.rev);
+  if (left.length) console.log(`changelog gate: NOTE ${left.length} fragment(s) in docs/changelog/next are not in this version`);
 } catch (error) {
   console.error(`changelog gate: FAIL ${error.message}`);
   process.exitCode = 1;

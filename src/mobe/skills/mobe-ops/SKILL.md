@@ -46,8 +46,15 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
 - `mobe daemon service install|uninstall|status` — 管理当前用户的 launchd/systemd daemon 服务。
   install/uninstall 需交互确认或 `--yes`；Windows 返回 `SERVICE_PLATFORM_UNSUPPORTED`。
   wheel/`uv tool install` 没有 post-install hook，首次安装用 `mobe init --service`，或 init 后
-  显式 install。已接管的 `daemon restart`/upgrade 只经 supervisor 重启；socket pid 必须等于
-  supervisor 报告的新 job pid。`restart.supervision` 为 `supervised|unsupervised|lost`，`lost`
+  显式 install。已接管的 `daemon restart`/upgrade 只经 supervisor 重启。macOS 已安装的旧
+  `Background` plist 不自动迁移；运行 `mobe daemon service install --yes` 会短暂重启 daemon
+  并写入 `Interactive`，新安装无需额外命令。自动安装路径保留已有优先级。`mobe daemon service status`
+  和 `mobe doctor` 会说明 Background 优先级可能限速磁盘 I/O 并给出该命令；`mobe doctor --fix`
+  也会应用新优先级。launchd 安装或修复会检查当前服务环境和进程 ancestry，确认命令在 daemon
+  进程树内时拒绝；无法判断时也会要求从外部终端重试。systemd、uninstall 和被重新挂到其他父进程的
+  子进程不受这一项 launchd 检查覆盖。
+  socket pid 必须等于 supervisor 报告的新 job pid。`restart.supervision` 为
+  `supervised|unsupervised|lost`，`lost`
   是失败。plist/unit 及其目录必须属于当前 uid，且不能由 group/world 写入。label 已加载但文件
   缺失时不得回退为非托管重启；先按 doctor 提示人工卸载旧 label。`doctor --fix` 可修复可归属的
   游离 daemon 和模板漂移并保留旧文件备份；外国 plist/unit 一律不改。
@@ -103,8 +110,10 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
 - `mobe log --name <worker> / --actor / --since / --conversation / --correlation-id`
   — daemon 结构化日志查询;原始日志 `~/.mobe/state/logs/daemon.jsonl`
 - `mobe daemon upgrade` — 只升级脚本安装（install.sh / install.ps1，`installKind=script`）：
-  读安装轨道（安装回执 `~/.config/mobe/install.json`）的 `dl.hyprial.com/wheel/<track>/SHA256SUMS`，
-  选本平台 wheel。摘要相同或完整版本相同默认跳过，显式 `--force` 可重装。
+  读安装轨道（安装回执 `~/.config/mobe/install.json`）的清单：macOS/Linux 读
+  `dl.hyprial.com/wheel/<track>/SHA256SUMS`，Windows 读
+  `dl.hyprial.com/wheel/<track>/SHA256SUMS.v2`（404 时回退到 `SHA256SUMS`，若回退到的
+  Windows 条目旧于当前版本则按降级拒绝，不安装也不破坏现状），选本平台 wheel。摘要相同或完整版本相同默认跳过，显式 `--force` 可重装。
   核对 SHA-256 后用 uv 在隔离目录安装，自检通过才切换，切换后复查并重写回执，再
   平滑重启 daemon（操作员显式动作，不受 autoUpgrade 开关约束）。包索引、git、本地/可编辑安装是开发者
   安装，返回 `skipped:true` 与 `skipReason` 提示自行升级（退出码 0）。清单 wheel 比已装版本旧时返回
@@ -115,8 +124,7 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   `{pid, epoch, version}`，PID 与 epoch 必须同时变化，after.version 必须等于已安装版本。
   直接启动或 supervisor 托管的替代进程都使用同一 120s 硬上限，不把 30s 无阶段进展
   误报为失败；只有替代进程退出、硬上限耗尽或旧 pid/epoch/version 仍在回答才发失败告警。
-- 手机配对（`mobe mobile pair|status|confirm|revoke`）见公开 skill `skills/mobe/references/setup.md`。短码最多可用 5 次；
-  agent 不得代为 `confirm`。
+- 手机配对（`mobe mobile pair|status|confirm|revoke`）见公开 skill `skills/mobe/references/setup.md`。短码最多可用 5 次；用户明确同意后，电脑上的 Agent 可以执行 `mobe mobile confirm`，手机上不执行；不得替用户决定是否允许。
 - `mobe version --json` — 除版本外报告 `installKind`（`script` / `developer-index` /
   `developer-vcs` / `developer-local`）、`track`、`persistentUpdateSource`（脚本安装为轨道 URL）与
   `installOrigin`（PEP 610 当前安装来源）。
@@ -142,10 +150,10 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   `mobe org repair [org]` 默认只读列出不完整创建。显式 `--apply` 才恢复当前 owner 的候选。不得用生产运行做测试。加入、切换与邀请（`org join`、`org use`、`org list`、`org invite`）的用法见公开 skill `skills/mobe/references/setup.md`。
   运维要点：`org invite` 只生成不绑定受邀人的 `mobe://join#v3…` 长链接；不再接受 `--user`，
   `--json` 不含 `user` / `member` / `aclMember` / `short` / `shortLinkReason`（短链服务已退役）。
-  `org network [<org>]` 查看网络状态。退出后要重新加入时使用显式邀请链接，`org join` 成功后清除本机退出记录。
+  `org network [<org>]` 查看网络状态。已退出或被移除的设备目前不能重新加入该组织，须在执行退出或移除前向操作者确认。
   `org use --clear` 清除默认组织。
   `org leave <org> --yes` / `org remove <org> <u> --yes` 显式确认退出或移除；
-  不带 `--yes` 时交互确认，非交互调用拒绝。预览列出设备、tailnet、authority 和断连影响。
+  不带 `--yes` 时交互确认，非交互调用拒绝。预览列出设备、tailnet、authority、断连影响及该设备目前不能重新加入的提示。
   确认绑定预览的 operationId 和原始 deviceIds，CLI 自动携带这两个字段；直接 IPC 不能只传 confirmed=true。
   `REMOVAL_CONFIRMATION_STALE` 表示确认缺失或预览已变，须重新预览；旧确认不会移除重新入网的设备。
   已完成操作的旧确认也被拒绝，不重复退出副作用。重新预览且没有新目标时，CLI 直接返回原回执。
@@ -164,9 +172,10 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   成员表只由边车维护；Directory 是发布副本，不是准入来源。一次性离线迁移遇到
   `MIGRATION_AUTHORITY_MISSING` 时补齐明确的 owner 设备 pin，禁止任意选择设备（0.5.5.1.1）：
   先 `mobe org migration-status --json` 看每个 org space 的 pin/回执/accepted-rejected-dropped/
-  lastError 与 skipReason；再 `mobe org pin-authority <spaceId> --device <deviceId> --yes`
-  （离线可用，daemon 停或不停都行；只写 settings.json 的 pin；边车成员表已存在时拒绝
-  `MEMBERSHIP_ALREADY_INITIALIZED`，此时用 `org repin`）；然后重启 daemon，authority 设备先起。
+  lastError、skipReason 与检查失败的 `skippedSpaces`；查询在 daemon 运行或停止时均为只读。
+  停止 daemon 后再运行 `mobe org pin-authority <spaceId> --device <deviceId> --yes`，
+  确认期间持有 daemon 状态锁，`daemon.lock` 缺失时由锁机制创建。确认后写入 settings.json 的 pin。
+  边车成员表已存在时拒绝 `MEMBERSHIP_ALREADY_INITIALIZED`，此时用 `org repin`。设置完成后启动 daemon，authority 设备先起。
   成员节点同样要先 pin（authority 是本机事实，远端 owner 行哪怕只有一行也不自动选用）。
   0.5.5.1 留下的 `pending` 回执每次启动都按当前本地文件重算并改写（旧请求在
   `diagnostics.supersededParams`），该跳过的空间回执改为 `skipped`；只有 `complete` 回执是权威的。

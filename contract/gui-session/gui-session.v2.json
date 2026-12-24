@@ -1,0 +1,530 @@
+{
+  "contract": "mobe.gui-session",
+  "sessionContractVersion": 2,
+  "description": "Machine corpus of the browser session contract between the GUI client and its same-origin host. README.md is the normative prose; this file is the single source for the vitest conformance suite, the pytest unit tests and the client test. Method names, catalog contents and upstream envelopes are not part of it.",
+  "versioning": {
+    "requestHeader": "x-mobe-session-contract",
+    "requestHeaderAppliesTo": "POST /daemon/session",
+    "absentMeans": 1,
+    "responseField": "sessionContract",
+    "responseValue": { "version": 2, "min": 2, "max": 2 },
+    "responseVersionMeans": "the only supported session contract version",
+    "headerValue": {
+      "wellFormed": "^[1-9][0-9]*$",
+      "malformed": ["abc", "1.0", "-1", "0", "", "a repeated header"],
+      "malformedIs": "refusal"
+    },
+    "checkOrder": "first step after the method and body checks on POST /daemon/session, both forms; before the grant check, the probe and consumption",
+    "refusal": {
+      "status": 409,
+      "code": "SESSION_CONTRACT_UNSUPPORTED",
+      "dispatch": "not-dispatched",
+      "data": ["min", "max"]
+    },
+    "compatibleChanges": ["add a response field", "add an error code inside an existing status class", "add a route (listed in routes, integer version unchanged)"],
+    "breakingChanges": ["remove or rename a field, header or cookie", "change a status or dispatch value", "change who supplies a value"]
+  },
+  "origin": {
+    "loopbackHostnames": ["localhost", "127.0.0.1", "::1"],
+    "hostPortMustEqualListenerPort": true,
+    "hostMayCarryUserinfoOrPath": false,
+    "originMustEqual": "http://<Host>",
+    "missingOrigin": { "daemonMethods": ["GET"], "ordinaryResources": true, "websocket": false },
+    "fetchSiteAccepted": ["same-origin", "none"],
+    "hostnameNormalisation": "WHATWG URL: hostname case-folded, port leading zeros dropped, no port or default port 80 is refused",
+    "originComparison": "exact string against the normalised origin of Host; an empty Origin is present and refused",
+    "emitsCorsHeaders": false,
+    "mustBindLoopbackOnly": true,
+    "scope": "every path the origin serves"
+  },
+  "lifetime": {
+    "viewEndsWhen": ["the host process exits or restarts", "the user logs out of the view"],
+    "sessionAlsoEndsWhen": ["the authority changes", "eviction"],
+    "maxSessionsPerView": 8,
+    "evictionOrder": "least recently validated request, including status and subscription admission",
+    "persistsAcrossRefresh": ["view credential", "earlier sessions up to the per-view limit"]
+  },
+  "headers": {
+    "namesAreCaseInsensitive": true,
+    "emptyRequestHeaderValueMeansAbsent": true,
+    "repeatedMobeRequestHeaderMeansAbsent": true,
+    "toUpstream": ["accept", "content-type (with a body)", "x-mobe-catalog-digest (the pin)", "x-mobe-request-id (browser's when non-empty, else the host's)", "authorization"],
+    "hostFailureHasNoDispatchHeader": true,
+    "request": [
+      { "name": "x-mobe-view", "meaning": "view credential stored in sessionStorage across reloads" },
+      { "name": "x-mobe-generation", "meaning": "generation identifying one session under the view credential" },
+      { "name": "x-mobe-csrf", "meaning": "CSRF value rotated with the generation; required for mutating methods and logout" },
+      { "name": "x-mobe-catalog-digest", "meaning": "the digest the session pinned; a different value is 409 CATALOG_MISMATCH" },
+      { "name": "x-mobe-request-id", "meaning": "browser request id, forwarded upstream when present" },
+      { "name": "x-mobe-session-contract", "meaning": "contract version the client speaks; absent means 1" }
+    ],
+    "response": [
+      { "name": "x-mobe-request-id", "meaning": "host-built: the envelope requestId; relayed: upstream body requestId, else upstream header, else absent" },
+      { "name": "x-mobe-catalog-digest", "meaning": "host-built readiness and catalog: the pin; relayed: upstream header, else upstream body catalogDigest, else the pin" },
+      { "name": "x-mobe-dispatch", "meaning": "relayed: upstream header, else body dispatch, else absent; never on a host-built response" },
+      { "name": "x-mobe-backend-epoch", "meaning": "daemon relay only; one non-empty printable ASCII value without commas or leading or trailing whitespace; omitted unless the phase is also valid" },
+      { "name": "x-mobe-backend-phase", "meaning": "daemon relay only; one of bootstrap, restoring, serving or reconciled, as a single field value; omitted unless the epoch is also valid" }
+    ],
+    "hostResponseFixed": {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff"
+    }
+  },
+  "limits": {
+    "sessionBodyBytes": 8192,
+    "methodBodyBytes": 131072,
+    "upstreamResponseBytes": 4194304,
+    "upstreamTimeoutMilliseconds": 15000,
+    "methodNamePattern": "^[a-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*$"
+  },
+  "hostDefaults": {
+    "launchGrantTtlMilliseconds": 60000,
+    "ttlMillisecondsRange": [1000, 86400000],
+    "launchGrantMinimumLength": 32
+  },
+  "launch": {
+    "grantCarrier": "url fragment #grant=<one-time grant>",
+    "grantUses": 1,
+    "refusal": "403 LAUNCH_GRANT_INVALID for invalid, used or expired grants",
+    "beforePublicationMarker": "403 LAUNCH_GRANT_INVALID until publication",
+    "consumedBy": "a successful mint only; any refusal, including a failed upstream probe, leaves the grant usable",
+    "ttlStartsAt": "publication marker (launch.ready) when the launcher names one, otherwise host construction",
+    "removedAt": ["grant consumption", "grant expiry", "host close"],
+    "removedFiles": ["launch.url", "launch.ready"],
+    "jsonOutputMustNotContain": ["the grant", "the upstream bearer", "a URL carrying a credential"]
+  },
+  "principal": {
+    "anonymous-bootstrap": { "kind": "anonymous-bootstrap", "owner": null, "node": null, "actor": null },
+    "serving": { "kind": "serving", "owner": "<string>", "node": "<string>", "actor": "user:<owner>" },
+    "source": "the launcher's configuration, projected from the session phase; no request header, cookie, body or query field is consulted"
+  },
+  "routes": [
+    {
+      "id": "session.open",
+      "path": "/daemon/session",
+      "methods": ["POST"],
+      "forms": [
+        { "id": "grant", "body": { "grant": "<one-time grant>" }, "requires": [] },
+        { "id": "refresh", "body": {}, "requires": ["x-mobe-view"] }
+      ],
+      "origin": "required",
+      "csrf": "never",
+      "bodyLimit": "sessionBodyBytes",
+      "response": "sessionResponse",
+      "emits": [
+        "HTTP_METHOD_NOT_ALLOWED", "HTTP_REQUEST_TOO_LARGE", "HTTP_UNSUPPORTED_MEDIA_TYPE", "INVALID_REQUEST",
+        "LAUNCH_GRANT_INVALID", "SESSION_REQUIRED",
+        "SESSION_CONTRACT_UNSUPPORTED", "HTTP_NOT_READY", "UPSTREAM_AUTH_REJECTED", "PRINCIPAL_MISMATCH",
+        "UPSTREAM_CONTRACT_MISMATCH", "CATALOG_MISMATCH", "UPSTREAM_UNAVAILABLE", "UPSTREAM_INVALID_RESPONSE",
+        "UPSTREAM_RESPONSE_TOO_LARGE", "UPSTREAM_NOT_READY", "GUI_SESSION_CHANGED"
+      ]
+    },
+    {
+      "id": "session.status",
+      "path": "/daemon/session/status",
+      "methods": ["POST"],
+      "forms": [{ "id": "status", "body": {}, "requires": ["x-mobe-view"] }],
+      "origin": "required",
+      "csrf": "never",
+      "bodyLimit": "sessionBodyBytes",
+      "response": "sessionStatusResponse",
+      "emits": [
+        "HTTP_METHOD_NOT_ALLOWED", "HTTP_REQUEST_TOO_LARGE", "HTTP_UNSUPPORTED_MEDIA_TYPE", "INVALID_REQUEST", "SESSION_REQUIRED"
+      ]
+    },
+    {
+      "id": "session.logout",
+      "path": "/daemon/session/logout",
+      "methods": ["POST"],
+      "forms": [
+        { "id": "logout", "body": {}, "requires": ["x-mobe-view", "x-mobe-generation", "x-mobe-csrf"] }
+      ],
+      "origin": "required",
+      "csrf": "always",
+      "bodyLimit": "sessionBodyBytes",
+      "response": "logoutResponse",
+      "emits": [
+        "HTTP_METHOD_NOT_ALLOWED", "HTTP_REQUEST_TOO_LARGE", "HTTP_UNSUPPORTED_MEDIA_TYPE", "INVALID_REQUEST",
+        "SESSION_REQUIRED", "CSRF_REJECTED", "GUI_SESSION_CHANGED"
+      ]
+    },
+    {
+      "id": "daemon.readyz",
+      "path": "/daemon/readyz",
+      "methods": ["GET"],
+      "forms": [{ "id": "read", "requires": ["x-mobe-view", "x-mobe-generation"] }],
+      "origin": "optional",
+      "csrf": "never",
+      "response": "relayed",
+      "emits": [
+        "HTTP_METHOD_NOT_ALLOWED", "SESSION_REQUIRED", "CATALOG_MISMATCH", "UPSTREAM_UNAVAILABLE",
+        "UPSTREAM_INVALID_RESPONSE", "UPSTREAM_RESPONSE_TOO_LARGE", "GUI_SESSION_CHANGED"
+      ]
+    },
+    {
+      "id": "daemon.catalog",
+      "path": "/daemon/request",
+      "methods": ["GET"],
+      "forms": [{ "id": "read", "requires": ["x-mobe-view", "x-mobe-generation"] }],
+      "origin": "optional",
+      "csrf": "never",
+      "response": "relayed",
+      "emits": [
+        "HTTP_METHOD_NOT_ALLOWED", "SESSION_REQUIRED", "CATALOG_MISMATCH", "UPSTREAM_UNAVAILABLE",
+        "UPSTREAM_INVALID_RESPONSE", "UPSTREAM_RESPONSE_TOO_LARGE", "GUI_SESSION_CHANGED"
+      ]
+    },
+    {
+      "id": "daemon.method",
+      "path": "/daemon/request/{method}",
+      "methods": ["POST"],
+      "forms": [{ "id": "call", "requires": ["x-mobe-view", "x-mobe-generation", "x-mobe-csrf when the pinned catalog says mutates"] }],
+      "origin": "required",
+      "csrf": "mutating",
+      "bodyLimit": "methodBodyBytes",
+      "response": "relayed",
+      "emits": [
+        "HTTP_METHOD_NOT_ALLOWED", "HTTP_REQUEST_TOO_LARGE", "HTTP_UNSUPPORTED_MEDIA_TYPE", "INVALID_REQUEST",
+        "SESSION_REQUIRED", "METHOD_NOT_FOUND", "METHOD_NOT_CALLABLE", "CATALOG_MISMATCH", "INVITE_INVALID",
+        "INVALID_ARGUMENT", "HTTP_BUSY",
+        "CSRF_REJECTED", "UPSTREAM_UNAVAILABLE", "UPSTREAM_INVALID_RESPONSE", "UPSTREAM_RESPONSE_TOO_LARGE",
+        "GUI_SESSION_CHANGED"
+      ]
+    },
+    {
+      "id": "daemon.openapi",
+      "flag": "devTools",
+      "driver": "daemon",
+      "path": "/daemon/openapi.json",
+      "methods": ["GET"],
+      "forms": [{"id": "read", "requires": ["x-mobe-view", "x-mobe-generation"]}],
+      "origin": "optional",
+      "csrf": "never",
+      "response": "projected upstream schema",
+      "emits": [
+        "HTTP_METHOD_NOT_ALLOWED", "SESSION_REQUIRED", "METHOD_NOT_FOUND", "HTTP_NOT_READY",
+        "UPSTREAM_AUTH_REJECTED", "UPSTREAM_UNAVAILABLE", "UPSTREAM_INVALID_RESPONSE", "UPSTREAM_RESPONSE_TOO_LARGE",
+        "UPSTREAM_NOT_READY", "GUI_SESSION_CHANGED"
+      ]
+    },
+    {
+      "id": "daemon.other",
+      "path": "/daemon/{anything else}",
+      "methods": ["*"],
+      "forms": [],
+      "origin": "required-unless-GET",
+      "csrf": "never",
+      "response": "hostError",
+      "emits": ["METHOD_NOT_FOUND"]
+    }
+  ],
+  "queryStrings": {
+    "session.open": "ignored", "session.status": "ignored", "session.logout": "ignored",
+    "daemon.readyz": "dropped before relay (the upstream sees /readyz)",
+    "daemon.catalog": "forwarded verbatim", "daemon.method": "forwarded verbatim",
+    "daemon.openapi": "dropped before the upstream read (the upstream sees /openapi.json)"
+  },
+  "requestTarget": "Match the literal path from the HTTP parser; dot segments and backslashes, including once-percent-decoded forms, return 404 NOT_FOUND before routing. Escaped or extra-leading-slash daemon paths do not alias routes or reach the development server. A trailing slash is a distinct path.",
+  "routeCheckOrder": {
+    "session.open": ["method", "content-type", "size", "json", "object", "shape", "contract version", "grant validity or view credential validity", "probe", "authority re-check", "mint and consume (grant only)"],
+    "session.status": ["method", "view credential valid", "content-type", "size", "json", "object", "empty object", "authority and view re-check", "generation status"],
+    "session.logout": ["method", "authenticate", "csrf", "content-type", "size", "json", "object", "authority and session re-check", "revoke view"],
+    "daemon.readyz": ["method", "authenticate", "digest pin", "relay or synthesise", "authority re-check", "authenticate before returning a relay"],
+    "daemon.catalog": ["method", "authenticate", "digest pin", "relay or synthesise", "authority re-check", "authenticate before returning a relay"],
+    "daemon.method": ["method", "authenticate", "not in catalog", "not callable", "digest pin", "csrf when mutates", "content-type", "size", "json", "object", "authority re-check", "authenticate", "consume checked invitation on org.join.confirm", "relay", "authority re-check", "authenticate", "bind successful org.join.preview"],
+    "daemon.openapi": ["flag and driver", "method", "authenticate", "upstream read", "projection", "authority re-check", "authenticate"]
+  },
+  "everyDaemonRoute": {
+    "checksInOrder": ["Host", "Origin", "Fetch Metadata", "request-target guard", "route and method selection", "host authority on matched handlers only", "handler"],
+    "emits": ["HTTP_HOST_DENIED", "ORIGIN_REQUIRED", "ORIGIN_REJECTED", "NOT_FOUND", "GUI_AUTHORITY_UNAVAILABLE", "HOST_INTERNAL_ERROR"]
+  },
+  "mockDriver": {
+    "phase": "ready",
+    "requiresServingPrincipal": true,
+    "methods": { "callable": true, "state": "available", "mutates": "wire boolean, else true; never the host's own declarations, never false by guess" },
+    "backendEpoch": "contract-mock:<contractDigest>",
+    "declarationDigestEqualsCatalogDigest": true,
+    "synthesised": ["GET /daemon/readyz", "GET /daemon/request"]
+  },
+  "static": {
+    "resources": ["/", "assets/*", "single-page fallback to index.html", "/__gui/healthz"],
+    "everythingElseOutsideDaemon": "not served",
+    "developerTools": {
+      "flag": "devTools",
+      "enabledBy": "the host argument --dev-tools only; no environment variable, cookie, header, query or storage key",
+      "sessionField": {"name": "devTools", "value": {"apiDocs": "<bool>"}, "absentMeans": "no developer tools"},
+      "apiDocs": "true only for the daemon driver with the API docs files present",
+      "gatedPrefix": "dev-tools/* (first path segment compared case-folded after one percent-decoding)",
+      "docsAssetsPrefix": "Detect /docs-assets/* after one percent-decoding and collapsing leading slashes. Reject nonliteral aliases and all upgrades before fallback; never resolve an alias to a file.",
+      "withoutFlag": {
+        "dev-tools/*": "404 NOT_FOUND, never the single-page fallback",
+        "/docs-assets/*": "404 NOT_FOUND",
+        "/docs": "the single-page fallback, like any other path without an extension; in front of a live source 404 NOT_FOUND, never relayed"
+      },
+      "withFlag": {
+        "dev-tools/*": "served, Cache-Control: no-store; a missing file is 404 NOT_FOUND, never the fallback",
+        "/docs": "with apiDocs: the host's API docs document; otherwise as without the flag",
+        "/docs-assets/*": "with apiDocs: mobe-docs.js, swagger-ui-bundle.js, swagger-ui.css; anything else, or without apiDocs, 404 NOT_FOUND"
+      },
+      "docsDocumentHeaders": ["content-security-policy", "x-frame-options: DENY", "x-content-type-options: nosniff", "cache-control: no-store"],
+      "docsDocumentInput": "sessionStorage key mobe.gui.session-view, inherited from the opener; without it the document navigates to / and makes no request",
+      "healthzField": "devTools",
+      "readyLineFields": ["devTools", "apiDocs"]
+    },
+    "healthz": {
+      "path": "/__gui/healthz",
+      "methods": ["GET", "HEAD"],
+      "requiredFields": ["ok", "service", "mode", "dataMode", "driver", "backendConfigured", "session"],
+      "carriesBusinessData": false
+    }
+  },
+  "envelope": {
+    "schemaVersion": 1,
+    "hostFailureKeys": ["schemaVersion", "ok", "requestId", "code", "message", "dispatch"],
+    "hostFailureOptionalKeys": ["method", "data"],
+    "requestIdPrefix": "gui-",
+    "dispatchValues": ["not-dispatched", "dispatched", "unknown"],
+    "relayedEnvelopes": "opaque bytes, governed by contract/http-request and contract/daemon-request",
+    "relayedMethodEnvelopeChecks": "schemaVersion 1, ok boolean, requestId non-empty, dispatch in dispatchValues, method equals the requested name; else 502 UPSTREAM_INVALID_RESPONSE",
+    "methodFieldOnFailure": "Every failure on /daemon/request/<x> (non-empty x) carries method x except a request-target NOT_FOUND for dot segments or backslashes. No other route carries it.",
+    "relayedResponseHeaders": ["content-type", "cache-control", "x-content-type-options", "x-mobe-request-id", "x-mobe-catalog-digest", "x-mobe-dispatch", "x-mobe-backend-epoch", "x-mobe-backend-phase"]
+  },
+  "errors": [
+    { "code": "INVALID_ARGUMENT", "status": [400], "dispatch": ["not-dispatched"], "when": "a stream is missing its digest or event-stream Accept header" },
+    { "code": "HTTP_BUSY", "status": [429], "dispatch": ["not-dispatched"], "when": "one active subscription per session or four per host exceeded" },
+    { "code": "INVALID_REQUEST", "status": [400], "dispatch": ["not-dispatched"], "when": "malformed body or request target" },
+    { "code": "SESSION_REQUIRED", "status": [401], "dispatch": ["not-dispatched", "unknown"], "when": "invalid view or missing, evicted, revoked or view-mismatched generation; unknown after a write was sent" },
+    { "code": "HTTP_HOST_DENIED", "status": [403], "dispatch": ["not-dispatched"], "when": "Host is absent or does not name this loopback listener" },
+    { "code": "ORIGIN_REQUIRED", "status": [403], "dispatch": ["not-dispatched"], "when": "a non-GET daemon request without Origin; upgrades without Origin are refused before acceptance" },
+    { "code": "ORIGIN_REJECTED", "status": [403], "dispatch": ["not-dispatched"], "when": "Origin differs from the listener or Sec-Fetch-Site is cross-site" },
+    { "code": "LAUNCH_GRANT_INVALID", "status": [403], "dispatch": ["not-dispatched"], "when": "the grant is invalid, already used, expired or presented before publication" },
+    { "code": "CSRF_REJECTED", "status": [403], "dispatch": ["not-dispatched"], "when": "missing or retired CSRF value on a mutating call or logout" },
+    { "code": "METHOD_NOT_FOUND", "status": [404], "dispatch": ["not-dispatched"], "when": "the method is not in the pinned catalog, or an unknown /daemon path" },
+    { "code": "NOT_FOUND", "status": [404], "dispatch": ["not-dispatched"], "when": "a dot segment or backslash in the path, a refused docs-assets alias, or an unavailable resource outside /daemon/*" },
+    { "code": "HTTP_METHOD_NOT_ALLOWED", "status": [405], "dispatch": ["not-dispatched"], "when": "wrong HTTP method for the route" },
+    { "code": "METHOD_NOT_CALLABLE", "status": [409], "dispatch": ["not-dispatched"], "when": "present in the pinned catalog but not callable" },
+    { "code": "GUI_SESSION_CHANGED", "status": [409], "dispatch": ["not-dispatched", "unknown"], "when": "the host authority changed while the request was in flight; unknown after a write was sent" },
+    { "code": "SESSION_CONTRACT_UNSUPPORTED", "status": [409], "dispatch": ["not-dispatched"], "when": "the client's contract version header is malformed (abc, 1.0, empty, repeated, sign or leading zero) or outside [min, max]; data carries min and max" },
+    { "code": "HTTP_UNSUPPORTED_MEDIA_TYPE", "status": [415], "dispatch": ["not-dispatched"], "when": "Content-Type is not application/json" },
+    { "code": "HTTP_REQUEST_TOO_LARGE", "status": [413], "dispatch": ["not-dispatched"], "when": "the body exceeds the route's limit" },
+    { "code": "HOST_INTERNAL_ERROR", "status": [500], "dispatch": ["not-dispatched", "unknown"], "when": "an unexpected host fault before response start; unknown after a write was handed to the upstream transport" },
+    { "code": "UPSTREAM_AUTH_REJECTED", "status": [502], "dispatch": ["not-dispatched"], "when": "the upstream refused the host's credential" },
+    { "code": "PRINCIPAL_MISMATCH", "status": [502], "dispatch": ["not-dispatched"], "when": "the upstream identity differs from the launcher's principal" },
+    { "code": "UPSTREAM_CONTRACT_MISMATCH", "status": [502], "dispatch": ["not-dispatched"], "when": "the upstream readiness or catalog payload is not the served contract, or the backend hint pair is malformed or differs between probes or from the body epoch" },
+    { "code": "INVITE_INVALID", "status": [409], "dispatch": ["not-dispatched"], "when": "the invitation preview expired or confirmation lacks a live unused operation in this session" },
+    { "code": "CATALOG_MISMATCH", "status": [409, 502], "dispatch": ["not-dispatched"], "when": "409: the browser digest differs from the pin; 502: upstream digests disagree" },
+    { "code": "UPSTREAM_UNAVAILABLE", "status": [502, 503], "dispatch": ["not-dispatched", "unknown"], "when": "the upstream could not be reached or read; unknown for a write that may have been sent" },
+    { "code": "UPSTREAM_INVALID_RESPONSE", "status": [502], "dispatch": ["not-dispatched", "unknown"], "when": "the upstream returned a body that is not a valid envelope" },
+    { "code": "UPSTREAM_RESPONSE_TOO_LARGE", "status": [502], "dispatch": ["not-dispatched", "unknown"], "when": "the upstream response exceeded the host limit" },
+    { "code": "UPSTREAM_NOT_READY", "status": [502], "dispatch": ["not-dispatched"], "when": "the upstream refused the probe with a status other than 401, 403, 503 and no code of its own; an upstream code, when present, replaces this one (any non-empty string, so the 502 class is open) and data.upstreamCode repeats it" },
+    { "code": "GUI_AUTHORITY_UNAVAILABLE", "status": [503], "dispatch": ["not-dispatched"], "when": "the host authority source failed or no longer serves" },
+    { "code": "HTTP_NOT_READY", "status": [503], "dispatch": ["not-dispatched"], "when": "the upstream is not ready; data.upstreamCode (the upstream's code) is present only when the upstream answered 503, never on the direct not-ready refusals" }
+  ],
+  "schemas": {
+    "sessionResponse": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": ["schemaVersion", "ok", "requestId", "driver", "phase", "view", "generation", "csrf", "principal", "catalog", "sessionContract"],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "ok": { "const": true },
+        "requestId": { "$ref": "#/$defs/text" },
+        "driver": { "enum": ["daemon", "contract-mock"] },
+        "phase": { "enum": ["bootstrap", "ready"] },
+        "view": { "$ref": "#/$defs/text" },
+        "generation": { "$ref": "#/$defs/text" },
+        "csrf": { "$ref": "#/$defs/text" },
+        "principal": { "oneOf": [{ "$ref": "#/$defs/anonymousPrincipal" }, { "$ref": "#/$defs/servingPrincipal" }] },
+        "catalog": { "$ref": "#/$defs/catalog" },
+        "sessionContract": { "$ref": "#/$defs/sessionContract" },
+        "devTools": {
+          "type": "object",
+          "required": ["apiDocs"],
+          "properties": { "apiDocs": { "type": "boolean" } }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "phase": { "const": "bootstrap" } } },
+          "then": { "properties": { "principal": { "$ref": "#/$defs/anonymousPrincipal" } } }
+        },
+        {
+          "if": { "properties": { "phase": { "const": "ready" } } },
+          "then": { "properties": { "principal": { "$ref": "#/$defs/servingPrincipal" } } }
+        }
+      ],
+      "$defs": {
+        "text": { "type": "string", "minLength": 1 },
+        "anonymousPrincipal": {
+          "type": "object",
+          "required": ["kind", "owner", "node", "actor"],
+          "properties": {
+            "kind": { "const": "anonymous-bootstrap" },
+            "owner": { "type": "null" },
+            "node": { "type": "null" },
+            "actor": { "type": "null" }
+          }
+        },
+        "servingPrincipal": {
+          "type": "object",
+          "required": ["kind", "owner", "node", "actor"],
+          "properties": {
+            "kind": { "const": "serving" },
+            "owner": { "$ref": "#/$defs/text" },
+            "node": { "$ref": "#/$defs/text" },
+            "actor": { "type": "string", "pattern": "^user:.+$" }
+          }
+        },
+        "method": {
+          "type": "object",
+          "required": ["name", "callable", "state", "mutates"],
+          "properties": {
+            "name": { "$ref": "#/$defs/text" },
+            "callable": { "type": "boolean" },
+            "state": { "$ref": "#/$defs/text" },
+            "mutates": { "type": "boolean" },
+            "mode": { "const": "server-stream" }
+          }
+        },
+        "catalog": {
+          "type": "object",
+          "required": ["digest", "declarationDigest", "backendEpoch", "httpContractVersion", "catalogVersion", "methodCount", "methods"],
+          "properties": {
+            "digest": { "$ref": "#/$defs/text" },
+            "declarationDigest": { "$ref": "#/$defs/text" },
+            "backendEpoch": { "$ref": "#/$defs/text" },
+            "backendPhase": { "enum": ["bootstrap", "restoring", "serving", "reconciled"] },
+            "httpContractVersion": { "type": "integer", "minimum": 1 },
+            "catalogVersion": { "$ref": "#/$defs/text" },
+            "methodCount": { "type": "integer", "minimum": 0 },
+            "methods": { "type": "array", "items": { "$ref": "#/$defs/method" } }
+          }
+        },
+        "sessionContract": {
+          "type": "object",
+          "required": ["version", "min", "max"],
+          "properties": {
+            "version": { "const": 2 },
+            "min": { "const": 2 },
+            "max": { "const": 2 }
+          }
+        }
+      }
+    },
+    "sessionStatusResponse": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": ["schemaVersion", "ok", "requestId", "current"],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "ok": { "const": true },
+        "requestId": { "type": "string", "minLength": 1 },
+        "current": { "type": "boolean" },
+        "reason": { "const": "evicted" }
+      },
+      "if": { "required": ["reason"] },
+      "then": { "properties": { "current": { "const": false } } }
+    },
+    "logoutResponse": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": ["schemaVersion", "ok", "requestId", "revoked"],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "ok": { "const": true },
+        "requestId": { "type": "string", "minLength": 1 },
+        "revoked": { "const": true }
+      }
+    },
+    "hostError": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": ["schemaVersion", "ok", "requestId", "code", "message", "dispatch"],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "ok": { "const": false },
+        "requestId": { "type": "string", "minLength": 1 },
+        "code": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]+$" },
+        "message": { "type": "string", "minLength": 1 },
+        "dispatch": { "enum": ["not-dispatched", "dispatched", "unknown"] },
+        "method": { "type": "string", "minLength": 1 }
+      }
+    }
+  },
+  "examples": {
+    "sessionResponseReady": {
+      "schemaVersion": 1,
+      "ok": true,
+      "requestId": "gui-00000000-0000-4000-8000-000000000001",
+      "driver": "daemon",
+      "phase": "ready",
+      "view": "view-proof",
+      "generation": "generation-1",
+      "csrf": "csrf-1",
+      "principal": { "kind": "serving", "owner": "owner", "node": "node", "actor": "user:owner" },
+      "catalog": {
+        "digest": "sha256:catalog",
+        "declarationDigest": "sha256:declarations",
+        "backendEpoch": "daemon-epoch",
+        "httpContractVersion": 1,
+        "catalogVersion": "1",
+        "methodCount": 2,
+        "methods": [
+          { "name": "agent.list", "callable": true, "state": "available", "mutates": false },
+          { "name": "agent.create", "callable": true, "state": "available", "mutates": true }
+        ]
+      },
+      "sessionContract": { "version": 2, "min": 2, "max": 2 }
+    },
+    "sessionResponseBootstrap": {
+      "schemaVersion": 1,
+      "ok": true,
+      "requestId": "gui-00000000-0000-4000-8000-000000000002",
+      "driver": "daemon",
+      "phase": "bootstrap",
+      "view": "view-proof",
+      "generation": "generation-1",
+      "csrf": "csrf-1",
+      "principal": { "kind": "anonymous-bootstrap", "owner": null, "node": null, "actor": null },
+      "catalog": {
+        "digest": "sha256:catalog",
+        "declarationDigest": "sha256:declarations",
+        "backendEpoch": "daemon-epoch",
+        "httpContractVersion": 1,
+        "catalogVersion": "1",
+        "methodCount": 0,
+        "methods": []
+      },
+      "sessionContract": { "version": 2, "min": 2, "max": 2 }
+    },
+    "sessionStatusResponse": {
+      "schemaVersion": 1,
+      "ok": true,
+      "requestId": "gui-00000000-0000-4000-8000-000000000003",
+      "current": true
+    },
+    "evictedSessionStatusResponse": {
+      "schemaVersion": 1,
+      "ok": true,
+      "requestId": "gui-00000000-0000-4000-8000-000000000006",
+      "current": false,
+      "reason": "evicted"
+    },
+    "logoutResponse": {
+      "schemaVersion": 1,
+      "ok": true,
+      "requestId": "gui-00000000-0000-4000-8000-000000000004",
+      "revoked": true
+    },
+    "hostError": {
+      "schemaVersion": 1,
+      "ok": false,
+      "requestId": "gui-00000000-0000-4000-8000-000000000005",
+      "code": "CSRF_REJECTED",
+      "message": "the mutation CSRF value is missing or no longer current",
+      "dispatch": "not-dispatched",
+      "method": "agent.create"
+    }
+  }
+}

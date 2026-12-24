@@ -5,7 +5,19 @@ from __future__ import annotations
 from collections.abc import Callable
 from functools import partial
 
-from mobe.cli.output import progress, warn
+from mobe.cli.output import confirm, notice, progress, warn
+
+
+INVITATION_DISCLOSURE = '加入时将向组织提供账号和设备证明。'
+INVITATION_NOT_SUBMITTED = '未提交加入申请。'
+EARLIER_REQUEST_WAIT = '这台设备之前的加入申请仍在处理，约一分钟后会自动用新链接继续。'
+
+
+def confirm_invitation(account: str, *, interactive: bool, disclosed: bool) -> bool:
+    notice(f'当前账号 {account}')
+    if not disclosed:
+        notice(INVITATION_DISCLOSURE)
+    return not interactive or confirm('加入组织？')
 
 
 def explain_org_readiness(*, json_output: bool) -> None:
@@ -34,6 +46,11 @@ def join_progress(*, json_output: bool) -> Callable[[float], None]:
 
 def request_progress(*, json_output: bool) -> Callable[[float], None]:
     return partial(_announce_request, json_output=json_output)
+
+
+def announce_earlier_request(seconds: float, *, json_output: bool) -> None:
+    """Say on stderr that an earlier join request is still being answered and how long this waits."""
+    progress("org-join", EARLIER_REQUEST_WAIT, json_output=json_output, waitSeconds=round(seconds))
 
 
 def _announce_join(seconds: float, *, json_output: bool) -> None:

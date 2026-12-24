@@ -127,8 +127,8 @@ HOST = 'src/mobe/core/app/application/__init__.py'
 
 
 def legal_fixture(root: Path) -> tuple[Path, Path]:
-    write(root, QUERY, 'class _MessageQueriesMixin:\n    def _ipc_message_ack(self):\n        self._inbox.ack()\n')
-    write(root, REPLY, 'class _MessageReplyMixin:\n    def _ipc_message_reply(self):\n        self._inbox.ack()\n')
+    write(root, QUERY, 'class _MessageQueriesMixin:\n    def acknowledge_message(self):\n        self._inbox.ack()\n')
+    write(root, REPLY, 'class _MessageReplyMixin:\n    def submit_message_reply(self):\n        self._inbox.ack()\n')
     write(root, HOST,
         'from mobe.core.app.application.messaging.inbox_surface.queries import _MessageQueriesMixin\n'
         'from mobe.core.app.application.messaging.inbox_surface.reply import _MessageReplyMixin\n'
@@ -170,7 +170,7 @@ def test_inbox_mapping_rejects_every_nonidentical_actual_definition(tmp_path: Pa
         write(tmp_path, QUERY.replace('queries.py', 'neighbor.py'), source)
         source = ''
     elif mutation == 'duplicate':
-        source += '    def _ipc_message_ack(self):\n        self._inbox.ack()\n'
+        source += '    def acknowledge_message(self):\n        self._inbox.ack()\n'
     elif mutation == 'host':
         write(tmp_path, HOST, 'class DaemonApplication:\n    pass\n')
     elif mutation == 'fake_import':

@@ -1,4 +1,12 @@
-"""Real official SDK and owned process, talking only to a loopback stand-in."""
+"""Real official SDK and owned process, talking only to a loopback stand-in.
+
+#1975 follow-up: starting a worker is how these tests arrange a scene, not what
+they assert, so waiting for the worker's first request uses one generous shared
+limit instead of 8 s.  Under CPU pressure two Python starts take longer than
+that, and the test then failed on its own arrangement.  A timeout reports the
+worker's process state only: never its environment, its standard error or any
+response text, because all of those can hold credentials.
+"""
 
 import base64
 import gzip
@@ -18,23 +26,90 @@ from mobe.core.edge.adapters.platform.lark.interface import create_lark_authoriz
 from mobe.kernel import create_owned_process_group
 from mobe.core.edge.adapters.platform.lark.credentials.authorization.process import AuthorizationEffect
 from tests.daemon.adapters.lark.identity.authorization.test_service import home as home
+from tests.support.runtime.parked_calls import (
+    ParkedCall,
+    assert_still_parked,
+    release,
+    returns_while_parked,
+)
+
+WORKER_REQUEST_LIMIT_SECONDS = 45.0
+
+INVENTORY_ATTEMPT_TIMEOUTS = (3.0, 9.0, 27.0)
+
+INVENTORY_STATUS_LIMIT_SECONDS = 90.0
+
+
+def _process_state(process: subprocess.Popen) -> str:
+    """Say whether a worker process is still alive, and its exit code if it left."""
+
+    code = process.poll()
+    return "the worker process is still alive" if code is None else f"the worker process exited with code {code}"
+
+
+def _pid_state(pid: int) -> str:
+    """Same for a worker that is not this process's child, without reading it."""
+
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return f"no process {pid} exists"
+    except OSError as error:
+        return f"process {pid} could not be probed: {type(error).__name__}"
+    return f"process {pid} exists"
+
+
+def _await_worker_request(standin, state) -> None:
+    """Wait for the worker's first request, and say what is known if it never comes.
+
+    ``state`` is a zero-argument callable returning the worker's process state,
+    used only when the wait runs out: an authorize worker is created on the
+    service's own thread, so the test may not have a handle to it when the wait
+    starts.  Only the wait's own failure is new; the assertions about what the
+    product does afterwards are unchanged.  A worker that never starts is
+    reported by its process state, which is all the test can know from here.
+    """
+
+    assert standin.hung.wait(WORKER_REQUEST_LIMIT_SECONDS), (
+        f"the worker sent no request within {WORKER_REQUEST_LIMIT_SECONDS:g}s: {state()}"
+    )
 
 
 class Standin:
+    """Loopback stand-in for the accounts and open APIs.
+
+    ``parked`` holds a request until the test releases it.  ``hung`` and
+    ``release`` are its events under their older names; ``parked.returned``
+    says the handler left the park, which is how a test tells "the other side
+    is still stuck" without a stopwatch (#1975).
+    """
+
     def __init__(self):
         self.approve = threading.Event()
-        self.release = threading.Event()
-        self.hung = threading.Event()
+        self.parked = ParkedCall()
+        self.release = self.parked.release
+        self.hung = self.parked.entered
         self.fail = None
         self.hang = None
         self.malformed = False
         self.granted = False
         self.actions = []
 
+    def next_attempt(self) -> None:
+        """Start again with a stand-in nobody has parked or returned from yet.
+
+        A repeated attempt must not read the previous attempt's events: the
+        request that matters now is the next one, and a stand-in that is still
+        parked from an earlier attempt would make the new one look reached.
+        """
+
+        self.parked = ParkedCall()
+        self.release = self.parked.release
+        self.hung = self.parked.entered
+
     def response(self, path, form):
         if self.hang and (self.hang == path or form.get("action", [None])[0] == self.hang):
-            self.hung.set()
-            self.release.wait(5)
+            self.parked()
         if path.endswith("tenant_access_token/internal"):
             return {"code": 0, "tenant_access_token": "fixture-tenant-token"}
         if path.endswith("application/v6/scopes"):
@@ -184,11 +259,27 @@ def test_real_sdk_typed_failures_preserve_prior_grants(home, tmp_path, standin, 
 
 
 def test_real_hung_sdk_is_cancelled_and_reaped(home, tmp_path, standin):
+    """Cancelling a worker blocked in SDK I/O reaps it, however slow it started."""
+
     standin.hang = "init"
-    service = create_lark_authorization_service(home, tmp_path)
+    workers = []
+
+    def registrar(job):
+        effect = AuthorizationEffect(job)
+        workers.append(effect._process)  # noqa: SLF001
+        return effect
+
+    service = create_lark_authorization_service(home, tmp_path, registrar=registrar)
     try:
         op = service.start("test")
-        assert standin.hung.wait(8)
+        _await_worker_request(
+            standin,
+            lambda: (
+                _process_state(workers[-1])
+                if workers
+                else "the service has not created its worker yet"
+            ),
+        )
         before = time.monotonic()
         assert service.cancel(op["operationId"])["status"] == "cancelled"
         service.close()
@@ -199,17 +290,70 @@ def test_real_hung_sdk_is_cancelled_and_reaped(home, tmp_path, standin):
 
 
 def test_inventory_network_deadline_does_not_leave_a_worker(home, tmp_path, standin):
+    """A hung scope query yields "unconfirmed" while the other side is still stuck.
+
+    #1975: judged by the event, not by "status() took under 5s".  The stand-in
+    holds the scope request until this test releases it, so it cannot answer on
+    its own; status() must come back while that request is still parked.  A
+    slower machine changes only when status() comes back.  A product that waited
+    for the answer would not return within the guard's bound, which fails with
+    the stand-in's state.
+
+    #1975 follow-up: a worker that starts so late that the inventory deadline
+    is already over before its request reaches the stand-in proves nothing --
+    status() returned without there being a hung query to wait for.  That
+    attempt is not a verdict, so the test releases it and tries again with a
+    longer inventory_timeout, a fixed number of times; only an attempt whose
+    request had arrived is judged.  The first attempt keeps the original 3s,
+    so a normally started worker is measured exactly as before.  A product
+    that waits for ever still fails in the first attempt, at the guard's
+    constant bound, and a request that never arrives at all fails below with
+    the attempts and the worker's process state, never its output.
+    """
+
     standin.hang = "/open-apis/application/v6/scopes"
-    service = create_lark_authorization_service(home, tmp_path, inventory_timeout=3)
-    try:
-        before = time.monotonic()
-        result = service.status("test")
-        assert standin.hung.is_set()
-        assert result["authorization"] == "unconfirmed"
-        assert time.monotonic() - before < 5
-    finally:
-        standin.release.set()
-        service.close()
+    result = None
+    for attempt, timeout in enumerate(INVENTORY_ATTEMPT_TIMEOUTS, start=1):
+        workers = []
+
+        def registrar(job):
+            effect = AuthorizationEffect(job)
+            workers.append(effect._process)  # noqa: SLF001
+            return effect
+
+        service = create_lark_authorization_service(
+            home, tmp_path, inventory_timeout=timeout, registrar=registrar
+        )
+        try:
+            result = returns_while_parked(
+                service.status,
+                "test",
+                parked=standin.parked,
+                patience=timeout,
+                patience_name="inventory_timeout",
+                limit=INVENTORY_STATUS_LIMIT_SECONDS,
+            )
+            arrived = standin.hung.is_set()
+            if arrived:
+                assert_still_parked(standin.parked, "scope inventory request")
+        finally:
+            standin.release.set()
+            service.close()
+            if standin.hung.is_set():
+                release(standin.parked)
+        if arrived:
+            break
+        if attempt < len(INVENTORY_ATTEMPT_TIMEOUTS):
+            standin.next_attempt()
+    else:
+        state = _process_state(workers[-1]) if workers else "no worker was created"
+        pytest.fail(
+            f"in {len(INVENTORY_ATTEMPT_TIMEOUTS)} attempts, with inventory_timeout "
+            f"{INVENTORY_ATTEMPT_TIMEOUTS}s, the scope inventory request never reached "
+            "the stand-in before status() returned, so 'status() does not wait for a "
+            f"hung scope query' was never exercised: {state}"
+        )
+    assert result["authorization"] == "unconfirmed"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX process-group orphan probe")
@@ -237,7 +381,7 @@ sys.stdin.readline()
     try:
         record = json.loads(parent.stdout.readline())
         owner.register(record["pid"])
-        assert standin.hung.wait(8)
+        _await_worker_request(standin, lambda: _pid_state(record["pid"]))
         parent.kill()
         parent.wait(timeout=3)
         deadline = time.monotonic() + 3

@@ -1,0 +1,11 @@
+{"harness": "claude", "seen_on": "2.1.357", "rules": [
+ {"class": "login", "hook": "^authentication_failed$"},
+ {"class": "login", "kind": "^auth$"},
+ {"class": "login", "text": "sign-in has expired|Please run /login|Not logged in|OAuth token"},
+ {"class": "trust", "kind": "^permission$", "text": "trust this folder"},
+ {"class": "permission", "kind": "^permission$"},
+ {"class": "quota_until", "text": "not asked again before (?P<until>[^)]+)\\)|resets? (?:at )?(?P<until2>(?:\\d|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) )[^·)]*)"},
+ {"class": "quota_unknown", "text": "usage limit|usage cap|usage unread|\\b429\\b|account's rate limit"},
+ {"class": "too_long", "text": "Prompt is too long"},
+ {"class": "model", "text": "issue with the selected model"},
+ {"class": "transient", "text": "\\b5\\d\\d\\b|Overloaded|Connection (?:refused|error)|ECONN|timed? ?out"}]}

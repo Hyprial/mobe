@@ -657,11 +657,7 @@ class InboxServiceProjectionMixin:
 
         if inbox_rows:
             with self._db:
-                stamped = self._db.executemany(
-                    """UPDATE inbox SET fetched_at_ms = ?
-                        WHERE message_id = ? AND fetched_at_ms IS NULL""",
-                    ((now, message.message_id) for message in inbox_rows),
-                ).rowcount > 0
+                stamped = self._stamp_inbox_fetch_locked(inbox_rows, now)
                 cleared = self._clear_nonterminal_failures(inbox_rows, completed_turn)
             _record_committed_change(self, stamped or cleared)
             for message in inbox_rows:
@@ -669,24 +665,33 @@ class InboxServiceProjectionMixin:
                     message.sender, message.message_id, now_ms=now
                 )
 
+    def _stamp_inbox_fetch_locked(self, inbox_rows: tuple[InboxMessage, ...], now: int) -> bool:
+        return self._db.executemany(
+            """UPDATE inbox SET fetched_at_ms = ?
+                WHERE message_id = ? AND fetched_at_ms IS NULL""",
+            ((now, message.message_id) for message in inbox_rows),
+        ).rowcount > 0
+
     def _batch_stamp(
         self,
         inbox_rows: tuple[InboxMessage, ...],
         notice_rows: tuple[InboxMessage, ...],
         now: int,
     ) -> None:
-        """One-way fetched stamp and its receipts; never an acknowledgement."""
+        """Commit the fetched stamps and local outbox receipts together."""
 
-        self._stamp_inbox_fetch(inbox_rows, now)
-        if notice_rows:
-            with self._db:
-                stamped = self._db.executemany(
-                    """UPDATE system_notices
-                          SET fetched_at_ms = ?
-                        WHERE message_id = ? AND fetched_at_ms IS NULL""",
-                    ((now, message.message_id) for message in notice_rows),
-                ).rowcount > 0
-            _record_committed_change(self, stamped)
+        with self._db:
+            stamped = inbox_rows and self._stamp_inbox_fetch_locked(inbox_rows, now)
+            noticed = notice_rows and self._db.executemany(
+                """UPDATE system_notices
+                      SET fetched_at_ms = ?
+                    WHERE message_id = ? AND fetched_at_ms IS NULL""",
+                ((now, message.message_id) for message in notice_rows),
+            ).rowcount > 0
+            retired = False
+            for message in inbox_rows:
+                retired |= self._retire_outbox_receipt_locked(message.sender, message.message_id, now)
+        _record_committed_change(self, bool(stamped or noticed or retired))
 
     @_synchronized
     def batch_snapshot(
@@ -703,6 +708,7 @@ class InboxServiceProjectionMixin:
         mark_fetched: bool = True,
         claim_filter: Callable[[tuple[InboxMessage, ...]], tuple[InboxMessage, ...]]
         | None = None,
+        require_all_members: bool = False,
     ) -> BatchSelection:
         """Select exactly one frozen batch; a read, never a settlement.
 
@@ -711,6 +717,7 @@ class InboxServiceProjectionMixin:
         reads only that vector and subtracts settled members.  An
         ``after`` successor admits the predecessor's still-deferred rows plus
         rows above its capture bound, and never repeats a predecessor member.
+        Confirmation stamps the replay only when every prepared member matches.
         """
 
         now = self._now_ms() if now_ms is None else now_ms
@@ -754,19 +761,27 @@ class InboxServiceProjectionMixin:
                     continue
                 rows.append(self._batch_row(member.source, message, member.ordinal))
             admitted = tuple(r.message for r in rows if r.source == SOURCE_INBOX)
+            deferred = cursor.deferred
             if claim_filter is not None and admitted:
                 admitted = claim_filter(admitted)
                 allowed_ids = {m.message_id for m in admitted}
+                if require_all_members:
+                    held = (
+                        BatchMember(row.source, row.message.message_id, row.ordinal)
+                        for row in rows
+                        if row.source == SOURCE_INBOX and row.message.message_id not in allowed_ids
+                    )
+                    deferred = tuple(dict.fromkeys((*deferred, *held)))
                 rows = [
                     r
                     for r in rows
                     if r.source != SOURCE_INBOX or r.message.message_id in allowed_ids
                 ]
             noticed = tuple(r.message for r in rows if r.source == SOURCE_NOTICE)
-            if mark_fetched:
+            if mark_fetched and (not require_all_members or len(rows) == len(cursor.members)):
                 self._batch_stamp(admitted, noticed, now)
             return BatchSelection(
-                recipient, cursor.bounds, tuple(rows), cursor.deferred,
+                recipient, cursor.bounds, tuple(rows), deferred,
                 cursor.predecessor_digest,
             )
         if after is None:

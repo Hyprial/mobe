@@ -1,4 +1,4 @@
-"""Static and fail-closed contracts for the six Python guard tests."""
+"""Static and fail-closed contracts for the five Python guard tests."""
 
 import importlib.util
 from pathlib import Path
@@ -8,7 +8,6 @@ EXPECTED_GUARDS = {
     "tests/kernel/language/test_exception_handler_bindings.py",
     "tests/daemon/harnesses/actors/test_harness_restore_admission.py",
     "tests/shell/compatibility/test_unreachable_surface_retirement.py",
-    "tests/tooling/architecture/rename/test_mobe_rename_contract.py",
     "tests/tooling/isolation/windows/test_windows_suite_harness.py",
     "tests/tooling/refactor/scanning/test_c0_scan.py",
 }

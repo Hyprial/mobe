@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from mobe.identity import PAC_EXPANSION_INVALID, PAC_EXPANSION_POLICY_UNAVAILABLE, PacError
+from mobe.error.pac import PAC_EXPANSION_INVALID, PAC_EXPANSION_POLICY_UNAVAILABLE, PacError
 
 _POLICY_FILE = "pac-expansion.json"
 _LIMIT_KEYS = {"maxNodes", "tiers", "owners", "cwdUnder"}

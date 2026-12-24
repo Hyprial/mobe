@@ -38,8 +38,7 @@ routes nothing even though the embedded application still answers ``/healthz``;
 the host never asks that route for liveness (``/__gui/healthz`` is its own).
 
 Startup.  ``BACKEND_UNAVAILABLE`` (no daemon answers), ``DAEMON_OWNERSHIP_BUSY`` and
-the gateway's own refusals reach the caller as ``StartupRefusal`` with exit code 3,
-mirroring ``request_http.serve``.
+the gateway's own refusals reach the caller as ``StartupRefusal`` with exit code 3.
 """
 
 from __future__ import annotations
@@ -90,7 +89,7 @@ class LocalDaemon:
         local = cls(base, node)
         request_config = local_gui_config(home=home, state_dir=state_dir, socket_path=socket)
         host, request_config = open_gui_host(request_config)
-        server = RequestHttpServer(request_config, request_once=host, listen=False, on_rebound=local._publish)
+        server = RequestHttpServer(request_config, request_once=host, on_rebound=local._publish)
         try:
             server.start()
         except BaseException:

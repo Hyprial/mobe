@@ -25,9 +25,9 @@ from mobe.identity import (
     legacy_business_data_present,
     node_owner_or_none,
     read_home_binding,
-    resolve_node_owner,
     resolve_node_user_id,
 )
+from mobe.kernel import resolve_node_owner
 from mobe.core.domain.cells.kinds.user.onboarding import identity_record
 from mobe.kernel.impl.configuration import home as kernel_home
 
@@ -131,7 +131,7 @@ def test_clean_home_without_legacy_files_reports_false_even_with_empty_user_keys
     write_settings_json(home, {"version": 1})
     populate_legacy_item(home, "secrets/login.json", b"{}")
     (home / LEGACY_USER_KEYS_DIR).mkdir(parents=True, exist_ok=True)
-    assert legacy_business_data_present(home) is False
+    assert legacy_business_data_present(home, home / "state") is False
 
 
 @pytest.mark.parametrize(
@@ -161,7 +161,20 @@ def test_legacy_business_data_present_detects_each_counted_item_via_stat_only(
     monkeypatch.setattr(sqlite3, "connect", forbid_open)
     monkeypatch.setattr(builtins, "open", forbid_open)
     monkeypatch.setattr(Path, "open", forbid_open)
-    assert legacy_business_data_present(home) is True
+    assert legacy_business_data_present(home, home / "state") is True
+
+
+def test_legacy_business_data_is_found_in_either_state_directory(tmp_path: Path) -> None:
+    """The state directory in effect counts, and so does what the home still holds."""
+
+    home = create_home(tmp_path)
+    separate = tmp_path / "separate-state"
+    assert legacy_business_data_present(home, separate) is False
+    populate_legacy_item(separate, "agents.sqlite3")
+    assert legacy_business_data_present(home, separate) is True
+    assert legacy_business_data_present(home, tmp_path / "unused-state") is False
+    populate_legacy_item(home, "state/agents.sqlite3")
+    assert legacy_business_data_present(home, tmp_path / "unused-state") is True
 
 
 def test_legacy_detector_fails_closed_on_oserror(
@@ -176,7 +189,7 @@ def test_legacy_detector_fails_closed_on_oserror(
 
     with monkeypatch.context() as scoped:
         scoped.setattr(Path, "lstat", raise_permission)
-        assert legacy_business_data_present(home) is True
+        assert legacy_business_data_present(home, home / "state") is True
 
     (home / LEGACY_USER_KEYS_DIR).mkdir(parents=True, exist_ok=True)
 
@@ -185,7 +198,7 @@ def test_legacy_detector_fails_closed_on_oserror(
 
     with monkeypatch.context() as scoped:
         scoped.setattr(os, "scandir", raise_scandir)
-        assert legacy_business_data_present(home) is True
+        assert legacy_business_data_present(home, home / "state") is True
 
 
 def test_home_account_is_excluded_from_logout_and_node_identity_readers(
