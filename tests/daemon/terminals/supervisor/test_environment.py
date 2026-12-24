@@ -1,4 +1,6 @@
+import math
 from pathlib import Path
+import tomllib
 
 import pytest
 
@@ -93,3 +95,15 @@ def test_private_config_is_written_under_secure_core_config(tmp_path: Path) -> N
     import tomllib
 
     assert tomllib.loads(path.read_text(encoding="utf-8"))["notes"] is False
+
+
+def test_private_config_waits_indefinitely_for_a_persons_draft(tmp_path: Path) -> None:
+    path = write_private_hc_config(tmp_path)
+
+    config = tomllib.loads(path.read_text(encoding="utf-8"))
+
+    assert config["notes"] is False
+    assert config["notifications"] == {"enabled": False}
+    assert isinstance(config["draft_wait"], float)
+    assert math.isfinite(config["draft_wait"])
+    assert config["draft_wait"] > 365 * 24 * 60 * 60

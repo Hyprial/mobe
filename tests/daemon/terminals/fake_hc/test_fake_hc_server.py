@@ -1,7 +1,10 @@
 from pathlib import Path
 import threading
 
+import pytest
+
 from mobe.core.app.terminals.client.events import HcEventSubscription
+from mobe.core.app.terminals.client.protocol import HcRpcError
 from mobe.core.app.terminals.client.rpc import HcClient
 from tests.daemon.terminals.fake_hc.server import FakeHcServer
 
@@ -87,3 +90,18 @@ def test_subscribe_response_precedes_concurrent_broadcast(tmp_path: Path) -> Non
             assert event.seq > subscription.snapshot.seq
         finally:
             subscription.close()
+
+
+def test_fake_server_rejects_terminal_keys_as_a_string(tmp_path: Path) -> None:
+    endpoint = tmp_path / "hc.sock"
+    with FakeHcServer(endpoint) as server:
+        client = HcClient(endpoint)
+        terminal = client.terminal_run(["pi"])
+
+        with pytest.raises(HcRpcError) as error:
+            client._request(
+                "terminal.keys", {"terminal": terminal.address, "keys": "enter"}
+            )
+
+        assert error.value.kind == "invalid_params"
+        assert server.frames[-1]["params"]["keys"] == "enter"
