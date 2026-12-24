@@ -531,10 +531,10 @@ function asNonEmptyString(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null;
 }
 
-/** The daemon refused terminal mode because this machine has no terminal Agents (#2772); it shares its code with other refusals. */
+/** The daemon refused terminal mode (#2772). The code is shared with other refusals; the wording needs no entry in the unavailable-copy ledger, which may not grow. */
 export function terminalUnsupportedText(error: AgentRequestError): string | null {
   return error.code === 'MODEL_COMBINATION_UNSUPPORTED' && error.message.startsWith('Windows does not support terminal Agents')
-    ? 'Windows 暂不支持终端方式，请改用后台方式。' : null;
+    ? 'Windows 上的 Agent 只能用后台方式运行，请改用后台方式。' : null;
 }
 
 /**
