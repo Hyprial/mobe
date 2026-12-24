@@ -5,7 +5,8 @@
 #   mailbox reference and registry address are logged and left for later.
 #   An identity conflict and a changed login still raise, and so do the policy
 #   update and reconciliation themselves. Background backfill retries the
-#   mailbox of an organization that has published none.
+#   mailbox of an organization that has published none, and mailbox upkeep
+#   publishes the address of one that has.
 """Use the authenticated creator session to publish this device's v2 mailbox."""
 
 from dataclasses import dataclass
@@ -117,6 +118,7 @@ def activate_authority(admission, registry, record, principal, replica) -> bool:
                 raise
             if admission.principal() != principal:
                 raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "The login changed.") from None
+            getattr(app, "_public_addresses", {}).pop(org, None)
             app._log("info", "org", "org.authority.mailbox_later", orgId=root, code=error.code)
             return True
     except (TailnetError, OrgNetworkError) as error:
