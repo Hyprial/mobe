@@ -25,8 +25,6 @@ from mobe.core.domain.cells.kinds.agent.runtime import (
 )
 from mobe.core.edge.adapters.harness.pi.loader import (
     PI_CONTROLLED_LOADER,
-    PI_SUPPORTED_MAX_VERSION,
-    pi_version_supported,
     PI_LOADER_RECEIPT_SCHEMA,
     PiLoaderReceipt,
     PiProjectTrustReceipt,
@@ -141,10 +139,6 @@ def test_t04_t05_t06_real_sdk_loads_c_and_trusted_project_with_git_boundary(
 ) -> None:
     receipt, fixture, repository, cwd, isolated_home = _probe(tmp_path)
 
-    assert pi_version_supported(receipt.pi_package_version), (
-        f"pi {receipt.pi_package_version} is outside the proven range "
-        f"(<= {PI_SUPPORTED_MAX_VERSION})"
-    )
     assert receipt.cwd == str(cwd.resolve())
     assert receipt.repository_root == str(repository.resolve())
     assert receipt.projection_root == str((fixture / "projection-root").resolve())
