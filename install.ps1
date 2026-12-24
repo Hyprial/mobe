@@ -1,5 +1,5 @@
 # Public Windows amd64 wheel installer. MOBE_DL_BASE is for isolated tests.
-# Before running uv tool install --force, checks uv's actual mobe tool folder
+# Before replacing the installed tool, checks uv's actual mobe tool folder
 # (from `uv tool dir`, never a hardcoded `tools\mobe` name) for both running
 # processes referencing that folder (via ExecutablePath or CommandLine) and
 # exclusive-open tests on every .exe, .dll, and .pyd below it (read+write for
@@ -33,12 +33,25 @@
 # directly via importlib.metadata instead of `uv tool list`, so leftover
 # `.mobe-upgrade-*` folders in UV_TOOL_DIR (#2413) do not abort receipt
 # creation; the installer does not delete those folders.
+# `uv tool install --force` removes the tool in use before it downloads the new
+# packages, so a broken download would leave no mobe (#2863). The packages are
+# first installed into a private folder, which fills uv's cache, and the tool is
+# then replaced from that cache with `--offline`. The folder is inside the cache,
+# so uv can link the files, and its name is short because of the path length
+# limit. Without a cache, by environment or uv.toml, `uv cache dir` names a new
+# folder each time; the tool is then installed directly. When the offline step
+# fails, the tool may already be removed, so it is installed once more with the
+# network. The private folder is recorded for removal only after this run made it.
+# The packages are downloaded before the check for running programs: the daemon is
+# not stopped for a download that fails, and nothing can start during it.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $temp = $null
 $receiptTemp = $null
 $alreadyReported = $false
 $oldUnmanagedInstall = $env:UV_UNMANAGED_INSTALL
+$oldToolDirs = @($env:UV_TOOL_DIR, $env:UV_TOOL_BIN_DIR)
+$fetchStage = $null
 try {
     $track = $env:MOBE_TRACK
     if ($null -eq $track) { $track = 'stable' }
@@ -240,6 +253,32 @@ try {
             }
         }
     }
+    $pythonArgs = @()
+    if ($wheel -cmatch '-cp312-abi3-') { $pythonArgs = @('--python', '3.12') }
+    $uvCache = [string](& uv cache dir)
+    $uvCacheAgain = [string](& uv cache dir)
+    if ($LASTEXITCODE -eq 0 -and $uvCache -and $uvCache -ceq $uvCacheAgain) {
+        Write-Output 'Downloading the packages first; an installed mobe is not touched until they are complete'
+        New-Item -ItemType Directory -Force -Path $uvCache | Out-Null
+        $newStage = Join-Path $uvCache ('mi-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+        New-Item -ItemType Directory -Path $newStage | Out-Null
+        $fetchStage = $newStage
+        $oldPath = $env:PATH
+        try {
+            $env:UV_TOOL_DIR = Join-Path $fetchStage 'tools'
+            $env:UV_TOOL_BIN_DIR = Join-Path $fetchStage 'bin'
+            $env:PATH = "$env:UV_TOOL_BIN_DIR;$env:PATH"
+            & uv tool install --force @pythonArgs $wheelPath
+            $fetched = $LASTEXITCODE -eq 0
+        } finally {
+            $env:PATH = $oldPath
+            $env:UV_TOOL_DIR = $oldToolDirs[0]
+            $env:UV_TOOL_BIN_DIR = $oldToolDirs[1]
+        }
+        if (-not $fetched) {
+            throw 'uv tool install failed while downloading the packages; the installed mobe was not changed. Run the installer again when the network works.'
+        }
+    }
     $daemonStopped = $false
     $stopSucceeded = $false
     $existingToolDir = & $getToolDir
@@ -290,12 +329,17 @@ try {
         }
     }
     Write-Output "Installing verified $wheel from track $track with uv tool install --force"
-    if ($wheel -cmatch '-cp312-abi3-') {
-        & uv tool install --force --python 3.12 $wheelPath
-    } else {
-        & uv tool install --force $wheelPath
+    $installed = $false
+    if ($fetchStage) {
+        & uv tool install --force @pythonArgs --offline $wheelPath
+        $installed = $LASTEXITCODE -eq 0
+        if (-not $installed) { Write-Output 'Installing from the downloaded packages failed; trying again with the network' }
     }
-    if ($LASTEXITCODE -ne 0) { throw 'uv tool install failed' }
+    if (-not $installed) {
+        & uv tool install --force @pythonArgs $wheelPath
+        $installed = $LASTEXITCODE -eq 0
+    }
+    if (-not $installed) { throw 'uv tool install failed. The old mobe may no longer be there; run the installer again when the network works.' }
     $version = $wheel -replace '^mobe-', '' -replace '-(?:py3-none|cp312-abi3)-.*$', ''
     $toolDir = & $getToolDir
     $toolPython = Join-Path $toolDir 'mobe/Scripts/python.exe'
@@ -342,6 +386,9 @@ try {
     exit 1
 } finally {
     $env:UV_UNMANAGED_INSTALL = $oldUnmanagedInstall
+    if ($fetchStage -and (Test-Path -LiteralPath $fetchStage)) {
+        Remove-Item -LiteralPath $fetchStage -Recurse -Force -ErrorAction SilentlyContinue
+    }
     if ($receiptTemp -and (Test-Path -LiteralPath $receiptTemp)) {
         Remove-Item -LiteralPath $receiptTemp -Force
     }
