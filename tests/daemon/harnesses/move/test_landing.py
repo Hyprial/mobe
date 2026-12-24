@@ -18,8 +18,8 @@ from mobe.core.runtime.ports.interface import (
 from mobe.kernel import HarnessLaunchSpec, link_directory
 
 from .support import (
-    EMPTIED, FILES, NEW_ADDRESS, OLD_ADDRESS, OTHER, OWN, WAITING, WAITING_FOLDER,
-    cell, database, full_home, part, pi_talk, write,
+    EMPTIED, FILES, NEW_ADDRESS, OLD_ADDRESS, OTHER, OWN, TALKS_FILE, WAITING, WAITING_FOLDER,
+    cell, database, full_home, part, pi_talk, told, write,
 )
 
 NATIVE = "secrets/native/codex"
@@ -61,7 +61,7 @@ def test_everything_that_is_carried_arrives_and_nothing_else_does(places):
     part().land(target, part().export(source))
     rewritten = f"{WAITING_FOLDER}/agent/models.json"
     carried = [name for name, fate in FILES.items() if fate == "carried" and name != rewritten]
-    assert {name for name, _ in entries(target.home)} == {arrived(name) for name in carried}
+    assert {name for name, _ in entries(target.home)} == {TALKS_FILE, *(arrived(name) for name in carried)}
     for name in carried:
         assert (target.home / arrived(name)).read_bytes() == (b"" if name in EMPTIED else before[name])
     assert stat.S_IMODE((target.home / "secrets/native/pi/AGENTS.md").stat().st_mode) == 0o640
@@ -261,19 +261,19 @@ def test_the_landing_fails_if_the_conversation_in_use_did_not_arrive(places, har
     _, target = places
     here = replace(target, members=(UNBOUND[harness],))
     with pytest.raises(MoveError, match="talk"):
-        part().land(here, ())
-    part().land(replace(target, members=(replace(UNBOUND[harness], session_ref=None),)), ())
+        part().land(here, [told(worker=True)])
+    part().land(replace(target, members=(replace(UNBOUND[harness], session_ref=None),)), [told(worker=False)])
     body = pi_talk(target.home, "talk") if harness == "pi" else "{}\n"
-    part().land(here, [made_entry(TALKS[harness], body.encode())])
+    part().land(here, [told(worker=True), made_entry(TALKS[harness], body.encode())])
 
 
 def test_the_landing_finds_the_conversation_of_a_bound_member(places):
     _, target = places
     here = replace(target, members=(replace(WAITING, session_ref="talk"),))
     with pytest.raises(MoveError, match="talk"):
-        part().land(here, [made_entry("state/pi/1_talk.jsonl", pi_talk(target.home, "talk").encode())])
+        part().land(here, [told(helper=True), made_entry("state/pi/1_talk.jsonl", pi_talk(target.home, "talk").encode())])
     name = f"harness/{member_folder_name('helper')}/pi/sessions/1_talk.jsonl"
-    part().land(here, [made_entry(name, pi_talk(target.home, "talk").encode())])
+    part().land(here, [told(helper=True), made_entry(name, pi_talk(target.home, "talk").encode())])
 
 
 @pytest.mark.parametrize("harness", ["claude", "codex"])
@@ -341,7 +341,7 @@ def test_pi_writes_through_no_link(places, target_name):
     root = "state/home/.pi/agent/sessions"
     kept = write(target.home, "workspace/kept", "kept")
     place = f"{root}/{target_name}" if target_name.startswith("--") else f"{root}/--moved-app--/{target_name}"
-    sent = [made_entry(f"{root}/--work-app--/1_talk.jsonl", pi_talk("/work/app", "talk").encode()),
+    sent = [told(), made_entry(f"{root}/--work-app--/1_talk.jsonl", pi_talk("/work/app", "talk").encode()),
             MoveFile(place, FileKind.LINK, target=str(kept.parent if target_name.startswith("--") else kept))]
     if target_name.startswith("--"):
         with pytest.raises(MoveError, match="--moved-app--"):
@@ -357,7 +357,7 @@ def test_the_folder_of_the_pi_conversation_in_use_must_exist(places, tmp_path, c
     work = tmp_path.resolve() / "work"
     work.mkdir()
     write(source.home, "state/pi/1_talk.jsonl", pi_talk(cwd.format(work=work), "talk"))
-    here = replace(target, members=(UNBOUND["pi"],))
+    source, here = replace(source, members=(UNBOUND["pi"],)), replace(target, members=(UNBOUND["pi"],))
     if exists:
         part().land(here, part().export(source))
     else:

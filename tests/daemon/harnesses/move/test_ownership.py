@@ -14,7 +14,7 @@ from mobe.core.runtime.harness.move import HarnessMovePart
 from mobe.core.runtime.ports.interface import MoveError, entries, member_folder_name
 from mobe.kernel import HarnessLaunchSpec, link_directory
 
-from .support import FILES, KEY, OWN, WAITING, WAITING_FOLDER, cell, database, fates, full_home, part, pi_talk, write
+from .support import FILES, KEY, OWN, TALKS_FILE, WAITING, WAITING_FOLDER, cell, database, fates, full_home, part, pi_talk, write
 
 unreadable = pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a file the user cannot read")
 
@@ -31,7 +31,7 @@ def test_no_two_harnesses_declare_the_same_place(tmp_path):
     moving = cell(full_home(tmp_path))
     seen = {}
     for name, home in harness_homes().items():
-        for item in HarnessMovePart({name: home}, {}).owns(moving):
+        for item in HarnessMovePart({name: home}, {}, tmp_path, lambda spec: False).owns(moving):
             if not item.name.startswith(("model-launch/", "state/migrations/")):
                 assert seen.setdefault(item.name, name) == name
     assert "secrets/native/codex/history.jsonl" in seen
@@ -44,7 +44,7 @@ def test_every_installed_login_and_its_copies_stay(tmp_path, harness):
     for name in names:
         write(tmp_path, name)
     assert fates(tmp_path) == dict.fromkeys(names, "stays")
-    assert list(part().export(cell(tmp_path))) == []
+    assert [item.path for item in part().export(cell(tmp_path))] == [TALKS_FILE]
 
 
 STATE = json.dumps({"hasCompletedOnboarding": True, "primaryApiKey": KEY, "oauthAccount": {"accountUuid": KEY},
@@ -79,7 +79,7 @@ def test_no_key_is_carried(tmp_path, harness):
             write(tmp_path, f"{place}/{name}", text)
     write(tmp_path, "state/home/.claude.json", STATE)
     sent = list(part().export(cell(tmp_path)))
-    assert sent
+    assert len(sent) > 1
     for item in sent:
         assert KEY not in f"{item.path} {item.target}" and KEY.encode() not in b"".join(item.blocks()), item.path
 
@@ -88,7 +88,7 @@ def test_of_the_claude_state_only_the_finished_onboarding_is_carried(tmp_path):
     write(tmp_path, "secrets/native/claude/.claude.json", STATE)
     write(tmp_path, "state/home/.claude.json", "{" + KEY)
     sent = {item.path: b"".join(item.blocks()) for item in part().export(cell(tmp_path))}
-    assert {name: json.loads(body) for name, body in sent.items()} == {
+    assert {name: json.loads(body) for name, body in sent.items() if name != TALKS_FILE} == {
         "secrets/native/claude/.claude.json": {"hasCompletedOnboarding": True}}
     assert fates(tmp_path)["state/home/.claude.json"] == "stays"
     notices = [item for item in part().check(cell(tmp_path)) if "state/home/.claude.json" in item.message]
@@ -114,13 +114,12 @@ def test_a_pipe_is_named_and_not_carried(tmp_path):
     write(tmp_path, "state/pi/1_x.jsonl", pi_talk())
     os.mkfifo(tmp_path / "state/pi/pipe")
     assert fates(tmp_path) == {"state/pi/1_x.jsonl": "carried", "state/pi/pipe": "skipped"}
-    assert [item.path for item in part().export(cell(tmp_path))] == ["state/pi/1_x.jsonl"]
+    assert [item.path for item in part().export(cell(tmp_path))] == [TALKS_FILE, "state/pi/1_x.jsonl"]
 
 
 def test_agy_and_unknown_harnesses_are_refused(tmp_path):
     members = [HarnessLaunchSpec(name, "worker", True) for name in ("claude", "codex", "pi", "agy", "jev")]
-    problems = part().check(cell(tmp_path, *members))
-    assert all(item.blocks for item in problems)
+    problems = [item for item in part().check(cell(tmp_path, *members)) if item.blocks]
     assert [item.message.split("(")[1].split(")")[0] for item in problems] == ["agy", "jev"]
 
 
@@ -201,7 +200,7 @@ def test_a_conversation_behind_a_link_out_of_the_home_refuses_the_move(tmp_path,
         outside.mkdir()
     link_directory(outside, home / name)
     assert any(message.startswith(f"{name} is a link") for message in blocking(home))
-    assert list(part().export(cell(home))) == []
+    assert [item.path for item in part().export(cell(home))] == [TALKS_FILE]
 
 
 def test_a_conversation_link_that_leads_nowhere_refuses_the_move(tmp_path):
@@ -227,11 +226,11 @@ def member(harness, **changes):
     ("claude", "state/sessions/claude/-old/talk.jsonl"), ("codex", "state/sessions/codex/2026/12/24/rollout-talk.jsonl"),
     ("pi", "state/pi/1_talk.jsonl"),
 ])
-def test_a_conversation_in_use_that_is_not_in_the_home_refuses_the_move(tmp_path, harness, name):
+def test_a_member_is_named_only_while_it_has_no_conversation(tmp_path, harness, name):
     moving = cell(tmp_path, member(harness))
-    assert [item.blocks for item in part().check(moving) if "conversation" in item.message] == [True]
+    assert [item.blocks for item in part().check(moving) if "conversation" in item.message] == [False]
     write(tmp_path, name, pi_talk(tmp_path, "talk"))
-    assert not [item for item in part().check(moving) if item.blocks]
+    assert not [item for item in part().check(moving) if item.blocks or "conversation" in item.message]
 
 
 def test_the_folder_of_the_pi_conversation_in_use_is_named_as_data(tmp_path):

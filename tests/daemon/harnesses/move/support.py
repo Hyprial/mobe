@@ -12,7 +12,7 @@ from pathlib import Path
 from mobe.core.app.composition.harness_conversations import conversation_locators
 from mobe.core.app.composition.harness_homes import harness_homes
 from mobe.core.runtime.harness.move import HarnessMovePart
-from mobe.core.runtime.ports.interface import MovingCell, member_folder_name
+from mobe.core.runtime.ports.interface import MovingCell, made_entry, member_folder_name
 from mobe.kernel import HarnessLaunchSpec
 
 BINDING = {"bindingRef": "first", "bindingRevision": 1}
@@ -23,6 +23,7 @@ WAITING = HarnessLaunchSpec("pi", "worker", True, member="helper", model="group/
 WAITING_FOLDER = "model-launch/" + hashlib.sha256(
     json.dumps(["helper", "pi", "group/work", "first"], sort_keys=True).encode()).hexdigest()
 KEY = "synthetic-key-0123456789"
+TALKS_FILE = "state/arrived/conversations.json"
 
 FILES = {
     f"{OWN}/claude/claude/settings.json": "stays",
@@ -71,6 +72,7 @@ FILES = {
     "state/migrations/m/target-backups/0/auth.json": "stays",
     "state/migrations/m/record.json": "stays",
     "state/home-receipt.json": None,
+    "state/arrived/launch.json": None,
     "state/config/token/rev/native/claude/CLAUDE.md": None,
     "secrets/tools/xdg/tool/token": None,
     "secrets.sqlite": None,
@@ -110,8 +112,13 @@ def full_home(root: Path) -> Path:
     return home
 
 
-def part():
-    return HarnessMovePart(harness_homes(), conversation_locators())
+def part(user_home=Path("/no-such-home"), talked=lambda spec: False):
+    return HarnessMovePart(harness_homes(), conversation_locators(), user_home, talked)
+
+
+def told(**members):
+    """What the old device says about the conversation of each member."""
+    return made_entry(TALKS_FILE, json.dumps(members).encode())
 
 
 def cell(home, *members, **changes):
