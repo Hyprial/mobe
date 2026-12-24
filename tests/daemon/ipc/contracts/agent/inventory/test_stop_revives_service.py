@@ -133,7 +133,7 @@ def test_an_unlisted_program_that_still_runs_is_not_stopped(terminals):
 
     assert app._harnesses.actor.read_harness("claude:worker").running
     for _ in range(2):
-        with pytest.raises(DaemonRequestError, match="terminal"):
+        with pytest.raises(DaemonRequestError, match=f"End process {service.program.pid}, then stop it again"):
             app.handle("agent.stop", {"name": "worker"})
         assert _names(app) == ["worker"]
 
@@ -141,6 +141,21 @@ def test_an_unlisted_program_that_still_runs_is_not_stopped(terminals):
     service.program.wait()
     assert app.handle("agent.stop", {"name": "worker"})["ok"]
     assert _names(app) == [] and "terminal.kill" not in service.methods()
+
+
+def test_deleting_an_unlisted_program_names_its_process(terminals):
+    app, service, start = terminals
+    start("worker")
+    service.restart = "lost"
+    service.die()
+
+    with pytest.raises(DaemonRequestError, match=f"End process {service.program.pid}, then delete the Agent again"):
+        _delete(app, "worker")
+    assert app.agents.get("worker") is not None and _names(app) == ["worker"]
+
+    service.program.kill()
+    service.program.wait()
+    assert _delete(app, "worker")["destroyed"] and app.agents.get("worker") is None
 
 
 def test_a_refused_deletion_works_with_a_new_preview(terminals):
