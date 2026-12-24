@@ -472,6 +472,7 @@ class _AdapterAdminMixin:
     def adapter_stop(self, params) -> Any:
         assert self._lark_client is not None
         name = _required_string(params.get("name"), "name")
+        self._leave_adapter_stopped(name)
         event = self._lark_client.stop(name)
         status = self._lark_client.read_adapter(name)
         if status is None:

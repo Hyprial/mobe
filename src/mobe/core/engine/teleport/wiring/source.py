@@ -93,6 +93,13 @@ class AppSourceHost:
                 f"agent {record.actor!r} runs no managed headless worker on this "
                 "node; start it first"
             ) from error
+        if any(
+            row.get("name") == record.actor and row.get("starting")
+            for row in app._harnesses.status()
+        ):
+            raise _unsupported(
+                f"agent {record.actor!r} is still starting; retry when it is running"
+            )
         spec = target.spec
         return SourceAgent(
             name=record.actor,

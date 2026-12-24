@@ -31,6 +31,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.support.restore_round import restore_harnesses
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 
 from .enumeration import (
@@ -378,7 +379,7 @@ def test_daemon_restart_restores_only_the_replacement_harness(pinned_binary, man
 
     with managed_lifecycle(_application(home), launch) as reopened:
         assert reopened.agents.require('foo').entity_token == incarnation
-        reopened._restore_harnesses()
+        restore_harnesses(reopened)
         assert restored == [('claude', 'foo')]
 
 
@@ -426,7 +427,7 @@ def test_restart_during_harness_handover(pinned_binary, managed_lifecycle, tmp_p
     reopened._expire_previous_generation_lifecycle_state()
     with managed_lifecycle(reopened, launch):
         assert reopened.agents.require('foo').entity_token == incarnation
-        reopened._restore_harnesses()
+        restore_harnesses(reopened)
         reopened._harnesses.reconcile()
         assert restored == [(expected, 'foo')]
         state = reopened.desired_state.load()

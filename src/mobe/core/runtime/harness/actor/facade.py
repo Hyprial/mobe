@@ -153,11 +153,13 @@ class HarnessRuntimeFacade:
                 desired,
             ),
             HarnessRestoreRegistered,
+            timeout=5.0,
         )
         return cast(HarnessRestoreRegistered, event).harness_ids
 
     def decide_restore(
-        self, settlement_id: str, harness_id: str, spec: HarnessLaunchSpec | None
+        self, settlement_id: str, harness_id: str, spec: HarnessLaunchSpec | None,
+        *, error: str | None = None,
     ) -> bool:
         event = self._request(
             DecideHarnessRestoreCommand(
@@ -165,8 +167,10 @@ class HarnessRuntimeFacade:
                 settlement_id,
                 harness_id,
                 spec,
+                error,
             ),
             HarnessMutationCompleted,
+            timeout=5.0,
         )
         return cast(HarnessMutationCompleted, event).changed
 
