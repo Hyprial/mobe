@@ -2,15 +2,17 @@
 
 A time is 24-hour ``H:MM``, or 12-hour with am/pm where the minutes may be
 absent. It may follow an English month and day (ordinal suffix, year and
-``at`` optional), a numeric month-first or ISO date, or a short weekday name.
-A month and day without a time means 00:00, in UTC unless the text names a
-zone. A zone is a UTC/GMT offset or a bracketed IANA name; without one the
-error zone applies. The missing day, month and year come from the error time
-as seen in that zone. A named zone the host cannot load makes the text
-unreadable. The texts carry no seconds: a time without a year that lies less
-than one minute before the error resumes one minute after the time named.
-Otherwise candidates must be later than the error. All are no more than seven
-days away. No wall clock or host zone is consulted.
+``at`` optional), a numeric month-first or ISO date, or a weekday name. A month
+and day without a time means 00:00, in UTC unless the text names a zone. A zone
+is a UTC/GMT offset or a bracketed IANA name; without one the error zone
+applies. The missing day, month and year come from the error time as seen in
+that zone. A named zone the host cannot load, a naive error time, a local time
+that does not exist and a text over ``_MAX_VALUE`` characters give no time.
+Comparing and adding happen in UTC; of two instants for a repeated local time
+the first one after the error is taken. The texts carry no seconds: a time
+without a year that lies less than one minute before the error resumes one
+minute after the time named. Otherwise candidates must be later than the error.
+All are no more than seven days away. No wall clock or host zone is consulted.
 
 Forms come from openai/codex ``codex-rs/protocol/src/error.rs``, the Claude
 Code errors documentation, and titles of public anthropics/claude-code issues.
@@ -41,11 +43,13 @@ _DATE = (
     rf"(?:{_NAMED_DATE}"
     r"|(?P<month>\d{1,2})/(?P<nday>\d{1,2})(?:/(?P<nyear>\d{4}))?"
     r"|(?P<iyear>\d{4})-(?P<imonth>\d{2})-(?P<iday>\d{2})"
-    r"|(?P<weekday>Mon|Tue|Wed|Thu|Fri|Sat|Sun))"
+    r"|(?P<weekday>Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?"
+    r"|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?))"
 )
 _CLOCK = r"(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?(?:\s*(?P<half>[ap]m))?"
 _STAMP = re.compile(rf"(?:{_DATE},?\s+(?:at\s+)?)?{_CLOCK}", re.IGNORECASE)
 _DATE_ONLY = re.compile(_NAMED_DATE, re.IGNORECASE)
+_MAX_VALUE = 200
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _MONTHS = {
     "jan": 1,
@@ -145,32 +149,65 @@ def _body(text: str) -> _Body | None:
         year=_number(parts["year"] or parts["nyear"] or parts["iyear"]),
         month=_MONTHS[name[:3].lower()] if name else _number(parts["month"] or parts["imonth"]),
         day=_number(parts["day"] or parts["nday"] or parts["iday"]),
-        weekday=_WEEKDAYS.index(weekday.lower()) if weekday else None,
+        weekday=_WEEKDAYS.index(weekday[:3].lower()) if weekday else None,
     )
 
 
-def _later(candidate: datetime, error_time: datetime) -> bool | None:
-    try:
-        return candidate > error_time
-    except TypeError:
-        return None
+def _instants(wall: datetime, zone: tzinfo) -> list[datetime]:
+    found: list[datetime] = []
+    for fold in (0, 1):
+        instant = wall.replace(tzinfo=zone, fold=fold).astimezone(timezone.utc)
+        if instant.astimezone(zone).replace(tzinfo=None) == wall and instant not in found:
+            found.append(instant)
+    return sorted(found)
 
 
-def _next(candidate: datetime, body: _Body) -> datetime | None:
+def _next(wall: datetime, body: _Body) -> datetime | None:
     if body.year is not None:
         return None
-    try:
-        if body.month is not None:
-            return candidate.replace(year=candidate.year + 1)
-        return candidate + timedelta(days=7 if body.weekday is not None else 1)
-    except ValueError:
+    if body.month is not None:
+        return wall.replace(year=wall.year + 1)
+    return wall + timedelta(days=7 if body.weekday is not None else 1)
+
+
+def _resolve(body: _Body, zone: tzinfo, error_time: datetime) -> datetime | None:
+    error = error_time.astimezone(timezone.utc)
+    reference = error_time.astimezone(zone)
+    wall = datetime(
+        reference.year if body.year is None else body.year,
+        reference.month if body.month is None else body.month,
+        reference.day if body.day is None else body.day,
+        body.hour,
+        body.minute,
+    )
+    if body.weekday is not None:
+        wall += timedelta(days=(body.weekday - reference.weekday()) % 7)
+    found = _instants(wall, zone)
+    if not found:
         return None
+    current = [
+        instant
+        for instant in found
+        if body.year is None and timedelta(0) <= error - instant < timedelta(minutes=1)
+    ]
+    if current:
+        chosen = current[-1] + timedelta(minutes=1)
+    else:
+        chosen = next((instant for instant in found if instant > error), None)
+    if chosen is None:
+        following = _next(wall, body)
+        if following is None:
+            return None
+        chosen = next((item for item in _instants(following, zone) if item > error), None)
+    if chosen is None or chosen - error > timedelta(days=7):
+        return None
+    return chosen.astimezone(zone)
 
 
 def parse_resume_time(value: str | None, error_time: datetime) -> datetime | None:
     """Return a usable resume instant, or None for absent, invalid or distant text."""
 
-    if not value:
+    if not value or len(value) > _MAX_VALUE or error_time.utcoffset() is None:
         return None
     text = value.strip()
     zone: tzinfo | None = None
@@ -188,42 +225,12 @@ def parse_resume_time(value: str | None, error_time: datetime) -> datetime | Non
     body = _body(text)
     if body is None:
         return None
-    if zone is None and body.date_only:
-        zone = timezone.utc
-    reference = error_time
-    if zone is not None:
-        if error_time.utcoffset() is None:
-            return None
-        reference = error_time.astimezone(zone)
+    if zone is None:
+        zone = timezone.utc if body.date_only else error_time.tzinfo
     try:
-        candidate = datetime(
-            body.year or reference.year,
-            body.month or reference.month,
-            body.day or reference.day,
-            body.hour,
-            body.minute,
-            tzinfo=zone or error_time.tzinfo,
-        )
-    except ValueError:
+        return _resolve(body, zone, error_time)
+    except (ValueError, OverflowError):
         return None
-    if body.weekday is not None:
-        candidate += timedelta(days=(body.weekday - reference.weekday()) % 7)
-
-    later = _later(candidate, error_time)
-    if later is None:
-        return None
-    if not later and body.year is None and error_time - candidate < timedelta(minutes=1):
-        candidate += timedelta(minutes=1)
-    elif not later:
-        candidate = _next(candidate, body)
-        if candidate is None or _later(candidate, error_time) is not True:
-            return None
-    try:
-        if candidate - error_time > timedelta(days=7):
-            return None
-    except TypeError:
-        return None
-    return candidate
 
 
 __all__ = ["parse_resume_time"]

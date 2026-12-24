@@ -1,8 +1,14 @@
 """Classify hc terminal errors with packaged templates.
 
 Sources are tried in design order: Claude hook reason, hc kind and message, then
-Codex session error fields. No screen text is accepted. All human-readable output
-is redacted, and an unusable quota resume time becomes ``quota_unknown``.
+Codex session error information. No screen text is accepted. A rule names only
+wording seen in collected samples, the Codex source or the Claude Code errors
+documentation, so anything else is ``unrecognised``. A text longer than
+``MAX_TEXT`` is not matched, because a cut time could be read wrongly. An
+unusable quota resume time becomes ``quota_unknown``; no later rule is tried,
+since every time rule requires quota wording. All human-readable output is
+redacted: addresses, bearer tokens, ``key=value`` secrets, known key prefixes
+and the user part of a URL. The address pattern also hides ``package@version``.
 """
 
 from __future__ import annotations
@@ -19,7 +25,31 @@ from .resume import parse_resume_time
 
 
 SUPPORTED_HARNESSES = frozenset({"agy", "claude", "codex", "pi"})
-_EMAIL = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*")
+MAX_TEXT = 4000
+_PREDICATES = ("hook", "kind", "text", "code")
+_LOCAL = r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]"
+_REDACTIONS = (
+    (re.compile(r"(://)[^/\s?#]*@"), r"\1[redacted]@"),
+    (re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9._~+/=-]+"), r"\1[redacted]"),
+    (
+        re.compile(
+            r"""(?i)((?:key|token|secret|password)(?:\s{0,4}=\s{0,4}["']?|["']\s{0,4}:\s{0,4}["']))"""
+            r"""[^\s&,;"'})]+"""
+        ),
+        r"\1[redacted]",
+    ),
+    (
+        re.compile(
+            r"(?<![A-Za-z0-9])(?:sk-|sk_|AIza|ghp_|gho_|github_pat_|xox[abprs]-|AKIA|eyJ)"
+            r"[A-Za-z0-9_.-]{8,}"
+        ),
+        "[redacted]",
+    ),
+    (
+        re.compile(rf"(?<!{_LOCAL}){_LOCAL}+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*"),
+        "[email redacted]",
+    ),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,7 +63,17 @@ class ReasonResult:
 
 
 def _redact(text: str) -> str:
-    return _EMAIL.sub("[email redacted]", text)
+    if len(text) > MAX_TEXT:
+        head = text[: MAX_TEXT + 1]
+        cut = max(head.rfind(" "), head.rfind("\n"))
+        text = head[: max(cut, 0)]
+    for pattern, replacement in _REDACTIONS:
+        text = pattern.sub(replacement, text)
+    return text[:MAX_TEXT]
+
+
+def _readable(value: object) -> str:
+    return value if isinstance(value, str) and len(value) <= MAX_TEXT else ""
 
 
 @lru_cache(maxsize=len(SUPPORTED_HARNESSES))
@@ -48,8 +88,8 @@ def _match(
     sources: Mapping[str, str],
 ) -> tuple[str, str | None] | None:
     for rule in rules:
-        keys = tuple(key for key in sources if key in rule)
-        if not keys or len(keys) != len(rule) - 1:
+        keys = tuple(key for key in _PREDICATES if key in rule)
+        if not keys or any(key not in sources for key in keys):
             continue
         matches = {}
         for key in keys:
@@ -74,12 +114,16 @@ def _match(
 def _codex_parts(codex_error: Mapping[str, object] | str | None) -> tuple[str, str]:
     if not codex_error:
         return "", ""
+    info: object = codex_error
+    message: object = ""
+    if isinstance(codex_error, Mapping):
+        info = codex_error.get("codex_error_info")
+        message = codex_error.get("message", "")
     try:
-        code = json.dumps(codex_error)
+        code = json.dumps(info) if info else ""
     except (TypeError, ValueError):
         code = ""
-    message = codex_error.get("message", "") if isinstance(codex_error, Mapping) else ""
-    return code, message if isinstance(message, str) else ""
+    return _readable(code), message if isinstance(message, str) else ""
 
 
 def _result(
@@ -106,12 +150,16 @@ def classify_reason(
     """Return a reason without consulting the clock, screen text or external state."""
 
     state = status.get("state")
-    kind = status.get("kind", "")
-    message = status.get("msg", "")
-    kind = kind if isinstance(kind, str) else ""
-    message = message if isinstance(message, str) else ""
-    codex_code, codex_message = _codex_parts(codex_error)
-    text = message or codex_message
+    stopped = state in {"error", "blocked"}
+    raw = status.get("msg", "")
+    raw = raw if isinstance(raw, str) else ""
+    codex_code, codex_raw = "", ""
+    if harness == "codex" and stopped:
+        codex_code, codex_raw = _codex_parts(codex_error)
+    kind = _readable(status.get("kind", ""))
+    message = _readable(raw)
+    codex_message = _readable(codex_raw)
+    text = raw or codex_raw
     if state not in {"error", "blocked"}:
         return ReasonResult("not-an-error", None, _redact(text), "state")
     if harness not in SUPPORTED_HARNESSES:
@@ -121,7 +169,7 @@ def classify_reason(
     matched = None
     source = "none"
     if harness == "claude":
-        matched = _match(rules, {"hook": hook_reason or ""})
+        matched = _match(rules, {"hook": _readable(hook_reason)})
         if matched is not None:
             source = "hook"
     if matched is None:
@@ -138,4 +186,4 @@ def classify_reason(
     return _result(reason_class, until, error_time, text, source)
 
 
-__all__ = ["ReasonResult", "classify_reason"]
+__all__ = ["MAX_TEXT", "ReasonResult", "classify_reason"]

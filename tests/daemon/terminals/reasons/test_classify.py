@@ -310,7 +310,6 @@ def test_codex_error_is_not_a_source_for_other_harnesses() -> None:
         "claude",
         {"state": "error", "msg": "something new"},
         ERROR_TIME,
-        hook_reason="authentication_failed",
         codex_error={"codex_error_info": "internal_server_error"},
     )
     other = classify_reason(
@@ -321,8 +320,8 @@ def test_codex_error_is_not_a_source_for_other_harnesses() -> None:
         codex_error={"codex_error_info": "internal_server_error"},
     )
 
-    assert result.reason_class == "login"
-    assert result.source == "hook"
+    assert result.reason_class == "unrecognised"
+    assert result.source == "none"
     assert other.reason_class == "unrecognised"
     assert other.source == "none"
 

@@ -212,7 +212,7 @@ def test_claude_limit_without_a_time_is_quota_unknown(message) -> None:
 
 @pytest.mark.parametrize(
     "value",
-    ["3", "0pm", "13pm", "Mon", "3pm (Nowhere/City)", "3pm (Asia/../x)"],
+    ["3", "0pm", "13pm", "3pm (Nowhere/City)", "3pm (Asia/../x)"],
 )
 def test_claude_unreadable_forms(value) -> None:
     result = claude_resets(value)
@@ -408,6 +408,7 @@ def test_no_resume_time_is_quota_unknown() -> None:
         "27 Dec 2026 05:59 UTC+8",
         "Feb 30 2027 05:59 UTC+8",
         "08:42 PST",
+        "Mon",
         "08:42 UTC+25",
         "08:42 UTC+8:99",
         "25:42 UTC+8",
