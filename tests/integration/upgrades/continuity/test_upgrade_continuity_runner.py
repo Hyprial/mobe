@@ -721,7 +721,7 @@ def test_post_cutover_wheel_track_exercises_real_install_sh_and_loopback_channel
         directory.mkdir(parents=True, exist_ok=True)
     tool_python = tool_dir / "mobe" / "bin" / "python"
     tool_python.parent.mkdir(parents=True, exist_ok=True)
-    tool_python.write_text("#!/bin/sh\n", encoding="utf-8")
+    tool_python.write_text("#!/bin/sh\necho 0.4.0\n", encoding="utf-8")
     tool_python.chmod(0o755)
 
     uv_log = root / "uv-argv.log"
@@ -729,7 +729,6 @@ def test_post_cutover_wheel_track_exercises_real_install_sh_and_loopback_channel
     stub_uv.write_text(
         "#!/bin/sh\n"
         f'printf "%s\\n" "$*" >> "{uv_log}"\n'
-        'if [ "$1 $2" = "tool list" ]; then echo "mobe v0.4.0"; exit 0; fi\n'
         'if [ "$1 $2" = "tool dir" ]; then printf "%s\\n" "$UV_TOOL_DIR"; exit 0; fi\n'
         "exit 0\n",
         encoding="utf-8",

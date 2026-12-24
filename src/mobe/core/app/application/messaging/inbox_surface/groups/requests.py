@@ -20,8 +20,9 @@ brief GC2):
   group, the method, the caller and the key; when the document already
   holds that entry the call is a replay and answers the current members
   with that ``entryId``, even after later changes (a replayed add never
-  re-adds a member removed since).  A replay is recognised before the
-  membership check, so an agent that left can replay its leave.
+  re-adds a member removed since). Only the agent's own leave is replayed
+  before checking membership. Manual changes require current authority
+  and the original target even when they did not change the list.
 - Ordering: the fold orders entries by ``(createdAtMs, entryId)``, so each
   entry a call writes is stamped one millisecond after the newest entry it
   read or wrote before it.  The members of one ``create`` therefore join in
@@ -34,7 +35,7 @@ brief GC2):
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from functools import partial
 import time
@@ -60,6 +61,7 @@ from mobe.core.domain.messaging.conversations.groups import (
 from mobe.core.domain.messaging.interface import (
     BlockOverlays,
     EMPTY_OVERLAYS,
+    MemberCheck,
     after_save,
     effective_can_publish,
     unknown_commit_state,
@@ -365,6 +367,53 @@ def get_group(app: Any, params: dict[str, Any], *, trusted_origin: str | None) -
             "canManageMembers": member.manager and read.group_id is None}
 
 
+def _commit_member(
+    log: GroupLog, read: GroupRead, entry: GroupEntry, recheck: Callable[[GroupRead], None],
+) -> dict[str, Any]:
+    """Keep the first observed membership across a single confirmed version conflict."""
+    group_id = entry.conversation_id
+    try:
+        try:
+            log.append(group_id, [entry], member_snapshot=MemberCheck(read, read))
+        except GroupLog.RetryMemberWrite:
+            latest, _ = _existing_read(log, group_id, complete=True)
+            recheck(latest)
+            log.append(group_id, [entry], member_snapshot=MemberCheck(read, latest))
+        with after_save():
+            after = log.read_status(group_id)
+            original = after.confirmed_change_id(entry)
+            return _members_json(group_id, after.state, original, after.overlays)
+    except GroupLog.MemberIdentityChanged as error:
+        raise DaemonRequestError(ipc_errors.UNSUPPORTED_TARGET, str(error)) from None
+    except GroupLog.MemberConflict as error:
+        raise _invalid(str(error)) from None
+    except RecordUnavailable as error:
+        raise write_refused(error, _unavailable()) from None
+
+
+def _require_management(app: Any, read: GroupRead) -> None:
+    from .remote import seats
+
+    try:
+        if read.state.created_by != owner_member_id(app) or not seats.can_manage(app, read):
+            raise _not_authorized()
+    except RecordUnavailable:
+        raise _unavailable() from None
+
+
+def _resolve_add(app: Any, read: GroupRead, reference: str) -> tuple[Candidate, str | None, str | None]:
+    if reference.startswith("org/"):
+        from .remote import seats
+
+        candidate, route = seats.resolve(app, reference, read)
+        scope = seats.scope(route)
+        if any(entry.system and entry.system.scope not in (None, scope) for entry in read.entries):
+            raise DaemonRequestError(ipc_errors.UNSUPPORTED_TARGET, "group belongs to a different organization")
+        return candidate, scope, seats.binding(route)
+    _require_management(app, read)
+    return resolve_member(app, reference, adding=True), None, None
+
+
 def add_member(app: Any, params: dict[str, Any], *, trusted_origin: str | None) -> dict[str, Any]:
     """``conversations.members.add``: the owner adds an agent; a current member is a no-op."""
 
@@ -383,40 +432,21 @@ def add_member(app: Any, params: dict[str, Any], *, trusted_origin: str | None) 
     member = None if caller is None else state.member(caller)
     if member is None:
         raise _not_member(group_id)
-    if not member.manager:
+    if not member.manager or caller != owner_member_id(app) or caller != state.created_by:
         raise _not_authorized()
     reference = str(params["member"])
-    seat = scope = None
-    if reference.startswith("org/"):
-        from .remote import seats
+    candidate, scope, seat = _resolve_add(app, read, reference)
 
-        candidate, route = seats.resolve(app, reference, read)
-        scope, seat = seats.scope(route), seats.binding(route)
-        if any(entry.system and entry.system.scope not in (None, scope) for entry in entries):
-            raise DaemonRequestError(ipc_errors.UNSUPPORTED_TARGET, "group belongs to a different organization")
-    else:
-        candidate = resolve_member(app, reference, adding=True)
-    replay = next((entry for entry in entries if entry.entry_id == entry_id), None)
-    if replay is not None:
-        event = replay.system
-        if not event or not event.member or event.member_id != candidate.member_id or (
-            event.seat != seat or event.member.address != candidate.address
-        ):
-            raise _invalid("idempotencyKey already names a different member")
-        return _members_json(group_id, state, entry_id, read.overlays)
-    current = state.member(candidate.member_id)
-    if current is not None:
-        join = dict(state.join_ids)[candidate.member_id]
-        record = next(row.system for row in entries if row.entry_id == join)
-        if not record or record.seat != seat or current.address != candidate.address:
+    def recheck(latest: GroupRead) -> None:
+        current, org, binding = _resolve_add(app, latest, reference)
+        if (current.member_id, current.address, org, binding) != (candidate.member_id, candidate.address, scope, seat):
             raise DaemonRequestError(ipc_errors.UNSUPPORTED_TARGET, "member identity has changed")
-        return _members_json(group_id, state, None, read.overlays)
+
     at = _stamp(entries)
     added = _system(_writer(app), group_id, entry_id, member.member_id, at,
                     SystemEvent(EVENT_MEMBER_ADDED, candidate.member_id,
                                 _member(candidate, at=at, added_by=member.member_id), scope=scope, seat=seat))
-    after = _write_read(log, group_id, [added], complete=True)
-    return _members_json(group_id, after.state, entry_id, after.overlays)
+    return _commit_member(log, read, added, recheck)
 
 
 def remove_member(app: Any, params: dict[str, Any], *, trusted_origin: str | None) -> dict[str, Any]:
@@ -431,7 +461,11 @@ def remove_member(app: Any, params: dict[str, Any], *, trusted_origin: str | Non
         raise _invalid("manage membership on the root groupId")
     entries = read.entries
     entry_id = _entry_id(group_id, "remove", str(caller), str(params["idempotencyKey"]))
-    if any(entry.entry_id == entry_id for entry in entries):
+    if target == caller and any(
+        row.entry_id == entry_id and row.sender == caller and row.system
+        and row.system.event == EVENT_MEMBER_LEFT and row.system.member_id == target
+        for row in entries
+    ):
         return _members_json(group_id, state, entry_id, read.overlays)
     member = None if caller is None else state.member(caller)
     if member is None:
@@ -441,15 +475,16 @@ def remove_member(app: Any, params: dict[str, Any], *, trusted_origin: str | Non
             raise _invalid("the owner cannot leave a group")
         event = SystemEvent(EVENT_MEMBER_LEFT, target)
     else:
-        if not member.manager:
+        if not member.manager or caller != state.created_by:
             raise _not_authorized()
+        _require_management(app, read)
         removed = state.member(target)
-        if removed is None:
-            return _members_json(group_id, state, None, read.overlays)
-        if removed.manager:
+        if removed and removed.manager:
             raise _invalid("a manager is never removed from a group")
         event = SystemEvent(EVENT_MEMBER_REMOVED, target)
     entry = _system(_writer(app), group_id, entry_id, member.member_id, _stamp(entries), event)
+    if event.event == EVENT_MEMBER_REMOVED:
+        return _commit_member(log, read, entry, partial(_require_management, app))
     after = _write_read(log, group_id, [entry], complete=True)
     return _members_json(group_id, after.state, entry_id, after.overlays)
 

@@ -444,6 +444,7 @@ type authorityGap struct {
 }
 
 type Manager struct {
+	requests     requestLog
 	gaps         map[string]*authorityGap
 	announced    map[string]map[string]uint64
 	replicaLinks map[string]*replicaLink

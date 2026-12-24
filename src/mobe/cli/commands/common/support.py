@@ -19,7 +19,13 @@ from mobe.cli.output import emit_error, emit_value, json_failure, run_command, t
 
 from typing import Any, NamedTuple, NoReturn
 from collections.abc import Callable
-from mobe.kernel import RequestPortError, daemon_request, daemon_socket_absent, daemon_socket_path
+from mobe.kernel import (
+    MEMBERSHIP_BUDGETS,
+    RequestPortError,
+    daemon_request,
+    daemon_socket_absent,
+    daemon_socket_path,
+)
 from pathlib import Path
 from datetime import UTC, datetime
 from mobe.kernel import canonical_user_uri, parse_agent_uri, read_worker_session_claim
@@ -50,6 +56,10 @@ DAEMON_START_IDLE_BUDGET_SECONDS = 30.0
 
 
 DAEMON_START_HARD_CAP_SECONDS = 120.0
+ORG_JOIN_CLI_BUDGET_SECONDS = float(MEMBERSHIP_BUDGETS["join-cli"].seconds)
+IpcTimeoutError = ipc_errors.IpcTimeoutError
+DaemonDisconnectedError = ipc_errors.DaemonDisconnectedError
+DaemonRestoringError = ipc_errors.DaemonRestoringError
 
 
 class CliError(RequestPortError):

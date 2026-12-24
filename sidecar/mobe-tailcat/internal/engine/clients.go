@@ -247,6 +247,7 @@ func (e *Engine) startMembership(cfg UpConfig) error {
 	if err != nil {
 		return err
 	}
+	member.SetLog(e.Logf)
 	if err := member.SigningKeyFileError(); err != nil && e.Logf != nil {
 		e.Logf("%v; every device submits its key again", err)
 	}

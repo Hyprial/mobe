@@ -131,7 +131,7 @@
     {"path":"src/mobe/cli/commands/upgrade/autoupdate.py","module":"mobe.daemon","symbol":"AUTOUPDATE_CHILD_ENV","count":1},
     {"path":"src/mobe/cli/commands/upgrade/autoupdate.py","module":"mobe.daemon","symbol":"SCHEDULE","count":1},
     {"path":"src/mobe/cli/commands/upgrade/autoupdate.py","module":"mobe.daemon","symbol":"read_last_run","count":1},
-    {"path":"src/mobe/cli/commands/upgrade/autoupdate.py","module":"mobe.daemon","symbol":"updates","count":3},
+    {"path":"src/mobe/cli/commands/upgrade/autoupdate.py","module":"mobe.daemon","symbol":"updates","count":2},
     {"path":"src/mobe/cli/commands/upgrade/autoupdate.py","module":"mobe.daemon","symbol":"write_last_run","count":1},
     {"path":"src/mobe/cli/commands/upgrade/commands.py","module":"mobe.daemon","symbol":"DesiredStateStore","count":1},
     {"path":"src/mobe/cli/commands/upgrade/commands.py","module":"mobe.daemon","symbol":"START_ADMISSION_WIDTH_DEFAULT","count":1},

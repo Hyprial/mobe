@@ -42,6 +42,7 @@ import {
   useChatNewController,
   useGroupNewController,
   useGroupPanel,
+  usePeerApplication,
   usePersonPanel,
   type ConversationPorts,
 } from '../../features/chat';
@@ -86,12 +87,14 @@ function ChatRoutePage({ ctx, route }: { readonly ctx: Ctx; readonly route: Chat
     toast: ctx.shell.toast,
   });
   inGroup.current = chat.model.subject?.kind === 'group';
-  return <ChatView {...chat} />;
+  const application = usePeerApplication({ capabilities: ctx.capabilities, currentOrgId: ctx.shell.currentOrgId,
+    subject: chat.model.subject, people: ctx.ports?.people });
+  return <ChatView {...chat} application={application} />;
 }
 
 function ChatNewRoute({ ctx }: { readonly ctx: Ctx }) {
   const view = useChatNewController({ currentOrgId: ctx.shell.currentOrgId, capabilities: ctx.capabilities, navigate: ctx.shell.navigate,
-    backToChat: ctx.shell.backToChat, avatar: ctx.ports?.avatar });
+    backToChat: ctx.shell.backToChat, avatar: ctx.ports?.avatar, people: ctx.ports?.people });
   return <ChatNewView {...view} />;
 }
 

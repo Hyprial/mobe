@@ -913,7 +913,7 @@ export function MobileShellRoot({
         {brandMark && <img className="bootstrap-card__mark" src={brandMark} alt="mobe" />}
         <h1 className="bootstrap-card__title">配对并连接目标电脑</h1>
         <p className="bootstrap-card__body">
-          在电脑上打开「设置 → 设备 → 连接手机 → 配对手机」（或运行 <code>mobe mobile pair</code>）。扫描二维码后，在电脑上点「允许」。
+          在电脑上点左下角的设备图标，选「连接手机」，再点「配对手机」（或运行 <code>mobe mobile pair</code>）。扫描二维码后，在电脑上点「允许」。
         </p>
 
         {noticeText && (

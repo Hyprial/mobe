@@ -10,6 +10,7 @@ from mobe.core.domain.messaging.conversations.groups.log import (
     GroupPlacement,
     GroupRead,
 )
+from mobe.core.domain.messaging.conversations.groups.membership import MemberCheck
 from mobe.core.domain.messaging.conversations.groups.model import (
     CLASS_INTERACTION,
     CLASS_SYSTEM,
@@ -50,6 +51,7 @@ __all__ = [
     "GroupPlacement",
     "GroupRead",
     "GroupState",
+    "MemberCheck",
     "ReplyTo",
     "SystemEvent",
     "fold_group",

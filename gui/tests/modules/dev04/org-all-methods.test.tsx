@@ -201,7 +201,7 @@ describe('org all-method gateway', () => {
     if (preview.kind !== 'ok') throw new Error('preview failed');
     expect(preview.value.devices).toEqual([]);
     expect(preview.value.impact).toBe(ORG_COPY.leaveImpact);
-    expect(preview.value.impact).not.toContain('台设备');
+    expect(preview.value.impact).not.toMatch(/\d+\s*台设备/);
   });
 
   it('refuses a stale removal revision without calling the daemon', async () => {

@@ -6,6 +6,7 @@ import json
 import pytest
 
 from mobe.core.domain.cells.kinds.org.network.request.address import OrgAddressV2
+from mobe.core.domain.cells.kinds.org.network.request.invitations import ledger
 from mobe.core.domain.cells.kinds.org.network.request.invitations import (
     MAX_AGE_MS, AccountInvitation, invitation_box, open_invitation, register_invitation, resolve_proof,
 )
@@ -13,6 +14,7 @@ from mobe.core.domain.cells.kinds.org.network.request.invitations.polling import
     PollTarget, has_active_invitations,
 )
 from mobe.core.domain.cells.kinds.org.network.request.store import MailboxStoreError, mailbox_space_lock
+from mobe.kernel import inspect_private_file
 from tests.daemon.org.network.request_mailbox.test_mailbox_worker_and_idempotency import (
     BOB_PUB, BOB_SUB, BOB_USER, CAROL_PUB, ISSUER, NOW_MS, _verified,
 )
@@ -39,11 +41,13 @@ def test_only_canonical_links_and_no_secret_on_disk_or_in_repr(tmp_path):
         with pytest.raises(ValueError):
             open_invitation(value)
     assert ticket.link not in repr(ticket)
-    for path in tmp_path.rglob("*.json"):
+    files = list(tmp_path.rglob("*.json"))
+    assert files
+    for path in files:
+        inspect_private_file(path)
         text = path.read_text()
         assert ticket.link not in text and ticket.secret.hex() not in text
         assert ticket.code not in text and isinstance(json.loads(text), dict)
-        assert path.stat().st_mode & 0o077 == 0
 
 
 def proof(ticket, request_id="first", **fields):
@@ -161,3 +165,14 @@ def test_issuance_still_enforces_the_lifetime_limit(tmp_path, ttl):
         register_invitation(tmp_path, AccountInvitation.create(ADDRESS, NOW_MS + ttl),
                             tailnet_id=ORG, now_ms=NOW_MS)
     assert invitation_box(tmp_path, ORG) is None
+
+
+def test_a_full_ledger_says_when_the_next_invitation_fits(tmp_path, monkeypatch):
+    monkeypatch.setattr(ledger, "_LIMIT", 1)
+    invite(tmp_path)
+    later = AccountInvitation.create(ADDRESS, UNTIL + 1)
+    with mailbox_space_lock(tmp_path, ORG):
+        with pytest.raises(ledger.InvitationLedgerFull) as full:
+            register_invitation(tmp_path, later, tailnet_id=ORG, now_ms=NOW_MS)
+        assert full.value.retry_after_ms == UNTIL - NOW_MS
+        register_invitation(tmp_path, later, tailnet_id=ORG, now_ms=NOW_MS + full.value.retry_after_ms)
