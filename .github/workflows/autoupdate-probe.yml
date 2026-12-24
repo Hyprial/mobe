@@ -18,11 +18,21 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   linux-legacy-list:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: from-0562-to-bef9607
+            args: --baseline-track stable --baseline-version 0.5.6.2 --baseline-sha256 e7859e228488bd7cc3bc3daa6d27163d267e37aedf4ec5f9fc4b917d8e8031ad
+          - name: from-bef9607-to-8a1e483
+            args: --baseline-version 0.5.6.3+gbef9607 --baseline-sha256 cdaf4fc100df6f9e79d8352f608e90a7951ff3615e75027ff7eb66ce58c52ff8
+            wheel_run: '51474481856'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -33,15 +43,26 @@ jobs:
           version: "0.11.7"
       - name: Run Linux legacy-list scheduled auto-update probe
         shell: bash
+        env:
+          CASE_ARGS: ${{ matrix.args }}
+          WHEEL_RUN: ${{ matrix.wheel_run }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           unset HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy
-          uv run --no-project --python 3.12 python scripts/verify/linux_legacy_list_probe.py --out-dir "$RUNNER_TEMP/linux-legacy-list-out"
+          read -r -a extra <<< "$CASE_ARGS"
+          if [ -n "$WHEEL_RUN" ]; then
+            gh run download "$WHEEL_RUN" -n wheel-part-linux-amd64 -D "$RUNNER_TEMP/target"
+            wheel="$(find "$RUNNER_TEMP/target" -name 'mobe-*x86_64*.whl')"
+            test "$(wc -l <<< "$wheel")" = 1 && test -f "$wheel"
+            extra+=(--target-wheel "$wheel")
+          fi
+          uv run --no-project --python 3.12 python scripts/verify/linux_legacy_list_probe.py --skip-control --out-dir "$RUNNER_TEMP/linux-legacy-list-out" "${extra[@]}"
       - name: Upload Linux legacy-list probe result
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: autoupdate-probe-linux-legacy-list
+          name: autoupdate-probe-${{ matrix.name }}
           path: ${{ runner.temp }}/linux-legacy-list-out
           if-no-files-found: error
           retention-days: 7

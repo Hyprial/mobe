@@ -191,7 +191,9 @@ def _project_last_run(payload: dict[str, Any] | None) -> dict[str, Any] | None:
     if (err := _sanitize_free_text(payload.get("error"))) is not None:
         out["error"] = err
     if isinstance(payload.get("autoRestart"), dict):
-        out["autoRestart"] = _pick_scalars(payload["autoRestart"], ("scheduled",))
+        auto = payload["autoRestart"]
+        out["autoRestart"] = {**_pick_scalars(auto, ("scheduled", "via")), "reason": _sanitize_free_text(auto.get("reason")),
+                              "busyCount": len(auto["busy"]) if isinstance(auto.get("busy"), list) else None}
     if isinstance(payload.get("restart"), dict):
         r = _pick_scalars(payload["restart"], ("restarted", "awaitingConfirmation"))
         if isinstance(payload["restart"].get("after"), dict):

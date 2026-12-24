@@ -115,11 +115,11 @@ def _build_fake_bad_digest_manifest(*, machine: str, fake_wheel_name: str, wrong
 
 
 def _download_baseline_wheel(
-    dest_dir: Path, baseline: BaselineConfig, *, dl_base: str = ap.DEFAULT_INSTALL_BASE
+    dest_dir: Path, baseline: BaselineConfig, *, dl_base: str = ap.DEFAULT_INSTALL_BASE, track: str = TARGET_TRACK
 ) -> tuple[Path | None, dict[str, Any]]:
     base, machine, last_status = dl_base.rstrip("/"), platform.machine(), None
     for name in _baseline_wheel_candidates(baseline.version, machine):
-        url = f"{base}/wheel/{TARGET_TRACK}/{quote(name, safe='')}"
+        url = f"{base}/wheel/{track}/{quote(name, safe='')}"
         req = urllib.request.Request(url, headers={"User-Agent": "mobe-autoupdate-probe"})
         try:
             with urllib.request.urlopen(req, timeout=DOWNLOAD_TIMEOUT_SECONDS) as resp:
@@ -683,6 +683,8 @@ def _run_scheduled_case(
         if st_res.returncode != 0 or initial_daemon.get("running") is not True or initial_daemon.get("version") != baseline.version:
             return _stop("FAIL", "initial daemon is not serving baseline version", step="initial_daemon_status", exit_code=st_res.returncode)
 
+        sv_res, sv = ap._run_mobe_json(mobe_bin, ["daemon", "service", "status", "--json"], env=cli_env)
+        result["serviceStatusBefore"] = {"returncode": sv_res.returncode, **(ap._pick_scalars(sv, ("ok", "code", "installed", "attributed", "supervised", "supervision", "manager", "active")) if isinstance(sv, dict) else {})}
         step_box["step"] = "upgrade_status_before"
         server.set_phase("before_status")
         up_res, up_before = ap._run_mobe_json(mobe_bin, ["daemon", "upgrade", "status", "--json"], env=cli_env)
@@ -815,6 +817,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--out-dir", type=Path, required=True, help="Output directory for results.jsonl.")
     parser.add_argument("--baseline-version", default=BASELINE_VERSION, help="Pinned baseline internal version.")
     parser.add_argument("--baseline-sha256", default=BASELINE_SHA256, help="Pinned baseline Linux wheel SHA-256.")
+    parser.add_argument("--baseline-track", default=TARGET_TRACK, choices=("internal", "stable"))
+    parser.add_argument("--target-wheel", type=Path, default=None)
+    parser.add_argument("--skip-control", action="store_true")
     return parser.parse_args(argv)
 
 
@@ -853,7 +858,12 @@ def main(argv: list[str] | None = None) -> int:
     uv_bin = Path(uv_raw).resolve()
 
     try:
-        target = ap._fetch_target_wheel(ap.DEFAULT_INSTALL_BASE, TARGET_TRACK)
+        if args.target_wheel is None:
+            target = ap._fetch_target_wheel(ap.DEFAULT_INSTALL_BASE, TARGET_TRACK)
+        else:
+            local = args.target_wheel.resolve(strict=True)
+            target = ap.TargetWheel(track=TARGET_TRACK, dl_base="loopback", version=local.name.removeprefix("mobe-").split("-", 1)[0],
+                                    name=local.name, sha256=hashlib.sha256(local.read_bytes()).hexdigest())
     except Exception as error:
         _emit(_abort_item("linux-legacy-list-public", "VOID", "fetch_target", f"failed to read public internal SHA256SUMS ({type(error).__name__})", errorType=type(error).__name__))
         ap._write_summary(results)
@@ -870,7 +880,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     with tempfile.TemporaryDirectory(prefix="ml-assets-") as raw_assets:
-        baseline_wheel, dl_info = _download_baseline_wheel(Path(raw_assets), baseline)
+        baseline_wheel, dl_info = _download_baseline_wheel(Path(raw_assets), baseline, track=args.baseline_track)
         if baseline_wheel is None:
             _emit(_abort_item("linux-legacy-list-public", "VOID", "download_baseline", f"failed to download and verify baseline wheel {baseline.version}", baselineDownload=dl_info))
             ap._write_summary(results)
@@ -884,16 +894,25 @@ def main(argv: list[str] | None = None) -> int:
 
         pub_step = {"step": "setup"}
         try:
-            with _ObservingChannelServer(mode="proxy", track=TARGET_TRACK, upstream_base=ap.DEFAULT_INSTALL_BASE) as proxy:
+            if args.target_wheel is None:
+                channel = _ObservingChannelServer(mode="proxy", track=TARGET_TRACK, upstream_base=ap.DEFAULT_INSTALL_BASE)
+            else:
+                channel = _ObservingChannelServer(
+                    mode="fake_bad_digest", track=TARGET_TRACK, fake_wheel_name=target.name, fake_wheel_bytes=args.target_wheel.read_bytes(),
+                    fake_manifest=_build_fake_bad_digest_manifest(machine=platform.machine(), fake_wheel_name=target.name, wrong_sha256=target.sha256).encode())
+            with channel as proxy:
                 public_outcome = _run_scheduled_case(
                     case_id="linux-legacy-list-public", tag="pub", uv_bin=uv_bin, baseline=baseline,
                     baseline_wheel=baseline_wheel, installer_script_text=installer_text, target=target,
-                    server=proxy, recheck_public=True, step_box=pub_step,
+                    server=proxy, recheck_public=args.target_wheel is None, step_box=pub_step,
                 )
         except Exception as error:
             public_outcome = _abort_item("linux-legacy-list-public", "FAIL", pub_step["step"], f"unexpected {type(error).__name__} at step {pub_step['step']}", errorType=type(error).__name__)
         public_outcome["baselineDownload"] = dl_info
         _emit(public_outcome)
+        if args.skip_control:
+            ap._write_summary(results)
+            return 0 if public_outcome.get("status") == "PASS" else 1
 
         ctl_step = {"step": "setup"}
         try:
