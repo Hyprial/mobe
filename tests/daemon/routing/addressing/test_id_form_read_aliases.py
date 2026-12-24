@@ -286,11 +286,11 @@ def test_headless_keys_cover_the_registered_agent_and_only_the_current_entry(
             raising=False,
         )
         app.desired_state.upsert_harness(HarnessLaunchSpec(
-            harness="pi", name="worker", member="first", headless=True,
+            harness="jev", name="worker", member="first",
         ))
         if sibling:
             app.desired_state.upsert_harness(HarnessLaunchSpec(
-                harness="pi", name="worker", member="second", headless=True,
+                harness="jev", name="worker", member="second",
             ))
         assert app._harness_consumer_read_keys("worker") == (owner_uri, entry)
         assert app._consumer_read_keys(entry) == (entry,)
@@ -306,9 +306,9 @@ def test_headless_keys_cover_the_registered_agent_and_only_the_current_entry(
         current = replace(current, cell_id=agent.cell_id, state=CellActorState.EMPTY)
         assert app._harness_consumer_read_keys("worker") == (owner_uri,)
         current = replace(current, state=CellActorState.ACTIVE)
-        assert app.desired_state.mark_harness_failed("pi", "worker", "first")
+        assert app.desired_state.mark_harness_failed("jev", "worker", "first")
         assert app._harness_consumer_read_keys("worker") == (owner_uri,)
-        app.desired_state.remove_harness("pi", "worker", "first")
+        app.desired_state.remove_harness("jev", "worker", "first")
         assert app._harness_consumer_read_keys("worker") == (owner_uri,)
 
 

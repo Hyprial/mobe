@@ -73,7 +73,7 @@ def test_cell_compares_the_configuration_used_by_the_live_terminal(member):
     intent = SimpleNamespace(agent_id="local-agent", fence=SimpleNamespace(member=row.member))
     desired = SimpleNamespace(env_ref=None, launch_member_name=row.member)
     effect = SimpleNamespace(_app=app)
-    assert AppMemberEffectPort._digest_of(effect, intent, desired, row, None) == "config"
+    assert AppMemberEffectPort._digest_of(effect, intent, desired, row) == "config"
 
 
 def test_member_process_cannot_query_or_open_an_operator_viewer(member):

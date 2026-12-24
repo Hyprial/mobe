@@ -842,9 +842,9 @@ def test_init_latency_independent_of_fleet_size(
                 "asMailbox": False,
                 "providers": [
                     {
-                        "provider": "codex",
+                        "provider": "jev",
                         "name": f"c{index:02d}",
-                        "headless": False,
+                        "headless": True,
                         "args": [],
                         "ownership": "managed",
                     }

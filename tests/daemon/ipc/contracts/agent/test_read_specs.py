@@ -396,7 +396,7 @@ def test_start_failure_projection_is_fenced_and_does_not_echo_worker_output():
         start_failures={target.actor: (operation, "configured Pi model is unavailable; secret=do-not-display", 42)},
     )
     app = SimpleNamespace(_current_worker_snapshot=lambda: snapshot)
-    agent = SimpleNamespace(uri=target.actor, agent_id="a.fixture", entity_token="incarnation", model=None,
+    agent = SimpleNamespace(actor="worker", uri=target.actor, agent_id="a.fixture", entity_token="incarnation", model=None,
                             provider=None, cwd=None, preferred_harness="codex", last_harness=None)
     def read():
         return _WorkerSnapshotMixin._startup_failure_field(app, agent)

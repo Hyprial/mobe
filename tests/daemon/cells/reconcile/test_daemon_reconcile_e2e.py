@@ -18,6 +18,7 @@ from mobe.core.domain.cells.reconcile import (
     CELL_MEMBER_ENSURE,
     CELL_MEMBER_STOP,
     CellReconcileState,
+    MemberTurnSet,
     ReconcileMemberPhase,
 )
 from mobe.core.app.composition.actors import ActorHostRegistry
@@ -155,6 +156,7 @@ def test_daemon_composition_revision_changes_add_update_and_remove_members(
         _harnesses=harnesses,
         _cell_member_policies=policies,
         launch_digests=launcher.digests,
+        _member_terminal_connector=SimpleNamespace(open_turns=lambda *_args: MemberTurnSet(complete=True)),
         _require_orgfs_runtime=lambda: SimpleNamespace(facade=fs),
         _log=lambda _level, _component, event, **fields: logged.append((event, fields)),
     )
