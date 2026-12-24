@@ -147,7 +147,7 @@ def test_a_start_by_hand_is_not_touched_when_the_old_end_becomes_final(make_worl
 @pytest.mark.parametrize("harness", PROGRAMS)
 @pytest.mark.parametrize("record", ["ended", "lost"])
 def test_every_restart_of_the_computer_brings_the_agent_back(make_world, record, harness) -> None:
-    """hc keeps the records of the earlier times, so each time finds one dead terminal more."""
+    """hc keeps the record of an earlier time; a start that worked removes it."""
     world = make_world(harness)
     for time_ in (1, 2, 3):
         world.app.stop_event.set()
@@ -155,8 +155,29 @@ def test_every_restart_of_the_computer_brings_the_agent_back(make_world, record,
         world.end_programs(record)
         world.restart_daemon(watch=True)
         time.sleep(SETTLE_SECONDS)
-        seen = world.measure(f"restart {time_}, records {record}")
+        seen = world.measure(f"restart {time_}, records {record}", records=world.records())
         assert seen["running"] and seen["stored"] == "running" and seen["starts"] == 1, seen
+        assert set(seen["records"]) == {"live"}, seen
+
+
+@pytest.mark.parametrize("harness", ["claude", "pi"])
+@pytest.mark.parametrize("record", ["ended", "lost"])
+def test_old_records_that_cannot_be_removed_stop_no_start(make_world, monkeypatch, record, harness) -> None:
+    """Codex runs as a pair and is started only after its old pair is gone, as before."""
+    world = make_world(harness)
+    for time_ in (1, 2, 3):
+        world.app.stop_event.set()
+        world.reopen()
+        world.end_programs(record)
+
+        def refuse(*_args, **_options):
+            raise OSError("not removed")
+
+        monkeypatch.setattr(world.app._member_terminal_supervisor, "stop_member_terminal", refuse)
+        world.restart_daemon(watch=True)
+        time.sleep(SETTLE_SECONDS)
+        seen = world.measure(f"restart {time_}, nothing is removed", records=world.records())
+        assert seen["running"] and seen["starts"] == 1 and len(seen["records"]) == time_ + 1, seen
 
 
 def test_a_program_that_ends_at_once_is_started_once_by_each_daemon(make_world) -> None:

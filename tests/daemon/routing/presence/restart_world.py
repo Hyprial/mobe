@@ -266,6 +266,11 @@ class World:
         for program in self.programs:
             program.kill()
 
+    def records(self) -> list[str]:
+        """The state of every terminal the host still knows of this member."""
+        return [row.state for row in HcClient(self.endpoint).terminal_list(all=True)
+                if row.labels.get("mobe.member") == self.member]
+
     def restart_daemon(self, *, watch: bool = False) -> None:
         """Start the runtime over the stored rows and let the restore round end.
 

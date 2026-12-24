@@ -36,6 +36,16 @@ def test_live_replacement_wins_over_a_retired_record(reversed_order):
 def test_several_dead_records_say_that_nothing_runs(first, second):
     rows = (observed("one", first), observed("two", second))
     assert reconcile_snapshot(EDITOR, "running", rows) == RestoreDecision("relaunch")
+    assert reconcile_snapshot(EDITOR, "running", (*rows, observed("three", first))) == RestoreDecision("relaunch")
+
+
+@pytest.mark.parametrize("dead", [TerminalEvidence.PROGRAM_ENDED, TerminalEvidence.HOST_LOST])
+@pytest.mark.parametrize(("other", "decision"), [
+    (TerminalEvidence.LIVE, RestoreDecision("adopt", "other")), (TerminalEvidence.UNKNOWN, RestoreDecision("defer")),
+])
+def test_one_record_that_is_not_dead_decides(dead, other, decision):
+    rows = (observed("one", dead), observed("two", dead), observed("other", other))
+    assert reconcile_snapshot(EDITOR, "running", rows) == decision
 
 
 @pytest.mark.parametrize("evidence", [TerminalEvidence.LIVE, TerminalEvidence.UNKNOWN])
