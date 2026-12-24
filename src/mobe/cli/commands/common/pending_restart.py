@@ -49,18 +49,8 @@ def _write_pending_restart(record: JsonObject) -> None:
     _updates().pending.write_pending_restart(get_services()._state_dir(), record)
 
 
-def _clear_pending_restart(expected: JsonObject) -> None:
-    _updates().pending.clear_pending_restart(get_services()._state_dir(), expected)
-
-
-def _clear_pending_restart_if_unchanged(expected: JsonObject) -> bool:
-    pending_mod = _updates().pending
-    state_dir = get_services()._state_dir()
-    with pending_mod.restart_state_lock(state_dir):
-        if pending_mod.read_pending_restart(state_dir) != expected:
-            return False
-        (state_dir / pending_mod.PENDING_RESTART_FILE).unlink(missing_ok=True)
-        return True
+def _clear_pending_restart(expected: JsonObject) -> bool:
+    return _updates().pending.clear_pending_restart(get_services()._state_dir(), expected)
 
 
 def _running_target_matches(pending: JsonObject, running: JsonObject) -> bool:

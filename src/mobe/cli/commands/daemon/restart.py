@@ -11,7 +11,7 @@ import sys
 import typer
 
 from mobe.cli.commands.common.pending_restart import (
-    _clear_pending_restart_if_unchanged,
+    _clear_pending_restart,
     _pending_restart_verdict,
     _read_pending_restart,
     restart_daemon,
@@ -249,7 +249,7 @@ def restart_command(
         if pending is not None:
             result["pendingRestart"] = pending
             if _pending_restart_verdict(pending, after) == "applied":
-                if _clear_pending_restart_if_unchanged(pending):
+                if _clear_pending_restart(pending):
                     result["restartConfirmation"] = _record_autoupdate_restart_confirmation(
                         via="mobe daemon restart",
                         after=after,

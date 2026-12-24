@@ -18,7 +18,6 @@ from mobe.cli.commands.common.groups import group
 from mobe.cli.commands.upgrade.auto_restart import apply_pending_restart_when_idle
 from mobe.cli.commands.common.pending_restart import (
     _clear_pending_restart,
-    _clear_pending_restart_if_unchanged,
     _installed_version_from_receipt,
     _pending_is_superseded,
     _pending_restart_verdict,
@@ -368,7 +367,7 @@ def autoupdate_restart(
                 "pendingRestart": pending,
             })
         if _pending_restart_verdict(pending, before, installed_version=receipt_version) == "applied":
-            cleared = _clear_pending_restart_if_unchanged(pending)
+            cleared = _clear_pending_restart(pending)
             if cleared:
                 _record_autoupdate_restart_confirmation(
                     via="mobe daemon upgrade apply",
