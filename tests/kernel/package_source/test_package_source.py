@@ -25,6 +25,7 @@ class Behaviour:
     body: bytes = BODY
     status: int = 200
     redirect: str = ""
+    cut: bool = False
     first_byte_delay: float = 0.0
     chunk_delay: float = 0.0
     seen: list = field(default_factory=list)
@@ -50,7 +51,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         try:
-            for start in range(0, len(body), 8192):
+            for start in range(0, len(body) // 2 if plan.cut else len(body), 8192):
                 self.wfile.write(body[start:start + 8192])
                 self.wfile.flush()
                 if "/simple/" not in self.path:
@@ -262,3 +263,52 @@ def test_every_listed_source_uses_https_and_one_host_for_a_mirror():
     for source in subject.MIRROR_SOURCES:
         assert source.files_on_index_host
         assert probe._origin(source.index_url) == probe._origin(source.files_url)
+
+
+@pytest.mark.parametrize(
+    "behaviour", [{"cut": True}, {"status": 401}, {"status": 403}, {"redirect": "http://127.0.0.2:9/simple/tiny/"}]
+)
+def test_a_blocked_or_broken_official_source_is_not_an_expired_sample(environ, behaviour):
+    with serving(**behaviour) as (official, _), serving() as (mirror, _):
+        assert measure(environ, official, mirror, head_start=5, limit=6).source == mirror
+
+
+def test_a_system_proxy_that_cannot_be_used_stops_the_measurement(environ, monkeypatch):
+    def unsupported():
+        raise ValueError("system proxy settings use an unsupported configuration")
+
+    monkeypatch.setattr(probe, "system_proxy_settings", unsupported)
+    with serving() as (official, seen), serving() as (mirror, also):
+        assert measure(environ, official, mirror).source is None
+        assert seen.seen == also.seen == []
+
+
+@pytest.mark.parametrize("page", [
+    '{"files": [{"url": "http:\\/\\/127.0.0.2:9\\/x.whl"}]}',
+    "<A HREF=http://127.0.0.2:9/x.whl>x</A>",
+])
+def test_files_on_another_host_are_found_in_every_form_of_an_index(environ, page):
+    with serving(status=500) as (official, _), serving(index=page) as (mirror, _):
+        assert measure(environ, official, mirror).source is None
+
+
+def test_a_json_index_with_escaped_slashes_is_accepted(environ):
+    page = '{"files": [{"url": "..\\/..\\/packages\\/tiny.whl"}]}'
+    with serving(status=500) as (official, _), serving(index=page) as (mirror, _):
+        assert measure(environ, official, mirror).source == mirror
+
+
+@pytest.mark.parametrize(("value", "kept"), [("0", True), ("false", True), ("1", False), ("true", False)])
+def test_uv_no_config_counts_only_when_it_is_on(environ, tmp_path, value, kept):
+    (tmp_path / ".config" / "uv").mkdir(parents=True)
+    (tmp_path / ".config" / "uv" / "uv.toml").touch()
+    assert (subject.why_not_to_choose({**environ, "UV_NO_CONFIG": value}) is not None) is kept
+
+
+def test_a_user_with_an_own_index_gets_no_next_source(environ):
+    failed = subject.PackageSourceChoice(subject.OFFICIAL_SOURCE, "failed")
+    with serving() as (mirror, seen):
+        found = subject.next_package_source(
+            {**environ, "UV_INDEX_URL": "https://example.invalid"}, failed, mirrors=(mirror,), sample=SAMPLE
+        )
+        assert (found, seen.seen) == (None, [])

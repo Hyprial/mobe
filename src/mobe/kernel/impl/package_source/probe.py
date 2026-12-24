@@ -18,6 +18,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import http.client
+import json
 import os
 import queue
 import re
@@ -41,7 +42,7 @@ LIMIT_SECONDS = 3.0
 _INDEX_BYTES = 1 << 20
 _CHUNK_BYTES = 64 * 1024
 _ACCEPT = "application/vnd.pypi.simple.v1+json, text/html;q=0.5"
-_LINK = re.compile(r"""(?:\bhref\s*=\s*|"url"\s*:\s*)["']([^"']+)["']""")
+_LINK = re.compile(r"""\bhref\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'>]+))""", re.IGNORECASE)
 
 _DELIVERED = "delivered"
 _UNAVAILABLE = "unavailable"
@@ -66,6 +67,17 @@ def _origin(url: str) -> tuple[str, str | None, int | None]:
     return parts.scheme, parts.hostname, parts.port or {"https": 443, "http": 80}.get(parts.scheme)
 
 
+def _links(page: str) -> list[str]:
+    """The file links of an index page, in either form an index may answer with."""
+
+    if page.lstrip().startswith("{"):
+        try:
+            return [str(item["url"]) for item in json.loads(page)["files"]]
+        except (KeyError, TypeError, ValueError):
+            return []
+    return [unescape("".join(match)) for match in _LINK.findall(page)]
+
+
 class _SameOriginRedirects(urllib.request.HTTPRedirectHandler):
     """Follow a redirect only to the same scheme, host and port."""
 
@@ -73,7 +85,7 @@ class _SameOriginRedirects(urllib.request.HTTPRedirectHandler):
         self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
     ) -> Any:
         if _origin(req.full_url) != _origin(newurl):
-            raise _Unusable("redirected to another host")
+            raise urllib.error.URLError("redirected to another host")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -97,8 +109,9 @@ def _child_proxies(environ: Mapping[str, str]) -> dict[str, str]:
     if not proxies.keys() - {"no"} and not named(os.environ).keys() - {"no"}:
         try:
             proxies = {**system_proxy_settings(), **proxies}
-        except ValueError:
-            return proxies
+        except ValueError as error:
+            if "automatic proxy configuration" not in str(error):
+                raise
     return proxies
 
 
@@ -162,7 +175,7 @@ class _Download:
             outcome = _UNUSABLE
         except urllib.error.HTTPError as error:
             error.close()
-            if error.code in (401, 403, 404, 410):
+            if error.code in (404, 410):
                 outcome = _UNUSABLE
         except (OSError, ValueError, http.client.HTTPException):
             pass
@@ -179,6 +192,8 @@ class _Download:
                 self._remaining()
                 chunk = response.read1(min(_CHUNK_BYTES, limit - len(body)))
                 if not chunk:
+                    if response.length:
+                        raise OSError("the connection ended early")
                     break
                 body += chunk
         return bytes(body)
@@ -192,7 +207,7 @@ class _Download:
     def _check_index(self) -> None:
         url = f"{self._source.index_url}/{self._sample.project}/"
         page = self._read(url, _INDEX_BYTES, {"Accept": _ACCEPT}).decode("utf-8", "replace")
-        links = [urljoin(url, unescape(link)) for link in _LINK.findall(page)]
+        links = [urljoin(url, link) for link in _links(page)]
         if not links:
             raise _Unusable("not an index page")
         if self._source.files_on_index_host and any(

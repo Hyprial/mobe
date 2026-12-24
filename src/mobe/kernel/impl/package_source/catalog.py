@@ -60,6 +60,8 @@ SAMPLE = PackageSample(
     sha256="d5dcbcfd3d1b1aaa791238d8db1a18debcf393e06f6a31a035fa0ae48024d3af",
 )
 
+_TRUE = ("1", "true", "t", "yes", "y", "on")
+
 NETWORK_ISOLATED_NAME = "MOBE_NETWORK_ISOLATED"
 
 USER_INDEX_NAMES = (
@@ -108,6 +110,6 @@ def why_not_to_choose(environ: Mapping[str, str]) -> str | None:
         return "network isolated"
     if any(environ.get(name) for name in USER_INDEX_NAMES):
         return "set by the user"
-    if not environ.get("UV_NO_CONFIG") and any(map(_exists, _uv_config_files(environ))):
+    if environ.get("UV_NO_CONFIG", "").lower() not in _TRUE and any(map(_exists, _uv_config_files(environ))):
         return "set by the user"
     return None
