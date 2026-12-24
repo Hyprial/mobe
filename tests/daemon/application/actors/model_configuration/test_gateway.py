@@ -30,6 +30,13 @@ class Provider:
         return ModelExecution(model_id, "http://127.0.0.1:9876")
 
 
+@pytest.fixture(autouse=True)
+def terminal_agents(monkeypatch):
+    """These cases start or save terminal Agents, which Windows refuses first (#2772)."""
+
+    monkeypatch.setattr("mobe.core.app.application.model_binding.admission.terminal_agents_supported", lambda: True)
+
+
 @pytest.fixture
 def gateway(setup):
     from mobe.core.app.application import DaemonApplication

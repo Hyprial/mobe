@@ -385,6 +385,46 @@ def test_named_members_settle_two_distinct_readiness_keys(own_daemon_application
     assert app.handle("ping", {})["phase"] == "reconciled"
 
 
+def test_unsupported_terminal_member_fails_once_and_the_background_one_comes_back(
+    own_daemon_application, tmp_path, monkeypatch
+):
+    """#2772: the launcher asks the real launch check; only the platform answer is replaced."""
+
+    from mobe.core.app.application.model_binding import admission
+    from mobe.core.app.terminals import members
+
+    for module in (admission, members):
+        monkeypatch.setattr(module, "terminal_agents_supported", lambda: False)
+    app = own_daemon_application(_app(tmp_path, []))
+    asked = []
+
+    class Launcher(_Launcher):
+        def start(self, spec):
+            asked.append(spec.member)
+            admission.select(app, spec)
+            return super().start(spec)
+
+    launcher = Launcher()
+    supervisor = ManagedHarnessRuntime(
+        launcher, failure_budget=3, start_timeout_seconds=2.0, start_max_workers=1, desired_state=app.desired_state)
+    app._harnesses = supervisor
+    for member, headless in (("author", False), ("editor", True)):
+        app.desired_state.upsert_harness(HarnessLaunchSpec("pi", "desk", headless, member=member))
+    app._restore_harnesses()
+    runtime = _SupervisorRuntime(supervisor)
+    for _ in range(5):
+        _tick(app, runtime)
+
+    assert sorted(asked) == ["author", "editor"]
+    assert {row.member: row.status for row in app.desired_state.load().harnesses} == {
+        "author": "failed", "editor": "running"}
+    assert supervisor.last_errors["pi:author"].startswith("Windows does not support terminal Agents")
+    assert [process.running for process in launcher.processes] == [True]
+    assert {key: report.verdict for key, report in app._readiness_reports.items()} == {
+        "pi:author": "failed", "pi:editor": "ready"}
+    assert app.handle("ping", {})["phase"] == "reconciled"
+
+
 def test_failure_alarm_resolves_the_exact_named_launch(own_daemon_application, tmp_path):
     app = own_daemon_application(_app(tmp_path, []))
     for member in ("author", "editor"):

@@ -92,6 +92,7 @@ def test_codex_resume_confirmation_waits_for_input_and_rejects_wrong_identity(
     assert raised.value.code == "CODEX_RESUME_TUI_ATTACH_FAILED"
 
 
+@pytest.mark.usefixtures("terminal_agents")
 def test_start_leaves_omitted_resume_cwd_to_daemon(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = []
 
@@ -107,6 +108,7 @@ def test_start_leaves_omitted_resume_cwd_to_daemon(monkeypatch: pytest.MonkeyPat
     assert calls == [("agent.start", {"name": "codex-tui", "harness": "codex", "mode": "interactive", "sessionRef": THREAD_ID})]
 
 
+@pytest.mark.usefixtures("terminal_agents")
 def test_start_rejects_invalid_interactive_codex_resume_cwd_before_the_daemon(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

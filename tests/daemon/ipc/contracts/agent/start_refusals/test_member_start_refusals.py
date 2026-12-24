@@ -33,9 +33,16 @@ def _recording_host(lifecycle_host):
     return calls
 
 
+@pytest.fixture
+def terminal_agents(monkeypatch):
+    """The older cases below test what follows the platform refusal (#2772)."""
+
+    monkeypatch.setattr("mobe.core.app.application.model_binding.admission.terminal_agents_supported", lambda: True)
+
+
 @pytest.mark.parametrize("harness", ["claude", "pi"])
 def test_unknown_session_ref_is_refused_without_changing_the_agent(
-    app, pinned_binary, lifecycle_host, tmp_path, harness
+    terminal_agents, app, pinned_binary, lifecycle_host, tmp_path, harness
 ):
     work = tmp_path / "work"
     work.mkdir()
@@ -57,7 +64,9 @@ def test_unknown_session_ref_is_refused_without_changing_the_agent(
 
 
 @pytest.mark.parametrize("harness", ["claude", "codex", "pi"])
-def test_resume_into_a_missing_agent_creates_nothing(app, pinned_binary, lifecycle_host, tmp_path, harness):
+def test_resume_into_a_missing_agent_creates_nothing(
+    terminal_agents, app, pinned_binary, lifecycle_host, tmp_path, harness
+):
     work = tmp_path / "work"
     work.mkdir()
     calls = _recording_host(lifecycle_host)
