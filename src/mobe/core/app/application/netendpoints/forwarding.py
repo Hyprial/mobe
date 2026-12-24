@@ -67,7 +67,7 @@ from mobe.core.edge.services.forwarding.slots import (
     slot_store_for_app,
     slot_transport,
 )
-from mobe.core.runtime.ports import LocalReferences, Scope
+from mobe.core.runtime.ports import LocalReferences, Scope, TailnetDeviceKeyPort
 
 
 #: How often an owner/admin daemon fulfils org leave requests (§4.3).
@@ -108,6 +108,7 @@ class _ForwardingOpsMixin:
 
     _attach_org_peers = staticmethod(attach)
     _removal_journal = RemovalJournal
+    _device_keys: TailnetDeviceKeyPort
 
     def _start_forwarding_supervisor(self) -> ForwardingSidecarError | None:
         if (

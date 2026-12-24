@@ -41,12 +41,12 @@ def _pair(boot, patch, guest=None, routes=None):
         row.update(masterPublic="k-" + row["deviceId"], serverPublic="s-" + row["deviceId"])
     route.view.update(tailnetRevision=1, revision="a" * 64)
     box, bus = Box(), Bus()
-    patch.setattr(boot.app, "_tailnet_service", box, raising=False)
+    patch.setattr(boot.app, "_device_keys", box)
     if guest is None:
-        guest = SimpleNamespace(owner="guest", node_id="node-b", _tailnet_service=box,
+        guest = SimpleNamespace(owner="guest", node_id="node-b", _device_keys=box,
                                 agents=SimpleNamespace(get=lambda key: None))
     else:
-        guest._tailnet_service = box
+        patch.setattr(guest, "_device_keys", box, raising=False)
     other = replace(route, local=route.peer, peer=route.local)
 
     def lookup(app, *, required_org=None, space_id=None):

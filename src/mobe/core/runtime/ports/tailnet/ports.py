@@ -35,11 +35,15 @@ from .types import (
 
 
 class TailnetDeviceKeyPort(Protocol):
-    """Read-only port for existing local device keys and Tailcat address."""
+    """Read local public identity and perform device operations through the current sidecar."""
 
     def read_device_identity(self) -> DeviceKeyMaterial | None: ...
 
-    def read_own_address(self) -> str | None: ...
+    def set_signing_key(self, device_uid: str, public_key: str, *, deadline: float) -> None: ...
+
+    def dm_seal(self, params: Mapping[str, Any], *, deadline: float | None = None) -> dict[str, Any]: ...
+
+    def dm_open(self, params: Mapping[str, Any], *, deadline: float | None = None) -> dict[str, Any]: ...
 
 
 class TailnetBindPort(Protocol):
@@ -50,6 +54,8 @@ class TailnetBindPort(Protocol):
 
 class TailnetStatusPort(Protocol):
     """Observe local state. An explicit refresh fetches one bound network before reading it."""
+
+    def read_own_address(self) -> str | None: ...
 
     def status(
         self,
@@ -150,16 +156,9 @@ class TailnetJoinPort(Protocol):
 
 
 class TailnetAdmissionPort(Protocol):
-    """Fixed-authority reads and local operations bound to admitted devices."""
+    """Read the legacy DM roster from the fixed authority."""
 
     def fetch_dm_roster(self, target: Binding, deadline: float | None = None) -> Mapping[str, Any]: ...
-
-    def set_signing_key(self, device_uid: str, public_key: str, *, deadline: float) -> None: ...
-
-    def dm_seal(self, params: Mapping[str, Any], *, deadline: float | None = None) -> dict[str, Any]: ...
-
-    def dm_open(self, params: Mapping[str, Any], *, deadline: float | None = None) -> dict[str, Any]: ...
-
 
 class TailnetPort(
     TailnetBindPort,
