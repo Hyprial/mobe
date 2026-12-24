@@ -15,6 +15,19 @@ Migrated workflow and PAC callbacks are resolved at the exact
 Existing root/caller/boundary paths live in a reviewed baseline; only a newly
 reachable path fails CI. Runtime owner tracing covers dynamic protocol dispatch
 that this stdlib-only graph cannot resolve.
+
+A second rule guards the daemon's ready path (d-boot-without-agents): from
+``run()`` up to the accept loop, and on the restore thread up to
+``self._restore_done.set()``, nothing may touch an Agent, an adapter or the
+terminal host. ``READY_ALLOWED`` names the two hand-overs that only post to the
+harness actor's inbox or wait for its acceptance, never for an Agent. This rule
+has no baseline. It follows direct calls, functions passed to
+``READY_RUNNERS``, lambdas, and imports written inside functions. Not followed,
+because serving does not wait for them: a callback registered for later, a
+thread that does not itself open the gate, and an ``except`` block that ends by
+raising (startup has failed). Known limit: a bound method kept in a variable and
+called through it is not followed. ``agent_request`` dispatches by method name, so
+on this path it may only create an Agent record (``READY_REQUEST``).
 """
 
 from __future__ import annotations
@@ -119,6 +132,21 @@ BOUNDARIES = frozenset(
         "mobe.core.edge.adapters.platform.lark.outbound.sdk.LarkSdkGateway.list_chat_messages",
     }
 )
+
+READY_ROOT = "mobe.core.app.application.startup._StartupMixin.run"
+READY_APPLICATION = "mobe.core.app.application."
+READY_PORTS = frozenset({"_harnesses", "_lark_client", "_lifecycle_manager"})
+READY_HANDOVER = ("_harnesses", "register_restore")
+READY_ALLOWED = frozenset({READY_HANDOVER, ("_harnesses", "submit_restore_eligibility")})
+READY_REQUEST = ("agent_request", "agent.create")
+READY_TERMINAL_HOST = frozenset(
+    {
+        "mobe.core.app.terminals.members.member_supervisor",
+        "mobe.core.app.terminals.client.rpc.HcClient",
+    }
+)
+READY_RUNNERS = frozenset({"step", "_startup_step", "_construct_or_rollback"})
+READY_ENDS = frozenset({("self", "_serve"), ("self", "_restore_done", "set")})
 
 
 @dataclass(frozen=True, slots=True)
@@ -613,6 +641,230 @@ def scan(
     }
 
 
+class _ReadyBody(ast.NodeVisitor):
+    """Names one function calls or runs, and the ports it touches, before serving starts."""
+
+    def __init__(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        self.calls: list[tuple[str, ...]] = []
+        self.ports: list[tuple[int, str, str]] = []
+        self.imports: dict[str, str] = {}
+        self.aliases: dict[str, str] = {}
+        self.nested: dict[str, ast.AST] = {}
+        self.ended = False
+        self.gated_threads: list[tuple[str, ...]] = []
+        self.requests: list[tuple[int, str]] = []
+        self.end = _ready_end(node)
+        for child in ast.walk(node):
+            if isinstance(child, ast.ImportFrom) and child.module and not child.level:
+                for alias in child.names:
+                    self.imports[alias.asname or alias.name] = f"{child.module}.{alias.name}"
+            elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child is not node:
+                self.nested[child.name] = child
+            elif isinstance(child, ast.Assign) and _ready_port(child.value) is not None:
+                for target in child.targets:
+                    if isinstance(target, ast.Name):
+                        self.aliases[target.id] = _ready_port(child.value)
+        self._body(node)
+
+    def _body(self, node: ast.AST) -> None:
+        for statement in getattr(node, "body", ()):
+            self.visit(statement)
+
+    def visit(self, node: ast.AST) -> None:
+        if self.end is not None and _position(node) >= self.end:
+            self.ended = True
+            return
+        super().visit(node)
+
+    def visit_Try(self, node: ast.Try) -> None:
+        """A block that opens the gate may fail before it does: its handlers count."""
+
+        self.generic_visit(node)
+        last = node.body[-1]
+        if self.end is None or not (
+            _position(node.body[0]) <= self.end <= (last.end_lineno, last.end_col_offset)
+        ):
+            return
+        end, self.end = self.end, None
+        for handler in node.handlers:
+            self.visit(handler)
+        self.end = end
+
+    visit_TryStar = visit_Try
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        return
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
+        if not isinstance(node.body[-1], ast.Raise):
+            self.generic_visit(node)
+
+    def _run(self, value: ast.expr) -> None:
+        parts = _attribute(value)
+        if parts is not None:
+            self._target(parts)
+
+    def _target(self, parts: tuple[str, ...]) -> None:
+        if len(parts) == 1 and parts[0] in self.nested:
+            self._body(self.nested.pop(parts[0]))
+        else:
+            self.calls.append(parts)
+
+    def visit_Call(self, node: ast.Call) -> None:
+        parts = _attribute(node.func)
+        if parts is not None:
+            port = self._port(parts[:-1])
+            if port is not None:
+                self.ports.append((node.lineno, port, parts[-1]))
+            else:
+                self._target(parts)
+            if parts[-1] in READY_RUNNERS:
+                for argument in (*node.args, *(keyword.value for keyword in node.keywords)):
+                    self._run(argument)
+            if parts[-1] == "Thread":
+                for keyword in node.keywords:
+                    target = _attribute(keyword.value) if keyword.arg == "target" else None
+                    if target is not None:
+                        self.gated_threads.append(target)
+            if parts[-1] == READY_REQUEST[0]:
+                first = node.args[0] if node.args else None
+                method = first.value if isinstance(first, ast.Constant) else "a computed method"
+                if method != READY_REQUEST[1]:
+                    self.requests.append((node.lineno, f"{READY_REQUEST[0]}({method})"))
+        elif isinstance(node.func, ast.Call) and _attribute(node.func.func) == ("getattr",):
+            looked_up = node.func.args
+            port = self._port(_attribute(looked_up[0]) or ())
+            if port is not None:
+                name = looked_up[1].value if isinstance(looked_up[1], ast.Constant) else "a computed name"
+                self.ports.append((node.lineno, port, str(name)))
+        self.generic_visit(node)
+
+    def _port(self, receiver: tuple[str, ...]) -> str | None:
+        if len(receiver) == 1:
+            return self.aliases.get(receiver[0])
+        return receiver[1] if len(receiver) == 2 and receiver[1] in READY_PORTS else None
+
+
+def _position(node: ast.AST) -> tuple[int, int]:
+    return getattr(node, "lineno", 0), getattr(node, "col_offset", 0)
+
+
+def _ready_end(node: ast.AST) -> tuple[int, int] | None:
+    """The place that surely opens the gate: not one in a branch, a loop or a nested function."""
+
+    for statement in getattr(node, "body", ()):
+        if isinstance(statement, (ast.Try, ast.With, ast.AsyncWith)):
+            end = _ready_end(statement)
+            if end is not None:
+                return end
+        elif (
+            isinstance(statement, ast.Expr)
+            and isinstance(statement.value, ast.Call)
+            and _attribute(statement.value.func) in READY_ENDS
+        ):
+            return _position(statement)
+    return None
+
+
+def _ready_port(value: ast.expr) -> str | None:
+    parts = _attribute(value) or ()
+    return parts[1] if len(parts) == 2 and parts[1] in READY_PORTS else None
+
+
+def _ready_functions(root: Path) -> dict[str, tuple[ast.FunctionDef | ast.AsyncFunctionDef, str, str]]:
+    found: dict[str, tuple[ast.FunctionDef | ast.AsyncFunctionDef, str, str]] = {}
+    for path in sorted((root / "src" / "mobe" / "core").rglob("*.py")):
+        module = _module(root, path)
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeError):
+            continue
+        pending = [(module, child) for child in tree.body]
+        while pending:
+            prefix, node = pending.pop()
+            if isinstance(node, ast.ClassDef):
+                pending.extend((f"{prefix}.{node.name}", child) for child in node.body)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                found[f"{prefix}.{node.name}"] = (node, module, path.relative_to(root).as_posix())
+    return found
+
+
+def scan_ready_path(root: Path) -> dict[str, Any]:
+    """Report every Agent, adapter or terminal-host use that serving would wait for."""
+
+    root = root.resolve()
+    _functions, imports, _errors = _load(root)
+    bodies = _ready_functions(root)
+    methods: dict[str, set[str]] = defaultdict(set)
+    for name in bodies:
+        owner, _, short = name.rpartition(".")
+        if name.startswith(READY_APPLICATION) and owner.rpartition(".")[2][:1] in {"_", "D"}:
+            methods[short].add(name)
+    violations: list[dict[str, Any]] = []
+    ends: set[str] = set()
+    handed_over = False
+    pending: deque[tuple[str, tuple[str, ...]]] = deque()
+    if READY_ROOT in bodies:
+        pending.append((READY_ROOT, (READY_ROOT,)))
+    visited = {READY_ROOT}
+    while pending:
+        current, path = pending.popleft()
+        node, module, source = bodies[current]
+        body = _ReadyBody(node)
+        if body.ended:
+            ends.add(current)
+
+        def report(line: int, use: str) -> None:
+            violations.append(
+                {"kind": "ready-path-waits", "site": f"{source}:{line}", "use": use, "path": [*path, use]}
+            )
+
+        for line, port, method in body.ports:
+            handed_over = handed_over or (port, method) == READY_HANDOVER
+            if (port, method) not in READY_ALLOWED:
+                report(line, f"{port}.{method}")
+        for line, request in body.requests:
+            report(line, request)
+        aliases = {**imports.get(module, {}), **body.imports}
+        gated = [
+            parts
+            for parts in body.gated_threads
+            if any(_ready_end(bodies[name][0]) for name in methods.get(parts[-1], ()))
+        ]
+        for parts in [*body.calls, *gated]:
+            if parts[-1] == READY_REQUEST[0]:
+                continue
+            if len(parts) == 2 and parts[0] in {"self", "app"}:
+                targets = methods.get(parts[1], set())
+            else:
+                head = aliases.get(parts[0], f"{module}.{parts[0]}")
+                name = _canonical(".".join((head, *parts[1:])), imports)
+                if name in READY_TERMINAL_HOST:
+                    report(node.lineno, name)
+                    continue
+                targets = {name} & bodies.keys()
+            for target in sorted(targets - visited):
+                visited.add(target)
+                pending.append((target, (*path, target)))
+    for missing in sorted(READY_TERMINAL_HOST - _class_or_function_names(bodies)):
+        violations.append({"kind": "missing-terminal-host", "use": missing})
+    if READY_ROOT not in ends or len(ends) != 2 or not handed_over:
+        violations.append(
+            {"kind": "ready-path-not-followed", "ends": sorted(ends), "handedOver": handed_over}
+        )
+    return {
+        "status": "PASS" if not violations else "FAIL",
+        "functionsFollowed": len(visited),
+        "violations": violations,
+    }
+
+
+def _class_or_function_names(bodies: dict[str, Any]) -> set[str]:
+    return set(bodies) | {name.rpartition(".")[0] for name in bodies}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.cwd())
@@ -623,8 +875,10 @@ def main() -> int:
         baseline_path = args.root / baseline_path
     report = scan(args.root, baseline_path=baseline_path, require_boundaries=True)
     output = {key: value for key, value in report.items() if key != "knownViolations"}
+    ready = scan_ready_path(args.root)
+    output["readyPath"] = ready
     print(json.dumps(output, sort_keys=True, separators=(",", ":")))
-    return 0 if report["status"] == "PASS" else 1
+    return 0 if report["status"] == ready["status"] == "PASS" else 1
 
 
 if __name__ == "__main__":

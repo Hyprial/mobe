@@ -50,6 +50,7 @@ from mobe.core.app.runtime import ReconcileSummary
 from mobe.core.app.processes.supervisor import ManagedHarnessRuntime
 
 
+from tests.support.restore_round import restore_harnesses
 from mobe.core.app.daemon_wiring import daemon_dependencies as _app_injections
 
 
@@ -378,7 +379,7 @@ def test_named_members_settle_two_distinct_readiness_keys(own_daemon_application
     app._harnesses = supervisor
     for member in ("author", "editor"):
         app.desired_state.upsert_harness(HarnessLaunchSpec("pi", "desk", True, member=member))
-    app._restore_harnesses()
+    restore_harnesses(app)
     _tick(app, _SupervisorRuntime(supervisor))
     assert set(app._readiness_reports) == {"pi:author", "pi:editor"}
     assert app._readiness_expected == frozenset(app._readiness_reports)
@@ -410,7 +411,7 @@ def test_unsupported_terminal_member_fails_once_and_the_background_one_comes_bac
     app._harnesses = supervisor
     for member, headless in (("author", False), ("editor", True)):
         app.desired_state.upsert_harness(HarnessLaunchSpec("pi", "desk", headless, member=member))
-    app._restore_harnesses()
+    restore_harnesses(app)
     runtime = _SupervisorRuntime(supervisor)
     for _ in range(5):
         _tick(app, runtime)
@@ -455,7 +456,7 @@ def test_readiness_boundary_excludes_connector_internals(
     app._harnesses = supervisor  # type: ignore[assignment]
     runtime = _SupervisorRuntime(supervisor)
 
-    app._restore_harnesses()
+    restore_harnesses(app)
 
     # The report settled inside the actor; one tick carries it over.
     _tick(app, runtime)
@@ -505,7 +506,7 @@ def test_ping_reports_reconciled_after_first_round(
     app._harnesses = supervisor  # type: ignore[assignment]
     runtime = _SupervisorRuntime(supervisor)
 
-    app._restore_harnesses()
+    restore_harnesses(app)
 
     # Restore is done (the gate is default-open without a restore thread)
     # but no tick has aggregated the report yet.
