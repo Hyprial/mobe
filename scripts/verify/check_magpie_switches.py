@@ -68,7 +68,7 @@ def exercise(home, binary):
     class Fixture:
         directory = home / "private"
 
-        def ready(self):
+        def ready(self, *, connect_only=False):
             check(process.poll() is None)
             gw = discover(require_receipt=True)
             check(gw.host == loop and gw.port == port and gw.pid == process.pid)
