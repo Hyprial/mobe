@@ -298,8 +298,10 @@ def test_apply_keeps_the_pending_restart_when_the_daemon_hides_its_version(
 
     result = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "apply", "--json"])
 
-    assert result.exit_code == 1, result.output
-    assert json.loads(result.stdout)["code"] == "INVALID_RESPONSE"
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["restartRequired"] is True
+    assert payload["restartHint"] == "mobe daemon restart"
     assert not any(event.startswith("shutdown") for event in events)
     assert _pending(tmp_path).exists()
 
@@ -414,6 +416,53 @@ def test_apply_clears_the_record_only_when_nothing_listens(
     assert payload.get("restartRequired", False) is not absent
 
 
+@pytest.mark.parametrize(
+    "error", [ipc_errors.IpcTimeoutError, ipc_errors.DaemonDisconnectedError]
+)
+def test_apply_recommends_a_restart_when_the_daemon_hangs_or_hangs_up(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, error: type[Exception]
+) -> None:
+    events = _timer_installed(monkeypatch, tmp_path)
+
+    def broken(timeout: float = 1.0) -> object:
+        raise error("no usable answer")
+
+    monkeypatch.setattr(_cli_get_services(), "_daemon_probe", broken)
+
+    status, applied = _cli("status"), _cli("apply")
+
+    assert status["restartRequired"] is True
+    assert applied["restartRequired"] is True
+    assert applied["restarted"] is False
+    assert applied["restartHint"] == "mobe daemon restart"
+    assert _pending(tmp_path).exists()
+    assert not any(event.startswith(("shutdown", "launch")) for event in events)
+
+
+def test_apply_without_a_daemon_leaves_a_record_written_meanwhile(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _timer_installed(monkeypatch, tmp_path)
+    _silent_daemon(monkeypatch, absent=True)
+    newer = {**json.loads(_pending(tmp_path).read_text(encoding="utf-8")), "version": "0.4.0.dev3"}
+
+    def replaced(_path: object) -> bool:
+        _pending(tmp_path).write_text(json.dumps(newer), encoding="utf-8")
+        return True
+
+    monkeypatch.setattr(
+        "mobe.cli.commands.common.pending_restart.daemon_socket_absent", replaced
+    )
+    owed = {"ok": True, "restartRequired": True, "restart": {"awaitingConfirmation": True}}
+    write_last_run(tmp_path / "state", owed)
+
+    payload = _cli("apply")
+
+    assert "pending restart record changed" in payload["reason"]
+    assert json.loads(_pending(tmp_path).read_text(encoding="utf-8")) == newer
+    assert read_last_run(tmp_path / "state") == owed
+
+
 def test_status_with_a_record_and_no_daemon_owes_nothing_and_keeps_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -486,4 +535,5 @@ def test_upgrade_past_a_silent_daemon_does_not_call_the_restart_unneeded(
 
     assert result["upgraded"] is True
     assert result["restartRequired"] is True
+    assert result["daemonUnreachable"] is True
     assert result["restartHint"] == "mobe daemon restart"

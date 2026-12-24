@@ -310,10 +310,18 @@ def autoupdate_restart(
                 )
             return with_steps(payload)
         recorded = pending.get("before")
-        before = services._running_daemon_before_upgrade(
-            str(recorded.get("version") if isinstance(recorded, dict) else "unknown")
-        )
-        state = _restart_state(pending, before, installed_version)
+        try:
+            before = services._running_daemon_before_upgrade(
+                str(recorded.get("version") if isinstance(recorded, dict) else "unknown")
+            )
+        except (
+            ipc_errors.DaemonDisconnectedError,
+            ipc_errors.IpcTimeoutError,
+            services.CliError,
+        ):
+            before, state = None, "unverified"
+        else:
+            state = _restart_state(pending, before, installed_version)
         if before is None:
             if state != "stopped":
                 return with_steps({
@@ -321,16 +329,18 @@ def autoupdate_restart(
                     "restarted": False,
                     "restartRequired": True,
                     "restartHint": "mobe daemon restart",
-                    "reason": "background service did not respond; restart with: mobe daemon restart",
+                    "reason": "the background service gave no usable answer; restart with: mobe daemon restart",
                     "pendingRestart": pending,
                 })
             # No daemon: the next start runs the installed code anyway.
             reason = "daemon is not running; the next start uses the installed version"
-            _record_autoupdate_restart_not_required(
-                via="mobe daemon upgrade apply",
-                reason=reason,
-            )
-            _clear_pending_restart(pending)
+            if _settle_pending_restart(pending):
+                _record_autoupdate_restart_not_required(
+                    via="mobe daemon upgrade apply",
+                    reason=reason,
+                )
+            else:
+                reason = "pending restart record changed; check with: mobe daemon upgrade status"
             return with_steps({
                 "ok": True,
                 "restarted": False,

@@ -472,7 +472,11 @@ def _perform_upgrade(
             }
         )
         if silent:
-            result.update(restartHint="mobe daemon restart", daemonVersionUnreadable=True)
+            result.update(
+                restartHint="mobe daemon restart",
+                daemonVersionUnreadable=True,
+                daemonUnreachable=True,
+            )
         return result
     if awaiting_confirmation:
         pending = {
@@ -503,6 +507,7 @@ def _perform_upgrade(
         result.update(
             {
                 "restartRequired": True,
+                "restartHint": "mobe daemon restart",
                 "restart": {
                     **_no_restart("restart disabled by --no-restart"),
                     "before": before,
