@@ -170,6 +170,7 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/harnesses/actor/behaviors/lifecycle.py": ("resident", ("src/mobe/daemon/harness_actor.py",)),
     "daemon/impl/harnesses/actor/behaviors/process_events.py": ("resident", ("src/mobe/daemon/harness_actor.py",)),
     "daemon/impl/harnesses/actor/behaviors/transfer.py": ("resident", ("new-module: P2 harness start admission hold",)),
+    "daemon/impl/harnesses/actor/behaviors/restore.py": ("resident", ("new-module: registered restore targets",)),
     "daemon/impl/harnesses/actor/behaviors/incarnation.py": ("resident", ("new-module: harness incarnation fence and start tracking",)),
     "daemon/impl/harnesses/runtime/transfer_ports.py": ("resident", ("new-module: P2 harness hold protocol",)),
     "daemon/impl/harnesses/runtime/observation.py": ("resident", ("new-module: restore-only native observation capability",)),

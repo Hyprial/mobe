@@ -41,9 +41,8 @@ class _IncarnationBehavior:
         return None
 
     def _init_start_tracking(self) -> None:
-        self._start_inflight: dict[str, str] = {}
+        self._start_inflight: dict[str, tuple[str, str]] = {}
         self._start_stops: dict[str, str] = {}
-        self._start_keys: dict[str, str] = {}
 
     def _agent_entity(self, actor: str) -> str | None:
         if self._agent_identity is None:
@@ -54,11 +53,14 @@ class _IncarnationBehavior:
             return None
 
     def has_inflight_start(self, actor: str) -> bool:
-        return actor in self._start_inflight.copy().values()
+        return any(name == actor for _key, name in self._start_inflight.copy().values())
+
+    def _start_unfinished(self, key: str) -> bool:
+        return any(entry_key == key for entry_key, _name in self._start_inflight.values())
 
     def _finish_start(self, correlation: str) -> None:
         self._start_inflight.pop(correlation, None)
-        self._start_keys.pop(correlation, None)
+        self._restore_starts.pop(correlation, None)
 
     def _remember_run(self, record) -> None:
         if record.process is not None and record.previous_run is None:

@@ -77,6 +77,9 @@ from .lifecycle.operations import (
     LifecycleOperation,
 )
 from .lifecycle.receipts import (
+    DecideHarnessRestoreCommand,
+    HarnessRestoreRegistered,
+    RegisterHarnessRestoreCommand,
     AgentLifecycleMutationPort,
     AtomicLifecycleMutationPort,
     ConfirmLifecycleReceiptCommand,
@@ -475,6 +478,9 @@ __all__ = [
     "AtomicLifecycleMutationPort",
     "ConfirmLifecycleReceiptCommand",
     "FailHarnessLifecycleCommand",
+    "DecideHarnessRestoreCommand",
+    "HarnessRestoreRegistered",
+    "RegisterHarnessRestoreCommand",
     "HarnessLifecycleFailureSettled",
     "HarnessLifecycleMutationPort",
     "HarnessLifecycleTerminalized",
