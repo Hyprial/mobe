@@ -46,6 +46,7 @@ function measure() {
     controls: all('.app-main .chat-composer-float__row button'),
     panel: all('.app-panel'), dialog: all('.ui-dialog'), backdrop: all('.ui-dialog-backdrop'), mention: all('.chat-mention'),
     create: all('.group-new__actions button').map(clipped).filter(button => button.bottom - button.top > 0.5),
+    overflow: stream ? stream.scrollHeight - stream.clientHeight : null, scrolled: stream?.scrollTop ?? null,
     fromBottom: stream ? stream.scrollHeight - stream.clientHeight - stream.scrollTop : null,
   };
 }
@@ -135,6 +136,10 @@ test('notices that stay never cover the composer, a panel or a dialog', { timeou
         await button('发布').click();
         const refresh = page.locator('.toast').getByRole('button', { name: '刷新', exact: true });
         await refresh.waitFor();
+        await page.getByText('版本冲突', { exact: true }).waitFor();
+        await refresh.click();
+        await page.getByText('版本冲突', { exact: true }).waitFor({ state: 'detached' });
+        await button('发布').waitFor();
         await openChat('worker');
         await look('action', ['composer', 'controls']);
 
@@ -175,15 +180,37 @@ test('notices that stay never cover the composer, a panel or a dialog', { timeou
         const modal = await look('dialog', ['dialog']);
         const backdrop = modal.backdrop[0];
         if (!backdrop || backdrop.bottom < height - 0.5 || backdrop.right < width - 0.5) problems.push({ label: `${where} dialog`, backdrop });
+        await button('关闭提示').first().click();
+        await page.waitForFunction(() => document.querySelectorAll('.toast').length === 3);
+        assert.equal(await page.getByRole('dialog').count(), 1);
         await page.keyboard.press('Escape');
         await page.getByRole('dialog').waitFor({ state: 'detached' });
 
         if (phone) await openChat('release');
-        for (let left = 3; left >= 0; left -= 1) {
+        for (let left = 2; left >= 0; left -= 1) {
           await button('关闭提示').first().click();
           await page.waitForFunction(count => document.querySelectorAll('.toast').length === count, left);
           await settled();
           stays(`closed to ${left}`, await page.evaluate(measure), plain);
+        }
+
+        await page.setViewportSize({ width, height: 600 });
+        await button('打开对象面板').click();
+        await button('编辑').click();
+        await page.getByLabel('群聊名称').fill('');
+        for (const place of ['bottom', 'top']) {
+          await page.locator('.chat-stream').evaluate((stream, top) => { stream.scrollTop = top ? 0 : stream.scrollHeight; }, place === 'top');
+          await settled();
+          const before = await page.evaluate(measure);
+          await button('保存').click();
+          await toast('先给群聊起个名字').waitFor();
+          await settled();
+          const after = await page.evaluate(measure);
+          const label = `${where} open chat at the ${place}`;
+          if (!(before.overflow > 0)) problems.push({ label, overflow: before.overflow });
+          if (place === 'bottom' ? after.fromBottom > 1 : after.scrolled !== 0) problems.push({ label, before, after });
+          await button('关闭提示').click();
+          await toast('先给群聊起个名字').waitFor({ state: 'detached' });
         }
       } catch (error) {
         problems.push({ label: where, stopped: error.message.split('\n').slice(0, 3).join(' ') });

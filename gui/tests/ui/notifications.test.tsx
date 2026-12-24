@@ -145,6 +145,17 @@ describe('useNotifyUnavailable', () => {
     expect(height()).toBe('');
   });
 
+  it('scrolls the dock back to the newest toast when one arrives, and leaves it alone otherwise', () => {
+    const notice = (id: number) => ({ id, tone: 'warning' as const, text: `第 ${id} 条` });
+    const view = render(<ToastHost notices={[notice(1), notice(2)]} dispatch={vi.fn()} />);
+    const dock = document.querySelector('.toast-dock') as HTMLElement;
+    dock.scrollTop = 40;
+    view.rerender(<ToastHost notices={[notice(1), notice(2)]} dispatch={vi.fn()} />);
+    expect(dock.scrollTop).toBe(40);
+    view.rerender(<ToastHost notices={[notice(1), notice(2), notice(3)]} dispatch={vi.fn()} />);
+    expect(dock.scrollTop).toBe(0);
+  });
+
   it('deduplicates repeated operations of the same function', async () => {
     const user = userEvent.setup();
     renderWithNotifications(<UnavailableButton />);

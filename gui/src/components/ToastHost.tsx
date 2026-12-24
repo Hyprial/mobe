@@ -16,9 +16,10 @@
  * the dock sits directly above the composer, which keeps its place at the bottom; elsewhere it is the last row of the
  * page. Dialogs, phone panels and the floating toasts end above the dock (`--ui-notice-dock`), so a toast raised from a
  * dialog is seen without covering the dialog. The dialog's backdrop still covers the whole window.
- * The dock lists the newest toast first: its height is limited, and what has to be scrolled to is then the oldest.
+ * The dock lists the newest toast first: its height is limited, and what has to be scrolled to is then the oldest. A
+ * new toast scrolls the dock back to the top, so it is seen even when the user had scrolled to the older ones.
  */
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useLayoutEffect } from 'react';
 import type { Dispatch } from 'react';
 import type { AppAction, NoticeItem } from '../state/types';
 import { MotionItem } from './motion';
@@ -98,6 +99,10 @@ export function ToastHost({
   const floating = notices.filter(leavesOnItsOwn);
   const staying = notices.filter((notice) => !leavesOnItsOwn(notice)).reverse();
   const dock = useRootLength<HTMLDivElement>('--ui-notice-height', staying.length > 0, (element) => element.offsetHeight);
+  const newest = staying[0]?.id;
+  useLayoutEffect(() => {
+    if (dock.current) dock.current.scrollTop = 0;
+  }, [dock, newest]);
   if (notices.length === 0) {
     return null;
   }
