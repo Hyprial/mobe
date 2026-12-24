@@ -7,7 +7,7 @@ from uuid import uuid4
 from mobe.core.domain.messaging.alarm import Alarm, AlarmResult
 from mobe.kernel import PortAdmission
 from mobe.core.domain.messaging.inbox.actor.coordinator  import DeliveryCustodyCoordinator
-from mobe.core.domain.messaging.inbox.actor.errors  import InboxAuthorityTimeout
+from mobe.core.domain.messaging.inbox.actor.errors  import InboxAuthorityTimeout, InboxAuthorityUnavailable
 from mobe.core.domain.messaging.inbox.contracts.content import InboxContentInvalid
 from mobe.core.domain.messaging.inbox.correlation import CorrelatedReply, CorrelatedRequest
 from mobe.core.domain.messaging.inbox.contracts.api  import (
@@ -722,18 +722,18 @@ class DeliveryCustodyFacade:
         return event.items
 
     def shutdown(self) -> None:
-        """Wait for the close reply, then give custody its own bounded drain."""
+        """Close, then drain; an actor that restarts refuses the close, and only the drain waits for it."""
 
         try:
-            event = self._call(
-                CloseInboxCommand(self._correlation("close")),
-                InboxClosed,
-            )
+            self._call(CloseInboxCommand(self._correlation("close")), InboxClosed)
         except InboxAuthorityTimeout:
             self._coordinator.drain(self._timeout)
             raise
-        assert isinstance(event, InboxClosed)
+        except InboxAuthorityUnavailable:
+            pass
         report = self._coordinator.drain(self._timeout)
+        if self._coordinator.broken:
+            raise InboxAuthorityUnavailable("the inbox actor had failed for good; its waiting work was discarded")
         if not report.complete:
             raise RuntimeError("inbox custody did not drain before its deadline")
 

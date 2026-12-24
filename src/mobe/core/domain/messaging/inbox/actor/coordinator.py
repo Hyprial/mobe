@@ -124,6 +124,7 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
         self._origin_claims = OriginCustody(session_current=session_current)
         self._lifecycle_lock = threading.Lock()
         self._closing = False
+        self._broken = False
         self._factory_generation = 0
         self._active_handler: DeliveryCustody | None = None
         self._database = database
@@ -360,7 +361,7 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
                 elapsed=time.monotonic() - started,
                 remaining=(self._handle,),
             )
-        complete = False
+        self._broken = self._broken or self._cell.snapshot().state is ActorState.QUARANTINED
         complete = self._cell.stop(
             timeout=max(0.0, deadline - time.monotonic()),
         )
@@ -375,6 +376,12 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
             elapsed=time.monotonic() - started,
             remaining=() if complete else (self._handle,),
         )
+
+    @property
+    def broken(self) -> bool:
+        """Whether a drain found the actor quarantined: what waited in its mailbox was discarded."""
+
+        return self._broken
 
     def _wait_state_idle(self, deadline: float) -> bool:
         while time.monotonic() < deadline:
