@@ -1,0 +1,323 @@
+"""What the nine verbs of the conversation interface promise (#2636)."""
+
+from __future__ import annotations
+
+import inspect
+
+import pytest
+
+from mobe.core.domain.messaging.conversations import interface
+from mobe.core.domain.messaging.conversations.interface import (
+    InvalidContent,
+    NotAllowed,
+    NotFound,
+    OutcomeUnknown,
+    Unavailable,
+    Unknown,
+)
+from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
+from tests.daemon.conversations.shared.shared_support import ANN, BOB, GROUP, HELPER, Device, texts
+
+VERBS = {"send", "edit", "recall", "mark", "history", "find", "updates", "done", "watch"}
+
+
+@pytest.fixture
+def device(tmp_path):
+    made = Device(tmp_path, "mac")
+    yield made
+    made.close()
+
+
+def test_the_public_names_are_the_interface_table() -> None:
+    public = {name for name, _ in inspect.getmembers(interface.Conversations) if not name.startswith("_")}
+    assert public == VERBS
+    assert all(hasattr(interface, name) for name in interface.__all__)
+
+
+def test_send_and_history_for_both_ends(device) -> None:
+    first = device.talk.send(ANN, BOB, "hello", operation="1")
+    second = device.talk.send(BOB, first.conversation, "hi", operation="1", reply_to=first.id)
+    assert (first.state, first.conversation) == ("saved", second.conversation)
+    for reader, name in ((ANN, BOB), (BOB, ANN), (ANN, first.conversation)):
+        page = device.talk.history(reader, name)
+        assert texts(page) == ["hello", "hi"]
+        assert [(item.sender, item.to, item.reply_to) for item in page] == [
+            (ANN, BOB, None), (BOB, ANN, first.id),
+        ]
+
+
+def test_only_the_two_ends_may_use_a_private_conversation(device) -> None:
+    sent = device.talk.send(ANN, BOB, "hello", operation="1")
+    for call in (
+        lambda: device.talk.history("user:u.eve", sent.conversation),
+        lambda: device.talk.send("user:u.eve", sent.conversation, "x", operation="1"),
+        lambda: device.talk.find("user:u.eve", sent.id),
+        lambda: device.talk.mark("user:u.eve", sent.id, "like", operation="1"),
+        lambda: device.talk.done("user:u.eve", device.talk.updates(BOB)[0].position, operation="1"),
+    ):
+        with pytest.raises(NotAllowed):
+            call()
+    assert device.talk.updates("user:u.eve") == ()
+
+
+def test_what_does_not_exist_is_not_found(device) -> None:
+    sent = device.talk.send(ANN, BOB, "hello", operation="1")
+    for call in (
+        lambda: device.talk.history(ANN, "user:u.nobody"),
+        lambda: device.talk.history(ANN, "dc.unknown"),
+        lambda: device.talk.history(ANN, "anything"),
+        lambda: device.talk.history(ANN, BOB, before="entry.none"),
+        lambda: device.talk.send(ANN, BOB, "x", operation="2", reply_to="entry.none"),
+        lambda: device.talk.edit(ANN, "entry.none", "x", operation="2"),
+        lambda: device.talk.find(ANN, "none"),
+        lambda: device.talk.done(BOB, "1.wrong", operation="2"),
+        lambda: device.talk.done(BOB, "\u00b2.x", operation="2"),
+    ):
+        with pytest.raises(NotFound):
+            call()
+    assert texts(device.talk.history(ANN, sent.conversation)) == ["hello"]
+
+
+def test_every_write_counts_once_per_operation(device) -> None:
+    sent = device.talk.send(ANN, BOB, "hello", operation="send")
+    position = device.talk.updates(BOB)[0].position
+    writes = {
+        "send": lambda text: device.talk.send(ANN, BOB, text, operation="send"),
+        "edit": lambda text: device.talk.edit(ANN, sent.id, text, operation="edit"),
+        "recall": lambda text: device.talk.recall(ANN, sent.id, operation="recall", recalled=text != "hello"),
+        "mark": lambda text: device.talk.mark(BOB, sent.id, text, operation="mark"),
+    }
+    for name, write in writes.items():
+        assert write("hello") == write("hello"), name
+        with pytest.raises(InvalidContent):
+            write("other")
+    assert device.talk.done(BOB, position, operation="done") == device.talk.done(BOB, position, operation="done")
+    later = device.talk.send(ANN, BOB, "later", operation="later")
+    with pytest.raises(InvalidContent):
+        device.talk.done(BOB, device.talk.updates(BOB)[0].position, operation="done")
+    with pytest.raises(InvalidContent):
+        device.talk.send(ANN, HELPER, "hello", operation="send")
+    with pytest.raises(InvalidContent):
+        device.talk.edit(ANN, later.id, "hello", operation="send")
+    assert texts(device.talk.history(ANN, BOB)) == ["hello", "later"]
+
+
+def test_operations_hold_without_the_local_index(device) -> None:
+    sent = device.talk.send(ANN, BOB, "hello", operation="send")
+    device._close()
+    (device.path / "mac.sqlite3").unlink()
+    device._start()
+    assert device.talk.send(ANN, BOB, "hello", operation="send") == sent
+    with pytest.raises(InvalidContent):
+        device.talk.send(ANN, BOB, "other", operation="send")
+    assert texts(device.talk.history(ANN, BOB)) == ["hello"]
+
+
+def test_a_repeated_mark_does_not_undo_a_later_one(device) -> None:
+    sent = device.talk.send(ANN, BOB, "hello", operation="1")
+    remember = device.talk._remember
+    device.talk._remember = lambda scope, content: None
+    device.talk.mark(BOB, sent.id, "like", operation="on")
+    device.talk._remember = remember
+    device.talk.mark(BOB, sent.id, "like", False, operation="off")
+    device.talk.mark(BOB, sent.id, "like", operation="on")
+    assert device.talk.find(ANN, sent.id).message.marks == ()
+    device.talk.mark(BOB, sent.id, "like", operation="on again")
+    device.talk.mark(ANN, sent.id, "todo", operation="todo")
+    assert device.talk.find(ANN, sent.id).message.marks == (("like", BOB), ("todo", ANN))
+
+
+def test_bad_content_is_refused_and_saves_nothing(device) -> None:
+    for text, operation in (("", "1"), ("  ", "1"), ("x", ""), ("\ud800", "1"), ("x" * (3 * 1024 * 1024), "1"), (None, "1")):
+        with pytest.raises(InvalidContent):
+            device.talk.send(ANN, BOB, text, operation=operation)
+    with pytest.raises(NotFound):
+        device.talk.history(ANN, BOB)
+
+
+def test_the_author_edits_and_recalls_and_nobody_else(device) -> None:
+    sent = device.talk.send(ANN, BOB, "hello", operation="1")
+    for change in (
+        lambda: device.talk.edit(BOB, sent.id, "x", operation="2"),
+        lambda: device.talk.recall(BOB, sent.id, operation="2"),
+    ):
+        with pytest.raises(NotAllowed):
+            change()
+    device.talk.edit(ANN, sent.id, "one", operation="2")
+    device.now = 10
+    device.talk.edit(ANN, sent.id, "two", operation="3")
+    found = device.talk.find(BOB, sent.id)
+    assert (found.message.text, [edit.text for edit in found.edits]) == ("two", ["hello", "one", "two"])
+    device.talk.recall(ANN, sent.id, operation="4")
+    found = device.talk.find(BOB, sent.id)
+    assert (found.message.text, found.message.recalled, found.edits) == ("", True, ())
+    assert device.talk.updates(BOB) == ()
+    device.talk.recall(ANN, sent.id, operation="5", recalled=False)
+    assert texts(device.talk.history(BOB, ANN)) == ["two"]
+
+
+def test_a_forged_change_in_the_file_is_not_shown(device) -> None:
+    sent = device.talk.send(ANN, BOB, "hello", operation="1")
+    device.raw(sent.conversation, "entry.forged", (
+        '{"kind":"edit","target":"%s","text":"forged","by":"%s","at":9999}' % (sent.id, BOB)
+    ))
+    assert texts(device.talk.history(ANN, BOB)) == ["hello"]
+
+
+def test_find_by_message_or_operation(device) -> None:
+    sent = device.talk.send(ANN, BOB, "question", operation="ask")
+    answer = device.talk.send(BOB, ANN, "answer", operation="tell", reply_to=sent.id)
+    device.talk.edit(ANN, sent.id, "question?", operation="fix")
+    for id in (sent.id, "ask", "fix"):
+        found = device.talk.find(ANN, id)
+        assert (found.message.text, texts(found.replies)) == ("question?", ["answer"])
+    assert device.talk.find(ANN, answer.id).reply_to.id == sent.id
+    with pytest.raises(NotFound):
+        device.talk.find(BOB, "ask")
+
+
+def test_history_pages(device) -> None:
+    ids = [device.talk.send(ANN, BOB, str(index), operation=str(index)).id for index in range(7)]
+    history = device.talk.history
+    assert texts(history(BOB, ANN, limit=3)) == ["4", "5", "6"]
+    assert texts(history(BOB, ANN, before=ids[4], limit=3)) == ["1", "2", "3"]
+    assert texts(history(BOB, ANN, after=ids[4], limit=3)) == ["5", "6"]
+    assert texts(history(BOB, ANN, after="", limit=2)) == ["0", "1"]
+
+
+def test_updates_and_done(device) -> None:
+    for index in range(4):
+        device.talk.send(ANN, HELPER, str(index), operation=str(index))
+    device.talk.send(HELPER, ANN, "own", operation="own")
+    waiting = device.talk.updates(HELPER)
+    assert texts(waiting) == ["0", "1", "2", "3"]
+    assert texts(device.talk.updates(HELPER, limit=2)) == ["0", "1"]
+    device.talk.done(HELPER, waiting[2].position, operation="a")
+    device.talk.done(HELPER, waiting[0].position, operation="b")
+    assert texts(device.talk.updates(HELPER)) == ["3"]
+    assert texts(device.talk.updates(ANN)) == ["own"]
+
+
+def test_done_in_one_conversation_leaves_the_others(device) -> None:
+    device.talk.send(ANN, HELPER, "from ann", operation="1")
+    device.talk.send(BOB, HELPER, "from bob", operation="1")
+    waiting = device.talk.updates(HELPER)
+    device.talk.done(HELPER, waiting[1].position, operation="1")
+    assert texts(device.talk.updates(HELPER)) == ["from ann"]
+
+
+def test_in_a_group_an_agent_gets_only_what_mentions_it(device) -> None:
+    device.talk.send(ANN, GROUP, "to all", operation="1")
+    device.talk.send(ANN, GROUP, "to you", operation="2", mentions=[HELPER, HELPER])
+    assert texts(device.talk.updates(HELPER)) == ["to you"]
+    assert texts(device.talk.updates(BOB)) == ["to all", "to you"]
+    assert device.talk.history(BOB, GROUP)[1].mentions == (HELPER,)
+
+
+def test_only_the_device_an_agent_address_names_has_it_to_handle(device) -> None:
+    elsewhere = HELPER.replace(":mac:", ":pc:")
+    device.talk.send(ANN, HELPER, "private", operation="1")
+    device.talk.send(ANN, GROUP, "group", operation="2", mentions=[HELPER])
+    assert device.talk.updates(elsewhere) == ()
+    assert texts(device.talk.history(elsewhere, ANN)) == ["private"]
+    assert texts(device.talk.updates(HELPER)) == ["private", "group"]
+    with pytest.raises(InvalidContent):
+        device.talk.send(ANN, GROUP, "no device", operation="3", mentions=["a." + "h" * 26])
+
+
+def test_a_message_the_reader_replied_to_is_handled(device) -> None:
+    first = device.talk.send(ANN, HELPER, "one", operation="1")
+    device.talk.send(ANN, HELPER, "two", operation="2")
+    device.talk.send(ANN, HELPER, "three", operation="3", reply_to=first.id)
+    assert texts(device.talk.updates(HELPER)) == ["one", "two", "three"]
+    device.talk.send(HELPER, ANN, "done with one", operation="1", reply_to=first.id)
+    assert texts(device.talk.updates(HELPER)) == ["two", "three"]
+
+
+def test_entries_of_a_later_version_are_kept_and_shown_as_unknown(device) -> None:
+    sent = device.talk.send(ANN, BOB, "hello", operation="1")
+    odd = {
+        "entry.later": '{"kind":"poll","at":1500,"by":"user:u.bob","question":"?"}',
+        "entry.text": "not json", "entry.list": "[1]", "entry.at": '{"kind":"message","at":true}',
+        "entry.deep": "[" * 100_000,
+    }
+    for key, value in odd.items():
+        device.raw(sent.conversation, key, value)
+    page = {item.id: item for item in device.talk.history(ANN, BOB)}
+    assert set(page) == {sent.id, *odd}
+    assert (page["entry.later"].kind, page["entry.later"].fields["question"]) == ("poll", "?")
+    assert all(isinstance(page[key], Unknown) for key in odd)
+    device.talk.send(ANN, BOB, "again", operation="2")
+    stored = device.node.fs.read_entries(device.space, device.file(sent.conversation), odd)
+    assert stored == odd
+    assert texts(device.talk.updates(BOB)) == ["hello", "again"]
+
+
+def test_watch_tells_of_every_change_until_closed(device) -> None:
+    seen: list[str] = []
+    watch = device.talk.watch(seen.append)
+    broken = device.talk.watch(lambda conversation: 1 / 0)
+    sent = device.talk.send(ANN, BOB, "hello", operation="1")
+    device.talk.mark(BOB, sent.id, "like", operation="1")
+    assert seen == [sent.conversation] * 2
+    watch.close()
+    device.talk.send(ANN, BOB, "more", operation="2")
+    assert len(seen) == 2
+    broken.close()
+
+
+def test_a_callback_may_read_and_write(device) -> None:
+    answered: list[str] = []
+
+    def answer(conversation: str) -> None:
+        for update in device.talk.updates(HELPER):
+            answered.append(update.message.text)
+            device.talk.done(HELPER, update.position, operation=update.message.id)
+            device.talk.send(HELPER, conversation, "got it", operation=update.message.id + "a")
+
+    device.talk.watch(answer)
+    device.talk.send(ANN, HELPER, "hello", operation="1")
+    assert answered == ["hello"]
+    assert texts(device.talk.updates(ANN)) == ["got it"]
+
+
+@pytest.mark.parametrize(("code", "failure"), [
+    ("unavailable", Unavailable), ("SUBMIT_OUTCOME_UNKNOWN", OutcomeUnknown),
+    ("too-large", InvalidContent), ("not-a-member", NotAllowed),
+])
+def test_a_failing_store_is_one_of_the_five_failures(device, monkeypatch, code, failure) -> None:
+    sent = device.talk.send(ANN, BOB, "hello", operation="1")
+
+    def fail(*arguments, **options):
+        raise OrgFsError(code, {"commitState": "unknown"})
+
+    monkeypatch.setattr(device.node.fs, "put_entry", fail)
+    with pytest.raises(failure):
+        device.talk.send(ANN, BOB, "more", operation="2")
+    monkeypatch.undo()
+    device.talk.send(ANN, BOB, "more", operation="2")
+    assert texts(device.talk.history(ANN, sent.conversation)) == ["hello", "more"]
+
+
+def test_saved_stays_saved_when_the_index_fails(device, monkeypatch) -> None:
+    import sqlite3
+
+    from mobe.core.domain.messaging.conversations.shared.index import ArrivalIndex
+
+    device.talk.send(ANN, BOB, "hello", operation="1")
+
+    def fail(*arguments):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(ArrivalIndex, "add", fail)
+    monkeypatch.setattr(ArrivalIndex, "remember", fail)
+    assert device.talk.send(ANN, BOB, "more", operation="2").state == "saved"
+    with pytest.raises(Unavailable):
+        device.talk.history(ANN, BOB)
+    told: list[list[str]] = []
+    device.talk.watch(lambda conversation: told.append(texts(device.talk.updates(BOB))))
+    device.talk.send(ANN, BOB, "again", operation="3")
+    assert told == []
+    monkeypatch.undo()
+    assert texts(device.talk.updates(BOB)) == ["hello", "more", "again"]
+    assert told == [["hello", "more", "again"]]
