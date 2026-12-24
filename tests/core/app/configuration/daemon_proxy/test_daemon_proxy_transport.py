@@ -328,38 +328,29 @@ def test_a_failure_says_whether_any_attempt_connected(body, errors, tried, expec
 
 
 def test_a_body_one_local_address_received_is_not_sent_to_the_next():
-    received: list[tuple[str, bytes]] = []
+    """Both spellings reach the same IPv4 server, so a second attempt would show as a second request."""
+
+    received: list[bytes] = []
 
     class _Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: object) -> None:
             return None
 
         def do_POST(self) -> None:
-            body = self.rfile.read(int(self.headers["Content-Length"]))
-            received.append((self.server.server_address[0], body))
+            received.append(self.rfile.read(int(self.headers["Content-Length"])))
             self.close_connection = True
 
-    class _SixServer(ThreadingHTTPServer):
-        address_family = socket.AF_INET6
-
-    first = ThreadingHTTPServer((LOOPBACK_V4, 0), _Handler)
-    port = first.server_address[1]
-    try:
-        second = _SixServer((LOOPBACK_V6, port), _Handler)
-    except BaseException:
-        first.server_close()
-        raise
-    threads = [threading.Thread(target=server.serve_forever, daemon=True) for server in (first, second)]
-    for thread in threads:
-        thread.start()
-    handler = proxy_handler(_Snapshot("direct"), resolver=lambda _host: [LOOPBACK_V4, LOOPBACK_V6])
+    server = ThreadingHTTPServer((LOOPBACK_V4, 0), _Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    handler = proxy_handler(_Snapshot("direct"), resolver=lambda _host: [LOOPBACK_V4, MAPPED_LOOPBACK_V6])
+    url = f"http://service.localhost:{server.server_address[1]}/token"
     try:
         with pytest.raises(DaemonProxyTransportError) as caught:
-            urllib.request.build_opener(handler).open(f"http://service.localhost:{port}/token", b"once", timeout=5.0)
+            urllib.request.build_opener(handler).open(url, b"once", timeout=5.0)
     finally:
-        for server, thread in zip((first, second), threads, strict=True):
-            server.shutdown()
-            server.server_close()
-            thread.join(timeout=5.0)
-    assert received == [(LOOPBACK_V4, b"once")]
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5.0)
+    assert received == [b"once"]
     assert not caught.value.not_connected
