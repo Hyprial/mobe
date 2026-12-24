@@ -229,7 +229,7 @@ def test_coordinator_preserves_conflicting_reservation_error(
         coordinator.drain(3.0)
 
 
-def test_coordinator_refuses_new_work_after_nonretryable_recovery_fault(
+def test_coordinator_accepts_new_work_while_recovery_keeps_failing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, actor_host,
 ) -> None:
     router = CorrelationEventRouter()
@@ -244,9 +244,10 @@ def test_coordinator_refuses_new_work_after_nonretryable_recovery_fault(
 
     monkeypatch.setattr(coordinator._store, "pending", fail_pending)
     try:
-        assert _settles(lambda: coordinator.crashed, timeout=2.0)
-        assert coordinator.submit(LifecycleOperation.create("refused", _spec())) is PortAdmission.CLOSING
-        assert coordinator.last_error is not None
+        assert _settles(lambda: coordinator.last_error is not None, timeout=2.0)
+        assert not coordinator.crashed and coordinator._recover_thread.is_alive()
+        assert coordinator.submit(LifecycleOperation.create("accepted", _spec())) is PortAdmission.ACCEPTED
+        assert coordinator.wait("accepted", TERMINAL_WAIT_SECONDS).state is LifecycleState.COMPLETED
         assert "malformed lifecycle journal" in coordinator.last_error
         assert coordinator.drain(2.0)
     finally:
