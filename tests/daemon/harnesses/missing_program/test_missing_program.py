@@ -32,7 +32,7 @@ def test_a_stored_program_that_is_gone_reads_the_same_and_shows_no_path(path_wit
     stored = (f"/private/bin/{harness}",)
     path_without("/private/bin/tool")
     assert program_check.missing_program(harness, stored) is None
-    path_without(harness)
+    path_without(harness, stored[0])
     text = program_check.missing_program(harness, stored)
     assert text is not None and "/private" not in text
 

@@ -32,7 +32,7 @@ GONE = ("/gone/claude",)
 @pytest.fixture
 def only_on_path(monkeypatch):
     monkeypatch.delenv("MOBE_CLAUDE_EXECUTABLE", raising=False)
-    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None if name.startswith("/") else f"/bin/{name}")
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None if "/" in name or "\\" in name else f"/bin/{name}")
 
 
 def _stale(command=GONE):
@@ -121,6 +121,7 @@ def test_a_restore_saves_the_replaced_path_nowhere(app, interactive_member, monk
     app.desired_state.upsert_harness(replace(row, command=GONE))
     stale, = app.desired_state.load().harnesses
     assert restore_member(app, app.desired_state.load(), stale) is True
+    app._harnesses.actor._records.clear()
     app._harnesses.restore((stale,))
     deadline = time.monotonic() + 10
     while supervisor.launches[-1][0][0] != "/bin/claude" and time.monotonic() < deadline:
