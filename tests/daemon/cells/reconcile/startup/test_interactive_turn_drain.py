@@ -88,6 +88,7 @@ def member_launch(tmp_path_factory, authority, request):
     )
     child_reporter = getattr(request, "param", None) == "child-reporter"
     host = _TerminalHost(os.getpid() if child_reporter else os.getppid())
+    host.simulate_processes(request.getfixturevalue("monkeypatch"))
     app._member_terminal_supervisor = host
     bus = HookBus(actor_host=world.actor_hosts.host_for("hooks"))
     hooks = DaemonHookService(
@@ -279,7 +280,7 @@ def test_late_empty_source_version_cannot_release_observed_work(member_launch, m
     _restarted(world, host)
 
 
-def test_terminal_loss_releases_drift_but_missing_observation_does_not(member_launch, monkeypatch):
+def test_terminal_loss_releases_drift_but_missing_observation_does_not(member_launch):
     world, host, connector, report = member_launch
     epoch = {"daemonEpoch": report(HELLO, **HANDSHAKE)["daemonEpoch"]}
     assert _refresh(report, epoch, 1, "abandoned")
@@ -291,7 +292,7 @@ def test_terminal_loss_releases_drift_but_missing_observation_does_not(member_la
     replacement = connector.open_turns(world.worker.agent_id, "worker")
     assert replacement.launch_id == host.rows[0].launch_id and not replacement.complete
     assert world.member().waiting_for_restart_turn and not host.removed
-    monkeypatch.setattr("mobe.core.app.terminals.connector.process.unlisted_program_alive", lambda *_: None)
+    host.ended.add(host.program_pid)
     host.rows = ()
     wait_until(lambda: len(host.launches) == 2 and world.member_phase(ReconcileMemberPhase.READY))
     assert world.persisted_row().model == "opus"

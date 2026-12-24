@@ -34,6 +34,23 @@ from tests.daemon.terminals.fake_hc.server import FakeHcServer
 from tests.daemon.terminals.supervisor.test_supervisor_lifecycle import _lock
 
 
+class _Host(FakeHcServer):
+    """The fake service, whose kill also ends the real program it names."""
+
+    programs: list[subprocess.Popen] = []
+    exit_delay = 0.0
+
+    def _finish(self, address, *args, **kwargs):
+        pid = self._require_terminal(address).pid
+        for program in self.programs:
+            if program.pid == pid:
+                if self.exit_delay:
+                    threading.Timer(self.exit_delay, program.kill).start()
+                else:
+                    program.kill()
+        return super()._finish(address, *args, **kwargs)
+
+
 class _Service:
     def __init__(self, endpoint, program_pid):
         self.endpoint = endpoint
@@ -49,7 +66,7 @@ class _Service:
             raise OSError("injected terminal service start failure")
         time.sleep(0.2)
         self.endpoint.unlink(missing_ok=True)
-        server = FakeHcServer(self.endpoint)
+        server = _Host(self.endpoint)
         server._next_pid = self.program_pid
         if self.servers and self.restart == "keeps":
             server._terminals = dict(self.servers[-1]._terminals)
@@ -67,8 +84,9 @@ class _Service:
 
 
 @pytest.fixture
-def terminals(app, pinned_binary, lifecycle_host, tmp_path):
+def terminals(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch):
     program = subprocess.Popen(["sleep", "600"])
+    monkeypatch.setattr(_Host, "programs", [program])
     service = _Service(hc_core_socket_path(app.mobe_home), program.pid)
     supervisor = PrivateCoreSupervisor(
         app.mobe_home, lock=_lock(), cleanup=lambda _: (), acquirer=lambda: tmp_path / "hc",
@@ -187,6 +205,7 @@ def codex_worker(terminals, monkeypatch):
     monkeypatch.setattr(interface, "prepare_codex_terminals", lambda spec, **_: prepared)
     monkeypatch.setattr(interface, "create_member_carrier", lambda *args, **kwargs: carrier)
     programs = {role: subprocess.Popen(["sleep", "600"]) for role in ("app-server", "tui")}
+    monkeypatch.setattr(_Host, "programs", list(programs.values()))
     supervisor = app._member_terminal_supervisor
     run = supervisor.ensure_running_and_run_terminal
 
@@ -275,6 +294,42 @@ def test_an_unconfirmed_process_is_not_offered_for_ending(terminals, monkeypatch
         assert str(service.program.pid) not in str(refused.value) and "End process" not in str(refused.value)
 
 
+def test_a_codex_pair_read_as_another_launch_does_not_end_a_live_program(codex_worker, monkeypatch):
+    app, service, programs = codex_worker
+    process = app._harnesses.actor._records["codex:worker"].process
+    supervisor = app._member_terminal_supervisor
+    read, caller, reads, other = supervisor.member_roles_snapshot, threading.current_thread(), [], uuid4().hex
+
+    def later_reads_show_another_launch(keys):
+        rows = read(keys)
+        if threading.current_thread() is caller:
+            reads.append(True)
+        if threading.current_thread() is not caller or len(reads) == 1:
+            return rows
+        return tuple(replace(row, launch_id=other) for row in rows)
+
+    monkeypatch.setattr(supervisor, "member_roles_snapshot", later_reads_show_another_launch)
+    with pytest.raises(RuntimeError, match="Cannot verify.*restart the computer"):
+        process.stop()
+    assert not process._closed and process.directory.exists() and "terminal.kill" not in service.methods()
+
+    for program in programs.values():
+        program.kill()
+        program.wait()
+    process.stop()
+    assert process._closed
+
+
+def test_a_stop_waits_a_moment_for_a_killed_program(terminals, monkeypatch):
+    app, service, start = terminals
+    start("worker")
+    monkeypatch.setattr(_Host, "exit_delay", 0.3)
+
+    assert app.handle("agent.stop", {"name": "worker"})["ok"]
+
+    assert service.program.poll() is not None and _names(app) == []
+
+
 def test_stop_starts_the_service_once_and_the_program_is_gone(terminals):
     app, service, start = terminals
     start("worker")
@@ -292,6 +347,8 @@ def test_an_ended_program_beside_a_new_one_still_stops_without_a_start(terminals
     start("worker")
     server = service.servers[-1]
     (old,) = server._terminals.values()
+    service.program.kill()
+    service.program.wait()
     server._terminals["newer"] = replace(old, address="newer", pid=os.getpid(),
                                           labels={**old.labels, "mobe.launch_id": uuid4().hex})
     old.state = "finished"

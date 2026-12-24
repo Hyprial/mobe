@@ -409,6 +409,7 @@ def test_stale_exit_does_not_remove_replacement_pair(rig, adopted_pair):
     new_rows = tuple(replace(r, ref='new-' + r.ref, launch_id=generation) for r in rig.host.rows)
     old_rows = tuple(replace(r, evidence=TerminalEvidence.PROGRAM_ENDED) for r in rig.host.rows)
     rig.host.rows = (*new_rows, *old_rows)
+    rig.host.ended.add(old_rows[0].process_pid)
     assert not process.running and not rig.host.removed
     assert durable in rig.desired.load().harnesses
 

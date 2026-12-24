@@ -68,6 +68,7 @@ def interactive_member(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch
     from tests.daemon.harnesses.interactive.claude_connector.test_production import Supervisor
 
     supervisor = Supervisor()
+    supervisor.simulate_processes(monkeypatch)
     monkeypatch.setattr(members, 'member_supervisor', lambda _: supervisor)
     connector = MemberTerminalConnector(app, inbox=None, drain_member_turns=lambda: None,
                                         supervisor_for=members.member_supervisor)

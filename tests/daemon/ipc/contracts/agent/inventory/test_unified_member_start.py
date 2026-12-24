@@ -190,6 +190,7 @@ def test_default_interactive_member_handover(app, pinned_binary, lifecycle_host,
     from tests.daemon.harnesses.interactive.claude_connector.test_production import Supervisor
 
     supervisor = Supervisor()
+    supervisor.simulate_processes(monkeypatch)
     from mobe.core.app.terminals import members
 
     monkeypatch.setattr(members, 'member_supervisor', lambda _: supervisor)
