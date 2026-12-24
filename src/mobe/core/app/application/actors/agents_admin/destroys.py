@@ -94,7 +94,7 @@ class _DestroyRefusal(DaemonRequestError):
 
 
 _STARTING = "The Agent was not deleted: it is still starting. Wait until the start has ended, then delete it again."
-_UNSTOPPED = "The Agent was not deleted: a program of it did not stop. End that program, then delete the Agent again. If that is still refused, restart the daemon."
+_UNCONFIRMED = "The Agent was not deleted: it is not confirmed that its program has stopped. If it still runs, end it, then delete the Agent again. If that is still refused, restart the daemon."
 _TERMINAL = "The Agent was not deleted: the terminal service cannot be checked. Make sure it works, then delete the Agent again."
 
 
@@ -427,7 +427,7 @@ class _AgentDestroyMixin:
                 self._run_lifecycle_operation(operation)
             except DaemonRequestError as error:
                 stop_failed = error.code in (ipc_errors.HARNESS_IO_FAILED, ipc_errors.LIFECYCLE_OPERATION_TIMEOUT)
-                raise _DestroyRefusal(error.code, _UNSTOPPED, error.data) if deleting and stop_failed else error
+                raise _DestroyRefusal(error.code, _UNCONFIRMED, error.data) if deleting and stop_failed else error
             if deleting and harness is not None and harness.read_harness(f"{spec.harness}:{member}") is not None:
                 raise self._launch_refusal(harness, destroying.actor)
             stopped.append(f"{spec.harness}:{spec.name}")
@@ -438,7 +438,7 @@ class _AgentDestroyMixin:
     @staticmethod
     def _launch_refusal(harness: Any, actor: str) -> DaemonRequestError:
         late = harness is not None and harness.has_unstopped_process(actor)
-        return _DestroyRefusal(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED, _UNSTOPPED if late else _STARTING)
+        return _DestroyRefusal(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED, _UNCONFIRMED if late else _STARTING)
 
     def _settle_destroy_launches(self, agent: Agent) -> None:
         cells, harness = getattr(self, "_cell_reconcile_effects", None), getattr(self._harnesses, "actor", None)

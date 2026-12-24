@@ -23,9 +23,9 @@ from tests.daemon.cells.actor.actor_support import wait_until
 from tests.daemon.harnesses.agent_sdk.test_agent_sdk_force_stop import _IdleClient, _spec
 
 STARTING = "The Agent was not deleted: it is still starting. Wait until the start has ended, then delete it again."
-UNSTOPPED = (
-    "The Agent was not deleted: a program of it did not stop. End that program, then delete the Agent again. "
-    "If that is still refused, restart the daemon."
+UNCONFIRMED = (
+    "The Agent was not deleted: it is not confirmed that its program has stopped. "
+    "If it still runs, end it, then delete the Agent again. If that is still refused, restart the daemon."
 )
 TERMINAL = (
     "The Agent was not deleted: the terminal service cannot be checked. "
@@ -88,11 +88,13 @@ class _Late:
         return process
 
     def refused(self):
-        assert _refusal(self.slow.app) == ("LIFECYCLE_OPERATION_UNSETTLED", UNSTOPPED)
+        assert _refusal(self.slow.app) == ("LIFECYCLE_OPERATION_UNSETTLED", UNCONFIRMED)
         assert self.slow.sentinel.is_file() and self.harness.has_inflight_start("worker")
 
     def end(self, how):
-        self.may_stop = True
+        """The program ends by itself while its stop still fails, or the clean-up stops it."""
+
+        self.may_stop = how == "cleanup"
         if how == "own-exit":
             self.process.running = False
         self.collect()
@@ -206,14 +208,14 @@ def test_a_refused_deletion_says_that_a_running_program_did_not_stop(slow):
 
     process.stop = fail
     code, text = _refusal(slow.app)
-    assert text == UNSTOPPED and code in ERROR_CODES
+    assert text == UNCONFIRMED and code in ERROR_CODES
     assert process.running and slow.sentinel.is_file()
     process.stop = stop
     slow.finish()
 
 
 @pytest.mark.parametrize("code", ["HARNESS_IO_FAILED", "LIFECYCLE_OPERATION_TIMEOUT", "LIFECYCLE_MANAGER_UNAVAILABLE", "SUBMIT_OUTCOME_UNKNOWN"])
-def test_only_a_failed_stop_blames_a_program(slow, monkeypatch, code):
+def test_a_failure_that_leaves_the_stop_open_says_it_is_not_confirmed(slow, monkeypatch, code):
     slow.client.start(slow.spec)
 
     def fail(operation):
@@ -223,7 +225,7 @@ def test_only_a_failed_stop_blames_a_program(slow, monkeypatch, code):
     with monkeypatch.context() as fault:
         fault.setattr(slow.app, "_run_lifecycle_operation", fail)
         text = _refusal(slow.app)[1]
-        assert text == UNSTOPPED if stop_failed else text.startswith("Agent deletion did not complete")
+        assert text == UNCONFIRMED if stop_failed else text.startswith("Agent deletion did not complete")
     assert slow.sentinel.is_file()
     slow.finish()
 

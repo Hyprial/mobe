@@ -8,12 +8,14 @@
 #   handler is built is settled with ACTOR_RESTARTED_UNDELIVERED when it
 #   reaches that handler, and is never executed. Operations admitted after
 #   the replacement exists execute normally.
+# - A stop can still raise after its program has ended; the cached facts then say DEAD.
 """Per-process I/O ownership with cache-only facts for the Harness authority."""
 
 from __future__ import annotations
 
 import threading
 import time
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from functools import partial
 from uuid import uuid4
@@ -259,6 +261,10 @@ class ProcessOwner:
             # mutable exception/traceback objects in completion messages.
             with self._guard:
                 self._errors[operation.operation_id] = error
+            with suppress(Exception):
+                if type(operation.command) is StopProcess and (facts := self._read_facts()).liveness.state is ProcessLivenessState.DEAD:
+                    with self._guard:
+                        self._facts = facts
             raise
 
     def _operate(self, command):
