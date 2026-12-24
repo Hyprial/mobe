@@ -165,7 +165,6 @@ def _addressed_actor(services: Any) -> str:
 
 
 OWNER_SECRET_CAP_BYTES = 16384
-OWNER_KEY_NOT_LISTED_CODE = codes.PROVIDER_KEY_NOT_FOUND
 
 
 def read_owner_secret(services: Any, *, requested: bool, flag: str) -> str:

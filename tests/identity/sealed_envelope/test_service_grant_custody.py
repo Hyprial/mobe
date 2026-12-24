@@ -3,7 +3,6 @@ import base64
 import copy
 import json
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import pytest
 
 import mobe.identity as identity
@@ -90,34 +89,6 @@ def test_absent_revoked_and_host_keys_refuse(tmp_path, sealed):
     assert code_of(host.open_service_grant, envelope, **grant_fields) == ipc_errors.USER_KEY_UNBOUND
     keys.revoke()
     assert code_of(keys.open_service_grant, envelope, **grant_fields) == ipc_errors.USER_KEY_UNBOUND
-
-
-def test_open_sealed_still_requires_an_owner_key(tmp_path, sealed):
-    keys = store(tmp_path)
-    _, envelope = grant(sealed, keys.ensure())
-    with pytest.raises(TypeError):
-        keys.open_sealed(envelope)
-    assert code_of(keys.open_sealed, envelope, owner_key=None) == ipc_errors.USER_KEY_UNBOUND
-    other_owner = identity.ProviderKeys.OwnerKey("alice", "ed25519:" + "0" * 32, bytes(32))
-    assert code_of(keys.open_sealed, envelope, owner_key=other_owner) == ipc_errors.USER_KEY_UNBOUND
-
-
-def test_open_sealed_refuses_a_service_grant_and_vice_versa(tmp_path, sealed, vector):
-    keys = store(tmp_path)
-    grant_fields, envelope = grant(sealed, keys.ensure())
-    private = base64.b64decode(vector["ownerPrivate"])
-    signer = identity.ProviderKeys.SigningKey("bob", private)
-    public = Ed25519PrivateKey.from_private_bytes(private).public_key().public_bytes_raw()
-    owner_key = identity.ProviderKeys.OwnerKey("bob", vector["ownerKeyId"], public)
-    assert code_of(keys.open_sealed, envelope, owner_key=owner_key) in {
-        ipc_errors.PROVIDER_KEY_SIGNATURE_INVALID, ipc_errors.PROVIDER_KEY_UNSEAL_FAILED}
-    provider_header = {"v": 1, "alg": "A256GCM", "wrap": "X25519-HKDF-SHA256-A256GCM",
-                       "provider": "synthetic", "keyId": "pk_test", "owner": "bob",
-                       "dekVersion": 1, "createdAt": 1000}
-    provider_envelope = identity.ProviderKeys.seal(SECRET, header=provider_header,
-                                                   recipients=[keys.recipient()], signer=signer)
-    assert keys.open_sealed(provider_envelope, owner_key=owner_key) == SECRET
-    assert code_of(keys.open_service_grant, provider_envelope, **grant_fields) == ipc_errors.PAYLOAD_INVALID
 
 
 def test_open_service_grant_refusal_messages_are_value_free_and_not_sealing(tmp_path, sealed):

@@ -60,9 +60,7 @@ limits do not change existing write or launch semantics. Reads use the kernel
 private-file descriptor checks and never repair permissions. Enumeration is an
 observation, not an atomic snapshot or a lease against later local file changes.
 
-The method uses the existing local-operator IPC admission and authority gate.
-An `owner-keys`, damaged or injected alternate authority refuses this local
-file catalog; it cannot fall back to files behind an active alternate authority.
+The method uses the existing local-operator IPC admission.
 Existing entries can still be authorized with `agent.secret.grant`.
 
 `agent.secret.revoke` now has an HTTP declaration for the existing IPC handler:

@@ -306,8 +306,6 @@ Binding and refusals:
   another recipient, port, org or key fails.
 - Every opening failure is one value-free `PAYLOAD_INVALID`. No refusal carries
   key material, plaintext or parser text.
-- The provider-key profile shares the primitive but has its own wrap domain and
-  a signature; an envelope of one profile never opens as the other.
 
 ## Limits
 

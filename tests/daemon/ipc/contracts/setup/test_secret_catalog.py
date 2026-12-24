@@ -88,16 +88,6 @@ def test_linked_catalog_directory_is_not_followed(app, tmp_path):
     assert (target / path.name).exists()
 
 
-@pytest.mark.parametrize("gate", ["owner-keys", "bad"])
-def test_catalog_does_not_bypass_another_or_damaged_authority(app, gate):
-    save(app)
-    settings = app.mobe_home / "settings.json"
-    settings.write_text(json.dumps({"providerKeys": {"authority": gate}}))
-    with pytest.raises(DaemonRequestError) as caught:
-        invoke(app)
-    assert caught.value.code == ipc_errors.AGENT_SECRET_RESOLUTION_FAILED
-
-
 @pytest.mark.parametrize("origin", [None, "worker"])
 def test_catalog_requires_local_ipc_origin(app, origin):
     with pytest.raises(DaemonRequestError) as caught:
@@ -105,20 +95,11 @@ def test_catalog_requires_local_ipc_origin(app, origin):
     assert caught.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
 
 
-@pytest.mark.parametrize(
-    ("origin", "code", "message"),
-    [
-        ("worker", ipc_errors.LOCAL_OPERATOR_REQUIRED,
-         "provider key methods accept only a local operator over ipc"),
-        ("ipc", ipc_errors.AGENT_SECRET_RESOLUTION_FAILED, "Saved secret catalog is unavailable."),
-    ],
-)
-def test_catalog_direct_refusal_precedes_resolution(tmp_path, origin, code, message):
-    (tmp_path / "settings.json").write_text(json.dumps({"providerKeys": {"authority": "owner-keys"}}))
+def test_catalog_direct_refusal_precedes_resolution(tmp_path):
     with pytest.raises(DaemonRequestError) as caught:
-        secret_catalog(SimpleNamespace(mobe_home=tmp_path), {}, trusted_message_origin=origin)
-    assert caught.value.code == code
-    assert str(caught.value) == message
+        secret_catalog(SimpleNamespace(mobe_home=tmp_path), {}, trusted_message_origin="worker")
+    assert caught.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
+    assert str(caught.value) == "provider key methods accept only a local operator over ipc"
 
 
 def test_catalog_admits_an_agent_session(app, monkeypatch):

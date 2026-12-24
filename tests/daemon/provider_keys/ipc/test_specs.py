@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from mobe.core.edge.adapters.provider.provider_key_management import api
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY, MIGRATED_FAMILIES
 
 def _spec(name):
@@ -19,7 +18,7 @@ def test_user_family_is_migrated():
 
 
 @pytest.mark.parametrize(("name", "field"), [
-    (api.USER_PROVIDER_LOGIN, "secret"), ("user.provider.login.callback", "callbackUrl"),
+    ("user.provider.login", "secret"), ("user.provider.login.callback", "callbackUrl"),
 ])
 def test_secret_fields_are_write_only_single_line(name, field):
     schema = _spec(name).params_schema["properties"][field]

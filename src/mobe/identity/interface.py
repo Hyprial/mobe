@@ -6,7 +6,7 @@ if TYPE_CHECKING:
     from mobe.core.app.identity_facade.types import (
         update_user_provider_field_if_digest, AuthorizationMechanism, BINDING_URI_NAMESPACE, BINDING_URI_PREFIX, CLAIM_FIELDS,
         ClientTlsMaterial, DEVICE_CERTIFICATE_ROUTE, DeviceAuthorityConfig, DeviceTransportClient, ENVELOPE_VERSION, EncryptionKey, JoinIdentityError, JoinTokenLedger, MAX_REQUEST_BYTES,
-        MAX_RESPONSE_BYTES, OUTCOME_NOT_SENT, OUTCOME_REJECTED, OUTCOME_UNKNOWN, OrgMembership, OrgRef, PROFILE, ProviderKeys,
+        MAX_RESPONSE_BYTES, OUTCOME_NOT_SENT, OUTCOME_REJECTED, OUTCOME_UNKNOWN, OrgMembership, OrgRef, PROFILE,
         RETIRE_BINDING_ROUTE, SealedEnvelope, StagedTransportCredential, TailnetAuthorityBinding, TailnetAuthorityPin, TailnetCredentialAssociation, TailnetCredentialContext,
         TailnetCredentialError, TailnetCredentialOperation, TailnetCredentialWorkflow, TailnetCredentials, TailnetMember, TailnetMembership, TransportClientError, TransportCredential,
         TransportCredentialError, UserKey, binding_claims, binding_digest, binding_uri, canonical_binding_bytes, commit_transport_credential, load_client_tls_material, protected_section_for_path,
@@ -63,7 +63,6 @@ if TYPE_CHECKING:
     from mobe.core.edge.adapters.provider.provider_auth.actor._authority import ProviderAuthAuthority
     from mobe.core.edge.adapters.provider.provider_auth.helper import DeviceLoginRunner
 _FACADE_EXPORTS = {
-    'ProviderKeys': ('mobe.core.edge.adapters.provider.provider_keys', 'ProviderKeys'),
     'UserKey': ('mobe.core.domain.cells.kinds.user.user_key', 'UserKey'),
     'EncryptionKey': ('mobe.core.domain.cells.kinds.user.user_key.encryption', 'EncryptionKey'),
     'OrgRef': ('mobe.core.runtime.ports', 'OrgRef'),
@@ -450,7 +449,6 @@ def __dir__() -> list[str]:
 
 
 __all__ = [
-    'ProviderKeys',
     'SealedEnvelope',
     'UserKey',
     'EncryptionKey',

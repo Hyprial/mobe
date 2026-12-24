@@ -377,27 +377,21 @@ in-process-only sequence memory. UK-CAS and actual cross-device behavior stay
 BLOCKED/UNKNOWN until their approved prerequisites exist. Never use production
 login credentials or an existing organization to make this local slice pass.
 
-## Provider-key integration and refusal checks
+## Model-account and secret refusal checks
 
 Run `uv run pytest tests/daemon/provider_keys tests/identity/provider_keys
- tests/integration/provider_keys tests/shell/cli/provider
+ tests/shell/cli/provider
  tests/daemon/ipc/contracts/setup/test_internal_secret_fence.py` as one command.
-Keep the default provider authority `legacy`, HTTP exposure false and production
-signer disabled. A revoked grant refuses the whole owner-key launch. A corrupt
-legacy inventory returns `AGENT_ERROR`, never an empty successful list. Recheck
-trusted internal and public incarnation fences through grant and inventory reads,
-including foreign agents and an empty inventory after same-name replacement.
-Explicit allow/grant repair must verify the exact CAS snapshot and use a sequence
-above durable high-water; renew/revoke never repair implicitly. Test competing
-store/service instances, unavailable anchors, and a concurrently restored active
-slot with `replace=False`. Default daemon state-directory exclusivity limits the
-multi-instance trigger; local probes do not prove a default production exploit.
+A corrupt secret grant inventory returns `AGENT_ERROR`, never an empty successful
+list. Recheck trusted internal and public incarnation fences through grant and
+inventory reads, including foreign agents and an empty inventory after same-name
+replacement.
 
-The provider gate does not gate login's local UserKey initialization: login may
-create an unbound key in its selected isolated home/state after real device binding.
-Do not add a fabricated device identity, issuer, owner-home resolver or global gate
-just to satisfy these tests. Production issuance and cross-node signature/freshness
-acceptance remain unimplemented prerequisites, not established E2E results.
+Login may create an unbound UserKey in its selected isolated home/state after real
+device binding. Do not add a fabricated device identity, issuer, owner-home
+resolver or global gate just to satisfy these tests. Production issuance and
+cross-node signature/freshness acceptance remain unimplemented prerequisites, not
+established E2E results.
 
 ## Lark outage backfill
 

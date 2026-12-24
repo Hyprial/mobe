@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from functools import partial
 from typing import Any
 
-from mobe.kernel import HttpBinding, IdentityBinding, IdempotencySpec, MethodSpec
+from mobe.kernel import HttpBinding, IdentityBinding, IdempotencySpec, MethodSpec, ipc_errors
 from ...ports import ModelConfigurationPort
 from .schemas import CANCEL_PARAMS, CONFIGURE_PARAMS, ERRORS, GATEWAY_ERROR, MISSING_MODEL, RESULT, STATUS_PARAMS
 
@@ -34,9 +34,9 @@ CANCEL = MethodSpec(
 def admit(
     app: ModelConfigurationPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
 ) -> None:
-    from mobe.core.edge.adapters.provider.provider_key_management.interface import preauthorize
-
-    preauthorize(CONFIGURE.name, app, params, trusted_message_origin=trusted_message_origin)
+    ipc_errors.require_local_operator(
+        trusted_message_origin, "provider key methods accept only a local operator over ipc"
+    )
 
 
 def handle(

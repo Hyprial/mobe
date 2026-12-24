@@ -1,7 +1,6 @@
-"""Existing service-grant terms and provider-key imports projected through #163.
+"""Existing service-grant terms projected through #163.
 
-These path/line pairs replace the moved service-grant substring rules and the
-old daemon provider-key import pattern. Paths are relative to src/mobe.
+These path/line pairs replace the moved service-grant substring rules. Paths are relative to src/mobe.
 """
 
 SERVICE_GRANT_PROVIDER_LINES = (
@@ -32,23 +31,8 @@ SERVICE_GRANT_PROVIDER_LINES = (
     ('core/domain/cells/service_grants/service.py', '#   read_user_provider_value, so record decoding, route consistency, privacy'),
     ('core/domain/cells/service_grants/service.py', '    read_user_provider_value,'),
     ('core/domain/cells/service_grants/service.py', '        value = read_user_provider_value(home, entry_id, field_name)'),
-    ('core/edge/adapters/provider/provider_keys/envelope.py', 'sealed_envelope primitive; this module is the provider-key profile binding.'),
     ('kernel/impl/sealed_envelope/__init__.py', '"""Profile-parameterized sealed envelopes: provider keys (signed) and service grants (unsigned)."""'),
     ('kernel/impl/sealed_envelope/core.py', 'provider-key envelope. HKDF-SHA256 derives each wrapping key from the X25519'),
     ('kernel/impl/sealed_envelope/core.py', 'provider-key byte contract and must not change.'),
     ('kernel/impl/sealed_envelope/profile.py', 'provider-key refusals keep their codes.'),
-)
-
-_PROVIDER_KEY_MODULE = 'mobe.core.edge.adapters.provider.provider_key_management'
-
-PROVIDER_KEY_IMPORT_LINES = (
-    ('core/app/application/actors/agents_admin/registry_ops.py', f'from {_PROVIDER_KEY_MODULE}.legacy import LEGACY_SECRET_METHODS, NOT_HANDLED, dispatch as dispatch_legacy_secret'),
-    ('core/app/application/model_binding/configure/service.py', f'from {_PROVIDER_KEY_MODULE}.launch import launch_resolver'),
-    ('core/app/application/netendpoints/endpoints.py', f'    from {_PROVIDER_KEY_MODULE}.launch import launch_resolver'),
-    ('core/domain/cells/kinds/org/membership/owner_store.py', f'from {_PROVIDER_KEY_MODULE}.storage.local import ('),
-    ('core/domain/cells/kinds/org/membership/owner_store.py', f'from {_PROVIDER_KEY_MODULE}.storage.port import StaleWrite'),
-    ('core/edge/api/request_catalog/model/__init__.py', f'    from {_PROVIDER_KEY_MODULE}.interface import preauthorize'),
-    ('core/edge/api/request_catalog/registry.py', f'    from {_PROVIDER_KEY_MODULE}.interface import ('),
-    ('core/edge/api/request_catalog/registry.py', f'    from {_PROVIDER_KEY_MODULE}.examples import EXAMPLES as PROVIDER_KEY_EXAMPLES'),
-    ('core/edge/api/request_catalog/setup/__init__.py', f'    from {_PROVIDER_KEY_MODULE}.interface import ('),
 )

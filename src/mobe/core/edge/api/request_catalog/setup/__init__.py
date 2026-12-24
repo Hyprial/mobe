@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 from functools import partial
-from mobe.identity import ProviderKeys, SecretResolutionError
+from mobe.identity import SecretResolutionError
 from mobe.kernel import DaemonRequestError, ipc_errors
 from ...ports import SecretCatalogPort
 from ..agent import _legacy_agent_call
@@ -23,20 +23,14 @@ def secret_write(app: Any, params: Mapping[str, Any], *, method: str,
 
 def secret_catalog(app: SecretCatalogPort, params: Mapping[str, Any], *,
                    trusted_message_origin: str | None = None) -> dict[str, Any]:
-    from mobe.core.edge.adapters.provider.provider_key_management.interface import (
-        legacy_gate_closed as _gate_closed,
-        preauthorize,
-    )
+    from ..model import admit
 
-    preauthorize(SECRET_PROVIDER_LIST_SPEC.name, app, params,
-                 trusted_message_origin=trusted_message_origin)
+    admit(app, params, trusted_message_origin=trusted_message_origin)
     try:
-        if not _gate_closed(app):
-            raise SecretResolutionError("authority", "catalog", "inventory")
         rows = app.list_saved_secret_catalog(
             include_connections=params.get("connectionVersion") == 1,
         )
-    except (SecretResolutionError, ProviderKeys.Error):
+    except SecretResolutionError:
         raise DaemonRequestError(
             ipc_errors.AGENT_SECRET_RESOLUTION_FAILED, "Saved secret catalog is unavailable.",
         ) from None

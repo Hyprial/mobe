@@ -3,8 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from mobe.core.edge.adapters.provider.provider_key_management import api
-from mobe.core.edge.adapters.provider.provider_key_management.ipc import preauthorize
+from mobe.core.edge.api.request_catalog.model import admit
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError, ipc_errors
 
@@ -13,9 +12,9 @@ from tests.daemon.ipc.owner_topology.support import MANAGED_PEER, OPERATOR_SHELL
 from .conftest import KEY_ID, SECRET
 
 VALID = {
-    api.USER_PROVIDER_LOGIN: {"provider": "anthropic", "kind": "api-key", "secret": SECRET},
-    api.USER_PROVIDER_LIST: {},
-    api.USER_PROVIDER_LOGOUT: {"provider": "sample", "keyId": KEY_ID},
+    "user.provider.login": {"provider": "anthropic", "kind": "api-key", "secret": SECRET},
+    "user.provider.list": {},
+    "user.provider.logout": {"provider": "sample", "keyId": KEY_ID},
 }
 METHODS = sorted(VALID)
 
@@ -64,10 +63,10 @@ def test_an_agent_session_reaches_the_service(operator_app, service, method, pee
     assert len(service.calls) == 1
 
 
-def test_preauthorize_reads_only_the_origin():
-    preauthorize(api.USER_PROVIDER_LIST, None, {"actor": "agent:a"}, trusted_message_origin="ipc")
+def test_admit_reads_only_the_origin():
+    admit(None, {"actor": "agent:a"}, trusted_message_origin="ipc")
     with pytest.raises(DaemonRequestError) as caught:
-        preauthorize(api.USER_PROVIDER_LIST, None, {}, trusted_message_origin="worker")
+        admit(None, {}, trusted_message_origin="worker")
     assert caught.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
 
 

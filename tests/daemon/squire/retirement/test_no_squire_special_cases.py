@@ -28,8 +28,6 @@ PROVIDER_GRANT_SITES = {
     "core/domain/cells/kinds/agent/registry/secret_grants/__init__.py": (
         "grant_secret", "self._db.execute",
     ),
-    "core/edge/adapters/provider/provider_key_management/legacy.py": ("_grant", "service.allow"),
-    "core/edge/adapters/provider/provider_key_management/ops/grants.py": ("allow", "commit"),
     "core/runtime/ports/model_provider/selection.py": ("pi_provider_environment", "require_deepseek_key"),
 }
 

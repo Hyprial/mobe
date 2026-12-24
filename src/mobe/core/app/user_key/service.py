@@ -1,22 +1,17 @@
 """Daemon-only signer; U1 ships no active production purpose or trust source."""
 from __future__ import annotations
 
-import base64
-import binascii
 import hashlib
 import math
-import re
 import threading
 import time
 from types import MappingProxyType
 from uuid import uuid4
 
-from mobe.identity import ProviderKeys, UserKey
+from mobe.identity import UserKey
 from mobe.kernel import ipc_errors
 from .audit import Audit
 from .policy import Caller, RateLimiter, authorize
-
-_OPERATION = re.compile(r"[a-z][a-z0-9-]{0,31}/[a-z][a-z0-9-]{0,31}")
 
 
 class Signer:
@@ -112,43 +107,3 @@ class Signer:
             raise UserKey.Error(ipc_errors.USER_KEY_UNBOUND)
         if trust.expires_at <= now:
             raise UserKey.Error(ipc_errors.USER_KEY_BINDING_EXPIRED)
-
-    def signing_key(self, operation: str) -> ProviderKeys.SigningKey:
-        """Owner Ed25519 key for one daemon-internal owner-record operation.
-
-        The caller is the daemon itself, after its own operator-only admission, so
-        the U1 caller/purpose registry does not apply; every activation gate of
-        sign() does (supported store, signable record, enabled, bound, trusted,
-        fresh). One audit row records the operation label and decision, never key
-        material or payloads. The returned key lives only in the caller's memory.
-        """
-        with self._lock:
-            now = self.clock()
-            valid = isinstance(operation, str) and _OPERATION.fullmatch(operation) is not None
-            row = {"ts": int(now * 1000), "requestId": uuid4().hex, "owner": self.store.owner,
-                   "keyId": None, "purpose": operation if valid else None, "kind": None,
-                   "domain": None, "payloadSha256": None, "org": None, "target": None,
-                   "caller": {"class": "daemon", "actor": "daemon", "sessionRefSha256": None, "pid": None},
-                   "decision": "refused", "code": None}
-            key_id = None
-            try:
-                if not valid:
-                    raise UserKey.Error(ipc_errors.PURPOSE_UNKNOWN)
-                record = self.store.load_for_signing()
-                key_id = record.key_id
-                self._require_trusted(record, now)
-                if not isinstance(self.store.subject, str) or not self.store.subject:
-                    raise UserKey.Error(ipc_errors.USER_KEY_UNBOUND)
-                try:
-                    raw = base64.b64decode(record.private_key, validate=True)
-                except (binascii.Error, ValueError, TypeError):
-                    raise UserKey.Error(ipc_errors.USER_KEY_QUARANTINED) from None
-                if len(raw) != 32:
-                    raise UserKey.Error(ipc_errors.USER_KEY_QUARANTINED)
-            except UserKey.Error as error:
-                row.update(keyId=key_id, code=error.code)
-                self.audit.append(row)
-                raise
-            row.update(keyId=key_id, decision="signed")
-            self.audit.append(row)
-            return ProviderKeys.SigningKey(owner=self.store.subject, private_key=raw)

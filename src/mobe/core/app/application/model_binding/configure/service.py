@@ -11,7 +11,6 @@ from mobe.core.app.application.actors.cell_admin.service import _resolve_agent
 from mobe.core.runtime.agent.desired_state.bindings.models import Configuration, ModelBindingError, text
 from mobe.core.runtime.agent.model_routes.connection import select_secret
 from mobe.core.edge.adapters.harness.pi.bindings.errors import PiModelBindingError
-from mobe.core.edge.adapters.provider.provider_key_management.launch import launch_resolver
 from ..admission import intent_digest, require_terminal_support
 from .cell import refuse
 from .coordinator import Coordinator
@@ -62,7 +61,6 @@ def authorize(app, agent, config):
         secrets = resolve_agent_secrets(
             registry=app._agent_registry, mobe_home=app.mobe_home,
             agent_name=agent.actor,
-            owner_secrets=launch_resolver(app, registry=app._agent_registry),
         )
         select_secret(config, secrets)
     except PiModelBindingError as error:

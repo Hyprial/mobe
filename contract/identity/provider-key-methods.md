@@ -70,28 +70,7 @@ The current schemas and examples are in `contract/daemon-request/openapi.json`.
 The daemon returns `METHOD_NOT_FOUND` for `agent.provider.allow`, `agent.provider.revoke`,
 `agent.provider.status`, `agent.provider.logout` and `agent.secret.provider-write`.
 The previous declarations are recorded in `docs/design/provider-key-contract-freeze-2026-11-03.md`.
-Existing grants and saved keys still participate in worker launch. Record and envelope
-formats are in `contract/identity/provider-keys.md`.
-
-## Authority gate (freeze §8.7)
-
-The freeze names the switch `provider_keys.authority`; that is its logical name. It is
-persisted in `H/settings.json` as the camelCase section `providerKeys` with key
-`authority` (like `forwarding`):
-
-```json
-{"providerKeys": {"authority": "owner-keys"}}
-```
-
-One reader, `mobe.core.edge.adapters.provider.provider_key_management.storage.gate.authority`, serves managed-worker launch injection and the legacy `agent.secret.*` adapter. It is read
-on every use, never cached, and has no environment override and no writer.
-
-| `settings.json` | Authority |
-| --- | --- |
-| no home, no file, no `providerKeys` section, or no `authority` key | `legacy` |
-| `authority` exactly `"legacy"` or `"owner-keys"` | that value |
-| unreadable or non-JSON file, non-object top level or section, any other value | refused, `PROVIDER_STORE_UNAVAILABLE` |
-| a top-level `provider_keys`, `provider_keys.authority` or `providerKeys.authority` key (the logical name spelled literally) | refused, `PROVIDER_STORE_UNAVAILABLE` |
-
-On a refused gate, launch reports `AGENT_SECRET_RESOLUTION_FAILED`, and the
-legacy `agent.secret.*` adapter applies its §8.5 mapping.
+The local provider-key store behind those methods has been removed. A `providerKeys` section in
+`H/settings.json` is ignored, and files the store wrote under `H/state/provider-keys/` are neither
+read nor deleted. Agent secret grants and saved user-provider entries still participate in worker
+launch; see `contract/identity/agent-secret-store.md`.

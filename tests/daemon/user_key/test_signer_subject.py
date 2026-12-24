@@ -280,14 +280,12 @@ def test_a_signer_cached_before_a_revocation_stops_signing_at_once(world):
     signer = signer_for(world.app)
     signer.enabled = True
     signer.trust = lambda record: UserKey.Trust(record.public_key, signer.clock() + 3600, 1)
-    assert signer.signing_key("test/sign").private_key
     assert local_signing_identity(world.app)
     world.store.apply_revocations(frozenset({key_id}))
     assert signer_for(world.app) is signer
-    for sign in (lambda: signer.signing_key("test/sign"), lambda: local_signing_identity(world.app)):
-        with pytest.raises(UserKey.Error) as refused:
-            sign()
-        assert refused.value.code == "USER_KEY_UNBOUND"
+    with pytest.raises(UserKey.Error) as refused:
+        local_signing_identity(world.app)
+    assert refused.value.code == "USER_KEY_UNBOUND"
     record = json.loads(world.key.read_text())
     assert record["state"] == "retired" and "privateKey" not in record
 

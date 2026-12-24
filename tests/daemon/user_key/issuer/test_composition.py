@@ -1,4 +1,3 @@
-import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from threading import Event, current_thread
@@ -12,11 +11,10 @@ from mobe.core.app.user_key import ipc
 from mobe.core.domain.cells.kinds.user.interface import DeviceEvent
 from mobe.core.domain.cells.kinds.user.user_key import store as signing
 from mobe.core.domain.cells.ports import CellIdentity
-from mobe.core.edge.adapters.provider.provider_key_management import context as provider_context
-from mobe.identity import ProviderKeys, UserKey, device_record_path
-from mobe.kernel import MachineIdentity, ProcessFileLock, atomic_json_write, ipc_errors
+from mobe.identity import UserKey, device_record_path
+from mobe.kernel import MachineIdentity, ProcessFileLock, ipc_errors
 
-from test_recovery import A, B, ISSUER, OWNER, SUBJECT, initialize_issuer_home, issuer_state, save_revocations, signing_app, store
+from test_recovery import A, ISSUER, OWNER, SUBJECT, initialize_issuer_home, issuer_state, save_revocations, signing_app, store
 
 
 @pytest.fixture(params=[A, MachineIdentity("absent", "test", "test-fallback")], ids=["known", "absent"])
@@ -94,38 +92,6 @@ def test_first_read_can_recover_without_restart(tmp_path, home_and_device, monke
         assert relay.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
         assert getattr(app, "_user_key_signer", None) is None
         assert not lock.exists() and not (keys.root / "audit.jsonl").exists()
-    assert_already_usable(app, device, original, key_file, before)
-
-
-@pytest.mark.parametrize("cache_matches_after_failure", [False, True], ids=["retry", "reuse"])
-def test_provider_refresh_keeps_valid_signer(tmp_path, home_and_device, monkeypatch, reading, cache_matches_after_failure):
-    home, device = home_and_device
-    root = tmp_path / "state"
-    app = signing_app(home, root)
-    settings_path = home / "settings.json"
-    settings = json.loads(settings_path.read_text())
-    settings["providerKeys"] = {"authority": "owner-keys"}
-    atomic_json_write(settings_path, settings)
-    keys = store(root, device, reading)
-    keys.mark_bound(keys.ensure()["keyId"])
-    original = keys.status()
-    key_file = keys.root / "key.json"
-    before = key_file.read_bytes()
-    initial = reading if cache_matches_after_failure else MachineIdentity("unreadable", "test", None)
-    refresh = B if cache_matches_after_failure else reading
-    with monkeypatch.context() as patch:
-        patch.setattr(ipc, "machine_identity", lambda: initial)
-        cached = ipc.signer_for(app)
-    with monkeypatch.context() as patch:
-        patch.setattr(ipc, "machine_identity", lambda: refresh)
-        patch.setattr(ipc, "read_onboarding_identity", refuse_read)
-        with pytest.raises(ProviderKeys.Error) as refused:
-            provider_context.service_for(app)
-        assert refused.value.code == ipc_errors.PROVIDER_STORE_UNAVAILABLE
-        assert app._user_key_signer is cached
-        assert_same_file(key_file, before)
-    provider_context.service_for(app)
-    assert (app._user_key_signer is cached) == cache_matches_after_failure
     assert_already_usable(app, device, original, key_file, before)
 
 
