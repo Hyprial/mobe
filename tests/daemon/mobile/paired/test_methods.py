@@ -113,6 +113,16 @@ def test_each_capability_is_decided_alone(app: PhoneApp) -> None:
     assert "capabilities" not in phone.hello("unknown-future")[1]
 
 
+def test_the_phones_session_and_its_subscription_see_one_catalog(app: PhoneApp) -> None:
+    """The phone refuses a subscription whose digest is not the one of its session."""
+
+    phone = Phone(app)
+    subscription = (CAPABILITY_SERVER_STREAM, CAPABILITY_METHOD_METADATA)
+    session = phone.hello(*subscription, "owner-name")[1]
+    assert phone.hello(*subscription)[1]["catalogDigest"] == session["catalogDigest"]
+    assert phone.hello(CAPABILITY_SERVER_STREAM)[1]["catalogDigest"] != session["catalogDigest"]
+
+
 def test_a_method_added_to_the_page_needs_no_entry_for_the_phone(app: PhoneApp, monkeypatch: pytest.MonkeyPatch) -> None:
     from dataclasses import replace
 
