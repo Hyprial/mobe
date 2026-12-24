@@ -142,6 +142,10 @@ def _cli_env(tmp_path: Path, state_dir: Path) -> dict[str, str]:
     }
 
 
+def _auth_status(token_status: str) -> dict[str, Any]:
+    return {"appId": "cli_a", "identities": {"user": {"status": "ready", "tokenStatus": token_status}}}
+
+
 def _reauth_runner(responses: list[dict[str, Any]]) -> Any:
     queue = list(responses)
 
@@ -230,7 +234,7 @@ def test_lark_auth_check_and_complete_against_legacy_registry_then_restart(
     server = _RegistrySocketServer(state_dir / "daemon.sock", _make_registry(_LEGACY_SEND_B0AE2E0, handler))
     server.start()
     try:
-        expired_status = {"ok": True, "data": {"appId": "cli_a", "user": {"status": "ready", "tokenStatus": "expired"}}}
+        expired_status = _auth_status("expired")
         device_flow = {"device_code": "dc-1", "verification_uri_complete": "https://example.invalid/click", "expires_in": 600}
 
         monkeypatch.setattr(reauth, "make_cli_runner", lambda _exe: _reauth_runner([expired_status, device_flow]))
@@ -274,7 +278,7 @@ def test_lark_auth_check_and_complete_against_legacy_registry_then_restart(
         assert len(outbound_posts) == 1
 
         server.registry = _make_registry(_LEGACY_SEND_B0AE2E0, handler)
-        ready_status = {"ok": True, "data": {"appId": "cli_a", "user": {"status": "ready", "tokenStatus": "valid"}}}
+        ready_status = _auth_status("valid")
         monkeypatch.setattr(reauth, "make_cli_runner", lambda _exe: _reauth_runner([{"ok": True}, ready_status]))
         complete_human = CliRunner().invoke(_cli_root_app, ["adapter", "user-auth", "complete"])
         assert complete_human.exit_code == 0, complete_human.output
@@ -331,7 +335,7 @@ def test_ambiguous_route_invalid_argument_is_not_mistaken_for_stale_daemon(
     monkeypatch.setattr(lark_auth, "_lark_auth_state_path", lambda: state_path)
     monkeypatch.setattr(lark_auth, "_canonical_lark_auth_state_path", lambda: state_path)
     monkeypatch.setattr(lark_auth, "_local_operator_identity", lambda: "user:op")
-    expired = {"ok": True, "data": {"appId": "cli_a", "user": {"status": "ready", "tokenStatus": "expired"}}}
+    expired = _auth_status("expired")
     flow = {"device_code": "dc-x", "verification_uri_complete": "https://example.invalid/x", "expires_in": 600}
     monkeypatch.setattr(reauth, "make_cli_runner", lambda _exe: _reauth_runner([expired, flow]))
     timer_rec = lark_auth._lark_auth_timer_check()
@@ -368,11 +372,12 @@ def test_current_registry_boundary_cli_args_never_trigger_restart_hint(
     state_dir.mkdir()
     server_calls: list[dict[str, Any]] = []
 
-    def current_handler(params: dict[str, Any]) -> dict[str, Any]:
+    def current_handler(_app: Any, params: Any, *, trusted_message_origin: str | None = None) -> Any:
         server_calls.append(dict(params))
         raise DaemonRequestError(ipc_errors.ATTACHMENT_PATH_REFUSED, f"refused: {params.get('route')}")
 
     server = _RegistrySocketServer(state_dir / "daemon.sock", _make_registry(CURRENT_SEND, current_handler))
+    server.start()
     try:
         res = subprocess.run(
             [mobe_bin, *cli_args, "--json"],
@@ -380,17 +385,17 @@ def test_current_registry_boundary_cli_args_never_trigger_restart_hint(
             capture_output=True, text=True, timeout=20.0, check=False,
         )
         assert res.returncode == 1
-        if expect_zero_requests:
-            assert server_calls == []
+        sends = [frame for frame in server.requests if frame["method"] == "adapter.routes.send"]
+        assert len(sends) == len(server_calls) == (0 if expect_zero_requests else 1)
         combined = res.stdout + res.stderr
         assert "mobe daemon restart" not in combined
         assert "older than this command" not in combined
         lines = [line for line in res.stdout.splitlines() if line.strip()]
-        if lines:
-            body = json.loads(lines[0])
-            assert body["ok"] is False
-            data = body.get("data")
-            if isinstance(data, dict):
-                assert "mobe daemon restart" not in (data.get("nextSteps") or ())
+        assert len(lines) == 1
+        body = json.loads(lines[0])
+        assert body["ok"] is False
+        expected = ipc_errors.INVALID_ARGUMENT if expect_zero_requests else ipc_errors.ATTACHMENT_PATH_REFUSED
+        assert body["code"] == expected
+        assert ("must not be empty" in body["error"]) is expect_zero_requests
     finally:
         server.stop()

@@ -274,7 +274,7 @@ def _require_message(
 ) -> list[str] | None:
     """``MESSAGE`` is required unless ``--route`` is given (same post-option rule as ``_require_targets``)."""
 
-    if ctx.resilient_parsing or value or ctx.params.get("route"):
+    if ctx.resilient_parsing or value or ctx.params.get("route") is not None:
         return value
     raise MissingParameter(ctx=ctx, param=param)
 
@@ -289,7 +289,9 @@ def _require_targets(
     Typer's own missing-option usage error.
     """
 
-    if ctx.resilient_parsing or value or is_group(ctx.params.get("conversation")) or ctx.params.get("route"):
+    if ctx.resilient_parsing or value or ctx.params.get("route") is not None:
+        return value
+    if is_group(ctx.params.get("conversation")):
         return value
     raise MissingParameter(ctx=ctx, param=param)
 
