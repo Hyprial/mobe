@@ -367,11 +367,14 @@ impl QueryGuard {
     }
 
     fn when_open(&self, call: impl FnOnce() -> TransportResult<()>) -> Option<TransportResult<()>> {
-        let close = self
-            .native_close
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if !matches!(*close, NativeClose::Ready) || self.session.is_closed() {
+        let open = {
+            let close = self
+                .native_close
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            matches!(*close, NativeClose::Ready) && !self.session.is_closed()
+        };
+        if !open {
             return None;
         }
         Some(call())

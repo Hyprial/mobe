@@ -241,3 +241,42 @@ fn the_per_handler_limit_survives_replay() {
     other.close();
     owner.close(Some(WAIT)).unwrap();
 }
+
+#[test]
+fn a_blocked_reply_does_not_delay_forced_close() {
+    let (owner, native) = quick_rebuild_owner();
+    let (query_sent, query_received) = channel();
+    let queryable = native
+        .session
+        .declare_queryable("blocked-reply")
+        .callback(move |query| query_sent.send(query).unwrap())
+        .wait()
+        .unwrap();
+    let replies = submit(&native.session, "blocked-reply");
+    let query = query_received.recv_timeout(WAIT).unwrap();
+    let guard = QueryGuard::new(
+        query,
+        native.events.clone(),
+        native.session.clone(),
+        Arc::clone(&native.native_close),
+    );
+    let (entered, waiting) = channel();
+    let (release, blocked) = channel::<()>();
+    let blocked = Mutex::new(blocked);
+    let worker = thread::spawn(move || {
+        guard.when_open(|| {
+            entered.send(()).unwrap();
+            let _ = blocked.lock().unwrap().recv();
+            Ok(())
+        })
+    });
+    waiting.recv_timeout(WAIT).unwrap();
+
+    owner.recover().unwrap();
+
+    release.send(()).unwrap();
+    assert_eq!(worker.join().unwrap(), Some(Ok(())));
+    expect_drop(replies);
+    let _ = queryable.undeclare().wait();
+    owner.close(Some(WAIT)).unwrap();
+}
