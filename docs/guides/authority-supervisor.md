@@ -62,7 +62,7 @@ with the document as it is.
   session cannot be resumed, nothing is stopped: a policy change leaves the
   previous policy running and the cell `degraded`. A `kind` in the document
   that differs from the running harness is refused before anything is
-  stopped (switch harnesses with `mobe agent start --harness`): the agent
+  stopped (switch harnesses with `mobe agent start <harness> --name <name>`): the agent
   keeps running and the cell is `degraded` until the document is reverted.
 - Reconcile manages only members declared in `cell.members`; a claude
   agent's own member is declared by the template seed. At daemon start it

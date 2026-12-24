@@ -237,7 +237,7 @@ I6-4 只删除公开的 `authority.*` 写/读面；独立的 `authority_service`
   不会再以 agent URI 另起第二个。会话无法续用时什么都不停止：旧策略继续运行，
   cell 为 `degraded`。文档里的 `kind` 与正在运行的 harness 不同会在停止任何东西之前被拒绝，
   agent 继续运行、cell 为 `degraded`，直到文档改回；切换请用
-  `mobe agent start --harness`。新配置失败（策略未确认、`model` 变更起不来）时，
+  `mobe agent start <harness> --name <name>`。新配置失败（策略未确认、`model` 变更起不来）时，
   reconcile 以失败前运行的配置与策略重新拉起同一个 harness，成员不再接新工作、cell 为
   `degraded`。重启时不删除 desired-state 行，daemon 在停与启之间被杀，下次启动会恢复该
   agent；重拉也失败时 agent 停下、成员为 `failed`，直到下次启动、改变其配置的修订或

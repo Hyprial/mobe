@@ -206,11 +206,6 @@ export function providerGrantDetail(grant: AgentProviderGrantView): string {
   return parts.join(' · ');
 }
 
-/** CLI line that grants this agent a provider key (owner-side action). */
-export function providerAllowHint(agentId: string): string {
-  return `mobe agent provider allow --actor ${agentId} --provider <provider>`;
-}
-
 /** The capability-grant list command this section mirrors (agent grant, not agent secret). */
 export function capabilityGrantListHint(agentId: string): string {
   return `mobe agent grant ${agentId} list`;

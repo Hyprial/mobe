@@ -211,6 +211,12 @@ def matches_member(row, name, member):
     return target == name
 
 
+def running_in_terminal(name, member=None):
+    """The refusal for a member whose terminal is already open, with the command that opens it."""
+    option = "" if member in (None, name) else f" --member {quote(member)}"
+    return f"Member already running. Use 'mobe agent tui attach {quote(name)}{option}' to open its terminal."
+
+
 def _running_member_message(harnesses, row, previous_rows):
     actor = getattr(harnesses, "actor", None)
     if actor is not None:
@@ -220,7 +226,7 @@ def _running_member_message(harnesses, row, previous_rows):
     if incumbent is None or not matches_member(row, incumbent.name, incumbent.member):
         return "Member already running."
     if not incumbent.headless:
-        return "Member already running. Use 'mobe agent tui attach' to open its terminal."
+        return running_in_terminal(incumbent.name, incumbent.member)
     return (
         f"Member {incumbent.member or incumbent.name} is already running on {incumbent.harness}. "
         f"Run 'mobe agent stop {incumbent.name}' before starting it again. "
@@ -366,7 +372,7 @@ def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_dead
     ):
         raise DaemonRequestError(
             AgentAlreadyRunning.code,
-            "Member already running. Use 'mobe agent tui attach'.",
+            running_in_terminal(spec.name, spec.member),
         )
     raise DaemonRequestError(
         ipc_errors.TERMINAL_STILL_FINISHING,

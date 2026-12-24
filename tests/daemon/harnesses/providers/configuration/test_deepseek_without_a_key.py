@@ -16,7 +16,7 @@ from mobe.core.app.application.model_binding.admission import pin
 from mobe.core.app.application.model_binding.configure.service import gateway_binding
 from mobe.core.edge.adapters.harness.codex.interface import prepare_codex_terminal
 from mobe.core.runtime.ports.interface import (
-    AgentProviderCredentialMissing, claude_provider_environment, pi_provider_environment,
+    AgentProviderCredentialMissing, claude_provider_environment, codex_provider_configuration, pi_provider_environment,
 )
 from mobe.kernel import DaemonRequestError, HarnessLaunchSpec
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import rig as rig
@@ -46,6 +46,17 @@ def test_a_codex_terminal_is_told_to_take_a_magpie_model(tmp_path) -> None:
 
     text = str(refused.value)
     assert MAGPIE in text and _names_no_key_step(text) and "sign-in" not in text
+
+
+@pytest.mark.parametrize("member", [None, "harness"])
+def test_codex_without_a_key_names_the_refused_member(member) -> None:
+    spec = HarnessLaunchSpec("codex", "worker", member=member, model_provider="deepseek")
+
+    with pytest.raises(AgentProviderCredentialMissing) as refused:
+        codex_provider_configuration(spec, {}, allow_legacy_home_fallback=False)
+
+    assert MAGPIE in str(refused.value)
+    assert ("add --member harness" in str(refused.value)) is (member is not None)
 
 
 def test_claude_gets_the_same_text_as_codex() -> None:

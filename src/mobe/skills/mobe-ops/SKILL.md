@@ -363,7 +363,7 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
 - `mobe agent attach <name> --json` / `mobe agent detach <name> --json`
   — 把一个不由 daemon 托管的外部 harness（如云端 Claude Code 会话）接成 agent：登记身份，
   记录 `custody=external`，agent cell 只有这一个 harness 成员。daemon 不启动、不恢复、不停止它，
-  也不绑定默认 routine；`mobe agent start <name>`（及 lifecycle 启动/恢复/routine 唤醒）对它一律
+  也不绑定默认 routine；`mobe agent start <harness> --name <name>`（及 lifecycle 启动/恢复/routine 唤醒）对它一律
   `INVALID_ARGUMENT` 拒绝；`agent create` 不接受 `custody` capability（只有 attach 能写）。
   消息照常进它的收件箱。同名重复 attach 不变（`changed:false`）；
   已被 daemon 托管的同名 agent 拒绝（`AGENT_EXISTS`）。detach 只移除 harness 成员，
@@ -386,7 +386,7 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   本片只记账与格式校验，不限制运行权限，不代替 secret grant，也不证明调用方身份；执行者记为本机 host owner。
 - `mobe agent teleport <name> --to <node> [--dry-run | --yes] [--json]`
   — **暂时不可用**：正在改造。任何调用（含 `--dry-run`）都以 `TELEPORT_RUNTIME_UNSUPPORTED` 拒绝，不询问，agent 保持原样。
-  升级前没搬完的，在两台设备上各运行 `mobe agent list` 核对：只有一台有，就留那台，在那台 `mobe agent start <name>`；两边都有，
+  升级前没搬完的，在两台设备上各运行 `mobe agent list` 核对：只有一台有，就留那台，在那台 `mobe agent start <harness> --name <name>`；两边都有，
   先在其中一台启动，确认对话和文件齐全后，再在另一台 `mobe agent destroy <name>`；拿不准就两边都不删，也不要同时启动。
   留下的那台上，原本启用的 routine 可能还是暂停状态，用 `mobe routine resume <name>` 恢复。
 - **每个 agent 自己的非模型凭据**:`mobe agent secret set/rotate/list/history/remove`

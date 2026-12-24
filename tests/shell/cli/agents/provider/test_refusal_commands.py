@@ -2,7 +2,7 @@
 
 The texts are produced by the daemon and the command line parser is never asked, so
 a wrong option order stays unseen until a user types it.  Here the real parser reads
-each command; nothing is run.  ``agent start`` passes unknown options on to the
+each command; nothing is run.  The guides and the operator skill are read the same way.  ``agent start`` passes unknown options on to the
 program, so a command is accepted only when nothing is left over.
 """
 
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import shlex
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -19,6 +20,7 @@ from typer.main import get_command
 from mobe.cli.commands.agent.provider.commands import seed_new_agent
 from mobe.cli.runtime import entry
 from mobe.core.app.application.actors.agent_start import preflight
+from mobe.core.app.composition.cells.own_member.effects import switch_step
 from mobe.core.runtime.ports.interface import (
     AgentProviderCredentialMissing, TerminalProviderUnsupported, pi_provider_environment,
     require_usable_model_choice, validate_model_selection,
@@ -28,7 +30,7 @@ from mobe.kernel import HarnessLaunchSpec
 COMMAND = re.compile(r"mobe agent [^'(),.;\n]+")
 SHOWN = {
     "agent args clear", "agent create", "agent model configure", "agent provider login",
-    "agent secret remove", "agent secret revoke", "agent start",
+    "agent secret remove", "agent secret revoke", "agent start", "agent tui attach",
 }
 
 
@@ -77,6 +79,8 @@ def _texts(monkeypatch, tmp_path) -> list[str]:
         _refusal(harness="claude", args=("--model", "deepseek-flash")),
         _refusal(harness="agy", args=("--provider", "google")),
         _secrets(monkeypatch), str(pi.value), *(line for hint in hints for line in hint),
+        preflight.running_in_terminal("worker"), preflight.running_in_terminal("my worker", "harness"),
+        switch_step("codex", "worker"),
         preflight._secret_refusal(None, None, HarnessLaunchSpec("claude", "worker", False), logical=False),
     ]
 
@@ -93,6 +97,17 @@ def test_the_command_line_accepts_every_command_of_a_refusal(monkeypatch, tmp_pa
     assert wrong == {}
     assert accepted == SHOWN
     validate_model_selection("claude", "anthropic", "sonnet")
+
+
+@pytest.mark.parametrize("page", [
+    "src/mobe/skills/mobe-ops/SKILL.md", "docs/guides/cell-authority-migration.md", "docs/guides/authority-supervisor.md",
+])
+def test_the_command_line_accepts_every_start_a_page_shows(page) -> None:
+    text = (Path(__file__).parents[5] / page).read_text(encoding="utf-8")
+    shown = re.findall(r"`(mobe agent (?:start|tui attach) [^`]+)`", text)
+    assert shown
+    for command in shown:
+        assert _parse(re.sub(r"<[^>]+>", "worker", command)) in {"agent start", "agent tui attach"}
 
 
 @pytest.mark.parametrize("command", [

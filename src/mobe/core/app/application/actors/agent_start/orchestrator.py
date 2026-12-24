@@ -87,6 +87,7 @@ def _retire_superseded_harnesses(app, sources, agent):
 def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained, exclude_stored_pi_approval):
     from mobe.core.edge.api import invoke_registered_request
     from . import _with_harness
+    from .preflight import running_in_terminal
 
     if spec.session_ref is not None:
         if agent is None:
@@ -109,7 +110,7 @@ def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained
         ):
             raise DaemonRequestError(
                 error.code,
-                "Member already running. Use 'mobe agent tui attach'.",
+                running_in_terminal(spec.name, spec.member),
                 error.data,
             ) from error
         raise

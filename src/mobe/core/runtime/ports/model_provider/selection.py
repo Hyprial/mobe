@@ -404,21 +404,21 @@ def _pi_auth_key(root: Path, provider: str = DEEPSEEK_PROVIDER) -> str | None:
 
 
 def require_deepseek_key(
-    environment: Mapping[str, str], *, allow_legacy_home_fallback: bool = True
+    environment: Mapping[str, str], *, allow_legacy_home_fallback: bool = True, member_step: str = ""
 ) -> str:
-    """Return the DeepSeek key or fail without including it in the error."""
+    """Return the DeepSeek key or fail without including it in the error, which *member_step* completes."""
 
     key = environment.get(DEEPSEEK_API_KEY_ENV, "").strip()
     if key:
         return key
     if not allow_legacy_home_fallback:
-        raise AgentProviderCredentialMissing(_DEEPSEEK_WITHOUT_KEY)
+        raise AgentProviderCredentialMissing(_DEEPSEEK_WITHOUT_KEY + member_step)
     home = Path(environment.get("HOME") or Path.home())
     for root in (home / ".pi" / "agent", home / "my-pi-setup" / "agent"):
         stored = _pi_auth_key(root)
         if stored:
             return stored
-    raise ModelProviderError(_DEEPSEEK_WITHOUT_KEY)
+    raise ModelProviderError(_DEEPSEEK_WITHOUT_KEY + member_step)
 
 
 def _pi_settings_defaults(root: Path) -> dict[str, str]:
@@ -575,6 +575,7 @@ def codex_provider_configuration(
     key = require_deepseek_key(
         environment,
         allow_legacy_home_fallback=allow_legacy_home_fallback,
+        member_step=named_member_step(spec),
     )
     model = spec.model or DEEPSEEK_MODEL
     return (

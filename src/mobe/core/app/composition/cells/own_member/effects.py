@@ -21,7 +21,7 @@ Decision notes:
   agent's cell after a launch without composing anything.  A document
   ``kind`` that differs from the running harness fails the effect
   (``OWN_MEMBER_HARNESS_MISMATCH``) instead of launching a second harness:
-  switching harness is an ``agent start --harness`` decision.  Before it
+  switching harness is an ``mobe agent start`` decision.  Before it
   stops anything, a restart runs the strict-resume preflight for the
   learned session ref; a refusal stops nothing (an apply keeps the previous
   policy running and the cell degrades; an ensure leaves the harness as is).
@@ -63,7 +63,7 @@ Decision notes:
   actor fails the member instead of looping.  The own member keeps
   refusing a ``kind`` change (``OWN_MEMBER_HARNESS_MISMATCH``), where a
   generic declared member is replaced by the document kind: switching an
-  agent's harness stays an ``agent start --harness`` decision.
+  agent's harness stays an ``mobe agent start`` decision.
 - Integration critic P2-2, coordinator ruling (2026-11-24): the drift
   restart is bounded once per desired digest, not once per revision.  An
   own ENSURE restart that does not settle on the desired digest records that
@@ -94,6 +94,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from shlex import quote
 from typing import Any
 
 from mobe.core.domain.cells.reconcile import (
@@ -242,7 +243,7 @@ class OwnMemberEffects:
             return self._own_kept(
                 intent, previous, harnesses, own, before, OWN_HARNESS_MISMATCH,
                 f"{own.harness_id} runs {own.spec.harness}; the document names {spec.harness}; "
-                "switch harnesses with 'mobe agent start --harness'",
+                + switch_step(spec.harness, own.spec.name),
             )
         if intent.action is MemberEffectAction.ENSURE:
             live = self._live_digest(intent, spec, harnesses, own.harness_id)
@@ -456,6 +457,12 @@ class OwnMemberEffects:
     def _own_running(harnesses: Any, own: _OwnHarness) -> bool:
         row = harnesses.actor.read_harness(own.harness_id)
         return bool(row is not None and getattr(row, "running", False))
+
+
+def switch_step(harness: str, name: str) -> str:
+    """How an operator moves an agent to another harness; reconcile never does it."""
+
+    return f"switch harnesses with 'mobe agent start {harness} --name {quote(name)}'"
 
 
 def _error_code(error: BaseException) -> str:
