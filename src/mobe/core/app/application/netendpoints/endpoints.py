@@ -346,7 +346,7 @@ def compose_daemon_worker_launch(
             app, {"name": spec.name, "member": binding.member_id},
             supports=launchable,
         )
-        from mobe.core.app.application.model_binding.admission import saved_session_model
+        from mobe.core.app.application.model_binding.admission import require_earlier_worker_gone, saved_session_model
         saved = saved_session_model(app.desired_state.load().harnesses, spec) if spec.session_ref else None
         execution = gateway.prepare_launch(runtime, binding.binding_ref, binding.binding_revision,
                                            resume_model=saved)
@@ -354,6 +354,7 @@ def compose_daemon_worker_launch(
                                              environ=environ, agent_name=spec.name, harness=spec.harness,
                                              model_execution=execution)
         select(app, spec)
+        require_earlier_worker_gone(app, spec, registry.home_receipt(spec.name).path)
         return launch
     if spec.harness == "jev":
         raise DaemonRequestError(codes.INVALID_ARGUMENT, "Configure a Jev binding with agent.model.configure before starting.")

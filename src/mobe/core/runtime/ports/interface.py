@@ -111,7 +111,7 @@ from .inbox_watch import (
     Wait,
     backoff_ms,
 )
-from .model_projection import binding_directory, execution_directory, write_settings
+from .model_projection import adopted_directory, binding_directory, execution_directory, takeover_pending, write_settings
 from .member_terminal import MemberTerminalKey, ObservedTerminal, TerminalEvidence
 from .observation import (
     AgentDirectoryNotice,
@@ -535,8 +535,10 @@ __all__ = [
     "ChatSpeaker",
     "ChatTurn",
     "DecisionModelExecution",
+    "adopted_directory",
     "binding_directory",
     "execution_directory",
+    "takeover_pending",
     "write_settings",
     "ModelProviderError",
     "ModelProviderPort",

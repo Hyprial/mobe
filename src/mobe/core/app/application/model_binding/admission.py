@@ -8,7 +8,7 @@ from dataclasses import replace
 from mobe.core.runtime.agent.interface import LogicalConfiguration, intent_digest as intent_digest
 
 from mobe.error import codes
-from mobe.kernel import DaemonRequestError
+from mobe.kernel import DaemonRequestError, process_birth_identity
 
 
 class ModelLaunchAdmissionError(DaemonRequestError):
@@ -139,6 +139,22 @@ def saved_session_model(rows, spec):
             or matches[0].model_binding['bindingRef'] != spec.model_binding['bindingRef'] or not matches[0].model):
         refuse(codes.MODEL_RESUME_MISMATCH, 'admission', 'model-mismatch')
     return matches[0].model
+
+
+def require_earlier_worker_gone(app, spec, agent_home):
+    """Hold a headless start that would move the folder of a worker an earlier daemon left running."""
+    from mobe.core.app.processes.orphan_processes import process_identities_match
+    from mobe.core.runtime.ports.interface import takeover_pending
+
+    harnesses = getattr(app, '_harnesses', None)
+    if harnesses is None or not spec.headless or not takeover_pending(spec, agent_home):
+        return
+    for row in harnesses.orphan_status():
+        if row['harnessId'] != f'{spec.harness}:{spec.member or spec.name}' or not row['pid'] or not row['marker']:
+            continue
+        running = process_birth_identity(row['pid'])
+        if running is not None and process_identities_match(row['marker'], running):
+            raise DaemonRequestError(codes.TERMINAL_STILL_FINISHING, 'The previous member process is still exiting.')
 
 
 def pin(app, spec):

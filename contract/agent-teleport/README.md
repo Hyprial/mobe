@@ -97,7 +97,7 @@ mobe/v1/agent-teleport/<targetNode>/<op>/<operationId>
 应答头：`v op operationId ok agentUri sessionRef routines`；`agentUri` 非空字符串，`sessionRef` 非空字符串或
 `null`，`routines` 为 `{name, restoreEnabled 布尔}` 数组。
 
-已提交的逻辑选择放在 `identity.selection` 中，含 `model`、`harness` 和 `transcript`，具名成员另含 `member`。自己的成员在目标端映射为新 agent URI。源端从停止时的绑定目录提取选定的 transcript。Claude 以目标 workspace 定位项目，Codex 保留 rollout 的日期目录，Pi 核对原生会话 ID 并更新目标副本的 `cwd`。目标在本地 Cell 和 binding 修订检查后生成新的 `bindingRef`，保存 `stopped` 启动记录才应答。接收期间本机 Magpie 可以离线，随后首次显式启动或唤醒走普通模型校验。
+已提交的逻辑选择放在 `identity.selection` 中，含 `model`、`harness` 和 `transcript`，具名成员另含 `member`。自己的成员在目标端映射为新 agent URI。源端从该成员的 harness 目录（`harness/<成员摘要>/<harness>/`，尚未迁移的在 `model-launch/`）提取选定的 transcript。Claude 以目标 workspace 定位项目，Codex 保留 rollout 的日期目录，Pi 核对原生会话 ID 并更新目标副本的 `cwd`。目标在本地 Cell 和 binding 修订检查后生成新的 `bindingRef`，保存 `stopped` 启动记录才应答。接收期间本机 Magpie 可以离线，随后首次显式启动或唤醒走普通模型校验。
 
 ### commit
 
@@ -218,7 +218,7 @@ agent）。只有两个码带 `data`（封闭对象）：
 | 0 | 预检：agent 存在且有 home、headless、harness ∈ {claude, codex, pi}、无 pinned adapter、cwd 为未设置或恰为 `<home>/workspace`、会话可恢复、目标不是本机；列出执行主体为该 agent 的 routine | 未发出任何请求；无 home、非 headless、harness 不支持、pin、外部 cwd、会话不可恢复为 `RUNTIME_UNSUPPORTED`；目标是本机 `WRONG_TARGET`；无此 agent `AGENT_NOT_FOUND` |
 | 1 | prepare（`dryRun` 到此为止） | 报目标的错误码，源未改动；无应答为 `WRONG_TARGET` |
 | 2 | quiesce | 重启源 agent、发 abort、`SOURCE_NOT_QUIESCED` |
-| 3 | 导出 bundle 并打成 tar。源端跳过环境凭据解析，归档排除 agent 私有 `secrets/` 与 `state/credential-backups/`，不声明凭据信封。 | 同上 |
+| 3 | 导出 bundle 并打成 tar。源端跳过环境凭据解析，归档排除 agent 私有 `secrets/`、`state/credential-backups/`、`model-launch/` 与 `harness/`，不声明凭据信封。 | 同上 |
 | 4 | 逐块发送（每块 15 s ×3，同一 offset） | 重启源、发 abort、报发送器给出的码（耗尽为 `INCOMPLETE`） |
 | 5 | receive（`strictTimeoutSeconds + 60` s ×1，从不重试） | `ok:false`：重启源、不发 abort、报其码。无应答或应答不可读或意外异常：**不重启源**，`UNRESOLVED` |
 | 6 | 源清理：移除源 agent 及其 home | 不发 commit，`SOURCE_CLEANUP_FAILED` |

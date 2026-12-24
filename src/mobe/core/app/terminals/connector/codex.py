@@ -271,10 +271,10 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
                 raise RuntimeError('Codex member session changed')
             native = context.roots.native_root
             if adopting_bound_pair:
-                from mobe.core.runtime.ports.interface import execution_directory
+                from mobe.core.runtime.ports.interface import adopted_directory
                 select(app, spec)
                 _verify_bound_pair(app, agent, spec, row, channel, pair)
-                native = execution_directory(spec, launch)
+                native = adopted_directory(spec, launch)
             supervisor.observe_existing_member(pair.tui)
             client = connect_codex_member(directory, cwd=cwd, native_root=native)
         else:

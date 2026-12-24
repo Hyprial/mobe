@@ -67,7 +67,7 @@ def export_agent_stream(
         source_epoch=record.entity_token,
         identity=identity,
         extra_files=extra_files,
-        exclude_paths=("model-launch",),
+        exclude_paths=("model-launch", "harness"),
         replace_files=replace_files,
     )
     packed = pack_bundle(bundle_dir, workdir / STREAM_NAME)

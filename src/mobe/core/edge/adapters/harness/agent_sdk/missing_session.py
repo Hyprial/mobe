@@ -12,6 +12,10 @@ asks for the old id again. The record is durable before the new session
 starts, so it is followed: the latest recorded successor that has a transcript
 is resumed instead of opening another. A record that cannot be read is an
 error, not evidence.
+
+A member bound to a model has one ``projects`` directory for every model it has
+used, and an older version may have left more under ``model-launch``. A
+transcript found in one of those is a conversation that still exists.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ import json
 import os
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from glob import escape
 from pathlib import Path
 from uuid import uuid4
 
@@ -38,7 +43,11 @@ def transcript_is_absent(environment: Mapping[str, str], session_id: str) -> boo
     """True only if every directory that could hold the transcript was read."""
 
     names = _transcript_names(environment)
-    return names is not None and f"{session_id}.jsonl" not in names
+    if names is None or f"{session_id}.jsonl" in names:
+        return False
+    home = environment.get("MOBE_AGENT_DIR")
+    older = Path(home, "model-launch").glob(f"*/claude/projects/*/{escape(session_id)}.jsonl") if home else ()
+    return not any(older)
 
 
 def _transcript_names(environment: Mapping[str, str]) -> set[str] | None:

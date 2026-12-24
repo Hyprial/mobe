@@ -372,6 +372,8 @@ def locate_session_file(
     if harness == "pi":
         if session_root is not None:
             return pi_session_file_in_dir(session_root, session_ref)
+        if config_home is not None:
+            return pi_session_file_in_dir(Path(config_home) / "sessions", session_ref)
         return pi_session_file(Path(home) / ".pi" / "agent", cwd, session_ref)
     if harness == "codex":
         if session_root is not None:

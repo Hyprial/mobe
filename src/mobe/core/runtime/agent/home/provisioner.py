@@ -53,7 +53,7 @@ _AGENT_SUBDIRECTORIES = (Path("state"), Path("config"))
 _WORKSPACE_RELATIVE = Path("workspace")
 # Old secret files and harness-native credentials still require safe cleanup.
 _PAYLOAD_DIRECTORIES = (*_AGENT_SUBDIRECTORIES, Path("secrets"), _WORKSPACE_RELATIVE)
-_CLEANUP_DIRECTORIES = (*_PAYLOAD_DIRECTORIES, Path("model-launch"))
+_CLEANUP_DIRECTORIES = (*_PAYLOAD_DIRECTORIES, Path("model-launch"), Path("harness"))
 _SECRET_FILES = {
     "secrets.sqlite", "secrets.sqlite-journal", "secrets.sqlite-wal", "secrets.sqlite-shm",
     ".secret-hmac-key", "secret-metrics.jsonl",
