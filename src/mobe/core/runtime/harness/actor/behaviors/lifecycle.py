@@ -734,6 +734,7 @@ class _LifecycleBehavior:
         record.generation += 1
         self._redeliver_completed_start(record)
         process = record.process
+        self._let_go(record)
         binding = record.liveness_binding
         if process is None and binding is None:
             self._emit_event(

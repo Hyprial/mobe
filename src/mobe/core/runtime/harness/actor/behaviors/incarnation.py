@@ -16,6 +16,7 @@ job at most can stop a process.  A managed start waits for it up to its own dead
 
 A late process keeps its start open until a stop of it worked, see ProcessOwner.ended.
 Nothing else counts as its end: a pid can name an earlier child of the same process.
+_let_go keeps every process that a record loses, and blocks only a deletion until it ended.
 """
 
 from mobe.core.runtime.ports import OwnedHarnessProcess
@@ -48,6 +49,7 @@ class _IncarnationBehavior:
         self._start_inflight: dict[str, str] = {}
         self._start_stops: dict[str, tuple[str, object]] = {}
         self._start_keys: dict[str, str] = {}
+        self._removals: tuple[tuple[str, object], ...] = ()
 
     def _agent_entity(self, actor: str) -> str | None:
         if self._agent_identity is None:
@@ -59,16 +61,25 @@ class _IncarnationBehavior:
 
     def has_inflight_start(self, actor: str) -> bool:
         ended = self._ended_starts().values()
-        return any(name == actor and start not in ended for start, name in self._start_inflight.copy().items())
+        return any(name == actor for name, _ in self._running_removals()) or any(name == actor and start not in ended for start, name in self._start_inflight.copy().items())
 
     def has_unstopped_process(self, actor: str) -> bool:
-        return any(self._start_inflight.get(start) == actor for start, _ in self._start_stops.copy().values())
+        return any(name == actor for name, _ in self._running_removals()) or any(self._start_inflight.get(start) == actor for start, _ in self._start_stops.copy().values())
+
+    def _let_go(self, record) -> None:
+        if record is not None:
+            self._removals += ((record.spec.name, record.process),)
+            record.process = None
+
+    def _running_removals(self) -> tuple[tuple[str, object], ...]:
+        return tuple(entry for entry in self._removals if isinstance(entry[1], OwnedHarnessProcess) and not entry[1].ended())
 
     def _ended_starts(self) -> dict[str, str]:
         return {stop: start for stop, (start, process) in self._start_stops.copy().items()
                 if isinstance(process, OwnedHarnessProcess) and process.ended()}
 
     def _finish_ended_starts(self) -> None:
+        self._removals = self._running_removals()
         for stop, start in self._ended_starts().items():
             self._start_stops.pop(stop)
             self._finish_start(start)
@@ -98,7 +109,8 @@ class _IncarnationBehavior:
         if not event.incumbent_stopped:
             record.last_error = str(event.error)
             return self._keep_run(record)
-        record.process = record.identity = record.previous_run = None
+        self._let_go(record)
+        record.identity = record.previous_run = None
         return False
 
     def _redeliver_completed_start(self, record) -> None:

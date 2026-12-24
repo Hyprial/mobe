@@ -251,7 +251,7 @@ class _ReconcileBehavior:
                     record.early_exits = 0
                 record.started_at = None
                 old_identity = record.identity
-                record.process = None
+                self._let_go(record)
                 record.identity = None
                 record.generation += 1
                 assert self._io is not None
