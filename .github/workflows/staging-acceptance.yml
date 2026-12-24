@@ -10,9 +10,15 @@ on:
         options:
           - macos-desktop-login
           - two-account-webkit
+          - group-members
       ref:
         description: Full lowercase commit SHA reachable from the dev dispatch
         required: true
+        type: string
+      recording_certificate:
+        description: Base64 PEM certificate that encrypts the group-members videos (empty keeps none)
+        required: false
+        default: ''
         type: string
 
 permissions:
@@ -41,7 +47,7 @@ jobs:
           SCENARIO: ${{ inputs.scenario }}
         run: |
           set -euo pipefail
-          [[ "$SCENARIO" == macos-desktop-login || "$SCENARIO" == two-account-webkit ]] || exit 1
+          [[ "$SCENARIO" == macos-desktop-login || "$SCENARIO" == two-account-webkit || "$SCENARIO" == group-members ]] || exit 1
           [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]] || exit 1
           [[ "$(git cat-file -t "$TARGET")" == commit ]] || exit 1
           git merge-base --is-ancestor "$TARGET" "$GITHUB_SHA" || exit 1
@@ -175,5 +181,85 @@ jobs:
         with:
           name: staging-webkit-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/staging-user-dm-evidence/result.json
+          retention-days: 7
+          if-no-files-found: error
+
+  staging-group-members:
+    needs: admit
+    if: github.ref == 'refs/heads/dev' && inputs.scenario == 'group-members'
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 75
+    env:
+      MOBE_E2E_EXPECT_SHA: ${{ needs.admit.outputs.sha }}
+      MOBE_BIN: ${{ github.workspace }}/.venv/bin/mobe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.admit.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - name: Build the selected GUI and install Chromium and Pi
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$MOBE_E2E_EXPECT_SHA"
+          npm --prefix gui ci --no-audit --no-fund
+          npm --prefix gui run build
+          node gui/node_modules/playwright-core/cli.js install --with-deps chromium
+          npm install -g --no-audit --no-fund @earendil-works/pi-coding-agent@0.85.1
+      - name: Build the selected engine and sidecars, then load dev verifiers
+        run: |
+          set -euo pipefail
+          uv sync --locked --python 3.12
+          rustup toolchain install 1.93.1 --profile minimal
+          bash scripts/build/build_native_engine.sh
+          mkdir -p "$RUNNER_TEMP/sidecar-bin"
+          (
+            cd sidecar/mobe-tailcat
+            go build -mod=readonly -trimpath -o "$RUNNER_TEMP/sidecar-bin/mobe-tailcat" ./cmd/mobe-tailcat
+            go build -mod=readonly -trimpath -o "$RUNNER_TEMP/sidecar-bin/mobe-tailcat-labrelay" ./cmd/mobe-tailcat-labrelay
+          )
+          {
+            printf 'MOBE_TAILCAT_BINARY=%s/sidecar-bin/mobe-tailcat\n' "$RUNNER_TEMP"
+            printf 'MOBE_TAILCAT_LABRELAY=%s/sidecar-bin/mobe-tailcat-labrelay\n' "$RUNNER_TEMP"
+            printf 'MOBE_E2E_ARTIFACTS=%s/staging-group-members-evidence\n' "$RUNNER_TEMP"
+          } >> "$GITHUB_ENV"
+          git restore --source="$GITHUB_SHA" --worktree -- contract/e2e gui/scripts/user-dm-acceptance.mjs gui/scripts/group-members-acceptance.mjs gui/tests/acceptance gui/tests/support/browser.mjs
+      - name: Check the previous fixture without changing it
+        env:
+          MOBE_STAGING_ISSUER: ${{ vars.MOBE_STAGING_ISSUER }}
+          MOBE_PROD_ISSUER: ${{ vars.MOBE_PROD_ISSUER }}
+          MOBE_STAGING_ACCOUNTS_JSON: ${{ secrets.MOBE_STAGING_ACCOUNTS_JSON }}
+        run: .venv/bin/python contract/e2e/run-staging-user-dm.py --group-members --recover
+      - name: Leave one device authorization window between logins
+        run: sleep 601
+      - name: Add, ask, cancel and remove in two browsers, then clean up
+        env:
+          MOBE_STAGING_ISSUER: ${{ vars.MOBE_STAGING_ISSUER }}
+          MOBE_PROD_ISSUER: ${{ vars.MOBE_PROD_ISSUER }}
+          MOBE_STAGING_ACCOUNTS_JSON: ${{ secrets.MOBE_STAGING_ACCOUNTS_JSON }}
+          DEEPSEEK_API_KEY: ${{ secrets[format('{0}_DEEPSEEK_API_KEY', github.repository_owner)] }}
+          MOBE_E2E_RECORDING_CERTIFICATE: ${{ inputs.recording_certificate }}
+        run: .venv/bin/python contract/e2e/run-staging-user-dm.py --group-members
+      - name: Upload only the filtered result and the encrypted videos
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: staging-group-members-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/staging-group-members-evidence/result.json
+            ${{ runner.temp }}/staging-group-members-evidence/recording.cms
           retention-days: 7
           if-no-files-found: error

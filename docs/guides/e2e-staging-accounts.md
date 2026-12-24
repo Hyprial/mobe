@@ -50,7 +50,10 @@
   通过桌面启动的 daemon 使用槽位 2 登录，核对服务、个人组织和重开后的登录状态。已有默认组织时阻断；结束时
   核对本次默认组织清理并登出。未验证登录按钮、浏览器自动打开、像素和服务端设备撤销。
   `two-account-webkit` 在托管 Linux 上用 Playwright WebKit 运行下述双账号流程，不代表 Safari 真机。
-  两者均使用 `staging` 环境的 `MOBE_STAGING_ACCOUNTS_JSON`，沿用上述并发组和配额限制。
+  `group-members` 用两个账号和 Chromium 走群成员管理：私聊、添加、另一端出现群、两次 @Agent、取消移除、确认移除。
+  Agent 使用真实模型，模型密钥只进运行场景的那一步，再作为这个 Agent 自己的密钥保存在临时 home。
+  页面上的账号名和邮箱换成虚构名。填写 `recording_certificate`（PEM 证书的 Base64）时才录屏，录像加密后上传；页面出现受保护内容则不保留录像。
+  三者均使用 `staging` 环境的 `MOBE_STAGING_ACCOUNTS_JSON`，沿用上述并发组和配额限制。
 
 新增消费者时在此表追加一行。
 

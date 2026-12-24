@@ -1,4 +1,8 @@
-"""KP-463 staging GUI acceptance. Only dev workflow_dispatch supplies the two slots."""
+"""KP-463 staging GUI acceptance. Only dev workflow_dispatch supplies the two slots.
+
+``--group-members`` keeps the login, organisation, recovery and cleanup, and replaces the private-message exercise with
+the group member scenario of ``_staging_group_members`` (#2433).
+"""
 
 from __future__ import annotations
 
@@ -426,7 +430,7 @@ def finish_pair(orgs, daemons, relay, tracker, config, protected, evidence, orig
         require(evidence["cleanup"] == "PASS")
 
 
-def run_pair(root, executable, config, protected, tracker, evidence, *, checkpoint=lambda: None):
+def run_pair(root, executable, config, protected, tracker, evidence, *, checkpoint=lambda: None, scenario=None):
     evidence["step"] = "defaults"
     preflight_defaults(tracker, config, protected)
     verify_b_clear(tracker, config, protected)
@@ -460,7 +464,7 @@ def run_pair(root, executable, config, protected, tracker, evidence, *, checkpoi
             tokens = tuple(tracker.token_for(config.staging_issuer, a, protected=protected) for a in config.accounts)
             return owned_presence(config.staging_issuer, tokens, identities[0].user_id, space, phase, report)
 
-        exercise(orgs, root, daemons, identities, config.staging_issuer, protected, evidence, presence, checkpoint)
+        (scenario or exercise)(orgs, root, daemons, identities, config.staging_issuer, protected, evidence, presence, checkpoint)
         evidence["step"] = "cleanup"
     except BaseException as error:
         original = error
@@ -469,7 +473,7 @@ def run_pair(root, executable, config, protected, tracker, evidence, *, checkpoi
         finish_pair(orgs, daemons, relay, tracker, config, protected, evidence, original)
 
 
-def execute(config: PreconditionConfig, evidence: dict[str, Any]):
+def execute(config: PreconditionConfig, evidence: dict[str, Any], scenario=None):
     if not SCRIPT.is_file() or not shutil.which("node"):
         raise PrerequisiteUnavailable("browser runner unavailable", item="BROWSER_UNAVAILABLE")
     resolution = resolve_mobe()
@@ -492,6 +496,7 @@ def execute(config: PreconditionConfig, evidence: dict[str, Any]):
             run_pair(
                 root, resolution.path, config, set(config.secret_literals()), RunDefaultTracker(), evidence,
                 checkpoint=lambda: write_result(path, evidence, replace_prior=True),
+                scenario=scenario,
             )
         finally:
             signal.alarm(0)
@@ -566,8 +571,13 @@ def main(argv=()):
     try:
         with open(os.devnull, "w") as sink, redirect_stdout(sink), redirect_stderr(sink):
             webkit = tuple(argv[:1]) == ("--webkit",)
-            args = tuple(argv[1:] if webkit else argv)
-            sha = os.environ.get("MOBE_E2E_EXPECT_SHA" if webkit else "GITHUB_SHA", "")
+            groups = tuple(argv[:1]) == ("--group-members",)
+            args = tuple(argv[1:] if webkit or groups else argv)
+            sha = os.environ.get("MOBE_E2E_EXPECT_SHA" if webkit or groups else "GITHUB_SHA", "")
+            settings = None
+            if groups and not args:
+                import _staging_group_members as group_members
+                settings = group_members.take_settings()
             if path is None or args not in ((), ("--recover",)) or not re.fullmatch("[0-9a-f]{40}", sha):
                 raise PrerequisiteUnavailable("recovery setup missing", item="RECOVERY_UNKNOWN")
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -589,12 +599,15 @@ def main(argv=()):
                 if webkit:
                     evidence["browser"] = "webkit"
                 checkpoint()
-                execute(config, evidence)
+                if settings:
+                    execute(config, evidence, group_members.scenario(sys.modules[__name__], config, *settings))
+                else:
+                    execute(config, evidence)
                 evidence.update(status="PASS", step="complete")
     except PrerequisiteUnavailable as error:
         evidence["code"] = error.item if error.item in (
             "DEV_DISPATCH_REQUIRED", "DEFAULT_ORG_LEFTOVER", "BROWSER_UNAVAILABLE", "BROWSER_INPUT_INVALID",
-            "RECOVERY_UNKNOWN",
+            "RECOVERY_UNKNOWN", "MODEL_KEY_MISSING", "RECORDING_CERTIFICATE_INVALID", "AGENT_RUNTIME_MISSING",
         ) else "STAGING_SETUP_INVALID"
     except Exception as error:
         evidence["status"] = "FAIL"
