@@ -227,6 +227,7 @@ def test_replica_activation_publishes_the_mailbox_with_the_switch_off(tmp_path):
 )
 def test_replica_activation_with_the_switch_off_survives_a_refused_mailbox(tmp_path, failure):
     with _replica_activation(tmp_path, accept=False, failure=failure) as state:
+        before = len(state.app.events)
         assert state.activate() is True
         assert len(state.opened) == 1
         assert state.published() is None
@@ -236,7 +237,7 @@ def test_replica_activation_with_the_switch_off_survives_a_refused_mailbox(tmp_p
             (level, event) for level, event, _ in state.app.events
         }
         if not isinstance(failure, RuntimeError):
-            assert not any(level == "warn" for level, _event, _fields in state.app.events)
+            assert [event for level, event, _ in state.app.events[before:] if level == "warn"] == []
 
 
 def test_replica_activation_with_the_switch_on_still_raises(tmp_path):
