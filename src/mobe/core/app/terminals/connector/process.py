@@ -10,6 +10,7 @@ from mobe.core.app.application.messaging.subscription import notify_agent_direct
 from mobe.core.runtime.ports import TerminalEvidence
 from mobe.kernel import ProcessLiveness, ProcessLivenessState, process_birth_identity, read_private_file
 
+from .. import HcTransportError
 from ..carrier import MemberCarrierBinding, MemberCarrierRelay
 from ..members import STOP_WAY_OUT, launch_resource_token, shelve_member_launch, unended_program
 
@@ -123,12 +124,26 @@ class MemberProcess:
     def _shelve(self):
         return shelve_member_launch(self.connector.app, self.spec, self.token, launch_binding=self.launch_binding)
 
+    def _end_live_roles(self):
+        """One program has no other role to end."""
+
     def _settle_end(self):
+        """Write "stopped" only once every program is gone; until then keep the row that says one ended."""
         desired = self.connector.desired
-        if self._shelve():
-            self._stop_observed(ended_only=True)
+        if launch_resource_token(desired.load(), self.spec) != self.token:
             return True
-        return launch_resource_token(desired.load(), self.spec) != self.token
+        try:
+            self._end_live_roles()
+        except (OSError, RuntimeError, HcTransportError) as error:
+            self.connector.app._log("warn", "daemon", "member.terminal.cleanup_deferred",
+                                    member=self.observed.key.member, error=str(error))
+            return False
+        if unended_program(self.identities()):
+            return False
+        if not self._shelve():
+            return launch_resource_token(desired.load(), self.spec) != self.token
+        self._stop_observed(ended_only=True)
+        return True
 
     @property
     def running(self):

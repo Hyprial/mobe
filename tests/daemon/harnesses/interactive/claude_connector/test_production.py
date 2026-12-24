@@ -90,7 +90,7 @@ def rig(tmp_path_factory, authority, monkeypatch):
                                find_destroy_plan=lambda _: None),
         _agent_address=lambda name, owner=None: name,
         desired_state=desired, state_dir=tmp_path / 'state', mobe_home=tmp_path, epoch='epoch',
-        _member_terminal_bindings={}, _agent_liveness=SimpleNamespace(binding=lambda _: None),
+        _member_terminal_bindings={}, _log=lambda *args, **fields: None, _agent_liveness=SimpleNamespace(binding=lambda _: None),
         _canonical_harness_uri=lambda name, spec: 'agent:owner:node:worker',
         _agent_session_domains=SimpleNamespace(agent=SimpleNamespace(resolve_workspace_path=lambda _: tmp_path)),
     )
@@ -147,6 +147,7 @@ def test_fresh_adopt_then_fenced_exit(rig):
     next_connector, restarted = rig.boot()
     adopted = restarted.start(durable)
     assert len(rig.host.launches) == 1 and relay.exists() and adopted.session_ref == process.session_ref
+    rig.host.ended.add(rig.host.rows[0].process_pid)
     rig.host.rows = (replace(rig.host.rows[0], evidence=TerminalEvidence.PROGRAM_ENDED),)
     assert not adopted.running
     assert not cfg.exists() and not relay.exists()
@@ -243,6 +244,7 @@ def test_pi_member_launch_reports_over_private_ipc_and_survives_adoption(rig, tm
     assert adopted.binding == process.binding and len(rig.host.launches) == 1
     request(HELLO, dict(identity, **hello), None)
     assert request(END, dict(identity, **epoch, reportIds=['one']), None)['turnCount'] == 1
+    rig.host.ended.add(adopted.pid)
     rig.host.rows = (replace(adopted.observed, evidence=TerminalEvidence.PROGRAM_ENDED),)
     assert not adopted.running and not replacement.automatic_restore_allowed(spec)
     assert not config_file.exists()
@@ -373,6 +375,7 @@ def test_actor_confirmed_session_stays_stopped_across_ticks(rig, tmp_path, harne
         argv, _ = rig.host.launches[0]
         native_ref = json.loads(argv[-1])['sessionId'] if harness == 'pi' else argv[argv.index('--session-id') + 1]
         assert row.session_ref == native_ref
+        rig.host.ended.add(rig.host.rows[0].process_pid)
         rig.host.rows = (replace(rig.host.rows[0], evidence=TerminalEvidence.PROGRAM_ENDED),)
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline and rig.desired.load().harnesses[0].status == 'running':
