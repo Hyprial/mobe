@@ -52,6 +52,10 @@ Decision (#505 E2/E4): retire six more codes and their obsolete declarations.
 Decision (#1808 O1, design docs/design/orgfs-space-cost-2026-12-21.md §1):
 ORGFS_SPACES_FULL joins the frozen set; ``orgfs.create`` and ``orgfs.join`` and
 the org methods that call them refuse a space the transport has no room for.
+
+Decision (#2493, design docs/design/desktop-direct-2026-12-24.md): the four
+``PAGE_*`` codes join the frozen set; the daemon answers them to a page window on
+its local entry, and contract/daemon-request/desktop-page.md says what each means.
 """
 
 from __future__ import annotations
@@ -288,6 +292,10 @@ FROZEN_CODES = frozenset(
         "ORG_MAILBOX_LIMIT_REACHED",
         "ORG_REQUEST_OWNER_UNSUPPORTED",
         "ORG_REQUEST_AUTHORITY_CHANGED",
+        "PAGE_INCOMPATIBLE",
+        "PAGE_OPERATION_UNKNOWN",
+        "PAGE_SESSION_ENDED",
+        "PAGE_SESSION_LIMIT",
     }
 )
 
