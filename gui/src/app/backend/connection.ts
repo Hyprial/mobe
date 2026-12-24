@@ -41,7 +41,8 @@ import type { BackendDescriptor, BackendMethod, ManagedBackendConnection } from 
  * out is never sent again, chat history streams as before and that list hears
  * nothing: the agent directory polls, the group list is read as it was before
  * the frame. If the form without any gets a 400 too, the parameters were not the
- * reason and the next reopen asks for all of them again. A session or membership
+ * reason and the next reopen asks for all of them again. So does a stream for another
+ * conversation, because a 400 may have been about the one before. A session or membership
  * refusal says nothing about the parameters, so it leaves none out: a page that
  * waits on a group it is not in yet must still hear about groups once it is added.
  * A reset stands for an agents hint still waiting. The daemon keeps a waiting groups
@@ -384,10 +385,12 @@ function createHistoryWatcher(
     const scope = isCanonicalUserUri(documentOrPeer)
       ? { directPeer: documentOrPeer, notify } : { documentId: documentOrPeer, notify };
     selection = scope;
+    omitted = 0;
     update();
     return () => {
       if (selection !== scope) return;
       selection = undefined;
+      omitted = 0;
       update();
     };
   };

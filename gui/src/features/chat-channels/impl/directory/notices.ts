@@ -5,40 +5,45 @@
  *   because that read may predate the change.
  * - Every directory read counts, whoever started it: one that begins after a notice answers it, and a notice never
  *   starts a read beside one under way, which would discard the answer its caller is waiting for.
+ * - A read answers only when its result could still be used. A page that closes or moves on during its own lookup
+ *   drops that result, so the notice stays open and the list is read again for whoever still shows it.
  * - A failed read is not repeated here. The list stays as it was, and the next notice or opening reads again.
  */
 const COALESCE_MS = 50;
 
 export class DirectoryNotices {
-  private owed = false;
+  private noticed = 0;
+  private answered = 0;
   private reads = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly reread: () => void) {}
 
   changed(): void {
-    this.owed = true;
+    this.noticed += 1;
     this.schedule();
   }
 
-  async read<T>(run: () => Promise<T>): Promise<T> {
-    this.owed = false;
+  async read<T>(run: () => Promise<T>, usable: () => boolean): Promise<T> {
+    const covers = this.noticed;
     this.reads += 1;
+    clearTimeout(this.timer);
     try {
       return await run();
     } finally {
       this.reads -= 1;
+      if (usable()) this.answered = Math.max(this.answered, covers);
       this.schedule();
     }
   }
 
   stop(): void {
-    this.owed = false;
+    this.answered = this.noticed;
     clearTimeout(this.timer);
   }
 
   private schedule(): void {
     clearTimeout(this.timer);
-    if (this.owed && this.reads === 0) this.timer = setTimeout(this.reread, COALESCE_MS);
+    if (this.noticed > this.answered && this.reads === 0) this.timer = setTimeout(this.reread, COALESCE_MS);
   }
 }

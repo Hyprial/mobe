@@ -304,7 +304,10 @@ export class ConnectedChatController {
   private async readDirectory(fresh: () => boolean): Promise<Directory | null> {
     const list = this.port.conversations;
     if (!list) return { sessions: [], groups: [], groupsUnknown: false };
-    const dir = await this.notices.read(() => readDirectoryPages(list, this.port.includeGroups, fresh));
+    const epoch = this.directoryEpoch;
+    const dir = await this.notices.read(
+      () => readDirectoryPages(list, this.port.includeGroups, fresh), () => epoch === this.directoryEpoch && fresh(),
+    );
     if (!dir || !fresh()) return null;
     return dir;
   }

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { askForChangeFrames, createBackendConnection, superviseStream } from '../../../src/app/backend/connection';
 import { createConnectedGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
 import { useChatController } from '../../../src/features/chat';
+import { ConnectedChatController } from '../../../src/features/chat-channels';
 import { useConversationDirectory } from '../../../src/features/chat/impl/recents/use-conversation-directory';
 import type { GuiRoute } from '../../../src/state/routes';
 
@@ -29,7 +30,7 @@ const direct: Row = {
 };
 
 function daemon(input: { readonly refuse?: (params: Row, count: number) => boolean; readonly refusal?: End; readonly methods?: readonly string[] } = {}) {
-  const world = { rows: [direct] as Row[], fail: false, hold: undefined as Promise<void> | undefined };
+  const world = { rows: [direct] as Row[], denied: '', fail: false, hold: undefined as Promise<void> | undefined };
   const calls: string[] = [];
   const streams: { params: Row; signal: AbortSignal; emit(type: string, extra?: Row): void; end(reason?: End): void }[] = [];
   const connection = createBackendConnection({
@@ -43,6 +44,7 @@ function daemon(input: { readonly refuse?: (params: Row, count: number) => boole
         return { ok: true, participant: ALICE, conversations: rows, nextCursor: null, recordAvailable: true } as T;
       }
       if (method === 'conversations.history') {
+        if (conversationId === world.denied) throw Object.assign(new Error('refused'), { code: 'CONVERSATION_NOT_MEMBER' });
         const entries = conversationId === DIRECT ? [{ kind: 'message', messageId: 'm', conversationId, from: WORKER, to: ALICE,
           intent: 'reply', createdAtMs: 3_000, message: 'open message', origin: {}, messageClass: 'interaction' }] : [];
         return { ok: true, conversationId, entries, nextCursor: null } as T;
@@ -304,6 +306,57 @@ it.each([1, 2])('still hears groups when %i refusals were about the caller, not 
   d.last().emit('groups');
   await pass(1000);
   expect(listed(view)).toContain('Added now');
+});
+
+it('hears groups again after leaving a conversation whose stream was a bad request', async () => {
+  const { d, view } = await open({ refuse: params => params.conversationId === DIRECT });
+  expect(asked(d)).toContain('agents');
+  view.rerender({ route: { page: 'chat', conversationId: GROUP } });
+  d.world.rows = [direct, group(GROUP, 'Fine')];
+  void d.connection.watchHistory?.(GROUP, () => {});
+  await pass(1000);
+  expect(d.last().params).toEqual({ conversationId: GROUP, agents: true, groups: true });
+});
+
+it('follows the other groups while the open one refuses this reader', async () => {
+  const { d, view } = await open({ refuse: params => params.conversationId === GROUP, refusal: 'refused' }, DIRECT, [direct, group(GROUP, 'Closed')]);
+  d.world.denied = GROUP;
+  view.rerender({ route: { page: 'chat', conversationId: GROUP } });
+  await pass(3000);
+  expect(d.streams.some(({ params }) => params.conversationId === GROUP)).toBe(true);
+  expect(d.last().params).toEqual({ agents: true, groups: true });
+  d.world.rows = [direct, group(GROUP, 'Closed'), group(OTHER, 'Elsewhere')];
+  d.last().emit('groups');
+  await pass(1000);
+  expect(listed(view)).toContain('Elsewhere');
+});
+
+it('reads the list again when the lookup that began after a notice was dropped with its page', async () => {
+  const peer = 'user:u.ou_aaaaaaaaaaaaaaaa';
+  let release: (() => void) | undefined;
+  const conversations = vi.fn(async () => {
+    if (conversations.mock.calls.length === 2) await new Promise<void>(resolve => { release = resolve; });
+    return { participant: ALICE, entries: [], groups: [], nextCursor: null };
+  });
+  const controller = new ConnectedChatController({
+    identity: 'u.ou_bbbbbbbbbbbbbbbb', includeGroups: true, conversations,
+    targets: async kind => kind === 'agent' ? [] : [{ targetKind: 'user', actor: peer, targetUri: peer, displayName: 'Member',
+      status: 'unknown', deliverable: true, orgs: ['org'] }],
+    history: async () => ({ entries: [], nextCursor: null }),
+  });
+  await controller.start();
+  controller.select(peer);
+  await vi.advanceTimersByTimeAsync(1990);
+  expect(conversations).toHaveBeenCalledTimes(1);
+  controller.directoryChanged();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(conversations).toHaveBeenCalledTimes(2);
+  controller.deselect();
+  release?.();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(conversations).toHaveBeenCalledTimes(3);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(conversations).toHaveBeenCalledTimes(3);
 });
 
 it('keeps a waiting reread for the recent list when a chat page with no open conversation closes', async () => {
