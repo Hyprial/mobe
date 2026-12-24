@@ -3,7 +3,9 @@
 
 mod listener;
 
-use crate::{ensure_same_user, platform, Canceller, Connection, ErrorKind, Result, MAX_LINE_BYTES};
+use crate::{
+    ensure_same_user, platform, Canceller, Connection, ErrorKind, Result, MAX_REQUEST_BYTES,
+};
 use listener::{Listener, Peer};
 use std::io::{Read, Write};
 use std::path::Path;
@@ -125,7 +127,7 @@ fn a_read_timeout_keeps_the_connection_and_its_bytes() {
 #[test]
 fn a_write_timeout_ends_the_connection() {
     let (_listener, client, _peer) = pair();
-    let unread = vec![b'x'; MAX_LINE_BYTES];
+    let unread = vec![b'x'; MAX_REQUEST_BYTES];
     assert_eq!(kind(client.write_line(&unread, SHORT)), ErrorKind::Timeout);
     assert_eq!(kind(client.write_line(b"next", LONG)), ErrorKind::Cancelled);
 }
@@ -135,7 +137,7 @@ fn another_thread_cancels_a_read_and_a_write() {
     let (_listener, client, _peer) = pair();
     assert_woken(&client, || kind(client.read_line(LONG)));
     let (_listener, client, _peer) = pair();
-    let unread = vec![b'x'; MAX_LINE_BYTES];
+    let unread = vec![b'x'; MAX_REQUEST_BYTES];
     assert_woken(&client, || kind(client.write_line(&unread, LONG)));
 }
 
@@ -193,10 +195,24 @@ fn a_departed_peer_is_closed_and_an_absent_one_unreachable() {
 #[test]
 fn an_invalid_line_is_refused_without_sending() {
     let (_listener, client, mut peer) = pair();
-    for line in [&b"two\nlines"[..], &vec![b'x'; MAX_LINE_BYTES + 1]] {
-        assert_eq!(kind(client.write_line(line, LONG)), ErrorKind::InvalidInput);
+    let longest = vec![b'x'; MAX_REQUEST_BYTES];
+    for line in [&b"two\nlines"[..], &[&longest[..], b"x"].concat()] {
+        let refused = client.write_line(line, LONG);
+        assert_eq!(kind(refused), ErrorKind::InvalidInput);
     }
-    assert_round_trip(&client, &mut peer);
+    drop(client);
+    let mut received = Vec::new();
+    peer.read_to_end(&mut received).unwrap();
+    assert!(received.is_empty());
+
+    let (_listener, client, mut peer) = pair();
+    thread::scope(|scope| {
+        scope.spawn(|| client.write_line(&longest, LONG).unwrap());
+        received.resize(MAX_REQUEST_BYTES + 1, 0);
+        peer.read_exact(&mut received).unwrap();
+    });
+    assert_eq!(received.pop(), Some(b'\n'));
+    assert!(received == longest);
 }
 
 #[cfg(windows)]

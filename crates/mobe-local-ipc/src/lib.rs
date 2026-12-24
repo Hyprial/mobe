@@ -26,9 +26,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-/// Longest line accepted in either direction, without its newline. The daemon
-/// stops reading a request at about 8 MiB, so a longer one ends in `Closed`.
-pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
+/// Longest line sent, without its newline: the longest request the daemon's
+/// `_serve_connection` accepts however its bytes are split.
+pub const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
+/// Longest line received, without its newline.
+pub const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
 const CHUNK_BYTES: usize = 16 * 1024;
 const RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -168,7 +170,7 @@ impl Connection {
     /// Sends `line` and a newline. Any failure after sending may have begun ends
     /// the connection, because the peer may hold half a line.
     pub fn write_line(&self, line: &[u8], timeout: Duration) -> Result<()> {
-        if line.len() > MAX_LINE_BYTES || line.contains(&b'\n') || line.contains(&b'\r') {
+        if line.len() > MAX_REQUEST_BYTES || line.contains(&b'\n') || line.contains(&b'\r') {
             return Err(ErrorKind::InvalidInput.into());
         }
         let deadline = deadline_after(timeout)?;
@@ -191,7 +193,7 @@ impl Connection {
         loop {
             let newline = incoming[scanned..].iter().position(|byte| *byte == b'\n');
             scanned = newline.map_or(incoming.len(), |offset| scanned + offset);
-            if scanned > MAX_LINE_BYTES {
+            if scanned > MAX_RESPONSE_BYTES {
                 return Err(ErrorKind::InvalidInput.into());
             }
             if newline.is_some() {

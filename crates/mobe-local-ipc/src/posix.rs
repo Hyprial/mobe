@@ -1,7 +1,8 @@
 //! AF_UNIX transport: nonblocking sockets and `poll`, with a pipe as the
 //! cancellation signal. A full accept queue is retried only on Linux (EAGAIN);
-//! macOS answers it with ECONNREFUSED. The peer's user is the one recorded by
-//! the kernel (SO_PEERCRED, LOCAL_PEERCRED), as in the daemon's `posix.py`.
+//! macOS answers it with ECONNREFUSED. An interrupted connect starts over on
+//! Linux and completes in the background on macOS. The peer's user is the one
+//! recorded by the kernel (SO_PEERCRED, LOCAL_PEERCRED), as in `posix.py`.
 
 use crate::{Error, ErrorKind, Result, RETRY_INTERVAL};
 use std::io::{self, PipeReader, PipeWriter, Read, Write};
@@ -53,6 +54,7 @@ impl Stream {
                         return Err(Error::os(ErrorKind::Busy, &error));
                     }
                 }
+                Some(libc::EINTR) if cfg!(target_os = "linux") => {}
                 Some(libc::EINPROGRESS | libc::EINTR) => {
                     if !wait(socket.as_raw_fd(), libc::POLLOUT, deadline, signal)? {
                         return Err(ErrorKind::Timeout.into());
