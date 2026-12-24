@@ -438,7 +438,10 @@ def test_an_unreadable_stored_copy_is_a_retryable_error(booted: Booted, monkeypa
     assert "unknown whether this content was sent before" in str(raised.value)
     assert "repeat the same call" in str(raised.value)
     assert _rows(app) == before
-    assert _post(app, (BETA, BOUND_TARGET))["messageId"] == first["messageId"]
+    again = _post(app, (BETA, BOUND_TARGET))
+    assert [item["messageId"] for item in again["deliveries"]] == [
+        item["messageId"] for item in first["deliveries"]
+    ]
 
 
 def test_a_program_error_in_the_comparison_is_not_hidden(booted: Booted, monkeypatch) -> None:
