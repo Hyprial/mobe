@@ -9,6 +9,11 @@ A sample the official source refuses or serves with other bytes has expired.
 Nothing can be measured then and the official source is used, as before this
 feature existed.  A mirror in that state is only left out.
 
+A download that lost is told to stop, but one blocked read cannot be cut short:
+its thread ends when that read returns or reaches the limit it started with.
+Looking up a host name has no such limit.  The threads are daemons and their
+late results are dropped, so neither a start nor an exit waits for them.
+
 The proxies are those of the environment uv gets.  A proxy urllib cannot use,
 such as SOCKS, leaves every source unavailable rather than measured directly.
 """
