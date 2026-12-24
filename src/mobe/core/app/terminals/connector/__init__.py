@@ -25,6 +25,7 @@ from ..members import (
     start_ended_member,
 )
 from ..notices import AgentNotices
+from ..supervisor import terminal_user_folders
 from .prepare import prepare_launch
 from .process import MemberProcess
 
@@ -145,6 +146,7 @@ class MemberTerminalConnector:
                 start_text=member_start_text(app, agent, launch_member_name(agent, spec)),
             )
             terminal_environment = {**environment, **prepared.environment}
+            terminal_environment.update(terminal_user_folders(terminal_environment, app.mobe_home))
             if 'MOBE_WORKER_SESSION_REF_FILE' in prepared.environment:
                 terminal_environment.pop('MOBE_WORKER_SESSION_REF', None)
             try:
