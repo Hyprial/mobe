@@ -41,6 +41,7 @@ from .support import (
 )
 from tests.support.pac import TIER_LAUNCHES, load_authored_routine
 from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
+from tests.support.providers.codex_login import codex_login as codex_login
 
 
 
@@ -858,8 +859,8 @@ def test_restore_merges_the_agents_stored_harness_args(tmp_path: Path) -> None:
     assert tuple(spec.args for spec in declared) == (("--approve",),)
 
 
-def test_explicit_codex_short_option_still_wins(tmp_path: Path) -> None:
-    """A stored Codex ``-a on-request`` must not survive ``-a never``."""
+def test_explicit_codex_short_option_still_wins(tmp_path: Path, codex_login) -> None:
+    """A stored Codex ``-a on-request`` must not survive ``-a untrusted``."""
 
     app = application(tmp_path)
     app.agents.create(
@@ -875,14 +876,14 @@ def test_explicit_codex_short_option_still_wins(tmp_path: Path) -> None:
             "name": "foo",
             "headless": False,
             "cwd": "/work",
-            "args": ["-a", "never"],
+            "args": ["-a", "untrusted"],
         },
     )
 
     spec = next(
         row for row in app.desired_state.load().harnesses if row.name == "foo"
     )
-    assert spec.args == ("-a", "never")
+    assert spec.args == ("-a", "untrusted")
 
 
 def test_merge_replaces_a_short_option_group() -> None:
