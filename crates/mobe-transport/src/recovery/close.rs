@@ -18,7 +18,10 @@ impl SessionOwner {
     /// Closing is set and every waiter answered at once. Close then waits only
     /// for a producer that is closing the installed session; one that is
     /// opening is cancelled by the state. An opened candidate is closed here,
-    /// because its producer may be held up in a hook. A native close that
+    /// because its producer may be held up in a hook. One may still appear while
+    /// close runs, so the step that sets Closed checks again under the same lock.
+    /// One that appears after that and cannot be closed sets Closing again, and
+    /// the next close tries it. A native close that
     /// failed still stops the shared workers; the error is returned and the
     /// next close tries that session again.
     pub fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
@@ -26,7 +29,7 @@ impl SessionOwner {
         let _closing = lock_before(&self.shared.closing, end)?;
         let rebuild = {
             let mut inner = self.shared.inner.lock_before(end)?;
-            if inner.state == SessionState::Closed {
+            if inner.state == SessionState::Closed && !inner.candidate_open() {
                 return Ok(());
             }
             inner.state = SessionState::Closing;
@@ -54,7 +57,10 @@ impl SessionOwner {
             (opened, Arc::clone(&inner.factory))
         };
         let no_session = opened.is_none();
-        let mut closed = self.close_candidate(factory.as_ref(), rebuild.as_deref(), end);
+        let without_candidate =
+            |inner| self.without_candidate(inner, factory.as_ref(), rebuild.as_deref(), end);
+        let inner = self.shared.inner.lock_before(end);
+        let mut closed = inner.and_then(without_candidate).map(drop);
         if let Some(opened) = opened.filter(|_| closed.is_ok()) {
             opened.session.mark_closing("transport-close");
             closed = remaining(end).and_then(|budget| opened.session.close(Some(budget)));
@@ -76,7 +82,7 @@ impl SessionOwner {
         if no_session {
             *lock_poison(&self.shared.callback_workers_still_running) = still_running;
         }
-        let mut inner = self.shared.inner.lock_poison();
+        let mut inner = without_candidate(self.shared.inner.lock_poison())?;
         inner.replaced_queries.clear();
         inner.session = None;
         inner.retiring_session = None;
@@ -85,25 +91,29 @@ impl SessionOwner {
         Ok(())
     }
 
-    /// A producer may be closing the candidate already; its result counts.
-    fn close_candidate(
-        &self,
+    /// Close the candidate and answer the owner lock, held since the check that
+    /// none is left. A producer may be closing it already; its result counts.
+    fn without_candidate<'a>(
+        &'a self,
+        mut inner: TrackedGuard<'a, Inner>,
         factory: &dyn SessionFactory,
         rebuild: Option<&Reservation>,
         end: Instant,
-    ) -> TransportResult<()> {
-        let mut inner = self.shared.inner.lock_before(end)?;
-        while inner.candidate_closing {
-            (inner, _) = inner.wait_timeout(&self.shared.query_changed, remaining(end)?);
+    ) -> TransportResult<TrackedGuard<'a, Inner>> {
+        while inner.candidate_open() {
+            let budget = remaining(end)?;
+            let Some(candidate) = inner.take_candidate() else {
+                (inner, _) = inner.wait_timeout(&self.shared.query_changed, budget);
+                continue;
+            };
+            drop(inner);
+            let reason = rebuild.map_or("transport-close", Reservation::rejected_by_close);
+            let budget = budget.min(SESSION_CLOSE_BUDGET);
+            self.shared
+                .close_candidate(factory, candidate, reason, budget)?;
+            inner = self.shared.inner.lock_before(end)?;
         }
-        let budget = remaining(end)?.min(SESSION_CLOSE_BUDGET);
-        let Some(candidate) = inner.take_candidate() else {
-            return Ok(());
-        };
-        drop(inner);
-        let reason = rebuild.map_or("transport-close", Reservation::rejected_by_close);
-        self.shared
-            .close_candidate(factory, candidate, reason, budget)
+        Ok(inner)
     }
 
     pub(super) fn wait_for_reconfigure_drain<'a>(

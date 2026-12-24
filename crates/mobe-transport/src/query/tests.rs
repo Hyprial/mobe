@@ -431,9 +431,12 @@ fn a_reopen_waits_for_a_handler_of_the_closed_session() {
         let _ = done.send(publishing.put("query/reopen", b"reopens"));
     });
 
+    crate::test_support::wait_for("the reopen to wait for the handler", || {
+        native.query_admission.state.lock().unwrap().retired
+    });
     assert_eq!(
-        outcome.recv_timeout(Duration::from_millis(300)),
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        outcome.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
     );
     assert_eq!(owner.health().generation, 0);
     held.release_without_reply();

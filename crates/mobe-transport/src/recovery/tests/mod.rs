@@ -7,6 +7,8 @@
 use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc;
 
+mod candidate;
+
 use super::*;
 use crate::test_support::{
     count, hub_with_names, names, owner_with_events, owner_with_names, stop, wait_for, NameLog,
@@ -268,6 +270,7 @@ struct Scripted {
     open: Step,
     retire: Step,
     close: Step,
+    shutdown: Step,
     opens: AtomicUsize,
     retires: AtomicUsize,
     closes: AtomicUsize,
@@ -279,6 +282,7 @@ impl Default for Scripted {
             open: Box::new(|_| Ok(())),
             retire: Box::new(|_| Ok(())),
             close: Box::new(|_| Ok(())),
+            shutdown: Box::new(|_| Ok(())),
             opens: AtomicUsize::new(0),
             retires: AtomicUsize::new(0),
             closes: AtomicUsize::new(0),
@@ -303,6 +307,10 @@ impl SessionFactory for Scripted {
         _: bool,
     ) -> TransportResult<Option<TransportError>> {
         (self.retire)(self.retires.fetch_add(1, Ordering::SeqCst)).map(|()| None)
+    }
+
+    fn shutdown_workers(&self, _: Instant) -> TransportResult<Vec<String>> {
+        (self.shutdown)(0).map(|()| Vec::new())
     }
 }
 

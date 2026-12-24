@@ -43,6 +43,7 @@
 // The last attempt always runs, with at least one second, also when waiting for
 // the owner lock used up the budget: a rebuild never gives up on a session
 // without having started its native close.
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -146,6 +147,11 @@ pub(super) struct RebuildGuard {
 }
 
 impl Inner {
+    /// A candidate is waiting to be closed or is being closed.
+    pub(super) fn candidate_open(&self) -> bool {
+        self.candidate.is_some() || self.candidate_closing
+    }
+
     /// The caller closes it with ``Shared::close_candidate``.
     pub(super) fn take_candidate(&mut self) -> Option<Opened> {
         let candidate = self.candidate.take();
@@ -156,7 +162,9 @@ impl Inner {
 
 impl Shared {
     /// Close a candidate taken out of ``inner``. When that fails it goes back,
-    /// and a transport that was already closed has to be closed again.
+    /// and a transport that was already closed has to be closed again. A panic
+    /// counts as a failure: it must not skip the reset below, nor leave a
+    /// guard's drop before the reservation ends.
     pub(super) fn close_candidate(
         &self,
         factory: &dyn SessionFactory,
@@ -164,8 +172,15 @@ impl Shared {
         reason: &str,
         budget: Duration,
     ) -> TransportResult<()> {
-        candidate.session.mark_closing(reason);
-        let closed = factory.close_candidate(Arc::clone(&candidate.session), Some(budget));
+        let closed = catch_unwind(AssertUnwindSafe(|| {
+            candidate.session.mark_closing(reason);
+            factory.close_candidate(Arc::clone(&candidate.session), Some(budget))
+        }))
+        .unwrap_or_else(|_| {
+            Err(TransportError::Native(
+                "the close of a candidate panicked".to_owned(),
+            ))
+        });
         let mut inner = self.inner.lock_poison();
         inner.candidate_closing = false;
         if closed.is_err() {

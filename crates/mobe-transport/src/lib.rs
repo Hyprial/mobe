@@ -299,17 +299,15 @@ impl Transport {
     /// is Closed. The diagnostics sender is then taken and the closer waits
     /// at most one second or the rest of its deadline for the backlog. A
     /// worker still busy is reported through ``take_diagnostics_still_running``
-    /// and close succeeds; the worker drains by itself.
+    /// and close succeeds; the worker drains by itself. ``closed`` refuses later
+    /// operations and stops the worker once; it never answers for the owner,
+    /// because a session that was still opening may have to be closed later.
     pub fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
-        if self.closed.load(Ordering::Acquire) {
-            return Ok(());
-        }
         let end = Instant::now() + deadline.unwrap_or(Duration::from_secs(5));
         let result = self
             .owner
             .close(Some(end.saturating_duration_since(Instant::now())));
-        if result.is_ok() {
-            self.closed.store(true, Ordering::Release);
+        if result.is_ok() && !self.closed.swap(true, Ordering::AcqRel) {
             let drained = self.owner.diagnostics().stop(end);
             self.diagnostics_still_running
                 .store(!drained, Ordering::Release);
