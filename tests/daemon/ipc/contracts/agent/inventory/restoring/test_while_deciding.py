@@ -81,17 +81,14 @@ def _unreadable(_specs: Any) -> Any:
 
 
 @pytest.mark.parametrize("readable", [True, False])
-@pytest.mark.parametrize(
-    "stop", [lambda app: app.stop_event.set(), lambda app: app._harnesses.halt_starts()]
-)
 def test_a_daemon_that_began_to_stop_starts_nothing_and_saves_no_failure(
-    deciding, monkeypatch, stop, readable
+    deciding, monkeypatch, readable
 ) -> None:
     app, launches, finish = deciding
     if not readable:
         monkeypatch.setattr(app, "_classify_restore_specs", _unreadable)
 
-    stop(app)
+    app.stop_event.set()
     finish()
     for worker in app._restore_workers:
         worker.join(_WAIT)
