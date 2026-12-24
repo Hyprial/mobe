@@ -5,10 +5,10 @@ import time
 import pytest
 
 from mobe.core.app.terminals.acquisition.lock import HcLock, HcTargetSpec
-from mobe.core.app.terminals.client.rpc import HcClient
+from mobe.core.app.terminals.client.rpc import HcClient, HcRpcError
 from mobe.core.app.terminals.supervisor.supervisor import PrivateCoreSupervisor
 from mobe.core.runtime.ports import MemberTerminalKey
-from tests.daemon.terminals.fake_hc.server import FakeHcServer
+from tests.daemon.terminals.fake_hc.server import FakeHcServer, _FakeError
 
 
 def _lock(version: str = "0.1.22") -> HcLock:
@@ -341,5 +341,128 @@ def test_a_slow_acquisition_keeps_a_compatible_core_in_degraded_mode(
         assert "server.restart" not in [frame.get("method") for frame in server.frames]
     finally:
         release.set()
+        supervisor.close_for_daemon_shutdown()
+        server.close()
+
+
+def _refuse(params):
+    raise _FakeError("internal", "refused")
+
+
+def _run(supervisor: PrivateCoreSupervisor, agent: str = "a1", member: str = "m1"):
+    return supervisor.ensure_running_and_run_terminal(
+        ["claude"], agent_id=agent, member=member, role="tui", spec_digest="d1"
+    )
+
+
+def test_a_terminal_run_that_fails_leaves_no_unused_core(tmp_path: Path) -> None:
+    server = FakeHcServer(tmp_path / "state" / "hc" / "core" / "hc.sock")
+    server._terminal_run = _refuse
+    supervisor = PrivateCoreSupervisor(tmp_path, lock=_lock())
+    try:
+        with pytest.raises(HcRpcError, match="refused"):
+            _run(supervisor)
+        assert server.stopped is True
+    finally:
+        supervisor.close_for_daemon_shutdown()
+        server.close()
+
+
+def test_a_core_with_another_terminal_is_not_stopped(tmp_path: Path) -> None:
+    server = FakeHcServer(tmp_path / "state" / "hc" / "core" / "hc.sock")
+    supervisor = PrivateCoreSupervisor(tmp_path, lock=_lock())
+    try:
+        first = _run(supervisor)
+        with pytest.raises(ValueError, match="preparation broke"):
+            with supervisor.launching():
+                raise ValueError("preparation broke")
+        assert server.stopped is False
+        assert server._terminals[first.address].state == "live"
+    finally:
+        supervisor.close_for_daemon_shutdown()
+        server.close()
+
+
+def test_a_core_is_not_stopped_while_a_start_is_under_way(tmp_path: Path) -> None:
+    server = FakeHcServer(tmp_path / "state" / "hc" / "core" / "hc.sock")
+    supervisor = PrivateCoreSupervisor(tmp_path, lock=_lock())
+    try:
+        supervisor.ensure_running()
+        with supervisor.launching():
+            assert supervisor.stop_if_unused() is False
+            assert server.stopped is False
+        assert server.stopped is True
+    finally:
+        supervisor.close_for_daemon_shutdown()
+        server.close()
+
+
+def test_a_core_whose_terminals_cannot_be_listed_is_not_stopped(tmp_path: Path) -> None:
+    server = FakeHcServer(tmp_path / "state" / "hc" / "core" / "hc.sock")
+    supervisor = PrivateCoreSupervisor(tmp_path, lock=_lock())
+    try:
+        supervisor.ensure_running()
+        server._terminal_list = _refuse
+        assert supervisor.stop_if_unused() is False
+        assert server.stopped is False
+    finally:
+        supervisor.close_for_daemon_shutdown()
+        server.close()
+
+
+def test_a_launch_that_begins_between_the_list_and_the_stop_is_not_lost(tmp_path: Path) -> None:
+    endpoint = tmp_path / "state" / "hc" / "core" / "hc.sock"
+    servers = [FakeHcServer(endpoint)]
+
+    def launch(_argv, _env):
+        servers[-1].close()
+        endpoint.unlink(missing_ok=True)
+        servers.append(FakeHcServer(endpoint))
+
+    supervisor = PrivateCoreSupervisor(
+        tmp_path, lock=_lock(), acquirer=lambda: tmp_path / "hc", launcher=launch
+    )
+    created: list[object] = []
+    starting = threading.Thread(target=lambda: created.append(_run(supervisor, "a2", "m2")))
+    listed = servers[0]._terminal_list
+
+    def list_then_launch(params):
+        result = listed(params)
+        if starting.ident is None:
+            starting.start()
+            _wait_until(lambda: supervisor._pending_launches == 1)
+            starting.join(0.1)
+        return result
+
+    try:
+        supervisor.ensure_running()
+        servers[0]._terminal_list = list_then_launch
+        assert supervisor.stop_if_unused() is True
+        starting.join(5)
+        assert created
+        assert len(servers) == 2 and servers[1].stopped is False
+        assert servers[1]._terminals[created[0].address].state == "live"
+    finally:
+        supervisor.close_for_daemon_shutdown()
+        for server in servers:
+            server.close()
+
+
+def test_a_socket_outside_the_home_is_never_stopped(tmp_path: Path, tmp_path_factory) -> None:
+    outside = tmp_path_factory.mktemp("hc")
+    server = FakeHcServer(outside / "hc.sock")
+    events: list[str] = []
+    supervisor = PrivateCoreSupervisor(
+        tmp_path, lock=_lock(), log=lambda event, **_fields: events.append(event)
+    )
+    core = tmp_path / "state" / "hc" / "core"
+    core.rename(core.with_name("core-as-made"))
+    core.symlink_to(outside)
+    try:
+        supervisor.remove_terminal(_run(supervisor).address)
+        assert supervisor.stop_if_unused() is False
+        assert server.stopped is False
+        assert "member.terminal.host_stop_refused" in events
+    finally:
         supervisor.close_for_daemon_shutdown()
         server.close()

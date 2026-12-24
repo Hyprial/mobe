@@ -16,8 +16,11 @@ answer (``starting``), or it answers and has no terminal (``empty``, the control
 from __future__ import annotations
 
 import time
+from types import SimpleNamespace
 
 import pytest
+
+from mobe.core.app.terminals import members
 
 from .restart_world import SETTLE_SECONDS, World, stand_in_for_the_codex_pair
 
@@ -228,3 +231,12 @@ def test_a_slow_installation_is_waited_for(make_world) -> None:
     world.wait(world.running)
     seen = world.measure("hc installed after some seconds")
     assert seen["running"] and seen["starts"] == 1 and seen["hostStarts"] == 1, seen
+
+
+def test_a_restore_that_brings_no_agent_up_leaves_no_host(make_world, monkeypatch) -> None:
+    world = make_world()
+    world.put_host_in_state("absent")
+    monkeypatch.setattr(members, "reconcile_snapshot", lambda *_: SimpleNamespace(action="defer"))
+    world.restart_daemon()
+    assert world.host_starts == 1, world.measure("the host was started")
+    assert world.wait(lambda: world.host.stopped), world.measure("an unused host stayed")

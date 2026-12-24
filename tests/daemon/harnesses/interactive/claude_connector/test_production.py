@@ -425,3 +425,41 @@ def test_explicit_stop_removes_its_terminal_and_ends_relay(rig):
     process.stop()
     process.stop()
     assert rig.host.removed == [live] and not process.running
+
+
+def test_a_preparation_that_fails_leaves_no_unused_host(rig, monkeypatch):
+    from mobe.core.app.terminals import connector as connector_module
+    from mobe.core.app.terminals.acquisition.lock import HcLock, HcTargetSpec
+    from mobe.core.app.terminals.supervisor.supervisor import PrivateCoreSupervisor
+    from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection
+    from mobe.kernel import hc_core_socket_path
+    from tests.daemon.lifecycle.lifecycle.ports.support import _request
+    from tests.daemon.terminals.fake_hc.server import FakeHcServer
+
+    home = Path(rig.spec.cwd)
+    rig.desired.remove_harness('claude', 'worker', 'editor')
+    request = _request('fresh', 0, EnsureHarnessCommand('member-start', HarnessLaunchProjection(
+        'claude', 'worker', False, member='editor', cwd=rig.spec.cwd, command=rig.spec.command)))
+    rig.desired.apply_harness_lifecycle(request)
+    servers = []
+    lock = HcLock(version='0.1.22', generation=1,
+                  targets={'linux-x86_64': HcTargetSpec('https://example.test/hc', '0' * 64, 1)})
+    host = PrivateCoreSupervisor(
+        home, lock=lock, acquirer=lambda: home / 'hc',
+        launcher=lambda *_: servers.append(FakeHcServer(hc_core_socket_path(home))),
+    )
+
+    def broken(*_args, **_options):
+        raise ValueError('preparation broke')
+
+    monkeypatch.setattr(connector_module, 'prepare_launch', broken)
+    connector, launcher = rig.boot()
+    connector.supervisor_for = lambda _: host
+    try:
+        with pytest.raises(Exception, match='preparation broke'):
+            launcher.start(rig.spec)
+        assert len(servers) == 1 and servers[0].stopped is True
+    finally:
+        host.close_for_daemon_shutdown()
+        for server in servers:
+            server.close()
