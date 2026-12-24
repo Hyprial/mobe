@@ -9,6 +9,8 @@ The three restart cases run the member as ``agent start`` makes it, in a termina
 terminal connector over the terminal stand-in (``_Terminals``), so boot restore asks the terminal host before it
 starts. A start that fails and a daemon killed in the window are both placed at the call that opens the terminal, and a
 launch is counted when the stand-in opens one. The stand-in outlives a daemon, as the terminal host does. The
+stand-in also writes the conversation
+file a real program writes, because a restart is refused when the file to resume is missing. The
 ``launch_digests`` stand-in of this module is for ``real_rig``; ``terminal_rig`` puts the real reading back.
 """
 
@@ -36,6 +38,7 @@ from mobe.core.app.composition.events import CorrelatedDomainEvents
 from mobe.core.app.composition.harness_ports import HarnessPortClient
 from mobe.core.app.terminals import members
 from mobe.core.app.terminals.connector import MemberTerminalConnector
+from mobe.core.engine.transfer.archive.session_files import claude_project_dir_name
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness import HarnessLauncher
 from mobe.core.runtime.harness.actor import HarnessRuntimeActor
@@ -77,7 +80,7 @@ class _Terminals:
     def __init__(self, app: Any, supervisor: Any = None) -> None:
         self.app = app
         self.supervisor = app.test_supervisor = supervisor or Supervisor()
-        self.launches: list[tuple[Any, Any]] = []
+        self.launches: list[tuple[Any, Any, Any]] = []
         self.connector = MemberTerminalConnector(
             app, inbox=SimpleNamespace(has_pending_work=lambda _: False), drain_member_turns=lambda: None,
             supervisor_for=lambda _: self.supervisor)
@@ -100,8 +103,18 @@ class _Terminals:
         opened = len(self.supervisor.launches)
         process = self._launcher.start(spec)
         if len(self.supervisor.launches) > opened:
-            self.launches.append((spec, process))
+            launch = member_launch_policy(self.app, spec)
+            self.launches.append((spec, None if launch is None else dict(launch.launch_options), process))
+            self._save_conversation(spec, process.session_ref)
         return process
+
+    def _save_conversation(self, spec: Any, session_ref: str) -> None:
+        directory = Path(self.app.mobe_home) / "agents" / spec.name / "state"
+        for part in ("sessions", "claude", claude_project_dir_name(spec.cwd)):
+            directory = directory / part
+            directory.mkdir(mode=0o700, exist_ok=True)
+            directory.chmod(0o700)
+        (directory / f"{session_ref}.jsonl").write_text("{}\n", encoding="utf-8")
 
 
 @pytest.fixture
@@ -270,11 +283,11 @@ def _boot(home: Path, monkeypatch: pytest.MonkeyPatch, stand_in: Any = _Launcher
     def close() -> None:
         if isinstance(launcher, _Terminals):
             launcher.connector.close()
-        close_cell_runtime(app)
         if app in _TEST_APPLICATIONS:
+            close_cell_runtime(app)
             _TEST_APPLICATIONS.remove(app)
-        app._close()
-        app._close_home_lease()
+            app._close()
+            app._close_home_lease()
         events.close()
 
     return app, launcher, close

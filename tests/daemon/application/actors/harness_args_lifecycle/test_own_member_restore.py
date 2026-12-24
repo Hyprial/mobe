@@ -41,10 +41,13 @@ from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcil
 )
 from tests.daemon.application.actors.harness_args_lifecycle.test_restart_keeps_intent import (
     _EXTRA_DENY,
+    _Terminals,
     _boot,
     _break,
     _durable_rows,
+    _no_terminal,
     _restored,
+    terminal_rig as terminal_rig,
 )
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.identity.agents.registry.entity.support import (
@@ -66,11 +69,11 @@ def _settled(app: Any, cell_id: str, digest: str) -> bool:
 
 
 def test_an_unchanged_document_adopts_the_restored_own_harness(
-    real_rig: Any, monkeypatch: pytest.MonkeyPatch
+    terminal_rig: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app, _launcher = real_rig
+    app, _terminals = terminal_rig
     _started_with_template(app)
-    booted, relauncher, close = _boot(_shut_down(app), monkeypatch)
+    booted, relauncher, close = _boot(_shut_down(app), monkeypatch, _Terminals)
     try:
         _restored(booted, relauncher)
         allow, deny = _template_rules()
@@ -86,11 +89,11 @@ def test_an_unchanged_document_adopts_the_restored_own_harness(
 
 
 def test_a_model_edited_while_down_restarts_the_own_harness_once_in_place(
-    real_rig: Any, monkeypatch: pytest.MonkeyPatch
+    terminal_rig: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app, _launcher = real_rig
+    app, _terminals = terminal_rig
     _started_with_template(app)
-    booted, relauncher, close = _boot(_shut_down(app), monkeypatch)
+    booted, relauncher, close = _boot(_shut_down(app), monkeypatch, _Terminals)
     try:
         _restored(booted, relauncher)
         restored = relauncher.launches[0][2]
@@ -129,12 +132,12 @@ def test_a_model_edited_while_down_restarts_the_own_harness_once_in_place(
 
 
 def test_a_kept_launch_intent_is_restored_once_and_adopted_after_a_reboot(
-    real_rig: Any, monkeypatch: pytest.MonkeyPatch
+    terminal_rig: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app, launcher = real_rig
+    app, launcher = terminal_rig
     cell = _started_with_template(app)
     allow, deny = _template_rules()
-    broken = _break(launcher, monkeypatch)
+    broken = _no_terminal(launcher, monkeypatch)
     _set_rules(app, "foo", allow=allow, deny=[*deny, _EXTRA_DENY])
     wait_until(lambda: (member := _member(app, cell.cell_id)) is not None
                and member.last_error is not None, timeout=30.0)
@@ -142,7 +145,7 @@ def test_a_kept_launch_intent_is_restored_once_and_adopted_after_a_reboot(
     assert [row.status for row in _durable_rows(app)] == ["running"]
     broken["on"] = False
 
-    booted, relauncher, close = _boot(_shut_down(app), monkeypatch)
+    booted, relauncher, close = _boot(_shut_down(app), monkeypatch, _Terminals)
     try:
         _restored(booted, relauncher)
         booted_cell = _cell(booted, "foo")[2]
