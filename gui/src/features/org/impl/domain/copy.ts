@@ -256,6 +256,10 @@ export const ORG_FAILURE_REASONS: Readonly<Record<string, string>> = {
 export const ORG_LOCAL_PHASES: ReadonlySet<string> = new Set(['local-state', 'daemon']);
 export const ORG_LOCAL_FAILURE = '本机处理邀请和申请信箱时失败。请重试，或在终端运行 mobe doctor 检查。';
 
+/** 创建组织时 daemon 明确答复登录服务繁忙（leg=login-busy）的本地码与文案：登录仍有效，不提示重新登录。 */
+export const LOGIN_SERVICE_BUSY = 'LOGIN_SERVICE_BUSY';
+export const LOGIN_BUSY_FAILURE = '登录服务繁忙，请稍后再试';
+
 /** 组织申请开关设置专用的失败文案；未列出的码沿用 ORG_FAILURE_REASONS。 */
 export const ORG_POLICY_REASONS: Readonly<Record<string, string>> = {
   ORG_ACTION_NOT_AUTHORIZED: '当前身份没有修改「接受申请」开关的权限，请在管理设备上使用有权限的账号操作。',

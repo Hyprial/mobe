@@ -101,7 +101,7 @@ import type { OrgStore, OrgDomainSource } from '../domain/context';
 import { needsMembershipCheck } from './membership';
 import { UNWIRED_SNAPSHOT } from '../domain/unwired';
 import { orgMethodRefusal, orgTabProvided, orgTabRefusal } from '../api/method-access';
-import { ORG_COPY, ORG_DELETE_REASONS, ORG_FAILURE_REASONS, ORG_LOCAL_FAILURE, ORG_LOCAL_PHASES } from '../domain/copy';
+import { LOGIN_BUSY_FAILURE, LOGIN_SERVICE_BUSY, ORG_COPY, ORG_DELETE_REASONS, ORG_FAILURE_REASONS, ORG_LOCAL_FAILURE, ORG_LOCAL_PHASES } from '../domain/copy';
 import { peopleFromMembers, sameUser } from '../domain/selectors';
 import type {
   OrgDetail,
@@ -195,7 +195,13 @@ function identityFailure(error: unknown): string {
   return '无法解析成员列表。请重新读取或检查客户端版本。';
 }
 
+function loginBusy(error: unknown): boolean {
+  if (!(error instanceof DomainError) || error.code !== 'unavailable') return false;
+  return (error.data as { readonly leg?: unknown } | null | undefined)?.leg === 'login-busy';
+}
+
 function reasonFor(error: unknown): string {
+  if (loginBusy(error)) return LOGIN_BUSY_FAILURE;
   if (error instanceof DomainError) {
     const phase = (error.data as { readonly phase?: unknown } | null | undefined)?.phase;
     if (error.code === 'SERVICE_UNAVAILABLE' && typeof phase === 'string' && ORG_LOCAL_PHASES.has(phase)) {
@@ -223,6 +229,7 @@ function unknownOutcome(error: unknown): boolean {
 }
 
 function errorCode(error: unknown): string | undefined {
+  if (loginBusy(error)) return LOGIN_SERVICE_BUSY;
   if (error instanceof ClientError) return error.code;
   if (error instanceof OrgResultShapeError) return error.code;
   return undefined;
