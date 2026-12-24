@@ -29,6 +29,7 @@ from mobe.kernel  import (
 )
 from mobe.kernel import (
     HarnessLaunchSpec,
+    ipc_errors,
     managed_harness_args_supported,
     validate_harness_launch_args,
 )
@@ -65,6 +66,16 @@ def validate_harness_cwd(spec: HarnessLaunchSpec) -> None:
         )
 
 
+class HarnessStartRefused(HarnessRuntimeClosed):
+    """The daemon is stopping, so this start never reached its launcher.
+
+    That says nothing about the Agent, so it does not count as a failed start.
+    """
+
+    code = ipc_errors.HARNESS_RUNTIME_CLOSING
+    start_precondition_failure = True
+
+
 class ProcessIoPort:
     """Bounded blocking-I/O pool returning typed, generation-fenced events."""
 
@@ -81,6 +92,7 @@ class ProcessIoPort:
         process_owner_factory: ProcessOwnerFactory | None = None,
         max_workers: int = 4,
         observe: Callable[[object], AdmissionResult] | None = None,
+        starts_refused: Callable[[], bool] = lambda: False,
         actor_host=None,
     ) -> None:
         if actor_host is None:
@@ -92,6 +104,7 @@ class ProcessIoPort:
         self._emit = emit
         self._observe = observe or (lambda event: self._emit(event)[0])
         self._delivery_failed = delivery_failed
+        self._starts_refused = starts_refused
         self._generation_reader = generation_reader
         self._identity_reader = identity_reader
         self._process_owner_factory = process_owner_factory
@@ -136,7 +149,11 @@ class ProcessIoPort:
         """Launch on a start thread; ``begun`` runs when that thread takes it.
 
         The start timer hangs on ``begun``, so waiting for a thread is never
-        reported as a launcher that did not answer.
+        reported as a launcher that did not answer.  A daemon that began to stop
+        in the meantime launches nothing.  It is asked twice: before anything is
+        done, which leaves a process to replace alone, and again right before the
+        launch, since the folder check and the end of that process can take long.  A stop that begins between the
+        last answer and the launcher call still launches; nothing excludes that.
         """
 
         def operation() -> HarnessProcessStarted:
@@ -144,6 +161,8 @@ class ProcessIoPort:
             if begun is not None:
                 begun()
             try:
+                if self._starts_refused():
+                    raise HarnessStartRefused(f"{harness_id} was not started: the daemon is stopping")
                 validated_args = (
                     validate_harness_launch_args(spec.harness, spec.args)
                     if managed_harness_args_supported(spec.harness)
@@ -180,6 +199,21 @@ class ProcessIoPort:
                         error=RuntimeError(f"previous process did not stop: {detail or 'no reason given'}"),
                         incumbent_stopped=incumbent_stopped,
                     )
+            if self._starts_refused():
+                return HarnessProcessStarted(
+                    correlation_id=correlation_id,
+                    generation=generation,
+                    version=version,
+                    harness_id=harness_id,
+                    pid=None,
+                    error=HarnessStartRefused(
+                        f"{harness_id} was not started: the daemon is stopping"
+                        if replace is None
+                        else f"the previous process of {harness_id} has ended and no new one "
+                        "was started: the daemon is stopping"
+                    ),
+                    incumbent_stopped=incumbent_stopped,
+                )
             try:
                 created_identity: ProcessIdentity | None = None
                 created_process: ManagedHarnessProcess | None = None

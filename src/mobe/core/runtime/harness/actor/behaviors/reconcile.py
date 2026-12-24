@@ -104,6 +104,8 @@ class _ReconcileBehavior:
                     self._orphan_processes.refresh_pid(
                         key, record.process, pid=late_pid, marker=marker
                     )
+            if self._starts_refused():
+                continue
             if key in self._lifecycle_effect_resources:
                 continue
             completed = record.completed_start

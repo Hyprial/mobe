@@ -190,6 +190,7 @@ def test_harness_actor_lifecycle_retry_backoff_clamps_exponent(
     actor = object.__new__(HarnessRuntimeActor)
     actor._failure_budget = 100_000
     actor._closing = False
+    actor._stopping = lambda: False
     actor._lifecycle_retry_base_seconds = 0.05
     actor._lifecycle_retry_timers = {}
     actor._lifecycle_ensure_failure_fences = {}

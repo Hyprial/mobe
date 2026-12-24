@@ -592,6 +592,7 @@ class _DesiredBehavior:
             event.code not in _PERMANENT_LIFECYCLE_CODES
             and result < retry_budget
             and not self._closing
+            and not self._refuses_start(request)
         ):
             self._pop_lifecycle_pending(correlation_id)
             delay = min(

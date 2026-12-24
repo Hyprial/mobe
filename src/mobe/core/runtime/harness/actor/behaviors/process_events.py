@@ -259,6 +259,9 @@ class _ProcessEventsBehavior:
         success: bool,
         error: BaseException | None,
     ) -> None:
+        if not success and record.restore_batch is not None and self._starts_refused():
+            self._end_restore_claim(key, record)
+            return
         # One settled start attempt = one disposition = one report. A failed
         # restore delays that report until its status write commits. On the
         # failure path `_record_failure` has already run, so the verdict

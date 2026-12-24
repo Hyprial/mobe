@@ -17,6 +17,11 @@ Undoing a failed start ends only a process of that same start (launch_attempt_to
 
 _late_processes holds each late process until a stop of it worked, see ProcessOwner.ended.
 Nothing else counts as its end: a pid can name an earlier child of the same process.
+
+A daemon that begins to stop refuses starts at once, though this actor is told much
+later (#2580).  A start that fails from then on says nothing about its Agent: it is
+not tried again, and a failed restore is not saved, so the next daemon repeats it.
+A stop that fails is still tried again until this actor is told: somebody asked for it.
 """
 
 import uuid
@@ -132,6 +137,14 @@ class _IncarnationBehavior:
             else:
                 applying[1].append(end)
         self._emit_event(UnfinishedHarnessStartsEnding(command.correlation_id, tuple(starts)))
+
+    def _starts_refused(self) -> bool:
+        """Whether the daemon has begun to stop; safe to ask from any thread."""
+
+        return self._closing or self._stopping()
+
+    def _refuses_start(self, request) -> bool:
+        return isinstance(request.payload, EnsureHarnessCommand) and self._starts_refused()
 
     def _start_withdrawn(self, request) -> bool:
         """Whether this start operation was ended; its retries then end too.
