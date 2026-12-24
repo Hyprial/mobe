@@ -10,7 +10,7 @@ from mobe.core.app.terminals.client.protocol import (
 )
 from mobe.core.app.terminals.client.rpc import HcClient, probe_socket_alive
 from mobe.kernel import connect_local_ipc
-from tests.daemon.terminals.fake_hc.server import FakeHcServer
+from tests.daemon.terminals.fake_hc.server import FakeHcServer, fake_hc_endpoint
 
 
 @pytest.fixture
@@ -23,7 +23,7 @@ def patient_connect(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_probe_only_connects_and_round_trips_terminal_lifecycle(tmp_path: Path) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     assert probe_socket_alive(endpoint) is False
     with FakeHcServer(endpoint) as server:
         assert probe_socket_alive(endpoint) is True
@@ -61,7 +61,7 @@ def test_probe_only_connects_and_round_trips_terminal_lifecycle(tmp_path: Path) 
 
 
 def test_terminal_run_validates_values_and_reuses_finished_names(tmp_path: Path) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     with FakeHcServer(endpoint):
         client = HcClient(endpoint)
         with pytest.raises(ValueError, match="env values"):
@@ -78,7 +78,7 @@ def test_terminal_run_validates_values_and_reuses_finished_names(tmp_path: Path)
 
 
 def test_server_stop_finishes_non_kept_terminals_and_closes_socket(tmp_path: Path) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     with FakeHcServer(endpoint) as server:
         client = HcClient(endpoint)
         terminal = client.terminal_run(["pi"], keep=False)
@@ -93,7 +93,7 @@ def test_server_stop_finishes_non_kept_terminals_and_closes_socket(tmp_path: Pat
 
 
 def test_rpc_error_uses_data_kind_over_numeric_code(tmp_path: Path) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     with FakeHcServer(endpoint, error_code=-32000):
         client = HcClient(endpoint)
         with pytest.raises(HcRpcError) as error:

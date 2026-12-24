@@ -5,11 +5,11 @@ import pytest
 from mobe.core.app.terminals.client.events import HcEventSubscription
 from mobe.core.app.terminals.client.protocol import HcHeartbeatTimeout, HcStreamClosed
 from mobe.core.app.terminals.client.rpc import HcClient
-from tests.daemon.terminals.fake_hc.server import FakeHcServer
+from tests.daemon.terminals.fake_hc.server import FakeHcServer, fake_hc_endpoint
 
 
 def test_subscription_keeps_event_coalesced_with_handshake_response(tmp_path: Path) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     with FakeHcServer(
         endpoint,
         initial_subscription_event={
@@ -28,7 +28,7 @@ def test_subscription_keeps_event_coalesced_with_handshake_response(tmp_path: Pa
 
 
 def test_doc_events_are_delivered(tmp_path: Path) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     with FakeHcServer(endpoint) as server:
         subscription = HcEventSubscription(HcClient(endpoint), read_timeout=0.2)
         try:
@@ -42,7 +42,7 @@ def test_doc_events_are_delivered(tmp_path: Path) -> None:
 
 
 def test_subscription_delivers_ordered_events_and_filters_stale_unknown(tmp_path: Path) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     with FakeHcServer(endpoint) as server:
         client = HcClient(endpoint)
         terminal = client.terminal_run(["pi"], name="member")
@@ -75,7 +75,7 @@ def test_subscription_delivers_ordered_events_and_filters_stale_unknown(tmp_path
 
 
 def test_heartbeat_keeps_subscription_alive_and_stall_is_bounded(tmp_path: Path) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     with FakeHcServer(endpoint, heartbeat_interval=0.01):
         subscription = HcEventSubscription(HcClient(endpoint), read_timeout=0.05)
         try:
@@ -91,7 +91,7 @@ def test_heartbeat_keeps_subscription_alive_and_stall_is_bounded(tmp_path: Path)
 
 
 def test_missed_replaces_snapshot_and_updates_watermark(tmp_path: Path) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     with FakeHcServer(endpoint) as server:
         client = HcClient(endpoint)
         terminal = client.terminal_run(["pi"], name="member")
@@ -111,7 +111,7 @@ def test_missed_replaces_snapshot_and_updates_watermark(tmp_path: Path) -> None:
 
 
 def test_core_restart_closes_old_stream_and_new_snapshot_resets_seq(tmp_path: Path) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     with FakeHcServer(endpoint) as server:
         client = HcClient(endpoint)
         subscription = HcEventSubscription(client, read_timeout=0.2)

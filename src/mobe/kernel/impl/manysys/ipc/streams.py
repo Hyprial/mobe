@@ -68,6 +68,10 @@ def rmdir_owned_directory(path: Path, expected: os.stat_result) -> None:
         pass
 
 
+class ForeignLocalIpcOwnerError(PermissionError):
+    """The endpoint's server is proven to belong to another account."""
+
+
 @dataclass(frozen=True, slots=True)
 class LocalIpcPeer:
     """The operating-system identity of one accepted local connection.
