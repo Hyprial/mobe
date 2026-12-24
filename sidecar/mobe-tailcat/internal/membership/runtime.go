@@ -86,6 +86,7 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) {
 			_ = json.NewEncoder(conn).Encode(response(r, data, err))
 			return
 		}
+		m.addresses.Joined(r.Sender.ServerPublic, err == nil)
 		m.mu.Lock()
 		hook := m.changed
 		id, _ := paramsIdentity(r)
@@ -402,14 +403,13 @@ func (m *DecisionStore) recordedLocked(inv InviteV3) InviteV3 {
 
 func (m *Manager) openAddresses(connect Dial) {
 	m.addresses = addressbook.Open(m.path+".addresses", rosterHost{m}, m.self.Address, func(a, server string) bool { return address(a, server, false) })
-	if m.addresses == nil || connect == nil {
-		return
-	}
-	m.dial = func(ctx context.Context, a Authority) (net.Conn, error) {
-		return m.addresses.Try(ctx, a.ServerPublic, a.Address, func(ctx context.Context, address string) (net.Conn, error) {
-			a.Address = address
-			return connect(ctx, a)
-		})
+	if m.addresses != nil && connect != nil {
+		m.dial = func(ctx context.Context, a Authority) (net.Conn, error) {
+			return m.addresses.Try(ctx, a.ServerPublic, a.Address, func(ctx context.Context, address string) (net.Conn, error) {
+				a.Address = address
+				return connect(ctx, a)
+			})
+		}
 	}
 }
 

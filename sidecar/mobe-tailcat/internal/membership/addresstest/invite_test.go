@@ -86,8 +86,10 @@ func TestANewMemberUsesAnInvitationIssuedAfterAMove(t *testing.T) {
 		if err := x.with(invite); err != nil {
 			t.Fatalf("%s: %v", x.d.id, err)
 		}
-		if err := x.with(invite); x.d == redeemed && err != nil {
-			t.Fatalf("a repeated redemption: %v", err)
+		if x.d == redeemed {
+			if err := x.with(invite); err != nil {
+				t.Fatalf("a repeated redemption: %v", err)
+			}
 		}
 		if err := n.fetch(x.d); err != nil {
 			t.Fatal(err)

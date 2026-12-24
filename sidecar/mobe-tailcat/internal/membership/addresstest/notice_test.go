@@ -140,19 +140,23 @@ func TestAMemberAwayDuringTwoMovesLearnsTheLastAddress(t *testing.T) {
 
 func TestADeviceThatMovedBeforeTheFileExistedTellsEverybody(t *testing.T) {
 	t.Parallel()
-	n := newMesh(t)
-	a, b := n.device("a"), n.device("b")
-	recorded := a.pin()
-	n.set(func() { a.address = a.at(2) })
-	n.open(a)
-	n.open(b)
-	n.join(a, recorded, a.member(), b.member())
-	n.join(b, recorded)
+	n, d := network(t, "a", "b")
+	a, b := d[0], d[1]
 	n.down(a)
 	n.forgetFile(a)
+	n.set(func() { a.address = a.at(2) })
 	n.up(a)
-	n.run(b)
 	n.eventually("b learns", n.knows(b, a))
+	n.eventually("confirmed", n.settled(a))
+	n.down(a)
+	n.forgetFile(a)
+	number := n.learned(b, a).Number
+	n.set(func() { a.address = a.at(3) })
+	n.up(a)
+	n.eventually("b learns although the number was lost", n.knows(b, a))
+	if n.learned(b, a).Number <= number {
+		t.Fatal("the number did not grow")
+	}
 }
 
 func TestAPeerThatDoesNotKnowTheNoticeStaysOpen(t *testing.T) {
@@ -182,5 +186,9 @@ func TestSeveralManagingDevices(t *testing.T) {
 	n.eventually("c learns about b", n.knows(c, b))
 	n.eventually("a learns about b", n.knows(a, b))
 	n.down(a)
-	n.eventually("c reads the roster from b", func() bool { return n.fetch(c) == nil })
+	since := n.mark()
+	n.eventually("c reaches b at the new address", func() bool {
+		_ = n.fetch(c)
+		return slices.ContainsFunc(n.toward(c, b, since), func(x attempt) bool { return x.address == b.address && x.op == "roster-fetch" })
+	})
 }
