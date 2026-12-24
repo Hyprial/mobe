@@ -523,3 +523,38 @@ def test_joining_again_publishes_the_living_agents_only(world, monkeypatch):
     missing(w.member, w.sid, path(w.a))
     assert w.reg.cell_cleanups() == (record,)
     assert incomplete(w.log) == [] and "cell.pass_failed" not in w.log.names()
+
+
+def test_a_withdrawal_stopped_between_its_two_steps_counts_as_kept(world, monkeypatch):
+    w = world
+    target, other = crew(w, "second-worker")
+    node = node_of(w, target)
+    write = w.fs.write_text
+
+    def destroyed_meanwhile(sid, ref, text, **options):
+        written = write(sid, ref, text, **options)
+        if ref == node and text == "{}":
+            assert w.reg.destroy(target.actor, cleanup_reason="destroyed")
+        return written
+
+    with monkeypatch.context() as m:
+        m.setattr(w.fs, "write_text", destroyed_meanwhile)
+        leave_agent_space(w.rt, w.sid)
+    w.sync()
+
+    (record,) = w.reg.cell_cleanups()
+    missing(w.member, w.sid, path(other))
+    assert json.loads(w.member.read_text(w.sid, path(target))[0]) == {}
+    assert [(cid, sid) for cid, sid, *_ in w.rt._cache.withdrawals()] == [
+        (target.cell_id, w.sid)
+    ]
+    assert incomplete(w.log) == [
+        {"space": w.sid, "reason": "storage", "withdrawn": 1, "kept": 1}
+    ]
+
+    leave_agent_space(w.rt, w.sid)
+    w.sync()
+    for fs in (w.fs, w.peer, w.member):
+        missing(fs, w.sid, path(target))
+    assert not w.rt._cache.withdrawals() and len(incomplete(w.log)) == 1
+    assert w.reg.cell_cleanups() == (record,)

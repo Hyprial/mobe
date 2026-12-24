@@ -106,8 +106,8 @@ class AgentDirectoryFacade:
         self.owner = domains._registry.owner
         self.machine = domains._registry.machine
 
-    def cell_cleanups(self):
-        return self._domains._registry.cell_cleanups()
+    def cell_cleanups(self, **how):
+        return self._domains._registry.cell_cleanups(**how)
 
     def cleanup_current(self, record, **how) -> bool | None:
         return self._domains._registry.cleanup_current(record, **how)

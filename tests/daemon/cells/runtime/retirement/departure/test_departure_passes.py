@@ -321,3 +321,37 @@ def test_the_mark_of_one_space_does_not_reach_another_leave(world):
     w.rt.update(w.a.cell_id, name="renamed")
     passes(w.rt)
     assert read(w.fs, w.sid, w.a).name == "renamed" and warnings(w.log) == []
+
+
+def test_a_pass_that_dropped_the_mark_does_not_stop_the_leave(world, monkeypatch):
+    w = world
+    mine = crew(w, "second-worker")
+    copies = w.rt._agents
+    begin, spaces = copies.begin, w.fs.spaces
+    leave = Leave(w)
+    dropped = []
+
+    def begin_with_a_list_that_lacks_the_space():
+        leave.start()
+        assert w.rt._pass_lock.locked() and leave.thread.is_alive()
+        with monkeypatch.context() as m:
+            m.setattr(
+                w.fs,
+                "spaces",
+                lambda: tuple(s for s in spaces() if s.space_id != w.sid),
+            )
+            begin()
+        dropped.append(w.sid not in copies.leaving)
+
+    monkeypatch.setattr(copies, "begin", begin_with_a_list_that_lacks_the_space)
+    w.rt.run_once()
+    leave.done()
+    w.sync()
+
+    assert dropped == [True] and copies.leaving == {w.sid}
+    for agent in mine:
+        for fs in (w.fs, w.peer, w.member):
+            missing(fs, w.sid, path(agent))
+        assert w.sid not in w.rt._cache.copies(agent.cell_id)
+    assert not w.rt._cache.withdrawals()
+    assert incomplete(w.log) == [] and "cell.pass_failed" not in w.log.names()

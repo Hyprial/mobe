@@ -360,10 +360,12 @@ def test_holder_and_agent_directory_pass_the_choice_not_to_wait(tmp_path):
         with lock_held(domains._registry):
             started = time.monotonic()
             assert holder.cleanup_current(record, wait=False) is None
+            assert holder.cell_cleanups(wait=False) is None
             assert holder.forget_cleanup(record) is False
             assert time.monotonic() - started < PROMPT
         assert holder.cleanup_current(record, wait=False) is True
         assert holder.cleanup_current(record) is True
+        assert holder.cell_cleanups(wait=False) == (record,)
         assert tuple(domains.agents.cell_cleanups()) == (record,)
 
 
