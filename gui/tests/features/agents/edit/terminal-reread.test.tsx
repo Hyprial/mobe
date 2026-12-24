@@ -26,7 +26,8 @@ describe('the terminal is read again when a member is opened', () => {
       .mockRejectedValue(new Error('unreachable'));
     const input = {
       mode: { kind: 'edit' as const, agentId: 'a.lead' }, drafts: createAgentDraftStore(), ownerName: 'alice',
-      shell: { navigate: vi.fn(), toast: vi.fn(), notify: vi.fn() }, avatar: { look: null, image: null }, ports: { cellGet },
+      shell: { navigate: vi.fn(), toast: vi.fn(), notify: vi.fn() }, avatar: { look: null, image: null },
+      ports: { cellGet, cellUpdate: vi.fn() },
     };
     const { result } = renderHook(() => useAgentEditController(input));
     await waitFor(() => expect(result.current.model.status).toBe('ready'));
