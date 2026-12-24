@@ -809,12 +809,18 @@ def test_group_member_job_recovers_and_a_missing_model_key_replaces_the_recovery
     monkeypatch.setenv("GITHUB_JOB", "staging-group-members")
     monkeypatch.setenv("MOBE_E2E_EXPECT_SHA", SHA)
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    accounts = os.environ[SECRET]
     registry.rows = [[], []]
     assert dm.main(["--group-members", "--recover"]) == 0
     assert json.loads((tmp_path / "result.json").read_text())["status"] == "PASS"
+    monkeypatch.setenv(SECRET, accounts)
     assert dm.main(["--group-members"]) == 3
     data = json.loads((tmp_path / "result.json").read_text())
     assert (data["status"], data["code"]) == ("BLOCKED", "MODEL_KEY_MISSING")
+    foreign = b'{"step": "recover", "status": "PASS"}'
+    (tmp_path / "result.json").write_bytes(foreign)
+    assert dm.main(["--group-members"]) == 3
+    assert (tmp_path / "result.json").read_bytes() == foreign
 
 
 def test_recovery_isolated_and_no_reuse(dm, registry, monkeypatch, tmp_path):

@@ -31,15 +31,15 @@ def full_report(scene, **changes):
 
 
 def test_key_leaves_the_environment_and_is_required(scene, monkeypatch):
-    assert scene.take_settings() == (KEY, None)
+    assert scene.check_settings(*scene.take_settings()) == (KEY, None)
     assert scene.API_KEY_ENV not in scene.os.environ
     with pytest.raises(scene.PrerequisiteUnavailable) as caught:
-        scene.take_settings()
+        scene.check_settings(*scene.take_settings())
     assert caught.value.item == "MODEL_KEY_MISSING"
     monkeypatch.setenv(scene.API_KEY_ENV, KEY)
     monkeypatch.setenv(scene.RECIPIENT_ENV, base64.b64encode(b"not a certificate").decode())
     with pytest.raises(scene.PrerequisiteUnavailable) as caught:
-        scene.take_settings()
+        scene.check_settings(*scene.take_settings())
     assert caught.value.item == "RECORDING_CERTIFICATE_INVALID"
 
 
@@ -52,10 +52,10 @@ def test_certificate_may_be_wrapped_and_must_hold_an_rsa_key(scene, monkeypatch,
         monkeypatch.setenv(scene.API_KEY_ENV, KEY)
         monkeypatch.setenv(scene.RECIPIENT_ENV, base64.encodebytes(certificate.read_bytes()).decode())
         if accepted:
-            assert scene.take_settings() == (KEY, certificate.read_bytes())
+            assert scene.check_settings(*scene.take_settings()) == (KEY, certificate.read_bytes())
             continue
         with pytest.raises(scene.PrerequisiteUnavailable) as caught:
-            scene.take_settings()
+            scene.check_settings(*scene.take_settings())
         assert caught.value.item == "RECORDING_CERTIFICATE_INVALID"
 
 
@@ -164,7 +164,7 @@ def test_recording_leaves_only_encrypted_bytes(scene, monkeypatch, tmp_path):
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=recording",
                     "-days", "1", "-keyout", str(key), "-out", str(certificate)], check=True, capture_output=True)
     monkeypatch.setenv(scene.RECIPIENT_ENV, base64.b64encode(certificate.read_bytes()).decode())
-    _, recipient = scene.take_settings()
+    _, recipient = scene.check_settings(*scene.take_settings())
     videos, root, output = tmp_path / "videos", tmp_path / "root", tmp_path / "recording.cms"
     videos.mkdir()
     root.mkdir()

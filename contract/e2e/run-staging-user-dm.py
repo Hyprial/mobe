@@ -577,11 +577,7 @@ def main(argv=()):
             settings = None
             if groups and not args:
                 import _staging_group_members as group_members
-                try:
-                    settings = group_members.take_settings()
-                except PrerequisiteUnavailable:
-                    replace_prior = True
-                    raise
+                settings = group_members.take_settings()
             if path is None or args not in ((), ("--recover",)) or not re.fullmatch("[0-9a-f]{40}", sha):
                 raise PrerequisiteUnavailable("recovery setup missing", item="RECOVERY_UNKNOWN")
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -590,6 +586,8 @@ def main(argv=()):
                 replace_prior = True
             config = configuration()
             evidence["sha"] = sha
+            if settings:
+                settings = group_members.check_settings(*settings)
             if args:
                 evidence.update(step="recover", recovery=initial_record())
                 write_result(path, evidence, replace_prior=False)

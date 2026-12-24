@@ -61,10 +61,13 @@ def require(condition: object) -> None:
         raise AssertionError("group member evidence incomplete")
 
 
-def take_settings() -> tuple[str, bytes | None]:
-    """Remove the key and the certificate from the environment, and refuse to start without a key."""
-    key = os.environ.pop(API_KEY_ENV, "").strip()
-    encoded = os.environ.pop(RECIPIENT_ENV, "").strip()
+def take_settings() -> tuple[str, str]:
+    """Remove the key and the certificate from the environment, before anything else runs."""
+    return os.environ.pop(API_KEY_ENV, "").strip(), os.environ.pop(RECIPIENT_ENV, "").strip()
+
+
+def check_settings(key: str, encoded: str) -> tuple[str, bytes | None]:
+    """Refuse to start without a key or with a certificate that cannot encrypt the videos."""
     if not key:
         raise PrerequisiteUnavailable("model key missing", item="MODEL_KEY_MISSING")
     if not encoded:
@@ -86,7 +89,7 @@ def parse_report(text: str, *, segment: str, exit_code: int, **_: Any) -> tuple[
     require({"PASS": 0, "FAIL": 1, "BLOCKED": 2}.get(status) == exit_code)
     require(isinstance(data["step"], str) and STEP.fullmatch(data["step"]))
     require(type(data["leak"]) is bool and type(data["video"]) is bool and not (data["leak"] and data["video"]))
-    require(data["firstMessageListed"] in (None, True, False))
+    require(data["firstMessageListed"] is None or type(data["firstMessageListed"]) is bool)
     require(all(type(data[name]) is int and data[name] >= 0 for name in ("addRequests", "removeRequests")))
     require(set(data["items"]) == set(ITEMS))
     for row in data["items"].values():
