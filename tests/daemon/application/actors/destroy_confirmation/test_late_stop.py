@@ -369,7 +369,6 @@ def test_the_start_slot_is_freed_with_the_late_process(slow, monkeypatch):
     """One start thread gives four slots: the late start has one, starts of another Agent the rest.
 
     The width is a whole number, as in the product: the report of stuck starts slices with it.
-    The refused start is removed, or the tick that frees the slot would start it by itself.
     """
 
     late, inflight = _Late(slow, monkeypatch), slow.harness._start_inflight
@@ -380,7 +379,6 @@ def test_the_start_slot_is_freed_with_the_late_process(slow, monkeypatch):
         other = replace(slow.spec, member="second")
         with pytest.raises(DomainCommandError, match="start admission is full"):
             slow.client.start(other)
-        slow.client.remove("pi", "worker", "second")
         late.end()
         slow.client.reconcile()
         slow.client.start(other)

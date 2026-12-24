@@ -59,7 +59,9 @@ class _ProcessEventsBehavior:
                 record.restore_batch = None
                 self._settle_deferred_restore_target(key, batch_id)
             elif kind == "explicit":
-                if not record.starting:
+                if record.generation == 0:
+                    self._records.pop(key, None)
+                elif not record.starting:
                     self._keep_run(record)
                 record.explicit_correlation_id = None
                 self._reject_correlation(

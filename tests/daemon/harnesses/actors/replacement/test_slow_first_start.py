@@ -185,3 +185,24 @@ def test_a_refused_start_does_not_undo_the_automatic_restart_it_met(slow, monkey
     slow.answer.set()
     wait_until(lambda: slow.client.reconcile() or slow.row.get("running"), timeout=10)
     assert (len(slow.children), slow.living) == (2, 1)
+
+
+@pytest.mark.parametrize("managed", [False, True], ids=["direct", "managed"])
+def test_a_first_start_refused_for_lack_of_room_is_not_made_later(slow, monkeypatch, managed):
+    """#2741: the caller was told no, so no tick may start it once there is room."""
+
+    slow.answer.set()
+    start = slow.managed if managed else lambda: slow.client.start(slow.spec)
+    with monkeypatch.context() as full:
+        full.setattr(slow.harness, "_start_admission_width", 0)
+        with pytest.raises((DomainCommandError, DaemonRequestError), match="start admission is full"):
+            start()
+    for _ in range(5):
+        slow.client.reconcile()
+    slow.settled()
+    assert not slow.children and not slow.row
+    if managed:
+        slow.managed("again")
+    else:
+        start()
+    assert (len(slow.children), slow.living) == (1, 1)
