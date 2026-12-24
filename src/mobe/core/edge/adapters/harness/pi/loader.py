@@ -214,7 +214,7 @@ class PiSessionLoadProof:
 #: equality pin itself, not a behaviour).  Raising this constant is the one
 #: place a future pi upgrade must be recorded -- the capability arms stay as
 #: they are, so a version beyond this value still fails loudly.
-PI_SUPPORTED_MAX_VERSION = "1.3.0"
+PI_SUPPORTED_MAX_VERSION = "1.11.0"
 
 
 def _version_parts(value: str) -> tuple[int, ...]:
