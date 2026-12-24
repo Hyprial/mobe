@@ -318,13 +318,16 @@ class GroupExchange:
         read = _snapshot(self.app, route, cid, data)
         if read is None:
             return False
+        replaces = removal.other_device(self.app, route, cid)
+        if replaces is not None and not self.channel.direct._current(route):
+            return False
         with self.facts:
             with self.lock:
                 old = self.views.get(cid)
             if old and (seats.binding(old[1]) != seats.binding(route)
                         or old[2].entries[-1].order > read.entries[-1].order):
                 return False
-            if not self.channel.direct._current(route) or not removal.accept_snapshot(self.app, route, cid, read):
+            if not removal.accept_snapshot(self.app, route, cid, read, replaces):
                 return False
             with self.lock:
                 if self.stop.is_set():

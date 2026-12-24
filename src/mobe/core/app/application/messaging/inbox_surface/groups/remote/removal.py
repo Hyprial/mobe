@@ -6,8 +6,9 @@ Member side, one durable row per group:
   older than the row is stale and refused, whether it comes in a snapshot or in a notice, so nothing moves backwards.
 * The row also pins the group authority's account, organization scope and device. A frame from another account or scope
   never changes it, even for the same group id. A new authority device may create a group again under the same id. Its
-  snapshot replaces the row; its notices are refused until then. The caller checks the snapshot against the current
-  roster under the same lock as this write, so a delayed one from the earlier device cannot replace the row back.
+  snapshot replaces the row; its notices are refused until then. Asking for the current roster may wait for the
+  network, so the caller reads ``other_device``, then asks, and only then takes the lock for the write. A row that
+  changed in between refuses the snapshot, so a delayed one from the earlier device cannot replace the row back.
 * When the group made again does not hold this account, the row keeps its source and an empty fact, ``NO_FACT``.
 * A device without a row cannot tell whose group it was. It acknowledges the notice and records nothing.
 * A notice dated more than a minute ahead is refused, because it would block later facts.
@@ -73,15 +74,27 @@ def _fact(app, read):
     return entry.created_at_ms, entry.entry_id if entry.system.event == EVENT_MEMBER_REMOVED else None
 
 
-def accept_snapshot(app, route, cid, read):
-    """Whether this snapshot is as new as the recorded fact and from the same authority; records a newer fact."""
+def other_device(app, route, cid):
+    """The recorded row when it is pinned to a device other than the sender's."""
+    known = None if getattr(app, "state_dir", None) is None else _row(app, cid)
+    return known if known is not None and known[0][2] != route.peer["deviceId"] else None
+
+
+def accept_snapshot(app, route, cid, read, replaces=None):
+    """Whether this snapshot is as new as the recorded fact and from the same authority; records a newer fact.
+
+    ``replaces`` is the ``other_device`` row read before the sender was checked against the current roster.
+    """
     if getattr(app, "state_dir", None) is None:
         return True
     fact, known, source = _fact(app, read), _row(app, cid), _source(route)
     if known is not None:
         if known[0][:2] != source[:2]:
             return False
-        if known[0][2] == source[2] and fact != known[1] and fact[0] <= known[1][0]:
+        if known[0][2] != source[2]:
+            if known != replaces:
+                return False
+        elif fact != known[1] and fact[0] <= known[1][0]:
             return False
     if (known is None and fact != NO_FACT) or (known is not None and (source, fact) != known):
         _write(app, cid, source, fact)

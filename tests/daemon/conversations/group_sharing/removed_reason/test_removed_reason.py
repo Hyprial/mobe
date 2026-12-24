@@ -409,8 +409,15 @@ def _from_new_device(pair, lines):
     return route, [row.to_line() for row in rows]
 
 
-def _roster(monkeypatch, *routes):
-    monkeypatch.setattr(peer, "routes_for", lambda app, **kwargs: list(routes))
+def _roster(pair, monkeypatch, *routes):
+    asked = []
+
+    def read(app, **kwargs):
+        asked.append(pair.receiver.facts.locked())
+        return list(routes)
+
+    monkeypatch.setattr(peer, "routes_for", read)
+    return asked
 
 
 def test_a_new_device_without_this_account_still_pins_the_organization(pair, monkeypatch):
@@ -421,8 +428,9 @@ def test_a_new_device_without_this_account_still_pins_the_organization(pair, mon
     without_account = [line for line in lines if (row := GroupEntry.from_line(line)) and not (
         row.system and row.system.member_id == GUEST)]
     _forget_view(pair)
-    _roster(monkeypatch, route)
+    asked = _roster(pair, monkeypatch, route)
     assert pair.receiver.receive(route, pair.cid, "snapshot", without_account) is True
+    assert asked == [False]
     assert removal.is_removed(pair.guest, pair.cid) is False
     _forget_view(pair)
     newer = exchange._snapshot(pair.guest, route, pair.cid, lines)
@@ -434,23 +442,26 @@ def test_a_new_device_without_this_account_still_pins_the_organization(pair, mon
     assert _history(pair)["ok"] is True
 
 
-def test_a_delayed_snapshot_from_the_earlier_device_cannot_hide_a_removal(pair, monkeypatch):
+@pytest.mark.parametrize("point", ["before-the-row-is-read", "after-the-row-is-read"])
+def test_a_delayed_snapshot_from_the_earlier_device_cannot_hide_a_removal(pair, monkeypatch, point):
     _join(pair)
     old_lines = _lines(pair)
     route, lines = _from_new_device(pair, old_lines)
     _forget_view(pair)
     later = max(GroupEntry.from_line(line).created_at_ms for line in lines) + 1
-    verify = exchange._snapshot
+    module, name = (exchange, "_snapshot") if point == "before-the-row-is-read" else (removal, "other_device")
+    step = getattr(module, name)
 
-    def pause(app, source, cid, data):
-        read = verify(app, source, cid, data)
-        monkeypatch.setattr(exchange, "_snapshot", verify)
-        _roster(monkeypatch, route)
+    def pause(*args):
+        read = step(*args)
+        cid = pair.cid
+        monkeypatch.setattr(module, name, step)
+        _roster(pair, monkeypatch, route)
         assert pair.receiver.receive(route, cid, "snapshot", lines) is True
         assert pair.receiver.receive(route, cid, "removed", {"entryId": "gone", "createdAtMs": later}) is True
         return read
 
-    monkeypatch.setattr(exchange, "_snapshot", pause)
+    monkeypatch.setattr(module, name, pause)
     assert pair.receiver.receive(pair.route, pair.cid, "snapshot", old_lines) is False
     _assert_error(_refused(lambda: _history(pair)), pair.cid)
 
@@ -463,7 +474,7 @@ def test_a_group_made_again_on_a_new_authority_device_is_visible(pair, monkeypat
         _remove(pair)
         _assert_error(_refused(lambda: _history(pair)), pair.cid)
     _forget_view(pair)
-    _roster(monkeypatch, route)
+    _roster(pair, monkeypatch, route)
     later = max(GroupEntry.from_line(line).created_at_ms for line in lines) + 1
     notice = {"entryId": "from-new-device", "createdAtMs": later}
     assert pair.receiver.receive(route, pair.cid, "removed", notice) is False
