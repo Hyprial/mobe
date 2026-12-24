@@ -120,12 +120,32 @@ async def test_a_damaged_shared_cache_is_downloaded_again_once(rig: Rig, change:
     assert rig.index.requests == []
 
 
-def test_the_shared_cache_is_replaced_a_limited_number_of_times(tmp_path: Path) -> None:
+async def test_a_replacement_that_is_damaged_too_is_replaced_by_the_next(rig: Rig) -> None:
+    rig.fill(shared=True)
+    for number, name in enumerate(("uv", "uv-2"), 2):
+        (executable,) = rig.shared.with_name(name).glob("archive-v*/*/claude_agent_sdk/_bundled/claude")
+        executable.write_bytes(b"")
+        client = rig.client()
+        await _start(client)
+        assert client.command[client.command.index("--cache-dir") + 1] == str(rig.shared.with_name(f"uv-{number}"))
+
+    assert rig.index.downloads == 2
+    assert sorted(path.name for path in rig.shared.parent.iterdir()) == ["uv", "uv-2", "uv-3"]
+    await _start(rig.client("a2"))
+    assert rig.log.sources == ["shared"]
+
+
+def test_the_replacement_follows_the_damaged_cache_and_not_the_newest_one(tmp_path: Path) -> None:
     command = ("uv", "run", "--cache-dir", str(tmp_path / "uv"), "worker")
-    for name in ("uv", "uv-2", "uv-3", "uv-3"):
-        (tmp_path / name).mkdir(exist_ok=True)
-        assert sdk_cache._in_shared_cache(command)[3] == str(tmp_path / name)
-        command = sdk_cache._in_shared_cache(command)[:3] + (str(tmp_path / "uv"), "worker")
+    for name in ("uv", "uv-2"):
+        (tmp_path / name).mkdir()
+
+    def chosen(damaged: str | None = None) -> str:
+        path = None if damaged is None else tmp_path / damaged
+        return Path(sdk_cache._in_shared_cache(command, damaged=path)[3]).name
+
+    assert chosen() == "uv-2"
+    assert [chosen(name) for name in ("uv", "uv-2", "uv-3")] == ["uv-2", "uv-3", "uv-3"]
 
 
 async def test_a_copy_that_does_not_get_ready_is_not_tried_again(rig: Rig, actor_host) -> None:
