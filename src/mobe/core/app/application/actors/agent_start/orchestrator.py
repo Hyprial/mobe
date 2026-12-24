@@ -21,9 +21,8 @@ Decision record (S4 unified start, 2026-12-02; A8 merge 2026-12-03)
 Decision record (#2874, 2026-12-24)
 - New messages do not wake Claude in a terminal with a Magpie model (KP-478),
   and nothing told the user.  A successful start says so in ``warnings``.
-- The binding snapshot has no kind.  ``admission.pin`` leaves
-  ``model_provider`` empty for a Magpie binding only, so that is the test here;
-  reading the binding again could fail a start that has succeeded.
+- ``pinned_to_magpie`` reads the launch spec only: reading the binding again
+  could fail a start that has succeeded.
 """
 
 from dataclasses import replace
@@ -170,8 +169,9 @@ def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained
     warnings = [
         item for item in started.get("warnings", ()) if isinstance(item, str) and item
     ]
-    if (spec.harness == "claude" and not spec.headless
-            and spec.model_binding is not None and spec.model_provider is None):
+    from mobe.core.app.application.model_binding.admission import pinned_to_magpie
+
+    if spec.harness == "claude" and not spec.headless and pinned_to_magpie(spec):
         warnings.append(CLAUDE_NOT_WOKEN_NOTICE)
     return {
         "ok": True,

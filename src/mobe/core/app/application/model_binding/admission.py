@@ -172,3 +172,9 @@ def pin(app, spec):
         model=binding.configuration.model,
         model_provider=connection_provider(binding.configuration),
     )
+
+
+def pinned_to_magpie(spec):
+    """Whether ``pin`` gave *spec* a Magpie model; the older kinds of binding always name a connection."""
+
+    return spec.model_binding is not None and spec.model_provider is None
