@@ -28,7 +28,8 @@
 #   inset is just under the 1/6 margin outside the launcher's mask, so the
 #   artwork fills the mask and its outline is cut off; the background colour is
 #   the artwork's own dark green and shows only at the corners of a square mask.
-#   android-package/sign.sh fails when the signed APK names no icon.
+#   The aligned APK is read back before any signing step, in both the --build-only
+#   and the default mode, and the build fails when it names no icon.
 # - versionName and versionCode (#1373 follow-up, 2026-12-20): versionName is the
 #   repository VERSION file verbatim (four parts, such as 0.5.6.3; Android allows
 #   any string, unlike CFBundleShortVersionString), so a packaged APK no longer
@@ -501,6 +502,10 @@ UNSIGNED_APK="$ANDROID_APP_DIR/app/build/outputs/apk/release/app-release-unsigne
 ALIGNED_APK="$OUT/mobe-mobile-$ANDROID_ABI-aligned.apk"
 SIGNED_APK="$OUT/mobe-mobile-$ANDROID_ABI.apk"
 "$ZIPALIGN_BIN" -f -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
+ICON_LOG="$OUT/aapt2-icon.txt"
+"$AAPT2_BIN" dump badging "$ALIGNED_APK" > "$ICON_LOG"
+grep -Eq "^application: label='mobe' icon='[^']+'" "$ICON_LOG" || \
+    fail "APK has no launcher icon or a different name: $(grep '^application: ' "$ICON_LOG" || true)"
 
 if [[ "$STAGE" == "build" ]]; then
     {

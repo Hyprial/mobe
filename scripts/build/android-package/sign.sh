@@ -5,8 +5,7 @@
 #   then checks it: apksigner verify must name exactly one signer, whose
 #   certificate SHA-256 must equal MOBE_ANDROID_CERT_SHA256 when that is set
 #   (always in --sign-staged mode), the DEX must hold the Tauri/Wry host classes,
-#   and aapt2 must read back versionCode, versionName, the app name and a
-#   launcher icon (#2551). The raw manifest
+#   and aapt2 must read back versionCode and versionName. The raw manifest
 #   records signing.method (persistent-keystore, explicit-keystore or
 #   local-ephemeral-keystore) and signing.certSha256 as apksigner printed it.
 # - apksigner verify --print-certs prints "Number of signers: 1" and, per
@@ -55,8 +54,6 @@ sign_verify_and_record() {
     "$AAPT2_BIN" dump badging "$SIGNED_APK" > "$BADGING_LOG"
     grep -Fq "package: name='app.mobe.mobile' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" "$BADGING_LOG" || \
         fail "signed APK does not carry versionCode $VERSION_CODE and versionName $VERSION_NAME: $(head -n 1 "$BADGING_LOG")"
-    grep -Eq "^application: label='mobe' icon='[^']+'" "$BADGING_LOG" || \
-        fail "signed APK has no launcher icon or a different name: $(grep '^application: ' "$BADGING_LOG" || true)"
 
     MANIFEST_PATH="$OUT/manifest.json"
     run_python - "$SIGNED_APK" "$SHELL_SO_STAGED" "$TAILCAT_SO" "$FRONTEND_INDEX" "$VERIFY_LOG" "$DEX_CLASSES_LOG" "$MANIFEST_PATH" "$API_LEVEL" "$ANDROID_ABI" "$VERSION_NAME" "$VERSION_CODE" "$SIGNING_METHOD" "$CERT_SHA256" <<'PY'

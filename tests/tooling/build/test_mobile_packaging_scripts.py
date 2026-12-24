@@ -18,7 +18,8 @@ Decisions (W4c feat/mobile-packaging-verify, 2026-12-07):
 - The name shown on the phone equals the Tauri productName, lowercase mobe
   (owner decision 2026-12-24).
 - The Android launcher icon is adaptive and drawn from the icon.png the other
-  platforms use; the signing stage refuses an APK without one (#2551, 2026-12-24).
+  platforms use; the build refuses an APK without one before signing (#2551,
+  2026-12-24).
 - Android versionName is VERSION and versionCode is MOBE_ANDROID_VERSION_CODE
   (#1373 follow-up, 2026-12-20): a copy of the script under a temporary root
   with its own VERSION file shows both are read and validated before any
@@ -460,11 +461,14 @@ def test_android_launcher_icon_is_adaptive_and_shares_the_desktop_artwork() -> N
     assert (ROOT / source).is_file()
 
 
-def test_android_signing_stage_requires_the_name_and_a_launcher_icon() -> None:
-    """The check reads the signed APK, so it also covers resources Gradle drops."""
+def test_android_build_requires_the_name_and_a_launcher_icon_before_signing() -> None:
+    """The check reads the built APK, so it also covers resources Gradle drops, in both build modes."""
 
-    pattern = re.search(r"""grep -Eq "(\^application: [^"]+)" "\$BADGING_LOG\"""", ANDROID_SIGN.read_text(encoding="utf-8"))
+    script = ANDROID_SCRIPT.read_text(encoding="utf-8")
+    pattern = re.search(r"""grep -Eq "(\^application: [^"]+)" "\$ICON_LOG\"""", script)
     assert pattern is not None
+    aligned = script.index('"$ZIPALIGN_BIN" -f -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"')
+    assert aligned < pattern.start() < script.index('if [[ "$STAGE" == "build" ]]; then', aligned)
     assert re.search(pattern[1], "application: label='mobe' icon='res/mipmap-anydpi-v26/ic_launcher.xml'")
     assert not re.search(pattern[1], "application: label='mobe' icon=''")
     assert not re.search(pattern[1], "application: label='Mobe' icon='res/a.xml'")
