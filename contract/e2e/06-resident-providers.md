@@ -1,60 +1,58 @@
-# Resident provider recovery and roundtrip
+# E2E-006: Pi, Codex and Claude start, answer and go on
+
+Each program runs in a terminal of the isolated daemon and reaches its model
+through an isolated Magpie.
 
 ## Preconditions
 
-- The real `pi`, `codex`, and `claude` executables are on `PATH`.
-- [REAL ENV] `deepseek-flash` is available through `DEEPSEEK_API_KEY` or
-  the local Pi `deepseek` API-key entry. All three harnesses use that one
-  provider/model; ChatGPT and Anthropic subscription quotas are not inputs.
-- [REAL ENV] A real Pi skill directory exists; override it with
-  `MOBE_RESIDENT_SKILL=/path/to/workspace/kanban/.claude/skills/kanban` when
-  needed.
-  **Mandatory when running from a git worktree**: the default locates the skill
-  via `ROOT.parents[2]`, which silently resolves wrong under a worktree and
-  surfaces as a misleading `BLOCKED preflight.pi-skill`.
-- The runner owns disposable `MOBE_HOME` and `HARNESS_STATE_DIR` roots and never uses the production daemon socket.
-- Pi receives a disposable Git project containing the selected skill under
-  `.pi/skills/`, with explicit `--approve` project trust. The retired `--skill`
-  passthrough is not used. Agent-owned model credentials are still required;
-  missing credentials are `BLOCKED`, never a successful live roundtrip.
+- The real `pi`, `codex` and `claude` executables are on `PATH`. A missing one
+  is `BLOCKED` for that program only.
+- `MOBE_E2E_MAGPIE` names the Magpie executable under test. The runner starts
+  its own copy with its own settings and never looks for one on `PATH`.
+- [REAL ENV] `DEEPSEEK_API_KEY` holds a DeepSeek key; all three programs use
+  `deepseek-flash`. The key goes to the isolated Magpie on standard input and
+  is removed from the environment of the daemon and the Agents. Without it the
+  run is `BLOCKED`. No Claude or ChatGPT account is used.
+- `--scripted-model` answers from a script instead and needs no key. It proves
+  the wiring, not that a real model can do the task.
+- The pinned `hc` version on `PATH` is copied into the test home. Without it
+  the daemon downloads its own.
+- `MOBE_HOME`, `HARNESS_STATE_DIR` and `HOME` are disposable. The production
+  daemon socket is never used.
 
 ## Steps
 
-1. Start a real Python daemon in a temporary state root.
-2. Start Pi, Codex, and Claude resident workers through `mobe agent start`, selecting
-   `--provider deepseek --model deepseek-flash` at the public mobe layer.
-3. Assert `mobe daemon status`, schema-v1 desired state, Harness send/reply, and reply acknowledgement for each worker.
-4. Restart the daemon after each provider and assert desired-state recovery.
-5. For Claude, capture the session transcript before restart; after the
-   daemon restarts and recovers the worker, run a second roundtrip and
-   require that the persisted `sessionRef` names the pre-restart transcript
-   and that the second roundtrip appends to that same native session. A
-   missing persisted ref, new transcript or missing resume target FAILS.
+For Pi, then Codex, then Claude:
+
+1. Create the Agent, save its program and model with `mobe agent model
+   configure`, and start it with `mobe agent start`. Pi starts with `--approve`
+   in a Git project that holds a test skill in `.pi/skills`.
+2. Read the running program from the daemon and the saved start settings.
+3. Send a message with a new word and wait for the reply that the program gives
+   with `harness_reply`. Acknowledge it.
+4. Stop and start the daemon, and wait until the program runs.
+5. Compare the session, then send a second message and wait for its reply.
+6. Pi only: check that the test skill was loaded. A real model is asked for the
+   check word that only this run's copy of the skill has. With the scripted
+   model, the word must be in what Pi sent to the model.
 
 ## Assertions
 
-- Provider processes are running and visible through the public CLI.
-- Model, skill, approval, nickname, CWD, and headless settings survive CLI-to-daemon persistence.
-- Each resident whose capability table declares native headless execution
-  receives an injected Harness request and produces a correlated reply
-  (codex now qualifies through its managed app-server default).  A resident
-  honestly declared degraded (as codex was on the PTY path) is asserted
-  against that baseline instead: the send is accepted and durably queued,
-  never silently dropped, and no phantom reply appears.  The runner consults
-  `mobe.harnesses.capabilities` directly, so promotions and demotions
-  re-select the matching assertion automatically.
-- Claude and Pi must obey the explicit `harness_reply` probe. The DeepSeek
-  Codex leg accepts either that tool path or the deterministic synthesized
-  final-result path: model tool choice is not a stable product invariant,
-  while static/runtime tests independently lock the Codex MCP configuration.
-- All desired residents recover after daemon restart.
-- Claude's post-restart roundtrip resumes the same native session. The
-  historical assertion ID `claude.fresh-session-id` is retained for report
-  compatibility; it now requires continuity after an established session.
-- Every line and the final summary is classified `PASS`, `FAIL`, or `BLOCKED`.
+- The program is running and the daemon reports its process.
+- Nickname, folder, arguments and the model connection are saved exactly, and
+  the Agent is saved as a terminal Agent.
+- Every message gets exactly one reply, made by the program itself, with the
+  word that was asked for.
+- After a daemon restart the program runs, keeps its session and answers again.
+  The process number is printed and may stay the same, because the terminal
+  does not end with the daemon.
+- Pi has the skill of its project.
+- Every line and the summary is `PASS`, `FAIL` or `BLOCKED`. The exit code is
+  0, 1 or 2.
 
 Run:
 
 ```sh
 uv run python contract/e2e/run-resident-providers.py
+uv run python contract/e2e/run-resident-providers.py --scripted-model
 ```

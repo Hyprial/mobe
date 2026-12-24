@@ -419,18 +419,19 @@ class OrgCellActor:
 
         return self._dispatch(_op)
 
-    def org_request_policy_prepare(self, accept: bool) -> Any:
+    def org_request_policy_prepare(self, accept: bool | None) -> Any:
         def _op() -> Any:
             return self._service_factory().prepare_request_policy_set(self._org, accept)
 
         return self._dispatch(_op)
 
     def org_request_policy_commit(
-        self, accept: bool, *, issuer: str | None = None, mailbox_id: str | None = None
-    ) -> dict[str, Any]:
-        def _op() -> dict[str, Any]:
+        self, accept: bool | None, *, issuer: str | None = None, mailbox_id: str | None = None,
+        plan: Any = None,
+    ) -> dict[str, Any] | None:
+        def _op() -> dict[str, Any] | None:
             result = self._service_factory().commit_request_policy_set(
-                self._org, accept, issuer=issuer, mailbox_id=mailbox_id
+                self._org, accept, issuer=issuer, mailbox_id=mailbox_id, plan=plan
             )
             self._refresh_snapshot()
             return result

@@ -260,6 +260,38 @@ def test_delete_returns_and_updates_registry_while_mailbox_close_is_held(app, mo
         worker.stop()
 
 
+def test_delete_marks_every_public_mailbox_held_for_the_organization(app, monkeypatch):
+    from mobe.core.domain.cells.kinds.org.network.request.invitations import upkeep
+
+    space_id, mailboxes = _seed_delete_mailboxes(app, monkeypatch)
+    mailboxes.rows.append(LocalMailbox(space_id, "mbx-unrecorded", int(time.time() * 1000)))
+    monkeypatch.setattr(app, "network_isolated", True)
+    registry = _build_registry()
+
+    assert registry.invoke(app, "org.delete", _delete_params(registry, app))["phase"] == "complete"
+
+    rows, unreadable = upkeep._markers(app.mobe_home)
+    assert rows == dict.fromkeys(("mbx-invite", "mbx-public", "mbx-unrecorded"), space_id)
+    assert unreadable == set()
+
+
+def test_an_unreadable_mailbox_list_does_not_block_delete(app, monkeypatch):
+    from mobe.core.domain.cells.kinds.org.network.request.invitations import upkeep
+
+    space_id, mailboxes = _seed_delete_mailboxes(app, monkeypatch)
+    monkeypatch.setattr(app, "network_isolated", True)
+
+    def unreadable():
+        raise OSError("temporarily unreadable")
+
+    monkeypatch.setattr(mailboxes, "local_mailboxes", unreadable)
+    registry = _build_registry()
+
+    assert registry.invoke(app, "org.delete", _delete_params(registry, app))["phase"] == "complete"
+
+    assert upkeep._markers(app.mobe_home)[0] == {"mbx-invite": space_id, "mbx-public": space_id}
+
+
 def test_marker_write_failure_keeps_delete_resumable_on_the_wire(app, monkeypatch):
     from mobe.core.domain.cells.kinds.org.network.lifecycle.deletion import deletion_journal_path
     from mobe.core.domain.cells.kinds.org.network.request.invitations import upkeep

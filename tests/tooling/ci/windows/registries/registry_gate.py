@@ -108,7 +108,6 @@ APPROVED_ENTRIES = [
 SCRIPT_NEEDS = {
     "with-machine-lock.py": "fcntl",
     "run-lark-app-onboarding.py": "pty",
-    "run-real-harness-loopback.py": "pty",
 }
 CITED = re.compile(
     r"(?<![\w/.-])((?:[\w.-]+/)*[\w.-]+\.(?:py|json|toml|md|yml|yaml)):(\d+)"

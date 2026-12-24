@@ -539,6 +539,7 @@ NATIVE_ORIGINS_PART = {
     "core/domain/cells/kinds/org/network/request/__init__.py": ("resident", ("new-module: P2 BetterAuth mailbox facade and IPC handlers",)),
     "core/domain/cells/kinds/org/network/request/address.py": ("resident", ("new-module: P2 BetterAuth mailbox public org address codec",)),
     "core/domain/cells/kinds/org/network/request/invitations/__init__.py": ("resident", ("new-module: account invitation interface",)),
+    "core/domain/cells/kinds/org/network/request/invitations/delivery.py": ("resident", ("new-module: approval re-check before delivery",)),
     "core/domain/cells/kinds/org/network/request/invitations/ledger.py": ("resident", ("new-module: device-bound single-use invitation records",)),
     "core/domain/cells/kinds/org/network/request/invitations/polling.py": ("resident", ("new-module: private invitation and public request polling",)),
     "core/domain/cells/kinds/org/network/request/invitations/upkeep.py": ("resident", ("new-module: idle and closed mailbox upkeep in the mailbox worker",)),
@@ -789,4 +790,5 @@ NATIVE_ORIGINS_PART = {
     "core/runtime/ports/agent_terminal/__init__.py": ("resident", ("new-module: the port to the terminal an Agent runs in (#2464)",)),
     "core/app/terminals/agents.py": ("resident", ("new-module: the Agent terminal port over the private hc core (#2464)",)),
     "core/app/terminals/notices.py": ("resident", ("new-module: one line for a member when a message arrives (#2464)",)),
+    "core/app/composition/cells/member_rows/start_text.py": ("resident", ("new-module: what a cell member is told at its start about its colleagues (#2467)",)),
 }

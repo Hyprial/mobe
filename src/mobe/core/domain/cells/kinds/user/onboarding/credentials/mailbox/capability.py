@@ -210,6 +210,20 @@ def load_capability(
     return record
 
 
+def capability_usable(home: Path, *, issuer: str, uid: str, owner: str, mailbox_id: str) -> bool:
+    """Whether this account can operate the mailbox; a credential that cannot be read now raises."""
+
+    try:
+        load_capability(home, issuer=issuer, uid=uid, owner=owner, mailbox_id=mailbox_id)
+    except MailboxPrincipalMismatch:
+        return False
+    except MailboxCapabilityMissing as error:
+        if error.detail == "capability-unreadable":
+            raise
+        return False
+    return True
+
+
 def _bound_records(home: Path, *, issuer: str, uid: str, owner: str) -> list[StoredMailboxCapability]:
     """Readable records of ``(issuer, uid, owner)``, oldest first; an unreadable store raises."""
 
@@ -287,6 +301,7 @@ __all__ = [
     "CAPABILITY_RECORD_VERSION",
     "MAILBOX_SECRETS_DIRNAME",
     "StoredMailboxCapability",
+    "capability_usable",
     "delete_capability",
     "list_local_mailboxes",
     "load_capability",

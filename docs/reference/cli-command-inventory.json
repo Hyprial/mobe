@@ -11153,7 +11153,7 @@
       "directHidden": false,
       "executable": false,
       "callbackModule": null,
-      "help": "Manage whether an organization accepts one-step join requests.",
+      "help": "Manage whether an organization accepts join requests from non-members.",
       "params": []
     },
     {
@@ -11164,7 +11164,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.org.member.commands",
-      "help": "Open or close one-step join requests for an organization (owner/admin).",
+      "help": "Open or close non-member join requests for an organization (owner/admin).",
       "params": [
         {
           "opts": [
@@ -11194,7 +11194,7 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Accept one-step join requests sent to this organization's address.",
+          "help": "Accept join requests from non-members sent to this organization's address.",
           "nargs": 1,
           "metavar": null,
           "default": false,
@@ -11212,7 +11212,7 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Close join requests so only explicit invite links can join.",
+          "help": "Refuse join requests from non-members (existing members' new devices can still join).",
           "nargs": 1,
           "metavar": null,
           "default": false,
