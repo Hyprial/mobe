@@ -543,3 +543,59 @@ def test_a_replaced_actor_shares_the_lock_of_the_join_that_still_runs(tmp_path, 
         eventually(no_lock_is_left)
     finally:
         registry.close()
+
+
+def test_the_rebuilt_handler_of_a_crashed_turn_serves_the_next_commands(
+    tmp_path, host, monkeypatch
+):
+    """The engine rebuilds the handler from the factory that holds the actor weakly.
+
+    A command that fails does not crash the handler, so the handler itself is
+    made to raise for one marked command. The first crash has a waiting caller.
+    The second has none, so only the registry holds the actor meanwhile. The
+    generation of the cell rises only after the factory ran again.
+    """
+    receive = OrgCellActor._receive
+    crashed = threading.Event()
+
+    def lost():
+        raise AssertionError("the handler raises before it runs this command")
+
+    def crashing_receive(self, message):
+        if message.fn is lost:
+            crashed.set()
+            raise RuntimeError("handler crash")
+        return receive(self, message)
+
+    monkeypatch.setattr(OrgCellActor, "_receive", crashing_receive)
+    registry = OrgCellActorRegistry(
+        _app(tmp_path), service_factory=SimpleNamespace, actor_host=host
+    )
+
+    def command(value, limit=20.0):
+        with registry.use_org(ORG) as actor:
+            actor._call_timeout_s = limit
+            return actor._dispatch(value)
+
+    try:
+        assert command(lambda: "before") == "before"
+        cell = host.find("org-cell", ORG)
+        first = cell.snapshot().generation
+
+        assert answer(lambda: command(lost, limit=0.3)) == "ORG_ACTOR_TIMEOUT"
+        assert crashed.is_set()
+        gc.collect()
+        assert command(lambda: "next") == "next"
+        assert command(lambda: "further") == "further"
+        assert cell.snapshot().generation == first + 1
+
+        crashed.clear()
+        assert cell.tell(_RunCommand(fn=lost)) is AdmissionResult.ACCEPTED
+        assert crashed.wait(10)
+        gc.collect()
+        assert command(lambda: "next") == "next"
+        assert command(lambda: "further") == "further"
+        assert cell.snapshot().generation == first + 2
+        assert cell.snapshot().failures_in_window == 2
+    finally:
+        registry.close()
