@@ -49,6 +49,7 @@ from mobe.kernel.impl.manysys.process.ports import (
     windows_process_identity,
 )
 from mobe.kernel.impl.manysys.process.spawn import (
+    ended_after_loop,
     hidden_subprocess_kwargs,
     leads_own_process_group,
     probe_process,
@@ -93,6 +94,7 @@ __all__ = [
     "process_cpu_sample",
     "process_exited_unreaped",
     "kill_leaderless_process_group",
+    "ended_after_loop",
     "leads_own_process_group",
     "process_parent_pid",
     "sample_process_table",

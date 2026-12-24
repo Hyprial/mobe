@@ -64,14 +64,13 @@ from mobe.core.edge.adapters.harness.agy.protocol import (
     request_id_key,
     supports_session_resume,
 )
-from mobe.core.runtime.harness.streaming.protocol import ended_after_loop
 from mobe.core.runtime.ports.interface import (
     AgentRuntimeContext,
     ChildEnvironmentLaunch,
     WorkerChannel,
     summarize_stderr,
 )
-from mobe.kernel import HarnessLaunchSpec, Logger
+from mobe.kernel import HarnessLaunchSpec, Logger, manysys
 
 
 class AgyAcpClient:
@@ -499,7 +498,7 @@ class AgyAcpClient:
         process = self._process
         if process is None:
             return True
-        if process.returncode is None and not ended_after_loop(process):
+        if process.returncode is None and not manysys.ended_after_loop(process):
             return False
         if any(t is not None and not t.done() for t in (self._stdout_task, self._stderr_task, self._exit_task)):
             return False

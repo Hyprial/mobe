@@ -66,18 +66,6 @@ def routed_turn(
     )
 
 
-def ended_after_loop(process: object) -> bool:
-    """Ask the system for the exit that a closed event loop no longer reports.
-
-    This reads private parts of asyncio, so any error only means: not confirmed.
-    """
-
-    try:
-        return process._loop.is_closed() and process._transport.get_extra_info("subprocess").poll() is not None
-    except Exception:
-        return False
-
-
 _STOP = object()
 _PROGRESS_QUEUE_MAX = 256
 _TURN_DELIVERY_MAX = 128

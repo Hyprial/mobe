@@ -143,10 +143,10 @@ def _raise(*_args):
     SimpleNamespace(get_extra_info=lambda _name: SimpleNamespace(poll=_raise)),
 ], ids=["no-transport", "info-fails", "no-child", "poll-fails"])
 def test_an_exit_that_cannot_be_asked_for_is_not_confirmed(transport) -> None:
-    from mobe.core.runtime.harness.streaming.protocol import ended_after_loop
+    from mobe.kernel import manysys
 
     loop = SimpleNamespace(is_closed=lambda: True)
-    assert ended_after_loop(SimpleNamespace(_loop=loop, _transport=transport)) is False
+    assert manysys.ended_after_loop(SimpleNamespace(_loop=loop, _transport=transport)) is False
 
 
 @pytest.mark.anyio

@@ -373,6 +373,18 @@ def terminate_process_tree(
     process.poll()
 
 
+def ended_after_loop(process: object) -> bool:
+    """Ask the system for the exit that a closed event loop no longer reports.
+
+    This reads private parts of asyncio, so any error only means: not confirmed.
+    """
+
+    try:
+        return process._loop.is_closed() and process._transport.get_extra_info("subprocess").poll() is not None
+    except Exception:
+        return False
+
+
 def leads_own_process_group(pid: int) -> bool:
     """Whether a signal to group ``pid`` reaches that process's group and not the caller's."""
 

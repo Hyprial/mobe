@@ -26,11 +26,10 @@ from .bindings import KEY_ENV, PiModelBinding
 from .bindings.launch import start_failure
 from mobe.kernel import ipc_errors
 from mobe.kernel import HarnessLaunchSpec
-from mobe.kernel import Logger
+from mobe.kernel import Logger, manysys
 
 from mobe.core.edge.adapters.harness.pi.session  import pi_session_id as _pi_session_id
 from mobe.core.edge.adapters.harness.pi.stderr_warnings import PiStderrTail
-from mobe.core.runtime.harness.streaming.protocol import ended_after_loop
 from mobe.core.runtime.ports.interface import (
     AgentRuntimeContext,
     ChildEnvironmentLaunch,
@@ -683,7 +682,7 @@ class PiRpcClient:
             process = self._process
             if process is None:
                 return
-            ended = ended_after_loop(process)
+            ended = manysys.ended_after_loop(process)
             if process.returncode is None and not ended:
                 return
             for barrier in (self._stdout_task, self._stderr_task, self._exit_task):
