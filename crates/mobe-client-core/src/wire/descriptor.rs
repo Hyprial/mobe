@@ -348,9 +348,17 @@ impl ValidatedDescriptor {
         let supports_stream = capabilities.contains(CAPABILITY_SERVER_STREAM);
         let supports_metadata = capabilities.contains(CAPABILITY_METHOD_METADATA);
         let mut methods = BTreeMap::new();
+        let mut unnegotiated_metadata = BTreeSet::new();
         for original in &hello.methods {
             let mut m = original.clone();
             if !supports_metadata {
+                if m.confirmation.is_some()
+                    || m.preview.is_some()
+                    || m.preview_of.is_some()
+                    || m.timeout_ms.is_some()
+                {
+                    unnegotiated_metadata.insert(m.name.clone());
+                }
                 m.confirmation = None;
                 m.preview = None;
                 m.preview_of = None;
@@ -452,7 +460,9 @@ impl ValidatedDescriptor {
                 let paired = descriptor.preview_pairs.contains_key(&m.name);
                 let revision_disables = revision_mismatches.contains(&m.name)
                     && (m.mutates || m.is_server_stream() || paired);
-                invalid_confirmations.contains(&m.name) || revision_disables
+                invalid_confirmations.contains(&m.name)
+                    || unnegotiated_metadata.contains(&m.name)
+                    || revision_disables
             })
             .map(|m| m.name.clone())
             .collect();

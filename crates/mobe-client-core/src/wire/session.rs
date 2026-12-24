@@ -396,18 +396,14 @@ impl<T: TunnelTransport> MobileSession<T> {
         let raw = match self.send_and_recv(&req, request_ms) {
             Ok(raw) => raw,
             Err(err) => {
-                ledger.mark_unknown(&key, now_ms)?;
-                return Ok(WriteOutcome::Unknown {
-                    key,
-                    reason: err.to_string(),
-                });
+                return Ok(unknown_outcome(ledger, key, err.to_string(), now_ms));
             }
         };
         match parse_rpc_response(&raw, &req.request_id, method) {
-            Ok(result) => {
-                ledger.mark_settled(&key, extract_receipt(&result), now_ms)?;
-                Ok(WriteOutcome::Settled { key, result })
-            }
+            Ok(result) => match ledger.mark_settled(&key, extract_receipt(&result), now_ms) {
+                Ok(()) => Ok(WriteOutcome::Settled { key, result }),
+                Err(err) => Ok(unknown_outcome(ledger, key, err.to_string(), now_ms)),
+            },
             Err(ClientError::Wire(w)) => {
                 if w.is_method_revision_mismatch() {
                     self.remember_disabled_method(method);
@@ -417,29 +413,21 @@ impl<T: TunnelTransport> MobileSession<T> {
                 }
                 match w.dispatch {
                     DispatchState::Unknown => {
-                        ledger.mark_unknown(&key, now_ms)?;
-                        Ok(WriteOutcome::Unknown {
-                            key,
-                            reason: w.to_string(),
-                        })
+                        Ok(unknown_outcome(ledger, key, w.to_string(), now_ms))
                     }
                     DispatchState::NotDispatched => {
                         ledger.remove_not_dispatched(&key)?;
                         Err(ClientError::Wire(w))
                     }
-                    DispatchState::Dispatched => {
-                        ledger.mark_settled(&key, None, now_ms)?;
-                        Err(ClientError::Wire(w))
-                    }
+                    DispatchState::Dispatched => match ledger.mark_settled(&key, None, now_ms) {
+                        Ok(()) => Err(ClientError::Wire(w)),
+                        Err(err) => Ok(unknown_outcome(ledger, key, err.to_string(), now_ms)),
+                    },
                 }
             }
             Err(err) => {
                 self.disconnect();
-                ledger.mark_unknown(&key, now_ms)?;
-                Ok(WriteOutcome::Unknown {
-                    key,
-                    reason: err.to_string(),
-                })
+                Ok(unknown_outcome(ledger, key, err.to_string(), now_ms))
             }
         }
     }
@@ -619,6 +607,21 @@ impl<T: TunnelTransport> MobileSession<T> {
             }
         }
     }
+}
+
+/// The outcome of a write that was sent. A ledger that cannot be saved must not turn it into an
+/// error, because errors here are reported to the page as "not sent".
+fn unknown_outcome<B: StoreBackend>(
+    ledger: &mut WriteLedger<B>,
+    key: LedgerKey,
+    reason: String,
+    now_ms: i64,
+) -> WriteOutcome {
+    let reason = match ledger.mark_unknown(&key, now_ms) {
+        Ok(()) => reason,
+        Err(err) => format!("{reason}; {err}"),
+    };
+    WriteOutcome::Unknown { key, reason }
 }
 
 fn prepare_write_operation_key(

@@ -8,11 +8,11 @@ use std::time::{Duration, Instant};
 
 use mobe_client_core::{
     compute_catalog_digest, compute_method_revision, ClientError, HelloOk, InMemoryStore,
-    LedgerKey, LedgerState, MethodDescriptor, MobileSession, SessionTimeouts, TransportError,
-    ValidatedDescriptor, WriteLedger, WriteOutcome, CAPABILITY_METHOD_METADATA,
+    LedgerKey, LedgerState, MethodDescriptor, MobileSession, SessionTimeouts, StoreBackend,
+    TransportError, ValidatedDescriptor, WriteLedger, WriteOutcome, CAPABILITY_METHOD_METADATA,
     CAPABILITY_SERVER_STREAM,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 use support::{
     decode_frames, hello_ok_json, intro_a, json_frame, on_err, on_hello, on_ok, whitelist_methods,
     FakeStream, FakeTransport, ReadAction,
@@ -757,4 +757,162 @@ fn legacy_session_keeps_rejecting_identity_field_names() {
         Err(ClientError::ForbiddenIdentityField(_))
     ));
     assert_eq!(decode_frames(&transcript.lock().unwrap().written).len(), 1);
+}
+
+#[test]
+fn metadata_sent_without_negotiation_disables_that_method_only() {
+    let mut timed = method("agent.rename", true);
+    timed.timeout_ms = Some(20_000);
+    let mut catalog = confirmation_group();
+    catalog.push(timed);
+    catalog.push(method("message.send", true));
+    let (id, mut hello) = metadata_hello(catalog);
+    hello.capabilities.clear();
+    for declared in &mut hello.methods {
+        let mut stripped = declared.clone();
+        stripped.confirmation = None;
+        stripped.preview = None;
+        stripped.preview_of = None;
+        declared.revision = compute_method_revision(&stripped).unwrap().0;
+    }
+    hello.catalog_digest = compute_catalog_digest(&hello.methods).unwrap();
+    let descriptor = ValidatedDescriptor::validate(hello, &id).unwrap();
+    assert!(descriptor.diagnostics().is_empty());
+    assert_eq!(
+        descriptor.incompatible_methods(),
+        vec![
+            "agent.cleanup",
+            "agent.destroy",
+            "agent.destroy.preview",
+            "agent.rename"
+        ]
+    );
+    assert!(!descriptor.is_writable("agent.destroy"));
+    assert!(!descriptor.is_writable("agent.rename"));
+    assert!(descriptor.is_writable("message.send"));
+    assert!(descriptor.is_readable("daemon.status"));
+}
+
+/// Fails exactly one save, counted from the ledger's opening.
+struct FailingSave {
+    inner: InMemoryStore,
+    saves: AtomicU64,
+    failing: u64,
+}
+
+impl StoreBackend for FailingSave {
+    fn load(&self) -> Result<Option<Value>, ClientError> {
+        self.inner.load()
+    }
+
+    fn save(&self, value: &Value) -> Result<(), ClientError> {
+        if self.saves.fetch_add(1, Ordering::SeqCst) + 1 == self.failing {
+            return Err(ClientError::StoreIo("disk full".into()));
+        }
+        self.inner.save(value)
+    }
+}
+
+#[test]
+fn a_sent_write_is_unknown_when_its_outcome_cannot_be_saved() {
+    let answers: [fn() -> support::Responder; 5] = [
+        || on_ok("message.send", json!({"messageId": "m1"})),
+        || {
+            on_err(
+                Some("message.send"),
+                "dispatched",
+                "CONVERSATION_NOT_FOUND",
+                Value::Null,
+            )
+        },
+        || on_err(Some("message.send"), "unknown", "IPC_TIMEOUT", Value::Null),
+        || Box::new(|_| ReadAction::Error(TransportError::Timeout)),
+        || Box::new(|_| json_frame(json!({"wire": "other"}))),
+    ];
+    for (case, answer) in answers.into_iter().enumerate() {
+        let transport = FakeTransport::new();
+        let (first, sent) = FakeStream::from_responders(vec![on_hello("u:owner-a", 1), answer()]);
+        let (second, resent) = FakeStream::from_responders(vec![on_hello("u:owner-a", 1)]);
+        transport.push(first);
+        transport.push(second);
+        let mut session = MobileSession::new(
+            transport,
+            intro_a(),
+            [0x11; 32],
+            bearer(),
+            SessionTimeouts::default(),
+        );
+        let mut ledger = WriteLedger::open(FailingSave {
+            inner: InMemoryStore::new(),
+            saves: AtomicU64::new(0),
+            failing: 2,
+        })
+        .unwrap();
+        let operation = "opkey_unsaved_outcome_1234567890";
+        let params = json!({"idempotencyKey": operation});
+        let mut send = |now| {
+            session.call_write(
+                &mut ledger,
+                "message.send",
+                "c1",
+                params.clone(),
+                operation,
+                now,
+            )
+        };
+        let key = match send(100) {
+            Ok(WriteOutcome::Unknown { key, .. }) => key,
+            other => panic!("case {case}: a sent write was reported as {other:?}"),
+        };
+        assert!(
+            matches!(send(200), Err(ClientError::CannotResendUnknown(_))),
+            "case {case}: the same operation could be sent again"
+        );
+        assert_eq!(ledger.get(&key).unwrap().state, LedgerState::Unknown);
+        let writes = [&sent, &resent]
+            .into_iter()
+            .flat_map(|transcript| decode_frames(&transcript.lock().unwrap().written))
+            .filter(|frame| frame["type"] != "hello")
+            .count();
+        assert_eq!(writes, 1, "case {case}");
+    }
+}
+
+#[test]
+fn a_write_uses_its_negotiated_deadline() {
+    let transport = FakeTransport::new();
+    let mut methods = whitelist_methods();
+    methods
+        .iter_mut()
+        .find(|method| method.name == "message.send")
+        .unwrap()
+        .timeout_ms = Some(60_000);
+    let (stream, transcript) = FakeStream::from_responders(vec![
+        Box::new(move |request| {
+            let id = request["requestId"].as_str().unwrap();
+            let mut raw = hello_ok_json(id, "u:owner-a", 1, methods.clone());
+            raw["capabilities"] = json!([CAPABILITY_METHOD_METADATA]);
+            json_frame(raw)
+        }),
+        on_ok("message.send", json!({"messageId": "m1"})),
+    ]);
+    transport.push(stream);
+    let mut session = MobileSession::new(
+        transport,
+        intro_a(),
+        [0x11; 32],
+        bearer(),
+        SessionTimeouts::default(),
+    );
+    let mut ledger = WriteLedger::open(InMemoryStore::new()).unwrap();
+    let operation = "opkey_write_deadline_1234567890";
+    let params = json!({"idempotencyKey": operation});
+    session
+        .call_write(&mut ledger, "message.send", "c1", params, operation, 100)
+        .unwrap();
+    let transcript = transcript.lock().unwrap();
+    for timeouts in [&transcript.write_timeouts, &transcript.read_timeouts] {
+        let last = *timeouts.last().unwrap();
+        assert!((69_000..=70_000).contains(&last), "{timeouts:?}");
+    }
 }
