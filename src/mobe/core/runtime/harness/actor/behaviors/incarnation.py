@@ -77,7 +77,7 @@ class _IncarnationBehavior:
         """The late process, or None while the launcher has not returned, of each open start."""
 
         late = self._late_processes.copy()
-        starts = [late.get(start) for start, (_, name) in self._start_inflight.copy().items() if name == actor]
+        starts = [late.get(start) for start, (_, name, _) in self._start_inflight.copy().items() if name == actor]
         return [event for event in starts if event is None or not self._has_ended(event.process)]
 
     @staticmethod
