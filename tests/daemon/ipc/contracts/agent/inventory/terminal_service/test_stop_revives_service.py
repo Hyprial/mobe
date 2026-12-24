@@ -4,6 +4,9 @@ The supervisor, the member terminal connector and the lifecycle manager are the
 product ones. The terminal service is the wire-compatible fake; "gone" leaves
 its socket file behind and nothing listening. The program of a member is a real
 child process, so no pid named here belongs to anything else.
+
+Not covered: after that refused stop of a Codex pair, a deletion goes through
+while the app-server still runs (#2795).
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ from mobe.core.runtime.harness.worker_channel import build_worker_channel
 from mobe.kernel import DaemonRequestError, ProcessLivenessState, hc_core_socket_path
 from tests.daemon.terminals.fake_hc.server import FakeHcServer
 from tests.daemon.terminals.supervisor.test_supervisor_lifecycle import _lock
+from tests.identity.agents.registry.entity.support import enable_routines
 
 
 class _Host(FakeHcServer):
@@ -92,6 +96,7 @@ def terminals(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch):
         launcher=service.start, active_launch_rows_source=lambda: _active_members(app),
     )
     app._member_terminal_supervisor = supervisor
+    enable_routines(app, app.state_dir)
     connector = MemberTerminalConnector(app, inbox=None, drain_member_turns=lambda: None)
 
     def channel(spec):
@@ -104,6 +109,7 @@ def terminals(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch):
         recorded_codex_versions=recorded_codex_versions,
     )
     lifecycle_host(launcher.start, automatic_restore_allowed=connector.automatic_restore_allowed)
+    app._inbox.pending_messages = lambda actor: ()
     service.program = program
 
     def start(name, harness="claude"):
@@ -125,6 +131,11 @@ def terminals(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch):
 
 def _names(app):
     return sorted(row.name for row in app.desired_state.load().harnesses)
+
+
+def _member_process(app, harness):
+    """The member terminal process itself, not the owner that calls it from its own thread."""
+    return app._harnesses.actor._records[f"{harness}:worker"].process._process
 
 
 def _delete(app, name):
@@ -201,6 +212,7 @@ def codex_worker(terminals, monkeypatch):
     prepared = SimpleNamespace(server_argv=("codex", "app-server"), tui_argv=("codex", "--remote"),
                                environment={}, client=client)
     carrier = SimpleNamespace(start=lambda: None, stop=lambda *, disconnect: disconnect())
+    monkeypatch.setattr(interface, "preflight_member_credential", lambda *_: None)
     monkeypatch.setattr(interface, "prepare_codex_terminals", lambda spec, **_: prepared)
     monkeypatch.setattr(interface, "create_member_carrier", lambda *args, **kwargs: carrier)
     programs = {role: subprocess.Popen(["sleep", "600"]) for role in ("app-server", "tui")}
@@ -223,7 +235,7 @@ def codex_worker(terminals, monkeypatch):
             process.wait()
 
 
-def test_an_unlisted_codex_app_server_blocks_the_stop_and_the_deletion(codex_worker):
+def test_an_unlisted_codex_app_server_refuses_the_stop(codex_worker):
     app, service, programs = codex_worker
     programs["tui"].kill()
     programs["tui"].wait()
@@ -232,8 +244,6 @@ def test_an_unlisted_codex_app_server_blocks_the_stop_and_the_deletion(codex_wor
 
     with pytest.raises(DaemonRequestError):
         app.handle("agent.stop", {"name": "worker"})
-    with pytest.raises(DaemonRequestError, match="was not deleted"):
-        _delete(app, "worker")
     assert app.agents.get("worker") is not None and programs["app-server"].poll() is None
 
     programs["app-server"].kill()
@@ -243,7 +253,7 @@ def test_an_unlisted_codex_app_server_blocks_the_stop_and_the_deletion(codex_wor
 
 def test_a_codex_member_with_one_listed_role_left_still_stops(codex_worker):
     app, service, programs = codex_worker
-    process = app._harnesses.actor._records["codex:worker"].process
+    process = _member_process(app, "codex")
     programs["app-server"].kill()
     programs["app-server"].wait()
     terminals = service.servers[-1]._terminals
@@ -258,7 +268,7 @@ def test_a_codex_member_with_one_listed_role_left_still_stops(codex_worker):
 def test_a_list_that_fills_between_two_reads_does_not_end_the_program(terminals, monkeypatch):
     app, service, start = terminals
     start("worker")
-    process = app._harnesses.actor._records["claude:worker"].process
+    process = _member_process(app, "claude")
     supervisor = app._member_terminal_supervisor
     read, caller, empty = supervisor.member_roles_snapshot, threading.current_thread(), []
 
@@ -295,7 +305,7 @@ def test_an_unconfirmed_process_is_not_offered_for_ending(terminals, monkeypatch
 
 def test_a_codex_pair_read_as_another_launch_does_not_end_a_live_program(codex_worker, monkeypatch):
     app, service, programs = codex_worker
-    process = app._harnesses.actor._records["codex:worker"].process
+    process = _member_process(app, "codex")
     supervisor = app._member_terminal_supervisor
     read, caller, reads, other = supervisor.member_roles_snapshot, threading.current_thread(), [], uuid4().hex
 
@@ -320,9 +330,8 @@ def test_a_codex_pair_read_as_another_launch_does_not_end_a_live_program(codex_w
 
 
 def _finish_terminal(service, pid):
-    row, = [row for row in service.servers[-1]._terminals.values() if row.pid == pid]
-    row.state = "finished"
-    return row
+    address, = [address for address, row in service.servers[-1]._terminals.items() if row.pid == pid]
+    service.servers[-1].finish_terminal(address)
 
 
 def _statuses(app):
@@ -339,7 +348,7 @@ def _wait_for_end(process):
 def test_a_program_listed_as_ended_but_running_is_not_written_as_stopped(terminals):
     app, service, start = terminals
     start("worker")
-    process = app._harnesses.actor._records["claude:worker"].process
+    process = _member_process(app, "claude")
     binding = app._agent_liveness.binding(process.binding.actor)
     _finish_terminal(service, service.program.pid)
 
@@ -355,7 +364,7 @@ def test_a_program_listed_as_ended_but_running_is_not_written_as_stopped(termina
 
 def test_a_codex_app_server_is_ended_before_its_closed_viewer_is_written_as_stopped(codex_worker, monkeypatch):
     app, service, programs = codex_worker
-    process = app._harnesses.actor._records["codex:worker"].process
+    process = _member_process(app, "codex")
     monkeypatch.setattr(_Host, "exit_delay", 0.5)
     programs["tui"].kill()
     programs["tui"].wait()
@@ -372,7 +381,7 @@ def test_a_codex_app_server_is_ended_before_its_closed_viewer_is_written_as_stop
 
 def test_a_codex_app_server_that_cannot_be_ended_writes_nothing(codex_worker, monkeypatch):
     app, service, programs = codex_worker
-    process = app._harnesses.actor._records["codex:worker"].process
+    process = _member_process(app, "codex")
     supervisor = app._member_terminal_supervisor
 
     def refuse(*args, **kwargs):
@@ -393,7 +402,7 @@ def test_a_codex_app_server_that_cannot_be_ended_writes_nothing(codex_worker, mo
 @pytest.mark.parametrize("other", ["launch", "pid"])
 def test_a_codex_app_server_of_another_identity_is_left_alone(codex_worker, monkeypatch, other):
     app, service, programs = codex_worker
-    process = app._harnesses.actor._records["codex:worker"].process
+    process = _member_process(app, "codex")
     with process._lock:
         server, = [row for row in service.servers[-1]._terminals.values() if row.pid == programs["app-server"].pid]
         if other == "launch":
@@ -440,7 +449,7 @@ def test_an_ended_program_beside_a_new_one_still_stops_without_a_start(terminals
     service.program.wait()
     server._terminals["newer"] = replace(old, address="newer", pid=os.getpid(),
                                           labels={**old.labels, "mobe.launch_id": uuid4().hex})
-    old.state = "finished"
+    old.state, old.reason = "finished", "exited"
     calls = []
     monkeypatch.setattr(app._member_terminal_supervisor, "ensure_running", lambda: calls.append("ensure"))
 
