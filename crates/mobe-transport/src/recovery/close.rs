@@ -20,8 +20,9 @@ impl SessionOwner {
     /// opening is cancelled by the state. An opened candidate is closed here,
     /// because its producer may be held up in a hook. One may still appear while
     /// close runs, so the step that sets Closed checks again under the same lock.
-    /// One that appears after that and cannot be closed sets Closing again, and
-    /// the next close tries it. A native close that
+    /// One that is registered after that, whether its open was still running or had
+    /// just returned, is closed by its producer; if that fails it sets Closing
+    /// again, and the next close tries it. A native close that
     /// failed still stops the shared workers; the error is returned and the
     /// next close tries that session again.
     pub fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {

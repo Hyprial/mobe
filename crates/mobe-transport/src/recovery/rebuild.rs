@@ -12,7 +12,10 @@
 // session is closed, which frees its listener, but no new one is opened.
 //
 // Opening: everything from there to installation. Nothing is reported for the
-// candidate. Close does not wait; the state is checked before every open and,
+// candidate. Close does not wait, neither for an open that is running nor for a
+// session that is open but not registered in ``inner`` yet: it may answer success,
+// the producer is then rejected and closes the session, and a failure of that
+// sets Closing again, so the next close tries it. The state is checked before every open and,
 // under ``inner``, after it and before and after the before hooks, so a cancelled
 // candidate is never installed. An opened candidate is kept in ``inner``, and
 // whoever takes it out closes it: the producer, or close, which would otherwise
@@ -176,10 +179,15 @@ impl Shared {
             candidate.session.mark_closing(reason);
             factory.close_candidate(Arc::clone(&candidate.session), Some(budget))
         }))
-        .unwrap_or_else(|_| {
-            Err(TransportError::Native(
-                "the close of a candidate panicked".to_owned(),
-            ))
+        .unwrap_or_else(|panic| {
+            let cause = panic
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("unknown cause");
+            Err(TransportError::Native(format!(
+                "the close of a candidate panicked: {cause}"
+            )))
         });
         let mut inner = self.inner.lock_poison();
         inner.candidate_closing = false;

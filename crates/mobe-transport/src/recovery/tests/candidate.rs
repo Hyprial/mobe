@@ -1,7 +1,7 @@
 // A candidate that appears while, or after, close runs and cannot be closed.
 use super::*;
 
-const PANICKED: &str = "the close of a candidate panicked";
+const PANICKED: &str = "the close of a candidate panicked: injected close panic";
 
 /// The first redial parks in its open; closes of its candidate fail as given.
 fn late_candidate(failures: usize) -> (Gate, Scripted) {
