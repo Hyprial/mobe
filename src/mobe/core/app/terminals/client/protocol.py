@@ -109,8 +109,8 @@ class HcDeliveryUnknownError(HcTransportError):
     """Text or keys may have been typed, but hc did not confirm it.
 
     Raised when the exchange failed after the request may have gone out, and when
-    hc answered with an error it can also raise after typing; that error is then
-    the cause. Check the terminal before sending again.
+    hc answered with an error that is not a known refusal; that error is then the
+    cause. Check the terminal before sending again.
     """
 
 

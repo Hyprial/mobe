@@ -17,7 +17,7 @@ Subscription handshake ordering:
 Answers after the work is done:
 - ``late_errors`` maps a method to an error kind. The method runs first and the
   error is sent instead of its result, as hc does when saving fails after typing.
-  A kind of ``None`` sends an error that names no kind.
+  The kind is sent as it is, text or not; ``None`` sends an error that names none.
 - ``raw_replies`` maps a method to a function from the request id to the exact
   bytes of the reply line, for answers that no correct server would send.
 """
@@ -112,7 +112,7 @@ class FakeHcServer:
         response_delays: Mapping[str, float] | None = None,
         drop_methods: Container[str] | None = None,
         terminal_send_result: Mapping[str, Any] | None = None,
-        late_errors: Mapping[str, str | None] | None = None,
+        late_errors: Mapping[str, Any] | None = None,
         raw_replies: Mapping[str, Callable[[Any], bytes]] | None = None,
     ) -> None:
         self.endpoint = Path(endpoint)
@@ -378,10 +378,12 @@ class FakeHcServer:
             },
         }
 
-    def _late_error(self, request_id: Any, kind: str | None) -> dict[str, Any]:
-        response = self._error(request_id, str(kind), "the operation may already have completed")
+    def _late_error(self, request_id: Any, kind: Any) -> dict[str, Any]:
+        response = self._error(request_id, "", "the operation may already have completed")
         if kind is None:
             del response["error"]["data"]
+        else:
+            response["error"]["data"]["kind"] = kind
         return response
 
     def _dispatch(

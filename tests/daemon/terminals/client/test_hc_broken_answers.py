@@ -70,7 +70,39 @@ def test_errors_hc_can_raise_after_typing_mean_unknown_delivery(
         assert error.value.__cause__.kind == (kind or "internal")
 
 
-@pytest.mark.parametrize("kind", ["blocked", "finished", "not_found", "cancelled"])
+@pytest.mark.parametrize(
+    "kind",
+    ["a_newer_kind", "cancelled", "config", None, ["blocked"], {"kind": "blocked"}, 7],
+    ids=["newer", "cancelled", "config", "missing", "list", "object", "number"],
+)
+@pytest.mark.parametrize("method", _TYPING)
+def test_errors_not_listed_as_refusals_mean_unknown_delivery(
+    tmp_path: Path, method: str, kind: object
+) -> None:
+    """The numeric code says "invalid params", which must not stand in for a kind."""
+    endpoint = tmp_path / "hc.sock"
+    with FakeHcServer(endpoint, error_code=-32602, late_errors={method: kind}):
+        client = HcClient(endpoint)
+        terminal = client.terminal_run(["pi"])
+
+        with pytest.raises(HcTransportError, match="delivery is unknown") as error:
+            _TYPING[method](client, terminal.address)
+
+        assert type(error.value) is HcDeliveryUnknownError
+        assert type(error.value.__cause__) is HcRpcError
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "blocked",
+        "finished",
+        "invalid_params",
+        "machine_unknown",
+        "not_found",
+        "status_mismatch",
+    ],
+)
 @pytest.mark.parametrize("method", _TYPING)
 def test_errors_hc_raises_before_typing_stay_refusals(
     tmp_path: Path, method: str, kind: str

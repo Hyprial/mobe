@@ -1,16 +1,20 @@
 """JSON-RPC client for a private local hc core.
 
 A caller of ``terminal_send`` or ``terminal_keys`` may read "not sent" only when
-that is certain; every other failure is ``HcDeliveryUnknownError``. hc 0.1.22 can
-answer with two error kinds after it has typed:
+that is certain; every other failure is ``HcDeliveryUnknownError``. An error
+answer is a refusal only when its kind is one that hc 0.1.22 raises on this path
+and only before it types: ``_REFUSAL_KINDS``. Every other kind means "unknown",
+also one from a newer hc, a missing one, and one that is not text. The kind is
+read from the answer itself, because ``HcRpcError.kind`` fills a gap from the
+numeric code. Check the list again when the pinned hc version changes.
 
-- ``unavailable``: saving its registry timed out, or a call relayed to another
-  machine was lost. hc uses the same kind when nothing was typed (a terminal that
-  is still starting, a lost program), and the kind alone cannot tell them apart.
-- ``internal``: the finished result could not be turned into JSON. An error that
-  names no kind is read as ``internal`` too.
+Kinds left out on purpose:
 
-hc raises its other kinds before it types, so they stay refusals.
+- ``unavailable``: also raised after typing, when saving the registry times out
+  or a call relayed to another machine is lost.
+- ``internal``: also raised after typing, when the result cannot become JSON.
+- ``cancelled``: a relayed send can end with it after the other machine typed.
+- ``config``: hc lists it for a send, but nothing on this path raises it.
 """
 
 from __future__ import annotations
@@ -44,7 +48,16 @@ from .protocol import (
 
 _NAME_PATTERN = re.compile(r"^[a-z0-9._-]{1,32}$")
 _DEFAULT_TIMEOUT = object()
-_KINDS_POSSIBLE_AFTER_TYPING = frozenset({"unavailable", "internal"})
+_REFUSAL_KINDS = frozenset(
+    {
+        "blocked",
+        "finished",
+        "invalid_params",
+        "machine_unknown",
+        "not_found",
+        "status_mismatch",
+    }
+)
 
 
 class HcClient:
@@ -167,7 +180,8 @@ class HcClient:
         """Type text and Enter; wait without a time limit while hc holds it back.
 
         ``HcDeliveryUnknownError`` means the text may have been typed: check the
-        terminal before sending again. ``HcRpcError`` and the plain
+        terminal before sending again. An hc error of a kind that is not a known
+        refusal is reported this way too. ``HcRpcError`` and the plain
         ``HcTransportError`` mean it was not typed. Text that cannot be encoded
         raises ``ValueError`` before anything is sent. To be able to cancel the
         wait, use an ``HcClient`` of its own and call ``close`` on it.
@@ -251,10 +265,7 @@ class HcClient:
             if (
                 delivery_unknown
                 and send_started
-                and (
-                    not isinstance(error, HcRpcError)
-                    or error.kind in _KINDS_POSSIBLE_AFTER_TYPING
-                )
+                and not _is_refusal(error)
             ):
                 raise HcDeliveryUnknownError(
                     f"hc terminal delivery is unknown: {error}"
@@ -341,6 +352,13 @@ def _response_error(response: Mapping[str, Any]) -> HcTransportError:
     if not isinstance(response["error"], Mapping):
         return HcTransportError("hc returned an error that is not an object")
     return HcRpcError.from_response(response)
+
+
+def _is_refusal(error: HcTransportError) -> bool:
+    if not isinstance(error, HcRpcError):
+        return False
+    kind = error.data.get("kind")
+    return isinstance(kind, str) and kind in _REFUSAL_KINDS
 
 
 def _read_line(
