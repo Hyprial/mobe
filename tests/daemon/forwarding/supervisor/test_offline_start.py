@@ -2,8 +2,8 @@
 
 The supervisor cases drive the real scheduler with recorded timers, once with
 the lock-owned state and once with the state actor the daemon uses. The daemon
-cases run the subprocess fixture, whose ``up`` answers RELAY_MAP_UNREACHABLE
-while the marker file exists (#2766).
+cases run the subprocess fixture, whose ``up`` answers RELAY_MAP_UNREACHABLE,
+or the code written in it, while the marker file exists (#2766).
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ from tests.daemon.forwarding.supervisor.test_forwarding_supervisor import (
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
 OFFLINE = "RELAY_MAP_UNREACHABLE"
+UNTRUSTED = "RELAY_MAP_UNTRUSTED"
 BROKEN = "START_FAILED"
 WAITING = "zenoh.forwarding.waiting_network"
 BACK = "zenoh.forwarding.network_back"
@@ -101,6 +102,28 @@ def test_offline_starts_are_never_counted_and_slow_down_to_a_minute(supervise) -
     assert supervisor.state == "running"
     assert supervisor.failures == 0
     assert events == [WAITING, BACK]
+
+
+def test_a_changed_cause_is_told_and_logged_without_starting_over(supervise) -> None:
+    starts = _Starts(OFFLINE, OFFLINE, UNTRUSTED, UNTRUSTED, OFFLINE, UNTRUSTED)
+    supervisor, timers, events = supervise(starts)
+    assert supervisor.network_wait is None
+    supervisor.ensure_started()
+    seen = [(supervisor.state, supervisor.network_wait, events.count(WAITING))]
+    for _ in range(5):
+        timers.timers[-1].fire()
+        seen.append((supervisor.state, supervisor.network_wait, events.count(WAITING)))
+    assert seen == [
+        ("waiting-network", "waiting", 1), ("waiting-network", "waiting", 1),
+        ("waiting-network", "untrusted", 2), ("waiting-network", "untrusted", 2),
+        ("waiting-network", "waiting", 3), ("waiting-network", "untrusted", 4),
+    ]
+    assert _delays(timers) == [5.0, 10.0, 20.0, 40.0, 60.0, 60.0]
+    assert supervisor.failures == 0
+    timers.timers[-1].fire()
+    assert supervisor.state == "running"
+    assert supervisor.network_wait is None
+    assert events.count(BACK) == 1
 
 
 def test_the_delay_starts_over_after_a_successful_start(supervise) -> None:
@@ -238,5 +261,42 @@ def test_status_says_waiting_and_never_asks_for_a_restart(
                 emit_result(CliResult({"ok": True, "daemon": daemon}), json_output=as_json)
             assert "waiting-network" in printed.getvalue()
             assert "正在等网络" in printed.getvalue()
+    finally:
+        app._close()
+
+
+def test_status_tells_a_refused_certificate_from_a_missing_network(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, forwarding_slots
+) -> None:
+    offline = tmp_path / "offline"
+    offline.write_text(UNTRUSTED, encoding="utf-8")
+    app = _app(tmp_path, monkeypatch, extra_env={"FAKE_FORWARD_OFFLINE": str(offline)})
+    events = _watch(app, monkeypatch)
+    monkeypatch.setattr("mobe.core.edge.services.forwarding.relaunch.NETWORK_WAIT_FIRST_SECONDS", 0.05)
+    monkeypatch.setattr("mobe.core.edge.services.forwarding.relaunch.NETWORK_WAIT_LONGEST_SECONDS", 0.2)
+    try:
+        app._discover_peer_endpoints()
+        refused = app.handle("ps", {})["daemon"]["forwarding"]
+        assert refused["state"] == "waiting-network"
+        assert refused["detail"] == (
+            "中继清单服务器的证书不通过，会自动重试。可能是上网登录页还没通过，或本机时间不准"
+        )
+        assert app.handle("daemon.status", {})["network"] == "untrusted"
+
+        replacement = tmp_path / "replacement"
+        replacement.touch()
+        replacement.replace(offline)
+        deadline = time.monotonic() + 30.0
+        while app.handle("daemon.status", {})["network"] != "waiting":
+            assert time.monotonic() < deadline, "the cause never changed"
+            time.sleep(0.05)
+        assert app._forwarding_status_json()["detail"] == (
+            "连不上中继清单服务器，正在等网络，恢复后会自动连接。如果其他网站能打开，请检查中继清单地址"
+        )
+        offline.unlink()
+        _drive_reconcile_until(app, "running")
+        assert "network" not in app.handle("daemon.status", {})
+        causes = [fields["cause"] for event, fields in events if event == WAITING]
+        assert causes == ["untrusted", "waiting"]
     finally:
         app._close()

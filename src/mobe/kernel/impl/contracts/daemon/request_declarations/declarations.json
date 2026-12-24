@@ -47602,7 +47602,8 @@
     "properties": {
      "network": {
       "enum": [
-       "waiting"
+       "waiting",
+       "untrusted"
       ],
       "type": "string"
      },

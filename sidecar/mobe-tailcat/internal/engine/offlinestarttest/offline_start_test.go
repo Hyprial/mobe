@@ -168,11 +168,18 @@ func TestOnlyTemporaryServerAnswersWait(t *testing.T) {
 	}
 }
 
-func TestRefusedCertificateIsNotAMissingNetwork(t *testing.T) {
-	server := httptest.NewTLSServer(relayList(t))
-	defer server.Close()
-	err := start(t, &engine.Engine{}, config(t, server.URL))
-	if err == nil || errors.Is(err, engine.ErrRelayMapUnreachable) {
-		t.Fatalf("untrusted certificate: %v", err)
+func TestUntrustedListServerHasItsOwnAnswer(t *testing.T) {
+	secure := httptest.NewTLSServer(relayList(t))
+	defer secure.Close()
+	plain := httptest.NewServer(relayList(t))
+	defer plain.Close()
+	for name, address := range map[string]string{
+		"unknown issuer": secure.URL,
+		"not TLS":        "https://" + plain.Listener.Addr().String(),
+	} {
+		err := start(t, &engine.Engine{}, config(t, address))
+		if !errors.Is(err, engine.ErrRelayMapUntrusted) || errors.Is(err, engine.ErrRelayMapUnreachable) {
+			t.Errorf("%s: %v, want ErrRelayMapUntrusted alone", name, err)
+		}
 	}
 }

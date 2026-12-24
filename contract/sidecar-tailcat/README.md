@@ -243,8 +243,10 @@ region auto 从该 map 选路，并把最后一次成功 map 缓存在 sidecar �
 等 Running 的 10 秒。因连不上、域名解析失败、超时或服务器暂时不可用（HTTP 408、429、
 500、502、503、504）而取不到时，`up` 的 `error` 事件用 `RELAY_MAP_UNREACHABLE`：daemon
 不计入重启次数，间隔从 5 秒加倍到 60 秒一直重试，`forwarding.state` 为
-`waiting-network`。地址写错、证书不通过、其他 HTTP 状态和清单内容不合格不用这个码，
-仍是 `START_FAILED`。`status` 的 Running 事件带 `derpMapURL` 与
+`waiting-network`。服务器证书不通过（过期、未生效、签发方不认识、主机名不符），或 https
+请求得到的不是 TLS 应答时，用 `RELAY_MAP_UNTRUSTED`：重试方式相同，`forwarding.network`
+由 `waiting` 改为 `untrusted`；上网登录页没通过、本机时间不准都会这样。地址写错、其他
+HTTP 状态和清单内容不合格不用这两个码，仍是 `START_FAILED`。`status` 的 Running 事件带 `derpMapURL` 与
 `derpMapSource`（`configured`/`override`/`default`）。这些字段可选：Running
 事件不带 `derpMapURL` 时，daemon 按默认 map 处理。这不是旧版本兼容路径：旧版本
 边车在上文 flag-day 边界被整体拒绝（daemon `forwarding/controller.py` 与

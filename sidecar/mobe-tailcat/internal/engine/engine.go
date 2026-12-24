@@ -17,7 +17,8 @@
 // usable previous region it picks the nearest one the way Start would. Doing it here
 // keeps the fetch and the measurement inside homeregion.StartBudget, so Up answers
 // before the daemon stops waiting even when a server accepts and never replies.
-// A failure for lack of a network ends Up with ErrRelayMapUnreachable.
+// A failure for lack of a network ends Up with ErrRelayMapUnreachable, a list server
+// that cannot prove who it is with ErrRelayMapUntrusted.
 package engine
 
 import (
@@ -114,7 +115,10 @@ var (
 	ErrMailboxBoxExpired = keys.ErrMailboxBoxExpired
 )
 
-var ErrRelayMapUnreachable = errors.New("relay list is unreachable")
+var (
+	ErrRelayMapUnreachable = errors.New("relay list is unreachable")
+	ErrRelayMapUntrusted   = errors.New("relay list server is not trusted")
+)
 
 type connPair struct {
 	left, right net.Conn
@@ -225,6 +229,9 @@ func regionFromOverride(d *DERPOverride) *tailcfg.DERPRegion {
 func relayMapError(err error, listURL string) error {
 	if outbound.Unreachable(err, listURL) {
 		return fmt.Errorf("%w: %w", ErrRelayMapUnreachable, err)
+	}
+	if outbound.Untrusted(err) {
+		return fmt.Errorf("%w: %w", ErrRelayMapUntrusted, err)
 	}
 	return fmt.Errorf("fetch DERP map: %w", err)
 }

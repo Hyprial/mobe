@@ -5,13 +5,19 @@
 // Unreachable tells a missing network from a broken configuration when the relay
 // list could not be fetched. Only failures that a later try can outlive count: no
 // connection, no name, no answer in time, or a server that is busy. An invalid
-// address, a refused certificate, another HTTP status and unreadable content are
-// not among them. The list library reports a bad HTTP status only as text, and
-// net/http reports a proxy's CONNECT refusal as the bare status text.
+// address, another HTTP status and unreadable content are not among them.
+// The list library reports a bad HTTP status only as text, and net/http reports a
+// proxy's CONNECT refusal as the bare status text.
+//
+// Untrusted names a second group a later try can outlive: the server's certificate
+// was not accepted, or an https request got an answer that is not TLS. A network
+// login page and a wrong local clock look like this. net/http replaces the record
+// header error with ErrSchemeMismatch when that answer is plain HTTP.
 package outbound
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -208,6 +214,12 @@ var busy = []int{
 }
 
 var network = []string{"dial", "read", "write"}
+
+func Untrusted(err error) bool {
+	var certificate *tls.CertificateVerificationError
+	var record tls.RecordHeaderError
+	return errors.As(err, &certificate) || errors.As(err, &record) || errors.Is(err, http.ErrSchemeMismatch)
+}
 
 func Unreachable(err error, listURL string) bool {
 	if err == nil {

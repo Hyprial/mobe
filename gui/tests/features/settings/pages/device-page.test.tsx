@@ -130,6 +130,13 @@ describe('device page for this machine', () => {
     expect(screen.queryByText(/重启/)).toBeNull();
   });
 
+  it('says the network needs a login or the clock is wrong', async () => {
+    const status = vi.fn(async () => ({ network: 'untrusted' as const, phase: 'reconciled' as const, running: true as const, version: '2.0.0' }));
+    renderWithNotifications(<Page apis={localApis({ status })} />);
+    expect(await screen.findByText('运行中 · 网络需要登录，或本机时间不准')).toBeInTheDocument();
+    expect(screen.queryByText(/重启/)).toBeNull();
+  });
+
   it('says the daemon is restoring without claiming it stopped', async () => {
     const status = vi.fn(async () => { throw new DomainError('DAEMON_RESTORING', 'x', null, diagnostics('daemon.status', 'not-dispatched')); });
     renderWithNotifications(<Page apis={localApis({ status })} />);

@@ -41,6 +41,7 @@
 # - FAKE_FORWARD_OFFLINE (offline start, #2766) names a file. While it exists,
 #   "up" answers RELAY_MAP_UNREACHABLE and the process exits, as the Go sidecar
 #   does when the relay list cannot be fetched; a running sidecar is unaffected.
+#   A file with text in it names another code to answer.
 """Protocol-v8 fixture pinned to sidecar/mobe-tailcat's stdio JSON lines."""
 
 from __future__ import annotations
@@ -308,7 +309,7 @@ for raw in sys.stdin:
         # the same environment.
         _offline = os.environ.get("FAKE_FORWARD_OFFLINE")
         if _offline and Path(_offline).exists():
-            emit(event="error", code="RELAY_MAP_UNREACHABLE", message="relay list is unreachable")
+            emit(event="error", code=Path(_offline).read_text(encoding="utf-8") or "RELAY_MAP_UNREACHABLE", message="relay list is unreachable")
             raise SystemExit(1)
         _error_once = os.environ.get("FAKE_FORWARD_UP_ERROR_ONCE")
         if _error_once:

@@ -171,7 +171,7 @@ def test_offline_daemon_is_ready_and_connects_without_a_restart(offline, monkeyp
     daemon.start()
     status = daemon.forwarding()
     assert status["state"] == "waiting-network"
-    assert status["detail"].startswith("正在等网络")
+    assert "正在等网络" in status["detail"]
     assert daemon.app.handle("daemon.status", {})["network"] == "waiting"
 
     monkeypatch.setattr("mobe.core.edge.services.forwarding.relaunch.NETWORK_WAIT_FIRST_SECONDS", 0.05)

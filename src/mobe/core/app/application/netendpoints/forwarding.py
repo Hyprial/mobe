@@ -75,7 +75,10 @@ from mobe.core.runtime.ports import LocalReferences, Scope, TailnetDeviceKeyPort
 #: How often an owner/admin daemon fulfils org leave requests (§4.3).
 _ORG_LEAVE_INTERVAL_SECONDS = 30.0
 _ORG_KEY_PUBLICATION_INTERVAL_SECONDS = 10.0
-_WAITING_NETWORK_DETAIL = "正在等网络，恢复后会自动连接 (waiting for the network; reconnects by itself)"
+_NETWORK_WAIT_DETAILS = {
+    "waiting": "连不上中继清单服务器，正在等网络，恢复后会自动连接。如果其他网站能打开，请检查中继清单地址",
+    "untrusted": "中继清单服务器的证书不通过，会自动重试。可能是上网登录页还没通过，或本机时间不准",
+}
 
 
 def _project_forwarding_environment(
@@ -385,7 +388,8 @@ class _ForwardingOpsMixin(ForwardingRedialMixin):
                 "pid": supervisor.current_pid,
             }
             if status["state"] == "waiting-network":
-                status["detail"] = _WAITING_NETWORK_DETAIL
+                status["network"] = supervisor.network_wait or "waiting"
+                status["detail"] = _NETWORK_WAIT_DETAILS[status["network"]]
         elif self._forwarding_discovery is not None:
             status = {"state": "running", "failures": 0, "pid": None}
         else:

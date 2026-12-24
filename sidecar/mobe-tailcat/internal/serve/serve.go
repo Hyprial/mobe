@@ -327,6 +327,8 @@ func codeFor(err error, fallback string) string {
 		return proto.CodeNotUp
 	case errors.Is(err, engine.ErrRelayMapUnreachable):
 		return proto.CodeRelayMapUnreachable
+	case errors.Is(err, engine.ErrRelayMapUntrusted):
+		return proto.CodeRelayMapUntrusted
 	case errors.Is(err, engine.ErrAlreadyUp):
 		return proto.CodeAlreadyUp
 	case errors.Is(err, engine.ErrPeerUnknown):

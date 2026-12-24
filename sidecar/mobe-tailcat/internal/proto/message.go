@@ -66,6 +66,7 @@ const (
 	CodeInternal       = "INTERNAL"
 
 	CodeRelayMapUnreachable = "RELAY_MAP_UNREACHABLE"
+	CodeRelayMapUntrusted   = "RELAY_MAP_UNTRUSTED"
 )
 
 // DefaultPeerPort is the Tailcat-side service port used when an up or

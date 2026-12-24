@@ -521,8 +521,13 @@ func TestMobileExposeThroughServe(t *testing.T) {
 }
 
 func TestAMissingNetworkHasItsOwnCode(t *testing.T) {
-	err := fmt.Errorf("%w: %w", engine.ErrRelayMapUnreachable, context.DeadlineExceeded)
-	if got := codeFor(err, proto.CodeStartFailed); got != "RELAY_MAP_UNREACHABLE" {
-		t.Fatalf("code %s", got)
+	for cause, want := range map[error]string{
+		engine.ErrRelayMapUnreachable: "RELAY_MAP_UNREACHABLE",
+		engine.ErrRelayMapUntrusted:   "RELAY_MAP_UNTRUSTED",
+	} {
+		err := fmt.Errorf("%w: %w", cause, context.DeadlineExceeded)
+		if got := codeFor(err, proto.CodeStartFailed); got != want {
+			t.Fatalf("code %s, want %s", got, want)
+		}
 	}
 }
