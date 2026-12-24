@@ -2,15 +2,17 @@
 """Generate the transport key-family allowlist and Python golden keys.
 
 The static gate runs before project dependencies are installed. This module
-therefore loads the dependency-free KeySpace and URI modules by path and
-compiles only the six bespoke key-building functions from their ASTs. It still
-executes the repository's real builder code, but does not import the daemon.
+therefore loads the dependency-free KeySpace module by path. It executes the
+repository's real builder code, but does not import the daemon.
 
 ``families.json`` maps each of the 27 live families to allowed transport
 operations and key-expression patterns. A single ``*`` occupies one segment;
 ``**`` is the Zenoh multi-segment wildcard. The two unused KeySpace builders,
 ``registry`` and ``receipt_all``, are present in ``keys.jsonl`` but deliberately
 absent from the allowlist.
+
+Keys are built in KeySpace only: ``--check`` also fails for a key prefix written
+or joined by hand in any other product module.
 
 Only this generator writes the contract JSON and the Rust allowlist source.
 Before S1, ``--check`` compares only the contract and reports that the crate is
@@ -20,7 +22,6 @@ absent. Once the crate directory exists, missing or different Rust source fails.
 from __future__ import annotations
 
 import argparse
-import ast
 from dataclasses import dataclass
 import importlib.util
 import inspect
@@ -28,11 +29,11 @@ import json
 from pathlib import Path
 import re
 import sys
-from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 KEYSPACE_PATH = "src/mobe/core/runtime/ports/transport/keys.py"
-URI_PATH = "src/mobe/kernel/impl/primitives/uri.py"
+PRODUCT_ROOT = "src/mobe"
+HAND_BUILT_KEY = re.compile(r"mobe/v1\b|\.prefix\}/|\.prefix\s*\+")
 CONTRACT_PATH = "contract/transport-wire/families.json"
 GOLDEN_PATH = "contract/transport-wire/keys.jsonl"
 CRATE_DIR = "crates/mobe-transport"
@@ -103,6 +104,16 @@ GOLDEN_ARGUMENTS = {
     "message_status_root": ("a.safe",),
     "message_status": ("a.safe", "m.safe"),
     "message_status_any": (),
+    "owner_direct": ("d.safe",),
+    "direct_message": ("d.safe",),
+    "group_channel": ("d.safe",),
+    "user_device": ("u.safe", "d.safe"),
+    "feed_read": ("d.safe",),
+    "pac_workflow_request": ("owner.safe", "node.safe"),
+    "pac_workflow_reply": ("owner.safe", "node.safe", "t.safe"),
+    "pac_workflow_reply_all": ("owner.safe", "node.safe"),
+    "actor_liveliness_all": (),
+    "orgfs_announce_all": (),
 }
 SAFE_ONLY_BUILDERS = frozenset({"orgfs_blob", "orgfs3_sync", "orgfs3_sync_any", "orgfs3_update", "orgfs_announce"})
 
@@ -127,98 +138,12 @@ def keyspace_builder_names(root: Path) -> list[str]:
     return sorted(
         name
         for name, _value in inspect.getmembers(module.KeySpace, inspect.isfunction)
-        if not name.startswith("_") and name not in {"encode_identity", "decode_identity", "announced_identity"}
+        if not name.startswith(("_", "parse_", "is_")) and name not in {"encode_identity", "decode_identity", "announced_identity"}
     )
-
-
-def _extract_function(root: Path, relative: str, qualified: str, namespace: dict, constants=()):
-    path = root / relative
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    body = []
-    wanted = set(constants)
-    for statement in tree.body:
-        if isinstance(statement, (ast.Assign, ast.AnnAssign)):
-            targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
-            if any(isinstance(target, ast.Name) and target.id in wanted for target in targets):
-                body.append(statement)
-    current = tree.body
-    parts = qualified.split(".")
-    for part in parts[:-1]:
-        statement = next(
-            (node for node in current if isinstance(node, ast.ClassDef) and node.name == part),
-            None,
-        )
-        if statement is None:
-            raise ValueError(f"missing {qualified} in {relative}")
-        current = statement.body
-    function = next(
-        (
-            node
-            for node in current
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == parts[-1]
-        ),
-        None,
-    )
-    if function is None:
-        raise ValueError(f"missing {qualified} in {relative}")
-    body.append(function)
-    module = ast.fix_missing_locations(ast.Module(body=body, type_ignores=[]))
-    exec(compile(module, str(path), "exec"), namespace)
-    return namespace[parts[-1]]
-
-
-def _bespoke_builders(root: Path, keys):
-    feed = _extract_function(
-        root,
-        "src/mobe/core/app/composition/feed_recovery/channel.py",
-        "FeedChannel._key",
-        {},
-    )
-    user_device = _extract_function(
-        root,
-        "src/mobe/core/app/composition/cell_delivery/peer.py",
-        "_key",
-        {},
-    )
-    owner = _extract_function(
-        root,
-        "src/mobe/core/app/application/messaging/direct_users/owner.py",
-        "OwnerExchange._key",
-        {},
-    )
-    direct = _extract_function(
-        root,
-        "src/mobe/core/app/application/messaging/direct_users/peer.py",
-        "DirectMessages._key",
-        {},
-    )
-    group = _extract_function(
-        root,
-        "src/mobe/core/app/application/messaging/inbox_surface/groups/remote/channel.py",
-        "GroupChannel.key",
-        {},
-    )
-    uri = _load_module(root / URI_PATH, "_transport_contract_uri")
-    pac = _extract_function(
-        root,
-        "src/mobe/core/domain/messaging/dispatch/remote/wire.py",
-        "endpoint",
-        {"KeySpace": type(keys), "parse_agent_uri": uri.parse_agent_uri, "PacError": ValueError},
-        constants=("PREFIX",),
-    )
-    return {
-        "feed": lambda device: feed(SimpleNamespace(keys=keys), device),
-        "user_device": lambda owner, device: user_device(keys, owner, device),
-        "owner": lambda device: owner(SimpleNamespace(direct=SimpleNamespace(keys=keys)), device),
-        "direct": lambda device: direct(SimpleNamespace(keys=keys), device),
-        "group": lambda device: group(SimpleNamespace(direct=SimpleNamespace(keys=keys)), device),
-        "pac": pac,
-    }
 
 
 def _operation_cases(root: Path) -> list[OperationCase]:
     keys = load_keyspace(root)
-    bespoke = _bespoke_builders(root, keys)
     cases: list[OperationCase] = []
 
     def add(family, operation, builder, key, identities=()):
@@ -245,7 +170,7 @@ def _operation_cases(root: Path) -> list[OperationCase]:
     keyspace("progress", "subscribe", "progress_all", "n.safe")
     keyspace("liveliness-actor", "declare_liveliness", "actor_liveliness", "a.safe")
     keyspace("liveliness-actor", "get_liveliness", "actor_liveliness", "a.safe")
-    add("liveliness-actor", "observe_liveliness", "presence.actor", f"{keys.prefix}/liveliness/actor/*")
+    keyspace("liveliness-actor", "observe_liveliness", "actor_liveliness_all")
     keyspace("liveliness-mailbox", "declare_liveliness", "mailbox_liveliness", "n.safe")
     keyspace("liveliness-mailbox", "get_liveliness", "mailbox_liveliness", "n.safe")
     keyspace("liveliness-mailbox", "observe_liveliness", "mailbox_liveliness_all")
@@ -269,7 +194,7 @@ def _operation_cases(root: Path) -> list[OperationCase]:
     keyspace("orgfs-blob", "query", "orgfs_blob", "d.safe")
     keyspace("orgfs-blob", "declare_query_handler", "orgfs_blob_any")
     keyspace("orgfs-announce", "put", "orgfs_announce", "n.safe")
-    keyspace("orgfs-announce", "subscribe", "orgfs_announce", "n.safe")
+    keyspace("orgfs-announce", "subscribe", "orgfs_announce_all")
     keyspace("orgfs3-sync", "query", "orgfs3_sync", "s.safe", "n.safe")
     keyspace("orgfs3-sync", "declare_query_handler", "orgfs3_sync_any", "n.safe")
     keyspace("orgfs3-update", "put", "orgfs3_update", "s.safe")
@@ -277,21 +202,20 @@ def _operation_cases(root: Path) -> list[OperationCase]:
     keyspace("msg-status", "get", "message_status_root", "a.safe")
     keyspace("msg-status", "get", "message_status", "a.safe", "m.safe")
     keyspace("msg-status", "declare_queryable", "message_status_any")
-    add("feed-read", "query", "FeedChannel._key", bespoke["feed"]("d.safe"), ("d.safe",))
-    add("feed-read", "declare_query_handler", "FeedChannel._key", bespoke["feed"]("d.safe"), ("d.safe",))
-    add("user-device", "query", "cell_delivery._key", bespoke["user_device"]("u.safe", "d.safe"), ("u.safe", "d.safe"))
-    add("user-device", "declare_query_handler", "cell_delivery._key", bespoke["user_device"]("u.safe", "d.safe"), ("u.safe", "d.safe"))
-    add("owner-direct", "query", "OwnerExchange._key", bespoke["owner"]("d.safe"), ("d.safe",))
-    add("owner-direct", "declare_query_handler", "OwnerExchange._key", bespoke["owner"]("d.safe"), ("d.safe",))
-    add("dm", "query", "DirectMessages._key", bespoke["direct"]("d.safe"), ("d.safe",))
-    add("dm", "declare_query_handler", "DirectMessages._key", bespoke["direct"]("d.safe"), ("d.safe",))
-    add("group", "query", "GroupChannel.key", bespoke["group"]("d.safe"), ("d.safe",))
-    add("group", "declare_query_handler", "GroupChannel.key", bespoke["group"]("d.safe"), ("d.safe",))
-    pac_root: str = bespoke["pac"]("agent:owner.safe:node.safe:worker.safe")
-    add("pac-workflow", "put", "RemoteWire.request", pac_root + "/request", ("owner.safe", "node.safe"))
-    add("pac-workflow", "subscribe", "RemoteWire.request", pac_root + "/request", ("owner.safe", "node.safe"))
-    add("pac-workflow", "put", "RemoteWire.reply", pac_root + "/reply/t.safe", ("owner.safe", "node.safe", "t.safe"))
-    add("pac-workflow", "subscribe", "RemoteWire.reply", pac_root + "/reply/*", ("owner.safe", "node.safe"))
+    keyspace("feed-read", "query", "feed_read", "d.safe")
+    keyspace("feed-read", "declare_query_handler", "feed_read", "d.safe")
+    keyspace("user-device", "query", "user_device", "u.safe", "d.safe")
+    keyspace("user-device", "declare_query_handler", "user_device", "u.safe", "d.safe")
+    keyspace("owner-direct", "query", "owner_direct", "d.safe")
+    keyspace("owner-direct", "declare_query_handler", "owner_direct", "d.safe")
+    keyspace("dm", "query", "direct_message", "d.safe")
+    keyspace("dm", "declare_query_handler", "direct_message", "d.safe")
+    keyspace("group", "query", "group_channel", "d.safe")
+    keyspace("group", "declare_query_handler", "group_channel", "d.safe")
+    keyspace("pac-workflow", "put", "pac_workflow_request", "owner.safe", "node.safe")
+    keyspace("pac-workflow", "subscribe", "pac_workflow_request", "owner.safe", "node.safe")
+    keyspace("pac-workflow", "put", "pac_workflow_reply", "owner.safe", "node.safe", "t.safe")
+    keyspace("pac-workflow", "subscribe", "pac_workflow_reply_all", "owner.safe", "node.safe")
     return cases
 
 
@@ -420,9 +344,21 @@ def classify(document: dict, key: str, operation: str) -> list[str]:
     ]
 
 
+def hand_built_keys(root: Path = ROOT) -> list[dict]:
+    found = []
+    for path in sorted((root / PRODUCT_ROOT).rglob("*.py")):
+        relative = path.relative_to(root).as_posix()
+        if relative == KEYSPACE_PATH:
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if HAND_BUILT_KEY.search(line):
+                found.append({"kind": "hand-built-key", "path": relative, "line": number})
+    return found
+
+
 def check(root: Path = ROOT, *, source_root: Path = ROOT) -> dict:
     document = build_families(source_root)
-    violations = []
+    violations = hand_built_keys(root)
     notices = []
     contract = root / CONTRACT_PATH
     if not contract.is_file() or contract.read_bytes() != _render_families(document).encode():

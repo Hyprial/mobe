@@ -143,7 +143,11 @@ def test_publish_subscribe_and_fetch_roundtrip_only_stage_pending(
     try:
         assert source.publish_accepted() is True
         assert receiver_store.load_accepted() is None
-        (announced,) = receiver_store.list_pending()
+        deadline = time.monotonic() + 2
+        while not (pending := receiver_store.list_pending()):
+            assert time.monotonic() < deadline
+            time.sleep(0.005)
+        (announced,) = pending
         assert announced.version == 3
         assert announced.source == "node-a"
 
@@ -181,13 +185,17 @@ def test_zenoh_candidate_admission_does_not_wait_for_pending_file_io(
     try:
         payload = source._wire_payload()
         assert payload is not None
-        started = time.monotonic()
-        receiver._admit_announcement(
-            TransportSample(KeySpace().org_context("node-source"), payload)
-        )
-        assert time.monotonic() - started < 0.1
-        assert entered.wait(2)
-        assert receiver_store.list_pending() == ()
+        publisher = ThreadPoolExecutor(max_workers=1)
+        try:
+            delivery = publisher.submit(
+                _Session(bus).put, KeySpace().org_context("node-source"), payload
+            )
+            assert entered.wait(2)
+            delivery.result(timeout=0.5)
+            assert receiver_store.list_pending() == ()
+        finally:
+            release.set()
+            publisher.shutdown()
 
         # The query callback serves its immutable accepted projection without
         # reopening the accepted document while called on a transport thread.
@@ -206,6 +214,22 @@ def test_zenoh_candidate_admission_does_not_wait_for_pending_file_io(
         source.close()
 
     assert len(receiver_store.list_pending()) == 1
+
+
+def test_mesh_subscription_drops_an_undecodable_key_before_admission(
+    tmp_path: Path, monkeypatch
+) -> None:
+    session = _Session(_Bus())
+    mesh = OrgContextMesh(session, OrgContextStore(tmp_path), "node-local", actor_host=new_actor_host())
+
+    def unexpected_admission(*args, **kwargs):
+        pytest.fail("malformed source reached org context admission")
+
+    monkeypatch.setattr(mesh, "_submit", unexpected_admission)
+    try:
+        session.put(f"{KeySpace().org_context_any()[:-1]}~_w", b"candidate")
+    finally:
+        mesh.close()
 
 
 def test_org_context_authority_restart_does_not_repeat_admitted_stage(

@@ -14,8 +14,7 @@
 - `verify/` — 验证仪器：验收脚本（devcheck/vlib，原 tools/verify；intggate/onbranch/
   premerge/postmerge/tagaccept 五个 Forgejo 仪器已于 2026-12-11 删除，见 KP-191）、
   发布与安装核验（verify_*）、契约与命令面检查
-  （check_contract_impact、check_cli_help_inventory）、
-  `zenoh-capability/`（P1 能力闸门，原 spikes/zenoh）。
+  （check_contract_impact、check_cli_help_inventory）。
 - `cleanup-test-orgs.py` — 清理测试账号在登录服务上留下的组织登记。默认只列出，`--confirm` 才删除；
   只接受 E2E 环境变量里的 `tester-N` 测试账号，拒绝生产环境，用法见文件头。
 - `archived/` — 一次性脚本留档（不再维护，仅供追溯；`cleanup_resolved_retry_dlq.py` 为

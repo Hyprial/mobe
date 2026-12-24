@@ -1,24 +1,55 @@
-"""Transport declarations have bounded metadata distinct from callback actors."""
+"""Transport declarations have bounded metadata distinct from callback actors.
+
+Decision record (S6 slice A2, 2026-12-22):
+- Five tests in this file exercise TransportSessionAuthority directly over the
+  in-memory fake ``Native`` double and never open a transport session; they are
+  unchanged:
+  - test_320_route_pairs_fit_bounded_declarations_without_callback_actors
+  - test_declaration_limit_is_exact_and_retire_releases_credit
+  - test_retired_callback_actor_keeps_credit_until_callback_finishes
+  - test_failed_callback_actor_start_releases_only_unaccepted_reservation
+  - test_observational_timeout_retains_accepted_native_registration
+- ``test_real_loopback_native_declarations_share_control_owner_budget`` now runs
+  on both python and rust through ``open_transport_session`` using contract
+  ``KeySpace`` families (``actor_liveliness`` and ``custody_receipt``), keeping
+  the Python-native private checks on the python arm.
+"""
 
 from __future__ import annotations
-from mobe.core.app.actor_custody import standalone_actor_host_registry
-from mobe.core.app.composition.actors import create_generation_scheduler
 
-import socket
 import threading
 import time
 from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.app.composition.actors import create_generation_scheduler
 from mobe.core.edge.adapters.transport.transport.api import TransportSample
-from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport, session_actor
+from mobe.core.edge.adapters.transport.transport import session_actor
 from mobe.core.edge.adapters.transport.transport.session_actor import (
     ChangeRebuildHook,
     Declare,
     TransportSessionAuthority,
 )
 from mobe.kernel import AdmissionResult
+from mobe.core.runtime.ports import KeySpace
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    free_endpoint,
+    open_transport_session,
+)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
 
 
 class Registration:
@@ -542,29 +573,38 @@ def test_failed_registration_drains_queued_callback_without_invoking_it(
     owner.subscribe("sample/recovered", lambda _sample: None).close()
 
 
-def test_real_loopback_native_declarations_share_control_owner_budget() -> None:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        endpoint = f"tcp/127.0.0.1:{probe.getsockname()[1]}"
-    native = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    owner = TransportSessionAuthority(
-        native, declaration_capacity=16, callback_registration_capacity=1, 
-    actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_real_loopback_native_declarations_share_control_owner_budget(impl: str) -> None:
+    keys = KeySpace()
+    owner = open_transport_session(
+        impl,
+        listen=(free_endpoint(),),
+        declaration_capacity=16,
+        callback_registration_capacity=1,
+    )
     registrations = []
     try:
         for index in range(4):
-            registrations.append(owner.declare_liveliness(f"mobe/test/budget/actor/{index}"))
+            registrations.append(
+                owner.declare_liveliness(keys.actor_liveliness(f"budget-actor-{index}"))
+            )
             registrations.append(
                 owner.declare_queryable(
-                    f"mobe/test/budget/inbox/{index}", lambda _selector: b"ok"
+                    keys.custody_receipt("budget-sender", f"m{index}"),
+                    lambda _selector: b"ok",
                 )
             )
         assert owner.projection().registrations == 8
         assert len(owner._callbacks) == 8
+        assert len(owner._native_registrations) == 8
         assert owner.callback_pool_snapshot().registrations == 0
-        assert len(native._query_registrations) == 4
+        if impl == "python":
+            assert len(owner._native._query_registrations) == 4
     finally:
         for registration in reversed(registrations):
             registration.close()
         owner.close()
-    assert native._native_closed is True
+    assert owner.projection().closed is True
+    assert owner.session_health()["closed"] is True
+    if impl == "python":
+        assert owner._native._native_closed is True

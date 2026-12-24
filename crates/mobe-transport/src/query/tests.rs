@@ -26,8 +26,13 @@ fn open_session() -> ZenohSession {
         session: zenoh::open(config).wait().unwrap(),
         overflow_count: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         events: crate::events::EventRecorder::default(),
-        callback_lanes: Arc::new(crate::lanes::CallbackLanes::new().unwrap()),
-        query_pool: Arc::new(QueryPool::new().unwrap()),
+        callback_lanes: Arc::new(
+            crate::lanes::CallbackLanes::new(TransportConfig::DEFAULT_CALLBACK_QUEUE_CAPACITY)
+                .unwrap(),
+        ),
+        query_pool: Arc::new(
+            QueryPool::new(TransportConfig::DEFAULT_QUERY_QUEUE_CAPACITY).unwrap(),
+        ),
         link_counters: Mutex::new(crate::LinkCounters::default()),
         native_close: Mutex::new(crate::session::NativeClose::Ready),
     }
@@ -166,6 +171,7 @@ fn rebuild_keeps_the_old_session_open_for_running_and_queued_queries() {
         Err(std::sync::mpsc::TryRecvError::Empty)
     );
     expect_drop(submit(&native.session, "queued"));
+    assert_eq!(native.callback_overflow_count(), 1);
     assert_eq!(native.event_count(TransportEvent::QueryableOverflow), 1);
     held.release();
     expect_reply(queued);
@@ -201,7 +207,7 @@ fn rebuild_drain_timeout_preserves_session_and_resumes_query_admission() {
 }
 
 #[test]
-fn close_cancels_a_rebuild_drain_and_leaves_the_configuration_unchanged() {
+fn close_cancels_a_rebuild_drain_and_leaves_the_native_session_open_until_retry() {
     let (owner, native) = live_owner();
     let held = hold_workers(&native, 1);
     let began = Instant::now();
@@ -219,9 +225,13 @@ fn close_cancels_a_rebuild_drain_and_leaves_the_configuration_unchanged() {
     let rebuild = outcome.recv_timeout(WAIT);
     assert!(began.elapsed() < Duration::from_secs(4));
 
-    assert_eq!(close, Err(TransportError::Timeout));
+    assert_eq!(
+        close.unwrap_err().to_string(),
+        "native query effects did not drain"
+    );
     assert_eq!(rebuild, Ok(Err(TransportError::Closed)));
     assert_eq!(owner.health().state, SessionState::Closing);
+    assert!(!native.session.is_closed());
     drop(held);
     worker.join().unwrap();
     owner.close(Some(WAIT)).unwrap();
@@ -268,7 +278,7 @@ fn concurrent_reconfigures_install_in_order_while_recovery_respects_the_drain() 
 
 #[test]
 fn query_pool_shutdown_joins_workers() {
-    let pool = QueryPool::new().unwrap();
+    let pool = QueryPool::new(TransportConfig::DEFAULT_QUERY_QUEUE_CAPACITY).unwrap();
     assert!(pool.shutdown(Duration::from_secs(1)));
     assert!(pool.shutdown(Duration::from_secs(1)));
 }
@@ -364,6 +374,26 @@ fn two_flooded_handlers_fill_exactly_512_queued_queries() {
     for reply in retry {
         expect_reply(reply);
     }
+    session.close(Some(WAIT)).unwrap();
+}
+
+#[test]
+fn queued_queries_can_reply_or_finish_silently_after_the_native_callback_returns() {
+    let session = open_session();
+    let held = hold_workers(&session, 4);
+    let _registration = session
+        .declare_queryable(
+            "lifetime/**",
+            Box::new(|key| Ok((key == "lifetime/reply").then(|| b"ok".to_vec()))),
+            0,
+        )
+        .unwrap();
+    let replies = submit(&session.session, "lifetime/reply");
+    let silent = submit(&session.session, "lifetime/silent");
+
+    held.release();
+    expect_reply(replies);
+    expect_drop(silent);
     session.close(Some(WAIT)).unwrap();
 }
 
@@ -479,4 +509,37 @@ fn error_and_panic_return_handler_places_and_leave_workers_available() {
     );
     assert_eq!(session.callback_overflow_count(), 0);
     session.close(Some(WAIT)).unwrap();
+}
+
+#[test]
+fn fresh_pool_admits_capacity_plus_one_query_per_worker_before_refusing_one() {
+    for capacity in [0, 1, 16] {
+        let pool = QueryPool::new(capacity).unwrap();
+        let limit = capacity + QUERY_WORKER_COUNT;
+        let accepted: Vec<_> = (0..limit).map(|_| pool.admission.reserve()).collect();
+        assert!(
+            accepted.iter().all(Result::is_ok),
+            "capacity {capacity}: a query inside the limit was refused"
+        );
+
+        let refused = pool.admission.reserve();
+        assert_eq!(
+            refused.as_ref().err(),
+            Some(&TransportError::Overloaded),
+            "capacity {capacity}: one query over the limit was admitted"
+        );
+        assert_eq!(
+            pool.admission.state.lock().unwrap().outstanding,
+            limit,
+            "capacity {capacity}: a refused query must not hold a place"
+        );
+
+        drop(accepted);
+        assert_eq!(pool.admission.state.lock().unwrap().outstanding, 0);
+        assert!(
+            pool.admission.reserve().is_ok(),
+            "capacity {capacity}: finished queries did not free their places"
+        );
+        assert!(pool.shutdown(WAIT));
+    }
 }

@@ -51,6 +51,7 @@ class RustTransport:
         self._module = load_rust_transport() if module is None else module
         self.zenoh_version = self._module.ZENOH_VERSION
         self.zenoh_runtime = os.environ.get("ZENOH_RUNTIME")
+        tuning = config.runtime_tuning()
         self._native = self._call(
             self._module.Transport,
             listen=list(config.listen),
@@ -64,6 +65,10 @@ class RustTransport:
             multicast_enabled=config.multicast_scouting,
             gossip_enabled=config.gossip_scouting,
             shared_memory=config.shared_memory,
+            lock_wait_seconds=tuning.lock_wait_seconds,
+            put_slow_seconds=tuning.put_slow_seconds,
+            callback_queue_capacity=tuning.callback_queue_capacity,
+            query_queue_capacity=tuning.query_queue_capacity,
         )
         if event_sink is not None:
             self._call(self._native.set_event_sink, event_sink)

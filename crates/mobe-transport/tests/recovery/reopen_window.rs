@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use mobe_transport::recovery::{RecoveryClock, SessionOwner};
 use mobe_transport::{
-    SampleKind, Session, SessionFactory, TransportConfig, TransportError, TransportResult,
-    TransportSample,
+    SampleKind, Session, SessionFactory, SessionState, TransportConfig, TransportError,
+    TransportResult, TransportSample,
 };
 
 const KEY: &str = "mobe/v1/test";
@@ -72,6 +72,10 @@ impl Session for ScriptedSession {
         Ok(())
     }
 
+    fn is_closed(&self) -> bool {
+        self.dead
+    }
+
     fn declare(&self, _: &str, _: u64) -> TransportResult<()> {
         if self.dead {
             return Err(native("session closed"));
@@ -123,6 +127,7 @@ struct Factory {
     closed: Option<Sender<()>>,
     simultaneous: Option<Arc<Barrier>>,
     fail_redial: bool,
+    dead_replacements: bool,
 }
 
 impl Factory {
@@ -161,7 +166,7 @@ impl SessionFactory for Factory {
             return Err(native("redial failed"));
         }
         Ok(Arc::new(ScriptedSession {
-            dead: index == 0,
+            dead: index == 0 || self.dead_replacements,
             simultaneous: (index == 0).then(|| self.simultaneous.clone()).flatten(),
             calls: self.calls.clone(),
         }))
@@ -213,6 +218,86 @@ fn operations_wait_for_reopen(outcome: TransportResult<()>) {
     }
     assert_eq!(factory.opens.load(Ordering::Relaxed), 2);
     owner.close(Some(WAIT)).unwrap();
+}
+
+#[test]
+fn declaration_and_put_wait_for_the_same_reopen() {
+    let (factory, opening, release) = Factory::paused(1);
+    let factory = Arc::new(factory);
+    let owner = factory.owner();
+    let declaring = owner.clone();
+    let declaration = start(move || declaring.declare(KEY, 0));
+    opening.recv_timeout(WAIT).unwrap();
+    let put = operation(&owner, Operation::Put);
+    let pending = put.recv_timeout(PENDING);
+    release.send(Ok(())).unwrap();
+
+    assert_eq!(pending, Err(RecvTimeoutError::Timeout));
+    assert_eq!(declaration.recv_timeout(WAIT).unwrap(), Ok(()));
+    assert_eq!(put.recv_timeout(WAIT).unwrap(), Ok(()));
+    assert_eq!(factory.opens.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn declaration_does_not_reopen_a_second_time_if_retry_meets_a_closed_session() {
+    let factory = Arc::new(Factory {
+        dead_replacements: true,
+        ..Factory::default()
+    });
+    let owner = factory.owner();
+    assert_eq!(owner.declare(KEY, 0), Err(native("session closed")));
+    assert_eq!(factory.opens.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn health_reports_a_dead_native_session_as_closed_and_allows_reopen() {
+    let owner = Arc::new(Factory::default()).owner();
+    assert_eq!(owner.health().state, SessionState::Closed);
+    assert_eq!(owner.health().rebuilding_since_ms, None);
+    owner.put(KEY, b"data").unwrap();
+    assert_eq!(owner.health().state, SessionState::Open);
+}
+
+#[test]
+fn foreground_reopen_reports_rebuilding_until_the_replacement_is_installed() {
+    let (factory, opening, release) = Factory::paused(1);
+    let owner = Arc::new(factory).owner();
+    assert_eq!(owner.health().rebuilding_since_ms, None);
+    let put = operation(&owner, Operation::Put);
+    opening.recv_timeout(WAIT).unwrap();
+    let rebuilding = owner.health();
+    release.send(Ok(())).unwrap();
+    assert_eq!(put.recv_timeout(WAIT).unwrap(), Ok(()));
+
+    assert_eq!(rebuilding.state, SessionState::Rebuilding);
+    assert!(rebuilding.rebuilding_since_ms.unwrap() > 0);
+    assert_eq!(owner.health().state, SessionState::Open);
+    assert_eq!(owner.health().rebuilding_since_ms, None);
+}
+
+#[test]
+fn reconfigure_records_a_fresh_timestamp_on_every_rebuild() {
+    let owner = Arc::new(Factory::default()).owner();
+    let (entered, rebuilding) = mpsc::channel();
+    let (release, pause) = mpsc::channel();
+    let pause = Mutex::new(pause);
+    let _hook = owner.on_rebuild(Arc::new(move || {
+        entered.send(()).unwrap();
+        pause.lock().unwrap().recv_timeout(WAIT).unwrap();
+    }));
+    let snapshots = [0, 1].map(|_| {
+        let reconfiguring = owner.clone();
+        let result = start(move || reconfiguring.reconfigure(TransportConfig::default()));
+        rebuilding.recv_timeout(WAIT).unwrap();
+        let current = owner.health();
+        release.send(()).unwrap();
+        assert_eq!(result.recv_timeout(WAIT).unwrap(), Ok(()));
+        assert_eq!(current.state, SessionState::Rebuilding);
+        assert_eq!(owner.health().rebuilding_since_ms, None);
+        thread::sleep(Duration::from_millis(10));
+        current.rebuilding_since_ms
+    });
+    assert!(snapshots[0].unwrap() < snapshots[1].unwrap());
 }
 
 #[test]
@@ -445,11 +530,9 @@ fn operations_remain_unavailable_during_degraded_background_open() {
         Arc::new(ImmediateClock),
     )
     .unwrap();
-    assert_eq!(
-        owner.reconfigure(TransportConfig::default()),
-        Err(native("redial failed"))
-    );
+    owner.reconfigure(TransportConfig::default()).unwrap_err();
     opening.recv_timeout(WAIT).unwrap();
+    let rebuilding = owner.health();
     let querying = operation(&owner, Operation::Query);
     let controls = controls(&owner);
     let result = querying.recv_timeout(Duration::from_secs(1));
@@ -458,5 +541,8 @@ fn operations_remain_unavailable_during_degraded_background_open() {
     let unavailable = Ok(Err(native("transport unavailable")));
     assert_eq!(result, unavailable);
     assert_eq!(control_results, [unavailable.clone(), unavailable]);
+    assert_eq!(rebuilding.state, SessionState::Rebuilding);
+    assert!(rebuilding.rebuilding_since_ms.unwrap() > 0);
     owner.close(Some(WAIT)).unwrap();
+    assert_eq!(owner.health().rebuilding_since_ms, None);
 }

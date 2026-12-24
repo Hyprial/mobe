@@ -1,7 +1,7 @@
 use std::mem;
 use std::sync::Arc;
 
-use super::{lock_poison, short_error, Inner, SessionOwner};
+use super::{lock_poison, short_error, EventSink, Inner, SessionOwner};
 use crate::{Session, SessionState, TransportEvent};
 
 impl Inner {
@@ -9,8 +9,9 @@ impl Inner {
         &mut self,
         session: Arc<dyn Session>,
         event: TransportEvent,
+        sink: Option<EventSink>,
     ) {
-        if let Some(sink) = self.event_sink.clone() {
+        if let Some(sink) = sink {
             session.set_event_sink(sink);
         }
         if !self.endpoint_peers.is_empty() {
@@ -26,7 +27,6 @@ impl Inner {
         self.state = SessionState::Open;
         self.generation += 1;
         self.recovery_attempts = 0;
-        self.replay_completion_hooks.clear();
         self.replay_missing();
         self.resume_query_admission();
         if self.recovery_last_error.is_some() {
@@ -35,6 +35,13 @@ impl Inner {
         self.events.push(event);
         self.reopen_error = None;
         self.finish_foreground_rebuild(Ok(()));
+    }
+
+    pub(super) fn take_completed_replay_hooks(&mut self) -> Vec<Arc<dyn Fn() + Send + Sync>> {
+        if self.recovery_last_error.is_some() {
+            return Vec::new();
+        }
+        mem::take(&mut self.replay_completion_hooks)
     }
 
     fn replay_missing(&mut self) {
@@ -71,10 +78,7 @@ impl SessionOwner {
             }
             inner.recovery_attempts = inner.recovery_attempts.saturating_add(1);
             inner.replay_missing();
-            if inner.recovery_last_error.is_some() {
-                return;
-            }
-            mem::take(&mut inner.replay_completion_hooks)
+            inner.take_completed_replay_hooks()
         };
         for hook in hooks {
             hook();

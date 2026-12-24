@@ -208,7 +208,7 @@ class NodeQueries:
         return handle
 
     def _answer_sync(self, selector: str, payload: bytes | None, admitted: bool) -> bytes:
-        parts = selector.split("?", 1)[0].split("/")
+        parts = selector.split("/")
         space_id, round_id = parts[-2] if len(parts) > 1 else "", ""
         try:
             request = _decoded(lambda: decode_request(payload, space_id=space_id))

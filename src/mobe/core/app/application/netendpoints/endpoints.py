@@ -35,10 +35,7 @@ from mobe.core.app.bootstrap.discovery  import (
     CommandEndpoints,
     merge_endpoints,
 )
-from mobe.core.edge.adapters.transport.transport import (
-    ZenohConfig,
-    zenoh_environment_flag,
-)
+from mobe.core.runtime.ports import TransportSettings, environment_flag
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.app.composition.actors import create_generation_scheduler
 from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
@@ -75,6 +72,14 @@ NETWORK_ISOLATED_ENV = "MOBE_NETWORK_ISOLATED"
 ISOLATED_DEFAULT_LISTEN = "tcp/127.0.0.1:0"
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
+def build_presence_directory(session, **options):
+    from mobe.core.edge.adapters.transport.transport.interface import (
+        build_presence_directory as build,
+    )
+
+    return build(session, **options)
 
 
 def _endpoint_without_options(endpoint: str) -> str:
@@ -287,7 +292,7 @@ def network_isolated_from_environment() -> bool:
             f"{NETWORK_ISOLATED_ENV} is set but empty; use 1 to isolate "
             "this daemon or unset it"
         )
-    return zenoh_environment_flag(NETWORK_ISOLATED_ENV)
+    return environment_flag(NETWORK_ISOLATED_ENV)
 
 def _endpoint_host(endpoint: str) -> str | None:
     """``tcp/127.0.0.1:7447`` -> ``127.0.0.1``; ``tcp/[::1]:0`` -> ``::1``."""
@@ -456,7 +461,7 @@ def _reserve_loopback_endpoint() -> str:
     return reserve_loopback_listener()
 
 def _open_transport(
-    config: ZenohConfig,
+    config: TransportSettings,
     forwarding_listen: tuple[str, ...],
     *,
     derived_listen: str | None = None,
@@ -788,7 +793,7 @@ class _EndpointResolutionMixin:
             # must stay visible until a redial closes it; only a successful
             # rebuild (``_redial_forwarding``) advances it after this.
             self._forwarding_dialed = forwarding
-        if forwarding_configured and zenoh_environment_flag(
+        if forwarding_configured and environment_flag(
             "MOBE_FORWARDING_EXCLUSIVE", default=False
         ):
             # Negative-control mode: explicitly configured forwarding never
@@ -797,7 +802,7 @@ class _EndpointResolutionMixin:
             # the negative control false.  Coexistence is the default;
             # exclusivity is now an explicit operator choice.
             return forwarding
-        if not zenoh_environment_flag("MOBE_PEER_DISCOVERY", default=True):
+        if not environment_flag("MOBE_PEER_DISCOVERY", default=True):
             return forwarding
         # MOBE_PEER_DISCOVERY_COMMAND selects the escape-hatch backend:
         # any command printing one endpoint per line.  It is what makes a

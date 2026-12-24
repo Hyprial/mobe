@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::mpsc::{channel, sync_channel, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -8,7 +8,6 @@ use crate::session::{Registration, ZenohSession};
 use crate::{SampleKind, Sink, TransportError, TransportResult, TransportSample};
 
 const CALLBACK_LANE_COUNT: usize = 4;
-const CALLBACK_QUEUE_CAPACITY: usize = 4096;
 
 struct CallbackMessage {
     sink: Arc<dyn Sink>,
@@ -17,18 +16,41 @@ struct CallbackMessage {
     events: crate::events::EventRecorder,
 }
 
+#[derive(Clone)]
+enum CallbackSender {
+    Bounded(SyncSender<CallbackMessage>),
+    Unbounded(Sender<CallbackMessage>),
+}
+
+impl CallbackSender {
+    fn try_send(&self, message: CallbackMessage) -> Result<(), TrySendError<CallbackMessage>> {
+        match self {
+            Self::Bounded(sender) => sender.try_send(message),
+            Self::Unbounded(sender) => sender
+                .send(message)
+                .map_err(|error| TrySendError::Disconnected(error.0)),
+        }
+    }
+}
+
 pub(crate) struct CallbackLanes {
-    senders: Mutex<Vec<SyncSender<CallbackMessage>>>,
+    senders: Mutex<Vec<CallbackSender>>,
     workers: Mutex<Vec<JoinHandle<()>>>,
     next_lane: AtomicUsize,
 }
 
 impl CallbackLanes {
-    pub(crate) fn new() -> TransportResult<Self> {
+    pub(crate) fn new(capacity: usize) -> TransportResult<Self> {
         let mut senders = Vec::with_capacity(CALLBACK_LANE_COUNT);
         let mut workers = Vec::with_capacity(CALLBACK_LANE_COUNT);
         for lane in 0..CALLBACK_LANE_COUNT {
-            let (sender, receiver) = sync_channel::<CallbackMessage>(CALLBACK_QUEUE_CAPACITY);
+            let (sender, receiver) = if capacity == 0 {
+                let (sender, receiver) = channel();
+                (CallbackSender::Unbounded(sender), receiver)
+            } else {
+                let (sender, receiver) = sync_channel(capacity);
+                (CallbackSender::Bounded(sender), receiver)
+            };
             let thread_name = format!("mobe-transport-callback-{lane}");
             let worker = thread::Builder::new()
                 .name(thread_name)
@@ -56,7 +78,7 @@ impl CallbackLanes {
         })
     }
 
-    fn sender(&self) -> TransportResult<SyncSender<CallbackMessage>> {
+    fn sender(&self) -> TransportResult<CallbackSender> {
         let senders = self
             .senders
             .lock()
@@ -107,9 +129,49 @@ mod tests {
 
     #[test]
     fn callback_lane_shutdown_joins_workers() {
-        let lanes = CallbackLanes::new().unwrap();
+        let lanes =
+            CallbackLanes::new(crate::TransportConfig::DEFAULT_CALLBACK_QUEUE_CAPACITY).unwrap();
         assert!(lanes.shutdown(Duration::from_secs(1)));
         assert!(lanes.shutdown(Duration::from_secs(1)));
+    }
+
+    fn reply_error(detail: &str) -> zenoh::query::ReplyError {
+        let mut error = zenoh::query::ReplyError::default();
+        *error.payload_mut() = zenoh::bytes::ZBytes::from(detail);
+        error
+    }
+
+    #[test]
+    fn liveliness_error_replies_are_timeout_or_error_never_an_absent_token() {
+        let timeout = liveliness_reply(Err(reply_error("Deadline missed: Query timeout")));
+        assert_eq!(timeout, Err(TransportError::Timeout));
+
+        let mixed_case = liveliness_reply(Err(reply_error("Query TIMEOUT")));
+        assert_eq!(mixed_case, Err(TransportError::Timeout));
+
+        let other_wording = liveliness_reply(Err(reply_error("QUERY TIMED OUT")));
+        assert_eq!(
+            other_wording,
+            Err(TransportError::Native(
+                "liveliness query returned an error".to_owned(),
+            ))
+        );
+
+        let rejected = liveliness_reply(Err(reply_error("query rejected")));
+        assert_eq!(
+            rejected,
+            Err(TransportError::Native(
+                "liveliness query returned an error".to_owned()
+            ))
+        );
+
+        let empty = liveliness_reply(Err(zenoh::query::ReplyError::default()));
+        assert_eq!(
+            empty,
+            Err(TransportError::Native(
+                "liveliness query returned an error".to_owned()
+            ))
+        );
     }
 }
 
@@ -156,6 +218,9 @@ pub(crate) fn get_liveliness(
 ) -> TransportResult<Vec<TransportSample>> {
     use zenoh::Wait;
 
+    if timeout.is_zero() {
+        return Err(TransportError::Timeout);
+    }
     let replies = session
         .session
         .liveliness()
@@ -165,20 +230,23 @@ pub(crate) fn get_liveliness(
         .map_err(|error| TransportError::Native(error.to_string()))?;
     let mut samples = Vec::new();
     for reply in replies {
-        if let Ok(sample) = reply.into_result() {
-            let kind = match sample.kind() {
-                zenoh::sample::SampleKind::Put => SampleKind::Put,
-                zenoh::sample::SampleKind::Delete => SampleKind::Delete,
-            };
-            samples.push(TransportSample {
-                key: sample.key_expr().as_str().to_owned(),
-                payload: sample.payload().to_bytes().to_vec(),
-                kind,
-                generation: 0,
-            });
-        }
+        samples.push(liveliness_reply(reply.into_result())?);
     }
     Ok(samples)
+}
+
+fn liveliness_reply(
+    reply: Result<zenoh::sample::Sample, zenoh::query::ReplyError>,
+) -> TransportResult<TransportSample> {
+    let sample = reply.map_err(|error| {
+        let detail = String::from_utf8_lossy(error.payload().to_bytes().as_ref()).to_ascii_lowercase();
+        if detail.contains("timeout") {
+            TransportError::Timeout
+        } else {
+            TransportError::Native("liveliness query returned an error".to_owned())
+        }
+    })?;
+    Ok(sample_to_transport(sample, 0))
 }
 
 pub(crate) fn declare_liveliness(

@@ -1,3 +1,10 @@
+// Cache the native worker's result. A second Zenoh close can return success
+// after a failed close has already taken the session primitives, even if that
+// failed close did not finish shutting down the runtime and its listeners.
+// A factory may report a close error inside Ok only when it has confirmed that
+// the retiring session no longer owns any listeners. Err keeps it quarantined.
+// `Session::retired` is that confirmation: the native close has succeeded, and
+// what is left, such as a handler still running, does not hold up a rebuild.
 use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
@@ -21,6 +28,10 @@ pub trait Session: Send + Sync {
 
     fn query_admission(&self) -> Option<Arc<crate::query::QueryAdmission>> {
         None
+    }
+
+    fn retired(&self) -> bool {
+        false
     }
 
     fn wait_for_rebuild_queries(&self, _deadline: Instant) -> TransportResult<()> {
@@ -158,6 +169,18 @@ pub trait Session: Send + Sync {
 pub trait SessionFactory: Send + Sync {
     fn open(&self, config: &TransportConfig) -> TransportResult<Arc<dyn Session>>;
     fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()>;
+
+    fn close_for_rebuild(
+        &self,
+        session: Arc<dyn Session>,
+        deadline: Option<Duration>,
+    ) -> TransportResult<Option<TransportError>> {
+        match self.close(Arc::clone(&session), deadline) {
+            Ok(()) => Ok(None),
+            Err(error) if session.retired() => Ok(Some(error)),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 pub struct Registration {
@@ -207,8 +230,10 @@ impl SessionFactory for ZenohSessionFactory {
             .map_err(|error| TransportError::Native(error.to_string()))?;
         let overflow_count = Arc::new(AtomicU64::new(0));
         let events = crate::events::EventRecorder::default();
-        let callback_lanes = Arc::new(crate::lanes::CallbackLanes::new()?);
-        let query_pool = Arc::new(crate::query::QueryPool::new()?);
+        let callback_lanes = Arc::new(crate::lanes::CallbackLanes::new(
+            config.callback_queue_capacity,
+        )?);
+        let query_pool = Arc::new(crate::query::QueryPool::new(config.query_queue_capacity)?);
         Ok(Arc::new(ZenohSession {
             session,
             overflow_count,
@@ -228,7 +253,7 @@ impl SessionFactory for ZenohSessionFactory {
 pub(crate) enum NativeClose {
     Ready,
     Pending(Receiver<TransportResult<()>>),
-    Complete,
+    Complete(TransportResult<()>),
 }
 
 pub(crate) struct ZenohSession {
@@ -245,10 +270,7 @@ impl ZenohSession {
     pub(crate) fn close_native(&self, end: Instant) -> TransportResult<()> {
         use zenoh::Wait;
 
-        let mut close = self
-            .native_close
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut close = crate::deadline::lock_before(&self.native_close, end)?;
         if matches!(*close, NativeClose::Ready) {
             let session = self.session.clone();
             let (done, completion) = mpsc::channel();
@@ -264,25 +286,20 @@ impl ZenohSession {
                 .map_err(|error| TransportError::Native(error.to_string()))?;
             *close = NativeClose::Pending(completion);
         }
-        let NativeClose::Pending(completion) = &*close else {
-            return Ok(());
+        let result = match &*close {
+            NativeClose::Ready => unreachable!("native close worker has started"),
+            NativeClose::Complete(result) => return result.clone(),
+            NativeClose::Pending(completion) => {
+                match completion.recv_timeout(end.saturating_duration_since(Instant::now())) {
+                    Ok(result) => result,
+                    Err(RecvTimeoutError::Timeout) => return Err(TransportError::Timeout),
+                    Err(RecvTimeoutError::Disconnected) => Err(TransportError::Native(
+                        "native close worker exited".to_owned(),
+                    )),
+                }
+            }
         };
-        match completion.recv_timeout(end.saturating_duration_since(Instant::now())) {
-            Ok(result) => {
-                *close = if result.is_ok() {
-                    NativeClose::Complete
-                } else {
-                    NativeClose::Ready
-                };
-                result
-            }
-            Err(RecvTimeoutError::Timeout) => Err(TransportError::Timeout),
-            Err(RecvTimeoutError::Disconnected) => {
-                *close = NativeClose::Ready;
-                Err(TransportError::Native(
-                    "native close worker exited".to_owned(),
-                ))
-            }
-        }
+        *close = NativeClose::Complete(result.clone());
+        result
     }
 }

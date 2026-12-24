@@ -8,12 +8,16 @@ detached tailnet are withdrawn.
 from __future__ import annotations
 
 import time
+from typing import TYPE_CHECKING
 
 from mobe.core.app.application.netendpoints.endpoints import (
     prepare_withdrawal_zenoh_connect,
     validate_runtime_zenoh_endpoints,
 )
 from mobe.core.app.bootstrap.discovery import merge_endpoints
+
+if TYPE_CHECKING:
+    from mobe.core.runtime.ports import TransportControl
 
 
 class ForwardingRedialMixin:
@@ -31,7 +35,7 @@ class ForwardingRedialMixin:
         if withdrawal is None:
             return
         remaining_forwarding, connect = withdrawal
-        transport = getattr(self, "_transport", None)
+        transport: TransportControl | None = self._transport
         if transport is None:
             self._forwarding_effective = remaining_forwarding
             self._forwarding_dialed = remaining_forwarding
@@ -40,9 +44,7 @@ class ForwardingRedialMixin:
             return
         started_at = time.monotonic()
         transport.reconfigure_connect(connect)
-        set_endpoint_peers = getattr(transport, "set_endpoint_peers", None)
-        if callable(set_endpoint_peers):
-            set_endpoint_peers(remaining_endpoint_peers)
+        transport.set_endpoint_peers(remaining_endpoint_peers)
         self._forwarding_effective = remaining_forwarding
         self._forwarding_dialed = remaining_forwarding
         self._forwarding_redial_attempted = None

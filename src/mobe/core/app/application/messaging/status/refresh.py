@@ -19,6 +19,7 @@ from uuid import uuid4
 from mobe.kernel import AdmissionResult, EffectCompleted, EffectRequest
 
 if TYPE_CHECKING:
+    from mobe.core.runtime.ports import TransportControl
     from mobe.kernel import ActorHost, EffectLane
 
 
@@ -307,15 +308,8 @@ class CoalescedRefreshAuthority:
 def sample_status_projection(application: Any) -> dict[str, object]:
     """Sample possibly blocking status sources from the refresh owner only."""
 
-    authority = getattr(application, "_transport", None)
-    health = (
-        getattr(authority, "session_health", None)
-        if authority is not None
-        else None
-    )
-    session: dict[str, object] = {"state": "unknown"}
-    if callable(health):
-        session = dict(health())
+    authority: TransportControl | None = application._transport
+    session = {"state": "unknown"} if authority is None else dict(authority.session_health())
     application._trace_presence_snapshot(None)
     return {"zenohSession": session}
 

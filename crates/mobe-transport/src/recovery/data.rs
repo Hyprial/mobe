@@ -1,17 +1,18 @@
 use std::io;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::close::{lock_before, remaining};
-use super::{ensure_accepting, lock_poison, short_error, validate_rebuild, Inner, SessionOwner};
+use super::{
+    ensure_accepting, lock_poison, short_error, validate_rebuild, Declaration, Inner,
+    ReplayDeclaration, SessionOwner,
+};
+use crate::deadline::{lock_before, remaining};
 use crate::{
     Session, SessionFactory, SessionState, TransportConfig, TransportError, TransportEvent,
     TransportResult, TransportSample,
 };
-
-pub(super) const DEFAULT_LOCK_WAIT: Duration = Duration::from_secs(30);
-const REOPEN_CLOSE_BUDGET: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub(super) struct ForegroundRebuild {
@@ -33,9 +34,22 @@ impl ForegroundRebuild {
 }
 
 impl Inner {
+    fn install_declaration(&mut self, replay: ReplayDeclaration) -> TransportResult<u64> {
+        let session = self.session.as_deref().ok_or(TransportError::Closed)?;
+        let registration = replay(session)?;
+        let id = self.next_declaration_id;
+        self.next_declaration_id += 1;
+        self.declarations.push(Declaration {
+            id,
+            replay,
+            registration: Some(registration),
+        });
+        Ok(id)
+    }
+
     pub(super) fn begin_foreground_rebuild(&mut self) -> Arc<ForegroundRebuild> {
         let rebuild = Arc::new(ForegroundRebuild::default());
-        self.state = SessionState::Rebuilding;
+        self.enter_rebuilding();
         self.foreground_rebuild = Some(Arc::clone(&rebuild));
         rebuild
     }
@@ -51,11 +65,22 @@ impl Inner {
 struct Reopen {
     factory: Arc<dyn SessionFactory>,
     config: TransportConfig,
-    old_session: Arc<dyn Session>,
+    old_session: Option<Arc<dyn Session>>,
     generation: u64,
 }
 
+pub(crate) fn still_before(end: Instant) -> TransportResult<()> {
+    remaining(end).map(drop)
+}
+
 impl SessionOwner {
+    pub(super) fn lock_wait_deadline(&self) -> TransportResult<Instant> {
+        let timeout = f64::from_bits(self.shared.lock_wait_seconds.load(Ordering::Relaxed));
+        Instant::now()
+            .checked_add(Duration::from_secs_f64(timeout))
+            .ok_or(TransportError::Timeout)
+    }
+
     pub(super) fn lock_open_session(&self, end: Instant) -> TransportResult<MutexGuard<'_, Inner>> {
         loop {
             let inner = lock_before(&self.shared.inner, end)?;
@@ -70,6 +95,20 @@ impl SessionOwner {
         }
     }
 
+    pub(super) fn register_declaration(&self, replay: ReplayDeclaration) -> TransportResult<u64> {
+        let end = self.lock_wait_deadline()?;
+        let mut inner = self.lock_open_session(end)?;
+        match inner.install_declaration(Arc::clone(&replay)) {
+            Err(error) if is_session_closed(&error) => {
+                let generation = inner.generation;
+                drop(inner);
+                self.reopen_after(generation, end, Self::spawn_reopen)?;
+                self.lock_open_session(end)?.install_declaration(replay)
+            }
+            result => result,
+        }
+    }
+
     fn current_session(&self, end: Instant) -> TransportResult<(Arc<dyn Session>, u64)> {
         let inner = self.lock_open_session(end)?;
         let session = inner.session.as_ref().ok_or(TransportError::Closed)?;
@@ -78,11 +117,13 @@ impl SessionOwner {
 
     fn with_session<T>(
         &self,
-        timeout: Duration,
+        timeout: Option<Duration>,
         mut call: impl FnMut(&dyn Session, u64, Duration) -> TransportResult<T>,
     ) -> TransportResult<T> {
-        let end = Instant::now() + timeout;
-        let (session, generation) = self.current_session(end)?;
+        let lock_end = self.lock_wait_deadline()?;
+        let end = timeout.map_or(lock_end, |timeout| Instant::now() + timeout);
+        let lock_end = lock_end.min(end);
+        let (session, generation) = self.current_session(lock_end)?;
         match call(
             session.as_ref(),
             generation,
@@ -90,8 +131,8 @@ impl SessionOwner {
         ) {
             Err(error) if is_session_closed(&error) => {
                 drop(session);
-                self.reopen_after(generation, end, Self::spawn_reopen)?;
-                let (current, generation) = self.current_session(end)?;
+                self.reopen_after(generation, lock_end, Self::spawn_reopen)?;
+                let (current, generation) = self.current_session(lock_end)?;
                 call(current.as_ref(), generation, remaining(end)?)
             }
             result => result,
@@ -126,16 +167,16 @@ impl SessionOwner {
         let reopen = Reopen {
             factory: Arc::clone(&inner.factory),
             config: inner.config.clone(),
-            old_session: inner.retire_session().ok_or(TransportError::Closed)?,
+            old_session: inner.retire_session(),
             generation,
         };
         let rebuild = inner.begin_foreground_rebuild();
         drop(inner);
         if let Err(error) = spawn(self.clone(), reopen) {
-            self.fail_reopen(
+            self.fail_foreground_rebuild(
                 generation,
                 TransportError::Native(format!("could not start session reopen worker: {error}")),
-            );
+            )?;
         }
         rebuild.wait(end)
     }
@@ -147,11 +188,13 @@ impl SessionOwner {
             .map(drop)
     }
 
-    fn fail_reopen(&self, generation: u64, error: TransportError) {
+    pub(super) fn fail_foreground_rebuild(
+        &self,
+        generation: u64,
+        error: TransportError,
+    ) -> TransportResult<()> {
         let mut inner = lock_poison(&self.shared.inner);
-        if validate_rebuild(&inner, generation).is_err() {
-            return;
-        }
+        validate_rebuild(&inner, generation)?;
         inner.state = SessionState::Degraded;
         inner.recovery_attempts = 0;
         inner.recovery_last_error = Some(short_error(&error));
@@ -159,6 +202,7 @@ impl SessionOwner {
         inner.finish_foreground_rebuild(Err(error));
         drop(inner);
         self.start_recovery_worker();
+        Ok(())
     }
 
     fn run_reopen(&self, reopen: Reopen) {
@@ -168,15 +212,13 @@ impl SessionOwner {
             old_session,
             generation,
         } = reopen;
-        let _ = factory.close(old_session, Some(REOPEN_CLOSE_BUDGET));
-        self.forget_finished_queries();
-        if validate_rebuild(&lock_poison(&self.shared.inner), generation).is_err() {
-            return;
-        }
-        let session = match factory.open(&config) {
+        let session = match self
+            .finish_retiring_session(factory.as_ref(), old_session, generation)
+            .and_then(|_| factory.open(&config))
+        {
             Ok(session) => session,
             Err(error) => {
-                self.fail_reopen(generation, error);
+                let _ = self.fail_foreground_rebuild(generation, error);
                 return;
             }
         };
@@ -184,21 +226,29 @@ impl SessionOwner {
     }
 
     pub fn put(&self, key: &str, payload: &[u8]) -> TransportResult<()> {
-        self.with_session(DEFAULT_LOCK_WAIT, |session, _, _| session.put(key, payload))
+        self.with_session(None, |session, _, _| session.put(key, payload))
+    }
+
+    /// [`Self::send_before`], and `Timeout` when the send ended after `end`. That
+    /// leaves the outcome open: a send that had already started may still go out.
+    pub fn put_before(&self, key: &str, payload: &[u8], end: Instant) -> TransportResult<()> {
+        self.send_before(key, payload, end)?;
+        still_before(end)
     }
 
     /// Put with an end time. The last check stands directly before the native
-    /// send, so nothing starts after `end`. `Timeout` leaves the outcome open:
-    /// a send that had already started may still go out.
-    pub fn put_before(&self, key: &str, payload: &[u8], end: Instant) -> TransportResult<()> {
-        let wait = end
-            .saturating_duration_since(Instant::now())
-            .min(DEFAULT_LOCK_WAIT);
-        self.with_session(wait, |session, _, _| {
+    /// send, so nothing starts after `end`.
+    pub(crate) fn send_before(
+        &self,
+        key: &str,
+        payload: &[u8],
+        end: Instant,
+    ) -> TransportResult<()> {
+        let budget = end.saturating_duration_since(Instant::now());
+        self.with_session(Some(budget), |session, _, _| {
             remaining(end)?;
             session.put(key, payload)
-        })?;
-        remaining(end).map(drop)
+        })
     }
 
     pub fn get(
@@ -208,7 +258,7 @@ impl SessionOwner {
         mut errors: Option<&mut Vec<String>>,
         all_replies: bool,
     ) -> TransportResult<Vec<TransportSample>> {
-        self.with_session(timeout, |session, generation, budget| {
+        self.with_session(Some(timeout), |session, generation, budget| {
             let samples = session.get(key, budget, all_replies, errors.as_deref_mut())?;
             Ok(tag_samples(samples, generation))
         })
@@ -222,7 +272,7 @@ impl SessionOwner {
         mut errors: Option<&mut Vec<String>>,
         all_replies: bool,
     ) -> TransportResult<Vec<TransportSample>> {
-        self.with_session(timeout, |session, generation, budget| {
+        self.with_session(Some(timeout), |session, generation, budget| {
             let samples =
                 session.query(key, payload, budget, all_replies, errors.as_deref_mut())?;
             Ok(tag_samples(samples, generation))
@@ -234,7 +284,10 @@ impl SessionOwner {
         key: &str,
         timeout: Duration,
     ) -> TransportResult<Vec<TransportSample>> {
-        self.with_session(timeout, |session, generation, budget| {
+        if timeout.is_zero() {
+            return Err(TransportError::Timeout);
+        }
+        self.with_session(Some(timeout), |session, generation, budget| {
             let samples = session.get_liveliness(key, budget)?;
             Ok(tag_samples(samples, generation))
         })

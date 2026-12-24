@@ -6,6 +6,7 @@ Run with the staged native extension and PYTHONPATH=src:. via
 
 from __future__ import annotations
 
+import logging
 import socket
 from contextlib import ExitStack, closing
 from dataclasses import replace
@@ -101,13 +102,51 @@ def test_authority_keeps_replies_before_iterator_failure(authorities, failure):
     assert errors == [FAILED]
 
 
+@pytest.mark.parametrize("kind", ["query_handler", "queryable"])
+def test_query_callback_logs_one_error_and_survives(authorities, caplog, kind):
+    owner, connect, lifetime = authorities
+    key = BLOB if kind == "query_handler" else STATUS
+    calls = 0
+
+    def answer(*_args):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise LookupError("query failed")
+        return [(key, b"recovered")] if kind == "query_handler" else b"recovered"
+
+    registration = getattr(owner, f"declare_{kind}")(key, answer)
+    lifetime.callback(registration.close)
+    peer = connect()
+    if kind == "query_handler":
+        def query(errors):
+            return peer.query(key, b"request", timeout=2, errors=errors)
+    else:
+        def query(errors):
+            return peer.get(key, timeout=2, errors=errors)
+
+    errors = []
+    assert query(errors) == []
+    assert errors == [FAILED]
+    assert [reply.payload for reply in query([])] == [b"recovered"]
+    assert calls == 2
+    assert [
+        (record.name, record.levelno, record.getMessage()) for record in caplog.records
+        if "orgfs query handler failed" in record.getMessage()
+    ] == [(
+        "mobe.core.edge.adapters.transport.transport.zenoh.transport",
+        logging.ERROR,
+        f"orgfs query handler failed for {key} (LookupError)",
+    )]
+
+
 @pytest.mark.parametrize("value, expected", [
     (b"plain", b"plain"),
     (bytearray(b"mutable"), b"mutable"),
     ("utf-8: 雪", "utf-8: 雪".encode()),
     (None, None),
 ])
-def test_queryable_receives_full_selector_and_replies_on_key(authorities, value, expected):
+def test_queryable_receives_the_key_and_replies_on_it(authorities, value, expected):
     owner, connect, lifetime = authorities
     seen: list[str] = []
 
@@ -120,14 +159,14 @@ def test_queryable_receives_full_selector_and_replies_on_key(authorities, value,
     errors: list[str] = []
     selector = f"{STATUS}?field=a%3Bb;limit=1"
     replies = connect().get(selector, timeout=2, errors=errors)
-    assert seen == [selector]
+    assert seen == [STATUS]
     assert [(reply.key, reply.payload) for reply in replies] == (
         [] if expected is None else [(STATUS, expected)]
     )
     assert errors == []
 
 
-def test_multi_reply_receives_full_selector(authorities):
+def test_multi_reply_receives_the_key(authorities):
     owner, connect, lifetime = authorities
     selector = f"{BLOB}?limit=1"
     seen = []
@@ -140,7 +179,7 @@ def test_multi_reply_receives_full_selector(authorities):
     lifetime.callback(registration.close)
     errors: list[str] = []
     replies = connect().query(selector, b"", timeout=2, errors=errors, all_replies=True)
-    assert seen == [(selector, b"")]
+    assert seen == [(BLOB, b"")]
     assert [(reply.key, reply.payload) for reply in replies] == [(BLOB, b"")]
     assert errors == []
 
@@ -180,3 +219,18 @@ def test_session_health_generation_counts_replacements(authorities):
         assert owner.session_health()["generation"] == 1
         owner.reconfigure_connect(())
         assert owner.session_health()["generation"] == 2
+
+
+def test_reconfigure_rebinds_while_a_peer_has_not_completed_the_handshake(authorities):
+    owner, _, _ = authorities
+    assert owner.session_health()["generation"] == 0
+    with socket.socket() as peer:
+        peer.bind(("127.0.0.1", 0))
+        peer.listen()
+        peer.settimeout(5)
+        endpoint = f"tcp/127.0.0.1:{peer.getsockname()[1]}"
+        owner.reconfigure_connect((endpoint,))
+        assert owner.session_health()["generation"] == 1
+        with closing(peer.accept()[0]):
+            owner.reconfigure_connect(())
+            assert owner.session_health()["generation"] == 2

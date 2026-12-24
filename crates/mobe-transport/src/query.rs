@@ -5,14 +5,13 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::session::{Registration, Session, ZenohSession};
+use crate::session::{NativeClose, Registration, Session, ZenohSession};
 use crate::{
     QueryHandler, QueryableHandler, StreamingQueryHandler, TransportError, TransportResult,
     TransportSample,
 };
 
 const QUERY_WORKER_COUNT: usize = 4;
-const QUERY_QUEUE_CAPACITY: usize = 512;
 const QUERY_HANDLER_CAPACITY: usize = 256;
 
 type SingleHandler = Arc<dyn Fn(&str) -> TransportResult<Option<Vec<u8>>> + Send + Sync>;
@@ -50,8 +49,8 @@ pub(crate) enum Admission {
     Closed,
 }
 
-#[derive(Default)]
 pub struct QueryAdmission {
+    limit: usize,
     state: Mutex<AdmissionState>,
     changed: Condvar,
 }
@@ -63,6 +62,14 @@ struct AdmissionState {
 }
 
 impl QueryAdmission {
+    fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            state: Mutex::default(),
+            changed: Condvar::new(),
+        }
+    }
+
     pub(crate) fn set_mode(&self, mode: Admission) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if state.mode != Admission::Closed {
@@ -76,30 +83,35 @@ impl QueryAdmission {
         match state.mode {
             Admission::Closed => Err(TransportError::Closed),
             Admission::Paused => Err(TransportError::Overloaded),
-            Admission::Open => {
+            Admission::Open if state.outstanding < self.limit => {
                 state.outstanding += 1;
                 Ok(QueryPlace(self.clone()))
             }
+            Admission::Open => Err(TransportError::Overloaded),
         }
     }
 
-    pub(crate) fn drain(&self, deadline: Instant) -> TransportResult<()> {
+    pub(crate) fn drain(&self, deadline: Instant, rebuilding: bool) -> TransportResult<()> {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let (state, _) = self
             .changed
             .wait_timeout_while(
                 state,
                 deadline.saturating_duration_since(Instant::now()),
-                |state| state.outstanding > 0 && state.mode != Admission::Closed,
+                |state| state.outstanding > 0 && !(rebuilding && state.mode == Admission::Closed),
             )
             .unwrap_or_else(PoisonError::into_inner);
-        if state.mode == Admission::Closed {
+        if rebuilding && state.mode == Admission::Closed {
             return Err(TransportError::Closed);
         }
         if state.outstanding == 0 {
             return Ok(());
         }
-        Err(TransportError::RebuildQueryDrainTimeout)
+        Err(if rebuilding {
+            TransportError::RebuildQueryDrainTimeout
+        } else {
+            TransportError::CloseQueryDrainTimeout
+        })
     }
 }
 
@@ -140,14 +152,16 @@ impl QueryTask {
 }
 
 pub(crate) struct QueryPool {
+    capacity: usize,
     admission: Arc<QueryAdmission>,
     sender: Mutex<Option<SyncSender<QueryTask>>>,
     workers: Mutex<Vec<JoinHandle<()>>>,
 }
 
 impl QueryPool {
-    pub(crate) fn new() -> TransportResult<Self> {
-        let (sender, receiver) = sync_channel::<QueryTask>(QUERY_QUEUE_CAPACITY);
+    pub(crate) fn new(capacity: usize) -> TransportResult<Self> {
+        let limit = capacity + QUERY_WORKER_COUNT;
+        let (sender, receiver) = sync_channel::<QueryTask>(limit);
         let receiver = Arc::new(Mutex::new(receiver));
         let mut workers = Vec::with_capacity(QUERY_WORKER_COUNT);
         for worker in 0..QUERY_WORKER_COUNT {
@@ -159,7 +173,8 @@ impl QueryPool {
             workers.push(handle);
         }
         Ok(Self {
-            admission: Arc::default(),
+            capacity,
+            admission: Arc::new(QueryAdmission::new(limit)),
             sender: Mutex::new(Some(sender)),
             workers: Mutex::new(workers),
         })
@@ -180,7 +195,7 @@ impl QueryPool {
             .lock()
             .map(|workers| workers.len())
             .unwrap_or(0);
-        vec![(workers, QUERY_QUEUE_CAPACITY)]
+        vec![(workers, self.capacity)]
     }
 
     pub(crate) fn shutdown(&self, deadline: Duration) -> bool {
@@ -345,8 +360,7 @@ fn process_single(
 
     let mut guard = QueryGuard::new(query, events);
     let reply_key = guard.query().key_expr().as_str().to_owned();
-    let selector = guard.query().selector().to_string();
-    match catch_unwind(AssertUnwindSafe(|| handler(&selector))) {
+    match catch_unwind(AssertUnwindSafe(|| handler(&reply_key))) {
         Ok(Ok(Some(payload))) => {
             if guard
                 .query()
@@ -374,10 +388,10 @@ fn process_multi(
 
     let mut guard = QueryGuard::new(query, events);
     let query = guard.query();
-    let selector = query.selector().to_string();
+    let key_expr = query.key_expr().as_str();
     let payload = query.payload().map(|value| value.to_bytes());
     let result = catch_unwind(AssertUnwindSafe(|| {
-        handler(&selector, payload.as_deref(), &mut |key, bytes| {
+        handler(key_expr, payload.as_deref(), &mut |key, bytes| {
             let reply_expr = zenoh::key_expr::KeyExpr::new(key.as_str())
                 .map_err(|_| TransportError::KeyRejected)?;
             if !query.key_expr().intersects(&reply_expr) {
@@ -417,12 +431,22 @@ impl Session for ZenohSession {
         Some(self.query_pool.admission.clone())
     }
 
+    fn retired(&self) -> bool {
+        self.native_close
+            .try_lock()
+            .is_ok_and(|close| matches!(*close, NativeClose::Complete(Ok(()))))
+    }
+
     fn wait_for_rebuild_queries(&self, deadline: Instant) -> TransportResult<()> {
-        self.query_pool.admission.drain(deadline)
+        self.query_pool.admission.drain(deadline, true)
     }
 
     fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
         let end = Instant::now() + deadline.unwrap_or(Duration::from_secs(5));
+        self.pause_query_admission();
+        if !self.session.is_closed() {
+            self.query_pool.admission.drain(end, false)?;
+        }
         self.close_native(end)?;
         if !self
             .query_pool

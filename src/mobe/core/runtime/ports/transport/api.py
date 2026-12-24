@@ -14,6 +14,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
+from .presence import ActorOnlineTransition, PresenceProjection
+
 
 @dataclass(frozen=True, slots=True)
 class TransportSample:
@@ -222,6 +224,10 @@ class TransportControl(Protocol):
     def on_rebuild_complete(self, hook: Callable[[], None]) -> Callable[[], None]: ...
 
 
+class ControlledTransportSession(TransportSession, TransportControl, Protocol):
+    """Session operations and control for consumers that register rebuild hooks."""
+
+
 @runtime_checkable
 class PresenceView(Protocol):
     def actor_online(self, actor: str) -> bool: ...
@@ -229,8 +235,30 @@ class PresenceView(Protocol):
     def online_mailboxes(self) -> tuple[str, ...]: ...
 
 
+class PresenceDirectory(PresenceView, Protocol):
+    """The presence a daemon composes, observes and closes."""
+
+    def online_actors(self) -> tuple[str, ...]: ...
+
+    def presence_projection(self) -> PresenceProjection: ...
+
+    def set_actor_online_callback(self, callback: Callable[[str], None]) -> None: ...
+
+    def observe_actor_online(
+        self, observer: Callable[[ActorOnlineTransition], object]
+    ) -> Callable[[], None]: ...
+
+    def bind_actor_online(
+        self, observer: Callable[[ActorOnlineTransition], object]
+    ) -> Callable[[], None]: ...
+
+    def close(self) -> None: ...
+
+
 __all__ = [
+    "ControlledTransportSession",
     "NativeTransport",
+    "PresenceDirectory",
     "PresenceView",
     "Registration",
     "TransportClosed",

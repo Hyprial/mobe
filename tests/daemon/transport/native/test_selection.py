@@ -91,7 +91,7 @@ def test_rust_selection_refuses_binding_without_zenoh_version(monkeypatch):
     "error", [OSError(EADDRINUSE, "Address already in use"), KeyboardInterrupt()],
     ids=["bind-error", "interrupt"],
 )
-def test_rust_open_failure_is_not_an_implementation_selection_error(error):
+def test_rust_open_failure_is_not_an_implementation_selection_error(error, default_runtime_tuning):
     def open_transport(**_config):
         raise error
 
@@ -107,6 +107,7 @@ def test_rust_open_failure_is_not_an_implementation_selection_error(error):
         multicast_scouting=False,
         gossip_scouting=False,
         shared_memory=False,
+        runtime_tuning=lambda: default_runtime_tuning,
     )
     with pytest.raises(type(error)) as raised:
         build_native_transport(

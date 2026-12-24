@@ -44,7 +44,7 @@ from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectorySto
 from mobe.core.edge.adapters.storage.replicated_spaces.composition import directory as directory_composition
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
-from mobe.core.edge.adapters.transport.transport import TransportSample
+from mobe.core.edge.adapters.transport.transport import KeySpace, TransportSample
 from mobe.core.edge.adapters.transport.transport.presence_actor import ActorOnlineTransition
 from mobe.core.domain.cells.kinds.org.org_directory import DirectoryDevice
 from tests.daemon.orgfs.mesh.replication.state_support import (
@@ -87,6 +87,7 @@ class _Session:
         self.node = node
         self.callbacks_complete = True
         self._completion_hooks = []
+        self.live_peers: tuple[str, ...] = ()
 
     def projection(self):
         return SimpleNamespace(callbacks_complete=self.callbacks_complete, closed=False)
@@ -109,6 +110,14 @@ class _Session:
             if row in self.bus.subscribers
             else None
         )
+
+    def observe_liveliness(self, key_expr, callback, *, history=True):
+        if history:
+            for peer in self.live_peers:
+                key = KeySpace().actor_liveliness(peer)
+                if fnmatch(key, key_expr):
+                    callback(TransportSample(key, b""))
+        return _Registration(lambda: None)
 
     def declare_query_handler(self, key_expr, handler):
         row = (self.node, key_expr, handler)
@@ -378,6 +387,7 @@ def test_directory_anti_entropy_closes_three_member_late_join_gap(
     bus = _Bus()
     alice_session = bus.session("node-alice")
     bob_session = bus.session("node-bob")
+    bob_session.live_peers = ("node-alice",)
     carol_session = bus.session("node-carol")
     # Directory convergence follows private sidecar admission (§7), not vice versa.
     device_owners = {"node-alice": "user:alice@example", "node-bob": "user:bob@example", "node-carol": "user:carol@example"}
@@ -404,6 +414,7 @@ def test_directory_anti_entropy_closes_three_member_late_join_gap(
             supplier_online=lambda _peer: True,
             holder_candidates=lambda: ("node-alice",),
         )
+        _eventually(lambda: assert_directory_drained(bob))
         alice_store = OrgFsDirectoryStore(alice.facade)
         space = alice.facade.create_space("group-late")
         alice_store.ensure_org_directory_roots("group-late")
@@ -611,13 +622,17 @@ def test_four_member_sequential_join_earliest_joiner_converges_without_restart(
     bob_online = set(device_owners)
     try:
         for name, runtime in runtimes.items():
+            session = bus.session(f"node-{name}")
+            if name == "bob":
+                session.live_peers = ("node-alice", "node-carol", "node-dave")
             runtime.bind_transport(
-                bus.session(f"node-{name}"),
+                session,
                 supplier_online=bob_online.__contains__ if name == "bob" else lambda _peer: True,
                 holder_candidates=(
                     (lambda: ()) if name == "alice" else (lambda: ("node-alice",))
                 ),
             )
+        _eventually(lambda: assert_directory_drained(runtimes["bob"]))
         alice = runtimes["alice"]
         space = alice.facade.create_space("group-late")
         OrgFsDirectoryStore(alice.facade).ensure_org_directory_roots("group-late")

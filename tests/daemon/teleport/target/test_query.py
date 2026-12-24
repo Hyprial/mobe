@@ -45,7 +45,7 @@ def test_all_five_ops_are_served(tmp_path: Path) -> None:
 
     k = key("prepare", "op-1")
     prepared = p.decode_prepare_reply(
-        _single(service.handle_query(k + "?x=1", p.encode_prepare_request(prepare_request("op-1"))), k)
+        _single(service.handle_query(k, p.encode_prepare_request(prepare_request("op-1"))), k)
     )
     assert prepared.target_node == NODE
 
@@ -163,7 +163,7 @@ def test_malformed_frames_are_bad_frame_keyed_by_the_concrete_key(
     if op != "prepare":
         service.prepare(prepare_request("op-1"))
     k = key(op, "op-1")
-    header = _error(_single(service.handle_query(k + "?z=1", _malformed_payload(kind)), k))
+    header = _error(_single(service.handle_query(k, _malformed_payload(kind)), k))
     assert header["op"] == op
     assert header["operationId"] == "op-1"
     assert header["error"]["code"] == "TELEPORT_BAD_FRAME"

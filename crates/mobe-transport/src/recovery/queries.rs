@@ -8,7 +8,9 @@
 // declarations are replayed, unless drain_queries still holds them.
 // The query admission of a replaced session stays listed until its last handler
 // ends, because a drain promises that every accepted query is
-// finished, also one of an earlier session. A native reconfigure pauses the
+// finished, also one of an earlier session. The retired session itself is kept only
+// until its listeners are gone; closing it for a rebuild leaves its admission
+// paused, not stopped, so such a drain keeps waiting. A native reconfigure pauses the
 // current session for itself; a resume in that window takes effect when the
 // reconfigure ends. Waiting happens without the owner lock. Close stops the
 // admission of every session, which ends the wait at once; the caller of
@@ -23,14 +25,21 @@ use crate::{Session, SessionState, TransportError, TransportResult};
 
 impl Inner {
     pub(super) fn retire_session(&mut self) -> Option<Arc<dyn Session>> {
-        let session = self.session.take()?;
-        session.pause_query_admission();
-        self.replaced_queries.extend(session.query_admission());
-        Some(session)
+        if let Some(session) = self.session.take() {
+            session.pause_query_admission();
+            self.replaced_queries.extend(session.query_admission());
+            self.retiring_session = Some(session);
+        }
+        self.retiring_session.clone()
+    }
+
+    pub(super) fn forget_finished_queries(&mut self) {
+        self.replaced_queries
+            .retain(|queries| queries.drain(Instant::now(), true).is_err());
     }
 
     pub(super) fn stop_query_admission(&self) {
-        if let Some(session) = &self.session {
+        for session in self.session.iter().chain(&self.retiring_session) {
             session.stop_query_admission();
         }
         for queries in &self.replaced_queries {
@@ -70,7 +79,7 @@ impl SessionOwner {
         };
         for queries in &accepted {
             queries
-                .drain(end)
+                .drain(end, true)
                 .map_err(|_| TransportError::RebuildQueryDrainTimeout)?;
         }
         Ok(())
@@ -80,11 +89,5 @@ impl SessionOwner {
         let mut inner = lock_poison(&self.shared.inner);
         inner.queries_held = false;
         inner.resume_query_admission();
-    }
-
-    pub(super) fn forget_finished_queries(&self) {
-        lock_poison(&self.shared.inner)
-            .replaced_queries
-            .retain(|queries| queries.drain(Instant::now()).is_err());
     }
 }

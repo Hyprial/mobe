@@ -93,7 +93,8 @@ from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import (
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.blob_authority import BlobAuthority
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import announce_payload
-from mobe.core.runtime.ports.interface import KeySpace, Registration, TransportSession
+from mobe.core.runtime.ports import ControlledTransportSession
+from mobe.core.runtime.ports.interface import KeySpace, Registration
 
 if TYPE_CHECKING:
     from mobe.kernel import ActorHost, EffectLane
@@ -213,7 +214,7 @@ class OrgFsRuntime(
             self._abandon_construction()
             raise
         self._restore_checkouts()
-        self._session: TransportSession | None = None
+        self._session: ControlledTransportSession | None = None
         self._supplier_online: Callable[[str], bool] = lambda _supplier: True
         self._holder_candidates: Callable[[], tuple[str, ...]] = lambda: ()
         self._supplier_device_indexes: dict[str, tuple[tuple[bytes, bytes], dict[str, str]]] = {}

@@ -1,12 +1,19 @@
+// A rebuild retains the usual 5-second close attempt, then waits within an
+// 11-second total budget. Zenoh 1.9.0 allows 10 seconds for native close. The
+// extra second covers worker scheduling and shutdown of local callback workers.
 // Reconfigure reserves the current session while draining it. The owner lock
 // remains available to data operations and to close, which cancels the drain.
-use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
-use std::thread;
+use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::data::DEFAULT_LOCK_WAIT;
-use super::{ensure_accepting, lock_poison, Inner, SessionOwner};
-use crate::{SessionState, TransportError, TransportEvent, TransportResult};
+use super::{ensure_accepting, lock_poison, validate_rebuild, Inner, SessionOwner};
+use crate::deadline::{lock_before, remaining};
+use crate::{
+    Session, SessionFactory, SessionState, TransportError, TransportEvent, TransportResult,
+};
+
+pub(super) const SESSION_CLOSE_BUDGET: Duration = Duration::from_secs(5);
+const REBUILD_CLOSE_BUDGET: Duration = Duration::from_secs(11);
 
 pub(super) const REBUILD_QUERY_DRAIN_BUDGET: Duration = Duration::from_secs(5);
 
@@ -35,7 +42,10 @@ impl SessionOwner {
                     .unwrap_or_else(PoisonError::into_inner);
                 inner = next;
             }
-            inner.session.clone()
+            inner
+                .session
+                .clone()
+                .or_else(|| inner.retiring_session.clone())
         };
         if let Some(session) = session {
             session.close(Some(remaining(end)?))?;
@@ -44,6 +54,7 @@ impl SessionOwner {
         let mut inner = lock_before(&self.shared.inner, end)?;
         inner.replaced_queries.clear();
         inner.session = None;
+        inner.retiring_session = None;
         inner.state = SessionState::Closed;
         inner.events.push(TransportEvent::SessionClosed);
         Ok(())
@@ -66,7 +77,7 @@ impl SessionOwner {
     }
 
     pub(super) fn lock_drained_for_reconfigure(&self) -> TransportResult<MutexGuard<'_, Inner>> {
-        let end = Instant::now() + DEFAULT_LOCK_WAIT;
+        let end = self.lock_wait_deadline()?;
         let mut inner = self.lock_open_session(end)?;
         while inner.draining_for_reconfigure {
             drop(self.wait_for_reconfigure_drain(inner, end)?);
@@ -91,29 +102,36 @@ impl SessionOwner {
         }
         Ok(inner)
     }
-}
 
-pub(super) fn remaining(end: Instant) -> TransportResult<Duration> {
-    end.checked_duration_since(Instant::now())
-        .filter(|duration| !duration.is_zero())
-        .ok_or(TransportError::Timeout)
-}
-
-pub(super) fn lock_before<T>(mutex: &Mutex<T>, end: Instant) -> TransportResult<MutexGuard<'_, T>> {
-    loop {
-        match mutex.try_lock() {
-            Ok(guard) => return Ok(guard),
-            Err(TryLockError::Poisoned(error)) => return Ok(error.into_inner()),
-            Err(TryLockError::WouldBlock) => {
-                thread::sleep(remaining(end)?.min(Duration::from_millis(1)));
+    pub(super) fn finish_retiring_session(
+        &self,
+        factory: &dyn SessionFactory,
+        session: Option<Arc<dyn Session>>,
+        generation: u64,
+    ) -> TransportResult<Option<TransportError>> {
+        let close_error = if let Some(session) = session {
+            let end = Instant::now() + REBUILD_CLOSE_BUDGET;
+            match factory.close_for_rebuild(Arc::clone(&session), Some(SESSION_CLOSE_BUDGET)) {
+                Err(TransportError::Timeout) => {
+                    factory.close_for_rebuild(session, Some(remaining(end)?))?
+                }
+                result => result?,
             }
-        }
+        } else {
+            None
+        };
+        let mut inner = lock_poison(&self.shared.inner);
+        validate_rebuild(&inner, generation)?;
+        inner.retiring_session = None;
+        inner.forget_finished_queries();
+        Ok(close_error)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::{mpsc, Arc};
+    use std::thread;
 
     use super::*;
     use crate::{session::ZenohSessionFactory, TransportConfig};

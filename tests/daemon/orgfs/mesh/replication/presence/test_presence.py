@@ -13,6 +13,9 @@
 #   xfail on ``OrgFsRuntime`` (80a6e231): the state join does not wait for an
 #   announce (it asks holder candidates), so package S must re-check the mark
 #   when the name points at the new runtime.
+# - S6 slice A4 (2026-12-22): all six tests run on python and rust through
+#   ``open_transport_session``; ``test_round3_r4a_announces_all_held_spaces_without_evicting_omissions``
+#   also covers both mixed python/rust directions.
 from __future__ import annotations
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
@@ -24,32 +27,57 @@ import pytest
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.app.configuration.identity import classify_target_identity
-from mobe.core.edge.adapters.transport.transport import KeySpace, LivelinessDirectory, ZenohConfig, ZenohTransport
+from mobe.core.edge.adapters.transport.transport import KeySpace, LivelinessDirectory
 from mobe.kernel.impl.primitives.uri import TARGET_KIND_HOST
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
+)
 
 from ..support import (
     _assert_equal,
     _assert_true,
     _bind_with_daemon_presence,
     _eventually,
-    _port,
     isolated_orgfs_environment as isolated_orgfs_environment,
 )
 
 
-def test_round4_f5_buffers_announce_until_announcer_liveliness(tmp_path) -> None:
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
+
+
+def _open_pair(owner_impl: str, reader_impl: str):
+    endpoint = free_endpoint()
+    owner_transport = open_transport_session(owner_impl, listen=(endpoint,))
+    try:
+        reader_transport = open_transport_session(reader_impl, connect=(endpoint,))
+    except BaseException:
+        owner_transport.close()
+        raise
+    wait_pair_connected(owner_transport, reader_transport)
+    return endpoint, owner_transport, reader_transport
+
+
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_round4_f5_buffers_announce_until_announcer_liveliness(tmp_path, impl: str) -> None:
     """F5: an early announce becomes holder discovery after liveliness appears."""
 
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    owner_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    reader_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
-    # Private-path policy (§7) leaves the tested presence gate active.
+    _endpoint, owner_transport, reader_transport = _open_pair(impl, impl)
     device_owners = {"node-a": "user:owner", "node-b": "user:reader"}
     owner = OrgFsRuntime(tmp_path / "owner", node_id="node-a", author="user:owner", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     reader = OrgFsRuntime(tmp_path / "reader", node_id="node-b", author="user:reader", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     owner_token = None
     try:
-        time.sleep(0.3)
         space = owner.facade.create_space("team")
         owner.facade.invite(space.space_id, "user:reader", "rw")
         owner.bind_transport(owner_transport, supplier_online=lambda _node: True)
@@ -102,16 +130,15 @@ def test_round4_f5_buffers_announce_until_announcer_liveliness(tmp_path) -> None
         owner_transport.close()
 
 
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
 def test_final_f7_pending_announces_are_bounded_counted_and_still_apply(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
+    tmp_path, monkeypatch: pytest.MonkeyPatch, impl: str
 ) -> None:
     """F7: inbound announce buffering is bounded in both dimensions."""
 
     monkeypatch.setattr('mobe.core.edge.adapters.storage.replicated_spaces.composition.directory.ORGFS_ANNOUNCE_BUFFER_LIMIT', 3)
     monkeypatch.setattr('mobe.core.edge.adapters.storage.replicated_spaces.composition.directory.ORGFS_ANNOUNCE_SPACES_PER_ENTRY_LIMIT', 2)
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    publisher = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    reader_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+    _endpoint, publisher, reader_transport = _open_pair(impl, impl)
     events: list[tuple[str, str, dict[str, object]]] = []
     reader = OrgFsRuntime(
         tmp_path / "reader",
@@ -122,7 +149,6 @@ def test_final_f7_pending_announces_are_bounded_counted_and_still_apply(
     live: set[str] = set()
     token = None
     try:
-        time.sleep(0.3)
         reader.bind_transport(
             reader_transport, supplier_online=lambda node: node in live
         )
@@ -234,15 +260,13 @@ def test_final_f7_pending_announces_are_bounded_counted_and_still_apply(
         publisher.close()
 
 
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
 def test_round4_f6_liveliness_auto_sync_recovers_dropped_startup_broadcast(
-    tmp_path,
+    tmp_path, impl: str
 ) -> None:
     """F6: liveliness auto-sync repairs a startup drop without join/sync calls."""
 
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    owner_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    reader_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
-    # Restart presence recovery after private sidecar admission (§7).
+    endpoint, owner_transport, reader_transport = _open_pair(impl, impl)
     device_owners = {"node-a": "user:owner", "node-b": "user:reader"}
     owner = OrgFsRuntime(tmp_path / "owner", node_id="node-a", author="user:owner", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     reader = OrgFsRuntime(tmp_path / "reader", node_id="node-b", author="user:reader", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
@@ -250,7 +274,6 @@ def test_round4_f6_liveliness_auto_sync_recovers_dropped_startup_broadcast(
     restarted = None
     owner_token = None
     try:
-        time.sleep(0.3)
 
         def online(node: str) -> bool:
             return node in {"node-a", "node-b"}
@@ -271,8 +294,8 @@ def test_round4_f6_liveliness_auto_sync_recovers_dropped_startup_broadcast(
 
         reader.close()
         reader_transport.close()
-        restarted_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
-        time.sleep(0.3)
+        restarted_transport = open_transport_session(impl, connect=(endpoint,))
+        wait_pair_connected(owner_transport, restarted_transport)
         restarted = OrgFsRuntime(
             tmp_path / "reader", node_id="node-b", author="user:reader",
             device_owner_hint=device_owners.get,
@@ -322,15 +345,22 @@ def test_round4_f6_liveliness_auto_sync_recovers_dropped_startup_broadcast(
         owner_transport.close()
 
 
+@pytest.mark.parametrize(
+    ("owner_impl", "reader_impl"),
+    [
+        ("python", "python"),
+        ("rust", "rust"),
+        ("python", "rust"),
+        ("rust", "python"),
+    ],
+    ids=["python-python", "rust-rust", "python-rust", "rust-python"],
+)
 def test_round3_r4a_announces_all_held_spaces_without_evicting_omissions(
-    tmp_path,
+    tmp_path, owner_impl: str, reader_impl: str
 ) -> None:
     """D.3 R4a: a node holding X and Y keeps discovering and replicating both."""
 
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    owner_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    reader_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
-    # Holder discovery after private sidecar admission (§7), not enrollment.
+    _endpoint, owner_transport, reader_transport = _open_pair(owner_impl, reader_impl)
     device_owners = {"node-a": "user:owner", "node-b": "user:reader"}
     owner = OrgFsRuntime(tmp_path / "owner", node_id="node-a", author="user:owner", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     reader = OrgFsRuntime(tmp_path / "reader", node_id="node-b", author="user:reader", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
@@ -338,7 +368,6 @@ def test_round3_r4a_announces_all_held_spaces_without_evicting_omissions(
     owner_token = reader_token = announce_registration = None
     announcements: list[dict[str, object]] = []
     try:
-        time.sleep(0.3)
         announce_registration = reader_transport.subscribe(
             KeySpace().orgfs_announce("node-a"),
             lambda sample: announcements.append(json.loads(sample.payload)),
@@ -421,13 +450,13 @@ def test_round3_r4a_announces_all_held_spaces_without_evicting_omissions(
         owner_transport.close()
 
 
-def test_round3_r4b_restart_accepts_live_peer_without_join_or_sync(tmp_path) -> None:
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_round3_r4b_restart_accepts_live_peer_without_join_or_sync(
+    tmp_path, impl: str
+) -> None:
     """D.3 R4b: restart accepts live broadcasts and prompts peer re-announce."""
 
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    owner_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    reader_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
-    # Restart holder discovery on the private sidecar-admitted path (§7).
+    endpoint, owner_transport, reader_transport = _open_pair(impl, impl)
     device_owners = {"node-a": "user:owner", "node-b": "user:reader"}
     owner = OrgFsRuntime(tmp_path / "owner", node_id="node-a", author="user:owner", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     reader = OrgFsRuntime(tmp_path / "reader", node_id="node-b", author="user:reader", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
@@ -438,7 +467,6 @@ def test_round3_r4b_restart_accepts_live_peer_without_join_or_sync(tmp_path) -> 
     restarted = None
     announcements: list[dict[str, object]] = []
     try:
-        time.sleep(0.3)
         owner_presence, owner_token = _bind_with_daemon_presence(owner, owner_transport)
         reader_presence, reader_token = _bind_with_daemon_presence(
             reader, reader_transport
@@ -464,8 +492,8 @@ def test_round3_r4b_restart_accepts_live_peer_without_join_or_sync(tmp_path) -> 
         reader_presence = None
         reader_transport.close()
 
-        restarted_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
-        time.sleep(0.3)
+        restarted_transport = open_transport_session(impl, connect=(endpoint,))
+        wait_pair_connected(owner_transport, restarted_transport)
         announce_registration = restarted_transport.subscribe(
             KeySpace().orgfs_announce("node-a"),
             lambda sample: announcements.append(json.loads(sample.payload)),
@@ -539,7 +567,8 @@ def test_round3_r4b_restart_accepts_live_peer_without_join_or_sync(tmp_path) -> 
         owner_transport.close()
 
 
-def test_join_recovers_when_create_time_announce_is_lost(tmp_path) -> None:
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_join_recovers_when_create_time_announce_is_lost(tmp_path, impl: str) -> None:
     """A reader that missed the create-time announce can still join.
 
     Deterministic form of the round3_r5 race: the reader's announce
@@ -548,10 +577,7 @@ def test_join_recovers_when_create_time_announce_is_lost(tmp_path) -> None:
     reader's subscription.  The test itself never calls ``announce()``.
     """
 
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    owner_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    reader_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
-    # Late subscription recovery on the private sidecar-admitted path (§7).
+    _endpoint, owner_transport, reader_transport = _open_pair(impl, impl)
     device_owners = {"node-a": "user:owner", "node-b": "user:reader"}
     owner = OrgFsRuntime(tmp_path / "owner", node_id="node-a", author="user:owner", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     reader = OrgFsRuntime(tmp_path / "reader", node_id="node-b", author="user:reader", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
@@ -559,8 +585,6 @@ def test_join_recovers_when_create_time_announce_is_lost(tmp_path) -> None:
     original_subscribe = reader_transport.subscribe
 
     def late_announce_subscription(key_expr, callback, *args, **kwargs):
-        # Drop at the transport, below whichever runtime handler consumes
-        # announces, so the pin does not depend on runtime internals.
         if "/org/fs/announce/" not in key_expr:
             return original_subscribe(key_expr, callback, *args, **kwargs)
 
@@ -573,7 +597,6 @@ def test_join_recovers_when_create_time_announce_is_lost(tmp_path) -> None:
     reader_transport.subscribe = late_announce_subscription
     owner_token = None
     try:
-        time.sleep(0.3)
 
         def online(node: str) -> bool:
             return node in {"node-a", "node-b"}

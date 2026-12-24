@@ -7,7 +7,7 @@ from mobe.core.edge.adapters.transport.transport.api import (
     TransportSession,
 )
 from mobe.core.edge.adapters.transport.transport.keys import KeySpace
-from mobe.core.edge.adapters.transport.transport.zenoh.presence import (
+from mobe.core.edge.adapters.transport.transport.presence import (
     LivelinessDirectory,
     )
 from mobe.core.edge.adapters.transport.transport.zenoh.config import (

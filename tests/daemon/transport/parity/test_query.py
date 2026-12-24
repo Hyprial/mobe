@@ -402,23 +402,44 @@ def test_a_query_whose_payload_is_not_bytes_is_rejected_before_any_io(listener) 
         listener.query(_handler_key(), "not bytes")
 
 
-def test_the_handler_sees_the_selector_with_its_parameters_and_the_reply_key_is_the_bare_key(pair) -> None:
+@pytest.mark.parametrize("parameters", ["", "?offset=5&limit=2"])
+def test_a_query_handler_receives_the_key_without_parameters(pair, parameters) -> None:
     owner, peer = pair
     key = _handler_key()
     seen: list[str] = []
 
-    def handler(selector, payload):
-        seen.append(selector)
+    def handler(received, payload):
+        seen.append(received)
         return [(key, b"ok")]
 
     responder = _query_handler(peer, owner, key, handler)
     seen.clear()
 
-    samples, errors = responder.ask_key(f"{key}?offset=5&limit=2", b"")
+    samples, errors = responder.ask_key(f"{key}{parameters}", b"")
 
     assert errors == []
     assert _replies(samples) == [(key, b"ok")]
-    assert seen == [f"{key}?offset=5&limit=2"]
+    assert seen == [key]
+
+
+@pytest.mark.parametrize("parameters", ["", "?offset=5&limit=2"])
+def test_a_queryable_receives_the_key_without_parameters(pair, parameters) -> None:
+    owner, peer = pair
+    key = _queryable_key()
+    seen: list[str] = []
+
+    def handler(received):
+        seen.append(received)
+        return b"ok"
+
+    responder = _queryable(peer, owner, key, handler)
+    seen.clear()
+
+    samples, errors = responder.ask_key(f"{key}{parameters}")
+
+    assert errors == []
+    assert _replies(samples) == [(key, b"ok")]
+    assert seen == [key]
 
 
 def test_a_query_for_a_key_nobody_declares_returns_no_samples_and_no_errors(pair) -> None:

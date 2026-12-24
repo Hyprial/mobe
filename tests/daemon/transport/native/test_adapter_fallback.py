@@ -140,7 +140,7 @@ class RustModule:
 
 
 @pytest.fixture(params=["python", "rust"])
-def native(request, monkeypatch):
+def native(request, monkeypatch, default_runtime_tuning):
     config = SimpleNamespace(
         listen=("tcp/127.0.0.1:1",),
         connect=("tcp/127.0.0.1:2",),
@@ -153,6 +153,7 @@ def native(request, monkeypatch):
         multicast_scouting=False,
         gossip_scouting=False,
         shared_memory=False,
+        runtime_tuning=lambda: default_runtime_tuning,
     )
     if request.param == "python":
         for method in ("__init__", "subscribe", "get", "get_liveliness", "close"):
