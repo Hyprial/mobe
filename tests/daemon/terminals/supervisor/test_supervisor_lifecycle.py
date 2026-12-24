@@ -378,3 +378,70 @@ def test_two_starts_at_once_launch_the_core_once(tmp_path: Path) -> None:
         supervisor.close_for_daemon_shutdown()
         for server in servers:
             server.close()
+
+
+def _ensure(supervisor: PrivateCoreSupervisor, errors: list[str]) -> threading.Thread:
+    def run() -> None:
+        try:
+            supervisor.ensure_running()
+        except RuntimeError as error:
+            errors.append(str(error))
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    return thread
+
+
+def test_a_start_that_waited_through_shutdown_launches_nothing(tmp_path: Path) -> None:
+    asked, release = threading.Event(), threading.Event()
+    launches: list[tuple] = []
+    errors: list[str] = []
+
+    def acquire():
+        asked.set()
+        assert release.wait(5)
+        return tmp_path / "hc"
+
+    supervisor = PrivateCoreSupervisor(
+        tmp_path, lock=_lock(), acquirer=acquire, launcher=lambda argv, env: launches.append(tuple(argv)),
+    )
+    starting = _ensure(supervisor, errors)
+    assert asked.wait(5)
+    closing = threading.Thread(target=supervisor.close_for_daemon_shutdown)
+    closing.start()
+    _wait_until(lambda: supervisor._closed)
+    release.set()
+    for thread in (starting, closing):
+        thread.join(10)
+        assert not thread.is_alive()
+    assert launches == [] and errors == ["private hc supervisor is closed"]
+
+
+def test_shutdown_during_a_start_leaves_no_subscription(tmp_path: Path) -> None:
+    endpoint = tmp_path / "state" / "hc" / "core" / "hc.sock"
+    servers: list[FakeHcServer] = []
+    launching, release = threading.Event(), threading.Event()
+
+    def launch(argv, env):
+        launching.set()
+        assert release.wait(5)
+        _start(servers, endpoint)
+
+    supervisor = PrivateCoreSupervisor(
+        tmp_path, lock=_lock(), acquirer=lambda: tmp_path / "hc", launcher=launch, cleanup=lambda _: (),
+    )
+    try:
+        starting = _ensure(supervisor, [])
+        assert launching.wait(5)
+        closing = threading.Thread(target=supervisor.close_for_daemon_shutdown)
+        closing.start()
+        _wait_until(lambda: supervisor._closed)
+        closing.join(1)
+        release.set()
+        for thread in (starting, closing):
+            thread.join(10)
+            assert not thread.is_alive()
+        assert supervisor._subscription is None and not servers[0].stopped
+    finally:
+        for server in servers:
+            server.close()

@@ -257,6 +257,8 @@ class PrivateCoreSupervisor:
                 return client
         executable = self._acquire().result(timeout=self._acquire_timeout)
         with self._lifecycle_lock:
+            if self._closed:
+                raise RuntimeError("private hc supervisor is closed")
             try:
                 self._client_factory(self._socket).hello()
             except HcTransportError:
@@ -399,6 +401,7 @@ class PrivateCoreSupervisor:
             if self._closed:
                 return
             self._closed = True
+        with self._lifecycle_lock, self._state_lock:
             subscription = self._subscription
             self._subscription = None
         if subscription is not None:

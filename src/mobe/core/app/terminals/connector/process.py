@@ -10,7 +10,7 @@ from mobe.core.runtime.ports import TerminalEvidence
 from mobe.kernel import ProcessLiveness, ProcessLivenessState, process_birth_identity, read_private_file
 
 from ..carrier import MemberCarrierBinding, MemberCarrierRelay
-from ..members import launch_resource_token, shelve_member_launch
+from ..members import launch_resource_token, shelve_member_launch, unlisted_program_alive
 
 
 class MemberProcess:
@@ -52,6 +52,13 @@ class MemberProcess:
         self.supervisor.stop_member_terminal(self.observed, ended_only=ended_only)
 
     def _observed(self):
+        evidence = self._listed_evidence()
+        if evidence in (TerminalEvidence.ABSENT, TerminalEvidence.HOST_LOST) and unlisted_program_alive(
+                self.supervisor, self.observed.key, self.identities()):
+            return TerminalEvidence.UNKNOWN
+        return evidence
+
+    def _listed_evidence(self):
         rows = self.supervisor.member_snapshot(self.observed.key)
         if rows is None:
             return TerminalEvidence.UNKNOWN
