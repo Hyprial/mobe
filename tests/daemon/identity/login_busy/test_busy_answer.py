@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import json
 import random
+import socket
 from pathlib import Path
 from threading import Event
 
@@ -18,6 +19,7 @@ import pytest
 from mobe.core.app.user_key.issuer import bridge
 from mobe.core.domain.cells.kinds.user.onboarding.credentials import refresh
 from mobe.core.domain.cells.kinds.user.onboarding.credentials.mailbox import auth
+from mobe.core.domain.cells.kinds.user.onboarding.credentials.oidc import OidcClient
 from mobe.identity import HttpTransport, IdentityCredentialService
 
 from .support import BUSY_TEXT, CLIENTS, Issuer, busy, intent, mailbox_port, make_registry_claim_port, registry_call
@@ -219,6 +221,46 @@ def test_a_refresh_that_runs_out_of_time_still_needs_a_new_sign_in(
             release.set()
         assert intent(home).exists()
         fail(call)
+        assert len(issuer.token_calls) == 1
+
+
+def unreachable_after_lookup(monkeypatch: pytest.MonkeyPatch, how: str) -> None:
+    """Let the endpoint lookup work, then make every new connection fail the way the system does."""
+
+    lookup, resolve = OidcClient.fetch_endpoints, socket.getaddrinfo
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        closed = probe.getsockname()[1]
+
+    def broken(host, port, *args, **kwargs):
+        if how == "no-address":
+            raise socket.gaierror(socket.EAI_NONAME, "name not known")
+        return resolve("127.0.0.1", closed, *args, **kwargs)
+
+    def found(self, *args, **kwargs):
+        endpoints = lookup(self, *args, **kwargs)
+        monkeypatch.setattr(socket, "getaddrinfo", broken)
+        return endpoints
+
+    monkeypatch.setattr(OidcClient, "fetch_endpoints", found)
+
+
+@pytest.mark.parametrize("how", ("refused", "no-address"))
+@pytest.mark.parametrize("name", CLIENTS)
+def test_an_unreachable_service_does_not_cost_the_login(
+    tmp_path: Path, clock: Clock, name: str, how: str, monkeypatch: pytest.MonkeyPatch,
+):
+    with Issuer() as issuer:
+        home = issuer.home(tmp_path)
+        call = CLIENTS[name](home, issuer)
+        with monkeypatch.context() as network:
+            unreachable_after_lookup(network, how)
+            error = fail(call)
+        assert_not_busy(error)
+        assert detail(error) in ("issuer-unreachable", "ISSUER_UNREACHABLE"), repr(error)
+        assert issuer.token_calls == []
+        assert not intent(home).exists()
+        succeed(name, call)
         assert len(issuer.token_calls) == 1
 
 
