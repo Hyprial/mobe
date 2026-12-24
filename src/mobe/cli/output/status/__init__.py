@@ -95,6 +95,9 @@ def _session_note(row: Mapping[str, Any]) -> dict[str, str]:
     services = row.get("withheldServices")
     if services:
         notes["withheldServices"] = f"保存的 {'、'.join(services)} 密钥没有给到 Agent"
+    if row.get("sessionInUse"):
+        notes["sessionInUse"] = "；".join(
+            f"成员 {item['member']} 没有启动：会话正被成员 {item['usedBy']} 使用" for item in row["sessionInUse"])
     return notes
 
 

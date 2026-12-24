@@ -4,9 +4,13 @@ A saved conversation that is missing is replaced by a new one, never silently (#
 ``app._new_conversations``, which ``agent.list`` shows as ``restoreStatus: new-session``, and the log names the old
 reference. Claude, Pi and agy keep the reference; Codex names its new session itself. A session that the start request
 names is never replaced: ``app._promised_sessions`` holds it from the request until its program is live.
+
+One Pi conversation is open in one member at a time (#2827): two programs with one session file lose turns. The check
+and the claim happen under one lock; a claim lives in memory only until the program runs, then the live terminal is the
+record. A program that still runs after a daemon restart is taken over as it is.
 """
 
-from contextlib import nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -27,8 +31,8 @@ from mobe.kernel import (
 
 from ..agents import HcAgentTerminals
 from ..members import (
-    has_unread, launch_resource_token, member_launch_binding, member_supervisor, message_reader, shelve_member_launch,
-    start_ended_member,
+    has_unread, launch_resource_token, member_launch_binding, member_supervisor, message_reader, pi_session_holder,
+    refuse_session_in_use, shelve_member_launch, start_ended_member,
 )
 from ..notices import AgentNotices
 from ..supervisor import terminal_user_folders
@@ -64,6 +68,8 @@ class MemberTerminalConnector:
             refused=self._notice_refused)
         self._processes = set()
         self._guard = Lock()
+        self._claims = {}
+        self._claiming = Lock()
         self._closed = False
 
     def message_arrived(self, address):
@@ -90,11 +96,30 @@ class MemberTerminalConnector:
         return row is not None and row.status == 'running'
 
     def __call__(self, spec, channel, launch, gateway):
-        process = self._start(spec, channel, launch, gateway)
+        with ExitStack() as held:
+            process = self._start(spec, channel, launch, gateway, held)
         self.note_withheld(spec, getattr(launch, 'withheld_services', ()))
         return process
 
-    def _start(self, spec, channel, launch, gateway):
+    @contextmanager
+    def _claim_session(self, supervisor, agent_id, spec, session_ref):
+        claim, own = (agent_id, session_ref), spec.member or spec.name
+        with self._claiming:
+            with self._guard:
+                running = [process.spec for process in self._processes]
+            holder = self._claims.get(claim) or pi_session_holder(
+                self.app, spec, session_ref, supervisor=supervisor, running=running)
+            if holder is not None:
+                refuse_session_in_use(self.app, spec, session_ref, holder)
+            self._claims[claim] = own
+        try:
+            yield
+            self.app.__dict__.setdefault('_sessions_in_use', {}).pop((agent_id, own), None)
+        finally:
+            with self._claiming:
+                del self._claims[claim]
+
+    def _start(self, spec, channel, launch, gateway, held):
         if channel is None:
             raise RuntimeError('Member terminal requires a worker channel')
         with self._guard:
@@ -144,6 +169,8 @@ class MemberTerminalConnector:
         native_ref = session_ref or channel.session_ref
         running_spec = replace(spec, session_ref=native_ref, status='running')
         if observed is None:
+            if spec.harness == 'pi':
+                held.enter_context(self._claim_session(supervisor, agent.agent_id, spec, native_ref))
             environment = dict(gateway if launch is None else launch.environment.for_exec())
             cwd = Path(spec.cwd or app._agent_session_domains.agent.resolve_workspace_path(spec.name))
             digest = _launch_digest(app, agent, spec, channel)

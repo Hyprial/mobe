@@ -375,6 +375,12 @@ def agent_status_row(*, with_activity: bool | None, include_user_agent: bool = F
             "description": "Restart-restore outcome worth showing. new-session: the earlier conversation of this Agent is not continued and a new one was opened. Readers show an unknown value as it is.",
         },
         "withheldServices": WITHHELD_SERVICES,
+        "sessionInUse": {
+            "type": "array", "minItems": 1,
+            "description": "Members that were not started, because another member has their conversation open.",
+            "items": {"type": "object", "properties": {"member": _STRING, "usedBy": _STRING},
+                      "required": ["member", "usedBy"], "additionalProperties": False},
+        },
         "blockReason": {"type": "string", "minLength": 1},
         "blockedAtMs": {"type": "integer"},
         "blockedAgeMs": {"type": "integer"},

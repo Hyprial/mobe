@@ -290,7 +290,13 @@ class _AgentStartMixin:
             if saved != selected.model:
                 refuse(ipc_errors.MODEL_RESUME_MISMATCH, 'admission', 'model-mismatch')
         final = replace(selected, cwd=str(cwd), args=tuple(args), session_ref=session_ref)
-        if not named and session_ref is not None and not self._has_saved_session(final, session_ref):
+        from mobe.core.app.terminals.members import pi_session_holder, refuse_session_in_use
+
+        holder = pi_session_holder(self, final, session_ref)
+        if holder is not None and (named or automatic):
+            refuse_session_in_use(self, final, session_ref, holder)
+        if not named and session_ref is not None and (
+                holder is not None or not self._has_saved_session(final, session_ref)):
             final = replace(final, session_ref=None)
             session_ref = None
         launch: JsonObject = {

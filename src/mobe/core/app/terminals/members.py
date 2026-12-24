@@ -5,13 +5,21 @@ import json
 from threading import Lock
 
 from mobe.core.runtime.harness import reconcile_snapshot
-from mobe.core.runtime.ports import MemberTerminalKey
+from mobe.core.runtime.ports import MemberTerminalKey, TerminalEvidence
 from mobe.kernel import DaemonRequestError, ipc_errors, member_actor_parts, member_actor_uri, parse_agent_uri
 
 from . import HcTransportError, PrivateCoreSupervisor, load_bundled_hc_lock, terminal_errors
 
 
 _supervisor_lock = Lock()
+
+
+class SessionInUse(DaemonRequestError):
+    permanent_start_failure = True
+    start_precondition_failure = True
+
+    def __init__(self, message):
+        super().__init__(ipc_errors.MODEL_SESSION_BUSY, message)
 
 
 def _active_members(app):
@@ -47,6 +55,41 @@ def launch_resource_token(state, row):
     resource_key = f"harness:{row.harness}:{row.member or row.name}"
     return next((r.resource_token for r in state.lifecycle_resources
                  if r.domain == "harness" and r.active and r.resource_key == resource_key), None)
+
+
+def pi_session_holder(app, spec, session_ref, *, supervisor=None, running=()):
+    """The other member of this Agent whose live terminal has the Pi conversation *session_ref* open.
+
+    The terminals decide, so a restarted daemon knows it too. *supervisor* is given by a start that is about to open
+    the conversation; it may not go on without an answer from the terminal host.
+    """
+    if spec.harness != "pi" or spec.headless or session_ref is None:
+        return None
+    own = spec.member or spec.name
+    others = {row.member or row.name: row.member for row in (*app.desired_state.load().harnesses, *running)
+              if (row.harness, row.name, row.session_ref) == ("pi", spec.name, session_ref) and not row.headless}
+    others.pop(own, None)
+    if not others:
+        return None
+    agent_id = app.agents.require(spec.name).agent_id
+    host = supervisor or member_supervisor(app)
+    for name, member in others.items():
+        rows = host.member_snapshot(MemberTerminalKey(agent_id, member, "tui"))
+        if rows is None and supervisor is not None:
+            raise RuntimeError("Cannot verify which member has this conversation open")
+        if any(row.evidence is not TerminalEvidence.PROGRAM_ENDED for row in rows or ()):
+            return name
+    return None
+
+
+def refuse_session_in_use(app, spec, session_ref, holder):
+    """Refuse the start; the log and ``agent.list`` say it too, for a start that nobody waits for."""
+    own = spec.member or spec.name
+    agent = app.agents.require(spec.name)
+    app.__dict__.setdefault("_sessions_in_use", {})[(agent.agent_id, own)] = holder
+    app._log("warn", "daemon", "member.terminal.session_in_use", member=own, usedBy=holder, sessionRef=session_ref)
+    raise SessionInUse(f"The conversation {session_ref} is in use by member {holder}. Stop that member, or start "
+                       f"{own} without --resume to open a new conversation.")
 
 
 def remember_member_binding(app, row, token, binding):

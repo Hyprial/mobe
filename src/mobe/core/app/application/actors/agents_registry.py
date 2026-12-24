@@ -712,6 +712,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             **self._startup_failure_field(agent),
             **self._new_session_field(agent),
             **self._withheld_services_field(agent.actor),
+            **self._session_in_use_field(agent),
             **self._restore_agent_projection(
                 agent, now_ms=self._restore_now_ms()
             ),
@@ -731,6 +732,12 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
     def _withheld_services_field(self, name: str) -> JsonObject:
         services = getattr(self, "_withheld_services", {}).get(name)
         return {"withheldServices": list(services)} if services else {}
+
+    def _session_in_use_field(self, agent: Agent) -> JsonObject:
+        refused = [{"member": member, "usedBy": holder}
+                   for (agent_id, member), holder in sorted(getattr(self, "_sessions_in_use", {}).copy().items())
+                   if agent_id == agent.agent_id]
+        return {"sessionInUse": refused} if refused else {}
 
     def _restore_agent_projection(
         self, agent: Agent, *, now_ms: int | None = None,

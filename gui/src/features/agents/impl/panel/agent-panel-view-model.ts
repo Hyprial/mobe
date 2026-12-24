@@ -187,7 +187,10 @@ function statusLineOf(running: boolean | null): string {
 function sessionNoteOf(row: AgentDirectoryRow | null): string {
   const session = row?.newSession ? ' · 没有可以接续的会话，已新开' : '';
   const services = row?.withheldServices?.join('、');
-  return services ? `${session} · 保存的 ${services} 密钥没有给到 Agent` : session;
+  const keys = services ? ` · 保存的 ${services} 密钥没有给到 Agent` : '';
+  const refused = (row?.sessionInUse ?? [])
+    .map(({ member, usedBy }) => ` · 成员 ${member} 没有启动：会话正被成员 ${usedBy} 使用`).join('');
+  return session + keys + refused;
 }
 
 function libraryOf(library: LibraryState | null, now: number): AgentPanelViewModel['library'] {

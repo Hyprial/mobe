@@ -688,7 +688,10 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 None,
             )
             if prior is not None and prior.session_ref is not None:
-                spec = replace(spec, session_ref=prior.session_ref)
+                from mobe.core.app.terminals.members import pi_session_holder
+
+                holder = pi_session_holder(self, spec, prior.session_ref)
+                spec = replace(spec, session_ref=prior.session_ref if holder is None else str(uuid4()))
         if spec.pinned_owner is not None and spec.pinned_owner != self.owner:
             raise DaemonRequestError(
                 ipc_errors.INVALID_ARGUMENT,
