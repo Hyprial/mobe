@@ -2,14 +2,17 @@
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from mobe.core.app.daemon_wiring.onboarding.org_registry import OrgRegistryLifecycle
 from mobe.core.domain.cells.kinds.org.network.authorities import PATH, install_policy, update_policy
 from mobe.core.domain.cells.kinds.org.network.request import read_accept_requests
+from mobe.core.domain.cells.kinds.org.network.request.address import decode_address_v2
 from mobe.core.domain.cells.kinds.org.network.request.operations import ipc_org_request_policy_set
-from mobe.identity import ORG_META_DOC
+from mobe.identity import ORG_META_DOC, OrgRegistryRecord
 from tests.daemon.org.request_binding.test_worker_same_account import MAILBOX_ID
 
 from .support import Home
@@ -119,3 +122,30 @@ def test_an_unreadable_authority_document_does_not_cause_a_rebuild(home: Home) -
 
     assert home.published() == OTHER
     assert home.issuer.created == []
+
+
+def test_a_mailbox_this_device_does_not_receive_is_not_registered(home: Home) -> None:
+    registered, reads = {home.space: "registered-by-the-other-device"}, []
+
+    def get_org(org_id: str) -> OrgRegistryRecord:
+        reads.append(org_id)
+        return OrgRegistryRecord(org_id, "group", home.app.user_id, 100, registered[org_id])
+
+    registry = SimpleNamespace(
+        get_org=get_org, set_join_address=lambda org_id, locator: registered.update({org_id: locator}),
+    )
+    admission = home.app.org_request_admission
+    admission.org_registry_claim = lambda: registry
+    admission.registry_lifecycle = OrgRegistryLifecycle(admission)
+
+    home.publish_from_another_device()
+    admission.publish_address(home.org)
+
+    assert reads == [home.space]
+    assert registered == {home.space: "registered-by-the-other-device"}
+
+    home.publish_from_another_device(MAILBOX_ID)
+    admission.publish_address(home.org)
+
+    assert reads == [home.space] * 2
+    assert decode_address_v2(registered[home.space]).mailbox_id == MAILBOX_ID
