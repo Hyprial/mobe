@@ -41,9 +41,10 @@
 #   workspace is unknown or contradictory is ambiguous, because "none yet" would
 #   let a caller start over and lose it.
 # - One home holds at most one member. With two, a conversation one member opens
-#   later (/new) could be taken for the other's first one. Whether sub-agent
-#   conversations can be told apart is a step 0 question; until then more than one
-#   candidate stays ambiguous.
+#   later (/new) could be taken for the other's first one. The caller must start
+#   the members of one home one after the other, each until its conversation is
+#   found. Whether sub-agent conversations can be told apart is a step 0 question;
+#   until then more than one candidate stays ambiguous.
 # - A folder that cannot be read, or that loops, is never taken as "another
 #   folder": the launch is refused, and discovery answers ambiguous.
 # - agy or the user may save mcp_config.json as 0644, so that mode is read too and
@@ -310,7 +311,7 @@ def find_agy_conversation(
     conversations: Iterable[AgyConversation], *, home: Path, before: frozenset[str], workspace: Path,
 ) -> AgyDiscovery:
     """Pick the one conversation opened since the launch in this workspace, or none."""
-    workspace = _absolute(workspace)
+    home, workspace = _absolute(home), _absolute(workspace)
     records = tuple(conversations)
     try:
         new = sorted(list_agy_conversations(home) - {item.lower() for item in before})
@@ -360,10 +361,10 @@ def prepare_agy_terminal(
     server = _tool_server(mcp_server)
     executable, cwd, home, native_root = map(_absolute, (executable, cwd, home, native_root))
     try:
-        present = home.is_dir()
+        metadata = _folder_stat(home)
     except OSError as error:
         raise ValueError(f"agy member home cannot be checked: {error}") from error
-    if not present:
+    if metadata is None or not stat.S_ISDIR(metadata.st_mode):
         raise ValueError("agy member home must already exist")
     _refuse_user_folders(home, native_root)
     _require_private("member home", secure_private_directory, home)

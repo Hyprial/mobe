@@ -564,6 +564,22 @@ def test_discovery_needs_an_absolute_workspace(tmp_path: Path) -> None:
         find_agy_conversation([], home=home, before=frozenset(), workspace=Path("work"))
 
 
+def test_discovery_needs_an_absolute_home(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="absolute"):
+        find_agy_conversation([], home=Path("home"), before=frozenset(), workspace=tmp_path / "work")
+
+
+@_POSIX_ONLY
+def test_a_0644_tool_file_with_two_names_is_still_refused(tmp_path: Path) -> None:
+    _inputs(tmp_path)
+    config = _private_file(_config(tmp_path), b"{}")
+    config.chmod(0o644)
+    os.link(config, tmp_path / "elsewhere")
+
+    with pytest.raises(ValueError, match="not private"):
+        _prepare(tmp_path)
+
+
 @pytest.mark.parametrize("looping", ["workspace", "conversation", "both", "nothing new"])
 def test_a_looping_folder_makes_discovery_ambiguous(tmp_path: Path, looping: str) -> None:
     loop = _loop(tmp_path / "loop")
@@ -603,16 +619,18 @@ def test_a_conversation_store_that_cannot_be_read_is_not_an_empty_one(tmp_path: 
 def test_a_user_folder_that_loops_refuses_the_launch(tmp_path: Path, _user_home: Path) -> None:
     _loop(_user_home / ".gemini")
 
-    with pytest.raises(ValueError, match="cannot"):
+    with pytest.raises(ValueError, match="cannot compare a folder"):
         _prepare(tmp_path)
 
     assert not (tmp_path / "home" / ".gemini").exists()
 
 
 @_NEEDS_DENIAL
-@pytest.mark.parametrize("option", ["home", "native_root"])
-def test_an_unreadable_folder_refuses_the_launch(tmp_path: Path, denied: Path, option: str) -> None:
-    with pytest.raises(ValueError, match="cannot"):
+@pytest.mark.parametrize(
+    ("option", "match"), [("home", "member home cannot be checked"), ("native_root", "cannot compare a folder")]
+)
+def test_an_unreadable_folder_refuses_the_launch(tmp_path: Path, denied: Path, option: str, match: str) -> None:
+    with pytest.raises(ValueError, match=match):
         _prepare(tmp_path, **{option: denied})
 
     assert not (tmp_path / "home" / ".gemini").exists()
