@@ -261,3 +261,39 @@ def test_classify_installer_failure_returns_closed_codes() -> None:
     assert mod.classify_installer_failure("mobe install: uv tool dir must return one path") == "tool_dir_error"
     assert mod.classify_installer_failure("arbitrary stderr with /secret/path and token=abc") == "installer_failed"
 
+
+def test_extract_safe_daemon_diagnostics_keeps_only_codes_types_and_mobe_frames(tmp_path: Path) -> None:
+    mod = _load_trial_module()
+    state = tmp_path / "state"
+    (state / "logs").mkdir(parents=True)
+    (state / "daemon-launch.log").write_text(
+        'Traceback (most recent call last):\n'
+        '  File "D:\\a\\_temp\\mobe-org-trial\\uv-tools\\mobe\\Lib\\site-packages\\mobe\\kernel\\impl\\manysys\\fs\\private_access.py", line 214, in verify_private_directory\n'
+        '    raise PermissionError("secret path D:\\\\Users\\\\alice\\\\home is unsafe-acl")\n'
+        '  File "D:\\a\\_temp\\mobe-org-trial\\org-registry-fixture\\sitecustomize.py", line 18, in _activate\n'
+        'PermissionError: D:\\Users\\alice\\token=xyz123\n',
+        encoding="utf-8",
+    )
+    (state / "logs" / "daemon.jsonl").write_text(
+        json.dumps({"event": "daemon.start.failed", "reason": "unsafe-acl", "path": "C:\\Users\\alice\\secret"}) + "\n",
+        encoding="utf-8",
+    )
+    payload = {
+        "ok": False,
+        "code": "DAEMON_START_FAILED",
+        "error": "sensitive C:\\Users\\alice\\home mobe-invite://abc",
+        "data": {"exitCode": 1, "errorType": "PermissionError", "daemonEvents": ["daemon.start.begin"]},
+    }
+    diag = mod.extract_safe_daemon_diagnostics(state, payload, stderr_text="RuntimeError: /Users/bob/secret")
+    blob = json.dumps(diag, sort_keys=True)
+    for forbidden in ("alice", "bob", "D:", "C:", "xyz123", "mobe-invite", "uv-tools", "site-packages"):
+        assert forbidden not in blob
+    assert diag["daemonExitCode"] == 1
+    assert "PermissionError" in diag["exceptionTypes"]
+    assert "RuntimeError" in diag["exceptionTypes"]
+    assert "mobe/kernel/impl/manysys/fs/private_access.py:214" in diag["mobeFrames"]
+    assert "sitecustomize.py:18" in diag["mobeFrames"]
+    assert "daemon.start.failed" in diag["events"]
+    assert "unsafe-acl" in diag["reasonCodes"]
+
+
