@@ -21,6 +21,7 @@ import {
   type MobileShellState,
 } from '../../src/app/backend';
 import { createMobileTransport, normalizeMobileMethods } from '../../src/app/backend/mobile-shell';
+import { createConnectedGuiCapabilities } from '../../src/app/capabilities';
 import { SubscriptionDecoder, type SubscriptionNotice } from '../../src/client/subscription';
 
 const MOBILE_METHODS = [
@@ -644,6 +645,45 @@ describe('mobile-shell composition root', () => {
     ).toBe('refused');
     expect(onRetire).toHaveBeenCalledTimes(1);
     expect(onRefreshState).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([[['conversations.create'], true], [[], false]])('with %j served, asks the computer for group list notices: %s', async (served, asks) => {
+    const targetHost = 'h.gggggggggggggggggggggggggg';
+    const base = makeDescriptor('4:1');
+    const extra = ['daemon.subscribe', 'conversations.get', ...served];
+    const { bridge } = makeBridge({
+      status: 'connected', targetHost, hosts: [{ targetHost, label: 'PC', port: 7448, active: true, paired: true }],
+      descriptor: { ...base, capabilities: ['server-stream'], methods: [...base.methods, ...extra.map(name => ({
+        name, callable: true, state: 'available', mutates: name === 'conversations.create',
+        ...(name === 'daemon.subscribe' ? { mode: 'server-stream' as const } : {}),
+      }))] },
+    });
+    const opened: object[] = [];
+    let send: (chunk: Uint8Array) => void = () => {};
+    const streaming: MobileShellBridge = { ...bridge,
+      streamOpen: async (_host, _generation, _method, params) => { opened.push(params); return `ms_${opened.length}`; },
+      streamRead: () => new Promise(resolve => { send = resolve; }),
+      streamClose: async () => {} };
+    let watch: ReturnType<typeof createConnectedGuiCapabilities>['watchGroupList'];
+    const view = render(<MobileShellRoot bridge={streaming} renderConnected={({ connection }) => {
+      watch ??= createConnectedGuiCapabilities(connection).watchGroupList;
+      return <div>ready</div>;
+    }} />);
+    await screen.findByText('ready');
+    await waitFor(() => expect(opened).toHaveLength(1));
+    expect('groups' in opened[0]).toBe(asks);
+    expect(watch !== undefined).toBe(asks);
+    if (watch) {
+      const notified = vi.fn();
+      const stop = watch(notified);
+      const frame = { type: 'reset', reason: 'open', seq: 1, epoch: 'e1', phase: 'serving' };
+      await waitFor(() => {
+        send(new TextEncoder().encode(`event: reset\ndata: ${JSON.stringify(frame)}\n\n`));
+        expect(notified).toHaveBeenCalled();
+      });
+      stop();
+    }
+    view.unmount();
   });
 
   it('preserves mode server-stream only for negotiated stream methods and closes prior/suspended opens', async () => {

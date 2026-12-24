@@ -395,7 +395,7 @@ it('asks only for what the catalog lets this page read', async () => {
   expect(asked(e)).toEqual(['groups']);
 });
 
-it('never asks for groups on a connection the browser bootstrap did not prepare, such as the phone', async () => {
+it('never asks for groups on a connection nobody prepared, such as a phone on an older computer', async () => {
   const d = daemon();
   page(createConnectedGuiCapabilities(d.connection), { page: 'chat', conversationId: DIRECT });
   expect(createConnectedGuiCapabilities(daemon({ methods: METHODS }).connection).watchGroupList).toBeUndefined();
