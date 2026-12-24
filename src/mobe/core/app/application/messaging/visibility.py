@@ -567,6 +567,15 @@ class _VisibilityMixin:
             return agent.uri
         return canonical
 
+    def _entry_member_agent(self, address: str) -> str | None:
+        """The Agent a named member writes for: only the current entry member of its cell has one."""
+
+        cell = self._terminal_member_cell(address)
+        if cell is not None:
+            return str(cell[0].uri) if cell[1] == cell[2] else None
+        scope = self._entry_reply_scope(address)
+        return scope[0] if scope is not None else None
+
     def _harness_entry_member(self, agent) -> str | None:
         from mobe.core.app.composition.cell_delivery.headless import admitted_entry_member
 
