@@ -97,7 +97,7 @@ _STARTING = "The Agent was not deleted: it is still starting. Wait until the sta
 _UNCONFIRMED = "The Agent was not deleted: it is not confirmed that its program has stopped. If it still runs, end it, then delete the Agent again. If that is still refused, restart the daemon."
 _TERMINAL = "The Agent was not deleted: the terminal service cannot be checked. Make sure it works, then delete the Agent again."
 _UNLISTED = "The Agent was not deleted: process {0} is still running, but the terminal service no longer lists it. End process {0}, then delete the Agent again."
-_UNSURE = "The Agent was not deleted: the terminal service no longer lists its program, and it cannot be confirmed that it has stopped."
+_UNSURE = "The Agent was not deleted: the terminal service no longer lists its program, and it cannot be confirmed that it has stopped. If you still see that program, close it, then delete the Agent again. If that is still refused, restart the computer."
 
 
 def _destroy_failure(spec: MethodSpec, error: BaseException) -> DaemonRequestError:
