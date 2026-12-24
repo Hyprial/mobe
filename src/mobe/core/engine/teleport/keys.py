@@ -13,9 +13,6 @@ from dataclasses import dataclass
 from mobe.core.engine.teleport.errors import TELEPORT_OPS
 from mobe.core.edge.adapters.transport.transport.keys import KeySpace
 
-_PREFIX = KeySpace.prefix.split("/") + ["agent-teleport"]
-
-
 @dataclass(frozen=True, slots=True)
 class TeleportKey:
     target_node: str
@@ -28,10 +25,10 @@ def strip_selector(key: str) -> str:
 
 
 def parse_teleport_key(key: str) -> TeleportKey:
-    parts = strip_selector(key).split("/")
-    if len(parts) != len(_PREFIX) + 3 or parts[: len(_PREFIX)] != _PREFIX:
+    segments = KeySpace().parse_agent_teleport(strip_selector(key))
+    if segments is None:
         raise ValueError(f"not a teleport key: {key!r}")
-    node, op, operation_id = parts[len(_PREFIX) :]
+    node, op, operation_id = segments
     if op not in TELEPORT_OPS:
         raise ValueError(f"unknown teleport op in key: {key!r}")
     for segment in (node, operation_id):

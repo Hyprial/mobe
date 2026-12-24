@@ -315,16 +315,13 @@ class StateLifecycle:
             return ()
         try:
             samples = session.get_liveliness(
-                f"{KeySpace().prefix}/liveliness/actor/*", timeout=1.0
+                KeySpace().actor_liveliness_all(), timeout=1.0
             )
         except Exception:
             return ()
-        prefix = f"{KeySpace().prefix}/liveliness/actor/"
         candidates: set[str] = set()
         for sample in samples:
-            if not sample.key.startswith(prefix):
-                continue
-            node = KeySpace().announced_identity(sample.key[len(prefix):])
+            node = KeySpace().parse_actor_liveliness(sample.key)
             if node is not None and node != self.node_id and self._is_host_peer(node):
                 candidates.add(node)
         return tuple(sorted(candidates))

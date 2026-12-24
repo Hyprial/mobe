@@ -409,16 +409,10 @@ class ZenohInboxEndpoint:
     def _on_fetch_receipt(self, sample: object) -> None:
         if sample.payload != b"ack":
             return
-        key = str(sample.key).split("?", 1)[0]
-        prefix = f"{self._keys.prefix}/fetch-receipt/"
-        if not key.startswith(prefix):
+        parsed = self._keys.parse_fetch_receipt(str(sample.key))
+        if parsed is None:
             return
-        segments = key[len(prefix) :].split("/")
-        if len(segments) != 2 or not all(segments):
-            return
-        sender, message_id = (
-            self._keys.decode_identity(segment) for segment in segments
-        )
+        sender, message_id = parsed
         if isinstance(self._service, DeliveryCustodyFacade):
             self._admit(RetireOutboxReceiptCommand(uuid4().hex, sender, message_id))
         else:

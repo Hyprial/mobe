@@ -101,7 +101,7 @@ class LivelinessDirectory:
                     self._reestablish_presence
                 )
             for key, callback in (
-                (f"{self._keys.prefix}/liveliness/actor/*", self._actor_event),
+                (self._keys.actor_liveliness_all(), self._actor_event),
                 (self._keys.mailbox_liveliness_all(), self._mailbox_event),
             ):
                 self._registrations.append(

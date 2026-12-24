@@ -25,10 +25,6 @@ from .owner import local_signing_identity
 _PURPOSE = "mobe-user-delivery-receipt-v1"
 
 
-def _key(keys, owner, device):
-    return f"{keys.prefix}/user-device/{keys.encode_identity(owner)}/{keys.encode_identity(device)}"
-
-
 def _header(owner, device, request_proof, reply):
     return {
         "purpose": _PURPOSE,
@@ -76,7 +72,7 @@ class SelectedDeviceEndpoint:
         self.local_confirmations = local_confirmations
         self.service = service
         owner = service.receiver.registry.identity.authority
-        self.key = _key(keys, owner, service.receiver.device)
+        self.key = keys.user_device(owner, service.receiver.device)
         self.registration = session.declare_query_handler(self.key, self._answer)
 
     def _answer(self, selector, payload):
@@ -186,7 +182,7 @@ class SelectedDeviceSender:
         )
 
     def _query(self, action, destination, original, registry, request, proof):
-        key = _key(self.keys, request.owner, destination["device"])
+        key = self.keys.user_device(request.owner, destination["device"])
         body = {
             "action": action,
             "request": asdict(request),

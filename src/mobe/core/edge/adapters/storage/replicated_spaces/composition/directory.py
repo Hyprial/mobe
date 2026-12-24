@@ -304,10 +304,9 @@ class RuntimeDirectory:
     ) -> list[_DirectoryEffect]:
         try:
             value = json.loads(sample.payload)
-            prefix = f"{KeySpace().prefix}/org/fs/announce/"
-            if not sample.key.startswith(prefix):
+            node = KeySpace().parse_orgfs_announce(sample.key)
+            if node is None:
                 return []
-            node = sample.key[len(prefix) :]
             if not self._announce_shape_ok(value, node):
                 return []
             with self._pending_announces_lock:
@@ -593,11 +592,11 @@ class RuntimeDirectory:
         try:
             self._start_directory_ingress()
             self._announce_registration = session.subscribe(
-                f"{KeySpace().prefix}/org/fs/announce/*",
+                KeySpace().orgfs_announce_all(),
                 lambda sample: self._admit_directory_sample("announce", sample),
             )
             self._liveliness_registration = session.observe_liveliness(
-                f"{KeySpace().prefix}/liveliness/actor/*",
+                KeySpace().actor_liveliness_all(),
                 lambda sample: self._admit_directory_sample("liveliness", sample),
                 history=True,
             )
@@ -704,10 +703,7 @@ class RuntimeDirectory:
 
     @staticmethod
     def _host_peer_from_liveliness(sample: TransportSample) -> str | None:
-        prefix = f"{KeySpace().prefix}/liveliness/actor/"
-        if not sample.key.startswith(prefix):
-            return None
-        peer = KeySpace().announced_identity(sample.key[len(prefix) :])
+        peer = KeySpace().parse_actor_liveliness(sample.key)
         return peer if peer is not None and RuntimeDirectory._is_host_peer(peer) else None
 
     @staticmethod
@@ -765,10 +761,9 @@ class RuntimeDirectory:
     def _process_announce(self, sample: TransportSample) -> None:
         try:
             value = json.loads(sample.payload)
-            prefix = f"{KeySpace().prefix}/org/fs/announce/"
-            if not sample.key.startswith(prefix):
+            key_node = KeySpace().parse_orgfs_announce(sample.key)
+            if key_node is None:
                 return
-            key_node = sample.key[len(prefix) :]
             if not self._announce_shape_ok(value, key_node):
                 return
             with self._pending_announces_lock:

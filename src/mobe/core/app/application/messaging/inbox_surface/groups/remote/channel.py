@@ -40,8 +40,7 @@ class GroupChannel:
         self.registration = direct.session.declare_query_handler(self.key(self.app.node_id), self.answer)
 
     def key(self, device):
-        keys = self.direct.keys
-        return f"{keys.prefix}/group/v1/{keys.encode_identity(device)}"
+        return self.direct.keys.group_channel(device)
 
     def close(self):
         self.registration.close()
