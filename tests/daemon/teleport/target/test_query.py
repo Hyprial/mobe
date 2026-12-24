@@ -260,3 +260,15 @@ def test_an_older_source_is_refused_before_it_stops_the_agent(tmp_path: Path, dr
     assert fixture.names() == ["describe", "require_resumable"]
     assert fixture.leftovers() == []
     service.close()
+
+
+def test_bound_handler_still_aborts_a_prepared_operation(tmp_path: Path) -> None:
+    service, _host, _receiver = make_service(tmp_path)
+    session = RecordingSession()
+    target().bind_target_service(session, service)
+    service.prepare(prepare_request("op-1"))
+    k = key("abort", "op-1")
+    payload = protocol().encode_abort_request(protocol().AbortRequest(operation_id="op-1"))
+    protocol().decode_abort_reply(_single(session.handler()(k, payload), k))
+    assert service.state("op-1") is None
+    service.close()

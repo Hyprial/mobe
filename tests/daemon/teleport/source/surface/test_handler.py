@@ -5,19 +5,25 @@ from __future__ import annotations
 import importlib
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
+from mobe.core.edge.api.interface import AgentDirectory
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.core.edge.api.request_catalog.teleport import teleport_run
 from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.support.application_port.node.agent import FakeTeleportPort
 
 CATALOG = "mobe.core.edge.api.request_catalog.teleport"
 WIRING = "mobe.core.engine.teleport.wiring.source"
 
 
+APP = FakeTeleportPort(Mock(spec=AgentDirectory))
+
+
 def _invoke(params: dict) -> Any:
-    return METHOD_REGISTRY.invoke(SimpleNamespace(), "teleport.run", params)
+    return METHOD_REGISTRY.invoke(APP, "teleport.run", params)
 
 
 def test_wiring_entry_point_exists() -> None:
@@ -39,6 +45,13 @@ def test_run_and_dry_run_are_refused_before_anything_is_read(extra: dict) -> Non
     assert "being rebuilt" in message
     assert "was not changed" in message
     assert "stays on this device" in message
+
+
+def test_the_registry_answers_with_the_declared_refusal() -> None:
+    with pytest.raises(DaemonRequestError) as caught:
+        _invoke({"agent": "w1", "to": "node-b"})
+    assert caught.value.code == "TELEPORT_RUNTIME_UNSUPPORTED"
+    assert APP.agents.mock_calls == []
 
 
 @pytest.mark.parametrize(

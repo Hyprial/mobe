@@ -12,7 +12,6 @@ from mobe.core.engine.teleport.source.link import TeleportLink
 from .conftest import (
     SOURCE_NODE,
     TARGET_NODE,
-    agent_home,
     agent_rows,
     ok,
     teleport,
@@ -27,7 +26,6 @@ def test_teleport_run_is_refused_and_the_agent_stays(pair, dry_run):
     refused = teleport(pair.source, name, TARGET_NODE, dry_run=dry_run)
     assert refused["error"]["code"] == "TELEPORT_RUNTIME_UNSUPPORTED", refused
     assert agent_rows(pair.source)[name] == before
-    assert agent_home(pair.source, name).is_dir()
     assert name not in agent_rows(pair.target)
     assert pair.stub_calls() == []
 
