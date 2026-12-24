@@ -34,14 +34,16 @@ import type { BackendDescriptor, BackendMethod, ManagedBackendConnection } from 
  * agents when its first directory consumer appears, and never for groups: the
  * phone gets no groups frames, and no session check reopens its refused stream.
  * The request then holds for the rest of the connection. A daemon that predates
- * a parameter refuses it. Until a stream with it has opened, each reopen after a
- * refusal leaves out one more unproved parameter, the newest first, under the
+ * a parameter answers 400. Until a stream with it has opened, each reopen after a
+ * 400 leaves out one more unproved parameter, the newest first, under the
  * same status check and backoff as any other, so a daemon that knows agents and
  * not groups keeps its agents frames. Once a stream opens, a parameter it left
  * out is never sent again, chat history streams as before and that list hears
  * nothing: the agent directory polls, the group list is read as it was before
- * the frame. If the form without any is refused too, the parameters were not the
- * reason and the next reopen asks for all of them again.
+ * the frame. If the form without any gets a 400 too, the parameters were not the
+ * reason and the next reopen asks for all of them again. A session or membership
+ * refusal says nothing about the parameters, so it leaves none out: a page that
+ * waits on a group it is not in yet must still hear about groups once it is added.
  * A reset stands for an agents hint still waiting. The daemon keeps a waiting groups
  * hint across a resync, which speaks of the open conversation only and comes with
  * every message of a group another account hosts, so a resync rereads no group list;
@@ -332,11 +334,12 @@ function createHistoryWatcher(
           const tried = trial.slice(0, Math.max(0, trial.length - omitted));
           sent = CHANGE_HINTS.filter(hint => parameters[hint] === 'supported' || tried.includes(hint));
           const hints = Object.fromEntries(sent.map(hint => [hint, true]));
-          const end = await subscribe({ ...params, ...hints }, signal, bytes => {
+          const outcome = await subscribe({ ...params, ...hints }, signal, bytes => {
             for (const hint of unproved()) if (trial.includes(hint) && !sent.includes(hint)) parameters[hint] = 'unsupported';
             receive(bytes);
           });
-          if (end === 'refused' && !signal.aborted) omitted = tried.length ? omitted + 1 : 0;
+          const end = outcome === 'invalid' ? 'refused' : outcome;
+          if (outcome === 'invalid' && !signal.aborted) omitted = tried.length ? omitted + 1 : 0;
           if (current === revision) lost();
           const supervise = check;
           if (signal.aborted) return end;

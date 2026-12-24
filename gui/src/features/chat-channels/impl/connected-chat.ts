@@ -125,6 +125,7 @@ export class ConnectedChatController {
   private directoryRefused = false;
   private readonly notices = new DirectoryNotices(() => { if (this.snapshot.status !== 'loading') void this.refreshDirectory(); });
   readonly directoryChanged = () => this.notices.changed();
+  readonly directoryUnwatched = () => this.notices.stop();
 
   constructor(private readonly port: ConnectedChatPort) {
     port.draftStore?.onDiscard(address => {
@@ -459,7 +460,6 @@ export class ConnectedChatController {
   }
 
   close(): void {
-    this.notices.stop();
     this.people.clear();
     this.deselect();
     for (const [targetId, entry] of Object.entries(this.snapshot.entries)) {

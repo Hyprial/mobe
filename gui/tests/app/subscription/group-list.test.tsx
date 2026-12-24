@@ -11,7 +11,7 @@ import { useConversationDirectory } from '../../../src/features/chat/impl/recent
 import type { GuiRoute } from '../../../src/state/routes';
 
 type Row = Record<string, unknown>;
-type End = 'disconnected' | 'refused';
+type End = 'disconnected' | 'refused' | 'invalid';
 const ALICE = 'user:alice';
 const WORKER = `agent:alice:node:a.${'w'.repeat(26)}`;
 const DIRECT = `c.${'d'.repeat(26)}`;
@@ -28,7 +28,7 @@ const direct: Row = {
   conversationId: DIRECT, legacyConversationId: 'direct-1', peer: WORKER, lastMessageAtMs: 3_000, lastMessageId: 'm', messages: 1,
 };
 
-function daemon(input: { readonly refuse?: (params: Row, count: number) => boolean; readonly methods?: readonly string[] } = {}) {
+function daemon(input: { readonly refuse?: (params: Row, count: number) => boolean; readonly refusal?: End; readonly methods?: readonly string[] } = {}) {
   const world = { rows: [direct] as Row[], fail: false, hold: undefined as Promise<void> | undefined };
   const calls: string[] = [];
   const streams: { params: Row; signal: AbortSignal; emit(type: string, extra?: Row): void; end(reason?: End): void }[] = [];
@@ -71,7 +71,7 @@ function daemon(input: { readonly refuse?: (params: Row, count: number) => boole
         streams.push(handle);
         const beat = setInterval(() => { if (seq) receive(new TextEncoder().encode(': ping\n\n')); }, 15_000);
         signal.addEventListener('abort', () => { clearInterval(beat); resolve('disconnected'); }, { once: true });
-        if (refused) resolve('refused');
+        if (refused) resolve(input.refusal ?? 'invalid');
         else queueMicrotask(() => handle.emit('reset', { reason: 'open' }));
       });
     },
@@ -294,6 +294,35 @@ it('asks for everything again when every form was refused, so the parameters wer
   askForChangeFrames(d.connection);
   await pass(10_000);
   expect(asked(d)).toEqual(['agents+groups', 'agents', '', 'agents+groups']);
+});
+
+it.each([1, 2])('still hears groups when %i refusals were about the caller, not the parameters', async refusals => {
+  const { d, view } = await open({ refuse: (_params, count) => count < refusals, refusal: 'refused' }, GROUP, [direct]);
+  await pass(10_000);
+  expect(new Set(asked(d))).toEqual(new Set(['agents+groups']));
+  d.world.rows = [direct, group(GROUP, 'Added now')];
+  d.last().emit('groups');
+  await pass(1000);
+  expect(listed(view)).toContain('Added now');
+});
+
+it('keeps a waiting reread for the recent list when the chat page closes', async () => {
+  const d = daemon();
+  askForChangeFrames(d.connection);
+  const capabilities = createConnectedGuiCapabilities(d.connection);
+  const recent = renderHook(() => useConversationDirectory({ capabilities }));
+  const chat = renderHook(() => useChatController({ capabilities, route: { conversationId: DIRECT }, navigate: vi.fn() }));
+  await pass(3000);
+  d.world.rows = [direct, group(OTHER, 'New while leaving')];
+  d.last().emit('groups');
+  chat.unmount();
+  await pass(1000);
+  expect(recent.result.current.rows.map(row => row.title)).toContain('New while leaving');
+  d.last().emit('groups');
+  d.calls.length = 0;
+  recent.unmount();
+  await pass(1000);
+  expect(d.count()).toBe(0);
 });
 
 it('asks only for what the catalog lets this page read', async () => {

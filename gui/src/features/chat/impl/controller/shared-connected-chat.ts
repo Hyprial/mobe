@@ -90,6 +90,7 @@ export function useSharedConnectedChat(
       entry.users -= 1;
       if (entry.users > 0) return;
       entry.unwatch?.();
+      entry.controller.directoryUnwatched();
       entry.controller.close();
     };
   }, [capabilities, entry]);
