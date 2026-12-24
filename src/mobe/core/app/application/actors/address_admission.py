@@ -38,6 +38,11 @@
 #   send-boundary code; carriers treat it as transient and would retry.
 #   (The session.register flip that keyed registrations by the official
 #   address left with the legacy session methods, S9.)
+# - A new message.send to a local member that is not its cell's entry is
+#   refused with UNSUPPORTED_TARGET (#2484): the daemon reads the agent's inbox
+#   and the entry member's only, so such a message was accepted and never
+#   handled.  An unknown entry refuses nothing.  Replies and plugin answers
+#   keep their path, because the member they answer wrote first.
 """Send-boundary and delivery-side admission of local agent addresses."""
 
 from __future__ import annotations
@@ -162,6 +167,25 @@ class _AgentAddressAdmissionMixin:
                 "never be delivered",
                 {"target": target},
             )
+
+    def _refuse_non_entry_member(self, target: str) -> None:
+        """Refuse a local member address that is known not to be its cell's entry."""
+
+        local = self._local_address(target)
+        member = member_actor_parts(local[1]) if local is not None else None
+        agent = self.agents.get(member[0]) if member is not None else None
+        if member is None or agent is None or agent.owner != self.owner:
+            return
+        entry = self._harness_entry_member(agent)
+        if entry is None or entry == member[1]:
+            return
+        raise DaemonRequestError(
+            ipc_errors.UNSUPPORTED_TARGET,
+            f"{member[1]!r} is not the entry member of agent {agent.actor!r}, so "
+            "nothing would handle a message sent to it; send to the agent at "
+            f"{agent.uri!r}, or make {member[1]!r} the entry member of its cell",
+            {"target": target},
+        )
 
     def _refuse_undeliverable_local_target(self, target: str) -> None:
         """Every send-boundary refusal of a local agent address, in order."""
