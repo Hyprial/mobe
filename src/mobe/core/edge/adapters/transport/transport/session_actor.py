@@ -715,21 +715,25 @@ class TransportSessionAuthority(SessionRecoveryMixin):
                     if any(not ready.is_set() for ready in accepted):
                         waiting.append(command)
                         command = SessionCommand(uuid4().hex, Settle(accepted))
-                if self._start(command, control):
+                admitted = self._start(command)
+                if admitted is AdmissionResult.ACCEPTED:
                     self._barrier = self._barrier or control
                     self._exclusive = fenced = fenced or exclusive
-                elif isinstance(command.payload, Settle):
-                    self._refuse(waiting.pop(), "closed")
+                else:
+                    refused = waiting.pop() if isinstance(command.payload, Settle) else command
+                    self._refuse(refused, admitted.value)
         finally:
             waiting.extend(self._deferred)
             self._deferred = waiting
 
-    def _start(self, command, control):
+    def _start(self, command):
         if isinstance(command.payload, (RefreshCallbacks, CloseSession)):
             self._advance_generation()
+        with self._guard:
+            generation = self._generation
         effect = SessionEffect(
             command,
-            self._generation,
+            generation,
             tuple(self._declarations.values()),
             tuple(self._hooks),
         )
@@ -737,10 +741,7 @@ class TransportSessionAuthority(SessionRecoveryMixin):
         admitted = lane.submit(EffectRequest(command.operation_id, effect.generation, effect))
         if admitted is AdmissionResult.ACCEPTED:
             self._active[command.operation_id] = command
-            return True
-        if not isinstance(command.payload, Settle):
-            self._refuse(command, admitted.value)
-        return False
+        return admitted
 
     def _refuse(self, command, reason):
         with self._guard:

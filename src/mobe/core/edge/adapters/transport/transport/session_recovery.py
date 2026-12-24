@@ -209,7 +209,7 @@ class SessionSeal:
     def seal(self) -> None:
         with self._changed:
             self._sealed = True
-            self._changed.wait_for(lambda: not self._running, SEAL_SECONDS)
+            self._changed.wait_for(lambda: self._running <= self._cut, SEAL_SECONDS)
             self._cut |= self._running
 
     def open(self) -> None:
