@@ -8,6 +8,15 @@
 # - The entity-token agent-id derivation is inlined here as a pure stdlib
 #   helper so AgentRuntimeContext.matches_registered_home has no import of
 #   domain.cells.kinds.agent.registry._base.
+# Decision record (hc-only step 2, 2026-12-24, #2463):
+# - main_checkout is the one reader of a worktree's ``.git`` file for the member
+#   launches.  A file that cannot be read or names no Git folder raises, because
+#   its callers differ: a forecast goes on, a refusal has to refuse.
+# - require_agent_workspace is the one proof, for every harness, that a folder a
+#   launch calls mobe's own is this agent's workspace folder once links are
+#   followed.  Any other folder in the agent's home counts as named by the user.
+#   A workspace that was itself replaced by a link is refused, because it would
+#   vouch for the folder it leads to.
 """Agent runtime context, roots, notices, receipts, and credential validators."""
 
 from __future__ import annotations
@@ -49,7 +58,9 @@ __all__ = [
     "SHARED_CREDENTIAL_UNSUPPORTED",
     "SharedCredentialBinding",
     "derive_runtime_roots",
+    "main_checkout",
     "preflight_codex_credential",
+    "require_agent_workspace",
     "validate_shared_credential_binding",
     "validate_shared_credential_environment",
 ]
@@ -244,6 +255,37 @@ def derive_runtime_roots(
         xdg_state_home=xdg_root / "state",
         tool_profile_root=revision_root / "tools" / tool_profile_id,
     )
+
+
+def require_agent_workspace(cwd: Path, workspace_root: Path) -> Path:
+    """The resolved *cwd*, refused unless it is *workspace_root*, a real folder of this agent."""
+
+    workspace, root = Path(cwd).resolve(strict=True), Path(workspace_root)
+    if workspace != root.parent.resolve(strict=True) / root.name:
+        raise ValueError(f"{cwd} was not made by mobe for this agent")
+    return workspace
+
+
+def main_checkout(root: Path) -> Path | None:
+    """The main checkout of the Git worktree at *root*, or None when it is no worktree.
+
+    Raises ValueError when ``.git`` is a file that cannot be read or has no
+    ``gitdir:`` line.
+    """
+
+    marker = Path(root) / ".git"
+    try:
+        if not marker.is_file():
+            return None
+        name, _, target = marker.read_text(encoding="utf-8").strip().partition(":")
+        if name != "gitdir" or not target.strip():
+            raise ValueError("no gitdir line")
+        git_dir = (Path(root) / target.strip()).resolve()
+    except (OSError, RuntimeError, ValueError) as error:
+        raise ValueError(f"{marker} cannot be read as a Git file") from error
+    if git_dir.parent.name != "worktrees" or len(git_dir.parents) < 3:
+        return None
+    return git_dir.parents[2]
 
 
 @dataclass(frozen=True, slots=True)

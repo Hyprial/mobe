@@ -448,3 +448,36 @@ def test_agy_dangerous_classification_flags_skip_permissions_and_mode_auto():
     assert {item.category for item in dangerous} == {"privilege-escalation"}
     mode_auto = _policy()["classify"]("agy", ("--mode", "auto"))
     assert {item.category for item in mode_auto} == {"approval-bypass"}
+
+
+@pytest.mark.parametrize(("harness", "permissions", "flags"), [
+    ("claude", "ask", ()),
+    ("claude", "no-ask-listed", ("--permission-mode", "dontAsk", "--setting-sources", "user")),
+    ("claude", "no-ask-any", ("--dangerously-skip-permissions",)),
+    ("pi", "ask", ()),
+    ("pi", "no-ask-any", ()),
+])
+def test_a_permission_policy_only_adds_its_flags(harness, permissions, flags):
+    validate = _policy()["validate"]
+    args = ("--model", "demo")
+    assert validate(harness, args) == args
+    assert validate(harness, args, permissions=None) == args
+    assert validate(harness, args, permissions=permissions) == (*flags, *args)
+
+
+@pytest.mark.parametrize(("harness", "permissions"), [
+    ("codex", "no-ask-listed"), ("pi", "no-ask-listed"), ("agy", "no-ask-any"), ("claude", "yes"),
+])
+def test_an_unsupported_permission_policy_is_refused(harness, permissions):
+    with pytest.raises(ValueError):
+        _policy()["validate"](harness, (), permissions=permissions)
+
+
+def test_only_the_policy_may_turn_codex_approvals_off():
+    from mobe.kernel import interactive_codex_runtime_args
+
+    assert interactive_codex_runtime_args((), permissions="ask") == ("--ask-for-approval", "on-request")
+    assert interactive_codex_runtime_args((), permissions="no-ask-any") == ("--ask-for-approval", "never")
+    assert interactive_codex_runtime_args(("-a", "untrusted"), permissions="no-ask-any") == ("-a", "untrusted")
+    with pytest.raises(ValueError, match="approvals"):
+        interactive_codex_runtime_args(("-a", "never"), permissions="no-ask-any")

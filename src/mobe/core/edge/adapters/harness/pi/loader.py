@@ -467,6 +467,7 @@ class PiSdkLaunch:
     native_root: Path
     session_root: Path
     receipt_path: Path
+    cwd: Path | None = None
 
 
 def _runtime_root(value: object, label: str) -> Path:
@@ -701,6 +702,18 @@ def _tui_model_option(options: Mapping[str, str | None], option: str, explicit: 
     return explicit if value is None else value
 
 
+def approved_pi_project_from_spec(
+    context: AgentRuntimeContext, spec: HarnessLaunchSpec, *, headless: bool
+) -> PiProjectTrustReceipt:
+    """Judge the folder of *spec* by the approval *spec* itself holds."""
+
+    return resolve_approved_pi_project(
+        cwd=spec.cwd, runtime_args=spec.args, own_workspace=context.roots.workspace_root,
+        command_name=spec.name, command_headless=headless, command_model_provider=spec.model_provider,
+        command_model=spec.model, command_session_ref=spec.session_ref,
+    )
+
+
 def pi_sdk_launch_from_spec(
     context: AgentRuntimeContext, spec: HarnessLaunchSpec, *, mode: Literal["rpc", "tui"],
     session_id: str, require_existing_session: bool, command: tuple[str, ...],
@@ -716,11 +729,7 @@ def pi_sdk_launch_from_spec(
         model_provider = _tui_model_option(options, "--provider", model_provider)
         model = _tui_model_option(options, "--model", model)
     if trust is None:
-        trust = resolve_approved_pi_project(
-            cwd=spec.cwd, runtime_args=spec.args, own_workspace=context.roots.workspace_root,
-            command_name=spec.name, command_headless=mode == "rpc", command_model_provider=spec.model_provider,
-            command_model=spec.model, command_session_ref=spec.session_ref,
-        )
+        trust = approved_pi_project_from_spec(context, spec, headless=mode == "rpc")
     roots = None
     if gateway_launch is not None:
         from .interface.gateway import gateway_roots
