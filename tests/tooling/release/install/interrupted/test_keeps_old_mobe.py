@@ -2,6 +2,9 @@
 # before it downloads the packages of the new one, so a download that breaks
 # leaves no mobe at all.  The installers therefore install into a private folder
 # first, which fills uv's cache, and only then replaces the tool, offline.
+# The test site answers with "Age: 1": uv counts the age of a cached index page in
+# whole seconds, so a page fetched in the same second is still fresh, and a second
+# install would not ask the site again and would miss its 404.
 """Real-uv tests that a broken download leaves the installed mobe working."""
 
 from __future__ import annotations
@@ -73,6 +76,7 @@ class _Site:
                 self.send_response(status)
                 self.send_header("Content-Type", "text/html")
                 self.send_header("Content-Length", str(len(body)))
+                self.send_header("Age", "1")
                 self.end_headers()
                 if self.command != "HEAD":
                     self.wfile.write(body[:sent])
