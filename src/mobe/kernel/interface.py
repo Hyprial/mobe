@@ -191,6 +191,7 @@ from mobe.kernel.impl.facts.cost_counters import (
 from mobe.kernel.impl.facts.launch_spec import (
     classify_dangerous_launch_args,
     DECLARED_HARNESSES,
+    WORKER_HARNESS,
     DangerousArg,
     DesiredStateError,
     HarnessArgIssue,
@@ -252,7 +253,7 @@ from mobe.kernel.impl.manysys.interface import (
     append_private_file,
     apply_private_umask,
     bind_current_process_to_parent,
-    connect_local_ipc,
+    ForeignLocalIpcOwnerError, connect_foreign_local_ipc, connect_local_ipc,
     create_relative_file_symlink,
     create_owned_process_group,
     current_uid,
@@ -262,7 +263,6 @@ from mobe.kernel.impl.manysys.interface import (
     executable_filename,
     file_modes_are_significant,
     native_app_uses_applications_folder,
-    terminal_agents_supported,
     user_service_manager,
     fsync_directory,
     harden_private_path,
@@ -322,7 +322,11 @@ from mobe.kernel.impl.manysys.interface import (
     windows_process_identity,
     write_private_file_atomic,
 )
-from mobe.kernel.impl.manysys.process.ports import find_npm_package_root, node_of_managed_package
+from mobe.kernel.impl.manysys.process.ports import (
+    find_npm_package_root,
+    hc_holder_pipe_present,
+    node_of_managed_package,
+)
 from mobe.kernel.impl.primitives import (
     uri,
 )
@@ -417,7 +421,6 @@ __all__ = [
     "executable_filename",
     "file_modes_are_significant",
     "native_app_uses_applications_folder",
-    "terminal_agents_supported",
     "host_hc_release_target",
     "user_service_manager",
     "MachineIdentity",
@@ -480,7 +483,7 @@ __all__ = [
     "CommandSink",
     "configured_mobe_home",
     "configured_harness_state_dir",
-    "connect_local_ipc",
+    "ForeignLocalIpcOwnerError", "connect_foreign_local_ipc", "connect_local_ipc",
     "create_relative_file_symlink",
     "LocalIpcListener",
     "LocalIpcPeer",
@@ -595,13 +598,14 @@ __all__ = [
     "IPC_MESSAGE_READ_BODY",
     "IPC_MESSAGE_SETTLE_HINT",
     "DECLARED_HARNESSES",
+    "WORKER_HARNESS",
     "classify_dangerous_launch_args",
     "HarnessArgIssue",
     "HarnessArgValidationError",
     "HarnessLaunchSpec",
     "MemberLaunchKey",
     "hc_bin_root",
-    "hc_core_root",
+    "hc_holder_pipe_present", "hc_core_root",
     "hc_core_socket_path",
     "hc_session_name",
     "hc_state_root",

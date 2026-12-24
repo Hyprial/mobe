@@ -87,7 +87,7 @@ def start_members(daemon, root, names):
             "--cwd", str(workspace), "--json",
         )
         started = daemon.command(
-            "agent", "start", "codex", "--name", name, "--cwd", str(workspace), "--headless", "--json",
+            "agent", "start", "codex", "--name", name, "--cwd", str(workspace), "--json",
         )
         if started.get("ok") is not True or started.get("running") is not True:
             raise AssertionError(f"member {name} did not start: {started}")

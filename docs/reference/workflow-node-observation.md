@@ -43,7 +43,10 @@ the local human identity. A node ID is not an actor alias.
 An upstream reset invalidates outstanding downstream requests, including through
 intermediate approvals. Old completion flags remain historical facts; their
 owners must reset and review changed inputs. A stale request cannot complete a
-new round. Explicit back edges notify the target owner to perform that rework.
+new round. The daemon never resets somebody else's flag, with one exception: a
+back edge that fires resets its target node and sends that owner a new request.
+Finished steps downstream of the target keep the rule above. A deadline that has
+already passed is not extended: the target then fails with `pac:deadline-expired`.
 A graph with back edges requires an explicit end node.
 
 A relative timeout starts when the node is first requested, so dependency

@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from mobe.core.engine.teleport.errors import TeleportError
+from mobe.core.engine.teleport.errors import TELEPORT_REBUILDING_MESSAGE, TeleportError
 from mobe.core.engine.teleport.wiring import source_ops
 from mobe.core.engine.teleport.source import (
     AgentTeleportService,
@@ -89,10 +89,7 @@ class AppSourceHost:
                 name=record.actor,
             )
         except source_ops.AdmissionRefusal as error:
-            raise _unsupported(
-                f"agent {record.actor!r} runs no managed headless worker on this "
-                "node; start it first"
-            ) from error
+            raise _unsupported(TELEPORT_REBUILDING_MESSAGE) from error
         spec = target.spec
         return SourceAgent(
             name=record.actor,

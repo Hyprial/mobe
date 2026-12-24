@@ -5,11 +5,7 @@ import time
 
 import pytest
 
-from tests.support.actor_hosts import module_actor_host_registry
-from mobe.core.app.application.wiring.delivery_hooks import (
-    python_worker_delivery_gate,
-    recorded_codex_versions,
-)
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 from mobe.core.app.processes.orphan_processes import OrphanProcessRegistry
 from mobe.core.app.processes.process_owner import own_process
 from mobe.core.app.processes.supervisor import ManagedHarnessRuntime
@@ -171,10 +167,8 @@ def test_custody_observer_failure_stops_the_worker_and_preserves_the_error(actor
 
     process = ReadyProcess(44001)
     launcher = HarnessLauncher(
-        codex_app_server_factory=lambda _spec: process,
-        actor_host=actor_host,
+        interactive_connectors={"codex": lambda *_launch: process},
         python_delivery_gate=python_worker_delivery_gate,
-        recorded_codex_versions=recorded_codex_versions,
     )
     port = _watched_port(launcher, RejectingCustody(), actor_host, lambda _pid: "birth:test")
     completions = []
@@ -368,9 +362,8 @@ def test_real_launcher_interactive_host_failure_is_translated(actor_host) -> Non
 
     launcher = HarnessLauncher(
         interactive_connectors={"pi": unavailable},
-        actor_host_fallback=module_actor_host_registry,
         python_delivery_gate=python_worker_delivery_gate,
-        recorded_codex_versions=recorded_codex_versions,
+        
     )
     port = ProcessIoPort(
         launcher,

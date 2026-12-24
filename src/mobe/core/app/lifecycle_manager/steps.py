@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict
-from mobe.kernel import HarnessLaunchSpec
+from mobe.kernel import WORKER_HARNESS, HarnessLaunchSpec
 from mobe.identity import (
     AgentMutationCompleted,
     BindAgentCommand,
@@ -338,7 +338,8 @@ def _spec_from_payload(raw: dict[str, object]) -> LifecycleSpec:
     Journal rows keep the ``session`` key (always written as null) so older
     readers still parse new rows. A row that still names an interactive
     session spec is refused as legacy and failed closed, never rebound to the
-    harness session reference (S9 layer F, 2026-12-09).
+    harness session reference (S9 layer F, 2026-12-09).  A row that names a
+    run without a terminal is refused the same way, so it starts nothing.
     """
     harness = raw["harness"]
     route = raw["route"]
@@ -348,13 +349,14 @@ def _spec_from_payload(raw: dict[str, object]) -> LifecycleSpec:
         raise ValueError("invalid lifecycle journal payload")
     if harness.get("executionRuntime") is not None:
         raise ValueError("unsupported executionRuntime; smolvm runtime has been retired")
+    if harness.get("headless") is True and harness["provider"] != WORKER_HARNESS:
+        raise ValueError("unsupported run without a terminal; it has been retired")
     return LifecycleSpec(
         agent_name=str(raw["agentName"]),
         actor=str(raw["actor"]),
         harness=HarnessLaunchProjection(
             harness=str(harness["provider"]),
             name=str(harness["name"]),
-            headless=bool(harness["headless"]),
             args=tuple(str(item) for item in harness.get("args", [])),
             ownership=str(harness.get("ownership", "managed")),
             nickname=_optional_str(harness.get("nickname")),

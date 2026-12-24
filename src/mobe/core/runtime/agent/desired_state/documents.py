@@ -5,6 +5,9 @@ session-agent effect records. The document keeps ``interactiveSessions``
 (field deletion is deferred, and older daemons require the array): it must
 still be an array on read, its items are ignored, and it is written empty.
 A ``pendingSessionAgentEffects`` key is ignored like any unknown key.
+
+Runs without a terminal are gone (#2464, 2026-12-25): ``retired_runs`` reads what
+an older document says about them as terminals whose program ended.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from mobe.kernel import DesiredStateError, HarnessLaunchSpec  # canonical defs (
 from .services import ServiceConnection, ServiceRegistry
 from .bindings import codec as binding_codec
 from .bindings.models import Binding, Operation, Cleanup
+from .retired_runs import ended_terminals
 
 
 from mobe.core.runtime.ports import AdapterSpec, split_legacy_launch_rows
@@ -160,7 +164,7 @@ class DesiredState:
 
     @classmethod
     def from_json(cls, value: object) -> Self:
-        record = _record(value, "desired state")
+        record = ended_terminals(_record(value, "desired state"))
         version = record.get("schemaVersion")
         if type(version) is not int or version not in SUPPORTED_SCHEMA_VERSIONS:
             raise DesiredStateError(

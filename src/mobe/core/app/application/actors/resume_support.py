@@ -28,29 +28,35 @@ class _ResumeSupportMixin:
         children: pi given an unknown ``--session-id`` warns and begins a
         fresh session under that very id, so the post-start id comparison in
         :meth:`_verify_started_resume` passes on a cold start.  For pi this
-        file check is the gate that holds.
+        file check is the gate that holds.  The session of an agy terminal
+        member is mobe's own name and has no transcript, so only the session
+        that this member already holds passes.
         """
 
+        if spec.harness == "agy" and not spec.headless and any(
+            (row.harness, row.name, row.member or row.name, row.session_ref)
+            == ("agy", spec.name, spec.member or spec.name, session_ref)
+            for row in self.desired_state.load().harnesses
+        ):
+            return
         if spec.model_binding is not None:
             from mobe.core.app.application.model_binding.admission import saved_session_model, select, refuse
-            from mobe.core.runtime.agent.interface import LogicalConfiguration
             from mobe.core.runtime.ports.interface import binding_directory
-            binding = select(self, spec)
-            if isinstance(binding.configuration, LogicalConfiguration):
-                saved = saved_session_model(self.desired_state.load().harnesses, spec)
-                if saved != spec.model:
-                    refuse(ipc_errors.MODEL_RESUME_MISMATCH, 'admission', 'model-mismatch')
-                root = binding_directory(spec, self._agent_registry.home_receipt(spec.name).path)
-                if not root.is_dir():
-                    raise DaemonRequestError(ipc_errors.RESUME_SESSION_NOT_FOUND, 'Private model session is missing.')
-                if spec.harness in {"claude", "codex"}:
-                    require_resumable_session(
-                        harness=spec.harness, name=spec.name, headless=spec.headless,
-                        cwd=spec.cwd or "", session_ref=session_ref, home=root,
-                        config_home=root / "claude" if spec.harness == "claude" else root,
-                    )
-                return
-        require_resumable_harness(spec.harness, spec.headless)
+            select(self, spec)
+            saved = saved_session_model(self.desired_state.load().harnesses, spec)
+            if saved != spec.model:
+                refuse(ipc_errors.MODEL_RESUME_MISMATCH, 'admission', 'model-mismatch')
+            root = binding_directory(spec, self._agent_registry.home_receipt(spec.name).path)
+            if not root.is_dir():
+                raise DaemonRequestError(ipc_errors.RESUME_SESSION_NOT_FOUND, 'Private model session is missing.')
+            if spec.harness in {"claude", "codex"}:
+                require_resumable_session(
+                    harness=spec.harness, name=spec.name,
+                    cwd=spec.cwd or "", session_ref=session_ref, home=root,
+                    config_home=root / "claude" if spec.harness == "claude" else root,
+                )
+            return
+        require_resumable_harness(spec.harness)
         if spec.cwd is not None:
             cwd = spec.cwd
         else:
@@ -97,7 +103,6 @@ class _ResumeSupportMixin:
         require_resumable_session(
             harness=spec.harness,
             name=spec.name,
-            headless=spec.headless,
             cwd=cwd,
             session_ref=session_ref,
             home=Path.home(),

@@ -23,6 +23,11 @@
  * Decision (2026-11-19, slice GH): harness_read with a conversationId reads one
  * page of conversations.history under this worker's session, as the MCP
  * server's harness_read does (see mcp/server.py); without it, the inbox batch.
+ *
+ * Decision (2026-12-25): workflow_complete and workflow_fail take the same
+ * parameters and send the same requests as the MCP server's tools of these
+ * names; a dispatched task asks for them. The daemon alone decides whose node
+ * it is. The extension offers every name of MOBE_MESSAGE_TOOLS; a test compares.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -60,6 +65,16 @@ function errorResult(error: unknown) {
   };
 }
 
+const EXPANSION_MAX_BYTES = 65_536;
+
+const OUTCOME_PARAMETERS = {
+  graphId: Type.String({ minLength: 1 }),
+  nodeId: Type.String({ minLength: 1 }),
+  requestId: Type.String({ minLength: 1 }),
+  reasonRef: Type.String({ minLength: 1 }),
+  outputText: Type.Optional(Type.String()),
+};
+
 const UNMANAGED =
   "harness tools are unavailable: MOBE_WORKER_ACTOR / MOBE_WORKER_SESSION_REF " +
   "are not set, so this pi session was not launched as a managed mobe worker";
@@ -94,7 +109,7 @@ export default function (pi: ExtensionAPI, observer?: BridgeObserver, request = 
     }
   }
 
-  if (!observer && identityFromEnv() !== null) {
+  if (!observer && !process.env.MOBE_PI_TERMINAL && identityFromEnv() !== null) {
     pi.registerTool({
       name: "harness_route",
       label: "Choose a cell connection",
@@ -329,6 +344,56 @@ export default function (pi: ExtensionAPI, observer?: BridgeObserver, request = 
         "targets",
         params.kind === undefined ? {} : { kind: params.kind },
         false,
+      );
+    },
+  });
+
+  pi.registerTool({
+    name: "workflow_complete",
+    label: "Workflow Complete",
+    description:
+      "Complete your own PAC workflow node against its exact current " +
+      "request (the Graph, node and request-id from the dispatch " +
+      "message). reasonRef names the completion evidence and optional " +
+      "outputText stores the result inline. A reply is " +
+      "not completion; call this when the node's work is done.",
+    parameters: Type.Object({
+      ...OUTCOME_PARAMETERS,
+      expansion: Type.Optional(Type.String({ minLength: 1, maxLength: EXPANSION_MAX_BYTES })),
+    }),
+    async execute(_toolCallId, { graphId, nodeId, requestId, reasonRef, outputText, expansion }) {
+      if (expansion !== undefined && Buffer.byteLength(expansion, "utf8") > EXPANSION_MAX_BYTES) {
+        return errorResult("PAC_EXPANSION_INVALID: expansion exceeds 65536 UTF-8 bytes");
+      }
+      return invoke(
+        "workflow.complete",
+        {
+          graphId, nodeId, requestId, reasonRef,
+          ...(outputText !== undefined ? { outputText } : {}),
+          ...(expansion !== undefined ? { expansion } : {}),
+        },
+        true,
+      );
+    },
+  });
+
+  pi.registerTool({
+    name: "workflow_fail",
+    label: "Workflow Fail",
+    description:
+      "Report explicit failure of your own PAC workflow node against " +
+      "its exact current request; the graph's declared failure " +
+      "policy applies. reasonRef names the failure evidence and " +
+      "optional outputText stores the result inline.",
+    parameters: Type.Object(OUTCOME_PARAMETERS),
+    async execute(_toolCallId, { graphId, nodeId, requestId, reasonRef, outputText }) {
+      return invoke(
+        "workflow.fail",
+        {
+          graphId, nodeId, requestId, reasonRef,
+          ...(outputText !== undefined ? { outputText } : {}),
+        },
+        true,
       );
     },
   });

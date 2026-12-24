@@ -208,7 +208,7 @@ intents, including the automatic resume target. Check that `removed` names
 the expected connector. The native files and saved model binding remain,
 but a released Magpie session can lose eligibility for explicit resume.
 Verify the binding again and run
-`mobe agent start codex --name AGENT --headless --json` without `--resume`.
+`mobe agent start codex --name AGENT --json` without `--resume`.
 Check `running` and `mobe agent list --json`. An accepted start alone does
 not confirm readiness. Do not apply this procedure to an Agent with other
 members that must keep their launch intent.

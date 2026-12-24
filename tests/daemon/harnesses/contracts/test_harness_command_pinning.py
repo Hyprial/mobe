@@ -8,8 +8,6 @@ the band-aid layer (legacy entries registered before D exist).
 """
 
 from __future__ import annotations
-from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
-from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import shutil
 import stat
@@ -35,7 +33,7 @@ def _spec_json(**overrides: object) -> dict[str, object]:
     record: dict[str, object] = {
         "provider": "codex",
         "name": "worker",
-        "headless": True,
+        "headless": False,
     }
     record.update(overrides)
     return record
@@ -108,41 +106,6 @@ def test_resolved_command_preserves_default_tail_arguments(
     )
 
 
-def test_launcher_default_factory_resolves_the_pinned_command(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The default codex app-server factory must hand the pinned absolute
-    command to the process constructor.  Injecting a fake factory would
-    bypass the very wiring under test, so the fake sits at the
-    CodexAppServerProcess symbol the default lambda constructs."""
-
-    import mobe.core.runtime.harness.runtime.launcher as launcher_mod
-
-    seen: list[object] = []
-
-    class _CapturingProcess:
-        running = True
-        pid = None
-        last_error = None
-
-        def __init__(self, spec: HarnessLaunchSpec, **kwargs: object) -> None:
-            seen.append(kwargs.get("command"))
-
-        def wait_ready(self, *, timeout: float | None = None) -> bool:
-            return True
-
-        def stop(self) -> None:
-            pass
-
-    monkeypatch.setattr(launcher_mod, "CodexAppServerProcess", _CapturingProcess)
-    launcher = launcher_mod.HarnessLauncher(actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
-    pinned = HarnessLaunchSpec(
-        "codex", "w", True, command=("/Users/x/.local/bin/codex",)
-    )
-    launcher.start(pinned)
-    assert seen == [("/Users/x/.local/bin/codex",)]
-
-
 @pytest.mark.parametrize("available", [False, True], ids=["missing", "resolved"])
 def test_cli_start_resolves_binary_through_daemon(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, available: bool
@@ -170,10 +133,10 @@ def test_cli_start_resolves_binary_through_daemon(
     )
     try:
         result = CliRunner().invoke(
-            _cli_root_app, ["agent", "start", "codex", "--name", "w", "--headless", "--json"]
+            _cli_root_app, ["agent", "start", "codex", "--name", "w", "--json"]
         )
         assert calls == [(
-            "agent.start", {"name": "w", "harness": "codex", "mode": "headless"},
+            "agent.start", {"name": "w", "harness": "codex"},
             {"timeout": (
                 2 * LIFECYCLE_OPERATION_DEADLINE_SECONDS
                 + 3 * LIFECYCLE_WAIT_MARGIN_SECONDS

@@ -33,8 +33,9 @@ put. Once agent.create accepts it, a later launch failure retains the setting.
 
 Pi approve is an explicit directory-bound launch approval, retained with cwd
 in desired state for automatic restoration, not a one-shot permission. False
-refuses before mutation even with stored --approve; omission preserves legacy
-callers. The existing argument merge and Pi project guard remain authoritative.
+refuses before mutation even with stored --approve; omission approves the folder
+of an interactive member (#2464), but not a saved folder that now leads elsewhere,
+and changes nothing for a headless one. The existing argument merge and Pi project guard remain authoritative.
 
 2026-12-03 A8: a harness-related start failure reaches the caller as a
 neutral code plus ``data.harness``, and ``agent.start`` is the only method
@@ -51,6 +52,11 @@ request through ``orchestrator.start_member``.  The A8 wrapper for the
 lifecycle refusal therefore sits at that funnel's exit, before its rollback,
 in ``_start_claimed_member``.  The explicit Pi approval refusal stays
 wrapped here.
+
+2026-12-25 (#2464): an ended member starts with the model of its own row when
+the request and the Agent's saved model configuration name none, as it already
+did with its folder, command and arguments.  The harness alone decides how a
+member runs: Jev is a worker inside the daemon, every other one gets a terminal.
 """
 
 from __future__ import annotations
@@ -75,8 +81,7 @@ from mobe.core.edge.api.ipc.params import (
 )
 from .preflight import check_member
 from .orchestrator import member_start_gate, start_member
-from mobe.identity import RUNTIME_HEADLESS, RUNTIME_INTERACTIVE
-from mobe.kernel import DECLARED_HARNESSES, DaemonRequestError, HarnessLaunchSpec, ipc_errors
+from mobe.kernel import DECLARED_HARNESSES, WORKER_HARNESS, DaemonRequestError, HarnessLaunchSpec, ipc_errors
 from mobe.kernel import LIFECYCLE_WAIT_MARGIN_SECONDS
 
 
@@ -107,9 +112,6 @@ class _AgentStartMixin:
         return start_viewer(self, params, terminal_ref, tty_fd, peer_pid)
 
     def start_agent(self, params) -> Any:
-        from mobe.core.app.application.model_binding.admission import require_terminal_support
-
-        require_terminal_support(params.get("mode"))
         confirm_deadline = time.monotonic() + LIFECYCLE_WAIT_MARGIN_SECONDS
         plain_name = _required_string(params.get("name"), "name")
         agent = self.agents.get(plain_name)
@@ -132,8 +134,6 @@ class _AgentStartMixin:
         members = [item for item in self.desired_state.load().harnesses
                    if item.name == name and (item.member or name) == (requested_member or name)]
         retained = next((item for item in members if item.status == "stopped" and requested_harness in (None, item.harness)), None)
-        mode = params.get("mode", "headless")
-        headless = mode == "headless"
         from mobe.core.app.application.model_binding.admission import pin, status
 
         binding = (None if agent is None else status(
@@ -162,9 +162,10 @@ class _AgentStartMixin:
             if binding is None:
                 raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT,
                                          "Configure a Jev binding with agent.model.configure before starting.")
-            if any(key in params for key in ("provider", "model", "sessionRef")) or not headless:
-                raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Start Jev headless with its saved model binding.")
-        selected = pin(self, HarnessLaunchSpec(harness, name, headless, member=requested_member,
+            if any(key in params for key in ("provider", "model", "sessionRef")):
+                raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Start Jev with its saved model binding only.")
+        headless = harness == WORKER_HARNESS
+        selected = pin(self, HarnessLaunchSpec(harness, name, member=requested_member,
                        model=requested_model, model_provider=requested_provider))
         if "approve" in params:
             if harness != "pi" or not isinstance(params["approve"], bool):
@@ -195,17 +196,14 @@ class _AgentStartMixin:
                 f"unknown harness {harness!r}; expected one of "
                 f"{', '.join(sorted(DECLARED_HARNESSES))}",
             )
-        from mobe.core.runtime.agent.interface import LogicalConfiguration
-
-        logical = binding is not None and isinstance(binding.configuration, LogicalConfiguration)
         check_member(
-            self, agent, selected, members, logical=logical,
+            self, agent, selected, members, logical=binding is not None,
             confirm_deadline=confirm_deadline,
         )
         prior = next((item for item in members if item.harness == harness), None)
         pinned_binary: str | None = None
         if harness in {"claude", "pi", "codex", "agy"} and (
-            prior is None or not prior.command
+            prior is None or not prior.command or not Path(prior.command[0]).exists()
         ):
             pinned_binary = shutil.which(harness)
             if pinned_binary is None:
@@ -238,7 +236,7 @@ class _AgentStartMixin:
                 )
             try:
                 validate_harness_cwd(
-                    HarnessLaunchSpec(harness, name, headless=headless, cwd=requested_cwd)
+                    HarnessLaunchSpec(harness, name, cwd=requested_cwd)
                 )
             except HarnessCwdMissingError as error:
                 raise DaemonRequestError(error.code, str(error)) from error
@@ -246,7 +244,8 @@ class _AgentStartMixin:
         if cwd is None:
             cwd = self._agent_session_domains.agent.resolve_workspace_path(name)
         exclude_stored_pi_approval = False
-        if harness == "pi" and (retained is not None or params.get("approve") is True):
+        if harness == "pi" and (retained is not None or params.get("approve") is True
+                                or not headless and requested_cwd is not None):
             try:
                 canonical_cwd = Path(cwd).resolve(strict=True)
             except (OSError, RuntimeError) as error:
@@ -262,7 +261,6 @@ class _AgentStartMixin:
             "name": name,
             "existing": "reuse",
             "harness": harness,
-            "runtime": RUNTIME_HEADLESS if headless else RUNTIME_INTERACTIVE,
             "cwd": str(cwd),
             "member": requested_member or name,
         }
@@ -274,16 +272,16 @@ class _AgentStartMixin:
         args = list(params.get("args", inherited))
         if exclude_stored_pi_approval and ("args" not in params or requested_cwd is None):
             args = [arg for arg in args if arg != "--approve"]
-        if params.get("approve") is True and "--approve" not in args:
+        chosen = harness == "pi" and not headless and not (exclude_stored_pi_approval and requested_cwd is None)
+        if (params.get("approve") is True or chosen) and "--approve" not in args:
             args.append("--approve")
         if session_ref is None and retained is not None:
             session_ref = retained.session_ref
         if selected.model_binding is not None and session_ref is not None:
             from mobe.core.app.application.model_binding.admission import saved_session_model, refuse
-            if logical:
-                saved = saved_session_model(members, replace(selected, session_ref=session_ref))
-                if saved != selected.model:
-                    refuse(ipc_errors.MODEL_RESUME_MISMATCH, 'admission', 'model-mismatch')
+            saved = saved_session_model(members, replace(selected, session_ref=session_ref))
+            if saved != selected.model:
+                refuse(ipc_errors.MODEL_RESUME_MISMATCH, 'admission', 'model-mismatch')
         launch: JsonObject = {
             "provider": harness,
             "name": name,
@@ -300,6 +298,10 @@ class _AgentStartMixin:
             launch["modelProvider"] = requested_provider
         if requested_model is not None:
             launch["model"] = requested_model
+        elif retained is not None and retained.model_binding is None and "modelProvider" not in launch:
+            launch.update({key: value for key, value in (
+                ("model", retained.model), ("modelProvider", retained.model_provider),
+            ) if value is not None})
         if selected.model_binding is not None:
             launch.update(modelBinding=dict(selected.model_binding), model=selected.model,
                           modelProvider=selected.model_provider)

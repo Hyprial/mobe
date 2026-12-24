@@ -4,8 +4,6 @@
 # with ``os.killpg`` where it exists and the leader pid otherwise, because a
 # Windows process has no process group to probe.
 from __future__ import annotations
-from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
-from tests.support.actor_hosts import module_actor_host_registry
 
 import importlib
 import json
@@ -21,15 +19,9 @@ import pytest
 from mobe.core.runtime.ports import (
     HarnessDelivery,
 )
-from mobe.kernel import ActorHost, HarnessLaunchSpec
-from mobe.core.edge.adapters.harness.codex import (
-    CodexAppServerClient,
-    CodexAppServerProcess,
-    _OwnedProcessGroup,
-    _parse_linux_process_stat,
-)
+from mobe.kernel import HarnessLaunchSpec
+from mobe.core.edge.adapters.harness.codex import _OwnedProcessGroup, _parse_linux_process_stat
 from mobe.core.runtime.harness.worker_channel import WorkerChannel, build_worker_channel
-from mobe.kernel.impl.log import Logger
 from tests.support.windows_suite.host import pid_alive
 
 FAKE_CODEX = Path(__file__).resolve().parents[5] / 'tests/fixtures/harnesses/fake_codex_app_server.py'
@@ -67,12 +59,6 @@ def _fake_windows_process_group(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("mobe.kernel.impl.manysys.process.ports.sys.platform", "win32")
 
 
-
-
-
-
-
-
 def spec(
     *,
     args: tuple[str, ...] = (),
@@ -102,43 +88,6 @@ def delivery(delivery_id: str, message: str) -> HarnessDelivery:
 def _prompt(body: str) -> str:
     """Header plus ``body``: the exact prompt for a ``delivery()``; the fake echoes it + " done"."""
     return f"[Harness Network message from requester to agent:op:node-1:codex-worker]\n{body}"
-
-
-def fake_process(
-    mode: str,
-    *,
-    log_path: Path | None = None,
-    state_path: Path | None = None,
-    release_path: Path | None = None,
-    actor_host: ActorHost | None = None,
-) -> CodexAppServerProcess:
-    environment = {"FAKE_CODEX_MODE": mode}
-    if log_path is not None:
-        environment["FAKE_CODEX_LOG"] = str(log_path)
-    if state_path is not None:
-        environment["FAKE_CODEX_STATE"] = str(state_path)
-    if release_path is not None:
-        environment["FAKE_CODEX_RELEASE"] = str(release_path)
-    launch = spec()
-    return CodexAppServerProcess(
-        launch,
-        command=(sys.executable, str(FAKE_CODEX)),
-        env=environment,
-        reconnect_delay_seconds=0.01,
-    actor_host=actor_host, actor_host_fallback=module_actor_host_registry, recorded_codex_versions=recorded_codex_versions)
-
-
-def wait_for_results(
-    process: CodexAppServerProcess, count: int, timeout: float = 5.0
-):
-    deadline = time.monotonic() + timeout
-    results = []
-    while time.monotonic() < deadline:
-        results.extend(process.drain_results())
-        if len(results) >= count:
-            return results
-        time.sleep(0.01)
-    pytest.fail(f"Codex app-server pump produced {len(results)}/{count} results")
 
 
 def read_log(path: Path) -> list[dict[str, object]]:
@@ -247,74 +196,6 @@ def assert_process_group_gone(pid: int, timeout: float = 2.0) -> None:
     pytest.fail(f"process group {pid} survived stop deadline")
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def _wire_worker_channel(tmp_path: Path) -> WorkerChannel:
     return build_worker_channel(
         actor="agent:op:node-1:codex-worker",
@@ -322,12 +203,6 @@ def _wire_worker_channel(tmp_path: Path) -> WorkerChannel:
         mobe_home=tmp_path / "home",
         state_dir=tmp_path / "state",
     )
-
-
-
-
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -359,46 +234,6 @@ def _git_repo(path: Path) -> Path:
     return path
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def _elicitation(server: str, kind: str | None = "mcp_tool_call") -> dict[str, object]:
     """The measured shape of codex's MCP tool-call approval (0.152.0)."""
     meta: dict[str, object] = {
@@ -418,68 +253,10 @@ def _elicitation(server: str, kind: str | None = "mcp_tool_call") -> dict[str, o
     }
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def _delayed_thread_start_client(
-    tmp_path: Path, *, delay: float, request_timeout: float, thread_start_timeout: float
-) -> CodexAppServerClient:
-    """A fake app-server that answers thread/start only after ``delay`` seconds."""
-    code = """
-import json, os, sys, time
-delay = float(os.environ["FAKE_THREAD_START_DELAY"])
-for line in sys.stdin:
-    message = json.loads(line)
-    method = message.get('method')
-    identifier = message.get('id')
-    if method == 'initialize':
-        print(json.dumps({'id': identifier, 'result': {}}), flush=True)
-    elif method == 'thread/start':
-        time.sleep(delay)
-        print(json.dumps({'id': identifier, 'result': {'thread': {'id': 'thread-slow'}}}), flush=True)
-"""
-
-    return CodexAppServerClient(
-        spec(),
-        command=(sys.executable, "-c", code),
-        env={"FAKE_THREAD_START_DELAY": str(delay)},
-        request_timeout_seconds=request_timeout,
-        thread_start_timeout_seconds=thread_start_timeout,
-        process_group=_OwnedProcessGroup(),
-        logger=Logger.worker(tmp_path / "state", runtime="codex", name="codex-slow"),
-    recorded_codex_versions=recorded_codex_versions)
-
-
-
-
-
-
-
-
-
-
-
-
 # Shared builders/data and fixture registrations used by the focused modules.
 __all__ = [
     'FAKE_CODEX',
     '_FakeWindowsProcessGroup',
-    '_delayed_thread_start_client',
     '_elicitation',
     '_fake_windows_process_group',
     '_git_repo',
@@ -488,11 +265,9 @@ __all__ = [
     'assert_owned_group_gone',
     'assert_process_group_gone',
     'delivery',
-    'fake_process',
     'process_is_running',
     'read_log',
     'spawn_owned_group',
     'spec',
     'wait_for_pid_file',
-    'wait_for_results',
 ]

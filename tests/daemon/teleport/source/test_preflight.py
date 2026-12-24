@@ -46,7 +46,7 @@ def test_agent_without_home_points_at_managed_start(tmp_path: Path, dry_run: boo
     r = rig(tmp_path, agent=agent)
     error = expect_failure(lambda: r.run(dry_run=dry_run))
     assert error.code == "TELEPORT_RUNTIME_UNSUPPORTED"
-    assert f"mobe agent start {agent.harness} --name {AGENT} --headless" in error.message
+    assert f"mobe agent start {agent.harness} --name {AGENT}`" in error.message
     _assert_untouched(r)
 
 

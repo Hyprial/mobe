@@ -50,7 +50,7 @@ def test_incomplete_binding_refuses_before_launch_or_credential_resolution(
         else:
             app._ipc_lifecycle_start(
                 "lifecycle.start",
-                {"name": "worker", "provider": "pi", "headless": True},
+                {"name": "worker", "provider": "pi", "headless": False},
             )
     assert error.value.code == "MODEL_CONFIGURATION_INCOMPLETE"
     assert error.value.data["reason"] == (

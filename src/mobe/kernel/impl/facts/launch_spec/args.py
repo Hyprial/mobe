@@ -3,6 +3,23 @@
 Split from ``mobe.kernel.impl.facts.launch_spec`` with zero behavior change
 so each module stays well below the 1000-line structural limit while preserving
 all public and private symbols on the package facade.
+
+Decision record (hc-only step 2, #2463, 2026-12-24):
+- ``permissions`` is the one internal switch for member terminals.  Its default,
+  None, is off: the result is exactly what the stored arguments give.
+- ``auto`` is the default of a Claude member: Claude judges each step itself (#2464).
+- ``ask`` keeps the questions, ``no-ask-any`` runs every tool, ``no-ask-listed``
+  runs only the member's listed tools, and reading files in its folder, and
+  refuses the rest.
+  ``_PERMISSION_ARGS`` is the only table that turns a policy into a flag.
+- The flag is added to the returned argv only.  A stored spelling is judged
+  before it, so a typed no-ask flag stays refused and nothing reaches the row.
+- ``no-ask-listed`` exists for Claude alone.  It drops Claude's project and local
+  settings, because a trusted folder could otherwise add tools to the member's
+  list.  The price is that project CLAUDE.md is not read.  ``no-ask-any`` and
+  ``ask`` read them (t1rd, 2026-12-24).
+- Codex gets ``never``, not the bypass flag, because bypass also removes the
+  sandbox.  An approval choice typed by the user wins over the policy.
 """
 
 from __future__ import annotations
@@ -312,6 +329,32 @@ def _reject_unsupported_option(harness: str, key: str) -> None:
     )
 
 
+_TERMINAL_PERMISSIONS = frozenset({"auto", "ask", "no-ask-any", "no-ask-listed"})
+_PERMISSION_ARGS: dict[tuple[str, str], tuple[str, ...]] = {
+    ("claude", "auto"): ("--permission-mode", "auto"),
+    ("claude", "ask"): (),
+    ("codex", "ask"): (),
+    ("pi", "ask"): (),
+    ("claude", "no-ask-any"): ("--dangerously-skip-permissions",),
+    ("claude", "no-ask-listed"): ("--permission-mode", "dontAsk", "--setting-sources", "user"),
+    ("codex", "no-ask-any"): ("--ask-for-approval", "never"),
+    ("pi", "no-ask-any"): (),
+}
+
+
+def _permission_args(harness: str, permissions: str | None) -> tuple[str, ...]:
+    """The flags a member's permission policy adds to one terminal launch."""
+
+    if permissions is None:
+        return ()
+    if permissions not in _TERMINAL_PERMISSIONS:
+        raise ValueError("unknown terminal permission policy")
+    policy = _PERMISSION_ARGS.get((harness, permissions))
+    if policy is None:
+        raise ValueError(f"{harness} terminals do not support the {permissions} permission policy")
+    return policy
+
+
 def _validate_claude_launch_args(args: tuple[str, ...]) -> tuple[str, ...]:
     index = 0
     while index < len(args):
@@ -375,14 +418,19 @@ _CODEX_NO_APPROVAL = "never"
 _CODEX_BYPASS_FLAGS = frozenset({"--dangerously-bypass-approvals-and-sandbox", "--yolo"})
 
 
-def interactive_codex_runtime_args(runtime_args: tuple[str, ...]) -> tuple[str, ...]:
+def interactive_codex_runtime_args(
+    runtime_args: tuple[str, ...], *, permissions: str | None = None
+) -> tuple[str, ...]:
     """Check explicit approvals: under ``never`` codex refuses every MCP call.
 
     The mobe tools are MCP tools, so an interactive launch that
     disables approvals would mount them and then have each call refused.
     There is no operator flag that legitimately opts out, hence rejection.
+    Only ``permissions``, the member's policy, may choose ``never``; the caller
+    then has to approve the mobe tools in the server configuration.
     """
 
+    policy = _permission_args("codex", permissions)
     _reject_codex_session_args(runtime_args)
     approvals: list[str] = []
     for index, arg in enumerate(runtime_args):
@@ -393,19 +441,17 @@ def interactive_codex_runtime_args(runtime_args: tuple[str, ...]) -> tuple[str, 
             )
         elif arg.startswith("-a") and not arg.startswith("--"):
             approvals.append(arg[2:])
-    if (
-        _CODEX_NO_APPROVAL in approvals
-        or _CODEX_BYPASS_FLAGS.intersection(runtime_args)
-    ):
+    refused = [flag for flag in runtime_args if flag in _CODEX_BYPASS_FLAGS]
+    if _CODEX_NO_APPROVAL in approvals:
+        refused.append("--ask-for-approval never")
+    if refused:
         raise ValueError(
-            "an interactive Codex session needs on-request approvals for its "
-            "mobe tools; '-a never', '--yolo' and "
-            "'--dangerously-bypass-approvals-and-sandbox' make Codex refuse every "
-            "MCP tool call (use them only with --headless)",
+            f"the Codex argument '{refused[0]}' switches approvals off, and Codex then refuses every "
+            "mobe tool call; Codex runs in a terminal and asks for approval with its own automatic mode",
         )
     if approvals or "--approve-for-me" in runtime_args:
         return runtime_args
-    return ("--ask-for-approval", "on-request", *runtime_args)
+    return (*(policy or ("--ask-for-approval", "on-request")), *runtime_args)
 
 
 def parse_codex_config_args(argv: tuple[str, ...], *, label: str) -> dict[str, object]:
@@ -587,11 +633,15 @@ def managed_harness_args_supported(harness: object) -> bool:
     return isinstance(harness, str) and harness in _MANAGED_HARNESS_ARGS
 
 
-def validate_harness_launch_args(harness: str, args: tuple[str, ...]) -> tuple[str, ...]:
+def validate_harness_launch_args(
+    harness: str, args: tuple[str, ...], *, permissions: str | None = None
+) -> tuple[str, ...]:
     """Validate and return phase-one managed argv without exposing raw values.
 
     Validation issues contain stable codes, safe option names, and actionable
     messages. Positionals and daemon-owned lifecycle controls are rejected.
+    ``permissions`` puts the flags of the member's policy before the validated
+    arguments; ``interactive_codex_runtime_args`` does that for Codex.
     """
 
     if harness not in _MANAGED_HARNESS_ARGS:
@@ -600,6 +650,8 @@ def validate_harness_launch_args(harness: str, args: tuple[str, ...]) -> tuple[s
             f"harness {harness!r} has no phase-one managed argument policy",
         )
     checked = _checked_harness_arg_group(harness, args)
+    if permissions is not None:
+        return (*_permission_args(harness, permissions), *validate_harness_launch_args(harness, checked))
     if harness == "claude":
         return _validate_claude_launch_args(checked)
     if harness == "codex":

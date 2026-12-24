@@ -54,7 +54,7 @@ def test_terminal_prepares_sdk_mode_session_and_native_resources(launch_inputs, 
     assert launch.argv[2] == 'run-tui'
     assert (opts['sessionId'], opts['requireExistingSession']) == ('local.pi', resume)
     assert (opts['modelProvider'], opts['model']) == ('openai', 'gpt-4o-mini')
-    assert opts['additionalExtensionPaths'] == [str(pi.PI_HARNESS_ATTACH_EXTENSION), str(plugin)]
+    assert opts['additionalExtensionPaths'] == [str(pi.PI_TERMINAL_EXTENSION), str(plugin)]
     assert opts['additionalSkillPaths'] == [str(skills)]
     assert opts['sessionName'] == 'My Pi' and opts['projectTrusted']
     assert launch.environment['PI_OFFLINE'] == '1'

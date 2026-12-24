@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.app.application import DaemonApplication, DaemonRequestError
-from mobe.kernel import canonical_agent_uri
+from mobe.kernel import HarnessLaunchSpec, canonical_agent_uri
 from tests.daemon.routing.failloud.conftest import NODE, OWNER, name_uri, send
 from tests.support.pac import TIER_LAUNCHES
 
@@ -361,3 +361,15 @@ def test_switch_off_name_uri_senders_keep_sending(app) -> None:
     ):
         (delivery,) = _send_as(app, caller)["deliveries"]
         assert delivery["accepted"] is True
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex", "pi", "agy", "jev"])
+def test_a_named_member_claims_its_address_while_it_is_not_online(flipped, harness) -> None:
+    spec = HarnessLaunchSpec(harness, "worker", member="reviewer", nickname="proofreader")
+    address = flipped._canonical_harness_uri("worker", spec)
+    assert flipped._local_recipient_claimed(address) is False
+
+    flipped.desired_state.upsert_harness(spec)
+
+    assert flipped._local_recipient_claimed(address) is True
+    assert flipped._local_agent_candidates("proofreader") == {address}

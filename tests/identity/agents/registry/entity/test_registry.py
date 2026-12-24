@@ -687,7 +687,7 @@ def test_agent_create_rpc_reuses_an_existing_agent_for_start(tmp_path: Path) -> 
 
     again = app.handle(
         "agent.create",
-        {"name": "foo", "existing": "reuse", "harness": "pi", "runtime": "headless"},
+        {"name": "foo", "existing": "reuse", "harness": "pi"},
     )
 
     assert again["created"] is False

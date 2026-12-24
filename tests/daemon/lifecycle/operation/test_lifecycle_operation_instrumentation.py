@@ -38,6 +38,7 @@ from mobe.core.edge.adapters.transport.network.route_ports import RouteSpec
 
 from mobe.core.app.daemon_wiring import daemon_dependencies as _app_injections
 from mobe.core.app.lifecycle.lifecycle_coordinator import ReservationCompleted
+from tests.support.members.launch_digests import launch_digests as launch_digests
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import _start
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile_real_manager import (
     real_rig as real_rig,

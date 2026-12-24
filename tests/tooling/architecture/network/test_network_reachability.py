@@ -481,11 +481,6 @@ def test_workflow_and_pac_registry_handlers_remain_visible_to_network_gate() -> 
             } == expected
 
 
-def test_member_report_keeps_its_registry_edge() -> None:
-    report_entry = "mobe.core.edge.api.invoke_member_report"
-    assert REGISTRY_INVOKE in _repository_edges(report_entry)[report_entry]
-
-
 def test_registry_callback_paths_remain_auditable(tmp_path: Path, monkeypatch) -> None:
     callback = f"{WORKFLOW_CONTROL}._handle_workflow_remote_current"
     monkeypatch.setattr(GATE, "REGISTRY_HANDLERS", frozenset({callback}))

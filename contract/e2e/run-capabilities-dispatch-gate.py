@@ -5,6 +5,9 @@ This runner uses the checkout's mobe executable and the installed Pi binary.  It
 never substitutes a fake harness protocol, sends a model turn, or touches the
 ambient ~/.mobe daemon/state. The daemon starts the interactive Pi member in
 its private core using the pinned hc version available on PATH.
+
+The third check sends a ``role=execute`` task to that terminal Agent: it must
+create a run.
 """
 
 from __future__ import annotations
@@ -110,7 +113,7 @@ def main() -> int:
 
             # Acceptance 1: public headless startup followed by public agent list.
             started = daemon.command(
-                "agent", "start", "pi", "--name", HEADLESS, "--headless",
+                "agent", "start", "pi", "--name", HEADLESS,
                 "--provider", MODEL_PROVIDER, "--model", MODEL, "--json", "--", "--approve",
                 timeout=90,
             )
@@ -155,13 +158,12 @@ def main() -> int:
                 flush=True,
             )
 
-            # Acceptance 3: a role=execute taskbook is refused before run creation.
-            workflow = root / "execute-to-interactive.yaml"
+            workflow = root / "execute-to-terminal.yaml"
             workflow.write_text(
                 yaml.safe_dump(
                     {
                         "version": 2,
-                        "name": "capmx-execute-interactive-refusal",
+                        "name": "capmx-execute-terminal",
                         "nodes": [{"id": "work", "owner": interactive["uri"],
                                    "task": "controlled dispatch gate proof", "role": "execute"}],
                     },
@@ -170,23 +172,12 @@ def main() -> int:
                 ),
                 encoding="utf-8",
             )
-            refused = daemon.command(
-                "workflow", "run", str(workflow),
-                "--yes", "--json", exits=(1,),
-            )
-            if refused.get("code") != "DISPATCH_ROLE_MISMATCH":
-                raise AssertionError(f"execute->interactive returned wrong result: {refused}")
-            if "交互会话只做 plan/dispatch/review" not in str(refused.get("error")):
-                raise AssertionError(f"role mismatch guidance changed: {refused}")
+            accepted = daemon.command("workflow", "run", str(workflow), "--yes", "--json")
             runs = daemon.command("workflow", "list", "--json")
-            if runs.get("runs") != []:
-                raise AssertionError(f"refused dispatch allocated a workflow run: {runs}")
-            emit("execute-interactive-refusal", {"refusal": refused, "runs": runs})
-            print(
-                f"RESULT PASS {SCENARIO} execute-interactive-refusal "
-                "code=DISPATCH_ROLE_MISMATCH runs=0",
-                flush=True,
-            )
+            if len(runs.get("runs") or []) != 1:
+                raise AssertionError(f"dispatch to a terminal agent made no single run: {runs}")
+            emit("execute-terminal", {"accepted": accepted, "runs": runs})
+            print(f"RESULT PASS {SCENARIO} execute-terminal runs=1", flush=True)
 
     print(
         f"RESULT PASS {SCENARIO} checks=3 isolated=1 fake_harness=0 cleanup=1 sha={sha}",

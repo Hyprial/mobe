@@ -151,7 +151,7 @@ def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained
         if updated is error:
             raise
         raise updated from error
-    if spec.harness in {"claude", "pi", "codex"} and not spec.headless:
+    if spec.harness in {"claude", "pi", "codex", "agy"} and not spec.headless:
         from mobe.core.app.terminals.members import started_member_refs
 
         started = {**started, **started_member_refs(app, spec)}
@@ -163,7 +163,6 @@ def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained
         "accepted": True,
         "running": started.get("readiness") != "unconfirmed",
         **({"warnings": warnings} if warnings else {}),
-        **({"mode": "interactive"} if not spec.headless else {}),
         **{
             key: started[key]
             for key in ("sessionRef", "harnessHandover", "terminal")

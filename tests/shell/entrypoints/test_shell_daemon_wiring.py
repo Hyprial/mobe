@@ -50,6 +50,7 @@ def test_real_composition_symbols_have_canonical_public_bindings():
     ("remove", {"name": "x", "reservation_id": "reservation"}),
     ("reserve_remove", {"name": "x", "reservation_id": "reservation", "enforce_last": True}),
     ("cancel_remove", {"name": "x", "reservation_id": "reservation"}),
+    ("report_fault", {"name": "x", "code": "C", "detail": "d"}),
     ("pause", {"name": "x"}), ("resume", {"name": "x", "align_schedule": True}),
     ("set", {"name": "x", "yaml_text": "bad"}), ("address_migrations", {}),
     ("close", {}),

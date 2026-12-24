@@ -23,14 +23,10 @@ present. Exact MCP child-environment contracts remain deliberately unchanged.
 """
 
 from __future__ import annotations
-from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
-from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
 import json
-import os
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -39,8 +35,6 @@ from mobe.core.edge.api.mcp import entry as mcp_entry
 from mobe.core.app.application import DaemonApplication, DaemonRequestError
 from mobe.kernel import HarnessLaunchSpec
 from tests.support.members import bring_member_online
-from mobe.core.edge.adapters.harness import agent_sdk as agent_sdk_module
-from mobe.core.edge.adapters.harness.agent_sdk import IsolatedAgentSdkClient, create_claude_sdk_client
 from mobe.core.runtime.harness.runtime.launcher import HarnessLauncher
 from mobe.core.runtime.harness.worker_channel import (
     WORKER_HARNESS_TOOLS,
@@ -182,27 +176,6 @@ def test_build_worker_channel_pins_canonical_actor_and_this_daemon() -> None:
     assert "mcp__mobe__harness_send" in channel.allowed_tools
 
 
-def test_isolated_client_injects_worker_server_and_excludes_ambient() -> None:
-    spec = HarnessLaunchSpec(
-        harness="claude", name="kanban-watcher", headless=True, cwd="/work"
-    )
-    client = create_claude_sdk_client(spec, worker_channel=_worker_channel())
-
-    assert isinstance(client, IsolatedAgentSdkClient)
-    options = client.options
-    # Requirement 2: setting sources exclude the ambient mobe server.
-    # "project" is kept on purpose (CLAUDE.md + project permissions); user/local
-    # are dropped and strict MCP config excludes settings-file servers entirely.
-    assert options["settingSources"] == ["project"]
-    assert "user" not in options["settingSources"]
-    assert options["strictMcpConfig"] is True
-    server = options["mcpServers"]["mobe"]
-    assert _arg(server["args"], "--actor") == CANONICAL
-    assert "mcp__mobe__harness_send" in options["allowedTools"]
-    assert "Bash(mobe:*)" in options["allowedTools"]
-    assert options["disallowedTools"] == list(WORKER_CLI_DENY_TOOLS)
-
-
 def test_worker_cli_policy_allows_the_product_cli_but_denies_state_changes() -> None:
     """Allow ``mobe`` but deny the irreversible state-changing commands.
 
@@ -223,53 +196,10 @@ def test_worker_cli_policy_allows_the_product_cli_but_denies_state_changes() -> 
     }
 
 
-def test_worker_cli_policy_denies_deploy_and_destructive_commands() -> None:
-    """daemon upgrade belongs to the infra window; destroying an agent is
-    destructive. Both halves of the policy must reach the worker.
-
-    2026-11-04 ruling (Allen, relayed by hq-manager and hr-steward): the
-    2026-10-17 'infra controlled window' covered DAEMON stop, not AGENT stop;
-    ``agent stop`` left this list on that ruling. ``daemon``/``init`` stay
-    denied, so a managed worker still cannot restart the daemon; B-min (owner
-    2026-11-24) keeps only ``org fs`` denied under the ``org`` subtree and
-    drops the redundant ``daemon upgrade`` rule, which ``daemon`` already
-    covers.
-    """
-
-    channel = _worker_channel()
-    deny = (
-        "Bash(mobe daemon:*)",
-        "Bash(mobe agent destroy:*)",
-    )
-    for rule in deny:
-        assert rule in channel.disallowed_tools
-    assert list(WORKER_CLI_DENY_TOOLS) == sorted(WORKER_CLI_DENY_TOOLS)
-
-    spec = HarnessLaunchSpec(
-        harness="claude", name="kanban-watcher", headless=True, cwd="/work"
-    )
-    client = create_claude_sdk_client(spec, worker_channel=channel)
-    for rule in deny:
-        assert rule in client.options["disallowedTools"]
-
-
-def test_no_worker_channel_leaves_options_untouched() -> None:
-    """The pre-fix path is byte-identical: no channel means no MCP override."""
-
-    spec = HarnessLaunchSpec(
-        harness="claude", name="kanban-watcher", headless=True, cwd="/work"
-    )
-    options = create_claude_sdk_client(spec).options
-
-    assert options == {"cwd": "/work", "model": None, "extraArgs": {}}
-    assert "settingSources" not in options
-    assert "mcpServers" not in options
-
-
 def test_launcher_only_mints_a_channel_when_a_factory_is_wired() -> None:
     spec = HarnessLaunchSpec(harness="claude", name="kanban-watcher", headless=True)
 
-    assert HarnessLauncher(actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)._worker_channel_for(spec) is None
+    assert HarnessLauncher(python_delivery_gate=python_worker_delivery_gate)._worker_channel_for(spec) is None
 
     minted: list[str] = []
 
@@ -277,86 +207,12 @@ def test_launcher_only_mints_a_channel_when_a_factory_is_wired() -> None:
         minted.append(spec.name)
         return _worker_channel()
 
-    channel = HarnessLauncher(worker_channel_factory=factory, actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)._worker_channel_for(spec)
+    channel = HarnessLauncher(worker_channel_factory=factory, python_delivery_gate=python_worker_delivery_gate)._worker_channel_for(spec)
     assert channel is not None and channel.actor == CANONICAL
     assert minted == ["kanban-watcher"]
 
 
 # --- Requirement 2 (end of chain): the real _options() applies the fields ----
-
-
-def test_isolated_worker_options_reach_claude_agent_options(tmp_path: Path) -> None:
-    """Run the real isolated ``_options()`` against a recording SDK stand-in."""
-
-    fake_package = tmp_path / "claude_agent_sdk"
-    fake_package.mkdir()
-    (fake_package / "__init__.py").write_text(
-        """
-import json, os
-
-class ClaudeAgentOptions:
-    def __init__(self, **kwargs):
-        self.kwargs = kwargs
-        dump = os.environ.get("MOBE_TEST_OPTIONS_DUMP")
-        if dump:
-            with open(dump, "w", encoding="utf-8") as stream:
-                json.dump(kwargs, stream)
-
-class ClaudeSDKClient:
-    def __init__(self, options):
-        self.options = options
-
-class ResultMessage:
-    def __init__(self, result, is_error=False):
-        self.result = result
-        self.is_error = is_error
-""",
-        encoding="utf-8",
-    )
-    worker = Path(agent_sdk_module.__file__).with_name("_agent_sdk_worker.py")
-    spec = HarnessLaunchSpec(
-        harness="claude", name="kanban-watcher", headless=True, cwd="/work"
-    )
-    # Real serialization of the options the daemon would hand a worker.
-    client = IsolatedAgentSdkClient(
-        spec, worker_channel=_worker_channel(), worker_command=(sys.executable,)
-    )
-    options_json = client._env["MOBE_AGENT_SDK_OPTIONS"]
-    dump_path = tmp_path / "options.json"
-    environment = {
-        "PATH": os.environ.get("PATH", ""),
-        "PYTHONPATH": str(tmp_path),
-        "MOBE_AGENT_SDK_OPTIONS": options_json,
-        "MOBE_TEST_OPTIONS_DUMP": str(dump_path),
-    }
-    if "SYSTEMROOT" in os.environ:
-        environment["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
-
-    result = subprocess.run(
-        [sys.executable, str(worker), "--probe"],
-        env=environment,
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-
-    assert result.returncode == 0, result.stderr
-    dumped = json.loads(dump_path.read_text(encoding="utf-8"))
-    assert dumped["setting_sources"] == ["project"]
-    assert dumped["strict_mcp_config"] is True
-    server = dumped["mcp_servers"]["mobe"]
-    assert _arg(server["args"], "--actor") == CANONICAL
-    assert "mcp__mobe__harness_send" in dumped["allowed_tools"]
-    assert "Bash(mobe:*)" in dumped["allowed_tools"]
-    assert dumped["disallowed_tools"] == list(WORKER_CLI_DENY_TOOLS)
-    # The destructive rules must survive the daemon -> worker hand-off,
-    # not only exist in the constant.
-    for rule in (
-        "Bash(mobe agent destroy:*)",
-        "Bash(mobe org fs:*)",
-    ):
-        assert rule in dumped["disallowed_tools"]
 
 
 # --- Requirement 3: the daemon accepts the worker session --------------------

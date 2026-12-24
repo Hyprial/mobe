@@ -110,7 +110,7 @@ def _desired(path: Path) -> DesiredStateStore:
                     {
                         "provider": "pi",
                         "name": "sprite",
-                        "headless": True,
+                        "headless": False,
                         "args": [],
                         "ownership": "managed",
                     }

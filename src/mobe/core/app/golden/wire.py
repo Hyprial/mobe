@@ -240,6 +240,9 @@ class _SurfaceHost(_MessageQueriesMixin):
 
         return (address,)
 
+    def _terminal_member_cell(self, address: str) -> None:
+        """The golden runner has no cells."""
+
     def pending_rows(self, actor: str) -> list[JsonObject]:  # C07 rows
         answer = self.list_pending_messages(
             "message.pending.list", {"actor": actor, "sessionRef": "wire-session"})

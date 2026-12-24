@@ -80,7 +80,7 @@ def _journal_create_op(
                 "harness": {
                     "provider": "pi",
                     "name": "w",
-                    "headless": True,
+                    "headless": False,
                     "args": [],
                     "ownership": "managed",
                 },

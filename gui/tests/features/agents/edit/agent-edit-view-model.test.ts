@@ -159,16 +159,76 @@ describe('agent edit view model', () => {
   });
 
   it('opens a harness editor with rule counts, the draft selection and the active binding', () => {
-    const active = { harness: 'claude', mode: 'headless', model: 'opus' } as const;
+    const active = { harness: 'claude', model: 'opus' } as const;
     const model = buildAgentEditViewModel(source({
       editor: { kind: 'member', ref: 'lead' },
       agentDirectory: [directoryRow(false)],
-      modelEditor: { active, selection: { harness: 'pi', mode: 'interactive', model: 'group/work' }, saveBlocked: null },
+      modelEditor: { active, selection: { harness: 'pi', model: 'group/work' }, saveBlocked: null },
     }));
     expect(model.editor).toMatchObject({
-      kind: 'harness', ref: 'lead', displayName: 'lead · harness', harness: 'pi', mode: 'interactive', model: 'group/work', allow: 2, deny: 1, activeModel: active,
+      kind: 'harness', ref: 'lead', displayName: 'lead · harness', harness: 'pi', model: 'group/work', allow: 2, deny: 1, activeModel: active,
     });
     expect(buildAgentEditViewModel(source({ editor: { kind: 'member', ref: 'helper' } })).editor).toMatchObject({ allow: 0, deny: 0, activeModel: null });
+  });
+
+  it('gives a saved member the command that opens its terminal, and Jev none', () => {
+    const open = (ref: string, overrides: Partial<AgentEditSource> = {}) =>
+      buildAgentEditViewModel(source({ editor: { kind: 'member', ref }, agentDirectory: [directoryRow(false)], ...overrides })).editor;
+    const actor = directoryRow(false).actor;
+    expect(open('lead')).toMatchObject({ attachCommand: `mobe agent tui attach ${actor} --member lead` });
+    expect(open('lead', { modelEditor: { selection: { harness: 'jev', model: '' }, active: null, saveBlocked: null } }))
+      .toMatchObject({ attachCommand: null });
+    expect(open('lead', { mode: { kind: 'create' }, agentId: null, agentDirectory: null })).toMatchObject({ attachCommand: null });
+    expect(open('lead', { modelEditor: { selection: { harness: 'agy' as 'jev', model: '' }, active: null, saveBlocked: null } }))
+      .toMatchObject({ attachCommand: `mobe agent tui attach ${actor} --member lead` });
+    expect(open('lead', { base: null })).toMatchObject({ attachCommand: null });
+  });
+
+  it.each([
+    ['permission', '等你确认权限'], ['question', '等你回答问题'], ['auth', '等你登录'],
+    [null, '在等你处理（原因没有报告）'], ['later-kind', '在等你处理（原因没有报告）'],
+  ])('says what a blocked terminal of kind %s waits for', (statusKind, text) => {
+    const live = snapshot([{ name: 'lead', phase: 'ready' }, { name: 'helper', phase: 'ready' }])!;
+    const members = live.members.map((member) => member.name === 'lead'
+      ? { ...member, terminal: { status: 'blocked' as const, statusKind: statusKind as 'auth' | null, statusSinceMs: null, waitingForTurnEnd: false } }
+      : member);
+    const model = buildAgentEditViewModel(source({ editor: { kind: 'member', ref: 'lead' }, snapshot: { ...live, members } }));
+    expect(model.editor).toMatchObject({ waiting: text });
+    expect(model.members.harness.map((row) => row.waiting)).toEqual([text, undefined]);
+  });
+
+  it.each([
+    ['agy', 'question', '等你回答问题。如果是第一次启动，请打开终端，完成 agy 的首次设置和登录', '等你回答问题'],
+    ['agy', 'auth', '等你登录。如果是第一次启动，请打开终端，完成 agy 的首次设置和登录', '等你登录'],
+    ['agy', 'permission', '等你确认权限', '等你确认权限'],
+    ['claude', 'question', '等你回答问题', '等你回答问题'],
+  ])('names the first setup on the card of a waiting %s member of kind %s', (kind, statusKind, card, row) => {
+    const live = snapshot([{ name: 'lead', phase: 'ready' }])!;
+    const members = live.members.map((member) => ({
+      ...member, kind, terminal: { status: 'blocked' as const, statusKind: statusKind as 'auth', statusSinceMs: null, waitingForTurnEnd: false },
+    }));
+    const model = buildAgentEditViewModel(source({ editor: { kind: 'member', ref: 'lead' }, snapshot: { ...live, members } }));
+    expect(model.editor).toMatchObject({ waiting: card });
+    expect(model.members.harness[0]?.waiting).toBe(row);
+  });
+
+  it.each([
+    ['ready and waiting', 'ready', 'blocked', [], '等你确认权限'],
+    ['only online through the directory', 'missing', 'blocked', ['lead'], '等你确认权限'],
+    ['not running', 'missing', 'blocked', [], undefined],
+    ['stopped', 'stopped', 'blocked', ['lead'], undefined],
+    ['failed', 'failed', 'blocked', ['lead'], undefined],
+    ['running again', 'in-turn', 'working', [], undefined],
+    ['without a terminal field', 'ready', null, [], undefined],
+  ])('shows a wait only for a running member: %s', (_case, phase, status, onlineMembers, text) => {
+    const live = snapshot([{ name: 'lead', phase }])!;
+    const terminal = status === null ? undefined
+      : { status: status as 'blocked', statusKind: 'permission' as const, statusSinceMs: null, waitingForTurnEnd: false };
+    const model = buildAgentEditViewModel(source({
+      editor: { kind: 'member', ref: 'lead' }, onlineMembers, snapshot: { ...live, members: [{ ...live.members[0]!, terminal }] },
+    }));
+    expect((model.editor as { waiting?: string }).waiting).toBe(text);
+    expect(model.members.harness[0]!.waiting).toBe(text);
   });
 
   it('gives no deny count unless the Agent is known to be an ordinary one', () => {

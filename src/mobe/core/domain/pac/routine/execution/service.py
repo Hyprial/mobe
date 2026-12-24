@@ -38,6 +38,7 @@ from mobe.core.domain.pac.routine.contracts.ports  import (
     AddRoutineCommand,
     AddressMigrationProjection,
     PauseRoutineCommand,
+    ReportRoutineFaultCommand,
     RecoverRoutinesCommand,
     RemoveRoutineCommand,
     ResumeRoutineCommand,
@@ -402,6 +403,12 @@ class RoutineFacade:
             RoutineMutationCompleted,
         )
         return event.result.to_payload()
+
+    def report_fault(self, *, name: str, code: str, detail: str) -> bool:
+        """Queue the reason for the routine's escalation recipient; never waits."""
+
+        command = ReportRoutineFaultCommand(self._correlation(), name, code, detail)
+        return self._handle.tell(command) is AdmissionResult.ACCEPTED
 
     def resume(self, *, name: str, align_schedule: bool = False) -> dict[str, object]:
         correlation = self._correlation()

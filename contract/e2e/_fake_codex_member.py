@@ -70,7 +70,7 @@ def install_fake_codex(
 def start_arguments(name: str, cwd: Path) -> tuple[str, ...]:
     """The public CLI start of one created agent as a headless fake Codex member."""
 
-    return ("agent", "start", "codex", "--name", name, "--cwd", str(cwd), "--headless", "--json")
+    return ("agent", "start", "codex", "--name", name, "--cwd", str(cwd), "--json")
 
 
 def minted_session(root: Path, actor: str, *, after: float = 0.0,

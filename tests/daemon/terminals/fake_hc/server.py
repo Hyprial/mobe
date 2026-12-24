@@ -13,19 +13,74 @@ Subscription handshake ordering:
 - The optional ``before_subscribe_response`` constructor hook is a test seam
   invoked for ``events.subscribe`` after registration and before writing the
   response so tests can deterministically interleave a concurrent broadcast.
+
+Answers after the work is done:
+- ``late_errors`` maps a method to an error kind. The method runs first and the
+  error is sent instead of its result, as hc does when saving fails after typing.
+  The kind is sent as it is, text or not; ``None`` sends an error that names none.
+- ``raw_replies`` maps a method to a function from the request id to the exact
+  bytes of the reply line, for answers that no correct server would send.
+
+Endpoints:
+- On POSIX the server listens on the given socket path. On Windows hc serves a
+  raw named pipe, so tests pass their path through ``fake_hc_endpoint``, and a
+  pipe name is served by ``raw_pipe`` with hc's own access rule.
+- ``server.stop`` ends the subscriptions before it answers, and on a pipe without
+  waiting until their events are read. The supervisor asks for the stop on the
+  thread that reads the events, so such a wait would hold back the answer.
+- ``server.stop`` also removes the socket file, as hc does at an orderly stop.
+  ``close`` leaves it, like a core that died.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import hashlib
 import json
+import os
 from pathlib import Path
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Container, Mapping, Sequence
 from typing import Any
 
-from mobe.kernel import listen_local_ipc
+from mobe.kernel import hc_core_socket_path, listen_local_ipc
+
+_PIPE_PREFIX = "\\\\.\\pipe\\"
+_CORE_SOCKET_PARTS = ("state", "hc", "core", "hc.sock")
+
+
+def _is_pipe(endpoint: Path) -> bool:
+    return str(endpoint).lower().startswith(_PIPE_PREFIX)
+
+
+def fake_hc_endpoint(path: Path) -> Path:
+    """Return where a fake core for ``path`` listens: ``path`` itself on POSIX."""
+    if os.name != "nt" or _is_pipe(path):
+        return path
+    if path.parts[-4:] == _CORE_SOCKET_PARTS:
+        return hc_core_socket_path(path.parents[3])
+    digest = hashlib.sha256(str(path).encode()).hexdigest()[:12]
+    return Path(f"{_PIPE_PREFIX}hc-test-{digest}.sock")
+
+
+def make_fake_hc_unreachable(endpoint: Path) -> None:
+    """Leave ``endpoint`` as a core that died: a dead file, or no pipe at all."""
+    if _is_pipe(endpoint):
+        from tests.daemon.terminals.fake_hc.raw_pipe import close_listener
+
+        close_listener(str(endpoint))
+        return
+    endpoint.unlink(missing_ok=True)
+    endpoint.write_text("")
+
+
+def _listen(endpoint: Path) -> Any:
+    if _is_pipe(endpoint):
+        from tests.daemon.terminals.fake_hc.raw_pipe import RawPipeListener
+
+        return RawPipeListener(str(endpoint))
+    return listen_local_ipc(endpoint)
 
 
 @dataclass
@@ -102,6 +157,11 @@ class FakeHcServer:
         initial_subscription_event: Mapping[str, Any] | None = None,
         terminal_run_events: Sequence[str] | None = None,
         before_subscribe_response: Callable[[], None] | None = None,
+        response_delays: Mapping[str, float] | None = None,
+        drop_methods: Container[str] | None = None,
+        terminal_send_result: Mapping[str, Any] | None = None,
+        late_errors: Mapping[str, Any] | None = None,
+        raw_replies: Mapping[str, Callable[[Any], bytes]] | None = None,
     ) -> None:
         self.endpoint = Path(endpoint)
         self.version = version
@@ -115,18 +175,29 @@ class FakeHcServer:
         )
         self.terminal_run_events = tuple(terminal_run_events or ())
         self._before_subscribe_response = before_subscribe_response
+        self._response_delays = dict(response_delays or {})
+        self._drop_methods = drop_methods or ()
+        self._terminal_send_result = dict(
+            terminal_send_result
+            if terminal_send_result is not None
+            else {"started": True, "turn": 7, "status": "idle", "future": "ignored"}
+        )
+        self._late_errors = dict(late_errors or {})
+        self._raw_replies = dict(raw_replies or {})
         self._core = {"id": "fake-core-id", "name": "fake-core"}
         self._holders = [dict(holder) for holder in holders or ()]
         self.server_pid = server_pid
-        self._listener = listen_local_ipc(self.endpoint)
+        self._listener = _listen(self.endpoint)
         self._stop = threading.Event()
         self._lock = threading.RLock()
         self.frames: list[dict[str, Any]] = []
+        self.request_received = threading.Event()
         self._terminals: dict[str, _FakeTerminal] = {}
         self._subscriptions: list[_Subscription] = []
         self._workers: list[threading.Thread] = []
         self._seq = 0
         self._next_address = 1
+        self.unsettled: set[str] = set()
         self._next_pid = 41000
         self._accept_thread = threading.Thread(target=self._accept_loop, daemon=True)
         self._heartbeat_thread = threading.Thread(target=self._heartbeat_loop, daemon=True)
@@ -142,7 +213,9 @@ class FakeHcServer:
 
     @property
     def socket_alive(self) -> bool:
-        return not self._stop.is_set() and self.endpoint.exists()
+        if self._stop.is_set():
+            return False
+        return self._listener.alive if _is_pipe(self.endpoint) else self.endpoint.exists()
 
     def close(self) -> None:
         if self._stop.is_set():
@@ -206,6 +279,12 @@ class FakeHcServer:
                 "params": {"seq": seq, "terminals": records},
             }
             self._broadcast_locked(frame)
+
+    def emit_raw(self, line: bytes) -> None:
+        with self._lock:
+            for subscription in self._subscriptions:
+                with subscription.lock:
+                    subscription.stream.sendall(line + b"\n")
 
     def finish_terminal(
         self,
@@ -274,10 +353,23 @@ class FakeHcServer:
                 return
             with self._lock:
                 self.frames.append(dict(frame))
+            self.request_received.set()
             if frame.get("method") == "events.subscribe":
                 subscription = self._handle_subscribe_and_respond(frame, stream)
             else:
                 response, subscription = self._handle_request(frame, stream)
+                method = frame.get("method")
+                if method in self._drop_methods:
+                    return
+                if method in self._raw_replies:
+                    stream.settimeout(5.0)
+                    stream.sendall(self._raw_replies[method](frame.get("id")) + b"\n")
+                    return
+                if method in self._late_errors:
+                    response = self._late_error(frame.get("id"), self._late_errors[method])
+                delay = self._response_delays.get(str(method), 0.0)
+                if delay > 0 and self._stop.wait(delay):
+                    return
                 self._send_response(stream, response)
             if subscription is None:
                 return
@@ -337,6 +429,14 @@ class FakeHcServer:
             },
         }
 
+    def _late_error(self, request_id: Any, kind: Any) -> dict[str, Any]:
+        response = self._error(request_id, "", "the operation may already have completed")
+        if kind is None:
+            del response["error"]["data"]
+        else:
+            response["error"]["data"]["kind"] = kind
+        return response
+
     def _dispatch(
         self, method: str, params: Mapping[str, Any], stream: Any
     ) -> tuple[dict[str, Any], _Subscription | None]:
@@ -389,9 +489,25 @@ class FakeHcServer:
         if method == "terminal.read":
             self._require_terminal(str(params.get("terminal")))
             return {"text": "", "lines": []}, None
-        if method == "terminal.send" or method == "terminal.keys":
+        if method == "terminal.send":
+            record = self._require_terminal(str(params.get("terminal")))
+            if not isinstance(params.get("text"), str):
+                raise _FakeError("invalid_params", "text must be a string")
+            if record.state != "live":
+                raise _FakeError("finished", f"{record.address} has finished")
+            if (record.status or {}).get("state") == "blocked" and params.get("force") is not True:
+                raise _FakeError("blocked", f"{record.address} is blocked")
+            if record.address in self.unsettled:
+                raise _FakeError("unavailable", f"{record.address} is still starting: its output has not settled")
+            return dict(self._terminal_send_result), None
+        if method == "terminal.keys":
             self._require_terminal(str(params.get("terminal")))
-            return {"sent": True}, None
+            keys = params.get("keys")
+            if not isinstance(keys, list) or any(
+                not isinstance(item, str) for item in keys
+            ):
+                raise _FakeError("invalid_params", "keys must be a string list")
+            return {"turn": 0, "status": None}, None
         if method == "events.subscribe":
             with self._lock:
                 snapshot = self._snapshot_locked(params)
@@ -490,7 +606,12 @@ class FakeHcServer:
             subscriptions = list(self._subscriptions)
             self._subscriptions.clear()
         for subscription in subscriptions:
-            subscription.stream.close()
+            if _is_pipe(self.endpoint):
+                subscription.stream.abort()
+            else:
+                subscription.stream.close()
+        if not _is_pipe(self.endpoint):
+            self.endpoint.unlink(missing_ok=True)
         return {"stopped": True}
 
     def _finish(self, address: str, exit_code: int | None, signal: int | None, reason: str) -> None:

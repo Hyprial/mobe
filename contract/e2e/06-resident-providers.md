@@ -58,17 +58,3 @@ Run:
 ```sh
 uv run python contract/e2e/run-resident-providers.py
 ```
-
-Codex app-server has an additional real-runtime gate (including native child
-SIGKILL recovery, same-thread context, turn interrupt, and fail-closed command
-approval):
-
-```sh
-MOBE_BIN="$(uv run --project . which mobe)" \
-  uv run python contract/e2e/run-codex-app-server.py
-```
-
-Codex child-process recovery resumes the same native thread. A full mobe daemon
-restart restores the desired worker but does not yet persist that native thread
-ID, so conversation continuity across daemon restart remains degraded and is
-declared that way in the capability table.

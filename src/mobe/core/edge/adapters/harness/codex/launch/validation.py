@@ -6,6 +6,14 @@ Decision record (W2B-3 manysys sweep, 2026-11-21):
   Path("/", "etc", "codex", "config.toml") check, while non-POSIX platforms
   accept the single external absolute config.toml reported by Codex outside
   CODEX_HOME and the repository root.
+- 2026-12-24 (#2639): the file mode of ``config.toml`` is not checked, because the
+  user or Codex may have written it and CODEX_HOME itself must be 0700. A linked
+  ``config.toml`` is still refused.
+
+Decision record (hc-only step 2, #2463, 2026-12-24):
+- A member launch may trust its own cwd and approve mobe's own MCP tools.
+  Exactly those two values are accepted, only when ``member_policy`` is given,
+  and they still have to equal the expected launch inputs.
 """
 
 from __future__ import annotations
@@ -132,6 +140,15 @@ def _validate_codex_system_layer_files(
         raise CodexAgentHomeError(
             "Codex system config layer must be an external absolute config.toml"
         )
+
+
+def _approved_member_trust(
+    flags: Mapping[str, object], cwd: Path, member_policy: Mapping[str, object] | None
+) -> frozenset[str]:
+    """``projects`` when a member launch trusts its own cwd and nothing else."""
+
+    own = {str(Path(cwd).resolve()): {"trust_level": "trusted"}}
+    return frozenset({"projects"} if member_policy is not None and flags.get("projects") == own else ())
 
 
 def _validate_codex_native_load(
@@ -323,7 +340,8 @@ def _validate_codex_native_load(
             flags.get(key) != value for key, value in approved_policy.items()
         ):
             raise CodexAgentHomeError('Codex member execution policy differs from its launch')
-        extras = sorted(set(flags) - _CODEX_APPROVED_SESSION_FLAGS - set(approved_policy))
+        extras = sorted(set(flags) - _CODEX_APPROVED_SESSION_FLAGS - set(approved_policy)
+                        - _approved_member_trust(flags, cwd, member_policy))
         if extras:
             raise CodexAgentHomeError(
                 "Codex session-flags layer is not an approved launch input: "
@@ -357,6 +375,8 @@ def _validate_codex_native_load(
                 servers.get(_MOBE_MCP_SERVER_NAME),
                 f"{label} mobe MCP server",
             )
+            if member_policy is not None and bridge.get("default_tools_approval_mode") == "approve":
+                bridge = {key: value for key, value in bridge.items() if key != "default_tools_approval_mode"}
             bridge_extras = sorted(set(bridge) - _CODEX_APPROVED_MCP_FIELDS)
             if bridge_extras:
                 raise CodexAgentHomeError(
@@ -434,12 +454,6 @@ def _validate_codex_native_load(
             config_metadata.st_mode
         ):
             raise CodexAgentHomeError("Codex user config.toml must be a regular file")
-        _require_private(
-            expected_user_config,
-            config_metadata,
-            mode=0o600,
-            label="Codex user config.toml",
-        )
 
     auth_store = config.get("cli_auth_credentials_store")
     if auth_store not in _CODEX_SUPPORTED_AUTH_STORES:

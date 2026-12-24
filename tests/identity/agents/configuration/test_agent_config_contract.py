@@ -305,7 +305,6 @@ def test_non_pi_start_does_not_initialize_a_legacy_default_workspace(
             "name": "legacy-non-pi",
             "existing": "reuse",
             "harness": "codex",
-            "runtime": "headless",
             "cwd": str(workspace),
         },
     )
@@ -335,7 +334,6 @@ def test_pi_start_initializes_only_a_legacy_default_workspace(
             "name": "legacy-default",
             "existing": "reuse",
             "harness": "pi",
-            "runtime": "headless",
             "cwd": str(workspace),
         },
     )
@@ -418,7 +416,6 @@ def test_t01_default_workspace_does_not_overlap_config_but_home_stays_rejected(
         {
             "name": "worker",
             "harness": "codex",
-            "runtime": "headless",
             "config": _config(agent_home / "config"),
         },
     )["agent"]
@@ -444,7 +441,6 @@ def test_t01_default_workspace_does_not_overlap_config_but_home_stays_rejected(
             {
                 "name": "whole-home",
                 "harness": "codex",
-                "runtime": "headless",
                 "config": _config(rejected_home),
             },
         )
@@ -476,7 +472,6 @@ def test_t02_harness_and_cwd_selection_cannot_rewrite_identity_c(
                 "name": "switcher",
                 "existing": "reuse",
                 "harness": harness,
-                "runtime": "headless",
                 "cwd": str(second_cwd),
             },
         )

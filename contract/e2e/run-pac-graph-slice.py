@@ -26,7 +26,7 @@ immutable document before ``workflow run`` publishes it.
 The old managed-graph count of seven reactor ``withdraw`` notifications also
 has no workflow-v2 surface. Workflow v2 records invalidated work as
 ``workflow_changed(state=withdrawn)`` and fences the stale request ID. The
-runner retains all seven explicit reset facts and proves that withdrawal
+runner retains all seven reset facts (six explicit, one from the back edge) and proves that withdrawal
 transition, but does not invent the retired notification count.
 """
 
@@ -99,7 +99,7 @@ FLOW = [
     ("implement", "dev", "set"),
     ("demo", "dev", "set"),
     ("pm-reject", "pm", "set"),
-    ("pm-helper", "pm-helper", "reset"),
+    ("pm-helper", "pm", "reset"),
     ("pm-helper", "pm-helper", "set"),
     ("pm-confirm-1", "pm", "reset"),
     ("pm-confirm-1", "pm", "set"),
@@ -270,11 +270,12 @@ class Cast:
                 self.rows[message_id] = None
         return self.rows[message_id]
 
-    def observed(self, actor: str) -> list[dict[str, Any]]:
+    def observed(self, actor: str, *shared: str) -> list[dict[str, Any]]:
+        """*shared* names rows that joined another row's turn: a turn logs only its first."""
         rows = pending_for(self.daemon, actor)
         seen = {str(item.get("messageId")) for item in rows}
         turns = [self.delivered(actor, message_id) for message_id
-                 in self.turn_message_ids(actor) if message_id not in seen]
+                 in dict.fromkeys((*self.turn_message_ids(actor), *shared)) if message_id not in seen]
         return rows + [row for row in turns if row is not None]
 
 
@@ -347,7 +348,7 @@ def start_member(daemon: IsolatedDaemon, name: str) -> None:
                           "--cwd", str(workspace), "--json").get("ok")
     started = daemon.command(
         "agent", "start", "codex", "--name", name, "--cwd", str(workspace),
-        "--headless", "--json",
+        "--json",
     )
     assert started.get("ok") and started.get("running") is True, started
 
@@ -723,7 +724,6 @@ def main() -> int:
                 lambda item: f"(event {back_event_id})"
                 in body_text(item, "pm-helper"),
             )
-            flag("pm-helper", "pm-helper", "reset")
             cadence_file = root / "cadence-nudge.json"
             write_document(cadence_file, {
                 "version": 2,
@@ -749,23 +749,21 @@ def main() -> int:
             deadline = time.monotonic() + 30
             back_messages: list[tuple[str, dict[str, Any]]] = []
             while time.monotonic() < deadline:
+                shared = [event["data"]["messageId"] for event in public_events(daemon, graph_id)
+                          if event["type"] == "delivery_changed" and "pm-helper" in event["data"]["edge"]]
                 back_messages = [
                     (recipient, item) for recipient in CAST
-                    for item in cast.observed(principal_uri(recipient, agents))
+                    for item in cast.observed(principal_uri(recipient, agents),
+                                              *(shared if recipient == "pm-helper" else ()))
                     if str(item.get("messageId")) not in before_back[recipient]
                     and item.get("conversationId") == f"pac-{graph_id}"
                 ]
                 if len(back_messages) >= 2:
                     break
                 time.sleep(0.2)
-            assert len(back_messages) == 2, (
-                f"back-edge message count expected=2 actual={len(back_messages)} "
-                f"messages={back_messages}"
-            )
+            assert len(back_messages) == 2, f"back-edge messages expected=2 actual={back_messages}"
             back_recipients = {recipient for recipient, _ in back_messages}
-            assert back_recipients == {"pm-helper"}, (
-                f"back-edge recipients expected={{'pm-helper'}} actual={back_recipients}"
-            )
+            assert back_recipients == {"pm-helper"}, f"back-edge recipients actual={back_recipients}"
             back_bodies = {
                 str(item["messageId"]): body_text(item, recipient)
                 for recipient, item in back_messages
@@ -776,9 +774,9 @@ def main() -> int:
                 for text in back_bodies.values()
             ), f"explicit rework event expected={back_event_id} actual={back_bodies}"
             assert any(
-                "Complete explicitly: mobe workflow complete" in text
+                "Complete explicitly: call the workflow_complete tool" in text
                 for text in back_bodies.values()
-            ), f"explicit completion command expected=True actual={back_bodies}"
+            ), f"explicit completion instruction expected=True actual={back_bodies}"
             code, cancelled, diagnostic = run_cli(
                 daemon, "workflow", "cancel", cadence["graphId"], "--json"
             )

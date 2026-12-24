@@ -26,7 +26,7 @@ def test_launch_spec_keeps_legacy_json_and_canonical_errors(monkeypatch) -> None
     record = {
         "provider": "cc",
         "name": "worker",
-        "headless": True,
+        "headless": False,
         "args": ["--model", "sonnet"],
         "ownership": "managed",
     }

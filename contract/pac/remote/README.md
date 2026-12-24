@@ -110,17 +110,12 @@ worktree cleanup (up to 16 per sweep) and expansion preflight use the same
 effect threads uncounted, so open graphs are not guaranteed two free
 threads. At deployment the burst comes from the first evaluation of the
 closed graphs whose intents are backfilled (about 186 in production).
-Attention reason `worker_in_use` means the agent is pinned to an adapter, or
-has a registered interactive session that is online or whose presence cannot
-be determined (missing, raising: fail closed); the signals come from the
-agent record and hold after the worker spec is gone. Known limit: presence
-that is wired but not yet ready (after a daemon restart or presence rebuild,
-before the carrier heartbeats again) reports the session offline, so such a
-worker may be stopped in that window; it is not deleted, because GC
-re-checks under the destroy reservation. Cleanup does not stop such an agent,
-`lastObservation.inUse` lists the signals (`pinned`, `interactive_online`;
-`pinned` means the agent's cell binds an adapter, or that its bindings are
-unknown because the cell runtime is unavailable or the cell is not loaded),
+Attention reason `worker_in_use` means the agent is pinned to an adapter; the
+signal comes from the agent record and holds after the worker spec is gone.
+Every worker runs in a terminal, so a running terminal is not such a signal.
+Cleanup does not stop such an agent, `lastObservation.inUse` lists the signal
+(`pinned`: the agent's cell binds an adapter, or its bindings are unknown
+because the cell runtime is unavailable or the cell is not loaded),
 and it resumes once released. PAC GC skips it as `worker-in-use`, and the
 destroy recheck refuses it with reason `worker-in-use`; the GC pass report's
 `skipped` histogram carries the reason any destroy recheck returned

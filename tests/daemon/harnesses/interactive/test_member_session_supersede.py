@@ -80,13 +80,6 @@ class _ChannelLauncher:
         return process
 
 
-@pytest.fixture(autouse=True)
-def terminal_agents(monkeypatch):
-    """These cases start or save terminal Agents, which Windows refuses first (#2772)."""
-
-    monkeypatch.setattr("mobe.core.app.application.model_binding.admission.terminal_agents_supported", lambda: True)
-
-
 @pytest.fixture
 def launcher() -> _ChannelLauncher:
     return _ChannelLauncher()
@@ -114,7 +107,7 @@ def interactive_address(harness, launcher, monkeypatch, tmp_path) -> str:
 
 def _start_member(app: DaemonApplication, tmp_path, **extra: str) -> str:
     started = app.handle("agent.start", {
-        "name": PI_NAME, "harness": "pi", "mode": "interactive",
+        "name": PI_NAME, "harness": "pi",
         "cwd": str(tmp_path / "workspace"), "provider": "kimi-coding", "model": "k3",
         **extra,
     })

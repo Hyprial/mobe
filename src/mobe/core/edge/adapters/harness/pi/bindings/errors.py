@@ -9,10 +9,9 @@ from mobe.core.runtime.ports.interface import MODEL_BINDING_FAILURES
 
 MODEL_START_FAILURES = {
     **MODEL_BINDING_FAILURES,
-    codes.MODEL_SESSION_BUSY: ("admission", ("session-reserved",)),
-    codes.MODEL_RESUME_MISMATCH: ("resume", ("binding-changed", "model-changed", "provenance-missing")),
-    codes.MODEL_COMBINATION_UNSUPPORTED: ("admission", ("mode", "sdk-version", "runtime-option", "session-storage")),
-    codes.MODEL_AUTH_UNAVAILABLE: ("authorize", ("missing", "revoked", "ambiguous", "unreadable")),
+    codes.MODEL_RESUME_MISMATCH: ("admission", ("model-mismatch",)),
+    codes.MODEL_COMBINATION_UNSUPPORTED: ("admission", ("runtime-option", "model-mismatch")),
+    codes.MODEL_AUTH_UNAVAILABLE: ("authorize", ("unreadable",)),
 }
 
 
@@ -34,17 +33,3 @@ def failure_data(code: str, detail: str) -> dict[str, str]:
     phase, reasons = MODEL_START_FAILURES.get(code, ("", ()))
     return next(({"phase": phase, "reason": reason} for reason in reasons
                  if detail == f"{code}: {phase}/{reason}"), {})
-
-
-def start_failure(stderr: bytes) -> ValueError | None:
-    lines = stderr.splitlines()
-    if b"MOBE_PI_START_FAILURE:MODEL_UNAVAILABLE" in lines:
-        from ..loader import PiStartPreconditionError
-        return PiStartPreconditionError("configured Pi model is unavailable; check the selected provider and model")
-    for code, (phase, reasons) in MODEL_START_FAILURES.items():
-        if f"MOBE_PI_START_FAILURE:{code}".encode() not in lines:
-            continue
-        for reason in reasons:
-            if f"{phase}/{reason}".encode() in lines:
-                return PiModelBindingError(code, phase, reason)
-    return None

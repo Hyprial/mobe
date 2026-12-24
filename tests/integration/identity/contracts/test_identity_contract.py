@@ -360,7 +360,7 @@ def test_known_offline_provider_uri_stays_quiet(tmp_path: Path) -> None:
     provider = {
         "provider": "pi",
         "name": "kanban-sim",
-        "headless": True,
+        "headless": False,
         "args": [],
         "ownership": "managed",
     }

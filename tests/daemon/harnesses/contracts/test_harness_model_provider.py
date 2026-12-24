@@ -1,6 +1,4 @@
 from __future__ import annotations
-from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
-from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
 import shutil
@@ -12,8 +10,6 @@ from typer.testing import CliRunner
 
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.runtime.harness.runtime.ports import HarnessLaunchProjection
-from mobe.core.edge.adapters.harness.agent_sdk import IsolatedAgentSdkClient
-from mobe.core.edge.adapters.harness.codex import CodexAppServerClient
 from mobe.core.runtime.harness.model_provider import (
     DEEPSEEK_MODEL,
     ModelProviderError,
@@ -22,7 +18,6 @@ from mobe.core.runtime.harness.model_provider import (
     require_deepseek_key,
     validate_model_selection,
 )
-from mobe.core.edge.adapters.harness.pi.rpc_client import PiRpcClient
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
@@ -64,29 +59,6 @@ def test_lifecycle_projection_payload_preserves_explicit_model_provider() -> Non
     assert payload["provider"] == "codex"
     assert payload["modelProvider"] == "deepseek"
     assert payload["model"] == DEEPSEEK_MODEL
-
-
-def test_codex_deepseek_uses_responses_env_key_without_secret_in_argv() -> None:
-    selected = spec("codex")
-    args, environment = codex_provider_configuration(
-        selected, {"DEEPSEEK_API_KEY": KEY}
-    )
-
-    assert 'model_provider="deepseek"' in args
-    assert 'cli_auth_credentials_store="ephemeral"' in args
-    assert 'model_providers.deepseek.wire_api="responses"' in args
-    assert 'model_providers.deepseek.env_key="DEEPSEEK_API_KEY"' in args
-    assert "model_providers.deepseek.requires_openai_auth=false" in args
-    assert KEY not in args
-    assert environment == {"DEEPSEEK_API_KEY": KEY}
-
-    client = CodexAppServerClient(
-        selected,
-        command=("/fake/codex",),
-        env={"DEEPSEEK_API_KEY": KEY},
-    recorded_codex_versions=recorded_codex_versions)
-    assert client.command[-2:] == ("app-server", "--stdio")
-    assert KEY not in client.command
 
 
 def test_deepseek_key_falls_back_to_pi_auth_without_persisting_it(
@@ -152,37 +124,6 @@ def test_legacy_auth_io_failure_keeps_existing_retry_semantics(tmp_path, monkeyp
     with pytest.raises(ModelProviderError) as raised:
         require_deepseek_key({"HOME": str(tmp_path)})
     assert not getattr(raised.value, "permanent_start_failure", False)
-
-
-def test_claude_deepseek_maps_anthropic_environment_and_model() -> None:
-    client = IsolatedAgentSdkClient(
-        spec("claude"),
-        env={"DEEPSEEK_API_KEY": KEY},
-        worker_command=("/fake/agent-sdk-worker",),
-    )
-
-    assert client.options["model"] == DEEPSEEK_MODEL
-    assert client._env["ANTHROPIC_BASE_URL"] == "https://api.deepseek.com/anthropic"
-    assert client._env["ANTHROPIC_AUTH_TOKEN"] == KEY
-    assert client._env["ANTHROPIC_MODEL"] == DEEPSEEK_MODEL
-    assert client._env["CLAUDE_CODE_SUBAGENT_MODEL"] == DEEPSEEK_MODEL
-    assert KEY not in client.command
-
-
-def test_pi_receives_native_provider_and_model_arguments() -> None:
-    client = PiRpcClient(
-        spec("pi"),
-        "session-ref",
-        command=("/fake/pi",),
-    )
-
-    assert client.command[:5] == (
-        "/fake/pi",
-        "--provider",
-        "deepseek",
-        "--model",
-        DEEPSEEK_MODEL,
-    )
 
 
 def test_codex_rejects_deepseek_models_not_served_by_responses() -> None:
@@ -282,7 +223,6 @@ def test_cli_start_sends_explicit_selection_separately_from_harness(
             "worker",
             "--cwd",
             str(tmp_path),
-            "--headless",
             "--provider",
             "deepseek",
             "--model",
@@ -317,7 +257,6 @@ def test_start_rejects_duplicate_public_and_passthrough_selection(
             "pi",
             "--name",
             "worker",
-            "--headless",
             "--provider",
             "deepseek",
             "--",
@@ -375,7 +314,6 @@ def test_every_p2_pi_launch_carries_the_model_provider_definitions(
             "environment": environment,
         },
         trust=PiProjectTrustReceipt(tmp_path, tmp_path, True),
-        mode="tui",
         session_id="p2-carries-models",
         pi_package_root=roots["pkg"],
     )
@@ -417,35 +355,3 @@ def test_agy_model_selection_and_provider_environment() -> None:
     }
     with pytest.raises(AgentProviderCredentialMissing, match="GEMINI_API_KEY"):
         agy_provider_environment(google_spec, {})
-
-
-def test_make_agy_process_enforces_canonical_provider_and_effort_authority(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    from mobe.core.runtime.harness.model_provider import AgentProviderCredentialMissing
-    from mobe.core.runtime.harness.runtime.launcher import HarnessLauncher
-
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    launcher = HarnessLauncher(env={}, actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
-
-    invalid_effort_spec = HarnessLaunchSpec(
-        "agy",
-        "worker",
-        True,
-        cwd=str(tmp_path),
-        model="gemini-pro-orchestrator",
-        effort="high",
-    )
-    with pytest.raises(ModelProviderError, match="does not support --effort"):
-        launcher._make_agy_process(invalid_effort_spec)
-
-    missing_key_spec = HarnessLaunchSpec(
-        "agy",
-        "worker",
-        True,
-        cwd=str(tmp_path),
-        model_provider="google",
-        model="gemini-3.8-flash",
-    )
-    with pytest.raises(AgentProviderCredentialMissing, match="GEMINI_API_KEY"):
-        launcher._make_agy_process(missing_key_spec)

@@ -2,6 +2,11 @@
 
 The test uses P20's native-format fixtures and Pi's real ``DefaultResourceLoader``.
 It never invokes ``pi --help`` or a TUI, and every HOME/native root is temporary.
+
+Node canonicalizes a symlinked main-module path in ``import.meta.url``. The
+loader's entry guard must canonicalize argv too; otherwise it returns rc=0
+without doing anything, so a /tmp -> /private/tmp launch never reached ready on
+macOS. The tests therefore start the loader through a symlink.
 """
 
 from __future__ import annotations
@@ -23,18 +28,14 @@ from mobe.core.runtime.agent.home.environment import compose_worker_child_launch
 from mobe.core.domain.cells.kinds.agent.runtime import (
     resolve_agent_runtime_context,
 )
-from mobe.kernel import HarnessLaunchSpec
 from mobe.core.edge.adapters.harness.pi.loader import (
     PI_CONTROLLED_LOADER,
-    PI_SUPPORTED_MAX_VERSION,
-    pi_version_supported,
     PI_LOADER_RECEIPT_SCHEMA,
     PiLoaderReceipt,
     PiProjectTrustReceipt,
     pi_loader_probe_argv,
     pi_sdk_launch_from_runtime_context,
 )
-from mobe.core.edge.adapters.harness.pi.rpc_client import PI_MOBE_EXTENSION, PiRpcClient
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
 from mobe.core.edge.adapters.provider.provider_auth import HelperOutcome, ProviderAuthCoordinator
 from mobe.identity import RuntimeCapabilityStore
@@ -42,8 +43,7 @@ from mobe.core.engine.transfer.archive.session_files import (
     locate_session_file,
     session_target_path,
 )
-from tests.daemon.harnesses.pi.connections.support import sdk_root
-from tests.daemon.harnesses.pi.extension._pi_test_support import node_environment
+from tests.daemon.harnesses.pi.extension._pi_test_support import PI_RPC_DRIVER, node_environment, sdk_root
 from tests.support.identity.tool_profile import TEST_TOOL_PROFILE
 
 NODE = shutil.which("node")
@@ -144,10 +144,6 @@ def test_t04_t05_t06_real_sdk_loads_c_and_trusted_project_with_git_boundary(
 ) -> None:
     receipt, fixture, repository, cwd, isolated_home = _probe(tmp_path)
 
-    assert pi_version_supported(receipt.pi_package_version), (
-        f"pi {receipt.pi_package_version} is outside the proven range "
-        f"(<= {PI_SUPPORTED_MAX_VERSION})"
-    )
     assert receipt.cwd == str(cwd.resolve())
     assert receipt.repository_root == str(repository.resolve())
     assert receipt.projection_root == str((fixture / "projection-root").resolve())
@@ -339,14 +335,12 @@ def _run_sdk_rpc(
     payload: dict[str, object],
     cwd: Path,
     environment: dict[str, str],
-    *,
-    loader: Path = PI_CONTROLLED_LOADER,
 ) -> dict[str, object]:
     completed = subprocess.run(
         [
             NODE or "node",
-            str(loader),
-            "run-rpc",
+            str(PI_RPC_DRIVER),
+            str(PI_CONTROLLED_LOADER),
             json.dumps(payload, separators=(",", ":")),
         ],
         input=(
@@ -415,13 +409,14 @@ def test_t13_real_sdk_rpc_uses_explicit_session_root_and_cold_resume(
         "PI_TELEMETRY": "0",
     })
 
-    # Node canonicalizes a symlinked main-module path in ``import.meta.url``.
-    # The loader's entry guard must canonicalize argv too; otherwise it returns
-    # rc=0 without reading RPC stdin, which made /tmp -> /private/tmp launches
-    # reconnect forever without reaching ready on macOS.
     loader_alias = tmp_path / "pi-controlled-loader.mjs"
     loader_alias.symlink_to(PI_CONTROLLED_LOADER)
-    first = _run_sdk_rpc(payload, cwd, environment, loader=loader_alias)
+    probed = subprocess.run(
+        [NODE or "node", str(loader_alias), "probe", json.dumps(payload)],
+        check=True, cwd=cwd, env=environment, capture_output=True, encoding="utf-8", timeout=30,
+    )
+    assert json.loads(probed.stdout)["schema"] == PI_LOADER_RECEIPT_SCHEMA
+    first = _run_sdk_rpc(payload, cwd, environment)
     assert first["state"]["success"] is True
     assert first["state"]["data"]["sessionId"] == "p23-pi-rpc-session"
     assert first["state"]["data"]["model"]["provider"] == "openai"
@@ -683,7 +678,6 @@ def test_p22_context_consumer_uses_all_three_roots_without_derivation(
         launch = pi_sdk_launch_from_runtime_context(
             context,
             trust=PiProjectTrustReceipt(cwd, repository, True),
-            mode="rpc",
             session_id="session:one",
             pi_package_root=PI_ROOT or Path("/missing"),
         )
@@ -714,72 +708,8 @@ def test_p22_context_consumer_rejects_native_root_environment_drift(
             pi_sdk_launch_from_runtime_context(
                 drifted,
                 trust=PiProjectTrustReceipt(cwd, repository, True),
-                mode="rpc",
                 session_id="session-one",
                 pi_package_root=PI_ROOT or Path("/missing"),
-            )
-    finally:
-        registry.close()
-
-
-def test_headless_pi_client_uses_p22_context_and_sdk_bridge(tmp_path: Path) -> None:
-    registry, repository, cwd, context, channel, complete = _real_p22_context(
-        tmp_path
-    )
-    try:
-        spec = HarnessLaunchSpec(
-            "pi",
-            "worker",
-            True,
-            args=("--approve",),
-            cwd=str(cwd),
-            model_provider="openai",
-            model="gpt-4o-mini",
-        )
-        client = PiRpcClient(
-            spec,
-            "p23:session",
-            command=(PI or "pi",),
-            worker_channel=channel,
-            complete_launch=complete,
-        )
-        assert client.command[0] == "node"
-        assert client.command[1] == str(PI_CONTROLLED_LOADER)
-        assert client.command[2] == "run-rpc"
-        payload = json.loads(client.command[3])
-        assert payload["projectionRoot"] == str(context.roots.projection_root)
-        assert payload["nativeRoot"] == str(context.roots.native_root)
-        assert payload["sessionRoot"] == str(context.roots.session_root)
-        assert payload["repositoryRoot"] == str(repository)
-        assert payload["sessionId"] == "p23.session"
-        assert payload["additionalExtensionPaths"] == [
-            str(PI_MOBE_EXTENSION)
-        ]
-        assert client._env == complete.environment.for_exec()
-    finally:
-        registry.close()
-
-
-def test_p2_headless_pi_refuses_missing_project_approval(tmp_path: Path) -> None:
-    registry, _repository, cwd, _context, channel, complete = _real_p22_context(
-        tmp_path
-    )
-    try:
-        spec = HarnessLaunchSpec(
-            "pi",
-            "worker",
-            True,
-            cwd=str(cwd),
-            model_provider="openai",
-            model="gpt-4o-mini",
-        )
-        with pytest.raises(ValueError, match="requires explicit --approve"):
-            PiRpcClient(
-                spec,
-                "p23-session",
-                command=(PI or "pi",),
-                worker_channel=channel,
-                complete_launch=complete,
             )
     finally:
         registry.close()

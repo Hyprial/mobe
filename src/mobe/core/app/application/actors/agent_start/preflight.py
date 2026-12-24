@@ -9,20 +9,51 @@
 #   so it never eats into the budget of the operations that follow. A
 #   member that is still running, a missed deadline, or any confirmation
 #   failure is refused with AGENT_ALREADY_RUNNING exactly as before.
+# - Windows named pipes (2026-12-24): ``Path.exists()`` calls ``os.stat()`` ->
+#   Win32 ``CreateFileW`` on ``\\.\pipe\<name>``, which opens and immediately
+#   closes a client connection (consuming a waiting server pipe instance) and
+#   raises uncaught ``OSError(winerror=231)`` on ``ERROR_PIPE_BUSY``. Named
+#   pipes vanish when the server closes its last handle, so pipe endpoints skip
+#   ``socket.exists()`` while preserving POSIX ``socket.exists()`` unchanged.
+# - A pipe has no stale state, so the liveness probe would only hide errors: it
+#   is skipped and ``terminal_list`` decides. "No member" needs a missing core
+#   pipe and no holder pipe, because holders keep members alive while a crashed
+#   core is away. A Jev start without an earlier terminal row also
+#   passes when the core pipe is proven to belong to another account (our core
+#   cannot hold that name) and no holder pipe exists. Everything else refuses.
+# - A refusal on a pipe names its case and the way out. Windows answers "access
+#   denied" both for hc running with administrator rights and for a pipe that
+#   another account closed to us, so that message names both. None advises
+#   ``hc server stop``: without this home's HC_SESSION it would stop the user's
+#   own hc instead.
+# - Codex arguments that switch approvals off stay saved and the start is
+#   refused (2026-12-24): mobe does not drop a user's setting by itself.  A new
+#   message can trigger that start with nobody watching, so the refusal is kept
+#   in ``_refused_starts`` and ``agent.list`` shows it as ``startupFailure``
+#   until the next start of the Agent or of the daemon.
 """Read member launch evidence before changing the Agent or its launch intent."""
 
 import time
 from pathlib import Path
+from shlex import quote
+from uuid import uuid4
 
 from mobe.core.runtime.harness import safe_gateway_setting
 from mobe.identity import AgentAlreadyRunning, AgentHomeError, AgentSecretStore
 from mobe.kernel import (
+    ForeignLocalIpcOwnerError,
     LIFECYCLE_WAIT_MARGIN_SECONDS,
     DaemonRequestError,
     hc_core_socket_path,
+    hc_holder_pipe_present,
     ipc_errors,
 )
-from mobe.core.app.terminals import HcClient, probe_socket_alive, terminal_errors
+from mobe.core.app.terminals import (
+    HcClient,
+    HcTransportError,
+    probe_socket_alive,
+    terminal_errors,
+)
 from mobe.core.app.terminals.supervisor.environment import (
     validate_hc_socket_paths,
 )
@@ -57,6 +88,16 @@ def requires_secret(app, agent, harness, *, logical=False):
     )
 
 
+def _codex_args_remedy(agent):
+    from mobe.core.edge.adapters.harness.codex.interface import interactive_codex_runtime_args
+
+    try:
+        interactive_codex_runtime_args(() if agent is None else agent.args_for("codex"))
+    except ValueError:
+        return f"It is saved on the Agent; remove the saved Codex arguments with 'mobe agent args clear {quote(agent.actor)} codex'"
+    return "Leave it out of this start"
+
+
 def check_codex_launch(app, spec, agent, receipt):
     """Refuse unusable merged inputs before handing a member to the terminal host."""
     from mobe.core.app.plugins import codex_plan, load_manifest
@@ -64,19 +105,26 @@ def check_codex_launch(app, spec, agent, receipt):
     from mobe.core.runtime.ports import AgentRuntimeError
     from ..harness_args import harness_args_invalid
 
+    refused = app.__dict__.setdefault("_refused_starts", {})
+    refused.pop(spec.name, None)
     try:
         interactive_codex_runtime_args(spec.args)
     except ValueError as error:
-        raise harness_args_invalid(spec.harness, error) from error
+        failure = harness_args_invalid(spec.harness, error, reason=f"{error}. {_codex_args_remedy(agent)}")
+        if agent is not None:
+            refused[spec.name] = (agent.entity_token, {
+                "operationId": f"start-refused:{uuid4().hex}", "code": failure.code,
+                "message": str(failure), "failedAtMs": time.time_ns() // 1_000_000,
+            })
+        raise failure from error
     try:
         validate_codex_member_plugins(codex_plan(load_manifest(app.mobe_home)).config_args)
     except ValueError as error:
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, 'Invalid plugin manifest for this member launch.') from error
     if spec.model_binding is not None:
         from mobe.core.app.application.model_binding.admission import select
-        from mobe.core.runtime.agent.interface import LogicalConfiguration
-        if isinstance(select(app, spec).configuration, LogicalConfiguration):
-            return
+        select(app, spec)
+        return
     try:
         preflight_member_credential(spec, agent, receipt)
     except AgentRuntimeError as error:
@@ -114,9 +162,9 @@ def _running_member_message(harnesses, row, previous_rows):
     if incumbent is None or not matches_member(row, incumbent.name, incumbent.member):
         return "Member already running."
     if not incumbent.headless:
-        return "Member already running. Use 'mobe agent tui attach' for an interactive member."
+        return "Member already running. Use 'mobe agent tui attach' to open its terminal."
     return (
-        f"Member {incumbent.member or incumbent.name} is already running on {incumbent.harness} (headless). "
+        f"Member {incumbent.member or incumbent.name} is already running on {incumbent.harness}. "
         f"Run 'mobe agent stop {incumbent.name}' before starting it again. "
         "This is not a name conflict. Only one connector can run for this member identity at a time."
     )
@@ -160,11 +208,50 @@ def _confirmed_status(harnesses, spec, confirm_deadline):
     return harnesses.status()
 
 
+def _pipe_refusal(cause, socket):
+    if isinstance(cause, FileNotFoundError):
+        return (
+            "The main process of the private terminal host has ended, but one of its terminals is still running. "
+            "Wait a few seconds and start the agent again. If this message stays, restart Windows."
+        )
+    if isinstance(cause, ForeignLocalIpcOwnerError):
+        return (
+            f"Another account on this computer holds the pipe name of the private terminal host ({socket}). "
+            "Ask an administrator to end the program that holds it, then start the agent again."
+        )
+    if isinstance(cause, PermissionError):
+        return (
+            f"The private terminal host does not accept this daemon ({socket}). "
+            "Most likely it runs with administrator rights: restart Windows, then start the daemon without them. "
+            "If this message stays, another account holds the pipe name; ask an administrator to end that program."
+        )
+    if isinstance(cause, TimeoutError):
+        return (
+            f"The private terminal host does not answer in time ({socket}). It hangs, or another account keeps its pipe busy. "
+            "Start the agent again. If this message stays, restart Windows."
+        )
+    return None
+
+
+def _pipe_terminals(socket, *, without_interactive_row):
+    try:
+        return HcClient(socket).terminal_list(all=False)
+    except HcTransportError as error:
+        absent = (FileNotFoundError, ForeignLocalIpcOwnerError) if without_interactive_row else FileNotFoundError
+        if isinstance(error.__cause__, absent) and not hc_holder_pipe_present(socket):
+            return ()
+        message = _pipe_refusal(error.__cause__, socket)
+        if message is None:
+            raise
+        raise DaemonRequestError(ipc_errors.TERMINAL_HOST_UNAVAILABLE, message) from error
+
+
 def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_deadline=None):
     if not spec.headless and requires_secret(app, agent, spec.harness, logical=logical):
         raise DaemonRequestError(
             ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
-            "Interactive launches require native authentication without injected credentials.",
+            "An Agent in a terminal cannot use a key that was entered directly. "
+            "Use Magpie or the program's own sign-in.",
         )
     if agent is not None and app._harnesses is not None:
         for row in _confirmed_status(app._harnesses, spec, confirm_deadline):
@@ -186,12 +273,17 @@ def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_dead
     if agent is None:
         return
     socket = hc_core_socket_path(app.mobe_home)
-    if not socket.exists():
+    is_named_pipe = str(socket).lower().startswith("\\\\.\\pipe\\")
+    if not is_named_pipe and not socket.exists():
         return
-    if spec.headless and all(row.headless for row in previous_rows) and not probe_socket_alive(socket):
+    without_interactive_row = spec.headless and all(row.headless for row in previous_rows)
+    if not is_named_pipe and without_interactive_row and not probe_socket_alive(socket):
         return
     with terminal_errors():
-        terminals = HcClient(socket).terminal_list(all=False)
+        if is_named_pipe:
+            terminals = _pipe_terminals(socket, without_interactive_row=without_interactive_row)
+        else:
+            terminals = HcClient(socket).terminal_list(all=False)
     for terminal in terminals:
         identity = parse_member_terminal_labels(terminal.labels)
         if (

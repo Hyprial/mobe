@@ -90,7 +90,7 @@ def test_foreign_owner_legacy_hosted_agent_cannot_start(
     with pytest.raises(expected_error) as failure:
         if method == "funnel":
             app._ipc_lifecycle_start(  # noqa: SLF001
-                "lifecycle.start", {**params, "provider": "pi", "headless": True, "cwd": "/work"},
+                "lifecycle.start", {**params, "provider": "pi", "headless": False, "cwd": "/work"},
             )
         else:
             app.handle(method, {**params, "cwd": str(tmp_path)})
@@ -816,7 +816,7 @@ def test_explicit_start_args_win_and_stored_args_are_deduplicated(
         {
             "provider": "pi",
             "name": "foo",
-            "headless": True,
+            "headless": False,
             "cwd": "/work",
             "args": ["--model", "explicit"],
         },
@@ -872,7 +872,7 @@ def test_explicit_codex_short_option_still_wins(tmp_path: Path) -> None:
         {
             "provider": "codex",
             "name": "foo",
-            "headless": True,
+            "headless": False,
             "cwd": "/work",
             "args": ["-a", "never"],
         },
@@ -923,7 +923,7 @@ def test_start_keeps_out_of_band_stored_args(
         app.agents.create("unrelated-refresh")
     app.handle(
         "agent.create",
-        {"name": "foo", "existing": "reuse", "harness": "claude", "runtime": "headless", "cwd": "/work"},
+        {"name": "foo", "existing": "reuse", "harness": "claude", "cwd": "/work"},
     )
     start_headless(app, "claude", "foo")
     assert _desired_args(app, "foo") == new
@@ -935,7 +935,7 @@ def test_invalid_stored_permission_mode_refuses_start(tmp_path: Path, args: tupl
     app.agents.create("foo", preferred_harness="claude")
     with closing(sqlite3.connect(tmp_path / "agents.sqlite3")) as database, database:
         database.execute("UPDATE agents SET harness_args = ? WHERE actor = 'foo'", (json.dumps({"claude": args}),))
-    app.handle("agent.create", {"name": "foo", "existing": "reuse", "harness": "claude", "runtime": "headless", "cwd": "/work"})
+    app.handle("agent.create", {"name": "foo", "existing": "reuse", "harness": "claude", "cwd": "/work"})
     with pytest.raises(DaemonRequestError, match="harness args are invalid") as failure:
         start_headless(app, "claude", "foo")
     assert failure.value.code == "HARNESS_ARGS_INVALID"

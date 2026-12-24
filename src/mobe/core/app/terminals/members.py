@@ -1,8 +1,4 @@
-"""Compose the private terminal host with the daemon's durable member launch rows.
-
-Where terminal Agents are not supported (Windows, #2772), ``restore_member``
-does not ask the terminal host; the launch itself then refuses with its reason.
-"""
+"""Compose the private terminal host with the daemon's durable member launch rows."""
 
 from hashlib import sha256
 import json
@@ -10,10 +6,9 @@ from threading import Lock
 
 from mobe.core.runtime.harness import reconcile_snapshot
 from mobe.core.runtime.ports import MemberTerminalKey
-from mobe.kernel import DaemonRequestError, ipc_errors, terminal_agents_supported
+from mobe.kernel import DaemonRequestError, ipc_errors, member_actor_parts, member_actor_uri, parse_agent_uri
 
 from . import HcTransportError, PrivateCoreSupervisor, load_bundled_hc_lock, terminal_errors
-from .supervisor.pair import observe_pair
 
 
 _supervisor_lock = Lock()
@@ -86,7 +81,7 @@ def shelve_member_launch(app, row, token, *, launch_binding=None):
 
 
 def restore_member(app, state, row):
-    if row.headless or row.harness not in {"claude", "pi", "codex"} or not terminal_agents_supported():
+    if row.headless or row.harness not in {"claude", "pi", "codex", "agy"}:
         return True
     agent = app.agents.get(row.name)
     token = launch_resource_token(state, row)
@@ -95,11 +90,6 @@ def restore_member(app, state, row):
     key = MemberTerminalKey(agent.agent_id, row.member or row.name, "tui")
     try:
         supervisor = member_supervisor(app)
-        if row.harness == 'codex':
-            pair = observe_pair(supervisor, key)
-            if pair.action == 'retain-stopped' and shelve_member_launch(app, row, token):
-                pair.remove(supervisor)
-            return pair.action in ('adopt', 'relaunch')
         snapshot = supervisor.member_snapshot(key)
     except (OSError, ValueError, HcTransportError):
         app._log("warn", "daemon", "member.terminal.restore_deferred", member=key.member)
@@ -115,11 +105,51 @@ def restore_member(app, state, row):
     return decision.action in ("relaunch", "adopt")
 
 
-def live_terminal_digest(app, agent_id, member, *, paired=False):
+def _ended_row(app, address):
+    """The row of a member whose program ended by itself; a stop by the user removes the row."""
+    rows = [row for row in app.desired_state.load().harnesses if app._canonical_harness_uri(row.name, row) == address]
+    return rows[0] if len(rows) == 1 and rows[0].status == "stopped" else None
+
+
+def start_ended_member(app, address):
+    try:
+        row = _ended_row(app, address)
+        if row is not None:
+            app.start_agent({"name": row.name, "member": row.member or row.name, "harness": row.harness})
+    except Exception as error:  # noqa: BLE001 - the message stays in the inbox and the next one tries again
+        app._log("warn", "daemon", "member.terminal.message_start_failed", actor=address,
+                 errorType=type(error).__name__, error=str(error)[:300])
+
+
+def message_reader(app, address):
+    """The member that reads mail sent to *address*: for an Agent's own address, the entry of its cell."""
+    agent = app.agents.get(address)
+    entry = app._harness_entry_member(agent) if agent is not None and agent.uri == address else None
+    if entry is None or entry == address:
+        return address
+    return app._agent_address(member_actor_uri(agent.actor, entry), agent.owner)
+
+
+def has_unread(app, inbox, address):
+    parsed = parse_agent_uri(address)
+    named = member_actor_parts(parsed[2]) if parsed is not None else None
+    agent = app.agents.get(named[0]) if named is not None else None
+    sources = {address} if agent is None else {address, agent.uri}
+    return any(inbox.has_pending_work(source) and message_reader(app, source) == address for source in sources)
+
+
+def announce_unread(app):
+    """Once a restore is done, a member's unread messages count as one arrival."""
+    connector = getattr(app, "_member_terminal_connector", None)
+    if connector is None or app._inbox is None:
+        return
+    for address in {app._canonical_harness_uri(row.name, row) for row in app.desired_state.load().harnesses}:
+        if has_unread(app, app._inbox, address):
+            connector.notices.arrived(address)
+
+
+def live_terminal_digest(app, agent_id, member):
     key = MemberTerminalKey(agent_id, member, "tui")
-    if paired:
-        pair = observe_pair(member_supervisor(app), key)
-        return pair.tui.spec_digest if pair.action == 'adopt' else None
     snapshot = member_supervisor(app).member_snapshot(key)
     decision = reconcile_snapshot(key, "running", snapshot)
     if decision.action != "adopt":
@@ -134,7 +164,7 @@ def _resolve_attach(app, params):
     member = params.get("member", agent.actor)
     state = app.desired_state.load()
     rows = [row for row in state.harnesses if row.name == agent.actor and (row.member or row.name) == member
-            and not row.headless and row.harness in {"claude", "pi", "codex"} and row.status == "running"]
+            and not row.headless and row.harness in {"claude", "pi", "codex", "agy"} and row.status == "running"]
     if not rows:
         return {"state": "ended"}, None
     if len(rows) != 1:
@@ -143,14 +173,10 @@ def _resolve_attach(app, params):
     token = launch_resource_token(state, row)
     key = MemberTerminalKey(agent.agent_id, member, "tui")
     supervisor = member_supervisor(app)
-    if row.harness == 'codex':
-        pair = observe_pair(supervisor, key)
-        action, observed = pair.action, pair.tui
-    else:
-        snapshot = supervisor.member_snapshot(key)
-        decision = reconcile_snapshot(key, row.status, snapshot)
-        action = decision.action
-        observed = next((item for item in snapshot or () if item.ref == decision.observed_ref), None)
+    snapshot = supervisor.member_snapshot(key)
+    decision = reconcile_snapshot(key, row.status, snapshot)
+    action = decision.action
+    observed = next((item for item in snapshot or () if item.ref == decision.observed_ref), None)
     if action == "retain-stopped":
         return {"state": "ended"}, None
     if not token or action != "adopt" or observed is None:

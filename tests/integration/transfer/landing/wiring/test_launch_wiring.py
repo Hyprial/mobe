@@ -205,7 +205,7 @@ def test_the_landed_row_is_resolved_into_a_launch_without_explicit_flags(
     try:
         assert land_in_daemon(app, bundle_dir)["ok"] is True
 
-        agent = app._ensure_agent(ACTOR, harness="pi", interactive=False)
+        agent = app._ensure_agent(ACTOR, harness="pi")
 
         assert agent is not None
         assert (agent.provider, agent.model, agent.preferred_harness) == (

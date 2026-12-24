@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from mobe import __version__
-from mobe.core.edge.adapters.harness.pi.rpc_client import PI_MOBE_EXTENSION
+from mobe.core.edge.adapters.harness.pi import PI_HARNESS_ATTACH_EXTENSION
 from mobe.kernel import (
     CHANNEL_PROTOCOL_VERSION,
     LocalIpcListener,
@@ -42,10 +42,10 @@ from mobe.kernel import (
     link_directory,
     listen_local_ipc,
 )
-from tests.daemon.harnesses.pi.connections.support import sdk_root
-from tests.daemon.harnesses.pi.extension._pi_test_support import node_environment
+from tests.daemon.harnesses.pi.extension._pi_test_support import node_environment, sdk_root
 
 NODE = shutil.which("node")
+PI_MOBE_EXTENSION = PI_HARNESS_ATTACH_EXTENSION.with_name("pi_mobe.ts")
 ATTACH_EXTENSION = PI_MOBE_EXTENSION.with_name("pi_harness_attach.ts")
 DAEMON_IPC = PI_MOBE_EXTENSION.with_name("pi_daemon_ipc.ts")
 LOCAL_IPC = PI_MOBE_EXTENSION.with_name("pi_local_ipc.ts")

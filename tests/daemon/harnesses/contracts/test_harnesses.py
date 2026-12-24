@@ -1,6 +1,5 @@
 from __future__ import annotations
-from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
-from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 
 import pytest
 
@@ -13,99 +12,17 @@ from mobe.core.runtime.harness import HarnessLauncher
 from mobe.core.runtime.harness.protocol.common import summarize_stderr
 
 
-def managed_spec(
-    harness: str,
-    *,
-    headless: bool = True,
-    args: tuple[str, ...] = (),
-    cwd: str | None = None,
-    session_ref: str | None = None,
-) -> HarnessLaunchSpec:
-    return HarnessLaunchSpec(
-        harness=harness,
-        name=f"{harness}-worker",
-        headless=headless,
-        args=args,
-        cwd=cwd,
-        session_ref=session_ref,
-    )
-
-
 def test_launcher_implements_daemon_protocol_without_concrete_dependency() -> None:
-    launcher = HarnessLauncher(actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
+    launcher = HarnessLauncher(python_delivery_gate=python_worker_delivery_gate)
 
     assert isinstance(launcher, HarnessLauncherProtocol)
 
 
-def test_default_managed_claude_launch_uses_agent_sdk_streaming_process() -> None:
-    launched = []
-
-    class FakeSdkProcess:
-        running = True
-
-        def wait_ready(self, *, timeout: float) -> bool:
-            return True
-
-        def stop(self) -> None:
-            self.running = False
-
-    process = FakeSdkProcess()
-    launcher = HarnessLauncher(
-        agent_sdk_factory=lambda spec: launched.append(spec) or process, 
-    actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
-    spec = managed_spec("claude", args=("--model", "opus"))
-
-    assert launcher.start(spec) is process
-    assert launched == [spec]
-
-
-def test_default_managed_agy_launch_uses_acp_streaming_process() -> None:
-    launched = []
-
-    class FakeAcpProcess:
-        running = True
-
-        def wait_ready(self, *, timeout: float) -> bool:
-            return True
-
-        def stop(self) -> None:
-            self.running = False
-
-    process = FakeAcpProcess()
-    launcher = HarnessLauncher(
-        acp_factory=lambda spec: launched.append(spec) or process, 
-    actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
-    spec = managed_spec("agy", args=("--model", "gemini-3.8-flash"))
-
-    assert launcher.start(spec) is process
-    assert launched == [spec]
-
-
-@pytest.mark.parametrize("harness", ["claude", "pi", "codex", "agy"])
-def test_interactive_specs_are_refused_without_spawning(harness: str) -> None:
-    def _must_not_spawn(spec: HarnessLaunchSpec):
-        raise AssertionError(f"no process may be spawned for {spec.harness}")
-
-    launcher = HarnessLauncher(
-        agent_sdk_factory=_must_not_spawn,
-        pi_rpc_factory=_must_not_spawn,
-        codex_app_server_factory=_must_not_spawn,
-        python_worker_factory=_must_not_spawn,
-        acp_factory=_must_not_spawn,
-    actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
-
-    with pytest.raises(HarnessStartError) as raised:
-        launcher.start(managed_spec(harness, headless=False))
-
-    assert "headless" in str(raised.value)
-    assert "CLI" in str(raised.value)
-
-
 def test_unknown_harness_is_refused() -> None:
-    launcher = HarnessLauncher(actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
+    launcher = HarnessLauncher(python_delivery_gate=python_worker_delivery_gate)
 
     with pytest.raises(HarnessStartError):
-        launcher.start(managed_spec("smoke-signals"))
+        launcher.start(HarnessLaunchSpec("smoke-signals", "worker"))
 
 
 def test_start_error_surfaces_bounded_last_eight_stderr_lines() -> None:
@@ -171,14 +88,6 @@ def test_start_error_redacts_authorization_schemes_and_payloads() -> None:
         assert secret not in surfaced
 
 
-def test_harness_launcher_requires_injected_delivery_gate_and_codex_versions() -> None:
+def test_harness_launcher_requires_an_injected_delivery_gate() -> None:
     with pytest.raises(TypeError, match="python_delivery_gate"):
-        HarnessLauncher(  # type: ignore[call-arg]
-            actor_host_fallback=standalone_actor_host_registry,
-            recorded_codex_versions=recorded_codex_versions,
-        )
-    with pytest.raises(TypeError, match="recorded_codex_versions"):
-        HarnessLauncher(  # type: ignore[call-arg]
-            actor_host_fallback=standalone_actor_host_registry,
-            python_delivery_gate=python_worker_delivery_gate,
-        )
+        HarnessLauncher()  # type: ignore[call-arg]

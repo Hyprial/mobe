@@ -354,10 +354,10 @@ def agent_status_row(*, with_activity: bool | None, include_user_agent: bool = F
         "runState": _RUN_STATE,
         "startupFailure": {
             "type": "object",
-            "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
+            "description": "Latest failed start for this incarnation and configuration: a compensated operation, or saved arguments the program cannot be started with. Cleared by a later lifecycle operation; not process-liveness evidence.",
             "properties": {
                 "operationId": _STRING,
-                "code": {"const": ipc_errors.HARNESS_START_FAILED},
+                "code": {"enum": [ipc_errors.HARNESS_START_FAILED, ipc_errors.HARNESS_ARGS_INVALID]},
                 "message": _STRING,
                 "failedAtMs": {"type": "integer"},
             },
@@ -368,7 +368,7 @@ def agent_status_row(*, with_activity: bool | None, include_user_agent: bool = F
         "restoreStatus": {
             "type": "string",
             "minLength": 1,
-            "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
+            "description": "Restart-restore outcome worth showing. new-session: the earlier conversation of this Agent is not continued and a new one was opened. Readers show an unknown value as it is.",
         },
         "blockReason": {"type": "string", "minLength": 1},
         "blockedAtMs": {"type": "integer"},

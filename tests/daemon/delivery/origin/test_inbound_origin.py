@@ -31,7 +31,7 @@ from tests.support.runtime.cell_delivery import AdmittingCellDelivery
 READER = {
     "provider": "pi",
     "name": "reader",
-    "headless": True,
+    "headless": False,
     "args": [],
     "ownership": "managed",
 }

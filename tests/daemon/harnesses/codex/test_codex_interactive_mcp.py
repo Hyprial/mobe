@@ -189,7 +189,7 @@ async def test_interactive_mcp_is_session_fenced(tmp_path: Path) -> None:
 def test_interactive_config_args_carry_no_session_ref() -> None:
     """The file is the only late-bound identity input: actor stays fixed."""
 
-    from mobe.core.edge.adapters.harness.codex.interface import interactive_channel_config_args
+    from mobe.core.edge.adapters.harness.codex.app_server import interactive_channel_config_args
 
     args = interactive_channel_config_args(
         actor=ACTOR,
@@ -204,7 +204,7 @@ def test_interactive_config_args_carry_no_session_ref() -> None:
 
 async def test_native_capabilities_are_backed_by_a_tool_call(tmp_path: Path) -> None:
     for capability in (Capability.PROACTIVE_SEND, Capability.TOOL_INJECTION):
-        entry = support("codex", headless=False, capability=capability)
+        entry = support("codex", capability=capability)
         assert entry is not None
         assert entry.level is SupportLevel.NATIVE
         assert entry.mechanism == "app_server"

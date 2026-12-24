@@ -17,9 +17,6 @@ import subprocess as _cli_subprocess
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 
 
-pytestmark = pytest.mark.usefixtures("terminal_agents")
-
-
 @pytest.fixture()
 def launch_rig(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]:
     mobe_home = tmp_path / "home"
@@ -92,7 +89,7 @@ def test_pi_session_id_translation_is_deterministic_and_lossless() -> None:
     assert pi_session_id("squire:alw:usrb") == "squire.alw.usrb"
     assert pi_session_id("a:b/c d") == "a.b.c.d"
     # The RPC connector consumes the same translation (one boundary, #192).
-    from mobe.core.edge.adapters.harness.pi.rpc_client import _pi_session_id
+    from mobe.core.edge.adapters.harness.pi.session import pi_session_id as _pi_session_id
 
     assert _pi_session_id is pi_session_id
 
@@ -104,6 +101,6 @@ def test_start_claude_interactive_routes_to_daemon(launch_rig: dict[str, Any], t
     )
     assert result.exit_code == 0, result.output
     assert launch_rig["daemon_calls"] == [("agent.start", {
-        "name": "cc-tui", "cwd": str(tmp_path), "harness": "claude", "mode": "interactive",
+        "name": "cc-tui", "cwd": str(tmp_path), "harness": "claude",
     })]
     assert not launch_rig["observed"]

@@ -59,7 +59,6 @@ KNOWN_NON_HOLDERS = (
     "core/domain/pac/actors/daemon.py",
     "core/app/application/wiring/services.py",
     "core/runtime/harness/streaming/failure.py",
-    "core/edge/adapters/harness/codex/carrier.py",
     "core/runtime/agent/home/effects.py",
     "core/app/processes/orphan_processes.py",
     "core/app/processes/process_owner.py",
@@ -74,7 +73,6 @@ KNOWN_NON_HOLDERS = (
     "core/edge/adapters/provider/provider_auth/actor/_authority.py",
     "core/domain/pac/routine/execution/coordinator/__init__.py",
     "core/domain/pac/routine/execution/service.py",
-    "core/runtime/harness/carrier/interactive_carrier_runtime.py",
     "core/runtime/harness/turn_delivery/turn/turn_runtime.py",
     "core/domain/pac/graphs/authority/__init__.py",
 )
@@ -165,9 +163,9 @@ def test_every_literal_engine_call_is_reported_by_the_ast_scan() -> None:
 def test_real_tree_mutation_turns_the_gate_red(tmp_path: Path) -> None:
     tree = tmp_path / "mobe"
     shutil.copytree(SRC, tree, ignore=shutil.ignore_patterns("__pycache__", "_gui", "*.pyc"))
-    carrier = tree / "core/edge/adapters/harness/codex/carrier.py"
-    carrier.write_text(
-        carrier.read_text(encoding="utf-8")
+    owner = tree / "core/app/processes/process_owner.py"
+    owner.write_text(
+        owner.read_text(encoding="utf-8")
         + "\n\ndef _mutant() -> object:\n"
         "    from mobe.kernel import EffectLane\n\n"
         "    return EffectLane(capacity=1)\n",
@@ -183,7 +181,7 @@ def test_real_tree_mutation_turns_the_gate_red(tmp_path: Path) -> None:
     )
     violations = scan_actor_boundaries(tree)
     assert {(item.rule, item.path) for item in violations} == {
-        ("engine-holding", "src/mobe/core/edge/adapters/harness/codex/carrier.py"),
+        ("engine-holding", "src/mobe/core/app/processes/process_owner.py"),
         ("engine-holding", "src/mobe/core/domain/pac/graphs/authority/__init__.py"),
     }
 

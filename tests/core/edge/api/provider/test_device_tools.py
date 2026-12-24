@@ -56,9 +56,15 @@ def test_read_only_probe_separates_compatibility_and_gateway(monkeypatch):
     assert gateway["version"] == "0.1.5692" and gateway["service"] == "stopped"
     assert gateway["compatibility"] == "supported"
     assert tools.inspect("magpie")["compatibility"] == "unsupported"
-    assert tools.inspect("pi")["compatibility"] == "unsupported"
+    assert tools.inspect("pi")["compatibility"] == "unknown"
     result = tools.inspect("codex")
     assert result["state"] == "failed" and "secret" not in str(result)
+
+
+@pytest.mark.parametrize("tool", ["pi", "codex", "claude", "agy"])
+@pytest.mark.parametrize("version", ["0.85.1", "1.9.0", "1.11.0", "99.0.0"])
+def test_no_version_of_an_engine_is_called_unsupported(tool, version):
+    assert tools.compatibility(tool, version) == "unknown"
 
 
 @pytest.fixture

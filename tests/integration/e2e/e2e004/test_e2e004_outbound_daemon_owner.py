@@ -94,7 +94,7 @@ def test_outbound_sender_is_a_daemon_started_member_in_the_attachment_cwd(
     personality = Path(create[create.index("--config") + 1])
     assert (personality / "native" / "codex" / "config.toml").is_file()
     [start] = [command for command in commands if command[:2] == ("agent", "start")]
-    assert start[2] == "codex" and "--headless" in start
+    assert start[2] == "codex" and "--headless" not in start
     assert start[start.index("--name") + 1] == runner.OUTBOUND_SENDER
     cwd = Path(start[start.index("--cwd") + 1])
     assert cwd == (tmp_path / "outbound-workspace").resolve()

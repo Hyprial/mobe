@@ -27,7 +27,7 @@ import { createAgentPorts } from '../../../src/features/agents/impl/ports/agent-
 const binding: AgentModelBinding = {
   bindingRef: 'b-1',
   bindingRevision: 3,
-  configuration: { harness: 'pi', mode: 'headless', model: 'gpt-x', intentDigest: 'sha256:aa' },
+  configuration: { harness: 'pi', model: 'gpt-x', intentDigest: 'sha256:aa' },
 };
 
 function status(overrides: Partial<AgentModelStatus> = {}): AgentModelStatus {
@@ -46,7 +46,7 @@ describe('modelBindingStateOf', () => {
   it('reads a binding as configured', () => {
     expect(modelBindingStateOf(status())).toEqual({
       kind: 'configured',
-      configuration: { harness: 'pi', mode: 'headless', model: 'gpt-x' },
+      configuration: { harness: 'pi', model: 'gpt-x' },
       bindingRevision: 3,
     });
   });
@@ -87,7 +87,7 @@ describe('modelListStateOf', () => {
     expect(modelListStateOf({ state: 'pending', binding })).toEqual({ kind: 'configuring', operationId: null });
     expect(modelListStateOf({ state: 'configured', binding })).toEqual({
       kind: 'configured',
-      configuration: { harness: 'pi', mode: 'headless', model: 'gpt-x' },
+      configuration: { harness: 'pi', model: 'gpt-x' },
       bindingRevision: 3,
     });
     expect(modelListStateOf({ state: 'configured', binding: null })).toEqual({ kind: 'unbound' });
@@ -185,7 +185,7 @@ describe('model binding ports', () => {
     expect(readMember).toBeDefined();
     expect(configureMember).toBeDefined();
     const target = { name: 'worker', member: 'member-example', operationId: 'configure-example' };
-    const selection = { harness: 'pi', mode: 'headless', model: 'group/work' } as const;
+    const selection = { harness: 'pi', model: 'group/work' } as const;
     const result = await configureMember!({ ...target, expectedBindingRevision: 0, expectedCellRevision: 1, configuration: selection });
     expect(result).toMatchObject({
       member: target.member, binding: { bindingRevision: 1, configuration: { ...selection, schemaVersion: 2 } },
@@ -201,8 +201,8 @@ describe('model binding ports', () => {
     const { readMember } = createAgentPorts(bootstrap.connection).model;
     expect(readMember).toBeDefined();
     const stored = await readMember!({ name: 'worker', member: 'member-example', operationId: 'configure-example' });
-    expect(stored.binding?.configuration).toMatchObject({ authKind: 'connection', harness: 'pi', mode: 'headless', model: 'hy4-flash' });
-    expect(modelBindingStateOf(stored)).toMatchObject({ kind: 'configured', configuration: { harness: 'pi', mode: 'headless', model: 'hy4-flash' } });
+    expect(stored.binding?.configuration).toMatchObject({ authKind: 'connection', harness: 'pi', model: 'hy4-flash' });
+    expect(modelBindingStateOf(stored)).toMatchObject({ kind: 'configured', configuration: { harness: 'pi', model: 'hy4-flash' } });
   });
 
   it('needs status and configure capabilities with no model catalog', () => {
@@ -215,12 +215,12 @@ describe('model binding ports', () => {
 });
 
 describe('modelConfigureRequest', () => {
-  const pi = { harness: 'pi', mode: 'interactive', model: '  gateway/model  ' } as const;
+  const pi = { harness: 'pi', model: '  gateway/model  ' } as const;
 
   it('uses both observed revisions and preserves the ID text apart from surrounding whitespace', () => {
     expect(modelConfigureRequest('a.1', 'worker', 'op', status(), pi)).toEqual({
       name: 'a.1', member: 'worker', operationId: 'op', expectedBindingRevision: 3, expectedCellRevision: 7,
-      configuration: { harness: 'pi', mode: 'interactive', model: 'gateway/model' },
+      configuration: { harness: 'pi', model: 'gateway/model' },
     });
   });
 
@@ -237,18 +237,9 @@ describe('model configuration validation refusals', () => {
     ['SERVICE_UNAVAILABLE', 'gateway-unavailable', '暂时无法读取模型目录，请稍后重试。'],
     ['MODEL_CONFIGURATION_INVALID', 'invalid-selection', '模型 ID 无效。Jev 请使用实例限定 ID，例如 typesafe/jev-latest。'],
     ['SERVICE_UNAVAILABLE', 'gateway-refused', '网关拒绝了模型设置。（网关状态 403）'],
-    ['INVALID_ARGUMENT', '', '请填写 harness、运行方式和模型 ID。'],
+    ['INVALID_ARGUMENT', '', '请填写 harness 和模型 ID。'],
   ])('distinguishes %s / %s', (code, reason, text) => {
     const error = new AgentRequestError(code, 'raw gateway message', 'dispatched', { phase: 'validate', reason, gatewayStatus: 403 });
-    expect(modelBindingStatusText(modelBindingFailureOf(error))).toBe(text);
-  });
-
-  it.each([
-    ['Windows does not support terminal Agents yet. Use background (headless) mode.', 'Windows 上的 Agent 只能用后台方式运行。请在成员页签把运行方式改成 headless（后台）。'],
-    ['MODEL_COMBINATION_UNSUPPORTED: admission/mode', '所选模型或运行方式与这个 harness 不兼容，未执行。'],
-  ])('saving terminal mode refused with "%s"', (message, text) => {
-    const error = new AgentRequestError('MODEL_COMBINATION_UNSUPPORTED', message, 'dispatched', { phase: 'admission', reason: 'mode' });
-    expect(modelBindingFailureOf(error)).toMatchObject({ kind: 'failed', sameOperation: false });
     expect(modelBindingStatusText(modelBindingFailureOf(error))).toBe(text);
   });
 

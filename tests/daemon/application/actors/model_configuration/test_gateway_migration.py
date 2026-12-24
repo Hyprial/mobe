@@ -31,8 +31,8 @@ def case(tmp_path, setup):
     app.owner = agent.owner = 'owner'
     agent.uri = 'member'
     app.model_provider = Provider()
-    runtime, _ = gateway_binding(app, {'name': agent.actor}, supports=lambda *_: True)
-    selection = {'harness': 'codex', 'mode': 'headless', 'model': 'group/work'}
+    runtime, _ = gateway_binding(app, {'name': agent.actor}, supports=lambda _harness: True)
+    selection = {'harness': 'codex', 'model': 'group/work'}
     runtime.configure_selection('initial', 0, 1, selection)
     spec = pin(app, HarnessLaunchSpec('codex', agent.actor, True, cwd=str(tmp_path)))
 

@@ -15,28 +15,12 @@ def obj(properties, required=None):
             "additionalProperties": False}
 
 
-CONFIGURATION = obj({
-    "authKind": {"const": "connection"}, "model": TEXT,
-    "harness": {"enum": ["pi", "claude", "codex"]},
-    "mode": {"enum": ["headless", "interactive"]},
-    "connectionRef": TEXT, "configRevision": POSITIVE,
-})
-SAVED_CONFIGURATION = obj({
-    **CONFIGURATION["properties"],
-    "intentDigest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-})
-JEV_SELECTION = obj({"harness": {"const": "jev"}, "mode": {"const": "headless"}, "model": TEXT})
-LOGICAL_SELECTION = obj({key: CONFIGURATION["properties"][key] for key in ("harness", "mode", "model")})
-
-
-def saved_selection(selection):
-    return obj({**selection["properties"], "schemaVersion": {"const": 2},
-                "intentDigest": SAVED_CONFIGURATION["properties"]["intentDigest"]})
-
-
+SELECTION = obj({"harness": {"enum": ["pi", "claude", "codex", "jev"]}, "model": TEXT})
+SAVED_SELECTION = obj({**SELECTION["properties"], "schemaVersion": {"const": 2},
+                       "intentDigest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}})
 TARGET = {"name": TEXT, "member": TEXT, "operationId": TEXT}
 CONFIGURE_PARAMS = obj({**TARGET, "expectedBindingRevision": REVISION,
-    "expectedCellRevision": POSITIVE, "configuration": {"oneOf": [CONFIGURATION, JEV_SELECTION, LOGICAL_SELECTION]}},
+    "expectedCellRevision": POSITIVE, "configuration": SELECTION},
     ["name", "operationId", "expectedBindingRevision", "expectedCellRevision", "configuration"])
 CANCEL_PARAMS = obj({**TARGET, "expectedBindingRevision": REVISION},
                     ["name", "operationId", "expectedBindingRevision"])
@@ -51,8 +35,7 @@ OPERATION = obj({
 RESULT = obj({
     "ok": {"const": True}, "agentId": TEXT, "member": TEXT,
     "binding": {"anyOf": [{"type": "null"}, obj({"bindingRef": TEXT,
-        "bindingRevision": POSITIVE, "configuration": {"oneOf": [
-            SAVED_CONFIGURATION, saved_selection(JEV_SELECTION), saved_selection(LOGICAL_SELECTION)]}})]},
+        "bindingRevision": POSITIVE, "configuration": SAVED_SELECTION})]},
     "operation": {"anyOf": [{"type": "null"}, OPERATION]},
     "cell": obj({"cellId": TEXT, "revision": NULL_REVISION,
                  "intentMatches": {"type": ["boolean", "null"]}}),
@@ -62,18 +45,16 @@ ERRORS = tuple(MethodError(code) for code in (
     codes.INVALID_ARGUMENT, codes.CALLER_NOT_AUTHORIZED, codes.LOCAL_OPERATOR_REQUIRED, codes.TARGET_NOT_AUTHORIZED,
     codes.AGENT_NOT_FOUND, codes.USER_AGENT_IMMUTABLE, codes.ORG_SOURCE_UNREACHABLE,
     codes.DAEMON_ERROR,
-)) + (MethodError(codes.MODEL_CONFIGURATION_INVALID, {**obj({"phase": TEXT, "reason": TEXT}), "oneOf": [
-    obj({"phase": {"const": "validate"}, "reason": {"enum": ["invalid-connection", "invalid-selection", "operation-limit-setting"]}}),
-    obj({"phase": {"const": "bind"}, "reason": {"const": "binding-format"}}),
-]}),) + tuple(MethodError(code, obj({"phase": {"const": phase}, "reason": {"enum": reasons}}))
+)) + (MethodError(codes.MODEL_CONFIGURATION_INVALID, obj({
+    "phase": {"const": "validate"}, "reason": {"enum": ["invalid-connection", "invalid-selection", "operation-limit-setting"]},
+})),) + tuple(MethodError(code, obj({"phase": {"const": phase}, "reason": {"enum": reasons}}))
     for code, phase, reasons in (
         (codes.MODEL_CONFIGURATION_CONFLICT, "bind", ["revision-mismatch", "cell-revision-mismatch",
             "cell-intent-mismatch", "operation-digest-mismatch", "operation-already-completed",
             "agent-incarnation-changed"]),
         (codes.MODEL_CONFIGURATION_INCOMPLETE, "bind", ["state-unreadable", "destroy-cleanup-pending",
             "operation-in-progress", "cell-outcome-unknown", "coordination-unavailable"]),
-        (codes.MODEL_AUTH_UNAVAILABLE, "authorize", ["missing", "revoked", "unreadable", "ambiguous"]),
-        (codes.MODEL_COMBINATION_UNSUPPORTED, "admission", ["runtime-option", "mode"]),
+        (codes.MODEL_COMBINATION_UNSUPPORTED, "admission", ["runtime-option"]),
         (codes.MODEL_OPERATION_CAPACITY_EXCEEDED, "bind", ["operation-capacity"]),
     ))
 

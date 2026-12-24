@@ -12,26 +12,17 @@ claude.fresh-session-id was BLOCKED every night.
 """
 
 from __future__ import annotations
-from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 
-import asyncio
-import sys
 from pathlib import Path
 
 import pytest
 
 from mobe.core.domain.cells.kinds.agent import AgentRegistry
 from mobe.core.runtime.agent.home.environment import (
-    ChildEnvironmentLaunch,
-    CompleteChildEnvironment,
     apply_runtime_environment_profile,
     compose_worker_child_launch,
     whitelist_replacement_environment,
 )
-from mobe.kernel import HarnessLaunchSpec
-from mobe.core.edge.adapters.harness.agent_sdk import IsolatedAgentSdkClient
-from mobe.core.edge.adapters.harness.codex.client import CodexAppServerClient
-from mobe.core.edge.adapters.harness.pi.rpc_client import PiRpcClient
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
 
 ROOTS = {
@@ -39,30 +30,6 @@ ROOTS = {
     "CODEX_HOME": "/Users/ci/.codex-ci",
     "PI_CODING_AGENT_DIR": "/Users/ci/.pi-ci/agent",
 }
-
-
-def _p1_launch(
-    name: str, value: Path, extra: dict[str, str] | None = None
-) -> ChildEnvironmentLaunch:
-    values = {
-        "HOME": str(value.parent / "home"),
-        "PATH": "/usr/bin:/bin",
-        name: str(value),
-        **(extra or {}),
-    }
-    return ChildEnvironmentLaunch(
-        environment=CompleteChildEnvironment(tuple(sorted(values.items()))),
-        actor="agent:roots:node:worker",
-    )
-
-
-def _spec(harness: str, tmp_path: Path) -> HarnessLaunchSpec:
-    return HarnessLaunchSpec(
-        harness=harness,
-        name=f"{harness}-worker",
-        headless=True,
-        cwd=str(tmp_path),
-    )
 
 
 def _compose(tmp_path: Path, environ: dict[str, str]) -> dict[str, str]:
@@ -130,77 +97,3 @@ def test_p2_profile_still_owns_the_config_roots() -> None:
     assert environment["CLAUDE_CONFIG_DIR"] == "/agents/worker/native/claude"
     assert "CODEX_HOME" not in environment
     assert "PI_CODING_AGENT_DIR" not in environment
-
-
-def test_p1_codex_launch_uses_the_operator_inherited_root(tmp_path: Path) -> None:
-    native_root = tmp_path / "codex-operator-home"
-    native_root.mkdir(mode=0o700)
-    launch = _p1_launch("CODEX_HOME", native_root)
-
-    class ProcessGroup:
-        def register(self, _pid: int) -> None:
-            return None
-
-        def exists(self, _pid: int) -> bool:
-            return False
-
-        def release_if_gone(self, _pid: int) -> bool:
-            return True
-
-        def signal(self, _pid: int, _signum: int) -> None:
-            return None
-
-    client = CodexAppServerClient(
-        _spec("codex", tmp_path),
-        command=(
-            sys.executable,
-            str(Path(__file__).resolve().parents[3] / 'tests/fixtures/harnesses/fake_codex_app_server.py'),
-        ),
-        process_group=ProcessGroup(),  # type: ignore[arg-type]
-        complete_launch=launch,
-    recorded_codex_versions=recorded_codex_versions)
-
-    assert client._spawn_environment()["CODEX_HOME"] == str(native_root)
-    assert client._native_root == native_root
-    assert client._session_root == native_root / "sessions"
-
-    async def start() -> None:
-        async with client:
-            assert client.session_ref == "codex-thread-1"
-
-    asyncio.run(start())
-
-
-def test_p1_claude_launch_uses_the_agent_native_root(tmp_path: Path) -> None:
-    agent_home = tmp_path / "claude-agent-home"
-    agent_home.mkdir(mode=0o700)
-    native_root = agent_home / "secrets" / "native" / "claude"
-    launch = _p1_launch(
-        "CLAUDE_CONFIG_DIR",
-        native_root,
-        extra={"MOBE_AGENT_DIR": str(agent_home), "ANTHROPIC_API_KEY": "test"},
-    )
-
-    client = IsolatedAgentSdkClient(
-        _spec("claude", tmp_path),
-        worker_command=("/fake/claude-worker",),
-        session_id="session-1",
-        complete_launch=launch,
-    )
-
-    assert client._runtime_context is None
-    assert client._env["CLAUDE_CONFIG_DIR"] == str(native_root)
-
-
-def test_p1_pi_launch_uses_the_operator_inherited_root(tmp_path: Path) -> None:
-    native_root = tmp_path / "pi-operator-home"
-    launch = _p1_launch("PI_CODING_AGENT_DIR", native_root)
-
-    client = PiRpcClient(
-        _spec("pi", tmp_path),
-        "session-1",
-        command=("/fake/pi",),
-        complete_launch=launch,
-    )
-
-    assert client._spawn_environment()["PI_CODING_AGENT_DIR"] == str(native_root)

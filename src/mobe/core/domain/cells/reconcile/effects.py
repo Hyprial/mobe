@@ -51,7 +51,7 @@ from typing import Protocol
 
 from mobe.core.domain.cells.ports import MemberTurnSet
 from mobe.core.domain.cells.structure import StructureMember
-from mobe.kernel import HarnessLaunchSpec
+from mobe.kernel import WORKER_HARNESS, HarnessLaunchSpec
 
 from .policy import (
     REASON_POLICY_UNSUPPORTED,
@@ -104,7 +104,6 @@ class LocalMemberLaunchFacts:
     held: bool = False
     model_binding: Mapping[str, object] | None = None
     binding_error: str | None = None
-    headless: bool = True
     waived_deny: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
@@ -120,7 +119,7 @@ class LocalMemberFactsPort(Protocol):
     def facts_for(self, agent_id: str, member: str) -> LocalMemberLaunchFacts | None: ...
 
     def turns_for(self, spec: DesiredMemberSpec) -> MemberTurnSet | None:
-        return MemberTurnSet() if spec.harness == "claude" and not spec.headless else None
+        return MemberTurnSet() if spec.harness == "claude" else None
 
 
 class DictLocalMemberFacts(LocalMemberFactsPort):
@@ -153,7 +152,6 @@ class DesiredMemberSpec:
     base_digest: str = ""
     launch_member: str | None = None
     model_binding: Mapping[str, object] | None = None
-    headless: bool = True
 
     def __post_init__(self) -> None:
         if self.model_binding is not None:
@@ -172,7 +170,6 @@ class DesiredMemberSpec:
             harness=self.harness,
             name=agent_actor,
             member=self.launch_member_name,
-            headless=self.headless,
             args=self.args,
             cwd=self.cwd,
             command=self.command,
@@ -196,9 +193,12 @@ def compute_member_config_digest(
     env_ref: str | None,
     policy_digest: str | None = None,
     model_binding: Mapping[str, object] | None = None,
-    headless: bool = True,
 ) -> str:
-    """Hash resolved member configuration, preserving the legacy headless payload."""
+    """Hash resolved member configuration.
+
+    ``mode`` stays in the hash: running terminals carry a digest with it, and
+    without it each of them would restart once.
+    """
 
     payload = {
         "agentId": agent_id,
@@ -213,7 +213,7 @@ def compute_member_config_digest(
         "envRef": env_ref,
         "policyDigest": policy_digest,
     }
-    if not headless:
+    if harness != WORKER_HARNESS:
         payload["mode"] = "interactive"
     if model_binding is not None:
         payload["modelBinding"] = dict(model_binding)
@@ -248,7 +248,7 @@ def resolve_member_desired_spec(
     model = doc_member.model if doc_member.model is not None else facts.model
     policy = resolve_member_policy(
         harness, doc_member.allow, doc_member.deny,
-        headless=facts.headless, waived_deny=facts.waived_deny,
+        waived_deny=facts.waived_deny,
     )
     if policy is not None and not supports_policy(harness):
         return None, f"{REASON_POLICY_UNSUPPORTED}:{doc_member.name}:{harness}"
@@ -264,7 +264,6 @@ def resolve_member_desired_spec(
         "approval": facts.approval,
         "env_ref": facts.env_ref,
         "model_binding": facts.model_binding,
-        "headless": facts.headless,
     }
     policy_digest = policy.digest if policy is not None else None
     digest = compute_member_config_digest(**launch, policy_digest=policy_digest)
@@ -286,7 +285,6 @@ def resolve_member_desired_spec(
             base_digest=compute_member_config_digest(**launch),
             launch_member=facts.launch_member,
             model_binding=facts.model_binding,
-            headless=facts.headless,
         ),
         None,
     )

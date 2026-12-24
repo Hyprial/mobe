@@ -104,15 +104,15 @@ def strict_resume(
     )
 
 
-def require_resumable_harness(harness: str, headless: bool) -> None:
-    """Refuse a harness or entrypoint that cannot resume a session."""
+def require_resumable_harness(harness: str) -> None:
+    """Refuse a harness that cannot resume a session."""
 
     if harness not in RESUMABLE_HARNESSES:
         raise DaemonRequestError(
             ipc_errors.INVALID_ARGUMENT,
             f"resuming a session is supported for "
             f"{', '.join(sorted(RESUMABLE_HARNESSES))} only, not "
-            f"{harness}{'' if headless else ' (interactive)'}",
+            f"{harness}",
         )
 
 
@@ -120,7 +120,6 @@ def require_resumable_session(
     *,
     harness: str,
     name: str,
-    headless: bool,
     cwd: str,
     session_ref: str,
     home: Path,
@@ -142,7 +141,7 @@ def require_resumable_session(
         pi_session_file,
     )
 
-    require_resumable_harness(harness, headless)
+    require_resumable_harness(harness)
     try:
         if runtime_context is None and harness == "pi" and pi_agent_dir:
             located = pi_session_file(Path(pi_agent_dir).expanduser(), cwd, session_ref)

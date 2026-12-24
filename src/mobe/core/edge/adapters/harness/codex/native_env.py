@@ -7,48 +7,32 @@
 #   (<agent_home>/state/sessions/codex) outside secrets/native/codex.
 # - Replaced CODEX_HOME/sessions symlink_to + is_symlink checks with
 #   manysys.link_directory, manysys.is_directory_link, and
-#   manysys.path_is_reparse (POSIX symlink, Windows unprivileged NTFS junction),
-#   and taught _verify_codex_native_inventory to validate the sessions reparse
-#   point without traversing into session_root or admitting unauthorized
-#   junctions.
-# - 2026-12-09: codex-cli 0.171 writes session_index.jsonl (thread id, title
-#   and update time) plus its .lock at the native root after the first turn.
-#   Both are runtime state like history.jsonl, so they are admitted by exact
-#   name; without them every relaunch after one turn was refused.
-# - 2026-12-21 (#1663): codex-cli 0.178.0 on macOS, measured with a real
-#   stop and start after one turn, leaves turn_metadata_<n>.sqlite (plus -shm
-#   and -wal) at the native root and tmp/arg0-macos/codex-arg0<6 characters>/
-#   holding .lock, apply_patch and applypatch. Both are runtime state. The
-#   macOS directory takes the same six-character name and the same alias
-#   target check as arg0-linux; other names stay refused. No file in this
-#   repository tracks the Codex version in use, so these names must be
-#   rechecked by hand on every Codex upgrade (KP-480).
-# - 2026-12-24 (#2577): codex-cli 0.144.4 on macOS writes .personality_migration,
-#   a marker whose content is "v1". Admitted by exact name; links stay refused.
-# - 2026-12-24 (#2602): Codex trusts the work folder by itself in config.toml.
-#   ``is_codex_written_config`` admits only that entry and the screen-reader
-#   setting; the file must be private and at most _CODEX_WRITTEN_CONFIG_BYTES.
+#   manysys.path_is_reparse (POSIX symlink, Windows unprivileged NTFS junction).
+# - 2026-12-24 (#2639, docs/design/hc-only-agents/design.md section 4.1): the
+#   rest of CODEX_HOME belongs to Codex and the user. mobe no longer lists,
+#   compares or refuses it; the lists of admitted Codex files are gone. Only the
+#   daemon's first preparation writes mobe's own files (projection/files.py).
+#   A later one checks just the roots and the sessions link, because another
+#   member of the same Agent may already run in this home.
+# - The sessions link is made before the files are written. A source file under
+#   ``sessions/`` is then refused as going through a link, and a source file named
+#   ``sessions`` as having a folder in its place.
 """Codex agent-home projection, native-load validation, thread config
 and turn-result parsing helpers."""
 from __future__ import annotations
 
 
-import functools
-import hashlib
 import os
-import re
 import stat
 import subprocess
 import sys as sys
 from dataclasses import replace
 from collections.abc import Mapping
-from collections.abc import Callable
 from pathlib import Path
 
 from mobe.core.runtime.ports.interface import (
     AgentRuntimeContext,
     AgentRuntimeNotice,
-    ConfigProjectionReceipt,
     SharedCredentialBinding,
     WorkerChannel,
     native_secrets_root,
@@ -57,13 +41,8 @@ from mobe.core.runtime.ports.interface import (
     verify_native_projection,
     whitelist_replacement_environment,
 )
-from mobe.kernel import PrivateAccessUnsupported, harden_private_path, manysys, read_private_file
+from mobe.kernel import PrivateAccessUnsupported, harden_private_path, manysys
 
-from mobe.core.edge.adapters.harness.codex.process import (
-    CodexExecutableResolutionError,
-    codex_launch_executables,
-    resolve_codex_executable,
-)
 from mobe.core.edge.adapters.harness.codex.launch.validation import (
     CodexNativeLoadEvidence as CodexNativeLoadEvidence,
 )
@@ -73,57 +52,8 @@ from mobe.core.edge.adapters.harness.codex.launch.validation import (
 from mobe.core.edge.adapters.harness.codex.projection import (
     CodexAgentHomeError,
     codex_projection_body_for_model_vendor,
-    codex_projection_item_matches,
-    is_codex_written_config,
     private_directory as _private_directory,
-    write_or_verify_projection_file as _write_or_verify_projection_file,
-)
-
-_CODEX_MUTABLE_ROOT_FILE = re.compile(
-    r"(?:state|logs|goals|memories|queue|thread_history|turn_metadata)_\d+\.sqlite(?:-shm|-wal)?\Z"
-)
-
-# Codex 0.157+ keeps an arg0 dispatch directory in CODEX_HOME across runs:
-# one regular .lock file plus alias symlinks that resolve to the executable
-# this daemon launches. Linux adds ``codex-linux-sandbox`` on top of the three
-# aliases seen on macOS. Anything else under tmp/ stays refused.
-_CODEX_ARG0_ENTRY = re.compile(r"tmp/(?:arg0/codex-arg0[A-Za-z0-9]+|arg0-(?:linux|macos)/codex-arg0[A-Za-z0-9]{6})/(?P<name>[^/]+)\Z")
-_CODEX_WRITTEN_CONFIG_BYTES = 64 * 1024
-_CODEX_TUI_REFERENCE = re.compile(r'tui-thread-reference-capabilities/[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\Z', re.ASCII)
-_CODEX_ARG0_ALIASES = frozenset(
-    {"apply_patch", "applypatch", "codex-execve-wrapper", "codex-linux-sandbox"}
-)
-_CODEX_MUTABLE_FILES = frozenset(
-    {
-        ".personality_migration",
-        ".sandbox_migration",
-        # Codex SQLite housekeeping lock, not a personality/config input.
-        ".sqlite-maintenance.lock",
-        "app-server-control/app-server-startup.lock",
-        "auth.json",
-        "history.jsonl",
-        "installation_id",
-        # Codex refreshes this account/version-scoped model catalog after boot.
-        # It is codex runtime state, not an agent-authored personality item.
-        "models_cache.json",
-        "session_index.jsonl",
-        "session_index.jsonl.lock",
-        "version.json",
-    }
-)
-
-_CODEX_MUTABLE_PREFIXES = (
-    ".tmp/",
-    "archived_sessions/",
-    # Codex-written caches.  These carry no personality projection; the
-    # projected config files keep their own byte/drift verification below.
-    "cache/",
-    "log/",
-    "logs/",
-    "plugins/",
-    "shell_snapshots/",
-    "skills/.system/",
-    "thread-writer-locks/",
+    write_codex_files,
 )
 
 def preflight_member_credential(spec, agent, receipt):
@@ -137,13 +67,6 @@ def preflight_member_credential(spec, agent, receipt):
     preflight_codex_credential(native_root=root, actor=agent.actor, model_provider=spec.model_provider, shared_credential=binding)
 
 
-def _allowed_codex_mutable_file(relative: str) -> bool:
-    return (
-        relative in _CODEX_MUTABLE_FILES
-        or _CODEX_MUTABLE_ROOT_FILE.fullmatch(relative) is not None
-        or relative.startswith(_CODEX_MUTABLE_PREFIXES)
-    )
-
 def _is_valid_sessions_link(sessions: Path, session_root: Path) -> bool:
     if not manysys.is_directory_link(sessions):
         return False
@@ -153,115 +76,14 @@ def _is_valid_sessions_link(sessions: Path, session_root: Path) -> bool:
         return False
 
 
-def _verify_codex_native_inventory(
-    native_root: Path,
-    *,
-    expected: frozenset[str],
-    session_root: Path,
-    codex_executable: Path | Callable[[], Path],
-    shared_credential: SharedCredentialBinding | None = None,
-) -> None:
-    launched = functools.cache(
-        (lambda: codex_executable) if isinstance(codex_executable, Path) else codex_executable
-    )
-    acceptable = functools.cache(lambda: codex_launch_executables(launched()))
-    stack = [native_root]
-    while stack:
-        directory = stack.pop()
-        try:
-            entries = list(os.scandir(directory))
-        except OSError as error:
-            raise CodexAgentHomeError(
-                f"cannot scan Codex native root at {directory.name}"
-            ) from error
-        for entry in entries:
-            candidate = Path(entry.path)
-            relative = candidate.relative_to(native_root).as_posix()
-            try:
-                metadata = entry.stat(follow_symlinks=False)
-            except OSError as error:
-                raise CodexAgentHomeError(
-                    f"cannot inspect Codex native item {relative}"
-                ) from error
-            arg0 = _CODEX_ARG0_ENTRY.fullmatch(relative)
-            if stat.S_ISLNK(metadata.st_mode):
-                if (
-                    shared_credential is not None
-                    and candidate == shared_credential.native_path
-                ):
-                    validate_shared_credential_binding(shared_credential)
-                    continue
-                if arg0 is not None and arg0.group("name") in _CODEX_ARG0_ALIASES:
-                    try:
-                        link = Path(os.readlink(candidate))
-                    except OSError as error:
-                        raise CodexAgentHomeError(f"Codex arg0 alias {relative} cannot be read") from error
-                    try:
-                        target = link.resolve(strict=True) if link.is_absolute() else None
-                    except (OSError, RuntimeError):
-                        target = None
-                    try:
-                        expected_target = launched()
-                    except CodexExecutableResolutionError as error:
-                        raise CodexAgentHomeError(
-                            f"Codex arg0 alias {relative} -> {link} is refused: {error}"
-                        ) from error
-                    if target is not None and target in acceptable():
-                        continue
-                    raise CodexAgentHomeError(
-                        f"Codex arg0 alias {relative} -> {link} is an unauthorized "
-                        f"symbolic link; it must be an absolute link to {expected_target}"
-                    )
-                if relative != "sessions" or not _is_valid_sessions_link(candidate, session_root):
-                    raise CodexAgentHomeError(
-                        f"Codex native item {relative} is an unauthorized symbolic link"
-                    )
-                continue
-            if manysys.path_is_reparse(metadata):
-                if relative != "sessions" or not _is_valid_sessions_link(candidate, session_root):
-                    raise CodexAgentHomeError(
-                        f"Codex native item {relative} is an unauthorized symbolic link"
-                    )
-                continue
-            if stat.S_ISDIR(metadata.st_mode):
-                if _CODEX_MUTABLE_ROOT_FILE.fullmatch(relative):
-                    raise CodexAgentHomeError(
-                        f"Codex native database {relative} is not a regular file"
-                    )
-                stack.append(candidate)
-                continue
-            if not stat.S_ISREG(metadata.st_mode):
-                raise CodexAgentHomeError(
-                    f"Codex native item {relative} is not a regular file"
-                )
-            if _CODEX_TUI_REFERENCE.fullmatch(relative) and metadata.st_size == 0 and metadata.st_nlink == 1:
-                continue
-            if arg0 is not None and arg0.group("name") == ".lock":
-                continue
-            if relative not in expected and not _allowed_codex_mutable_file(relative):
-                if relative == 'config.toml' and metadata.st_size <= _CODEX_WRITTEN_CONFIG_BYTES:
-                    try:
-                        body, _ = read_private_file(candidate, max_bytes=_CODEX_WRITTEN_CONFIG_BYTES)
-                    except (OSError, PrivateAccessUnsupported) as error:
-                        raise CodexAgentHomeError('Codex native config.toml is not private') from error
-                    if is_codex_written_config(body):
-                        continue
-                raise CodexAgentHomeError(
-                    f"Codex native root contains unprojected personality item {relative}"
-                )
-
 def prepare_codex_runtime_roots(
     *,
     projection_root: Path,
     native_root: Path,
     session_root: Path,
-    codex_executable: Path | Callable[[], Path],
-    receipt: ConfigProjectionReceipt | None = None,
-    model_provider: str | None = None,
     read_only: bool = False,
-    shared_credential: SharedCredentialBinding | None = None,
 ) -> None:
-    """Publish an already-resolved P21 projection into the mutable Codex root."""
+    """Check mobe's own roots and bind ``sessions`` to the session root."""
 
     projection_root = Path(projection_root)
     native_root = Path(native_root)
@@ -272,44 +94,6 @@ def prepare_codex_runtime_roots(
         (session_root, "Codex session root"),
     ):
         _private_directory(path, label)
-    if receipt is not None:
-        if Path(receipt.projection_root) != projection_root:
-            raise CodexAgentHomeError(
-                "Codex projection receipt does not name the resolved projection root"
-            )
-        if receipt.harness != "codex":
-            raise CodexAgentHomeError(
-                f"native projection belongs to {receipt.harness!r}, not 'codex'"
-            )
-        expected = frozenset(item.native_path for item in receipt.items)
-    else:
-        expected_items: list[str] = []
-        for candidate in projection_root.rglob("*"):
-            metadata = candidate.lstat()
-            if stat.S_ISLNK(metadata.st_mode) or manysys.path_is_reparse(metadata):
-                raise CodexAgentHomeError("Codex projection contains a symbolic link")
-            if stat.S_ISREG(metadata.st_mode):
-                expected_items.append(candidate.relative_to(projection_root).as_posix())
-        expected = frozenset(expected_items)
-    for relative in sorted(expected):
-        source = projection_root.joinpath(*Path(relative).parts)
-        destination = native_root.joinpath(*Path(relative).parts)
-        try:
-            projected_body = source.read_bytes()
-        except OSError as error:
-            raise CodexAgentHomeError(
-                f"cannot read Codex projection item {relative}"
-            ) from error
-        desired_body = codex_projection_body_for_model_vendor(
-            relative, projected_body, model_provider
-        )
-        _write_or_verify_projection_file(
-            source,
-            destination,
-            native_root=native_root,
-            desired_body=desired_body,
-            read_only=read_only,
-        )
     sessions = native_root / "sessions"
     try:
         sessions.lstat()
@@ -332,13 +116,50 @@ def prepare_codex_runtime_roots(
             raise CodexAgentHomeError(
                 f"cannot link Codex sessions path to session root: {error}"
             ) from error
-    _verify_codex_native_inventory(
-        native_root,
-        expected=expected,
-        session_root=session_root,
-        codex_executable=codex_executable,
-        shared_credential=shared_credential,
+
+def _write_projection(context: AgentRuntimeContext) -> AgentRuntimeNotice | None:
+    """Write mobe's files; name the ones the source dropped but mobe must keep."""
+
+    receipt = context.projection_receipt
+    roots = context.roots
+    if Path(receipt.projection_root) != roots.projection_root:
+        raise CodexAgentHomeError(
+            "Codex projection receipt does not name the resolved projection root"
+        )
+    if receipt.harness != "codex":
+        raise CodexAgentHomeError(
+            f"native projection belongs to {receipt.harness!r}, not 'codex'"
+        )
+    files: dict[str, bytes] = {}
+    for item in receipt.items:
+        try:
+            body = roots.projection_root.joinpath(item.native_path).read_bytes()
+        except OSError as error:
+            raise CodexAgentHomeError(
+                f"cannot read Codex projection item {item.native_path}"
+            ) from error
+        files[item.native_path] = codex_projection_body_for_model_vendor(
+            item.native_path, body, context.model_provider
+        )
+    kept = write_codex_files(
+        roots.native_root,
+        files,
+        record=roots.agent_home / "state" / "config" / context.entity_token
+        / "codex-written-files.json",
     )
+    if not kept:
+        return None
+    return AgentRuntimeNotice(
+        code="CODEX_CONFIG_FILE_KEPT",
+        actor=context.actor,
+        message=(
+            f"{', '.join(kept)} left the config source of agent {context.actor}, but "
+            "changed after mobe wrote it, so it stays in the Codex home and still "
+            "applies; remove it there if it is not wanted"
+        ),
+        path=str(roots.native_root / kept[0]),
+    )
+
 
 def _next_codex_auth_backup(context: AgentRuntimeContext) -> Path:
     root = context.roots.agent_home / "state" / "credential-backups" / "codex"
@@ -446,8 +267,6 @@ def _backup_custom_provider_auth(
 
 def prepare_codex_runtime_context(
     context: AgentRuntimeContext,
-    *,
-    codex_executable: Path | Callable[[], Path] | None = None,
 ) -> AgentRuntimeContext:
     """Consume P22's authoritative roots without deriving a replacement set."""
 
@@ -469,78 +288,19 @@ def prepare_codex_runtime_context(
     notice = _backup_custom_provider_auth(context)
     if notice is not None:
         context = replace(context, notices=(*context.notices, notice))
-    executable = codex_executable or (lambda: resolve_codex_executable(context.environment()))
     verify_native_projection(context.projection, context.roots.projection_root)
     prepare_codex_runtime_roots(
         projection_root=context.roots.projection_root,
         native_root=context.roots.native_root,
         session_root=context.roots.session_root,
-        codex_executable=executable,
-        receipt=context.projection_receipt,
-        model_provider=context.model_provider,
         read_only=context.authority_prepared,
-        shared_credential=context.shared_credential,
     )
+    if not context.authority_prepared:
+        notice = _write_projection(context)
+        if notice is not None:
+            context = replace(context, notices=(*context.notices, notice))
     return context
 
-
-def verify_codex_native_projection(
-    receipt: ConfigProjectionReceipt,
-    native_root: Path,
-    *,
-    model_provider: str | None = None,
-) -> None:
-    """Verify P21's Codex projection bytes at the P22-resolved mutable root."""
-
-    if receipt.harness != "codex":
-        raise CodexAgentHomeError(
-            f"native projection belongs to {receipt.harness!r}, not 'codex'"
-        )
-    root = Path(native_root)
-    try:
-        metadata = root.lstat()
-    except OSError as error:
-        raise CodexAgentHomeError(f"cannot inspect resolved CODEX_HOME: {error}") from error
-    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
-        raise CodexAgentHomeError("resolved CODEX_HOME must be a real directory")
-    for item in receipt.items:
-        candidate = root.joinpath(*Path(item.native_path).parts)
-        projected = Path(receipt.projection_root).joinpath(
-            *Path(item.native_path).parts
-        )
-        try:
-            item_metadata = candidate.lstat()
-        except OSError as error:
-            raise CodexAgentHomeError(
-                f"Codex native projection item {item.native_path} is missing"
-            ) from error
-        if stat.S_ISLNK(item_metadata.st_mode) or not stat.S_ISREG(item_metadata.st_mode):
-            raise CodexAgentHomeError(
-                f"Codex native projection item {item.native_path} is not a regular file"
-            )
-        try:
-            projected_body = projected.read_bytes()
-        except OSError as error:
-            raise CodexAgentHomeError(
-                f"Codex projection source item {item.native_path} is missing"
-            ) from error
-        if (
-            len(projected_body) != item.size
-            or hashlib.sha256(projected_body).hexdigest() != item.digest
-        ):
-            raise CodexAgentHomeError(
-                f"Codex projection source item {item.native_path} drifted"
-            )
-        desired_body = codex_projection_body_for_model_vendor(
-            item.native_path, projected_body, model_provider
-        )
-        body = candidate.read_bytes()
-        if not codex_projection_item_matches(
-            item.native_path, desired_body, body
-        ):
-            raise CodexAgentHomeError(
-                f"Codex native projection item {item.native_path} drifted"
-            )
 
 #: The thread-scoped MCP server name under which the worker channel is
 #: registered.  It is also the ONLY server whose tool approvals the unattended

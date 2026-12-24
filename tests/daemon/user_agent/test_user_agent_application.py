@@ -105,7 +105,7 @@ def _start_attempts(uri: str) -> list[tuple[str, dict[str, object]]]:
         attempts += [
             ("agent.create", {"name": name, "existing": "reuse", "harness": "codex"}),
             ("agent.start", {"name": name, "harness": "codex"}),
-            ("funnel", {"provider": "codex", "name": name, "headless": True,
+            ("funnel", {"provider": "codex", "name": name, "headless": False,
                         "cwd": "/work"}),
             ("agent.attach", {"name": name}),
         ]

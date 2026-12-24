@@ -22,7 +22,7 @@ mobe agent list --json
 mobe agent create --name NAME --preferred-harness HARNESS --json
 ```
 
-Replace uppercase placeholders with real values before running; use a name not already in the list for `create`. `--preferred-harness` sets the agent's default harness, which `mobe agent start` uses when no other is named. `create` also accepts `--provider` and `--model`, but those only record a preference; the model the agent actually uses is the one saved with `mobe agent model configure`. Keep the returned `agent.uri` for messaging and reports. An agent record does not prove that a harness process is running.
+Replace uppercase placeholders with real values before running; use a name not already in the list for `create`. `--preferred-harness` records the agent's default harness. `mobe agent start` still needs the harness named, unless `--tier` chooses one; without either it is refused. `create` also accepts `--provider` and `--model`, but those only record a preference; the model the agent actually uses is the one saved with `mobe agent model configure`. Keep the returned `agent.uri` for messaging and reports. An agent record does not prove that a harness process is running.
 
 Each signed-in device has one **main agent** (主 Agent), named `mobe` unless the user renamed it. mobe creates it after sign-in, without a harness. `mobe agent list --json` marks it as the one row with `"main": true`, and `mobe agent list --main --json` shows only that row. Identify it by that marker, not by its name. It can be renamed, stopped and reset, but not deleted (`MAIN_AGENT_UNDELETABLE`).
 
@@ -46,10 +46,10 @@ Read the current revisions, then save the exact model:
 
 ```text
 mobe agent model status NAME --json
-mobe agent model configure NAME --harness HARNESS --mode headless --model MODEL_ID --binding-revision B --cell-revision C --operation-id ID --json
+mobe agent model configure NAME --harness HARNESS --model MODEL_ID --binding-revision B --cell-revision C --operation-id ID --json
 ```
 
-Use the binding revision (`0` for the first configuration) and the cell revision that `status` returns, and a new unique operation ID. `--mode` must match how the agent will start: `headless` with `mobe agent start ... --headless`, `interactive` without it; a start in the other mode is refused. To use a saved model connection, add `--connection REF --config-revision N` with the values the product shows. If the result is unknown, read `status` again and retry with the same operation ID and exactly the same input. Configuring does not start the agent, and a saved binding is not a successful model request.
+Use the binding revision (`0` for the first configuration) and the cell revision that `status` returns, and a new unique operation ID. An agent has one model setting. To use a saved model connection, add `--connection REF --config-revision N` with the values the product shows. If the result is unknown, read `status` again and retry with the same operation ID and exactly the same input. Configuring does not start the agent, and a saved binding is not a successful model request.
 
 ## Per-agent native login or key grant
 
@@ -68,14 +68,12 @@ Use these only when the user asks for them or the device model account does not 
 ## Start, verify, stop, or restart
 
 ```text
-mobe agent start HARNESS --name NAME --headless
+mobe agent start HARNESS --name NAME --detach
 mobe agent list --json
 mobe agent stop NAME --json
 ```
 
-On Windows an agent always runs in the background: a start without `--headless` says so and starts it in the background, and saving `--mode interactive` is refused.
-
-Run `stop` only when asked; it is not part of verifying a start. There is no restart command: after changing the harness or model, stop the agent and start it again, with the user's approval. Check `mobe agent start --help` before starting with a different configuration. Verify that the chosen harness is available to mobe. For Pi workspace trust, use the installed command's help and get permission for the exact working directory before approving it. Report the actual run state from the list. If the user wants to verify the model end to end, send one authorized test request as the user using [Messages](messages.md) and look for an actual reply; registration, credential import, and startup alone do not prove model access.
+The agent runs in a background terminal. In a real terminal `start` opens its screen; add `--detach` (or `--json`) to stay out. Run `stop` only when asked; it is not part of verifying a start. There is no restart command: after changing the harness or model, stop the agent and start it again, with the user's approval. Check `mobe agent start --help` before starting with a different configuration. Verify that the chosen harness is available to mobe. For Pi workspace trust, use the installed command's help and get permission for the exact working directory before approving it. Report the actual run state from the list. If the user wants to verify the model end to end, send one authorized test request as the user using [Messages](messages.md) and look for an actual reply; registration, credential import, and startup alone do not prove model access.
 
 ## Rename, reset or delete
 
@@ -93,18 +91,20 @@ mobe agent destroy NAME --yes --json
 
 An agent session on the same host may run `reset` and `destroy` too, but only after telling the user exactly what will run and getting their yes in the conversation. The main agent can then run them itself. An ordinary member agent often cannot: its managed Claude session denies `mobe agent destroy`, and its Codex sandbox blocks the daemon connection. When a command is denied, give the user the exact command to run in their own terminal, or point them to the matching place in the mobe app.
 
-## Reattach to an interactive session
+## Reattach to a running member
 
 Run `mobe agent cell show AGENT --json` to check which harness in the agent needs attention. In `snapshot.members`, find it by name (the default harness or an additional harness). When its `terminal.status` is `blocked`, `statusKind` can identify a permission prompt, question, or authentication prompt. `statusSinceMs` gives the start of the reported state in Unix milliseconds. A missing or null status means the terminal state is unknown.
 
 Run `mobe agent tui attach AGENT` on the same machine as the running member. For an additional harness, add `--member NAME` with that harness's name. The viewer needs a local TTY for both input and output. With redirected input or output, or with `--json`, the command returns `terminalState` and `attachCommand`. Run the returned `attachCommand` in a terminal on that machine to open the viewer.
 
-Press `Ctrl+\` to detach the viewer. The Claude, Pi, or Codex member keeps running and you can attach again later. If the program exits, the session stays stopped until you explicitly resume it. Run the command for the original harness with its saved `sessionRef`, adding the same `--member NAME` if applicable. For Pi, confirm the working directory and its approval before resuming.
+A new agy member stops at agy's own first setup (color scheme, then its terms of service with a data-collection choice) and, without a saved sign-in, at its sign-in. This happens once per member, also when a model was chosen for it. `terminal.status` is `blocked` with `statusKind` `question` or `auth`, and messages wait until it is done. Give the user the exact `mobe agent tui attach` command and ask them to finish the setup there. Never accept the terms or choose data collection for them.
+
+Press `Ctrl+\` to detach the viewer. The Claude, Pi, Codex, or agy member keeps running and you can attach again later. If the program exits, the session stays stopped until you explicitly resume it. Run the command for the original harness with its saved `sessionRef`, adding the same `--member NAME` if applicable. For Pi, confirm the working directory and its approval before resuming.
 
 ```text
-mobe agent start claude --name AGENT --resume SESSION_REF
-mobe agent start pi --name AGENT --resume SESSION_REF --cwd APPROVED_DIRECTORY -- --approve
-mobe agent start codex --name AGENT --resume SESSION_REF
+mobe agent start claude --name AGENT --resume SESSION_REF --detach
+mobe agent start pi --name AGENT --resume SESSION_REF --cwd APPROVED_DIRECTORY --detach -- --approve
+mobe agent start codex --name AGENT --resume SESSION_REF --detach
 ```
 
 For Codex, use the retained thread ID exactly. Attach opens the member’s TUI, not its app-server. Do not pass `--remote` or disable approvals: mobe owns the connection and the member needs approvals for its tools.

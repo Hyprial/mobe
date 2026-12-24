@@ -504,7 +504,7 @@ def _build_registry() -> MethodRegistry:
           for spec in (owner_device.APPROVE_DEVICE, owner_device.DEVICE_STATUS, owner_device.REGISTER_LOCAL_DEVICE)),
         *(BoundMethod(spec, handler, preauthorize=owner_device.admit)
           for spec, handler in (*owner_device.PAIRING_BINDINGS, *owner_device.RECEIVER_BINDINGS)),
-        *(BoundMethod(spec, handler, preauthorize=model_admit) for spec, handler in MODEL_BINDINGS),
+        *(BoundMethod(*binding, preauthorize=model_admit) for binding in MODEL_BINDINGS),
         *(
             BoundMethod(spec, handler, preauthorize=daemon_proxy_preauthorize)
             for spec, handler in DAEMON_PROXY_BINDINGS
