@@ -22,7 +22,7 @@ from uuid import uuid4
 import pytest
 
 from mobe.core.app.application.messaging.orgfs_binding import OrganizationUnread, space_tailnet
-from mobe.core.app.application.messaging.orgfs_bridge import TailnetDeviceOwners
+from mobe.core.app.application.messaging.orgfs_binding import TailnetDeviceOwners
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.domain.cells.kinds.org.network.join import JoinAttempt
 from mobe.core.domain.cells.kinds.org.network.service import DEFAULT_JOIN_TIMEOUT_SECONDS, OrgNetworkService

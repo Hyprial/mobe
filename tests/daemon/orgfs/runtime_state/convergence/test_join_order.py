@@ -14,7 +14,7 @@ from uuid import uuid4
 import pytest
 
 from mobe.core.app.application.messaging.orgfs_binding import space_tailnet
-from mobe.core.app.application.messaging.orgfs_bridge import TailnetDeviceOwners
+from mobe.core.app.application.messaging.orgfs_binding import TailnetDeviceOwners
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import org_join_message
 
