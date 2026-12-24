@@ -111,7 +111,7 @@ from mobe.core.runtime.ports import StoredWrite, StoredWrites
 from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
 
 
-from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _CreateSpace, _InviteMember, _LoadSpace, _Mkdir, _Move, _RemoveMember, _RemoveNode, _Restore, _SPACE_STATE_CAPACITY, _SpaceStateCommand, _SpaceStateFailure, _SpaceStateOperation, _SpaceStateOutcome, _SpaceStateOwner, _SpaceStateWaiter, _WriteBytes, _WriteText, unknown_outcome
+from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _CreateSpace, _InviteMember, _LoadSpace, _Mkdir, _Move, _PutEntry, _RemoveMember, _RemoveNode, _Restore, _SPACE_STATE_CAPACITY, _SpaceStateCommand, _SpaceStateFailure, _SpaceStateOperation, _SpaceStateOutcome, _SpaceStateOwner, _SpaceStateWaiter, _WriteBytes, _WriteText, unknown_outcome
 
 BATCH_MAX_COMMANDS = 32
 BATCH_MAX_BYTES = 4 * 1024 * 1024
@@ -167,6 +167,10 @@ class FacadeSpaceState(StoredWrites):
                 values["base_version"], values["expect_version"],
                 bool(values["create_only"]), bool(values["blocks"]),
                 bool(values["atomic_json"]), _frozen_guards(values["guards"]),
+            )
+        if name == "put_entry":
+            return _PutEntry(
+                values["space_id"], values["node"], values["key"], values["value"], bool(values["replace"]),
             )
         if name == "write_bytes":
             return _WriteBytes(
@@ -291,6 +295,11 @@ class FacadeSpaceState(StoredWrites):
                 base_version=operation.base_version, expect_version=operation.expect_version,
                 create_only=operation.create_only, blocks=operation.blocks,
                 atomic_json=operation.atomic_json, guards=operation.guards,
+            )
+        if isinstance(operation, _PutEntry):
+            return type(self).put_entry.__wrapped__(
+                self, operation.space_id, operation.node, operation.key, operation.value,
+                replace=operation.replace,
             )
         if isinstance(operation, _WriteBytes):
             return type(self).write_bytes.__wrapped__(

@@ -285,6 +285,7 @@ class FacadeProjection:
         old_paths: Mapping[str, str | None] | None = None,
         author: str | None = None,
         actor: str | None = None,
+        entries: tuple[str, ...] | None = None,
     ) -> None:
         attributed_author = self.author if author is None else author
         attributed_actor = self.actor if author is None else actor
@@ -298,7 +299,7 @@ class FacadeProjection:
             node = space.nodes[node_id]
             old_path = (old_paths or {}).get(node_id)
             kind = "modified" if changed in {"content", "both", "position"} else changed
-            event = ChangeEvent(space.info.space_id, kind, self._node_info(space, node_id), old_path)
+            event = ChangeEvent(space.info.space_id, kind, self._node_info(space, node_id), old_path, entries)
             staged.append(_StagedChange(space, node, changed, old_path, before[node_id], event))
         for change in staged:
             self._defer_effect(change)
