@@ -39,6 +39,8 @@ Decision record (#2625, a join outside the actor's turn, 2026-12-25):
 - Every org actor builds a service per operation, also an actor that the
   maintenance created: a running join keeps its budget in its service, and a
   shared one would hand that budget to the operations beside it.
+- The pause between two attempts of a join ends when the daemon stops, so a
+  waiting join does not hold up the close.
 """
 
 from __future__ import annotations
@@ -187,6 +189,13 @@ def _build_service(
                 service._join_budget.remaining("redial")
             raise OrgNetworkError(error.code, str(error), error.details) from error
 
+    def pause_join(seconds: float) -> None:
+        stopping = getattr(app, "stop_event", None)
+        if stopping is None:
+            time.sleep(seconds)
+        elif stopping.wait(seconds):
+            raise OrgNetworkError("unavailable", "the daemon is stopping; the join was not finished")
+
     def read_own_address() -> str | None:
         try:
             return (
@@ -271,6 +280,7 @@ def _build_service(
         derive_client_key=derive_client_key,
         local_server_public=local_server_public,
         request_redial=request_redial,
+        sleep=pause_join,
         read_own_address=read_own_address,
         forwarding_status=lambda: app._forwarding_status_json(),
         tailnet=tailnet,
