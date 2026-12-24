@@ -19,7 +19,7 @@ from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from mobe.core.edge.services.tailnet import stored_removals
 
 from ..removal.test_roster_device_check import A1, B1, B2, Rig, _row
-from ..support import Peers
+from ..support import Peers, eventually
 
 SOURCES = Path(__file__).resolve().parents[5] / "src"
 
@@ -97,7 +97,11 @@ def test_a_restart_keeps_a_removal_before_the_roster_is_read(peers: Peers, tmp_p
             rig.b2.sync(space).sync_from(B1)
         assert refused.value.code == "not-a-member"
     rig.a1.sync(rig.space).sync_from(B1)
-    assert rig.text(rig.a1, rig.b1, "after") == "after"
+
+    def arrived() -> None:
+        assert rig.text(rig.a1, rig.b1, "after") == "after"
+
+    eventually(arrived)
 
 
 def test_the_answer_replaces_the_stored_roster(sidecar: Sidecar, tmp_path: Path) -> None:
