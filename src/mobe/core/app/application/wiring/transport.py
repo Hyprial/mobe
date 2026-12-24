@@ -31,10 +31,9 @@ from mobe.core.domain.messaging.inbox.tracking.fetch_receipts import FetchReceip
 from mobe.core.domain.cells.kinds.org import OrgContextMesh, OrgContextStore
 from mobe.core.app.correlation.deprecations  import deprecation_notices
 from mobe.core.app.bootstrap.discovery import merge_endpoints
-from mobe.core.runtime.ports import TransportSettings
+from mobe.core.runtime.ports import TransportSettings, environment_flag
 from mobe.core.edge.adapters.transport.transport import (
     KeySpace,
-    zenoh_environment_flag,
 )
 from mobe.core.edge.adapters.transport.transport.presence_actor import ActorOnlineTransition
 from mobe.core.app.lifecycle.duplicate_actor  import DuplicateInstanceAuthority as DuplicateInstanceWatch
@@ -400,7 +399,7 @@ class _WiringTransportMixin:
             "zenoh.endpoints.resolved",
             discovery=(
                 "enabled"
-                if zenoh_environment_flag("MOBE_PEER_DISCOVERY", default=True)
+                if environment_flag("MOBE_PEER_DISCOVERY", default=True)
                 else "disabled"
             ),
             configured=len(self._connect_configured),
