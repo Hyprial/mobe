@@ -33,7 +33,6 @@ from mobe.core.runtime.ports import (
     CreateReceipt,
     DeleteConfirmation,
     DestroyReceipt,
-    DeviceKeyMaterial,
     InviteGrant,
     InviteReceipt,
     JoinEntry,
@@ -48,11 +47,10 @@ from mobe.core.runtime.ports import (
     RevokeReceipt,
     Scope,
     StatusSelection,
-    TailnetDeviceKeyPort,
 )
 
 from ..receipts import plan_startup_imports, replay_startup_receipts
-from ..sidecar import DeviceKeyReader, SidecarRpc
+from ..sidecar import DeviceKeyReader, NetworkIdentity, SidecarRpc
 from .bind import bind as bind_scope_impl
 from .create import create_tailnet
 from .departure import (
@@ -168,13 +166,13 @@ class TailnetService:
         home: Path,
         get_supervisor: Callable[[], Any] | None = None,
         rpc: Callable[..., dict[str, Any]] | None = None,
-        keys: TailnetDeviceKeyPort | None = None,
+        keys: NetworkIdentity | None = None,
         own_address: Callable[[], str | None] | None = None,
         logger: Callable[..., None] | None = None,
         clock: Callable[[], float] | None = None,
     ) -> None:
         self._home = Path(home)
-        self._keys: TailnetDeviceKeyPort = (
+        self._keys: NetworkIdentity = (
             keys
             if keys is not None
             else DeviceKeyReader(self._home, own_address=own_address)
@@ -192,9 +190,6 @@ class TailnetService:
 
     def bind(self, scope: Scope) -> Binding:
         return bind_scope_impl(scope)
-
-    def read_device_identity(self) -> DeviceKeyMaterial | None:
-        return self._keys.read_device_identity()
 
     def read_own_address(self) -> str | None:
         return self._keys.read_own_address()
@@ -371,17 +366,6 @@ class TailnetService:
             {"tailnetId": target.tailnet_id, "spaceId": target.local_scope_id},
             deadline=deadline,
         )
-
-    def set_signing_key(self, device_uid: str, public_key: str, *, deadline: float) -> None:
-        params = {"deviceUid": device_uid, "publicKey": public_key}
-        if self._rpc.request("signing-key-set", params, deadline=deadline) != params:
-            raise ForwardingSidecarError("Invalid signing key response.", code="BAD_REQUEST")
-
-    def dm_seal(self, params: Mapping[str, Any], *, deadline: float | None = None) -> dict[str, Any]:
-        return self._rpc.request("dm-seal", params, deadline=deadline)
-
-    def dm_open(self, params: Mapping[str, Any], *, deadline: float | None = None) -> dict[str, Any]:
-        return self._rpc.request("dm-open", params, deadline=deadline)
 
     def retry_degraded_redemption(
         self,

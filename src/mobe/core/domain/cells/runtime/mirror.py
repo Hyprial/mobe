@@ -53,7 +53,7 @@ from typing import Any
 from mobe.core.domain.cells.codec import decode, encode, verify
 from mobe.core.domain.cells.model import Cell, CellError
 from mobe.core.domain.cells.ports import CellIdentity, SpaceRef
-from mobe.core.domain.cells.runtime.layout import cell_filename, cell_path
+from mobe.core.domain.cells.runtime.layout import cell_filename, cell_id_from_filename, cell_path
 from mobe.core.domain.cells.runtime.places import (
     ROOT,
     cell_documents,
@@ -69,6 +69,7 @@ _ABSENT_CODES = frozenset({"unknown-doc", "unknown-space", "content_pending", "O
 _VANISHED = frozenset({"unknown-doc", "not-found"})
 MAX_REJECTIONS = 4096
 WriterOf = Callable[[str], str | None]
+AgentListing = tuple[dict[str, list[Any]], dict[str, list[Any]]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,6 +178,29 @@ class CellMirror:
                 raise
             raise DocumentDeferred(type(error).__name__) from error
 
+    def agent_listing(self, space: SpaceRef) -> AgentListing:
+        """List both layouts together, for cleanup records only. Rows are chosen by path and
+        come in listing order; the scan ranks duplicate directories and lists for itself.
+        """
+        sid = space.space_id
+        directories = kind_directories(self._fs, sid, "agent", space.owner)
+        if not directories:
+            return {}, {}
+        parent = directories[0] if len(directories) == 1 else ROOT
+        current, old = {}, {}
+        writer = self._writer(space)
+        for row in self._fs.listdir(sid, parent, recursive=True):
+            if row.deleted or row.kind != "doc":
+                continue
+            cid = cell_id_from_filename(row.name)
+            if cid is None:
+                continue
+            if row.path == cell_path("agent", cid, writer):
+                current.setdefault(cid, []).append(row)
+            elif row.path == cell_path("agent", cid):
+                old.setdefault(cid, []).append(row)
+        return current, old
+
     def scan(
         self,
         space: SpaceRef,
@@ -276,45 +300,51 @@ class CellMirror:
     ) -> tuple[bool, tuple[ReadResult, ...]]:
         """Return current-layout presence and both layouts' reads for a retirement."""
 
-        sid = space.space_id
-        current = cell_path("agent", cell_id, self._writer(space))
-        legacy = cell_path("agent", cell_id)
+        results = self.agent_documents(space, {cell_id}, writer_of)
+        result = results.get(cell_id)
+        if isinstance(result, DocumentDeferred):
+            raise result
+        if result is None:
+            return False, ()
+        return result[0], result[1]
 
-        def listing() -> dict[str, tuple[str, str]]:
-            directories = kind_directories(self._fs, sid, "agent", space.owner)
-            if not directories:
-                return {}
-            parent = directories[0] if len(directories) == 1 else ROOT
-            return {
-                row.node_id: (row.path, row.version)
-                for row in self._fs.listdir(sid, parent, recursive=True)
-                if not row.deleted
-                and row.kind == "doc"
-                and row.path in (current, legacy)
-            }
+    def agent_documents(
+        self, space: SpaceRef, cell_ids: set[str], writer_of: WriterOf, *, listing: AgentListing | None = None,
+    ) -> dict[str, tuple[bool, tuple[ReadResult, ...], list[WithdrawalBlank]] | DocumentDeferred]:
+        """Share both listings across cleanup records. A changed version defers only its Agent."""
 
-        listed = listing()
-        found: list[ReadResult] = []
-        for node_id, location in listed.items():
-            old = location[0] == legacy
+        def locations(layouts: AgentListing) -> dict[str, dict[str, tuple[str, str]]]:
+            rows = {}
+            for layout in layouts:
+                for cid in cell_ids.intersection(layout):
+                    for row in layout[cid]:
+                        rows.setdefault(cid, {})[row.node_id] = (row.path, row.version)
+            return rows
+
+        listed = locations(listing or self.agent_listing(space))
+        results = {}
+        for cid, rows in listed.items():
+            found: list[ReadResult] = []
+            blanks: list[WithdrawalBlank] = []
+            current = False
             try:
-                copy = self._read_node(
-                    space,
-                    "agent",
-                    node_id,
-                    cell_id,
-                    writer_of,
-                    old=old,
-                    strict=True,
-                    listed=location,
-                )
+                for node_id, location in rows.items():
+                    old = location[0] == cell_path("agent", cid)
+                    current |= not old
+                    copy = self._read_node(
+                        space, "agent", node_id, cid, writer_of, blanks,
+                        old=old, strict=True, listed=location,
+                    )
+                    if copy is not None:
+                        found.append(replace(copy, old_layout=old))
+                results[cid] = current, tuple(found), blanks
             except Exception as error:
-                raise DocumentDeferred(type(error).__name__) from error
-            if copy is not None:
-                found.append(replace(copy, old_layout=old))
-        if listing() != listed:
-            raise DocumentDeferred("listing-changed")
-        return any(path == current for path, _ in listed.values()), tuple(found)
+                results[cid] = DocumentDeferred(type(error).__name__)
+        after = locations(self.agent_listing(space))
+        for cid in listed.keys() | after.keys():
+            if listed.get(cid) != after.get(cid):
+                results[cid] = DocumentDeferred("listing-changed")
+        return results
 
     def stat(self, space: SpaceRef, kind: str, cell_id: str) -> tuple[str, str] | None:
         """Check current-layout metadata by node id without reading document bodies."""
