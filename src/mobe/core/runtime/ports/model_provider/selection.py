@@ -323,7 +323,7 @@ def _pi_settings_defaults(root: Path) -> dict[str, str]:
 def pi_effective_model_selection(
     spec: HarnessLaunchSpec, *, settings_root: Path | None = None
 ) -> tuple[str | None, str | None]:
-    """The provider/model the controlled loader will actually use."""
+    """The provider/model Pi will actually use; a folder that is not approved has no say."""
 
     provider = spec.model_provider
     model = spec.model
@@ -332,7 +332,7 @@ def pi_effective_model_selection(
     defaults: dict[str, str] = {}
     if settings_root is not None:
         defaults.update(_pi_settings_defaults(Path(settings_root)))
-    if spec.cwd:
+    if spec.cwd and "--no-approve" not in spec.args:
         defaults.update(
             _pi_settings_defaults(Path(spec.cwd) / PI_PROJECT_SETTINGS_DIR)
         )

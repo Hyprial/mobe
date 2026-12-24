@@ -11,7 +11,8 @@ from pathlib import Path
 
 from mobe.core.app.plugins import claude_plan, load_manifest, materialize_claude_skill_plugin, pi_plan
 from mobe.core.edge.adapters.harness.claude.interface import prepare_claude_terminal
-from mobe.core.edge.adapters.harness.pi.interface import prepare_pi_terminal
+from mobe.core.edge.adapters.harness.pi.interface import prepare_pi_terminal, require_supported_version
+from mobe.core.edge.adapters.provider.magpie.interface import read_tool_version
 from mobe.core.runtime.ports.interface import MOBE_MESSAGE_TOOLS
 from mobe.kernel import secure_private_directory, write_private_file_atomic
 
@@ -22,29 +23,37 @@ class PiMemberLaunch:
     environment: dict[str, str]
     directory: Path
     cwd: Path
+    startup_warnings: tuple[str, ...] = ()
 
     def cleanup(self):
         shutil.rmtree(self.directory)
 
 
 def prepare_launch(spec, *, key, channel, context, environment, cwd, session_ref, mode, digest, launch_id, directory,
-                   gateway_launch=None, operator_skill=False, start_text=None):
+                   gateway_launch=None, operator_skill=False, start_text=None, log=None):
     manifest = load_manifest(channel.mobe_home)
     if spec.harness == 'pi':
         plan = pi_plan(manifest, operator_skill=operator_skill)
         command = spec.command or spec.resolved_command(('pi',))
         launch = prepare_pi_terminal(
-            spec, context=context, command=command, cwd=cwd, session_ref=session_ref, mode=mode,
+            spec, context=context, command=command, cwd=cwd, session_ref=session_ref,
             environment=environment, extensions=plan.extensions, skill_dirs=plan.skill_dirs, gateway_launch=gateway_launch,
             start_text=start_text,
         )
+        program = Path(launch.argv[0])
+        version = read_tool_version(str(program), {**environment, **launch.environment})
+        if version is not None:
+            require_supported_version(program, version)
+        elif log is not None:
+            log('warn', 'daemon', 'member.terminal.pi_version_unknown', member=key.member, program=str(program))
         secure_private_directory(directory.parent, create=True)
         directory.mkdir(mode=0o700)
         try:
             write_private_file_atomic(directory / 'session-ref', session_ref.encode(), exclusive=True)
-            env = {name: launch.environment[name] for name in ('HOME', 'PI_CODING_AGENT_DIR', 'PI_OFFLINE') if name in launch.environment}
+            env = {name: value for name, value in launch.environment.items()
+                   if name in ('HOME', 'PATH', 'PI_CODING_AGENT_DIR', 'PI_OFFLINE')}
             env.update(channel.pi_environment(), MOBE_WORKER_SESSION_REF=session_ref, MOBE_PI_TERMINAL='1')
-            return PiMemberLaunch(launch.argv, env, directory, cwd)
+            return PiMemberLaunch(launch.argv, env, directory, launch.cwd, launch.warnings)
         except BaseException:
             shutil.rmtree(directory)
             raise

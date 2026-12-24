@@ -15,6 +15,14 @@ MODEL_START_FAILURES = {
 }
 
 
+class PiStartPreconditionError(ValueError):
+    """The configuration or the installed Pi has to change first; another try cannot help."""
+
+    code = codes.HARNESS_START_FAILED
+    permanent_start_failure = True
+    start_precondition_failure = True
+
+
 class PiModelBindingError(ValueError):
     permanent_start_failure = True
     start_precondition_failure = True

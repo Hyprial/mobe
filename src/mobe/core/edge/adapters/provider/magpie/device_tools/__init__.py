@@ -66,12 +66,25 @@ def resolve(tool):
     return shutil.which(tool, path=path) if path else None
 
 
-def read(executable, *args):
+def read(executable, *args, environment=None):
     result = subprocess.run(
-        [executable, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL, timeout=4, check=True, env={**os.environ, "NO_COLOR": "1"},
+        [executable, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        timeout=4, check=True, env={**(os.environ if environment is None else environment), "NO_COLOR": "1"},
     )
     return result.stdout[:512].decode("utf-8", "replace").strip()
+
+
+def version_in(output):
+    match = re.search(r"(?<![\d.])(\d{1,5}\.\d{1,5}\.\d{1,6})(?![\d.-])", output)
+    return match[1] if match else None
+
+
+def read_tool_version(executable, environment):
+    """The version a program reports about itself, or None when it does not answer with one."""
+    try:
+        return version_in(read(executable, "--version", environment=environment))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
 
 
 def compatibility(tool, version):
@@ -93,9 +106,8 @@ def inspect(tool):
             automatic = tool == "magpie" and release() is not None and destination() is not None
             return {**row, "state": "missing", "automatic": automatic}
         output = read(executable, "--version")
-        match = re.search(r"(?<![\d.])(\d{1,5}\.\d{1,5}\.\d{1,6})(?![\d.-])", output)
-        if match:
-            version = match[1]
+        version = version_in(output)
+        if version:
             row.update(state="installed", version=version, compatibility=compatibility(tool, version))
         if tool == "magpie":
             line = read(executable, "daemon", "status").partition("\n")[0]

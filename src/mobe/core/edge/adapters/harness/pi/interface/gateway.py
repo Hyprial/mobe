@@ -1,4 +1,4 @@
-"""Pi's private model registry and settings for one pinned logical binding."""
+"""Pi's private model registry and session folder for one pinned logical binding."""
 
 from mobe.core.runtime.ports.interface import execution_directory, write_settings
 from mobe.kernel import secure_private_directory
@@ -15,5 +15,4 @@ def gateway_roots(spec, launch):
         'models': [{'id': model, 'name': model, 'baseUrl': gateway,
                     'compat': {'sendSessionAffinityHeaders': True}}],
     }}})
-    write_settings(native, 'settings.json', {'defaultProvider': 'magpie', 'defaultModel': model})
     return native, sessions

@@ -143,7 +143,7 @@ class MemberTerminalConnector:
                 launch_id=launch_id, directory=directory,
                 gateway_launch=launch if getattr(launch, 'model_execution', None) is not None else None,
                 operator_skill=selects_operator_skill(agent),
-                start_text=member_start_text(app, agent, launch_member_name(agent, spec)),
+                start_text=member_start_text(app, agent, launch_member_name(agent, spec)), log=app._log,
             )
             terminal_environment = {**environment, **prepared.environment}
             terminal_environment.update(terminal_user_folders(terminal_environment, app.mobe_home))
