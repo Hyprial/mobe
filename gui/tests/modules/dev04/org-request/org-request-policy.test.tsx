@@ -305,12 +305,9 @@ describe('org request mailbox: accept requests policy switch', () => {
     expect(snap.details['group-mobe-dev']?.acceptRequests).toBe(false);
   });
 
-  it.each([
-    ['SERVICE_UNAVAILABLE', { phase: 'token', reason: 'refused' }],
-    ['unavailable', { leg: 'login-busy' }],
-  ])('says that the login service is busy for %s and never asks for a sign-in', async (code, data) => {
+  it('says that the login service is busy only when the daemon names it', async () => {
     const port = fakePort((method) => {
-      throw new DomainError(code, 'raw', data, diagnostics('dispatched', method));
+      throw new DomainError('unavailable', 'raw', { leg: 'login-busy' }, diagnostics('dispatched', method));
     });
     const source = createOrgLiveSourceForPort(port);
     let snap = source.initial;
@@ -324,6 +321,7 @@ describe('org request mailbox: accept requests policy switch', () => {
 
   it.each([
     [{ phase: 'mailbox', reason: 'timeout' }, /申请服务暂时离线/],
+    [{ phase: 'token', reason: 'refused' }, /^申请服务暂时离线，请稍后再试。$/],
     [{ phase: 'local-state', reason: 'unavailable' }, /本机处理.*mobe doctor/],
     [{ phase: 'daemon', reason: 'unexpected' }, /本机处理.*mobe doctor/],
     [null, /申请服务暂时离线/],
@@ -336,7 +334,10 @@ describe('org request mailbox: accept requests policy switch', () => {
     const gw = source.createGateway({ get: () => snap, update: (fn) => { snap = fn(snap); } });
     for (const result of [await gw.setRequestPolicy!('group-mobe-dev', true), await gw.createInvite('group-mobe-dev', true)]) {
       expect(result).toMatchObject({ kind: 'failed', code: 'SERVICE_UNAVAILABLE' });
-      if (result.kind === 'failed') expect(result.message).toMatch(pattern);
+      if (result.kind === 'failed') {
+        expect(result.message).toMatch(pattern);
+        expect(result.message).not.toMatch(/繁忙|登录/);
+      }
     }
   });
 

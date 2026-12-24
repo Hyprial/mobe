@@ -196,10 +196,8 @@ function identityFailure(error: unknown): string {
 }
 
 function loginBusy(error: unknown): boolean {
-  if (!(error instanceof DomainError)) return false;
-  const data = error.data as { readonly phase?: unknown; readonly reason?: unknown; readonly leg?: unknown } | null | undefined;
-  return (error.code === 'SERVICE_UNAVAILABLE' && data?.phase === 'token' && data.reason === 'refused')
-    || (error.code === 'unavailable' && data?.leg === 'login-busy');
+  if (!(error instanceof DomainError) || error.code !== 'unavailable') return false;
+  return (error.data as { readonly leg?: unknown } | null | undefined)?.leg === 'login-busy';
 }
 
 function reasonFor(error: unknown): string {
