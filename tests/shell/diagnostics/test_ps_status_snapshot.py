@@ -54,6 +54,9 @@ from mobe.core.domain.messaging.inbox import (
 )
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 from tests.support.members import MemberRefs, bring_member_online
+from tests.support.members.fake_programs import fake_programs as fake_programs
+
+pytestmark = pytest.mark.usefixtures("fake_programs")
 
 OWNER = "op"
 NODE = "node-1"

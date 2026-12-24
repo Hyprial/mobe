@@ -27,7 +27,9 @@ from tests.daemon.routing.addressing.test_id_form_presence import (
     OWNER,
     id_form as id_form,
 )
+from tests.support.members.fake_programs import fake_programs as fake_programs
 
+pytestmark = pytest.mark.usefixtures("fake_programs")
 
 @pytest.fixture
 def app_with_worker(tmp_path: Path, request, id_form):

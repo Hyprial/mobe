@@ -33,6 +33,9 @@ from .support import (
     application,
     start_headless,
 )
+from tests.support.members.fake_programs import fake_programs as fake_programs
+
+pytestmark = pytest.mark.usefixtures("fake_programs")
 
 # --------------------------------------------------------------------------
 # §3 -- what an Agent stores

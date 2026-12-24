@@ -23,7 +23,9 @@ from tests.daemon.harnesses.interactive.claude_connector.test_production import 
     Supervisor,
 )
 from tests.daemon.inbox.authority.full_writer.support import authority as authority
+from tests.support.members.fake_programs import fake_programs as fake_programs
 
+pytestmark = pytest.mark.usefixtures("fake_programs")
 
 @pytest.fixture
 def member_launch(tmp_path_factory, authority):

@@ -37,6 +37,9 @@ from mobe.core.engine.transfer.archive.session_files import (
 from tests.integration.transfer.lifecycle.daemon_support import _application, _StubLauncher
 from tests.support.identity.tool_profile import TEST_TOOL_PROFILE
 from tests.support.runtime._owned_applications import close_application
+from tests.support.members.fake_programs import fake_programs as fake_programs
+
+pytestmark = pytest.mark.usefixtures("fake_programs")
 
 NODE = "server"
 CWD = "/work"
