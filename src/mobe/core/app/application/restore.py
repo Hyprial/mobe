@@ -519,12 +519,11 @@ class _RestoreMixin:
                 if legacy_running is None:
                     return False
                 if not legacy_running:
-                    self._run_lifecycle_operation(
-                        LifecycleOperation.resume(
-                            f"resume-wake:{suffix}",
-                            replace(self._lifecycle_spec(spec), expected_entity_token=agent.entity_token),
-                        )
+                    wake = LifecycleOperation.resume(
+                        f"resume-wake:{suffix}",
+                        replace(self._lifecycle_spec(spec), expected_entity_token=agent.entity_token),
                     )
+                    self._run_lifecycle_operation(replace(wake, observed_entity_token=agent.entity_token))
             elif self._harnesses is not None:
                 self._harnesses.start(spec)
         except Exception as error:  # noqa: BLE001 - durable intent remains

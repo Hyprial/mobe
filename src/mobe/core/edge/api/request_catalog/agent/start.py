@@ -393,8 +393,8 @@ _START_ERRORS = _WRITE_ERRORS + (
     MethodError(
         ipc_errors.HARNESS_BINARY_MISSING,
         description=(
-            "The selected Claude, Codex or Pi executable was not found on the "
-            "daemon's PATH. Start was refused before Agent record or launch "
+            "The selected Claude, Codex, Pi or Agy executable, stored or on the "
+            "daemon's PATH, was not found. Start was refused before Agent record or launch "
             "intent mutation; no error data or private paths are exposed. "
             "Install the executable or fix the daemon launch environment."
         ),

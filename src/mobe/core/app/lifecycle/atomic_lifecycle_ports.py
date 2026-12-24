@@ -22,6 +22,7 @@ from mobe.identity import (
 )
 from mobe.kernel import PortAdmission, PortCommandRejected
 
+from mobe.core.app.lifecycle.program_check import missing_program
 from mobe.core.app.correlation.correlation  import CompletionReceipt, CorrelationEventRouter
 from mobe.core.runtime.harness.runtime.ports  import EnsureHarnessCommand, RemoveHarnessCommand
 from mobe.core.runtime.ports import (
@@ -197,6 +198,21 @@ class HarnessLifecycleDomainPort(AtomicLifecycleDomainPort):
     ) -> None:
         super().__init__(**kwargs)
         self._failure_control = failure_control
+
+    def _perform(self, request: LifecycleMutationRequest) -> None:
+        payload = request.payload
+        text = (missing_program(payload.spec.harness, payload.spec.command)
+                if isinstance(payload, EnsureHarnessCommand) else None)
+        if text is None:
+            super()._perform(request)
+            return
+        self._router.publish(
+            PortCommandRejected(
+                correlation_id=request.correlation_id, domain=self.domain, generation=self.generation,
+                version=self.version, code=ipc_errors.HARNESS_BINARY_MISSING, detail=text,
+            ),
+            attempt_token=request.attempt_token,
+        )
 
     def fail_lifecycle(
         self, request: LifecycleMutationRequest, *, code: str, detail: str,

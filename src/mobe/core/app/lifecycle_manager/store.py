@@ -632,7 +632,7 @@ class _LifecycleStore:
                 "json_extract(request_json, '$.target.actor') ORDER BY rowid DESC) AS position "
                 "FROM lifecycle_operations WHERE json_valid(request_json) = 1) WHERE position = 1 "
                 "AND ((state = 'completed' AND json_extract(request_json, '$.kind') = 'deactivate') "
-                "OR (state = 'compensated' AND error_code = 'HARNESS_START_FAILED' "
+                "OR (state = 'compensated' AND error_code IN ('HARNESS_START_FAILED', 'HARNESS_BINARY_MISSING') "
                 "AND json_extract(request_json, '$.kind') IN ('create', 'resume')))"
             ).fetchall()
             result = {}

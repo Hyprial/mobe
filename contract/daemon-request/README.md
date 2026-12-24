@@ -274,12 +274,14 @@ for that request.
 
 ### Missing Agent runtime executable
 
-`agent.start` returns `HARNESS_BINARY_MISSING` when a fresh Claude, Codex or Pi
-launch cannot resolve its executable on the daemon's `PATH`. This replaces
+`agent.start` returns `HARNESS_BINARY_MISSING` when a Claude, Codex, Pi or Agy
+launch cannot resolve its executable: the saved command, or the name on the daemon's `PATH`.
+The message gives the install address and never a saved path. This replaces
 `INVALID_ARGUMENT` for that specific refusal; malformed parameters keep their
 existing codes. The check runs before Agent record or durable launch intent
 mutation and does not automatically install programs, change `PATH` or retry.
-It also applies to an existing Agent without a saved executable command.
+The same check runs for lifecycle start and resume and for other cell members.
+`startupFailure.code` in the Agent rows is then `HARNESS_BINARY_MISSING`.
 Existing pinned launch commands keep their current resolution and failure path.
 
 The error has no data payload. HTTP keeps its redacted generic message, with

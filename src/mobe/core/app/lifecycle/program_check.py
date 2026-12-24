@@ -1,0 +1,39 @@
+"""Say that a harness program is missing, before anything tries to run it.
+
+One check, called by `agent.start` and `lifecycle.start` before they write, by every lifecycle ensure (which covers
+resume and the dormant wake) and by the harness port's `start` (other cell members start there, not through
+lifecycle). The install addresses live only in `mobe/error/install_pages.json`; the GUI build reads the same file.
+The text never names a stored path: a stored command that is gone reads like a missing program, and it is never
+replaced by another program here. Nothing retries after an install, so the next step says to start by hand.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+from importlib.resources import files
+
+from mobe.kernel import DaemonRequestError, ipc_errors
+
+INSTALL_PAGES: dict[str, str] = json.loads(files("mobe.error").joinpath("install_pages.json").read_text("utf-8"))
+
+
+def missing_program(harness: str, command: object) -> str | None:
+    if harness not in INSTALL_PAGES:
+        return None
+    named = command[0] if command else None
+    if named is None and harness == "claude":
+        named = os.environ.get("MOBE_CLAUDE_EXECUTABLE")
+    if shutil.which(named or harness) is not None:
+        return None
+    return (
+        f"{harness} was not found. Install it first: {INSTALL_PAGES[harness]} . Then start the Agent again yourself. "
+        "If it is installed, make sure the daemon's PATH contains it and restart the daemon."
+    )
+
+
+def require_program(harness: str, command: object) -> None:
+    text = missing_program(harness, command)
+    if text is not None:
+        raise DaemonRequestError(ipc_errors.HARNESS_BINARY_MISSING, text)

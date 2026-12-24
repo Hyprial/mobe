@@ -114,11 +114,14 @@ class _WorkerSnapshotMixin:
                 or target.harness.model_provider != agent.provider
         ):
             return {}
+        code = ipc_errors.HARNESS_START_FAILED
         message = "Harness did not become ready; check its configuration."
-        if "configured Pi model is unavailable" in error:
+        if ipc_errors.HARNESS_BINARY_MISSING in error:
+            code, message = ipc_errors.HARNESS_BINARY_MISSING, f"{target.harness.harness} was not found."
+        elif "configured Pi model is unavailable" in error:
             message = "configured Pi model is unavailable; check the selected model configuration"
         return {"startupFailure": {"operationId": operation.operation_id,
-                "code": ipc_errors.HARNESS_START_FAILED, "message": message, "failedAtMs": failed_at}}
+                "code": code, "message": message, "failedAtMs": failed_at}}
 
     def _build_worker_status_snapshot(self) -> _WorkerStatusSnapshot:
         """One supervisor round trip + one desired-state load, as two tables.

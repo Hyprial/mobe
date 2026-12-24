@@ -75,6 +75,8 @@ from mobe.core.edge.api.ipc.params import (
     _required_string,
 )
 from .preflight import check_member
+from mobe.core.app.lifecycle.program_check import require_program
+
 from .orchestrator import member_start_gate, start_member
 from mobe.identity import RUNTIME_HEADLESS, RUNTIME_INTERACTIVE
 from mobe.kernel import DECLARED_HARNESSES, DaemonRequestError, HarnessLaunchSpec, ipc_errors
@@ -202,16 +204,10 @@ class _AgentStartMixin:
         )
         prior = next((item for item in members if item.harness == harness), None)
         pinned_binary: str | None = None
-        if harness in {"claude", "pi", "codex", "agy"} and (
-            prior is None or not prior.command
-        ):
+        stored = prior.command if prior is not None else None
+        require_program(harness, stored or (harness,))
+        if harness in {"claude", "pi", "codex", "agy"} and not stored:
             pinned_binary = shutil.which(harness)
-            if pinned_binary is None:
-                raise DaemonRequestError(
-                    ipc_errors.HARNESS_BINARY_MISSING,
-                    f"{harness} binary not found on PATH; install it (or fix "
-                    f"PATH) before starting a {harness} connector",
-                )
         if prior is not None:
             cwd = prior.cwd
             command = list(prior.command) if prior.command else None
