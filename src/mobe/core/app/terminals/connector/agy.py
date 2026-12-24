@@ -8,6 +8,8 @@
 #   is continued.
 # - agy reports nothing to mobe itself; hc reports its state. The session file is
 #   what a restarted daemon checks before it takes the terminal over.
+# - The home of the member is not the user's, so its XDG folders are the standard
+#   ones below it, also when the daemon's environment names folders of the user (#2808).
 # - mobe's message tools must never wait at a permission dialog, so agy gets a rule
 #   for each of them by name. One that the member's own rules deny gets none.
 """Prepare one agy member: its home, its private launch files and its command."""
@@ -19,6 +21,8 @@ from pathlib import Path
 from mobe.core.edge.adapters.harness.agy.interface import prepare_agy_terminal
 from mobe.core.runtime.ports.interface import MOBE_MESSAGE_TOOLS
 from mobe.kernel import secure_private_directory, write_private_file_atomic
+
+from ..supervisor import terminal_user_folders
 
 
 @dataclass
@@ -66,7 +70,7 @@ def prepare_agy_member(spec, *, member, channel, context, environment, cwd, sess
     except BaseException:
         shutil.rmtree(directory)
         raise
+    own = {**launch.environment, **terminal_user_folders(launch.environment, channel.mobe_home)}
     return AgyMemberLaunch(
-        launch.argv, {**launch.environment, 'MOBE_WORKER_SESSION_REF': session_ref}, directory, launch.cwd,
-        launch.warnings,
+        launch.argv, {**own, 'MOBE_WORKER_SESSION_REF': session_ref}, directory, launch.cwd, launch.warnings,
     )

@@ -33,6 +33,8 @@ def agy(rig, tmp_path, monkeypatch):
     program.write_text('')
     program.chmod(0o700)
 
+    inherited = {}
+
     def boot(context=None, agent_dir=agent_home):
         connector, _ = rig.boot('agy')
 
@@ -44,7 +46,7 @@ def agy(rig, tmp_path, monkeypatch):
         def complete(_spec, worker):
             home = {} if agent_dir is None else {'MOBE_AGENT_DIR': str(agent_dir)}
             return ChildEnvironmentLaunch(environment=build_complete_child_environment(
-                base={'PATH': '/usr/bin:/bin'}, generated={**worker.identity_environment(), **home},
+                base={'PATH': '/usr/bin:/bin', **inherited}, generated={**worker.identity_environment(), **home},
             ), actor=worker.actor)
 
         return connector, HarnessLauncher(
@@ -61,7 +63,7 @@ def agy(rig, tmp_path, monkeypatch):
         return agent_home / 'state' / 'agy' / name
 
     return SimpleNamespace(boot=boot, member=member, home=home, agent_home=agent_home, program=program,
-                           host=rig.host, desired=rig.desired)
+                           host=rig.host, desired=rig.desired, inherited=inherited, user=user)
 
 
 def _store(home, conversation):
@@ -159,6 +161,23 @@ def test_members_named_by_the_gui_are_told_about_each_other(agy):
     first, second = ((agy.home(name) / '.gemini' / 'GEMINI.md').read_text() for name in names)
     assert "You are member 'harness' of Agent 'worker'" in first and "Next member: 'harness-2'" in first
     assert "You are member 'harness-2' of Agent 'worker'" in second and "Next member: 'harness'" in second
+
+
+@pytest.mark.parametrize('named', [False, True], ids=['unnamed', 'named-by-the-user'])
+def test_the_folders_of_a_member_are_below_its_own_home(agy, monkeypatch, named):
+    names = {'XDG_CONFIG_HOME': '.config', 'XDG_DATA_HOME': '.local/share', 'XDG_STATE_HOME': '.local/state'}
+    for name in names:
+        monkeypatch.delenv(name, raising=False)
+        if named:
+            monkeypatch.setenv(name, str(agy.user / name))
+            agy.inherited[name] = str(agy.user / name)
+    _, launcher = agy.boot()
+
+    launcher.start(agy.member('editor'))
+
+    environment = agy.host.launches[0][1]['env']
+    assert {name: environment.get(name) for name in names} == {
+        name: str(agy.home('editor') / folder) for name, folder in names.items()}
 
 
 def test_unread_messages_are_announced_in_one_line_after_the_first_state(agy):

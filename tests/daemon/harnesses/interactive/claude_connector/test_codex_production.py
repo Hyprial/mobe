@@ -86,6 +86,13 @@ def test_a_member_is_one_terminal_that_is_not_kept(rig, codex_rig):
     assert signing.read_text() == member.process.worker_channel.session_ref == member.process.binding.session_ref
 
 
+def test_the_terminal_does_not_inherit_the_folders_of_the_core(codex_rig):
+    environment = codex_rig().launch['env']
+    home = Path(environment['HOME'])
+    assert (environment['XDG_CONFIG_HOME'], environment['XDG_DATA_HOME'], environment['XDG_STATE_HOME']) == (
+        str(home / '.config'), str(home / '.local/share'), str(home / '.local/state'))
+
+
 def test_the_start_text_of_the_member_is_a_start_argument(codex_rig, monkeypatch):
     monkeypatch.setattr('mobe.core.app.terminals.connector.codex.member_start_text',
                         lambda app, agent, member: f'You are member {member}.')

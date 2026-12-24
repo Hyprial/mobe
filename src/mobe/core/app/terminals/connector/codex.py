@@ -27,6 +27,7 @@ from mobe.core.runtime.ports import TerminalEvidence
 from mobe.kernel import read_private_file, secure_private_directory, write_private_file_atomic
 
 from ..members import member_launch_binding, shelve_member_launch
+from ..supervisor import terminal_user_folders
 from .process import MemberProcess
 
 
@@ -101,7 +102,8 @@ def _launch(owner, supervisor, key, spec, channel, launch, gateway, agent, sessi
             'root': root, 'cwd': command.cwd, 'known': [path.name for path in codex_session_files(root)]}).encode())
         terminal = supervisor.ensure_running_and_run_terminal(
             command.argv, agent_id=key.agent_id, member=key.member, role=key.role, spec_digest=digest,
-            launch_id=launch_id, cwd=command.cwd, env=command.env, keep=False)
+            launch_id=launch_id, cwd=command.cwd, keep=False,
+            env={**command.env, **terminal_user_folders(command.env, app.mobe_home)})
     observed = next((row for row in supervisor.member_snapshot(key) or ()
                      if row.ref == terminal.address and row.launch_id == launch_id.hex), None)
     if observed is None or observed.evidence is not TerminalEvidence.LIVE:
