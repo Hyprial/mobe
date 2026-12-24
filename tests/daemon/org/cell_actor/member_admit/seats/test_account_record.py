@@ -3,6 +3,7 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -265,6 +266,23 @@ def test_a_record_that_names_anything_else_gives_no_mark(old, field, value):
 def test_only_the_managing_device_records_and_marks(old):
     old.sidecar.tailnets[old.root]["authority"]["deviceId"] = "bob-dev"
     assert old.record() == "AUTHORITY_UNREACHABLE"
+    assert _accounts(old) == []
+
+
+def test_endless_invitation_pages_end_at_the_time_limit(old, monkeypatch):
+    from mobe.core.app.application.netendpoints.reconciliation import account_records
+
+    now, pages = [0.0], []
+
+    def page(network, after):
+        now[0] += 1.0
+        pages.append(after)
+        return [], f"page-{len(pages)}"
+
+    monkeypatch.setattr(account_records, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(old.app._tailnet_service, "invitation_decisions", page)
+    assert old.record() == "AUTHORITY_UNREACHABLE"
+    assert len(pages) == 10
     assert _accounts(old) == []
 
 

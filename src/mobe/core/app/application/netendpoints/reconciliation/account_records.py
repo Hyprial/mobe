@@ -5,12 +5,16 @@ names its account, username and client key. Every admission of that very device
 in the network gets the account: the root organization first, then each sub
 organization it already joined. Nothing is invited, and no seat, role, key or
 earlier record changes. The caller has verified the proof.
+
+This runs on the mailbox worker. Every sidecar call has its own limit, and
+reading the invitations has one for all pages; past it the request stays pending.
 """
 
 from __future__ import annotations
 
 from itertools import groupby
 from pathlib import Path
+import time
 from typing import Any
 
 from mobe.core.domain.cells.kinds.org.interface import mailbox_space_lock
@@ -21,17 +25,19 @@ from ..org_admission import _AdmitFailure, serialized_redemption
 from . import _authority, _current_member
 from .seats import UNREADABLE, admitted_account, read_admission, verified_seat_version, write_account_record
 
-_PAGES = 1024
+_STATUS_SECONDS = 2.0
+_READ_SECONDS = 10.0
 
 
 def _admissions(app: Any, tailnet_id: str, owner: str, peer: str) -> list[dict[str, Any]]:
     """The redeemed invitations of the active device with this owner and client key, root first."""
     service = app._tailnet_service
-    tables = service.status(service.bind(Scope(local_scope_id=tailnet_id))).tailnets
+    ends = time.monotonic() + _READ_SECONDS
+    tables = service.status(service.bind(Scope(local_scope_id=tailnet_id)), deadline=_STATUS_SECONDS).tailnets
     if len(tables) != 1 or tables[0].tailnet_id != tailnet_id or _authority(tables[0]) is None:
         raise _AdmitFailure("AUTHORITY_UNREACHABLE")
     found, after = [], ""
-    for _ in range(_PAGES):
+    while time.monotonic() < ends:
         rows, after = service.invitation_decisions(tailnet_id, after)
         found += [
             row for row in rows
