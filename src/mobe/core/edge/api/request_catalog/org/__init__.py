@@ -109,12 +109,15 @@ Decision record (retire hosted invite short link, 2026-12-09)
   ``ipc_org_invite`` long-link fields only and no longer declares ``short`` or
   ``shortLinkReason``.
 
-Decision record (declared call deadline, 2026-12-10)
-- ``org.join`` and ``org.request`` declare ``call_timeout_seconds=60``. An
-  approved mailbox request joins synchronously. Both methods wait on the org
-  cell actor (30 s call budget, about 45 s worst case end to end), which the
-  15 s request_http default cut off. request_http, the GUI host relay and the
-  generated browser client all derive their deadline from this declaration.
+Decision record (declared call deadline, 2026-12-10; updated 2026-12-24)
+- ``org.join`` and ``org.request`` declare ``call_timeout_seconds=60`` (kept
+  for 0.5.7; the browser page allows 70 s). An approved mailbox request joins
+  synchronously. Both methods wait on the org cell actor, whose join call
+  budget is 110 s to cover the 105 s total join budget (non-join actor calls
+  keep the 30 s budget); the daemon IPC handler limit is 110 s for ``org.join``
+  and 90 s for ``org.request``, whereas the 15 s request_http default cut them
+  off. request_http, the GUI host relay and the generated browser client all
+  derive their deadline from this declaration.
 """
 
 from __future__ import annotations

@@ -439,6 +439,7 @@ NATIVE_ORIGINS_PART = {
     "core/app/application/messaging/inbox_surface/groups/remote/authority.py": ("resident", ("new-module: serialize verified group application decisions",)),
     "core/app/application/messaging/inbox_surface/groups/remote/channel.py": ("resident", ("new-module: authenticated group frames and receipts",)),
     "core/app/application/messaging/inbox_surface/groups/remote/exchange.py": ("resident", ("new-module: project root groups and verify return posts",)),
+    "core/app/application/messaging/inbox_surface/groups/remote/removal.py": ("resident", ("new-module: record this account's removal from a remote group",)),
     "core/app/application/messaging/inbox_surface/groups/remote/seats.py": ("resident", ("new-module: resolve group members against organization seats",)),
     "core/app/application/messaging/inbox_surface/shared_files/__init__.py": ("resident", ("new-module: existing message requests on conversation files, behind a switch only tests set (#2636)",)),
     "core/domain/messaging/conversations/interface/__init__.py": ("resident", ("new-module: the public entry to conversations (#2636)",)),

@@ -90,6 +90,7 @@ export const ORG_COPY = {
   inviteSecretHint: '链接一小时内有效，只能使用一次。请私发给被邀请人。对方需要 mobe 0.5.7 或更新版本。',
   inviteVerified: '每台设备需要一条新邀请。请让对方登录后选择「用邀请链接加入」，粘贴链接。已有成员换设备时，组织需要核实原账号。请保持管理设备在线。',
   inviteWait: '等待组织核验这台设备',
+  joinWaitingOwner: '正在加入，可能要等组织所有者的设备确认…',
   inviteEarlierRequest: '这台设备之前的加入申请仍在处理，约一分钟后会自动用新链接继续。',
   inviteProofSharing: '加入会向组织提供当前账号和设备证明。',
   invitePendingStopped: '已停止等待组织核验。加入请求可能仍在处理，请先核对组织列表。如果没有找到该组织，可以再次粘贴同一条邀请链接继续查询。',
@@ -550,3 +551,8 @@ export const JOIN_FAILURES: Readonly<
     retry: true,
   },
 };
+
+export const JOIN_NOT_INVITED_FAILURE = {
+  reason: '等待组织所有者确认超时。',
+  next: '先在这里用同一条邀请再试一次；如果提示邀请已经用过，请向所有者要一条新邀请，并改用新的数据目录：MOBE_HOME=<新目录> mobe login && MOBE_HOME=<新目录> mobe org join -',
+} as const;
