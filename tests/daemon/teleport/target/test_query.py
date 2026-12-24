@@ -234,11 +234,17 @@ def test_bound_handler_refuses_every_step_but_abort(tmp_path: Path, op: str) -> 
     service.close()
 
 
+def _tree(home: Path) -> dict[str, bytes | None]:
+    return {str(path.relative_to(home)): path.read_bytes() if path.is_file() else None for path in home.rglob("*")}
+
+
 class _Loopback:
     def __init__(self, handler) -> None:
         self.handler = handler
+        self.keys: list[str] = []
 
     def query(self, key_expr: str, payload: bytes, *, timeout: float):
+        self.keys.append(key_expr)
         return [SimpleNamespace(payload=body) for _key, body in self.handler(key_expr, payload)]
 
 
@@ -248,16 +254,23 @@ def test_an_older_source_is_refused_before_it_stops_the_agent(tmp_path: Path, dr
     session = RecordingSession()
     target().bind_target_service(session, service)
     fixture = rig(tmp_path / "source")
+    home = tmp_path / "source" / "agents" / AGENT
+    (home / "workspace" / "notes.txt").write_text("kept")
+    before = _tree(home)
+    wire = _Loopback(session.handler())
     older = source().AgentTeleportService(
         fixture.host,
         fixture.routines,
-        source().TeleportLink(_Loopback(session.handler())),
+        source().TeleportLink(wire),
         workdir_root=fixture.workdir_root,
         new_operation_id=lambda: "op-old",
     )
     failure = expect_failure(lambda: older.run(AGENT, to=NODE, dry_run=dry_run))
     assert failure.code == "TELEPORT_RUNTIME_UNSUPPORTED"
+    assert wire.keys == [key("prepare", "op-old")]
     assert fixture.names() == ["describe", "require_resumable"]
+    assert [call[0] for call in fixture.routines.calls] == ["executed_by"]
+    assert _tree(home) == before
     assert fixture.leftovers() == []
     service.close()
 

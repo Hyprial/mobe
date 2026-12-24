@@ -4,7 +4,17 @@
 实现：`src/mobe/core/engine/teleport/`；检查标准见
 `docs/design/agent-teleport-acceptance.md`「wire 约定」。本契约只描述线上可观察行为。
 
-**暂时不可用：** 改造期间 `mobe agent teleport` 一律拒绝，目标只处理 `abort`，其余四个 op 回 `TELEPORT_RUNTIME_UNSUPPORTED`。
+**暂时不可用（#2717）：** 改造期间三处都拒绝，错误码都是 `TELEPORT_RUNTIME_UNSUPPORTED`：
+
+- CLI `mobe agent teleport`：不询问、不发请求，任何选项组合（含 `--dry-run`）都一样。
+- 请求 `teleport.run`：读取任何东西之前就拒绝，不再区分主 Agent、用户 Agent 或不存在的 Agent。
+- 目标：只处理 `abort`，其余四个 op 回 `ok:false`。
+
+升级时正在进行的搬迁：目标重启后忘记所有 operation，未落地的内容被清除；已落地的 Agent 保留。源在收到拒绝后
+重启自己的 Agent。目标已落地而源还没删除时升级，两台设备都会有这个 Agent，不会自动处理：用 `mobe agent list`
+核对两边，不要同时启动；目标上的对话和文件齐全才删除源上的，否则保留源上的。
+
+下文是改造前的行为，只用于理解线上格式和旧版本；其中「源侧」与「CLI」两节现在不生效。
 
 ## 范围与已知缺口
 
@@ -228,8 +238,8 @@ agent）。只有两个码带 `data`（封闭对象）：
 
 - 重启失败不会替换原错误码，失败原因追加到消息里。
 - 每个 agent 同时只允许一个 teleport（含 dry-run，进程内锁）；并发请求 `TELEPORT_OPERATION_CONFLICT`。
-- 导出与 tar 的临时目录在任何结果下都删除；它们位于 `<state dir>/teleport-source/`，daemon 启动后首次使用
-  时清空残留。
+- 导出与 tar 的临时目录在任何结果下都删除；它们位于 `<state dir>/teleport-source/`，daemon 启动时
+  清空残留。
 - 源 agent 的移除走 `LifecycleOperation.remove`；其最后一步 `registry.destroy` 会吊销 home receipt 并
   同步删除 home 目录，所以不另调 home 销毁；移除后会复查 agent 行与 home 目录确已消失，否则报
   `SOURCE_CLEANUP_FAILED`。

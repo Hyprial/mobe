@@ -24,7 +24,9 @@ mobe agent create --name NAME --preferred-harness HARNESS --json
 
 Replace uppercase placeholders with real values before running; use a name not already in the list for `create`. `--preferred-harness` sets the agent's default harness, which `mobe agent start` uses when no other is named. `create` also accepts `--provider` and `--model`, but those only record a preference; the model the agent actually uses is the one saved with `mobe agent model configure`. Keep the returned `agent.uri` for messaging and reports. An agent record does not prove that a harness process is running.
 
-Each signed-in device has one **main agent** (主 Agent), named `mobe` unless the user renamed it. mobe creates it after sign-in, without a harness. `mobe agent list --json` marks it as the one row with `"main": true`, and `mobe agent list --main --json` shows only that row. Identify it by that marker, not by its name. It can be renamed, stopped and reset, but not deleted (`MAIN_AGENT_UNDELETABLE`) or teleported to another device (`MAIN_AGENT_NOT_MOVABLE`). `mobe agent teleport` is temporarily unavailable while it is being rebuilt: it refuses every agent and changes nothing.
+Each signed-in device has one **main agent** (主 Agent), named `mobe` unless the user renamed it. mobe creates it after sign-in, without a harness. `mobe agent list --json` marks it as the one row with `"main": true`, and `mobe agent list --main --json` shows only that row. Identify it by that marker, not by its name. It can be renamed, stopped and reset, but not deleted (`MAIN_AGENT_UNDELETABLE`).
+
+Moving an agent to another device is temporarily unavailable: `mobe agent teleport` refuses every agent with `TELEPORT_RUNTIME_UNSUPPORTED` and changes nothing.
 
 ## Manage listing in an organization
 
