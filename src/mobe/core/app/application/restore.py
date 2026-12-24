@@ -843,7 +843,7 @@ class _RestoreMixin:
             # Stopped mid-restore: the gate stays closed and `daemon.ready`
             # is not claimed for a daemon that is leaving.
             return
-        destroy_plans = tuple(plan for plan, _ in self.agents.list_destroy_plans())
+        destroy_plans = tuple(plan for plan, _ in self.agents.list_destroy_plans() if plan.last_error is None)
         self._restore_done.set()
         if (subscriptions := getattr(self, "_subscriptions", None)) is not None:
             subscriptions.catalog_changed()
