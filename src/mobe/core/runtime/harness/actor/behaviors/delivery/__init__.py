@@ -536,6 +536,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
             or record.generation != event.generation
             or record.attempt_correlation_id != event.correlation_id
             or not record.starting
+            or record.process is not None and event.correlation_id in self._lifecycle_ensure_io
         ):
             return
         record.starting = False

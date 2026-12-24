@@ -43,6 +43,8 @@ from .contracts import HarnessRuntimeClosed, ProcessIdentity, _CompletionReceipt
 
 _WATCHER_JOIN_TIMEOUT_SECONDS = 0.2
 
+_PID_REUSED = "PID_REUSED: refusing to stop a different process identity"
+
 
 class HarnessCwdMissingError(RuntimeError):
     """A harness launch target has no usable working directory."""
@@ -153,7 +155,7 @@ class ProcessIoPort:
                 stopped, detail = self._stop_checked(
                     old_process, old_identity, harness_id=harness_id
                 )
-                incumbent_stopped = stopped or not old_process.running
+                incumbent_stopped = stopped or detail is _PID_REUSED or not old_process.running
                 if not stopped:
                     return HarnessProcessStarted(
                         correlation_id=correlation_id,
@@ -642,7 +644,7 @@ class ProcessIoPort:
                     if process.detach(1.0):
                         with self._lock:
                             self._process_owners.discard(process)
-                return False, "PID_REUSED: refusing to stop a different process identity"
+                return False, _PID_REUSED
             if verdict == "dead":
                 # The recorded generation is gone (it may have been replaced by
                 # a respawn inside the same harness process).  A missing PID is

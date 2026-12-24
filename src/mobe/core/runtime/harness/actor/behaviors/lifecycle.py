@@ -157,6 +157,8 @@ class _LifecycleBehavior:
                 return
         fenced_noop = not provenance.changed and request.expected_resource_token is not None
         deleting_runtime = isinstance(payload, RemoveHarnessCommand) and request.operation_id.startswith("agent-destroy-runtime:")
+        if runtime_satisfied:
+            record.last_error = None
         if (deleting_runtime and self.has_inflight_start(spec.name)) or (not provenance.changed and (
             isinstance(payload, RemoveHarnessCommand) and (not deleting_runtime or record is None) or runtime_satisfied or fenced_noop
         )):
@@ -637,6 +639,7 @@ class _LifecycleBehavior:
             and record.process.running
             and not record.starting
         ):
+            record.last_error = None
             # Already running IS the disposition for an ensure: the target
             # was examined and needed no action.  Report it ready.
             self._report_readiness(key, "ready")
@@ -648,6 +651,12 @@ class _LifecycleBehavior:
                     key,
                     False,
                 )
+            )
+            return
+        if record is not None and record.retiring:
+            self._reject_correlation(
+                command.correlation_id, ipc_errors.HARNESS_LIFECYCLE_IN_PROGRESS,
+                "the previous start is still replacing the running process; try again when it has settled",
             )
             return
         if record is None:
