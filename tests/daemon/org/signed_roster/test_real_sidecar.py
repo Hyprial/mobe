@@ -107,6 +107,14 @@ class Device:
         if controller is not None:
             controller.close()
 
+    def restart(self) -> None:
+        """A new pinning suspends the organization until the sidecar starts again."""
+        with pytest.raises(ForwardingSidecarError) as caught:
+            self.read()
+        assert caught.value.code == "MEMBERSHIP_NOT_INITIALIZED"
+        self.close()
+        self.start()
+
     def renew(self, label: str = "owner-1") -> None:
         """Start the daemon's work on the list again, with nothing remembered."""
         self.rosters, self._now = signed_rosters(self.app, label), 0.0
@@ -261,9 +269,7 @@ def test_after_a_new_pinning_the_old_rows_stay_until_one_request_replaces_them(n
     assert manager.read() == (public("owner-1"), before)
 
     manager.pin_again(manager)
-    assert manager.read() == (None, before)
-    manager.close()
-    manager.start()
+    manager.restart()
     assert manager.read() == (None, before)
 
     manager.renew("owner-2")
@@ -276,6 +282,7 @@ def test_after_a_new_pinning_the_old_rows_stay_until_one_request_replaces_them(n
     }
 
     member.pin_again(manager)
+    member.restart()
     wait_for("the list with the new key", lambda: member.read() == (signer, after))
     assert manager.log == member.log == []
 

@@ -62,8 +62,9 @@ def network(tmp_path, monkeypatch):
         before = len(sidecar.puts)
         clock[0] += 31.0
         rosters.run(now=clock[0])
-        assert len(sidecar.puts) - before <= 1
-        return len(sidecar.puts) - before
+        given = [params["tailnetId"] for params in sidecar.puts[before:]]
+        assert len(given) == len(set(given)), "one network was handed over twice in a cycle"
+        return len(given)
 
     def pass_with(*devices, read=(ROOT,), deleted=()):
         content.value = RosterContent(tuple(devices), tuple(read), tuple(deleted))
@@ -343,6 +344,7 @@ def test_a_damaged_record_stops_the_signing_and_nothing_else(network, damaged):
     assert network.record.read_bytes() == damaged
     network.record.unlink()
     assert set(network.pass_with(device("b", invite="i-2"), gone("c"))) == {"c"}
+    assert [params["tailnetId"] for params in network.sidecar.puts[puts + 3:]] == [ROOT, "group-other"]
 
 
 def test_the_record_holds_only_the_invitation_the_join_and_the_state(network):
