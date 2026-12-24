@@ -49,8 +49,8 @@ import urllib.request
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import autoupdate_probe as ap
 
-BASELINE_VERSION = ""
-BASELINE_SHA256 = ""
+BASELINE_VERSION = "0.5.6.3+gce98c1e"
+BASELINE_SHA256 = "a72a9015cb96bb6ce08699c979ce3afb9b6a0aef4a6c40916eb0b05826635eea"
 
 TARGET_TRACK = "internal"
 DOWNLOAD_TIMEOUT_SECONDS = 300.0
