@@ -1,14 +1,12 @@
 """The background request that puts a member device's account on record, on both sides."""
 
+import importlib
 from threading import Event
 from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.app.daemon_wiring.onboarding import org_account_record
-from mobe.core.app.daemon_wiring.onboarding.org_account_record import OrgAccountRecords
 from mobe.core.app.daemon_wiring.onboarding.org_mailbox import OrgRequestAdmission
-from mobe.core.domain.cells.kinds.org.network.authorities import ACCOUNT_RECORDED
 from mobe.core.domain.cells.kinds.org.network.authorities.sync import nonce
 from mobe.core.domain.cells.kinds.org.network.request import MailboxRequestItem, process_org_mailbox_once
 from mobe.core.domain.cells.kinds.org.network.request.address import OrgAddressV2, encode_address_v2
@@ -22,6 +20,7 @@ from tests.support.tailnet_membership import key
 from ..test_member_admit_callback import ALICE_OWNER, ALICE_UID, _close_app, _make_app
 from .test_account_record import BOB, BOB_UID, PEER, Rig
 
+ACCOUNT_RECORDED = "mobe-account:v1:recorded"
 ISSUER = "https://login.example.com"
 LATER_MS = 4_102_444_800_000
 
@@ -141,7 +140,9 @@ class Member:
 
     def __init__(self, monkeypatch, *organizations):
         self.now, self.generation, self.role = 0.0, 1, "member"
+        org_account_record = importlib.import_module("mobe.core.app.daemon_wiring.onboarding.org_account_record")
         self.roster = {space: ["MEMBER_UNKNOWN"] for space in organizations}
+        self.skipped = set()
         self.answers, self.asked, self.address, self.logged = [], [], "address", []
         rows = {space: SimpleNamespace(name=space, attached=True) for space in organizations}
         monkeypatch.setattr(org_account_record, "local_organizations", lambda _: rows)
@@ -155,7 +156,7 @@ class Member:
             principal=self._principal, record_account=self._record,
             org_registry_claim=lambda: SimpleNamespace(get_join_address=lambda _: self.address),
         )
-        self.records = OrgAccountRecords(SimpleNamespace(
+        self.records = org_account_record.OrgAccountRecords(SimpleNamespace(
             app=app, admission=admission, enabled=True, require_current=lambda _: None,
         ))
 
@@ -175,11 +176,17 @@ class Member:
         answer = self.answers.pop(0) if self.answers else None
         if answer:
             raise DaemonRequestError(answer[0], "refused", answer[1])
+        for space, codes in self.roster.items():
+            if codes == ["MEMBER_UNKNOWN"] and space not in self.skipped:
+                self.roster[space] = [None]
 
     def run(self, seconds):
         end = self.now + seconds
         while self.now < end:
             self.records.check(clock=lambda: self.now)
+            if self.records._running is not None:
+                self.records._running.join(5)
+                assert not self.records._running.is_alive()
             self.now += 5
 
 
@@ -214,6 +221,48 @@ def test_waiting_and_failures_are_tried_again_with_a_growing_delay(monkeypatch):
     ]
     member.run(1000)
     assert member.asked == [0.0, 5.0, 65.0, 85.0]
+
+
+def test_a_longer_wait_that_the_issuer_asks_for_is_kept(monkeypatch):
+    member = Member(monkeypatch, "root")
+    member.answers = [("RATE_LIMITED", {"retryAfterMs": 7_200_000})]
+    member.run(8000)
+    assert member.asked == [0.0, 7200.0]
+
+
+def test_an_organization_the_authority_skipped_is_not_reported_as_recorded(monkeypatch):
+    member = Member(monkeypatch, "child", "root")
+    member.skipped = {"child"}
+    member.run(4000)
+    assert member.asked == [0.0]
+    assert member.logged == ["org.account_record.refused"]
+    member.skipped, member.generation = set(), 2
+    member.run(100)
+    assert member.asked == [0.0, 4000.0]
+    assert member.logged[-1] == "org.account_record.recorded"
+
+
+def test_a_slow_answer_holds_up_no_other_mailbox_work(monkeypatch):
+    member = Member(monkeypatch, "root")
+    started, release = Event(), Event()
+    record = member._record
+
+    def slow(*args, **kwargs):
+        started.set()
+        assert release.wait(10)
+        record(*args, **kwargs)
+
+    member.records._lifecycle.admission.record_account = slow
+    member.records.check(clock=lambda: 0.0)
+    try:
+        assert started.wait(5)
+        for _ in range(3):
+            member.records.check(clock=lambda: 5.0)
+        assert member.asked == [] and member.records._running.is_alive()
+    finally:
+        release.set()
+        member.records._running.join(5)
+    assert member.asked == [0.0]
 
 
 def test_a_refusal_ends_until_the_next_login(monkeypatch):

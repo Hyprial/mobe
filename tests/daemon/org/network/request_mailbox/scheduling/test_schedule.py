@@ -415,12 +415,12 @@ def test_directory_scan_failure_preserves_issuance_until_mailbox_is_seen(monkeyp
 
 def test_registry_upkeep_runs_during_the_poll_pause(monkeypatch, tmp_path):
     daemon = Daemon(monkeypatch, tmp_path, [0])
-    checks = []
+    checks, accounts = [], []
     lifecycle = SimpleNamespace(
         reregistration=SimpleNamespace(check=lambda: checks.append(daemon.clock.now)),
-        account_records=SimpleNamespace(check=lambda: None),
+        account_records=SimpleNamespace(check=lambda: accounts.append(daemon.clock.now)),
     )
     monkeypatch.setattr(worker_module, "registry_lifecycle", lambda _: lifecycle)
     daemon.service.next_refusal = 1000
     assert daemon.run(65) == [(0, "i-0")]
-    assert checks == list(range(0, 65, 5))
+    assert checks == accounts == list(range(0, 65, 5))

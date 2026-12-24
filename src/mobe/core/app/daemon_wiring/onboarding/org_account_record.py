@@ -4,10 +4,15 @@
 #   so its authority leaves it out of the direct message roster. It proves the
 #   account through the request mailbox and changes nothing else.
 # - The mailbox worker runs this after every start and login; it serves members
-#   as well as authorities. One call makes at most one step for one organization,
-#   so other mailbox work waits for no more than that.
+#   as well as authorities. The worker also answers requests to this device, so
+#   it only starts a step; the step runs on a thread of its own. There is at
+#   most one step at a time, for one organization, and it ends by its deadline.
 # - Only MEMBER_UNKNOWN from the roster asks for a proof. Any other failure to
-#   read the roster is tried again later with a growing delay.
+#   read the roster is tried again later with a growing delay of at most an
+#   hour. A longer wait that the issuer asks for is kept.
+# - An approval alone does not finish an organization: the authority answers for
+#   the root and skips a sub-organization it cannot record. The device reads the
+#   roster again, and one that still leaves it out counts as a refusal.
 # - A refusal is final until the next start or login: the authority may run an
 #   older version, or the seat may belong to somebody else.
 # - A failure is logged once per organization and login, however often it is
@@ -19,6 +24,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import threading
 import time
 from typing import Any
 
@@ -50,11 +56,14 @@ class OrgAccountRecords:
         self._due: dict[str, tuple[float, float]] = {}
         self._done: set[str] = set()
         self._reported: set[str] = set()
+        self._running: threading.Thread | None = None
 
     def check(self, *, clock: Callable[[], float] = time.monotonic) -> None:
-        """Take the next due step; never raises."""
+        """Start the next due step in the background; never waits or raises."""
 
         if not self._lifecycle.enabled or self._app.stop_event.is_set():
+            return
+        if self._running is not None and self._running.is_alive():
             return
         try:
             principal = self._lifecycle.admission.principal()
@@ -71,6 +80,12 @@ class OrgAccountRecords:
         space_id = min(self._due, key=lambda key: self._due[key][0], default=None)
         if space_id is None or clock() < self._due[space_id][0]:
             return
+        self._running = threading.Thread(
+            target=self._take, args=(space_id, principal, clock), name="org-account-record", daemon=True,
+        )
+        self._running.start()
+
+    def _take(self, space_id: str, principal: Any, clock: Callable[[], float]) -> None:
         try:
             self._step(space_id, principal)
         except Exception as error:  # noqa: BLE001
@@ -117,6 +132,7 @@ class OrgAccountRecords:
         if address is None:
             raise LookupError("the organization has no published address")
         admission.record_account(address, deadline_seconds=_DEADLINE_SECONDS, bound_principal=principal)
+        app._dm_roster(root, space_id)
         app._log("info", "org", "org.account_record.recorded", spaceId=space_id)
 
 

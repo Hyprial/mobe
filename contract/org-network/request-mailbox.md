@@ -159,16 +159,21 @@ padding.
   account only when the proven key and username are those of an active device
   it admitted, the seat is still the one of that admission, and no other
   account is known for the seat. The root and every sub-organization the device
-  joined are recorded together.
+  joined are recorded together. The answer is for the root: a sub-organization
+  whose admission does not match is skipped, not recorded.
 - It issues no invitation, uses none of the daily quota, and changes no seat,
   role, device or earlier record. `acceptRequests` has no effect.
 - The sealed approval contains `mobe-account:v1:recorded` in place of a
   credential. The device never joins with this reply: any other content counts
   as an authority that does not support the purpose.
+- After an approval the device reads the roster again. An organization is done
+  only when its roster lists the device; `MEMBER_UNKNOWN` counts as a refusal
+  for that organization.
 - A refusal ends the attempt until the next start or login. When the authority
   cannot tell, it leaves the request pending. The device tries unanswered and
   failed attempts again in the background with a growing delay of at most an
-  hour. No failure is shown or affects the organization.
+  hour, or later when the issuer asks for a longer wait. No failure is shown or
+  affects the organization, and other mailbox requests are answered meanwhile.
 
 ## Compatibility
 

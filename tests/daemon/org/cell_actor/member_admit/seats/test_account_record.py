@@ -9,7 +9,6 @@ import pytest
 from mobe.core.app.application.netendpoints.forwarding import _ForwardingOpsMixin
 from mobe.core.app.application.netendpoints.org_admission import admit_org_member, precheck_org_member_admission
 from mobe.core.app.application.netendpoints.reconciliation import reconcile_invitations
-from mobe.core.app.application.netendpoints.reconciliation.account_records import record_account
 from mobe.core.app.application.netendpoints.reconciliation.seats import pinned_seat_subject
 from tests.daemon.org.cell_actor.test_org_cell_actor import ALICE_OWNER
 from tests.support.tailnet_membership import FakeMembershipSidecar, key, member
@@ -55,6 +54,8 @@ class Rig:
         )
 
     def record(self, subject=BOB, owner="bob", peer=PEER):
+        from mobe.core.app.application.netendpoints.reconciliation.account_records import record_account
+
         return record_account(
             self.app, tailnet_id=self.root, owner=owner, verified_sub=subject, device_public_key=peer,
         )
@@ -165,6 +166,19 @@ def test_parent_and_joined_sub_organization_are_recorded_together(old):
     assert old.marked(joined) == {"bob-dev"}
     assert len(_accounts(old)) == 2
     assert old.roster(other) is None
+
+
+def test_a_sub_organization_that_cannot_be_recorded_stays_without_the_account(old):
+    joined, acl = old.child()
+    old.join(joined)
+    fs = old.app._orgfs_runtime.facade
+    for space, mode in ((joined, "rw"), (acl, "ro")):
+        fs.remove_member(space, "user:bob")
+        fs.invite(space, "user:bob", mode)
+    assert old.record() == ""
+    assert old.marked() == {"bob-dev"}
+    assert old.marked(joined) == set()
+    assert len(_accounts(old)) == 1
 
 
 def test_an_interrupted_recording_finishes_on_the_next_request(old, monkeypatch):
