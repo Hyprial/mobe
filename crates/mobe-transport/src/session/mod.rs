@@ -504,6 +504,15 @@ impl ZenohSession {
     }
 
     pub(crate) fn close_native(&self, end: Instant) -> TransportResult<()> {
+        {
+            let close = self
+                .native_close
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let NativeClose::Complete(result) = &*close {
+                return result.clone();
+            }
+        }
         self.start_native_close(end)?;
         let mut close = crate::deadline::lock_before(&self.native_close, end)?;
         let result = match &*close {
@@ -527,6 +536,22 @@ impl ZenohSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completed_native_close_is_reported_after_its_deadline() {
+        let factory = ZenohSessionFactory::default();
+        let session = factory.open_native(&TransportConfig::default()).unwrap();
+        session
+            .close_native(Instant::now() + Duration::from_millis(100))
+            .unwrap();
+
+        assert_eq!(
+            session.close_native(Instant::now() - Duration::from_secs(1)),
+            Ok(())
+        );
+        assert!(session.query_pool.shutdown(Duration::ZERO));
+        let _ = session.callback_lanes.shutdown(Duration::ZERO);
+    }
 
     #[test]
     fn replacement_sessions_share_workers_until_the_final_close() {

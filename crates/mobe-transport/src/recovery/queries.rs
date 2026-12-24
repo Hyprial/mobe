@@ -15,6 +15,7 @@
 // reconfigure ends. Waiting happens without the owner lock. Close stops the
 // admission of every session, which ends the wait at once; the caller of
 // drain_queries then gets the timeout error the Python transport raises.
+// An outside drain (at most 5 s) and a reconfigure have separate limits.
 use std::sync::Arc;
 use std::time::Instant;
 

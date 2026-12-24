@@ -4,7 +4,8 @@ Decision record (S6 slice A5, 2026-12-22):
 - ``test_the_production_opener_leaves_no_worker_thread_after_close`` uses the
   public ``_open_transport`` surface and runs on both python and rust via
   ``MOBE_TRANSPORT_IMPL``. Python checks ``threading.enumerate()`` exactly;
-  Rust checks native threads through Linux ``/proc`` where available.
+  both implementations compare native worker task ids and names through Linux
+  ``/proc`` where available, including a close after reconfigure.
 - Python-only tests in this file (inspect Python ``ZenohTransport`` private
   diagnostic/callback threads and ``join_stopped``):
   - test_close_returns_after_the_event_thread_ended: hooks private ``_emit_diagnostic``/``_offer_diagnostic`` and checks ``_diagnostic_thread``.
@@ -54,22 +55,28 @@ def _python_threads() -> set[threading.Thread]:
     return {thread for thread in threading.enumerate() if not isinstance(thread, dummy)}
 
 
-def _os_thread_count() -> int | None:
-    if not os.path.isfile("/proc/self/status"):
+def _worker_threads() -> dict[int, str] | None:
+    root = "/proc/self/task"
+    if not os.path.isdir(root):
         return None
-    with open("/proc/self/status", encoding="utf-8") as handle:
-        for line in handle:
-            if line.startswith("Threads:"):
-                return int(line.split()[1])
-    return None
+    workers: dict[int, str] = {}
+    for entry in os.listdir(root):
+        try:
+            with open(f"{root}/{entry}/comm", encoding="utf-8") as handle:
+                name = handle.read().strip()[:15]
+        except OSError:
+            continue
+        if name.startswith(("mobe-zenoh-", "mobe-transport-")):
+            workers[int(entry)] = name
+    return workers
 
 
-def _settled_os_thread_count(expected: int) -> int | None:
+def _settled_worker_threads(expected: dict[int, str]) -> dict[int, str] | None:
     deadline = time.monotonic() + 2.0
-    current = _os_thread_count()
+    current = _worker_threads()
     while current != expected and time.monotonic() < deadline:
         time.sleep(0.05)
-        current = _os_thread_count()
+        current = _worker_threads()
     return current
 
 
@@ -164,16 +171,17 @@ def test_a_blocked_callback_costs_close_a_second_and_a_warning(
         release.set()
 
 
+@pytest.mark.parametrize("reconfigure", [False, True], ids=["close", "reconfigure-close"])
 @pytest.mark.parametrize("impl", IMPLEMENTATIONS)
 def test_the_production_opener_leaves_no_worker_thread_after_close(
-    monkeypatch: pytest.MonkeyPatch, impl: str
+    monkeypatch: pytest.MonkeyPatch, impl: str, reconfigure: bool
 ) -> None:
     """Uses the public surface only, so it holds for every transport implementation."""
 
     require_transport_impl(impl)
     monkeypatch.setenv("MOBE_TRANSPORT_IMPL", impl)
     before = _python_threads()
-    before_os = _os_thread_count()
+    before_workers = _worker_threads()
     listen = _endpoint()
     base = default_transport_config()
     first, _, _ = _open_transport(replace(base, listen=(listen,), connect=()), ())
@@ -190,10 +198,12 @@ def test_the_production_opener_leaves_no_worker_thread_after_close(
         assert received.is_set()
         opened = {thread.name for thread in _python_threads() - before}
         assert not [name for name in opened if "pyo3-closure" in name]
+        if reconfigure:
+            first.reconfigure_connect(())
     finally:
         second.close()
         first.close()
     if impl == "python":
         assert {thread.name for thread in _python_threads() - before} == set()
-    elif before_os is not None:
-        assert _settled_os_thread_count(before_os) == before_os
+    if before_workers is not None:
+        assert _settled_worker_threads(before_workers) == before_workers
