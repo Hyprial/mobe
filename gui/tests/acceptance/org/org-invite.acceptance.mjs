@@ -9,8 +9,7 @@ import { assertNoCredentialLeak, withOrgApp } from './org-page.mjs';
 async function beginInvite(app) {
   const { page } = app;
   await openOrganisation(page, 'invites');
-  await page.locator('[data-org-section="invites"]').getByRole('button', { name: '生成邀请链接' }).click();
-  const form = page.getByRole('dialog', { name: /^邀请成员加入/ });
+  const form = page.getByRole('region', { name: /^邀请成员加入/ });
   await form.waitFor();
   assert.equal(await form.getByRole('textbox').count(), 0);
   assert.equal(app.sent('org.invite').length, 0);
@@ -37,7 +36,7 @@ async function beginInvite(app) {
 
 async function verifyInviteReceipt(app, gui) {
   assert.equal(app.answered('org.invite')[0].body?.ok, true);
-  const receipt = app.page.getByRole('dialog', { name: '邀请链接已生成' });
+  const receipt = app.page.getByRole('group', { name: '邀请链接已生成' });
   await receipt.waitFor();
   const link = await receipt.locator('code').first().textContent();
   assert.ok(typeof link === 'string' && link.startsWith('mobe://join#'), 'receipt contains a product invite');
@@ -76,11 +75,12 @@ for (const { driver, name, options } of cases) {
     };
     await withOrgApp({ prefix: 'mobe-gui-invite-check-', seed, ...options }, async ({ gui, app }) => {
       if (name === 'narrow verified receipt') await app.page.setViewportSize({ width: 390, height: 844 });
+      if (driver === 'contract-mock') await app.page.clock.setFixedTime(new Date('2026-11-02T10:00:00Z'));
       const form = await beginInvite(app);
       if (driver === 'daemon') {
         assert.equal(app.answered('org.invite')[0].body?.code, 'IDENTITY_UNBOUND');
         await form.getByRole('alert').getByText(/请先登录/).waitFor();
-        assert.equal(await app.page.getByRole('dialog', { name: '邀请链接已生成' }).count(), 0);
+        assert.equal(await app.page.getByRole('group', { name: '邀请链接已生成' }).count(), 0);
         assert.equal(app.sent('org.invite').length, 1);
         assert.equal(app.sent('org.request_policy.set').length, 0);
       } else {

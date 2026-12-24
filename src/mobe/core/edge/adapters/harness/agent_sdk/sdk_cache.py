@@ -24,6 +24,40 @@ from mobe.kernel import Logger, OwnedProcessGroup, hidden_subprocess_kwargs
 OFFLINE_CHECK_SECONDS = 20.0
 _REAP_SECONDS = 1.0
 MISSING_CHECK_SECONDS = 2.0
+_ENDED_FROM_OUTSIDE = frozenset({-15, -9, 128 + 15, 128 + 9})
+_VERIFY_SDK = """\
+import csv
+import importlib.metadata
+import pathlib
+import sys
+
+distribution = importlib.metadata.distribution("claude-agent-sdk")
+if distribution.version != sys.argv[1]:
+    raise SystemExit("the cached Claude SDK has the wrong version")
+files = list(distribution.files or [])
+raw = distribution.read_text("RECORD")
+if not files or raw is None:
+    raise SystemExit("the cached Claude SDK has no RECORD")
+present = {str(record) for record in files}
+for name, _, _ in csv.reader(raw.splitlines()):
+    if name not in present:
+        raise SystemExit("a file from the Claude SDK RECORD is missing")
+for record in files:
+    path = pathlib.Path(record.locate())
+    if not path.is_file():
+        raise SystemExit("a file from the Claude SDK RECORD is missing")
+    if record.size is not None and path.stat().st_size != record.size:
+        raise SystemExit("a file from the Claude SDK RECORD has the wrong size")
+"""
+
+
+def _check_command(command: tuple[str, ...]) -> tuple[str, ...]:
+    """Check the files of the isolated environment that the same uv command builds."""
+
+    package = next((value for value in command if value.startswith("claude-agent-sdk==")), None)
+    if package is None:
+        return (*command[:-1], "--version")
+    return (*command[:-1], "-c", _VERIFY_SDK, package.partition("==")[2])
 
 
 def offline_commands(command: tuple[str, ...]) -> tuple[tuple[str, tuple[str, ...]], ...]:
@@ -51,6 +85,7 @@ async def choose_sdk_cache(
     command: tuple[str, ...],
     *,
     spawn: Callable[..., Awaitable[asyncio.subprocess.Process]],
+    started: Callable[[asyncio.subprocess.Process], None],
     group: OwnedProcessGroup,
     env: Mapping[str, str],
     logger: Logger | None,
@@ -75,20 +110,22 @@ async def choose_sdk_cache(
     loop = asyncio.get_running_loop()
     checks_end = loop.time() + OFFLINE_CHECK_SECONDS - 2 * _REAP_SECONDS
     for name, candidate in choices:
-        await _settled(group)
+        await settled(group)
         if loop.time() >= checks_end:
             break
-        if await _starts_offline(candidate, spawn=spawn, group=group, env=env, checks_end=checks_end):
+        if await _starts_offline(
+            candidate, spawn=spawn, started=started, group=group, env=env, checks_end=checks_end
+        ):
             source, command = name, candidate
             break
-    await _settled(group)
+    await settled(group)
     if logger is not None:
         elapsed = round(time.monotonic() - began, 3)
         logger.info("worker.sdk_cache", source=source, elapsedSeconds=elapsed)
     return command
 
 
-async def _settled(group: OwnedProcessGroup) -> None:
+async def settled(group: OwnedProcessGroup) -> None:
     """Make sure that the next process can be started and owned by ``group``.
 
     The group owns one process at a time: a process started before the last one
@@ -110,38 +147,58 @@ async def _starts_offline(
     command: tuple[str, ...],
     *,
     spawn: Callable[..., Awaitable[asyncio.subprocess.Process]],
+    started: Callable[[asyncio.subprocess.Process], None],
     group: OwnedProcessGroup,
     env: Mapping[str, str],
     checks_end: float,
 ) -> bool:
     """Whether uv can build the environment of ``command`` without network.
 
-    uv builds the environment of the real start and runs ``python --version``
-    in it instead of the worker. With an empty cache uv returns at once. Any
-    error means "not available"; a real fault is reported by the start that
-    follows. ``checks_end`` (loop time) limits the start of the check and the
-    wait for it, not its cleanup. The check belongs to the worker's process
+    uv builds the environment of the real start and checks the SDK's RECORD in
+    it instead of running the worker. The same uv options give the check and the
+    worker the same hardlinked or copied files. Missing files, a wrong size, or
+    a wrong version mean "not available"; any other error of the check means
+    the same, and a real fault is reported by the start that follows. No SDK
+    module is imported and no hash is calculated. ``checks_end`` (loop time)
+    limits the start of the check and the wait for it, not its cleanup. The check belongs to the worker's process
     group, so a stop ends it as well. The group refuses a check that is over
     before it is registered; its exit code still counts.
+
+    ``started`` puts a registered check in the custody of the daemon, whose
+    final cleanup ends only what it knows; its error ends this start. That
+    cleanup sends SIGTERM, then SIGKILL, and does not tell the group. uv reports
+    a signal that ended its child as 128 + signal. A check that ended this way
+    says nothing about the cache, and a process started after it could outlive
+    the daemon, so it ends this start too, which is retried like any failed one.
     """
 
     quiet = asyncio.subprocess.DEVNULL
     process = None
     try:
         async with asyncio.timeout_at(checks_end):
-            process = await spawn(
-                (*command[:-1], "--version"), stdin=quiet, stdout=quiet, stderr=quiet, env=env
-            )
-            with suppress(ConnectionError):
+            try:
+                process = await spawn(
+                    _check_command(command), stdin=quiet, stdout=quiet, stderr=quiet, env=env
+                )
+            except Exception:  # noqa: BLE001 - every failed check falls back to today's start
+                return False
+            try:
                 group.register(process.pid)
-            return await process.wait() == 0
-    except Exception:  # noqa: BLE001 - every failed check falls back to today's start
+            except ConnectionError:
+                pass
+            else:
+                started(process)
+            code = await process.wait()
+    except TimeoutError:
         return False
     finally:
         if process is not None:
             group.signal(process.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
             with suppress(TimeoutError):
                 await asyncio.wait_for(process.wait(), timeout=_REAP_SECONDS)
+    if code in _ENDED_FROM_OUTSIDE and not group.stop_requested:
+        raise ConnectionError("the check for a cached Claude SDK was ended from outside")
+    return code == 0
 
 
 def sdk_is_missing(command: tuple[str, ...], env: Mapping[str, str]) -> bool:

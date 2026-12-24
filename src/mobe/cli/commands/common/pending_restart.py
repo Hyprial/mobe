@@ -10,7 +10,7 @@ import subprocess
 import sys
 from typing import Any
 
-from mobe.kernel import DaemonLaunchResult, file_modes_are_significant, ipc_errors
+from mobe.kernel import DaemonLaunchResult, daemon_socket_absent, file_modes_are_significant, ipc_errors
 
 from mobe.cli.commands.common.daemon_stop import (
     _observe_restart_process,
@@ -20,6 +20,7 @@ from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.common.support import (
     DAEMON_START_HARD_CAP_SECONDS,
     JsonObject,
+    _probe_reports_running,
 )
 
 def _updates():
@@ -49,12 +50,96 @@ def _write_pending_restart(record: JsonObject) -> None:
     _updates().pending.write_pending_restart(get_services()._state_dir(), record)
 
 
-def _clear_pending_restart(expected: JsonObject) -> None:
-    _updates().pending.clear_pending_restart(get_services()._state_dir(), expected)
+def _clear_pending_restart(expected: JsonObject) -> bool:
+    return _updates().pending.clear_pending_restart(get_services()._state_dir(), expected)
 
 
-def _running_target_matches(pending: JsonObject, running: JsonObject) -> bool:
-    return _updates().pending.running_target_matches(pending, running)
+def _settle_pending_restart(expected: JsonObject) -> bool:
+    """True when ``expected`` no longer waits: cleared here, or already gone.
+
+    A new daemon clears the record itself; another record is left alone.
+    """
+
+    return _clear_pending_restart(expected) or _read_pending_restart() is None
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _installed_build() -> str | None:
+    """The version on disk now, which may differ from what this process imported."""
+
+    try:
+        return _text(_updates().read_installation().version)
+    except OSError:
+        return None
+
+
+def _restart_state(
+    pending: JsonObject | None, daemon: JsonObject | None, installed: str | None
+) -> str:
+    """Is a restart owed?  The one rule for status, apply, upgrade and restart.
+
+    ``daemon`` is a running daemon's answer, or None when there was none.
+
+    * ``stopped``: no answer and nothing listens; the next start is current;
+    * ``waiting``: it runs another build than the one on disk, or it is still
+      the generation recorded as running when a restart became owed (the same
+      version may have new contents);
+    * ``applied``: it runs the installed build (with a pending record, from a
+      provably new generation);
+    * ``unverified``: cannot tell; a restart is recommended.
+
+    The pending record never says which build is installed.
+    """
+
+    if daemon is None:
+        absent = daemon_socket_absent(get_services()._socket_path())
+        return "stopped" if absent else "unverified"
+    version = _text(daemon.get("version"))
+    comparable = version is not None and installed is not None
+    if comparable and version != installed:
+        return "waiting"
+    if pending is None:
+        return "applied" if comparable else "unverified"
+    if comparable and _updates().pending.running_target_matches(
+        {**pending, "version": installed}, daemon
+    ):
+        return "applied"
+    before = pending.get("before") if isinstance(pending.get("before"), dict) else {}
+    epoch, pid = _text(daemon.get("epoch")), daemon.get("pid")
+    same_generation = (epoch is not None and epoch == before.get("epoch")) or (
+        type(pid) is int and pid == before.get("pid")
+    )
+    return "waiting" if same_generation else "unverified"
+
+
+def _probe_restart_state(
+    pending: JsonObject | None, installed: str | None
+) -> tuple[str, JsonObject | None]:
+    """Ask the daemon once, briefly; return the state and its answer.
+
+    The answer is None when no daemon answered as running, and empty when
+    something answered or held the connection but could not be read.
+    """
+
+    services = get_services()
+    try:
+        probe = services._daemon_probe(timeout=1.0)
+    except ipc_errors.DaemonUnavailableError:
+        probe = {}
+    except (
+        ipc_errors.DaemonDisconnectedError,
+        ipc_errors.IpcTimeoutError,
+        services.CliError,
+    ):
+        return "unverified", {}
+    nested = probe.get("daemon")
+    daemon = None
+    if _probe_reports_running(probe):
+        daemon = nested if isinstance(nested, dict) else probe
+    return _restart_state(pending, daemon, installed), daemon
 
 
 def _install_channel_wheel(

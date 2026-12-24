@@ -14,6 +14,8 @@ from .session_files import (
     SessionFileNotFound,
     SessionFileOutsideCwd,
     claude_project_dir_name,
+    is_user_named_session,
+    mark_user_named_session,
 )
 from .streaming import (
     PROCESS_FORCE_JOIN_SECONDS,
@@ -78,6 +80,8 @@ __all__ = [
     "WorkerChannel",
     "claude_project_dir_name",
     "concurrency",
+    "is_user_named_session",
+    "mark_user_named_session",
     "resolve_turn_timeout_seconds",
     "summarize_stderr",
     "worker_mcp_server_config",

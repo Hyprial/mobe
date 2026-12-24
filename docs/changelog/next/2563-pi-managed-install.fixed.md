@@ -1,0 +1,1 @@
+- Pi installed with the current installer from pi.dev is found again, so headless Pi Agents start; a damaged installation of that kind is reported with the reason (#2563).

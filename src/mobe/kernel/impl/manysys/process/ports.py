@@ -98,6 +98,10 @@ def managed_launcher_names(name: str) -> tuple[str, str]:
     return (name, f"{name}.cmd")
 
 
+_MANAGED_PI_LAUNCHERS = ("pi", "pi.cmd", "pi.ps1")
+_MANAGED_PI_MARKER = {"kind": "pi-managed-install", "schemaVersion": 1, "layout": "releases-v1"}
+
+
 def _npm_manifest_matches(root: Path, package_name: str) -> bool:
     path = root / "package.json"
     if not path.is_file():
@@ -109,12 +113,59 @@ def _npm_manifest_matches(root: Path, package_name: str) -> bool:
     return isinstance(manifest, dict) and manifest.get("name") == package_name
 
 
+def _managed_text(path: Path) -> str:
+    """Read one small managed-install file; Windows PowerShell may add a BOM."""
+    with path.open("rb") as handle:
+        return handle.read(64 * 1024).decode("utf-8-sig").strip()
+
+
+def _find_managed_package_root(resolved: Path, package_name: str) -> Path | None:
+    """Resolve the release that the launcher of the official Pi installer runs.
+
+    The launcher is ``<agent>/bin/pi`` and the package is in
+    ``<agent>/install/releases/<current-version>/node_modules``. The checks are
+    those of the installer and its launcher. ``None`` means that this is not
+    such an install; ``ValueError`` says why such an install is not usable. No
+    other release is tried, because the launcher would not run it either.
+    """
+    install = resolved.parent.parent / "install"
+    marker_path = install / "managed-install.json"
+    if resolved.parent.name != "bin" or resolved.name not in _MANAGED_PI_LAUNCHERS:
+        return None
+    if not marker_path.is_file():
+        return None
+    try:
+        marker = json.loads(_managed_text(marker_path))
+    except (OSError, ValueError) as error:
+        raise ValueError("the managed install marker managed-install.json is not readable") from error
+    if not isinstance(marker, dict) or any(marker.get(key) != value for key, value in _MANAGED_PI_MARKER.items()):
+        raise ValueError("the managed install marker managed-install.json describes an unknown layout")
+    try:
+        version = _managed_text(install / "current-version")
+    except (OSError, ValueError) as error:
+        raise ValueError("the managed install file current-version is missing or not readable") from error
+    if version in {".", ".."} or re.fullmatch(r"[0-9A-Za-z._+-]+", version) is None:
+        raise ValueError("the managed install file current-version does not hold a valid version")
+    releases = install / "releases"
+    root = releases / version / "node_modules" / package_name
+    if not root.is_dir():
+        raise ValueError(f"the managed release {version} does not contain {package_name}")
+    root = root.resolve(strict=True)
+    if not root.is_relative_to(releases.resolve(strict=True) / version):
+        raise ValueError(f"the managed release {version} leads outside its own directory")
+    if not _npm_manifest_matches(root, package_name):
+        raise ValueError(f"the package in the managed release {version} is not {package_name}")
+    return root
+
+
 def find_npm_package_root(executable: Path, package_name: str) -> Path | None:
     """Resolve an exact npm launcher path without consulting PATH or npm config.
 
     A package can enclose the resolved entry point or sit beside a shim under
     node_modules. In the second layout the shim must name the package in its
-    first 64 KiB. Both layouts require a matching package.json name.
+    first 64 KiB. Both layouts require a matching package.json name. The third
+    layout is the managed install of the official Pi installer; a broken one
+    raises ValueError with the reason.
     """
     resolved = executable.resolve(strict=True)
     for parent in (resolved, *resolved.parents):
@@ -122,7 +173,7 @@ def find_npm_package_root(executable: Path, package_name: str) -> Path | None:
             return parent
     sibling = resolved.parent / "node_modules" / package_name
     if not sibling.is_dir():
-        return None
+        return _find_managed_package_root(resolved, package_name)
     try:
         with resolved.open("rb") as handle:
             head = handle.read(64 * 1024).decode("utf-8", errors="replace")

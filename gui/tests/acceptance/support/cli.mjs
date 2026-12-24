@@ -7,7 +7,7 @@
  *   driver `backend_pid === null`, `backend_endpoint === ''`, and no
  *   `server.json`, `frontend-authority.json`, or `request-http.json` capability
  *   files exist.
- * - Verifies private 0600 `launch.url` handoff without leaking `#grant=` or the
+ * - Verifies account-private `launch.url` handoff without leaking `#grant=` or the
  *   grant token in stdout startup JSON.
  */
 
@@ -19,19 +19,24 @@ import { basename, dirname, join } from 'node:path';
 import {
   GUI_ROOT,
   MOBE,
+  PYTHON,
   REPO_ROOT,
+  WINDOWS,
   cleanEnvironment,
   delay,
   exists,
   fileDigest,
+  run,
   waitFor,
 } from './home.mjs';
 import { freePort } from './ipc-proxy.mjs';
 
+export const GUI_STOP_METHOD = WINDOWS ? 'stdin EOF' : 'SIGTERM';
+
 export function launch(command, args, options) {
   return spawn(command, args, {
     cwd: REPO_ROOT,
-    detached: process.platform !== 'win32',
+    detached: !WINDOWS,
     ...options,
   });
 }
@@ -57,15 +62,17 @@ export function logsOf(capture) {
 }
 
 export async function stopChild(child) {
-  if (child === undefined || child.exitCode !== null) return;
-  if (process.platform !== 'win32' && child.pid !== undefined) {
+  if (child === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  if (WINDOWS && child.stdin?.writable && child.spawnargs.includes('--stdin-stop')) {
+    child.stdin.end();
+  } else if (!WINDOWS && child.pid !== undefined) {
     try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill('SIGTERM'); }
   } else {
     child.kill('SIGTERM');
   }
   await Promise.race([once(child, 'exit'), delay(10_000)]);
-  if (child.exitCode !== null) return;
-  if (process.platform !== 'win32' && child.pid !== undefined) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (!WINDOWS && child.pid !== undefined) {
     try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
   } else {
     child.kill('SIGKILL');
@@ -121,6 +128,30 @@ export function waitForStartup(child, capture, timeoutMs = 180_000) {
   });
 }
 
+export async function assertPrivateHandoffPath(root, path) {
+  if (!WINDOWS) {
+    const [fileInfo, directoryInfo] = await Promise.all([lstat(path), lstat(dirname(path))]);
+    assert.equal(fileInfo.isSymbolicLink(), false);
+    assert.equal(fileInfo.isFile(), true);
+    assert.equal(fileInfo.nlink, 1, 'unsafe-file');
+    assert.equal(fileInfo.mode & 0o777, 0o600);
+    assert.equal(directoryInfo.isDirectory(), true);
+    assert.equal(directoryInfo.mode & 0o777, 0o700);
+    return;
+  }
+  const inspect = [
+    'import sys',
+    'from pathlib import Path',
+    'from mobe.kernel import inspect_private_file, secure_private_directory',
+    'path = Path(sys.argv[1])',
+    'secure_private_directory(path.parent, create=False, mode=0o700)',
+    'inspect_private_file(path, mode=0o600)',
+  ].join('\n');
+  await run(PYTHON, ['-c', inspect, path], {
+    cwd: REPO_ROOT, env: cleanEnvironment(root), windowsHide: true,
+  });
+}
+
 export function assertPrivateHandoff(payload, startupLine, handoffPath, launchUrl) {
   assert.equal(basename(handoffPath), 'launch.url');
   assert.equal(startupLine.includes('#grant='), false);
@@ -150,9 +181,10 @@ export async function startActualGui({
   if (liveSource) args.push('--live-source');
   if (live) args.push('--gui-home', guiHome);
   if (devTools) args.push('--with-dev-tools');
+  if (WINDOWS) args.push('--stdin-stop');
   const child = launch(MOBE, [...args, '--no-open', '--json', '--port', String(port)], {
     env,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: [WINDOWS ? 'pipe' : 'ignore', 'pipe', 'pipe'],
   });
   const capture = captureProcess(child);
   try {
@@ -189,12 +221,7 @@ export async function startActualGui({
     }
     const path = payload.handoff_path;
     const directory = dirname(path);
-    const [fileInfo, directoryInfo] = await Promise.all([lstat(path), lstat(directory)]);
-    assert.equal(fileInfo.isSymbolicLink(), false);
-    assert.equal(fileInfo.isFile(), true);
-    assert.equal(fileInfo.mode & 0o777, 0o600);
-    assert.equal(directoryInfo.isDirectory(), true);
-    assert.equal(directoryInfo.mode & 0o777, 0o700);
+    await assertPrivateHandoffPath(root, path);
     const launchText = await readFile(path, 'utf8');
     assert.equal(launchText.endsWith('\n'), true);
     const launchUrl = launchText.trim();
@@ -256,16 +283,17 @@ export async function waitForPidGone(pid, timeoutMs = 15_000) {
   throw new Error(`GUI-owned child ${pid} survived shutdown`);
 }
 
-export async function terminateGuiAndCheck(gui, { daemon = null } = {}) {
-  assert.equal(await exists(gui.handoffPath), false);
+export async function terminateGuiAndCheck(gui, { daemon = null, handoffPending = false } = {}) {
+  assert.equal(await exists(gui.handoffPath), handoffPending);
   const exited = once(gui.child, 'exit');
-  gui.child.kill('SIGTERM');
+  if (WINDOWS) gui.child.stdin.end();
+  else gui.child.kill('SIGTERM');
   const [code, signal] = await Promise.race([
     exited,
-    delay(20_000).then(() => { throw new Error(`GUI did not exit on SIGTERM\n${logsOf(gui.capture)}`); }),
+    delay(20_000).then(() => { throw new Error(`GUI did not exit on ${GUI_STOP_METHOD}\n${logsOf(gui.capture)}`); }),
   ]);
   assert.equal(signal, null);
-  assert.equal(code, 143);
+  assert.equal(code, WINDOWS ? 0 : 143);
   await waitForPidGone(gui.payload.frontend_pid);
   if (gui.payload.backend_pid !== null) await waitForPidGone(gui.payload.backend_pid);
   if (gui.payload.assets_pid !== null) await waitForPidGone(gui.payload.assets_pid);

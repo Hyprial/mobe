@@ -36,6 +36,72 @@ async def _start(client) -> None:
         assert client.last_ready is not None
 
 
+def _cached_file(rig: Rig, relative: str, *, shared: bool = False) -> Path:
+    cache = rig.shared if shared else rig.own("a1")
+    found = list(cache.glob(f"archive-v*/*/{relative}"))
+    assert len(found) == 1
+    return found[0]
+
+
+def _remove_cached_file(rig: Rig, relative: str) -> list[Path]:
+    found = list(rig.own("a1").glob(f"archive-v*/**/{relative}"))
+    assert len(found) >= 2
+    for path in found:
+        path.unlink()
+    return found
+
+
+async def test_a_damaged_old_cache_falls_back_to_the_shared_one(rig: Rig) -> None:
+    rig.fill()
+    await _start(rig.client())
+    rig.fill(shared=True)
+    _remove_cached_file(rig, "claude_agent_sdk/__init__.py")
+
+    client = rig.client()
+    await _start(client)
+
+    assert rig.log.sources == ["shared"]
+    assert rig.index.requests == []
+    assert client.command[client.command.index("--cache-dir") + 1] == str(rig.shared)
+    assert "--offline" in client.command
+
+
+async def test_a_damaged_old_cache_without_a_shared_one_is_downloaded_again(rig: Rig) -> None:
+    rig.fill()
+    await _start(rig.client())
+    damaged = _remove_cached_file(rig, "claude_agent_sdk/__init__.py")
+
+    client = rig.client()
+    await _start(client)
+
+    assert rig.log.sources == ["network"]
+    assert rig.index.downloads == 1
+    assert "--offline" not in client.command
+    assert client.command[client.command.index("--cache-dir") + 1] == str(rig.shared)
+    assert not any(path.exists() for path in damaged)
+    assert _cached_file(rig, "claude_agent_sdk/__init__.py", shared=True).is_file()
+
+
+async def test_a_truncated_claude_executable_makes_the_old_cache_unusable(rig: Rig) -> None:
+    rig.fill()
+    rig.fill(shared=True)
+    _cached_file(rig, "claude_agent_sdk/_bundled/claude").write_bytes(b"")
+
+    client = rig.client()
+    await _start(client)
+
+    assert rig.log.sources == ["shared"]
+    assert rig.index.requests == []
+    assert "--offline" in client.command
+
+
+async def _choose(spawn, group: SlowToStop, log: Log) -> tuple[str, ...]:
+    return await sdk_cache.choose_sdk_cache(
+        ("uv", "run", "--cache-dir", "shared", "worker"),
+        spawn=spawn, started=lambda process: None, group=group, env={}, logger=log,
+    )
+
+
 async def test_a_full_shared_cache_is_used_without_the_network(rig: Rig) -> None:
     rig.fill(shared=True)
 
@@ -170,13 +236,28 @@ async def test_cleanup_that_crosses_the_limit_is_finished_and_keeps_the_result(
         spawned.append(command)
         return ExitedCheck(code)
 
-    command = ("uv", "run", "--cache-dir", "shared", "worker")
-    chosen = await sdk_cache.choose_sdk_cache(command, spawn=spawn, group=group, env={}, logger=log)
+    chosen = await _choose(spawn, group, log)
 
     assert group.seen_stopped
     assert log.sources == [source]
     assert ("--offline" in chosen) == (code == 0)
     assert len(spawned) == 1
+
+
+@pytest.mark.parametrize("code", [-15, -9, 143, 137])
+async def test_a_check_ended_by_a_signal_is_not_taken_for_a_missing_cache(code: int) -> None:
+    group, log = SlowToStop(seconds=0.0), Log()
+    spawned: list[tuple[str, ...]] = []
+
+    async def spawn(command: tuple[str, ...], **options: object) -> ExitedCheck:
+        spawned.append(command)
+        return ExitedCheck(code)
+
+    with pytest.raises(ConnectionError, match="ended from outside"):
+        await _choose(spawn, group, log)
+
+    assert len(spawned) == 1
+    assert log.sources == []
 
 
 async def test_nothing_is_started_while_the_last_check_is_still_ending(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -189,14 +270,13 @@ async def test_nothing_is_started_while_the_last_check_is_still_ending(monkeypat
         spawned.append(command)
         return ExitedCheck(0)
 
-    command = ("uv", "run", "--cache-dir", "shared", "worker")
     for started in (1, 1):
         with pytest.raises(ConnectionError, match="has not ended yet"):
-            await sdk_cache.choose_sdk_cache(command, spawn=spawn, group=group, env={}, logger=log)
+            await _choose(spawn, group, log)
         assert len(spawned) == started
     await asyncio.sleep(0.3)
     group.seconds = 0.0
-    chosen = await sdk_cache.choose_sdk_cache(command, spawn=spawn, group=group, env={}, logger=log)
+    chosen = await _choose(spawn, group, log)
 
     assert "--offline" in chosen
     assert log.sources == ["agent"]
@@ -208,8 +288,7 @@ async def test_a_check_that_ends_before_it_is_registered_keeps_its_result() -> N
     async def spawn(command: tuple[str, ...], **options: object) -> ExitedCheck:
         return ExitedCheck(0)
 
-    command = ("uv", "run", "--cache-dir", "shared", "worker")
-    await sdk_cache.choose_sdk_cache(command, spawn=spawn, group=group, env={}, logger=log)
+    await _choose(spawn, group, log)
 
     assert log.sources == ["agent"]
 

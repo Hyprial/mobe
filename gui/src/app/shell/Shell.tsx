@@ -147,7 +147,8 @@ function AccountAndDomain(props: AppShellProps) {
       dispatch={dispatch}
       account={account}
       authenticated={authenticated}
-      loginConfirmed={accountStatus.status === 'unauthenticated'}
+      loginConfirmed={accountStatus.status === 'unauthenticated'
+        || (accountStatus.status === 'failed' && accountStatus.loginEnding === 'start-failed')}
       onRefreshAccount={() => void account.run('read')}
     />
   );
@@ -355,11 +356,25 @@ function ShellBody({
   const session = account.snapshot.account;
   const accountName = session.status === 'authenticated' ? session.username?.trim() || session.owner?.trim() || null : null;
   const modal = invitation.owner !== null
-    ? <OrgDialogScreen initialMode="join" accountName={accountName} held={{ ask: invitation.asking, markShown: invitation.markShown, take: invitation.take }} shell={{ ...shell, closePopover: invitation.close }} />
+    ? <OrgDialogScreen initialMode="join" accountName={accountName} deviceReady={account.snapshot.device.status === 'ready'}
+        held={{ ask: invitation.asking, markShown: invitation.markShown, take: invitation.take }} shell={{ ...shell, closePopover: invitation.close }} />
     : invitation.unavailable
       ? <Dialog open title="登录后加入组织" onClose={invitation.close}>
           <p role="status">暂时无法加入组织。</p>
           <Button variant="text" onClick={invitation.close}>取消</Button>
+        </Dialog>
+    : invitation.waitingForDevice
+      ? <Dialog open title="登录后加入组织" closeLabel="关闭" onClose={invitation.close}
+          actions={[
+            { label: '取消加入', onClick: invitation.close },
+            { label: '重新读取设备状态', variant: 'primary', onClick: () => void account.run('read') },
+          ]}>
+          <p role="status">
+            {account.snapshot.device.status === 'unknown' || account.snapshot.device.status === 'unavailable'
+              ? '账号已登录，当前设备状态尚未确认。'
+              : '账号已登录，当前设备尚未就绪。'}
+            尚未提交加入申请。请检查设备状态后重试。
+          </p>
         </Dialog>
     : invitation.authorizing
       ? <Dialog open title="登录后加入组织" closeLabel="关闭" onClose={() => void invitation.cancel()}>

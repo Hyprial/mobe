@@ -93,7 +93,7 @@ from mobe.core.domain.cells.kinds.org.interface import (
 from ..ports import AuthProfile, HttpTransport, IdentityError
 from .credential_store import read_login_credential, read_login_generation, write_login_credential
 from .oidc import OidcClient
-from .refresh import RefreshError, TokenSet, refresh_intent_pending, refresh_locked
+from .refresh import RefreshBusy, RefreshError, TokenSet, refresh_intent_pending, refresh_locked
 
 _RELOGIN_CODES = {
     "NOT_LOGGED_IN": "no-credential",
@@ -157,6 +157,8 @@ def _org_error(error: IdentityError, intent_kept: bool) -> OrgJoinProofError:
         return PrincipalMismatch(_MISMATCH_CODES[error.code])
     if intent_kept:
         return NotLoggedIn("relogin-required")
+    if isinstance(error, RefreshBusy):
+        return IssuerUnavailable("login-busy")
     if error.code == "REFRESH_FAILED":
         return IssuerUnavailable("refresh-unanswered")
     return IssuerUnavailable("issuer-unreachable")
@@ -177,9 +179,7 @@ def _refresh(
         issuer=issuer,
         client_id=client_id,
         fetch_endpoints=lambda timeout: client.fetch_endpoints(profile, timeout=timeout),
-        post_token=lambda url, data, timeout: client.request_json(
-            url, data=data, timeout=timeout
-        ),
+        post_token=client.post_refresh,
         write_credential=write_login_credential,
         now=lambda: datetime.now(UTC),
         remaining=remaining,

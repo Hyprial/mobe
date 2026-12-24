@@ -10135,7 +10135,7 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Verify the signed-in account and device before joining, including an existing member's new device.",
+          "help": "Kept for existing scripts. Every invitation now verifies the account and device.",
           "nargs": 1,
           "metavar": null,
           "default": false,
@@ -10315,7 +10315,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.org.member.commands",
-      "help": "Leave an org on this machine and remove its local replicas.",
+      "help": "Leave an org on this machine and permanently delete its files here.",
       "params": [
         {
           "opts": [
@@ -11307,7 +11307,7 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Verify the signed-in account and device before joining, including an existing member's new device.",
+          "help": "Kept for existing scripts. Every invitation now verifies the account and device.",
           "nargs": 1,
           "metavar": null,
           "default": false,

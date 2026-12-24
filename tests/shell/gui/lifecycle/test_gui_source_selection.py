@@ -366,6 +366,49 @@ def test_cli_dev_admission_is_rejected_before_discovery_or_session(
     assert not (tmp_path / ".worktrees").exists()
 
 
+@pytest.mark.parametrize("json_output", [False, True])
+def test_cli_missing_gui_home_explains_initialization_without_creating_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, json_output: bool
+) -> None:
+    _clear_mobe_env(monkeypatch)
+    home = tmp_path / "first launch"
+    args = ["gui", "--no-open", "--port", "0"]
+    if json_output:
+        args.append("--json")
+    result = CliRunner().invoke(_cli_root_app, args, env={"MOBE_HOME": str(home)})
+
+    assert result.exit_code == 1, result.output
+    assert not home.exists()
+    if json_output:
+        payload = json.loads(result.stdout)
+        assert payload["ok"] is False
+        assert payload["code"] == "GUI_HOME_NOT_INITIALIZED"
+        assert payload["data"] == {"home": str(home)}
+        message = payload["error"]
+    else:
+        message = result.output
+    assert str(home) in message
+    assert "mobe init" in message
+    assert "mobe gui" in message
+
+
+def test_cli_gui_does_not_recommend_initializing_over_a_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_mobe_env(monkeypatch)
+    home = tmp_path / "occupied"
+    home.write_text("keep", encoding="utf-8")
+    result = CliRunner().invoke(
+        _cli_root_app, ["gui", "--no-open", "--port", "0", "--json"], env={"MOBE_HOME": str(home)}
+    )
+
+    assert result.exit_code == 1, result.output
+    payload = json.loads(result.stdout)
+    assert payload["code"] == "GUI_HOME_NOT_INITIALIZED"
+    assert "mobe init" not in payload["error"]
+    assert home.read_text(encoding="utf-8") == "keep"
+
+
 def test_startup_payload_for_checkout_dev_reports_the_checkout(
     tmp_path: Path,
 ) -> None:
