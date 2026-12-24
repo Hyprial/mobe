@@ -7,6 +7,12 @@ Nothing starts it on its own; the user's start or a new message does, like for
 any Agent that is not running.  An Agent the user had stopped has no row, so it
 stays stopped.
 
+- The old stop dropped the row only when it ended the program.  When the old
+  daemon died before that, the lifecycle journal still has the unfinished stop,
+  and ``members_being_stopped`` drops the row now.  Only the newest operation
+  of that member counts, and only a stop the user asked for.  The first
+  operation that does not say whom it is about ends the search, because it
+  could be a newer start: a row is kept rather than dropped on a guess.
 - The conversation is not continued.  ``replaced_sessions`` keeps the old id,
   so that the next start can say so; that start takes it out.
 - The lifecycle resource and receipts are dropped.  An unfinished old receipt
@@ -21,6 +27,7 @@ stays stopped.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import Any
 
@@ -42,6 +49,8 @@ _RETIRED_RESOURCE = (
     "domain='harness' AND CASE WHEN json_valid(payload_json) THEN "
     f"json_extract(payload_json,'$.headless')=1 AND json_extract(payload_json,'$.{_STORED_HARNESS}') IN ({_NAMES}) END"
 )
+_USER_STOP = "lifecycle-down:"
+_CELL_EFFECT = "cell-reconcile:"
 _CODEX_BYPASS = frozenset({"--yolo", "--dangerously-bypass-approvals-and-sandbox"})
 _CODEX_APPROVAL = frozenset({"-a", "--ask-for-approval"})
 _CLAUDE_PRINT_VALUES = frozenset({"--input-format", "--output-format", "--max-turns", "--max-budget-usd"})
@@ -67,6 +76,51 @@ def remember_replaced_sessions(state_db: StateDatabase) -> bool:
                 "AND session_ref IS NOT NULL"
             )
     return bool(found)
+
+
+def members_being_stopped(state_db: StateDatabase) -> frozenset[tuple[str, str, str]]:
+    """The old runs, as (harness, name, member), whose stop by the user the old daemon did not finish."""
+
+    stopped = set()
+    with state_db.read() as db:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lifecycle_operations'").fetchone() is None:
+            return frozenset()
+        waiting = {
+            (str(row[0]), str(row[1])) for row in db.execute(
+                f"SELECT name, COALESCE(NULLIF(member,''),name) FROM harnesses WHERE {_RETIRED_ROW}")
+        }
+        journal = db.execute(
+            "SELECT substr(operation_id, 1, ?) = ? AND state IN ('running', 'compensating'), "
+            "CAST(request_json AS BLOB) FROM lifecycle_operations "
+            "WHERE substr(operation_id, 1, ?) != ? ORDER BY rowid DESC",
+            (len(_USER_STOP), _USER_STOP, len(_CELL_EFFECT), _CELL_EFFECT))
+        for unfinished_user_stop, request in journal:
+            if not waiting:
+                break
+            operation = _operation_facts(request)
+            if operation is None:
+                break
+            kind, keeps_intent, members = operation
+            harness, *member = members[0]
+            if unfinished_user_stop and kind == "deactivate" and not keeps_intent and tuple(member) in waiting:
+                stopped.add((_OLD_NAMES.get(harness, harness), *member))
+            waiting.difference_update((name, member) for _, name, member in members)
+    return frozenset(stopped)
+
+
+def _operation_facts(request: bytes) -> tuple[str, bool, list[tuple[str, str, str]]] | None:
+    """Kind, whether the daemon meant to start it again, and (harness, name, member) of a saved operation."""
+
+    try:
+        raw = json.loads(request)
+        specs = [raw["target"], *([raw["source"]] if raw.get("source") is not None else [])]
+        members = [(spec["harness"]["provider"], spec["harness"]["name"],
+                    spec["harness"].get("member") or spec["harness"]["name"]) for spec in specs]
+        facts = raw["kind"], raw["target"].get("keepIntent") is True, members
+    except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
+        return None
+    texts = [facts[0], *(text for member in members for text in member)]
+    return facts if all(isinstance(text, str) and text for text in texts) else None
 
 
 def take_replaced_session(state_db: StateDatabase, harness: str, member: str) -> str | None:
@@ -157,6 +211,7 @@ def _terminal_args(harness: str, args: list[Any]) -> list[Any]:
 __all__ = [
     "NEW_CONVERSATION_NOTE",
     "ended_terminals",
+    "members_being_stopped",
     "remember_replaced_sessions",
     "take_replaced_session",
 ]

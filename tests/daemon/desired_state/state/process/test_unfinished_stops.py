@@ -109,6 +109,13 @@ def test_a_damaged_newer_operation_may_be_a_start(tmp_path: Path, damage: str) -
     assert _left(_saved(tmp_path, ONE, (STOP, _request(), "running"), newer)) == {("claude", "a")}
 
 
+def test_a_journal_row_with_a_damaged_id_does_not_stop_the_store_from_opening(tmp_path: Path) -> None:
+    path = _saved(tmp_path, ONE, (STOP, _request(), "running"), ("other", _request("create", name="b"), "running"))
+    with closing(sqlite3.connect(tmp_path / "lifecycle-operations.sqlite3")) as db, db:
+        db.execute("UPDATE lifecycle_operations SET operation_id = CAST(? AS TEXT) WHERE operation_id = 'other'", (b"\xff",))
+    assert _left(path) == set()
+
+
 def test_only_the_stopped_member_of_an_agent_is_removed(tmp_path: Path) -> None:
     rows = (("claude", "a", "a"), ("codex", "a", "helper"), ("pi", "b", "b"))
     stop = (STOP, _request(harness="codex", member="helper"), "running")
