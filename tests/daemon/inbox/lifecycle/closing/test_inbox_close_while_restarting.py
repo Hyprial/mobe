@@ -116,9 +116,11 @@ class _Inbox:
         return error
 
     def exit(self) -> None:
+        """Stop the actor; a generation that is still being built must fail first, not run."""
+
         self.ended = True
-        assert self.coordinator._cell.stop(_LIMIT)
         self.may_restart.set()
+        assert self.coordinator._cell.stop(_LIMIT)
 
     def rows(self, table: str) -> int:
         with closing(sqlite3.connect(self.database)) as observer:
