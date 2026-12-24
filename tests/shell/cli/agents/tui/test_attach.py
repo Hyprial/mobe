@@ -12,9 +12,6 @@ from mobe.cli.commands.common.root import app
 from mobe.cli.commands.common.services import get_services
 
 
-pytestmark = pytest.mark.usefixtures("terminal_agents")
-
-
 @pytest.fixture
 def requests(monkeypatch):
     monkeypatch.setattr(get_services(), "require_initialized_mobe_home", lambda: None)

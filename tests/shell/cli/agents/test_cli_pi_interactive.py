@@ -17,9 +17,6 @@ import subprocess as _cli_subprocess
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 
 
-pytestmark = pytest.mark.usefixtures("terminal_agents")
-
-
 @pytest.fixture()
 def launch_rig(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]:
     mobe_home = tmp_path / "home"
