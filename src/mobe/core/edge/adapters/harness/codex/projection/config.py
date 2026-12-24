@@ -7,8 +7,9 @@ any folder, 0.180.0 only in a Git repository (measured).  It stores
 file.  Refusing that entry does not take the trust back; it only keeps a stopped
 Agent from starting again.  Exactly that shape is admitted, for an absolute folder
 other than a file system root.  Any other value, key or table, and any change to a
-folder the projected config names itself, stays refused.  A folder that config does
-not trust stays refused under every spelling, a link included.  Admitting only the
+folder the projected config names itself, stays refused.  An absolute folder that
+config does not trust stays refused under every spelling, a link included; a relative
+name has no known base here and matches only itself.  Admitting only the
 Agent's own folder is left to #2578.
 """
 
@@ -60,7 +61,8 @@ def _without_codex_trust(
         return current
     untrusted = {
         _one_spelling(folder) for folder, entry in named.items()
-        if not isinstance(entry, dict) or entry.get("trust_level") != "trusted"
+        if Path(folder).is_absolute()
+        and (not isinstance(entry, dict) or entry.get("trust_level") != "trusted")
     }
     kept = {
         folder: entry for folder, entry in found.items()

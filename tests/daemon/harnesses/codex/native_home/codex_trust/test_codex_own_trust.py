@@ -153,6 +153,16 @@ def test_another_spelling_of_a_named_folder(home, spelling, level):
             start()
 
 
+def test_a_relative_name_is_not_read_from_the_daemons_folder(home, monkeypatch):
+    put, start, work = home
+    monkeypatch.chdir(work.parent)
+    own = OWN + trust(work.name, 'trust_level = "untrusted"')
+    put("projection", own)
+    start()
+    put("native", own + trust(work))
+    start()
+
+
 @pytest.mark.parametrize("change", ['model = "other"\n', OWN + "[features]\nx = true\n", ""])
 def test_a_trust_entry_does_not_hide_another_change(home, change):
     put, start, work = home
