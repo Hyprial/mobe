@@ -1,0 +1,29 @@
+# Temporary: runs the update staging tests on a hosted Windows machine.
+# Push to this branch only; contents: read; no secrets; no daemon.
+name: upgrade-leftover-windows
+on:
+  push:
+    branches:
+      - test/upgrade-leftover
+permissions:
+  contents: read
+jobs:
+  staging:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+      MOBE_SERVICE_AUTOINSTALL: "0"
+      MOBE_NETWORK_ISOLATED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - name: Run the staging tests
+        shell: cmd
+        run: |
+          uv sync --locked --python 3.12 --extra test || exit /b 1
+          uv run --locked --no-sync pytest -rA --tb=short -n 4 -p no:randomly tests/shell/upgrades/staging/test_leftover_staging.py tests/shell/upgrades/test_atomic_install.py tests/shell/cli/installation/test_cli_autoupdate.py
