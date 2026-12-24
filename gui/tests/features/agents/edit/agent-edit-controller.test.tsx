@@ -20,6 +20,7 @@ import {
   type AgentEditControllerInput,
   type AgentEditPorts,
 } from '../../../../src/features/agents/impl/edit/use-agent-edit-controller';
+import { prepareLaunch } from '../../../../src/features/agents/impl/launch/prepare';
 import { describeCatalogFailure } from '../../../../src/features/agents/impl/edit/model/failure';
 import { createAgentPorts } from '../../../../src/features/agents/impl/ports/agent-ports';
 import type { Selection } from '../../../../src/dev/contract-mock/index';
@@ -216,6 +217,44 @@ describe('manual model edits', () => {
       },
     };
   }
+
+  it('replaces a member named harness with a new name that is the entry and can start', async () => {
+    let cell: CellDocument = {
+      cellId: 'c.1', revision: 3, members: [{ ref: 'harness', role: 'harness' }],
+      params: { 'cell.members': { harness: { kind: 'claude' } }, 'cell.entry': 'harness' },
+    };
+    let bound: AgentModelStatus | undefined;
+    const cellUpdate = vi.fn(async (params: Parameters<NonNullable<AgentEditPorts['cellUpdate']>>[0]) => {
+      cell = { ...cell, revision: 4, members: params.members!, params: params.params! };
+      return { revision: 4, ok: true as const, appliedRevision: 4, cellId: cell.cellId, state: 'active' as const };
+    });
+    const readMember = vi.fn(async ({ member }: { member: string }) => bound
+      ?? { ...unbound, member, cell: { revision: cell.revision, intentMatches: null } });
+    const configureMember = vi.fn(async (request: AgentModelConfigureRequest) => {
+      cell = { ...cell, revision: 6, params: { ...cell.params, 'cell.members': { [request.member]: { kind: 'claude', model: 'test/m1' } } } };
+      bound = receipt(request, 6);
+      return bound;
+    });
+    const { result } = harness({
+      ports: { cellGet: async () => got(cell), cellUpdate }, modelPorts: { readMember, configureMember },
+    });
+    await waitFor(() => expect(result.current.model.status).toBe('ready'));
+
+    act(() => result.current.actions.onRemoveMember?.('harness'));
+    act(() => result.current.actions.onAddHarness?.());
+    const ref = (result.current.model.editor as { ref: string }).ref;
+    expect(ref).toEqual(added);
+    act(() => result.current.actions.onSetModel?.(ref, 'test/m1'));
+    await act(async () => { result.current.actions.onPublish?.(); });
+
+    expect(cellUpdate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ members: [{ ref, role: 'harness' }] }));
+    const sent = cellUpdate.mock.calls[0]![0].params!;
+    expect([ref, undefined]).toContain(sent['cell.entry']);
+    expect(Object.keys(sent['cell.members'] as object)).not.toContain('harness');
+    const agent = { actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', preferredHarness: null } as never;
+    await expect(prepareLaunch({ agent, name: 'a.lead', cell, readMember, approve: async () => true, active: () => true }))
+      .resolves.toEqual({ options: { member: ref, harness: 'claude', mode: 'headless' } });
+  });
 
   it('sends the trimmed selection only at publish and keeps refused input over the committed cell', async () => {
     const cellUpdate = vi.fn();
