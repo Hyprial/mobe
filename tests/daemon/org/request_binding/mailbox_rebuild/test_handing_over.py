@@ -491,10 +491,10 @@ def test_a_marker_left_from_before_does_not_close_the_mailbox(home: Home, left: 
     else:
         path = upkeep._marker_path(home.path, MAILBOX_ID)
         row = json.loads(path.read_text(encoding="utf-8"))
-        row.pop("markedAtMs", None)
+        row.pop("emptiedAtMs", None)
         if left != "without-a-time":
             hours = -1 if left == "long-ago" else 1
-            row["markedAtMs"] = int(time.time() * 1000) + hours * 3_600_000
+            row["emptiedAtMs"] = int(time.time() * 1000) + hours * 3_600_000
         path.write_text(json.dumps(row), encoding="utf-8")
 
     _answered_then_released(home, request)

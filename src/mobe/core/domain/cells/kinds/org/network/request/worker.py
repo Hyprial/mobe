@@ -552,8 +552,8 @@ def process_org_mailbox_once(
     """Run one non-actor poll pass.
 
     ``closed_mailbox`` names a public mailbox to replace: the issuer closed it or
-    refuses its credential. ``emptied_mailboxes`` names each replaced one this
-    pass found nothing left to do in. ``now_ms`` fixes the clock for the whole pass.
+    refuses its credential. ``emptied_mailboxes`` maps each replaced one this
+    pass found nothing left to do in to the time its listing began. ``now_ms`` fixes the clock for the whole pass.
     """
 
     log = logger or (lambda *_a, **_k: None)
@@ -581,6 +581,7 @@ def process_org_mailbox_once(
             def read(target=target):
                 return ports.mailbox.list_requests(target.mailbox_id, cursor=target.cursor)
 
+            listed_at = _now_ms(None)
             page = read() if polls is None else polls.mailbox_query(operation, read)
         except Exception as error:
             if mailbox_is_gone(error) and (target.invitation_only or target.replaced):
@@ -591,7 +592,7 @@ def process_org_mailbox_once(
                     pass
             elif not target.invitation_only and (mailbox_is_gone(error) or credential_is_refused(error)):
                 if target.replaced:
-                    counts.setdefault("emptied_mailboxes", []).append(target.mailbox_id)
+                    counts.setdefault("emptied_mailboxes", {})[target.mailbox_id] = listed_at
                 else:
                     counts["closed_mailbox"] = target.mailbox_id
             if polls is None:
@@ -613,7 +614,7 @@ def process_org_mailbox_once(
             deferred |= outcome == "deferred"
             emptied &= outcome == "skipped"
         if emptied and not _is_cancelled(cancel_event, expected_gen, gen_reader):
-            counts.setdefault("emptied_mailboxes", []).append(target.mailbox_id)
+            counts.setdefault("emptied_mailboxes", {})[target.mailbox_id] = listed_at
         if page.next_cursor != target.cursor and not deferred and not _is_cancelled(cancel_event, expected_gen, gen_reader):
             try:
                 target.advance(home, org, space_id, page.next_cursor, ts_ms)
@@ -859,8 +860,8 @@ def _poll_space_for_app(
     )
     if tailnet_id == space_id and not (cancel_event and cancel_event.is_set()):
         offer_to_new_device(app, space_id, fs, polls=polls)
-    for emptied in counts.get("emptied_mailboxes", ()):
-        release_replaced(app, org, space_id, emptied)
+    for emptied, listed_at in counts.get("emptied_mailboxes", {}).items():
+        release_replaced(app, org, space_id, emptied, listed_at)
     closed = counts.get("closed_mailbox")
     if (closed or not counts.get("list_failed")) and not (cancel_event and cancel_event.is_set()):
         maintain_public_address(app, org, closed)

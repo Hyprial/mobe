@@ -6,7 +6,8 @@
 # - A public mailbox this device holds a credential for, but neither recorded
 #   nor published, is served the same way: this device replaced it, or the power
 #   failed between its publication and its record. It rests on that credential
-#   and on the absence of a release marker.
+#   and on the absence of a release marker. One recorded as closed is served
+#   too: its cleanup failed, and the next poll finishes it.
 # - It needs no saved cursor. The service lists only pending requests, at most
 #   200, and a mailbox accepts at most 200 pending ones. There is one page, and
 #   answered requests are not on it.
@@ -120,7 +121,8 @@ def poll_targets(
                 ours = public["issuer"], public["mailboxId"]
                 targets.append(PollTarget(*ours, public.get("cursor"), False, replaced=ours != public_ref))
             if public_ref and ports is not None:
-                targets += _unrecorded(ports, space_id, {public_ref[1], *([public["mailboxId"]] if public else [])})
+                recorded = [public["mailboxId"]] if public and public["state"] != "closed" else []
+                targets += _unrecorded(ports, space_id, {public_ref[1], *recorded})
             box = invitation_box(home, space_id)
             if invited and box:
                 targets.append(PollTarget(box.address.issuer, box.address.mailbox_id, box.cursor, True))
