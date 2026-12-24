@@ -4,11 +4,14 @@
 stop. A start by hand reads the harness status before it looks for the program, so it ends there. A message leaves a
 running row alone. The lifecycle ensure is where the unread member is taken as not running, so it is driven on the
 app's own harness port. The whole resume is run too: with the status unreadable it ends at ``agent.bind``, which gets
-no answer, so it shows that nothing changes but not what the harness step's refusal would undo.
+no answer, so it shows that nothing changes but not what the harness step's refusal would undo. That is the last case:
+the queries fail on the harness port's thread only, so the earlier steps run, the ensure is refused and the resume
+undoes what it did.
 """
 
 from __future__ import annotations
 
+import threading
 from dataclasses import replace
 from types import SimpleNamespace
 from uuid import uuid4
@@ -82,3 +85,51 @@ def test_nothing_about_the_member_changes(app, interactive_member, monkeypatch, 
                 or isinstance(getattr(command, "payload", None), RemoveHarnessCommand)]
     assert supervisor.rows == programs and len(supervisor.launches) == launches and not supervisor.removed
     assert app._agent_liveness.binding(agent.uri) == binding
+
+
+def test_a_resume_refused_at_the_harness_step_leaves_the_running_member(app, interactive_member, monkeypatch):
+    supervisor, row, _ = interactive_member
+    agent = app.agents.require("worker")
+    rows = app.desired_state.load().harnesses
+    programs, launches = supervisor.rows, len(supervisor.launches)
+    binding = app._agent_liveness.binding(agent.uri)
+    assert binding is not None
+    port_thread = app._lifecycle_domain_ports[1]._thread
+    asked, sent = [], []
+
+    def only_there(real):
+        def query(*args, **kwargs):
+            if threading.current_thread() is port_thread:
+                asked.append(real)
+                _raise()
+            return real(*args, **kwargs)
+
+        return query
+
+    submit = app._harnesses.actor.submit
+    monkeypatch.setattr(app._harnesses.actor, "submit", lambda command: sent.append(command) or submit(command))
+    monkeypatch.setattr(program_check.shutil, "which", lambda name: None)
+    monkeypatch.setattr(app._harnesses, "status", only_there(app._harnesses.status))
+    monkeypatch.setattr(supervisor, "member_snapshot", only_there(supervisor.member_snapshot))
+    target = replace(app._lifecycle_spec(row), expected_entity_token=agent.entity_token)
+    operation = replace(LifecycleOperation.resume(f"guard:{uuid4().hex}", target),
+                        observed_entity_token=agent.entity_token)
+
+    with pytest.raises(RuntimeError) as refused:
+        app._run_lifecycle_operation(operation)
+
+    assert refused.value.code == ipc_errors.HARNESS_BINARY_MISSING and asked
+    with app._lifecycle_manager._store._state_db.read() as db:
+        effects = dict(db.execute(
+            "SELECT effect_name, status FROM lifecycle_effects WHERE operation_id = ? AND direction = 'forward'",
+            (operation.operation_id,),
+        ).fetchall())
+    assert effects["agent.bind"] == "completed"
+    assert app.desired_state.load().harnesses == rows
+    assert not [command for command in sent if isinstance(command, RemoveHarnessCommand)
+                or type(command).__name__ == "StopHarnessesCommand"
+                or isinstance(getattr(command, "payload", None), RemoveHarnessCommand)]
+    assert supervisor.rows == programs and len(supervisor.launches) == launches and not supervisor.removed
+    after = app._agent_liveness.binding(agent.uri)
+    assert after is not None
+    assert (after.harness, after.runtime, after.session_id) == (binding.harness, binding.runtime, binding.session_id)
