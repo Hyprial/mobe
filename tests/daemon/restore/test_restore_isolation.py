@@ -1,19 +1,16 @@
 """A daemon start restores each persisted headless record on its own.
 
-Two pi agents are seeded from the current desired-state schema in an isolated
-home; the daemon is a real subprocess and both pi workers use the repository's
-existing protocol double. A clean start reports no recovery failure, and a
-``failed`` row stays offline after the reconcile barrier opens.
+Two jev agents are seeded from the current desired-state schema in an isolated
+home; the daemon is a real subprocess and both workers are its own children.
+``jev_daemon`` says which part of their start is a stand-in. A clean start
+reports no recovery failure, and a ``failed`` row stays offline after the
+reconcile barrier opens.
 
 S9 layer F (2026-12-09) deleted the interactive_sessions table. The two cases
 that seeded a conflicting interactive-session record (the 2026-09-13
 production shape) and asserted ``agent.recovery.cleaned`` / ``failed`` and
 ``recoveryStatus`` are removed: no session row is persisted, normalized or
 recovered any more.
-
-Every Agent of this kind runs in a terminal now, and the isolated daemon has no
-terminal host.  That the restore took only the ``running`` row is read from the
-daemon's own record of the round, not from a running program.
 """
 
 from __future__ import annotations
@@ -45,8 +42,6 @@ def _seed_desired_state(
     *,
     failed: frozenset[str] = frozenset(),
 ) -> None:
-    fake_pi = Path(__file__).resolve().parents[3] / 'tests/fixtures/harnesses/fake_pi_rpc.py'
-    command = (sys.executable, str(fake_pi))
     store = DesiredStateStore(
         harness.state / "desired-state.json",
         state_db=StateDatabase(harness.state / "lifecycle-operations.sqlite3"),
@@ -55,12 +50,10 @@ def _seed_desired_state(
         DesiredState(
             harnesses=tuple(
                 HarnessLaunchSpec(
-                    harness="pi",
+                    harness="jev",
                     name=name,
                     headless=True,
                     cwd=str(harness.root),
-                    session_ref="fake",
-                    command=command,
                     status="failed" if name in failed else "running",
                 )
                 for name in (CONFLICT, HEALTHY)
@@ -80,22 +73,30 @@ def _start_fixture(
 ) -> tuple[IsolatedHarness, Path]:
     root = Path(tempfile.mkdtemp(dir=mobe_test_tmp_root(), prefix="mobe-restore-isolation-"))
     harness = IsolatedHarness(root)
-    harness.environment.update(
-        {
-            "FAKE_PI_MODE": "settled",
-            "MOBE_DAEMON_KEEPALIVE_DURATION": "0.1",
-        }
-    )
+    harness.environment["MOBE_DAEMON_KEEPALIVE_DURATION"] = "0.1"
     harness.write_owner(OWNER)
     _seed_desired_state(harness, failed=failed)
     return harness, root
+
+
+def _start_daemon(harness: IsolatedHarness, *running: str) -> None:
+    """Start the daemon and wait until the workers of *running* run."""
+
+    harness.start_daemon(command=[sys.executable, "-m", "tests.daemon.restore.jev_daemon", "daemon", "run"])
+    deadline = time.monotonic() + 30.0
+    while True:
+        connectors = {item["name"]: item for item in harness.ipc("ps", {})["connectors"]}
+        if all(connectors.get(name, {}).get("running") is True for name in running):
+            return
+        assert time.monotonic() < deadline, (connectors, _daemon_events(harness)[-20:])
+        time.sleep(0.1)
 
 
 def _stop_fixture(harness: IsolatedHarness, root: Path) -> None:
     try:
         for name in (CONFLICT, HEALTHY):
             try:
-                harness.ipc("down", {"name": name, "provider": "pi"})
+                harness.ipc("agent.stop", {"name": name})
             except Exception:  # noqa: BLE001 - cleanup must not mask the proof
                 pass
         if harness.daemon is not None:
@@ -107,7 +108,7 @@ def _stop_fixture(harness: IsolatedHarness, root: Path) -> None:
 def test_recovery_without_a_conflict_is_a_clean_noop() -> None:
     harness, root = _start_fixture()
     try:
-        harness.start_daemon()
+        _start_daemon(harness, CONFLICT, HEALTHY)
 
         status = harness.ipc("ps", {})
         events = _daemon_events(harness)
@@ -127,7 +128,7 @@ def test_failed_row_stays_offline_after_the_reconcile_barrier_opens() -> None:
 
     harness, root = _start_fixture(failed=frozenset({HEALTHY}))
     try:
-        harness.start_daemon()
+        _start_daemon(harness, CONFLICT)
         deadline = time.monotonic() + 15.0
         while not any(
             item.get("event") == "daemon.ready" for item in _daemon_events(harness)
@@ -143,11 +144,7 @@ def test_failed_row_stays_offline_after_the_reconcile_barrier_opens() -> None:
             time.sleep(0.25)
 
         agents = {item["actor"]: item for item in harness.ipc("ps", {})["agents"]}
-        restored, = (
-            item for item in _daemon_events(harness)
-            if item.get("event") == "harness.recovery.completed"
-        )
-        assert (restored["attempted"], restored["failed"]) == (1, 0)
+        assert connectors[CONFLICT]["running"] is True
         assert agents[CONFLICT]["status"] == "online"
         assert agents[HEALTHY]["status"] == "offline"
     finally:
