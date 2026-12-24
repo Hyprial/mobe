@@ -49709,6 +49709,13 @@
                     }
                   ],
                   "properties": {
+                    "network": {
+                      "enum": [
+                        "waiting",
+                        "untrusted"
+                      ],
+                      "type": "string"
+                    },
                     "phase": {
                       "enum": [
                         "serving",
@@ -161033,6 +161040,13 @@
       "resultSchema": {
         "additionalProperties": false,
         "properties": {
+          "network": {
+            "enum": [
+              "waiting",
+              "untrusted"
+            ],
+            "type": "string"
+          },
           "phase": {
             "enum": [
               "serving",

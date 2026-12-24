@@ -720,6 +720,7 @@ NATIVE_ORIGINS_PART = {
     "core/runtime/ports/observation/agent_directory.py": ("resident", ("new-module: agent directory notice port for the owners of agent.list inputs (#1543)",)),
     "core/runtime/ports/observation/__init__.py": ("binding", ("new-module: read-only lifecycle observation package entry (#1332)",)),
     "core/edge/services/__init__.py": ("binding", ("new-module: edge/services package public face (#1332)",)),
+    "core/edge/services/forwarding/relaunch/__init__.py": ("resident", ("new-module: failure accounting and relaunch delays (#2766)",)),
     "core/edge/services/forwarding/slots/endpoints.py": ("resident", ("relocated from core/app/bootstrap/discovery.py: forwarding slot locator helpers and fixed-pool endpoint port contracts (#1332)",)),
     "core/edge/api/ports/__init__.py": ("resident", ("new-module: edge.api consumer-owned application ports package and combined RoutineWorkflowPort (#1357, #1414)",)),
     "core/edge/api/ports/node/__init__.py": ("binding", ("new-module: node-level application ports package entry (#1357, #1414)",)),
