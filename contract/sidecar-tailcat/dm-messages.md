@@ -9,10 +9,27 @@ route, the send fails with `TARGET_UNRESOLVED`. Existing agent delivery and
 local owner copies have separate admission rules.
 
 The immediate result is local custody (`accepted`, `queued`). The existing
-delivery worker handles network attempts. Retries use the same message ID
-and recheck the pinned network, directory, revision, devices, UIDs and keys.
+delivery worker handles network attempts. Retries use the same message ID.
+The stored binding names the organization directory, the network and, for both
+ends, the UID, device ID, both keys and the two seat timestamps. It names no
+roster revision: a change to any other device or directory row moves the
+revision and must not strand a queued message. Every attempt still verifies
+the current roster on both ends and seals under its current revision. While
+either end cannot verify the other, the message stays queued. A different
+organization, network, device, key or seat never receives it. The authority
+refuses a removed device ID, so a device that joins again has a new one.
+If an account's device were readmitted under its old ID, keys and seat, it
+would receive what was queued before its removal, within the hold window.
+A message still queued at the end of the hold window is reported to the
+sender as `expired`.
 A changed binding cannot redirect queued content. Replaying an operation
-with different content or conversation is refused. The initiator
+with different content or conversation is refused.
+
+Rows stored by earlier builds carry a binding that includes both revisions.
+It is still accepted while those revisions are current. After a change such a
+row is not delivered and ends as `expired`. The binding is local to each end
+and never crosses the connection, so builds with either form exchange
+messages. The initiator
 and recipient each keep their own private conversation document. The two
 ends derive the same default conversation from the UID pair. Their local
 record IDs can differ.
