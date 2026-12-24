@@ -831,7 +831,7 @@ def test_restore_failure_mirrors_envelope_and_keeps_detail_in_the_structured_log
 def test_successful_restore_writes_no_stderr_envelope(
     tmp_path: Path, capsys: Any
 ) -> None:
-    app = _application(tmp_path, desired=[_provider("pi", "squire")])
+    app = _application(tmp_path, desired=[_provider("jev", "squire")])
     app._harnesses = _RestoringHarnesses()  # type: ignore[assignment]
 
     restore_harnesses(app)

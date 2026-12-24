@@ -2,9 +2,18 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 from mobe.core.runtime.harness.runtime.ports import HarnessRestoreProjection
+
+
+def use_empty_terminal_host(app: Any) -> None:
+    """Let a terminal host answer that it has no terminal, so a restore starts every member it may."""
+
+    app._member_terminal_supervisor = SimpleNamespace(
+        member_snapshot=lambda _key: (), close_for_daemon_shutdown=lambda: None,
+    )
 
 
 class BatchRestore:

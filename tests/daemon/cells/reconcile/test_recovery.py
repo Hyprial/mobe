@@ -8,11 +8,13 @@ from mobe.core.domain.cells.model import Cell, CellBinding, CellMember, CellScop
 from mobe.core.domain.cells.reconcile import (
     CellReconcileCoordinator,
     CellReconcileState,
+    DesiredMemberSpec,
     DictLocalMemberFacts,
     LocalMemberLaunchFacts,
     MemberEffectAction,
     MemberEffectCompletion,
     MemberEffectIntent,
+    MemberTurnSet,
     ReconcileFence,
     ReconcileMemberPhase,
 )
@@ -21,6 +23,13 @@ from tests.daemon.cells.actor.actor_support import wait_until
 from tests.daemon.cells.runtime.cell_runtime_support import authority_for
 
 OWNER_AUTHORITY = authority_for("user:owner1")
+
+
+class _NoOpenWork(DictLocalMemberFacts):
+    """hc reports that the member has no open work, so a restart may stop it."""
+
+    def turns_for(self, spec: DesiredMemberSpec) -> MemberTurnSet:
+        return MemberTurnSet(complete=True)
 
 
 class _RecordingEffects:
@@ -67,7 +76,7 @@ def _facts(agent_id: str, member: str) -> LocalMemberLaunchFacts:
 
 def test_stale_revision_epoch_and_member_completions_never_overwrite_state() -> None:
     aid = _agent_id()
-    facts = DictLocalMemberFacts({(aid, "w1"): _facts(aid, "w1")})
+    facts = _NoOpenWork({(aid, "w1"): _facts(aid, "w1")})
     effects = _RecordingEffects()
     coordinator = CellReconcileCoordinator(facts_port=facts, effects_port=effects)
 
@@ -442,7 +451,7 @@ def _complete(coordinator: CellReconcileCoordinator, intent: MemberEffectIntent)
 
 def test_a_restart_stop_carries_its_spec_and_the_ensure_carries_the_previous_one() -> None:
     aid = _agent_id()
-    facts = DictLocalMemberFacts({(aid, "w1"): _facts(aid, "w1")})
+    facts = _NoOpenWork({(aid, "w1"): _facts(aid, "w1")})
     effects = _RecordingEffects()
     coordinator = CellReconcileCoordinator(facts_port=facts, effects_port=effects)
     coordinator.reconcile_cell(
@@ -466,7 +475,7 @@ def test_a_restart_stop_carries_its_spec_and_the_ensure_carries_the_previous_one
 
 def test_a_removal_during_a_restart_stop_issues_a_real_stop() -> None:
     aid = _agent_id()
-    facts = DictLocalMemberFacts({(aid, "w1"): _facts(aid, "w1")})
+    facts = _NoOpenWork({(aid, "w1"): _facts(aid, "w1")})
     effects = _RecordingEffects()
     coordinator = CellReconcileCoordinator(facts_port=facts, effects_port=effects)
     coordinator.reconcile_cell(

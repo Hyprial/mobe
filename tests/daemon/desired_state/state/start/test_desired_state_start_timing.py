@@ -16,6 +16,9 @@ The three spec tests, plus the pre-U0b-database migration:
       ``failed``, displayed, and not retried -- neither by reconcile in
       this generation nor by restore after the next restart -- until an
       explicit start succeeds and re-earns ``running``.
+
+Rows of the time when Agents could run without a terminal are read as
+``stopped`` (hc-only design, section 6): the update starts none of them.
 """
 
 from __future__ import annotations
@@ -50,7 +53,7 @@ from mobe.core.runtime.harness.runtime.ports import (
 )
 from mobe.kernel import LifecycleMutationCompleted
 
-from tests.support.restore_round import BatchRestore, restore_harnesses
+from tests.support.restore_round import BatchRestore, restore_harnesses, use_empty_terminal_host
 from tests.daemon.lifecycle.lifecycle.ports.support import _Events, _Launcher, _request
 from tests.support.runtime.environment import UNIT_USER_ID
 
@@ -304,19 +307,6 @@ def test_restore_failure_persists_failed_and_never_retries(
     assert actor.close_runtime(2.0)
 
 
-def _provider(harness: str, name: str, *, status: str | None = None) -> dict[str, Any]:
-    record: dict[str, Any] = {
-        "provider": harness,
-        "name": name,
-        "headless": False,
-        "args": [],
-        "ownership": "managed",
-    }
-    if status is not None:
-        record["status"] = status
-    return record
-
-
 def _application(
     tmp_path: Path, providers: list[dict[str, Any]]
 ) -> DaemonApplication:
@@ -378,13 +368,10 @@ def test_restart_gate_restores_running_rows_and_skips_failed(
 ) -> None:
     'Spec test ② at the restart gate: only ``running`` is re-run.\n\n    One running and one failed provider, both non-Lark: restore is asked\n    for exactly the running one (the failed one is the human\'s business).\n\n    U0BRACE: this test USED to also assert that bootstrap submits a create\n    saga for exactly the running row ("either half alone would leave the\n    other as a retry path").  That expectation pinned the double owner this\n    change deletes: bootstrap\'s saga harness step is itself a process\n    start, so submitting it for the same rows the restore batch owns gave\n    every non-Lark running row two submitters and made the no-auto-retry\n    ruling depend on two identical filters staying identical.  The ruling\n    is now carried by the restore predicate ALONE -- there is no second\n    start path to filter -- and ``tests/daemon/application/supervision/test_daemon_restart_ownership.py``\n    pins that no startup-side submitter exists at all.  The failed-row\n    assertion below is unchanged in strength: nothing restarts it.\n    '
 
-    app = _application(
-        tmp_path,
-        [
-            _provider("pi", "healthy"),
-            _provider("codex", "sickly", status="failed"),
-        ],
-    )
+    app = _application(tmp_path, [])
+    app.desired_state.upsert_harness(HarnessLaunchSpec("pi", "healthy"))
+    app.desired_state.upsert_harness(HarnessLaunchSpec("codex", "sickly", status="failed"))
+    use_empty_terminal_host(app)
     def close_application() -> None:
         try:
             app._close()
@@ -740,21 +727,23 @@ def test_store_construction_upgrades_an_old_database(tmp_path: Path) -> None:
         "resilient",
         "veteran",
     ]
-    assert all(item.status == "running" for item in state.harnesses)
-    assert all(item.headless for item in state.harnesses)
+    assert all(item.status == "stopped" for item in state.harnesses)
+    assert not any(item.headless for item in state.harnesses)
+    store.upsert_harness(HarnessLaunchSpec("codex", "current"))
     # Round-trip keeps failed out of the byte form when running (absent
     # == running), so pre-U0b documents stay byte-stable.
     document = store.load().to_json()
-    assert all("status" not in item for item in document["providers"])
+    assert {item["name"] for item in document["providers"] if "status" not in item} == {"current"}
 
-    store.mark_harness_failed("codex", "plain")
+    assert store.mark_harness_failed("codex", "plain") is False
+    store.mark_harness_failed("codex", "current")
     failed = next(
-        item for item in store.load().harnesses if item.name == "plain"
+        item for item in store.load().harnesses if item.name == "current"
     )
     assert failed.status == "failed"
     serialized = store.load().to_json()["providers"]
-    plain = next(item for item in serialized if item["name"] == "plain")
-    assert plain["status"] == "failed"
+    current = next(item for item in serialized if item["name"] == "current")
+    assert current["status"] == "failed"
 
 
 def test_migration_on_missing_database_creates_no_file(tmp_path: Path) -> None:

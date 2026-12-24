@@ -1,4 +1,8 @@
-"""Restart restore threshold and durable worker-state acceptance tests."""
+"""Restart restore threshold and durable worker-state acceptance tests.
+
+The Agents run in the terminal host.  A stand-in host answers that it has no
+terminal, so only the threshold and the policy decide who is started again.
+"""
 
 from __future__ import annotations
 
@@ -21,7 +25,7 @@ from mobe.kernel import HarnessLaunchSpec
 from mobe.core.app.processes.supervisor import ManagedHarnessRuntime
 from mobe.cli.commands.doctor.commands import _restore_doctor_check
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
-from tests.support.restore_round import BatchRestore, restore_harnesses
+from tests.support.restore_round import BatchRestore, restore_harnesses, use_empty_terminal_host
 from tests.support.actor_hosts import new_actor_host
 from tests.support.runtime.environment import UNIT_USER_ID
 
@@ -98,13 +102,15 @@ class _PendingInbox:
 
 
 def _new_application(tmp_path: Path) -> DaemonApplication:
-    return DaemonApplication(
+    app = DaemonApplication(
         state_dir=tmp_path,
         socket_path=tmp_path / "daemon.sock",
         node_id="restore-node",
         owner="restore-owner", user_id=UNIT_USER_ID,
         **_deep_module_daemon_dependencies(),
     )
+    use_empty_terminal_host(app)
+    return app
 
 
 def _application(

@@ -46,7 +46,7 @@ def old_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     )
     (work / "notes.txt").write_text("mine", encoding="utf-8")
     before._inbox = InboxService(tmp_path / "inbox.sqlite3", MemoryDeliveryTransport())
-    assert before._inbox.receive(_message(before.agents.require("old-claude").uri), now_ms=1).accepted
+    assert before._inbox.receive(_message(before.agents.require("old-claude").uri)).accepted
     before._inbox.close()
     _TEST_APPLICATIONS.remove(before)
     before._close()

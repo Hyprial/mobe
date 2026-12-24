@@ -243,13 +243,13 @@ def test_explicit_start_revives_failed() -> None:
         failure_budget=2,
     )
     with pytest.raises(RuntimeError, match="fixture refusal"):
-        supervisor.start(_spec())
-    assert "codex:worker" not in supervisor._failed
+        supervisor.start(HarnessLaunchSpec("jev", "worker"))
+    assert "jev:worker" not in supervisor._failed
     assert supervisor.status()[0]["state"] == "retrying"
 
     launcher.fail = False
-    assert supervisor.start(_spec()) is True
-    assert supervisor._actor._records["codex:worker"].failures == 0
+    assert supervisor.start(HarnessLaunchSpec("jev", "worker")) is True
+    assert supervisor._actor._records["jev:worker"].failures == 0
     assert supervisor.status()[0].get("state") is None
     assert supervisor.status()[0]["running"] is True
 
@@ -262,13 +262,13 @@ def test_explicit_start_revives_failed() -> None:
     now += 31.0
     supervisor.reconcile()  # backoff elapsed: one retry goes out and fails
     deadline = time.monotonic() + 3.0
-    while supervisor._actor._records["codex:worker"].failures == 0:
+    while supervisor._actor._records["jev:worker"].failures == 0:
         assert time.monotonic() < deadline, "post-revival failure never charged"
         time.sleep(0.02)
         now += 31.0
         supervisor.reconcile()
     _wait_for(lambda: supervisor.status()[0].get("state") == "retrying")
-    assert "codex:worker" not in supervisor._failed
+    assert "jev:worker" not in supervisor._failed
     assert supervisor.status()[0]["state"] == "retrying"
     supervisor.stop()
 
@@ -716,7 +716,7 @@ def _assert_retry_stop_drains(monkeypatch: pytest.MonkeyPatch | None = None) -> 
             (level, event, fields)
         ),
     )
-    supervisor.start(_spec())
+    supervisor.start(HarnessLaunchSpec("jev", "worker"))
     actor = supervisor._actor
     first_processed = threading.Event()
     release_first = threading.Event()

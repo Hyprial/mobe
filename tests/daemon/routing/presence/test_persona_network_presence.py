@@ -8,11 +8,14 @@ daemon's delivery promise (#195: self-node URIs are locally deliverable);
 this is the cross-node twin — the daemon declares the actor liveliness
 token and holds the inbox endpoint itself.  The promise dies with its
 backer: daemon down, token gone.
+
+Members run in the terminal host.  Where a test restores them, a stand-in host
+answers that it has no terminal, so the daemon decides to start each member.
 """
 
 from __future__ import annotations
 
-from tests.support.restore_round import BatchRestore, restore_harnesses
+from tests.support.restore_round import BatchRestore, restore_harnesses, use_empty_terminal_host
 from tests.support.agent_destroy import destroy_agent
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
@@ -350,6 +353,7 @@ def test_restore_withdraws_only_the_failed_members_own_route(
                 raise TimeoutError("not acknowledged")
 
             monkeypatch.setattr(app._routes, "drop", reject)
+        use_empty_terminal_host(app)
         supervisor = Failure()
         app._harnesses = supervisor
         restore_harnesses(app)
