@@ -57,6 +57,8 @@ def test_preview_does_not_delete_and_confirmation_replays_once(app, monkeypatch)
     assert app.agents.get("worker") is None
     assert call(app, "agent.destroy", params) == result
     assert len(effects) == 1
+    (record,) = app.agents.cell_cleanups()
+    assert record.reason == "destroyed" and app.agents.cleanup_current(record)
 
 
 @pytest.mark.parametrize("params", [{"name": "worker"}, {"operationId": "unknown", "name": "worker"}])
