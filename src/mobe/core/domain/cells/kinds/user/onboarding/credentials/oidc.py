@@ -133,7 +133,8 @@ def _busy_answer(status: int, payload: Any, header: str | None) -> LoginServiceB
         return None
     if re.fullmatch(r"-?[0-9]+", header) is None:
         return None
-    return LoginServiceBusy(int(header) if len(header) <= 4 and int(header) > 0 else None)
+    hint = int(header[:9])
+    return LoginServiceBusy(hint if hint > 0 else None)
 
 
 class _RefuseRedirect(urllib.request.HTTPRedirectHandler):

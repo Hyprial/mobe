@@ -23,9 +23,12 @@ Decisions recorded here instead of inline:
   The intent is cleared, ``RefreshBusy`` is raised, and this home sends no
   refresh before the wait is over.  The wait is kept here, in memory per home,
   because every refresh passes here under the identity lock, so all callers
-  share it.  A usable hint from the service is followed; otherwise the wait
-  doubles up to a limit.  A random part keeps devices from returning
-  together, and an accepted refresh forgets the wait.
+  share it.  A usable hint from the service is followed up to a limit;
+  otherwise the wait doubles up to the same limit.  A random part keeps
+  devices from returning together, and an accepted refresh forgets the wait.
+  The wait belongs to the login that was turned away: its identity generation
+  survives a rotation, while every sign-in reserves a new one, so a new login
+  is not held by the wait of the one it replaced (t3bc 2026-12-24).
 * ``TokenSet`` returns the access token and the answer's ``id_token``; neither
   is persisted nor shown in ``repr``.
 
@@ -128,6 +131,7 @@ class RefreshBusy(RefreshError):
 
 @dataclass(frozen=True, slots=True)
 class _BusyWait:
+    generation: int | None
     until: float
     times: int
 
@@ -167,7 +171,7 @@ def refresh_locked(
                 data={"identityGeneration": credential.identity_generation},
             )
         _clear_intent(intent)
-    _require_not_busy(home)
+    _require_not_busy(home, credential.identity_generation)
     endpoints = fetch_endpoints(remaining())
     _record_intent(intent, credential, now)
     try:
@@ -182,7 +186,7 @@ def refresh_locked(
         )
     except LoginServiceBusy as busy:
         _clear_intent(intent)
-        raise RefreshBusy(_begin_wait(home, busy.wait)) from None
+        raise RefreshBusy(_begin_wait(home, credential.identity_generation, busy.wait)) from None
     error = _token_error(status, payload, where="refresh token")
     if error is not None:
         refused = 400 <= status < 500 and isinstance(payload, dict) and isinstance(
@@ -199,7 +203,7 @@ def refresh_locked(
         )
     if not isinstance(payload, dict):
         raise RefreshError("REFRESH_FAILED", "refresh response invalid", status=status)
-    _busy_homes.pop(home.absolute(), None)
+    _busy_homes.pop(home.resolve(), None)
     rotated = payload.get("refresh_token")
     if isinstance(rotated, str) and rotated and rotated != credential.refresh_token:
         _write_rotated_credential(
@@ -233,22 +237,26 @@ def refresh_locked(
     )
 
 
-def _require_not_busy(home: Path) -> None:
-    state = _busy_homes.get(home.absolute())
+def _busy_wait(home: Path, generation: int | None) -> _BusyWait | None:
+    state = _busy_homes.get(home.resolve())
+    return state if state is not None and state.generation == generation else None
+
+
+def _require_not_busy(home: Path, generation: int | None) -> None:
+    state = _busy_wait(home, generation)
     left = 0.0 if state is None else state.until - _clock()
     if left > 0:
         raise RefreshBusy(left)
 
 
-def _begin_wait(home: Path, hint: int | None) -> float:
-    """Start this home's next wait and return its length; the caller holds the identity lock."""
+def _begin_wait(home: Path, generation: int | None, hint: int | None) -> float:
+    """Start this login's next wait and return its length; the caller holds the identity lock."""
 
-    key = home.absolute()
-    previous = _busy_homes.get(key)
+    previous = _busy_wait(home, generation)
     times = 0 if previous is None else previous.times + 1
-    wait = float(hint) if hint is not None else min(_BUSY_LONGEST_WAIT_S, _BUSY_FIRST_WAIT_S * 2 ** min(times, 10))
+    wait = min(_BUSY_LONGEST_WAIT_S, _BUSY_FIRST_WAIT_S * 2 ** min(times, 10) if hint is None else float(hint))
     wait += random.random() * max(_BUSY_SPREAD_S, wait / 2)
-    _busy_homes[key] = _BusyWait(_clock() + wait, times)
+    _busy_homes[home.resolve()] = _BusyWait(generation, _clock() + wait, times)
     return wait
 
 

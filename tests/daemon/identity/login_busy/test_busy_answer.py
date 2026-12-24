@@ -7,6 +7,7 @@ the refresh module, so no test waits.
 
 from __future__ import annotations
 
+import base64
 import json
 import random
 from pathlib import Path
@@ -14,8 +15,10 @@ from threading import Event
 
 import pytest
 
+from mobe.core.app.user_key.issuer import bridge
 from mobe.core.domain.cells.kinds.user.onboarding.credentials import refresh
 from mobe.core.domain.cells.kinds.user.onboarding.credentials.mailbox import auth
+from mobe.identity import HttpTransport, IdentityCredentialService
 
 from .support import BUSY_TEXT, CLIENTS, Issuer, busy, intent, mailbox_port, make_registry_claim_port, registry_call
 
@@ -108,6 +111,15 @@ def test_every_client_shares_the_wait(tmp_path: Path, clock: Clock, first: str, 
         succeed(other, CLIENTS[other](home, issuer))
 
 
+def test_a_linked_path_to_the_home_shares_the_wait(tmp_path: Path, clock: Clock):
+    with Issuer() as issuer:
+        home = refused_home(issuer, tmp_path)
+        link = tmp_path / "link"
+        link.symlink_to(home, target_is_directory=True)
+        assert_busy("action", fail(CLIENTS["action"](link, issuer)))
+        assert len(issuer.token_calls) == 1
+
+
 def test_the_wait_belongs_to_one_home(tmp_path: Path, clock: Clock):
     with Issuer() as issuer:
         refused, other = issuer.home(tmp_path, "one"), issuer.home(tmp_path, "two")
@@ -116,7 +128,20 @@ def test_the_wait_belongs_to_one_home(tmp_path: Path, clock: Clock):
         assert registry_call(other, issuer)() == ()
 
 
-@pytest.mark.parametrize("value", ["0", "-3", "9" * 30])
+@pytest.mark.parametrize("value", ["9999", "9" * 30, "9" * 5000])
+def test_a_huge_hint_is_followed_only_up_to_a_limit(tmp_path: Path, clock: Clock, value: str):
+    with Issuer() as issuer:
+        home = issuer.home(tmp_path)
+        call = CLIENTS["action"](home, issuer)
+        issuer.answers = [busy(value)]
+        waited = wait_ms(fail(call)) / 1000
+        assert 300 <= waited <= 450
+        assert not intent(home).exists()
+        clock.now += waited + 1
+        assert call() == "done"
+
+
+@pytest.mark.parametrize("value", ["0", "-3"])
 def test_an_unusable_wait_grows_and_success_resets_it(tmp_path: Path, clock: Clock, value: str,
                                                        monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(random, "random", lambda: 0.0)
@@ -236,6 +261,64 @@ def test_the_present_token_stays_in_use_until_it_runs_out(tmp_path: Path, clock:
         assert registry.list_orgs(timeout=5) == ()
 
 
+def refused_home(issuer: Issuer, root: Path) -> Path:
+    home = issuer.home(root)
+    issuer.answers = [busy("200")]
+    assert_busy("action", fail(CLIENTS["action"](home, issuer)))
+    return home
+
+
+def test_a_new_login_is_not_held_and_binds_its_key(tmp_path: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(bridge, "load_keys", lambda _issuer, _get: {})
+    key = base64.b64encode(b"k" * 32).decode()
+    with Issuer() as issuer:
+        home = refused_home(issuer, tmp_path)
+        issuer.sign_in(home)
+        issuer.documents = {
+            "challenge": {"challengeId": "c", "challenge": "sign", "expiresAt": 1, "keyId": bridge._key_id(key)},
+            "bind": {"binding": "bound", "expiresAt": 2, "keyId": bridge._key_id(key)},
+            "lookup": {"binding": "bound", "revocations": "none"},
+        }
+        issue, _keys = bridge.user_key_binding(
+            IdentityCredentialService(), home=home, issuer=issuer.url, client_id="mobe", transport=HttpTransport(),
+        )
+        assert issue(device_uid="device", public_key=key, subject="subject", sign=lambda text: text) == {
+            "binding": "bound", "revocations": "none",
+        }
+        assert len(issuer.token_calls) == 2
+        assert not intent(home).exists()
+
+
+def test_the_same_login_is_still_held_after_a_rotation(tmp_path: Path, clock: Clock):
+    with Issuer() as issuer:
+        home = issuer.home(tmp_path)
+        call = CLIENTS["action"](home, issuer)
+        assert call() == "done"
+        issuer.answers = [busy("200")]
+        assert_busy("action", fail(call))
+        assert_busy("action", fail(call))
+        assert len(issuer.token_calls) == 2
+        assert issuer.token_calls[0] != issuer.token_calls[1]
+
+
+def test_a_refused_new_login_starts_its_own_wait_and_is_kept(tmp_path: Path, clock: Clock):
+    random.seed(2504)
+    with Issuer() as issuer:
+        home = refused_home(issuer, tmp_path)
+        issuer.sign_in(home)
+        issuer.answers = [busy("7")]
+        call = CLIENTS["action"](home, issuer)
+        error = fail(call)
+        assert_busy("action", error)
+        waited = wait_ms(error) / 1000
+        assert waited < 200
+        assert not intent(home).exists()
+        assert_busy("mint", fail(CLIENTS["mint"](home, issuer)))
+        assert len(issuer.token_calls) == 2
+        clock.now += waited + 1
+        assert call() == "done"
+
+
 def test_homes_refused_together_come_back_apart_and_signed_in(tmp_path: Path, clock: Clock):
     random.seed(2504)
     with Issuer() as issuer:
@@ -256,7 +339,10 @@ def test_nothing_secret_is_in_the_error(tmp_path: Path, clock: Clock):
     with Issuer() as issuer:
         home = issuer.home(tmp_path)
         for name in CLIENTS:
-            issuer.answers = [busy("7")]
+            issuer.answers = [busy("7", "marker-from-the-service")]
             error = fail(CLIENTS[name](home, issuer))
-            assert "marker" not in repr(error) and "secret" not in repr(error)
+            assert_busy(name, error)
+            assert not intent(home).exists()
+            for text in (repr(error), str(error), repr(getattr(error, "data", None)), repr(error.__cause__)):
+                assert "marker" not in text and "secret" not in text
             clock.now += 3600

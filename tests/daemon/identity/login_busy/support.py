@@ -15,6 +15,9 @@ import threading
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from mobe.core.domain.cells.kinds.user.onboarding.credentials.credential_store import (
+    IdentityCredential, reserve_identity_generation, write_login_credential,
+)
 from mobe.identity import HttpTransport, IdentityCredentialService, MailboxPrincipal
 
 from ..org_registry.support import OWNER, SECRET_REFRESH_PREFIX, UID, make_registry_claim_port, seed_bound_home
@@ -27,9 +30,9 @@ CREATION = "/api/auth/mobe/org-request/mailbox"
 Answer = tuple[int, bytes, dict[str, str]]
 
 
-def busy(wait: str | None = "7") -> Answer:
+def busy(wait: str | None = "7", text: str = BUSY_TEXT) -> Answer:
     headers = {"Content-Type": "application/json"} | ({} if wait is None else {"X-Retry-After": wait})
-    return 429, json.dumps({"message": BUSY_TEXT}).encode(), headers
+    return 429, json.dumps({"message": text}).encode(), headers
 
 
 class Issuer:
@@ -39,6 +42,7 @@ class Issuer:
         self.token_calls: list[str] = []
         self.valid: dict[str, int] = {}
         self.access: set[str] = set()
+        self.documents: dict[str, Any] = {}
         self.serial = 0
         self.lifetime = 300
         self.lock = threading.Lock()
@@ -60,6 +64,18 @@ class Issuer:
         token = f"{SECRET_REFRESH_PREFIX}{name}-0"
         self.valid[token] = 0
         return seed_bound_home(root / name, self.url, refresh_token=token)
+
+    def sign_in(self, home: Path) -> None:
+        """Store a new login the way a sign-in does: a new token under a newly reserved generation."""
+
+        generation = reserve_identity_generation(home)
+        token = f"{SECRET_REFRESH_PREFIX}login-{generation}"
+        self.valid[token] = 0
+        write_login_credential(
+            IdentityCredential(version=1, issuer=self.url, refresh_token=token,
+                               obtained_at="2026-12-24T00:00:00+00:00", identity_generation=generation),
+            home / "secrets" / "login.json",
+        )
 
     def answer(self, token: str) -> Answer:
         with self.lock:
@@ -113,6 +129,8 @@ class Issuer:
                 elif self.headers.get("Authorization", "").removeprefix("Bearer ") not in issuer.access:
                     self.reply(401, b'{"error":"invalid_token"}', {})
                     return
+                elif path.rsplit("/", 1)[-1] in issuer.documents:
+                    found = issuer.documents[path.rsplit("/", 1)[-1]]
                 elif path == LISTING:
                     found = {"orgs": []}
                 else:

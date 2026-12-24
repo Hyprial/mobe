@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.app.daemon_wiring.onboarding import org_registry
+from mobe.core.domain.cells.kinds.org.network.authorities.polling import PollHistory
 from mobe.core.domain.cells.kinds.org.network.create.claim import (
     CreateClaimFailed, CreateClaimPlan, execute_create_claim,
 )
@@ -63,6 +64,7 @@ def test_the_creation_can_be_continued_later(busy_home, resumed: bool):
     with pytest.raises(CreateClaimFailed) as caught:
         execute_create_claim(port.claim_org, plan)
     assert caught.value.clear_intent is False
+    assert (caught.value.error.code, caught.value.error.data) == ("unavailable", {"leg": "login-busy"})
 
 
 def test_a_mailbox_step_says_the_service_is_busy(busy_home):
@@ -75,15 +77,19 @@ def test_a_mailbox_step_says_the_service_is_busy(busy_home):
     assert error.details == {"phase": "token", "reason": "refused"}
 
 
-def test_a_membership_request_says_the_service_is_busy(busy_home):
-    home, issuer = busy_home
+def membership_request_error(home: Path, issuer: Issuer) -> DaemonRequestError:
     port = mailbox_port(home, issuer)
     requester = MailboxRequester(home, port, principal=lambda: ("", "", "", 0), derive_key=lambda: "",
                                  open_reply=lambda: {}, join=lambda _link: {})
     with pytest.raises(DaemonRequestError) as caught:
         requester._run("mailbox-post", lambda *, timeout: port.create_mailbox(ORG, timeout=timeout))
-    assert (caught.value.code, str(caught.value)) == ("SERVICE_UNAVAILABLE", TEXT)
-    assert caught.value.data == {"phase": "token", "reason": "refused"}
+    return caught.value
+
+
+def test_a_membership_request_says_the_service_is_busy(busy_home):
+    error = membership_request_error(*busy_home)
+    assert (error.code, str(error)) == ("SERVICE_UNAVAILABLE", TEXT)
+    assert error.data == {"phase": "token", "reason": "refused"}
 
 
 def test_the_organization_list_does_not_ask_for_a_sign_in(busy_home):
@@ -97,9 +103,16 @@ def test_the_organization_list_does_not_ask_for_a_sign_in(busy_home):
 
 
 def test_the_background_join_keeps_trying(busy_home):
-    home, issuer = busy_home
-    with pytest.raises(Exception) as caught:
-        registry_call(home, issuer)()
+    error = membership_request_error(*busy_home)
     lifecycle = SimpleNamespace(app=SimpleNamespace(stop_event=SimpleNamespace(is_set=lambda: False)))
-    failure = org_registry._registry_failure(caught.value)
-    assert not org_registry.OrgRegistryLifecycle._join_fence(lifecycle, failure)
+    assert not org_registry.OrgRegistryLifecycle._join_fence(lifecycle, error)
+
+
+@pytest.mark.parametrize("call", [registry_call, mailbox_call])
+def test_the_background_poll_records_a_busy_service(busy_home, call):
+    logged: list[dict] = []
+    polls = PollHistory(lambda *_args, **fields: logged.append(fields), lambda: 0.0)
+    polls.run("space", lambda _space: polls.query("registry", call(*busy_home)))
+    assert [(entry["reason"], entry["step"], entry["reloginRequired"]) for entry in logged] == [
+        ("login-busy", "token", False),
+    ]
