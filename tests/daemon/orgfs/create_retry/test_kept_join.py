@@ -27,6 +27,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.state.codec import (
     encode_state,
     scan_delta,
 )
+from tests.daemon.orgfs.known_spaces.support import seed_inventory
 from tests.daemon.orgfs.runtime_state.support import Peers, eventually, snapshot, tree
 
 from .support import space_path
@@ -727,6 +728,7 @@ def test_old_join_marker_preserves_local_writes(tmp_path, joined, monkeypatch, k
 
 
 def test_old_join_marker_without_local_writes_is_still_removed(tmp_path):
+    """The space is taken off the list because it stands for one whose join never was complete."""
     peers = Peers(tmp_path)
     try:
         a, b = peers.add("node-a", "user:a"), peers.add("node-b", "user:b")
@@ -737,6 +739,7 @@ def test_old_join_marker_without_local_writes_is_still_removed(tmp_path):
         b.close()
         path = space_path(b.state_dir, sid)
         (path / "join.pending").write_text("{}")
+        seed_inventory(b.state_dir, replace=True)
         b.open()
         assert not path.exists()
         assert sid not in {info.space_id for info in b.fs.spaces()}
