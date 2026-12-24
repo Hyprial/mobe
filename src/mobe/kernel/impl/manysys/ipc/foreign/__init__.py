@@ -15,10 +15,10 @@ from typing import Any
 
 from mobe.kernel.impl.manysys.ipc.streams import LocalIpcStream
 
-__all__ = ["connect_foreign_local_ipc"]
+__all__ = ["connect_foreign_local_ipc", "validate_timeout"]
 
 
-def _validate_timeout(timeout: float) -> float:
+def validate_timeout(timeout: float) -> float:
     if (
         isinstance(timeout, bool)
         or not isinstance(timeout, (int, float))
@@ -37,7 +37,7 @@ def connect_foreign_local_ipc(
     win32_api: Any | None = None,
 ) -> LocalIpcStream:
     """Connect to a foreign current-user local byte-stream endpoint within ``timeout``."""
-    budget = _validate_timeout(timeout)
+    budget = validate_timeout(timeout)
     if sys.platform == "win32":
         from mobe.kernel.impl.manysys.ipc.foreign.windows import (
             connect_windows_foreign_pipe,

@@ -7,13 +7,13 @@
 from __future__ import annotations
 
 import errno
-import math
 import os
 from pathlib import Path
 import socket
 import time
 from typing import Any
 
+from mobe.kernel.impl.manysys.ipc.foreign import validate_timeout
 from mobe.kernel.impl.manysys.ipc.posix import read_peer_uid
 from mobe.kernel.impl.manysys.ipc.streams import LocalIpcStream
 
@@ -21,17 +21,6 @@ __all__ = ["connect_posix_foreign_socket"]
 
 _CONNECT_BACKLOG_ERRNOS = frozenset({errno.EAGAIN, errno.EWOULDBLOCK})
 _CONNECT_BACKLOG_RETRY_INTERVAL = 0.01
-
-
-def _validate_timeout(timeout: float) -> float:
-    if (
-        isinstance(timeout, bool)
-        or not isinstance(timeout, (int, float))
-        or not math.isfinite(timeout)
-        or timeout < 0
-    ):
-        raise ValueError("timeout must be a non-negative finite number")
-    return float(timeout)
 
 
 def _validate_unix_endpoint(endpoint: Path | str) -> str:
@@ -67,7 +56,7 @@ def connect_posix_foreign_socket(
     clock: Any | None = None,
 ) -> LocalIpcStream:
     """Connect to a current-user AF_UNIX stream socket within ``timeout``."""
-    budget = _validate_timeout(timeout)
+    budget = validate_timeout(timeout)
     address = _validate_unix_endpoint(endpoint)
     if not hasattr(socket, "AF_UNIX"):
         raise OSError(

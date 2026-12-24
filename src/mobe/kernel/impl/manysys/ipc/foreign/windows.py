@@ -25,13 +25,13 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 import errno
-import math
 import os
 from pathlib import Path
 import threading
 import time
 from typing import Any, Protocol
 
+from mobe.kernel.impl.manysys.ipc.foreign import validate_timeout
 from mobe.kernel.impl.manysys.ipc.streams import LocalIpcStream
 
 __all__ = [
@@ -97,17 +97,6 @@ class Win32ForeignPipeApi(Protocol):
     def cancel_io(self, handle: Any) -> None: ...
 
     def peek_connected(self, handle: Any) -> bool: ...
-
-
-def _validate_timeout(timeout: float) -> float:
-    if (
-        isinstance(timeout, bool)
-        or not isinstance(timeout, (int, float))
-        or not math.isfinite(timeout)
-        or timeout < 0
-    ):
-        raise ValueError("timeout must be a non-negative finite number")
-    return float(timeout)
 
 
 def validate_windows_pipe_endpoint(endpoint: Path | str) -> str:
@@ -197,9 +186,7 @@ class ForeignPipeStream:
         self._closed = False
 
     def settimeout(self, timeout: float | None) -> None:
-        if timeout is not None:
-            _validate_timeout(timeout)
-        self._timeout = None if timeout is None else float(timeout)
+        self._timeout = None if timeout is None else validate_timeout(timeout)
 
     @contextmanager
     def _pin_handle(self) -> Iterator[Any]:
@@ -409,7 +396,7 @@ def connect_windows_foreign_pipe(
     api: Win32ForeignPipeApi | None = None,
 ) -> LocalIpcStream:
     """Connect to a current-user foreign Windows named pipe within ``timeout``."""
-    budget = _validate_timeout(timeout)
+    budget = validate_timeout(timeout)
     pipe_name = validate_windows_pipe_endpoint(endpoint)
     if api is None:
         from mobe.kernel.impl.manysys.ipc.foreign.win32_api import (
