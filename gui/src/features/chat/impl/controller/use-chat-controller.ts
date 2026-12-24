@@ -468,7 +468,7 @@ function useChatProjection({
   const recaps = useRecapController({
     ports: recap,
     conversationId,
-    identity,
+    identity: participant,
     toast,
     report: reportUnavailable,
     viewBlock: (blockId) => {
@@ -591,7 +591,7 @@ function useChatProjection({
       ? { notice: activeEntry?.operation?.error ?? state.notice ?? CONNECTED_CHAT_RECOVERY_PENDING_NOTICE }
       : null,
     focusMessageId: route.focusMessageId ?? null,
-    selfId: identity,
+    selfId: participant,
     canPublishRecap,
     isOwner,
     resolveName: resolveRecapName,

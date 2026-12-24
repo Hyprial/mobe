@@ -8,7 +8,7 @@
  * person is 「联系人」 and an agent 「未知 Agent」, since no read proves that an agent was removed. Several unnamed
  * conversations of one kind add the last four characters of the address.
  */
-import { isCanonicalUserUri, userAddress } from '../../../lib/user-address';
+import { isCanonicalUserUri, readableName, userAddress } from '../../../lib/user-address';
 import { historyBlockMetadata, type HistoryPage } from './message-read-api';
 import type { SessionTarget, ConversationMessage } from '../../../state/gui-view-model';
 import { agentTargetDisplayName } from '../../agent-chat';
@@ -45,7 +45,7 @@ export function directNames(
 ): ReadonlyMap<string, DirectName> {
   const listed = new Map(targets.map(row => [row.id, row.displayName]));
   const nameOf = (peer: string) => [listed.get(peer), listing?.names.get(peer), known?.get(peer)]
-    .find(name => name?.trim() && name !== peer);
+    .find(name => readableName(name) && name !== peer);
   const label = (peer: string) => peer.startsWith('user:') ? '联系人' : '未知 Agent';
   const unique = [...new Set(peers)];
   const unnamed = unique.filter(peer => !nameOf(peer)).map(label);

@@ -9,7 +9,7 @@
  * - An account id is never a name. A user name that is missing or is an id gives way to the handshake name, then to 「我」.
  * - A computer that does not serve the status keeps the fixed account of the handshake and offers no account action.
  */
-import { isCanonicalUserUri } from '../../../lib/user-address';
+import { readableName } from '../../../lib/user-address';
 import type { AccountActions, AccountSnapshot } from './account-types';
 
 export interface PairedAccount {
@@ -19,9 +19,8 @@ export interface PairedAccount {
 }
 
 function shownName(value: string | undefined, owner: string): string | undefined {
-  const name = value?.trim().replace(/^user:/, '').trim();
-  if (!name || name === owner || `u.${name}` === owner) return undefined;
-  return isCanonicalUserUri(`user:${name}`) || isCanonicalUserUri(`user:u.${name}`) ? undefined : name;
+  const name = readableName(value)?.replace(/^user:/, '').trim();
+  return !name || name === owner || `u.${name}` === owner ? undefined : name;
 }
 
 export function createPairedAccountActions(actions: AccountActions, paired: PairedAccount, statusServed: boolean): AccountActions {

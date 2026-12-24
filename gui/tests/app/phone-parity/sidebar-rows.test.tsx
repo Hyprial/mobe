@@ -4,7 +4,9 @@
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { GROUP, ORG, mountPhone, openConversation, openMenu, press, shownPage, sidebar } from './support';
+import {
+  CONTACT, CONTACT_CHAT, GROUP, ORG, contactAnswers, mountPhone, openConversation, openMenu, people, press, shownPage, sidebar,
+} from './support';
 
 describe('phone sidebar with the full method table', () => {
   it('row 2: shows the main Agent and opens its chat', async () => {
@@ -61,7 +63,8 @@ describe('phone sidebar with the full method table', () => {
     const phone = await mountPhone();
     fireEvent.click(await sidebar().findByRole('button', { name: /^动态/ }));
     await waitFor(() => expect(shownPage()).toBe('feed'));
-    await phone.expectCall('feed.blocks.list');
+    await phone.expectCall('feed.blocks.recover', { limit: 20 });
+    expect(await screen.findByText(/^worker drafted the settings page layout/)).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('button', { name: '查看动态' })).toBeNull());
   });
 
@@ -82,9 +85,18 @@ describe('phone sidebar with the full method table', () => {
     });
   });
 
-  it('row 11: reads the people directory that names the contacts', async () => {
-    const phone = await mountPhone();
+  it('row 11: names a contact chat from the target directory', async () => {
+    const phone = await mountPhone({ answers: contactAnswers('王芳') });
     await phone.expectCall('targets', { kind: 'user' });
+    await waitFor(() => expect(document.querySelector(`[data-conversation-id="${CONTACT_CHAT}"]`)).toHaveTextContent('王芳'));
+    expect(document.querySelector(`[data-conversation-id="${CONTACT_CHAT}"]`)).not.toHaveTextContent('联系人');
+  });
+
+  it('row 11: names a contact chat from the people directory when the target directory has no name', async () => {
+    const names = people({ [CONTACT.slice('user:'.length)]: '王芳' });
+    const phone = await mountPhone({ answers: { ...contactAnswers(null), 'identity.users.list': names } });
+    await phone.expectCall('identity.users.list');
+    await waitFor(() => expect(document.querySelector(`[data-conversation-id="${CONTACT_CHAT}"]`)).toHaveTextContent('王芳'));
   });
 
   it('row 13: finds every page from the search', async () => {

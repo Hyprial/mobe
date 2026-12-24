@@ -4,12 +4,21 @@
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { ORG, OWNER, mountPhone, openMenu, press, shownPage, sidebar } from './support';
+import type { OrgListResult } from '../../../src/client/generated/types';
+import { ORG, OWNER, example, mountPhone, openMenu, press, shownPage, sidebar } from './support';
 
 const WORKER = 'a.workeraaaaaaaaaaaaaaaaaaaa';
 
 const inDevOrg = () => waitFor(() => expect(sidebar().getByRole('button', { name: '当前组织，点击切换' }))
   .toHaveTextContent('mobe dev'));
+
+async function openOrgDialog(tab: string) {
+  fireEvent.click(sidebar().getByRole('button', { name: '当前组织，点击切换' }));
+  await press('加入或创建组织');
+  const dialog = within(await screen.findByRole('dialog', { name: '加入或创建组织' }));
+  fireEvent.click(dialog.getByRole('tab', { name: tab }));
+  return dialog;
+}
 
 describe('phone pages with the full method table', () => {
   it('row 36: creates an Agent', async () => {
@@ -54,9 +63,34 @@ describe('phone pages with the full method table', () => {
     await press('加入或创建组织');
     const dialog = within(await screen.findByRole('dialog', { name: '加入或创建组织' }));
     expect(dialog.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['创建', '用邀请链接加入', '申请加入']);
+    fireEvent.click(dialog.getByRole('tab', { name: '创建' }));
     fireEvent.change(dialog.getByLabelText('组织名称'), { target: { value: 'mobe dev' } });
     fireEvent.click(dialog.getByRole('button', { name: '创建组织' }));
     await phone.expectCall('org.create', { name: 'mobe dev' });
     expect(document.body).not.toHaveTextContent(OWNER);
+  });
+
+  it('row 40: joins an organisation by its invitation', async () => {
+    const phone = await mountPhone();
+    await inDevOrg();
+    const dialog = await openOrgDialog('用邀请链接加入');
+    const { params } = example<object, { link: string }>('org.join.preview', 'target');
+    fireEvent.change(dialog.getByLabelText('邀请码或邀请链接'), { target: { value: params.link } });
+    fireEvent.click(dialog.getByRole('button', { name: '核对组织' }));
+    await phone.expectCall('org.join.preview', { link: params.link });
+    fireEvent.click(await dialog.findByRole('button', { name: '确认加入' }));
+    await phone.expectCall('org.join.confirm', { operationId: 'example-operation' });
+  });
+
+  it('row 40: requests to join an organisation the user is not in', async () => {
+    const { result } = example<OrgListResult>('org.list', 'multi-org-with-sub-org');
+    const orgs = result.orgs.filter(row => row.name === 'acme lab').map(row => ({ ...row, current: true }));
+    const phone = await mountPhone({ answers: { 'org.list': () => ({ ...result, orgs }) } });
+    await waitFor(() => expect(sidebar().getByRole('button', { name: '当前组织，点击切换' })).toHaveTextContent('acme lab'));
+    const dialog = await openOrgDialog('申请加入');
+    const { params } = example<object, { address: string }>('org.request', 'joined');
+    fireEvent.change(dialog.getByLabelText('组织地址'), { target: { value: params.address } });
+    fireEvent.click(dialog.getByRole('button', { name: '申请加入' }));
+    await phone.expectCall('org.request', { address: params.address });
   });
 });
