@@ -370,8 +370,8 @@ def require_usable_model_choice(
     if spec.harness == "agy" and (spec.model_provider or provider_in_args) is not None:
         clear = _clear_saved_args_step(spec, "provider") if provider_in_args is not None else ""
         raise TerminalProviderUnsupported(
-            "agy in a terminal uses only its own sign-in, so it cannot use provider "
-            f"{spec.model_provider or provider_in_args!r}. Start the Agent again without --provider and --model."
+            "agy in a terminal uses only its own sign-in, so it cannot use the provider chosen for this start. "
+            "Start the Agent again without --provider and --model."
             f"{clear} If agy is not signed in, run '{own_sign_in_command('agy', spec.name)}' first."
             f"{named_member_step(spec)}"
         )
@@ -389,8 +389,8 @@ def require_usable_model_choice(
         raise TerminalProviderUnsupported(_DEEPSEEK_WITHOUT_KEY + sign_in)
     if provider not in {None, "anthropic", "claude"}:
         raise TerminalProviderUnsupported(
-            f"Claude in a terminal cannot use provider {provider!r}. Choose a Magpie model for this Agent, "
-            f"then start it again without --provider and --model.{sign_in}"
+            "Claude in a terminal cannot use the provider given with --provider or saved for this Agent. "
+            f"Choose a Magpie model for this Agent, then start it again without --provider and --model.{sign_in}"
         )
 
 
