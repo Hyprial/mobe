@@ -225,7 +225,7 @@ describe('manual model edits', () => {
     };
     let bound: AgentModelStatus | undefined;
     const cellUpdate = vi.fn(async (params: Parameters<NonNullable<AgentEditPorts['cellUpdate']>>[0]) => {
-      cell = { ...cell, revision: 4, members: params.members!, params: params.params! };
+      cell = { ...cell, revision: 4, members: params.members!, params: params.params! } as CellDocument;
       return { revision: 4, ok: true as const, appliedRevision: 4, cellId: cell.cellId, state: 'active' as const };
     });
     const readMember = vi.fn(async ({ member }: { member: string }) => bound
@@ -252,7 +252,8 @@ describe('manual model edits', () => {
     expect([ref, undefined]).toContain(sent['cell.entry']);
     expect(Object.keys(sent['cell.members'] as object)).not.toContain('harness');
     const agent = { actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', preferredHarness: null } as never;
-    await expect(prepareLaunch({ agent, name: 'a.lead', cell, readMember, approve: async () => true, active: () => true }))
+    await expect(prepareLaunch({ agent, name: 'a.lead', cell: cell as never, readMember: readMember as never, readCell: undefined,
+      approve: async () => true, active: () => true }))
       .resolves.toEqual({ options: { member: ref, harness: 'claude', mode: 'headless' } });
   });
 
