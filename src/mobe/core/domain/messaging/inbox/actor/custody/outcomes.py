@@ -39,6 +39,7 @@ class DeliveryCustodyOutcomesMixin:
         now_ms: int,
         *,
         receipt_correlation_id: str | None = None,
+        acknowledge_source: bool = False,
     ) -> SubmissionResult:
         row = self._service._db.execute(
             "SELECT * FROM outbox WHERE message_id = ?",
@@ -74,6 +75,7 @@ class DeliveryCustodyOutcomesMixin:
                     item.message,
                     result,
                     now_ms,
+                    acknowledge_source=acknowledge_source,
                 )
             self._service._receipt_committed(item.message)
             return result
@@ -94,6 +96,7 @@ class DeliveryCustodyOutcomesMixin:
                     item.message,
                     result,
                     now_ms,
+                    acknowledge_source=acknowledge_source,
                 )
             return result
         if (
