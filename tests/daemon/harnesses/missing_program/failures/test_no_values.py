@@ -56,6 +56,9 @@ def test_a_message_start_keeps_the_value_out_of_the_log_and_the_record(app, inte
 
     start_ended_member(app, app.agents.require("worker").uri)
 
+    with app._lifecycle_manager._store._state_db.read() as db:
+        kept = [row[0] for row in db.execute("SELECT error FROM lifecycle_operations WHERE error IS NOT NULL")]
+    assert kept and VALUE not in str(kept)
     failure = _listed(app)["startupFailure"]
     assert failure["code"] == ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED
     assert VALUE not in str(failure)
@@ -73,6 +76,6 @@ def test_no_other_refusal_text_reaches_that_log(app, interactive_member, monkeyp
     monkeypatch.setattr(app, "start_agent", refuse)
     lines = _logged(app, monkeypatch)
     start_ended_member(app, app.agents.require("worker").uri)
+    assert VALUE not in str(lines)
     (fields,) = [fields for args, fields in lines if "member.terminal.message_start_failed" in args]
     assert fields["code"] == ipc_errors.HARNESS_ARGS_INVALID
-    assert VALUE not in str(lines)
