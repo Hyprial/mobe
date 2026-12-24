@@ -30,7 +30,10 @@ from mobe.core.domain.cells.kinds.org.cell_actor.sub_org import (
     verify_parent_chain_confirmed_member,
 )
 from mobe.core.domain.cells.kinds.org.document import is_person_name
-from mobe.core.domain.cells.kinds.org.network.lifecycle.binding import NETWORK_STATUS_PROBE_SECONDS
+from mobe.core.domain.cells.kinds.org.network.lifecycle.binding import (
+    NETWORK_STATUS_PROBE_SECONDS,
+    has_deleted_org_document,
+)
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.identity import (
@@ -222,10 +225,11 @@ def org_replica_gone(app: Any, org: str, space_id: str) -> bool:
     if fs is None:
         return False
     try:
-        held = any(space.space_id == space_id for space in fs.spaces())
+        if not any(space.space_id == space_id for space in fs.spaces()) or org in _left_org_set(app):
+            return True
+        return has_deleted_org_document(lambda path: fs.read_text(space_id, path)[0])
     except (OrgFsError, ValueError):
         return False
-    return not held or org in _left_org_set(app) or _org_meta_deleted(fs, space_id)
 
 
 def depart_if_deleted(service: Any, org: str) -> None:

@@ -20,7 +20,7 @@ from tests.daemon.org_membership.invites.test_join_late_bodies import (
     owner_org as owner_org,
 )
 
-from .support import answer
+from .support import HeldJoin, answer, watch_join_lock
 
 
 @pytest.mark.parametrize("seated", ["nothing", "directory"])
@@ -75,6 +75,41 @@ def test_a_stop_ends_a_waiting_join_and_the_link_answers_after_a_restart(
             assert (outcome, joined) == ("INVITE_CONSUMED", set())
     finally:
         again.close()
+
+
+def test_a_stop_ends_the_waiting_join_and_the_one_queued_behind_it(tmp_path, owner_org):
+    owner_org.membership._fixture_grants.clear()
+    another_link = owner_org.service.invite(ORG)["link"]
+    case = HeldJoin(tmp_path, owner_org)
+    production = _FakeApp(case.node.runtime, case.node.home)
+    production.stop_event = case.node.app.stop_event = threading.Event()
+    production_pause = _build_service(production)._sleep
+
+    def pause(seconds):
+        case.waiting.set()
+        production_pause(seconds)
+
+    case.pause = pause
+    try:
+        with case.actors.use_org(ORG) as actor, ThreadPoolExecutor(max_workers=2) as pool:
+            actor._call_timeout_s = 20.0
+            lock = watch_join_lock(actor)
+            first = pool.submit(case.join)
+            try:
+                assert case.waiting.wait(20)
+                second = pool.submit(case.join, another_link)
+                assert lock.awaited.wait(20)
+            finally:
+                case.node.app.stop_event.set()
+            stopped, queued = first.exception(timeout=30), second.exception(timeout=30)
+        assert isinstance(stopped, OrgNetworkError) and stopped.code == "unavailable", stopped
+        assert "not finished" in str(stopped)
+        assert isinstance(queued, OrgNetworkError) and queued.code == "unavailable", queued
+        assert "did not run" in str(queued)
+        assert case.redeems() == 1
+        assert case.joined_spaces() == set()
+    finally:
+        case.close()
 
 
 def test_the_pause_lasts_its_time_while_the_daemon_runs(tmp_path, owner_org):

@@ -32,20 +32,27 @@
 #   two turns (#2625, 2026-12-25): it waits for a seat, a redial and storage
 #   for up to 105 s, and everything else of the organization queued behind it.
 #   The first turn builds its service, which must be its own: the join keeps
-#   its budget there. The last turn reads again whether the organization is
-#   joined, not left and not deleted, under the same account and storage; if
-#   storage shows that it is not, the join is reported as failed: with
-#   `unknown-space` when the organization is gone, where joining again cannot
-#   help, and with `unavailable` when the account or the storage changed. For
-#   an organization deleted meanwhile the ordinary departure from a deleted
-#   organization cleans up. A last turn that could not run (closed actor, full
-#   mailbox) is read on the caller's thread, and storage that is closing
-#   proves nothing, so a completed join is not reported as failed.
+#   its budget there. The last turn refreshes the snapshot. Then the caller's
+#   thread reads once whether the organization is joined, not left and not
+#   deleted, under the same account and storage; if storage shows that it is
+#   not, the join is reported as failed: with `unknown-space` when the
+#   organization is gone, where joining again cannot help, and with
+#   `unavailable` when the account or the storage changed. For an organization
+#   deleted meanwhile the ordinary departure from a deleted organization cleans
+#   up. The read needs no turn, so a last turn that could not run or came too
+#   late hides neither a deletion nor a completed join; storage that is closing
+#   proves nothing.
+# - The account, the login generation and the storage are noted before the
+#   service is built, because the service keeps what it was built with. Only a
+#   sign-in reserves a new generation; a token refresh writes the old one back.
+# - A join that gets the join lock after the daemon began to stop does not run.
 # - `_membership_lock` keeps a join apart from another join, a leave, a create
 #   and an applying repair of the same organization: a half-done join of the
 #   owner's second device looks like an unfinished create. The registry owns
 #   it, because a leave replaces the actor while a join may still run. Who
-#   does not get it in time has not run and is told so (`unavailable`).
+#   does not get it in time has not run and is told so (`unavailable`). A call
+#   from the actor's own turn, hosted or not, is refused at once: waiting there
+#   would block the turn that the holder of the lock needs.
 # - Lock order: create operation file lock, `_membership_lock`,
 #   `_mutation_lock`, turn; then, without a turn, the join attempt file lock or
 #   the create lock, and the OrgFS lifecycle. Nobody waits for
@@ -220,7 +227,11 @@ class OrgCellActor:
         try:
             if cell is None:
                 with self._fallback_lock:
-                    return fn()
+                    self._running_thread_id = threading.get_ident()
+                    try:
+                        return fn()
+                    finally:
+                        self._running_thread_id = None
             return self._run_command(cell, fn)
         finally:
             with self._guard:
@@ -247,9 +258,14 @@ class OrgCellActor:
 
     @contextmanager
     def _serialize_membership(self) -> Iterator[None]:
-        """Hold the join lock; a call on the actor's own thread never waits for it."""
-        in_turn = self._running_thread_id == threading.get_ident()
-        if not self._membership_lock.acquire(timeout=0 if in_turn else self._call_timeout_s):
+        """Hold the join lock; a call from the actor's own turn is refused."""
+        if self._running_thread_id == threading.get_ident():
+            raise OrgNetworkError(
+                "unavailable",
+                "a join, leave or create cannot start inside the organization's own turn; "
+                "this request did not run",
+            )
+        if not self._membership_lock.acquire(timeout=self._call_timeout_s):
             raise OrgNetworkError(
                 "unavailable",
                 "another join, leave or create of this organization is still running; "
@@ -499,53 +515,51 @@ class OrgCellActor:
     def _run_join(self, join: Callable[[Any], dict[str, Any]]) -> dict[str, Any]:
         """Join on the caller's thread; see the header for the locks and the last turn."""
         with self._serialize_membership():
-            service = self._dispatch(self._service_factory)
+            stopping = getattr(self._app, "stop_event", None)
+            if stopping is not None and stopping.is_set():
+                raise OrgNetworkError("unavailable", "the daemon is stopping; the join did not run")
             serving = self._serving_identity()
+            service = self._dispatch(self._service_factory)
             result = join(service)
-            space_id = result.get("spaceId")
-
-            def _settle() -> OrgNetworkError | None:
-                if self._serving_changed(serving):
-                    return OrgNetworkError(
-                        "unavailable",
-                        "the account or the storage of this device changed during the join",
-                    )
-                self._refresh_snapshot(retired=False)
-                if isinstance(space_id, str) and org_replica_gone(self._app, self._org, space_id):
-                    return OrgNetworkError(
-                        "unknown-space",
-                        "the organization was deleted, or this device was removed from it, "
-                        "during the join; ask its owner",
-                        {"spaceId": space_id},
-                    )
-                return None
-
             try:
-                lost = self._dispatch(_settle)
+                self._dispatch(lambda: self._refresh_snapshot(retired=False))
             except _TurnNotRun:
-                lost = _settle()
-            if lost is None:
-                return result
-            if lost.code == "unknown-space":
+                self._refresh_snapshot(retired=False)
+            except OrgNetworkError as error:
+                if error.code != ipc_errors.ORG_ACTOR_TIMEOUT:
+                    raise
+            if self._serving_changed(serving):
+                raise OrgNetworkError(
+                    "unavailable",
+                    "the account or the storage of this device changed during the join",
+                )
+            space_id = result.get("spaceId")
+            if isinstance(space_id, str) and org_replica_gone(self._app, self._org, space_id):
                 depart_if_deleted(service, self._org)
-            raise lost
+                raise OrgNetworkError(
+                    "unknown-space",
+                    "the organization was deleted, or this device was removed from it, "
+                    "during the join; ask its owner",
+                    {"spaceId": space_id},
+                )
+            return result
 
-    def _serving_identity(self) -> tuple[Any, Any, bool]:
-        """The account and device, the storage, and whether an account is signed in."""
+    def _serving_identity(self) -> tuple[Any, Any, int | None]:
+        """The account and device, the storage, and the generation of the sign-in."""
         home = getattr(self._app, "mobe_home", None)
         return (
             (getattr(self._app, "owner", None), getattr(self._app, "node_id", None)),
             getattr(self._app, "_orgfs_runtime", None),
-            home is not None and read_login_generation(Path(home)) is not None,
+            None if home is None else read_login_generation(Path(home)),
         )
 
-    def _serving_changed(self, before: tuple[Any, Any, bool]) -> bool:
-        """Storage released by a close is not a change; a sign-out or another account is."""
-        account, storage, signed_in = self._serving_identity()
+    def _serving_changed(self, before: tuple[Any, Any, int | None]) -> bool:
+        """Storage released by a close is not a change; a sign-out or a new sign-in is."""
+        account, storage, generation = self._serving_identity()
         return (
             account != before[0]
             or (storage is not None and before[1] is not None and storage is not before[1])
-            or (before[2] and not signed_in)
+            or generation != before[2]
         )
 
     def org_leave(

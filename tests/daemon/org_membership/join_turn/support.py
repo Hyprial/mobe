@@ -88,6 +88,31 @@ class HeldJoin:
         self.node.close()
 
 
+class WatchedLock:
+    """A join lock that tells when it is taken and when a caller has to wait for it."""
+
+    def __init__(self, lock: threading.Lock) -> None:
+        self._lock = lock
+        self.taken = threading.Event()
+        self.awaited = threading.Event()
+
+    def acquire(self, *, timeout: float) -> bool:
+        if not self._lock.acquire(blocking=False):
+            self.awaited.set()
+            if not self._lock.acquire(timeout=timeout):
+                return False
+        self.taken.set()
+        return True
+
+    def release(self) -> None:
+        self._lock.release()
+
+
+def watch_join_lock(actor: Any) -> WatchedLock:
+    actor._membership_lock = WatchedLock(actor._membership_lock)
+    return actor._membership_lock
+
+
 def answer(call: Callable[[], Any]) -> str:
     """``ok`` or the code of the refusal."""
     try:

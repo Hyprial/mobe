@@ -10,6 +10,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 import gc
+import json
 import threading
 import time
 from types import SimpleNamespace
@@ -18,10 +19,15 @@ import pytest
 
 from mobe.core.app.composition.actors import ActorHostRegistry
 from mobe.core.domain.cells.kinds.org.cell_actor import OrgCellActor, OrgCellActorRegistry
+from mobe.core.domain.cells.kinds.org.cell_actor import actor as actor_module
+from mobe.core.domain.cells.kinds.org.cell_actor.actor import _RunCommand
+from mobe.core.domain.cells.kinds.org.cell_actor.sync import org_replica_gone
 from mobe.core.domain.cells.kinds.org.network import ipc
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
 from mobe.core.domain.cells.kinds.org.network.state import read_left_orgs
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+from mobe.identity import ORG_META_DOC
+from mobe.kernel import AdmissionResult, atomic_json_write
 from tests.daemon.org_membership.invites.test_join_late_bodies import (
     ORG,
     OWNER,
@@ -31,7 +37,7 @@ from tests.daemon.org_membership.invites.test_join_late_bodies import (
 from tests.daemon.orgfs.runtime_state.support import eventually
 from tests.support.identity.cell_runtime import CellRuntimeApp
 
-from .support import HeldJoin, answer
+from .support import HeldJoin, answer, watch_join_lock
 
 OTHER_ORG = "group-other"
 TURN_LIMIT_SECONDS = 3.0
@@ -52,7 +58,8 @@ def seatless(tmp_path, owner_org):
         case.close()
 
 
-def test_other_operations_of_the_organization_finish_while_a_join_waits(seatless):
+def test_a_waiting_join_leaves_the_turn_free_to_say_that_nothing_is_joined_yet(seatless):
+    """This device holds no replica yet, so each operation has exactly this answer."""
     actor = seatless.actors.for_org(ORG)
     operations = {
         "network": actor.org_network,
@@ -63,7 +70,7 @@ def test_other_operations_of_the_organization_finish_while_a_join_waits(seatless
         started = time.monotonic()
         answers = {name: pool.submit(answer, call) for name, call in operations.items()}
         answers = {name: future.result(timeout=30) for name, future in answers.items()}
-        assert "ORG_ACTOR_TIMEOUT" not in answers.values(), answers
+        assert answers == dict.fromkeys(operations, "unknown-space")
         assert time.monotonic() - started < TURN_LIMIT_SECONDS
         assert not joining.done()
         seatless.seat()
@@ -107,10 +114,12 @@ def test_a_sweep_publishes_every_organization_and_leaves_the_join_its_budget(
 @pytest.mark.parametrize("same_link, code", [(True, "INVITE_CONSUMED"), (False, "MEMBER_CONFLICT")])
 def test_a_second_join_waits_for_the_first_and_gets_a_definite_answer(seatless, same_link, code):
     link = seatless.owner.link if same_link else seatless.owner.service.invite(ORG)["link"]
-    seatless.actors.for_org(ORG)._call_timeout_s = 20.0
+    actor = seatless.actors.for_org(ORG)
+    actor._call_timeout_s = 20.0
+    lock = watch_join_lock(actor)
     with seatless.held() as (joining, pool):
         second = pool.submit(answer, lambda: seatless.join(link))
-        time.sleep(0.2)
+        assert lock.awaited.wait(20)
         assert not second.done()
         assert seatless.redeems() == 1
         seatless.seat()
@@ -284,13 +293,76 @@ def _actor(app, join, actor_host):
     )
 
 
-def test_a_completed_join_stands_when_its_actor_closed_meanwhile(tmp_path, host):
+def _count_last_checks(monkeypatch, gone):
+    checks = []
+
+    def check(_app, org, space_id):
+        checks.append((org, space_id))
+        return gone
+
+    monkeypatch.setattr(actor_module, "org_replica_gone", check)
+    return checks
+
+
+def test_a_join_whose_actor_closed_meanwhile_is_checked_once_and_stands(
+    tmp_path, host, monkeypatch
+):
     def join(_link):
         assert actor.close()
         return JOINED
 
+    checks = _count_last_checks(monkeypatch, False)
     actor = _actor(_app(tmp_path), join, host)
     assert actor.org_join("link") == JOINED
+    assert checks == [(ORG, SPACE)]
+
+
+@pytest.mark.parametrize("gone, code", [(False, "ok"), (True, "unknown-space")])
+def test_a_last_turn_that_comes_too_late_hides_neither_success_nor_deletion(
+    tmp_path, host, monkeypatch, gone, code
+):
+    release = threading.Event()
+    departed = []
+
+    def join(_link):
+        busy = _RunCommand(fn=lambda: release.wait(20))
+        assert actor._cell.tell(busy) is AdmissionResult.ACCEPTED
+        actor._call_timeout_s = 0.2
+        return JOINED
+
+    checks = _count_last_checks(monkeypatch, gone)
+    monkeypatch.setattr(
+        actor_module, "depart_if_deleted", lambda _service, org: departed.append(org)
+    )
+    actor = _actor(_app(tmp_path), join, host)
+    try:
+        assert answer(lambda: actor.org_join("link")) == code
+        assert checks == [(ORG, SPACE)]
+        assert departed == ([ORG] if gone else [])
+    finally:
+        release.set()
+        actor.close()
+
+
+@pytest.mark.parametrize("state, gone", [("active", False), ("deleted", True)])
+def test_only_the_state_field_says_that_an_organization_is_deleted(tmp_path, state, gone):
+    documents = {ORG_META_DOC: json.dumps({"state": state, "name": "deleted"})}
+    facade = SimpleNamespace(
+        spaces=lambda: (SimpleNamespace(space_id=SPACE),),
+        read_text=lambda _space, path: (documents[path], "v1"),
+    )
+    app = _app(tmp_path, _require_orgfs_runtime=lambda: SimpleNamespace(facade=facade))
+    assert org_replica_gone(app, ORG, SPACE) is gone
+
+
+def test_joining_an_organization_named_deleted_succeeds(tmp_path, owner_org):
+    owner_org.runtime.facade.update_space_meta(owner_org.directory_id, {"orgName": "deleted"})
+    owner_org.service._store.put_org_meta(ORG, {"name": "deleted"})
+    case = HeldJoin(tmp_path, owner_org)
+    try:
+        assert case.join()["spaceId"] == owner_org.directory_id
+    finally:
+        case.close()
 
 
 def test_storage_that_closes_after_the_steps_proves_no_loss(tmp_path, host):
@@ -321,14 +393,94 @@ def test_another_account_during_the_join_is_no_success(tmp_path, host):
         actor.close()
 
 
-@pytest.mark.parametrize("hosted", [True, False])
-def test_a_join_from_the_actors_own_turn_or_without_a_host_still_runs(tmp_path, host, hosted):
-    actor = _actor(_app(tmp_path), lambda _link: JOINED, host if hosted else None)
+def test_an_account_change_while_the_service_is_built_is_no_success(tmp_path, host):
+    """The service keeps the old account, so the comparison must start before it."""
+    app = _app(tmp_path)
+
+    def build():
+        service = SimpleNamespace(join=lambda _link: JOINED)
+        app.owner = "someone-else@example"
+        return service
+
+    actor = OrgCellActor(org=ORG, app=app, service_factory=build, actor_host=host)
     try:
-        assert actor._dispatch(lambda: actor.org_join("link")) == JOINED
+        assert answer(lambda: actor.org_join("link")) == "unavailable"
+    finally:
+        actor.close()
+
+
+@pytest.mark.parametrize("generation, code", [(7, "ok"), (8, "unavailable"), (None, "unavailable")])
+def test_a_token_refresh_during_the_join_is_no_new_sign_in(tmp_path, host, generation, code):
+    login = tmp_path / "secrets" / "login.json"
+    login.parent.mkdir()
+    atomic_json_write(login, {"identityGeneration": 7})
+
+    def join(_link):
+        login.unlink()
+        if generation is not None:
+            atomic_json_write(login, {"identityGeneration": generation})
+        return JOINED
+
+    actor = _actor(_app(tmp_path), join, host)
+    try:
+        assert answer(lambda: actor.org_join("link")) == code
+    finally:
+        actor.close()
+
+
+MEMBERSHIP_CHANGES = {
+    "join": lambda actor: actor.org_join("link"),
+    "confirm-join": lambda actor: actor.org_confirm_join(None, SimpleNamespace(link="link")),
+    "leave": lambda actor: actor.org_leave(),
+    "create-prepare": lambda actor: actor.org_create_prepare(),
+    "create": lambda actor: actor.org_create(),
+    "repair": lambda actor: actor.org_repair(apply=True),
+}
+
+
+@pytest.mark.parametrize("hosted", [True, False])
+@pytest.mark.parametrize("operation", MEMBERSHIP_CHANGES)
+def test_a_membership_change_inside_the_actors_own_turn_is_refused(
+    tmp_path, host, hosted, operation
+):
+    built = []
+
+    def build():
+        built.append(True)
+        return SimpleNamespace(join=lambda _link: JOINED)
+
+    actor = OrgCellActor(
+        org=ORG, app=_app(tmp_path), service_factory=build, actor_host=host if hosted else None
+    )
+    change = MEMBERSHIP_CHANGES[operation]
+    try:
+        assert actor._dispatch(lambda: answer(lambda: change(actor))) == "unavailable"
+        assert built == []
         assert actor.org_join("link") == JOINED
     finally:
         actor.close()
+
+
+def test_without_a_host_a_turn_and_a_join_do_not_wait_for_each_other(tmp_path):
+    """One thread has the turn and asks for a join, the other has the join lock and wants a turn."""
+    actor = _actor(_app(tmp_path), lambda _link: JOINED, None)
+    lock = watch_join_lock(actor)
+    in_turn = threading.Event()
+
+    def turn():
+        in_turn.set()
+        assert lock.taken.wait(10)
+        return answer(lambda: actor.org_join("from the turn"))
+
+    started = time.monotonic()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        inside = pool.submit(actor._dispatch, turn)
+        assert in_turn.wait(10)
+        outside = pool.submit(actor.org_join, "from outside")
+        assert inside.result(timeout=60) == "unavailable"
+        assert outside.result(timeout=60) == JOINED
+    assert time.monotonic() - started < 10
+    actor.close()
 
 
 def test_a_replaced_actor_shares_the_lock_of_the_join_that_still_runs(tmp_path, host):
