@@ -198,6 +198,12 @@ class LifecycleProcessManager:
         # turn it back into an ephemeral rejection; recover/scanning retries.
         return PortAdmission.ACCEPTED
 
+    def record_refusal(self, operation: LifecycleOperation, cause: str, error_code: str) -> None:
+        """Keep a start refused before any step ran, so the Agent's row can show it."""
+
+        self._store.reserve(operation)
+        self._store.set_state(operation.operation_id, LifecycleState.COMPENSATED, cause, error_code)
+
     def recover(self) -> None:
         for operation_id in self._store.pending():
             self._schedule(operation_id)

@@ -5,6 +5,9 @@ resume and the dormant wake) and by the harness port's `start` (other cell membe
 lifecycle). The install addresses live only in `mobe/error/install_pages.json`; the GUI build reads the same file.
 The text never names a stored path: a stored command that is gone reads like a missing program, and it is never
 replaced by another program here. Nothing retries after an install, so the next step says to start by hand.
+
+A start a message asked for is refused by `agent.start` before anything is written, so nothing would show on the
+Agent. `record_refused_start` writes a settled failed start, without running any step, for `startupFailure`.
 """
 
 from __future__ import annotations
@@ -12,8 +15,11 @@ from __future__ import annotations
 import json
 import os
 import shutil
+from dataclasses import replace
 from importlib.resources import files
+from uuid import uuid4
 
+from mobe.core.app.lifecycle_manager import LifecycleOperation
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 INSTALL_PAGES: dict[str, str] = json.loads(files("mobe.error").joinpath("install_pages.json").read_text("utf-8"))
@@ -37,3 +43,15 @@ def require_program(harness: str, command: object) -> None:
     text = missing_program(harness, command)
     if text is not None:
         raise DaemonRequestError(ipc_errors.HARNESS_BINARY_MISSING, text)
+
+
+def record_refused_start(app, row, error: Exception) -> None:
+    if getattr(error, "code", None) != ipc_errors.HARNESS_BINARY_MISSING:
+        return
+    manager, agent = app._lifecycle_manager, app.agents.get(row.name)
+    if manager is None or agent is None:
+        return
+    target = replace(app._lifecycle_spec(row), expected_entity_token=agent.entity_token)
+    operation = replace(LifecycleOperation.resume(f"start-refused:{uuid4().hex}", target),
+                        observed_entity_token=agent.entity_token)
+    manager.record_refusal(operation, f"{error.code}: {error}", error.code)

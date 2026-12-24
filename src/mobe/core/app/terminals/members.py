@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 from threading import Lock
 
+from mobe.core.app.lifecycle.program_check import record_refused_start
 from mobe.core.runtime.harness import reconcile_snapshot
 from mobe.core.runtime.ports import MemberTerminalKey
 from mobe.kernel import DaemonRequestError, ipc_errors, member_actor_parts, member_actor_uri, parse_agent_uri
@@ -112,6 +113,7 @@ def _ended_row(app, address):
 
 
 def start_ended_member(app, address):
+    row = None
     try:
         row = _ended_row(app, address)
         if row is not None:
@@ -120,6 +122,8 @@ def start_ended_member(app, address):
     except Exception as error:  # noqa: BLE001 - the message stays in the inbox and the next one tries again
         app._log("warn", "daemon", "member.terminal.message_start_failed", actor=address,
                  errorType=type(error).__name__, error=str(error)[:300])
+        if row is not None:
+            record_refused_start(app, row, error)
 
 
 def message_reader(app, address):

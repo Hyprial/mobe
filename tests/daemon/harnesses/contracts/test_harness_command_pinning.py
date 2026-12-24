@@ -183,7 +183,7 @@ def test_cli_start_resolves_binary_through_daemon(
         if binary is None:
             assert result.exit_code == 1, result.output
             assert "HARNESS_BINARY_MISSING" in result.output
-            assert "not found on PATH" in result.output
+            assert "codex was not found" in result.output
             assert daemon_app.agents.get("w") is None
             assert daemon_app.desired_state.load().harnesses == ()
             assert launches == []

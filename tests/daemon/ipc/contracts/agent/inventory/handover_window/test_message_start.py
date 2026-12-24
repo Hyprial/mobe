@@ -41,6 +41,22 @@ def test_a_message_starts_only_a_program_that_ended_by_itself(app, interactive_m
         assert argv[argv.index('--resume') + 1] == native and resumed == [native]
 
 
+def test_a_message_start_without_the_program_shows_on_the_agent(app, interactive_member, monkeypatch):
+    import shutil
+
+    from mobe.core.app.terminals.members import start_ended_member
+
+    supervisor, row, _ = interactive_member
+    address = app.agents.require('worker').uri
+    app.desired_state.upsert_harness(replace(row, status='stopped'))
+    monkeypatch.delenv('MOBE_CLAUDE_EXECUTABLE', raising=False)
+    monkeypatch.setattr(shutil, 'which', lambda name, *args, **kwargs: None)
+    start_ended_member(app, address)
+    assert len(supervisor.launches) == 1
+    listed, = [item for item in app.handle('agent.list', {})['agents'] if item['actor'] == 'worker']
+    assert listed['startupFailure']['code'] == 'HARNESS_BINARY_MISSING'
+
+
 @pytest.mark.parametrize('saved', [None, 'same', 'moved-link'])
 def test_an_interactive_pi_trusts_the_folder_chosen_for_it(app, pinned_binary, lifecycle_host, tmp_path, saved):
     from mobe.kernel import HarnessLaunchSpec

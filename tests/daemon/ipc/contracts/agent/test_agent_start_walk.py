@@ -413,7 +413,7 @@ def test_agent_start_refuses_a_missing_binary_before_mutating_the_agent(
     with pytest.raises(Exception) as refused:
         METHOD_REGISTRY.invoke(app, "agent.start", {"name": "w", "harness": harness})
     assert refused.value.code == "HARNESS_BINARY_MISSING"
-    assert "binary not found" in str(refused.value)
+    assert f"{harness} was not found" in str(refused.value)
     assert refused.value.data is None
     wire = _wire_af_unix(app, "agent.start", {"name": "w", "harness": harness})
     assert wire["error"]["code"] == "HARNESS_BINARY_MISSING"
