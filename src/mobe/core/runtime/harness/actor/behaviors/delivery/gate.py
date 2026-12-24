@@ -75,7 +75,7 @@ class _DeliveryGateMixin:
                     continue
             elif spec.name != name or spec.member != spec.name:
                 continue
-            process = record.process
+            process = record.usable_process
             if not isinstance(process, StreamingHarnessProcess) or not process.running:
                 continue
             if require_ready and not getattr(process, "dispatch_ready", False):
@@ -145,7 +145,7 @@ class _DeliveryGateMixin:
         selected_key, selected_record = selected
         process = cast(StreamingHarnessProcess, selected_record.process)
         reservation = _DeliveryReservation(
-            selected_key, selected_record.generation, None, members
+            selected_key, selected_record.run_generation, None, members
         )
         for member in members:
             self._delivery_reservations[member] = reservation

@@ -24,11 +24,13 @@ def message_status(
 ) -> None:
     """Show the persisted terminal state of messages you sent.
 
-    Every persisted outcome is ``fetched`` (the recipient took it) or
-    ``expired`` (the holder TTL elapsed).  Holder response health remains in
-    ``diagnostics`` and never changes that terminal outcome.  ``pending`` means
-    a holder still has it and no verdict exists yet; ``unknown`` means no
-    reachable holder has a record.
+    Every persisted outcome is ``fetched`` (it is in the recipient's inbox;
+    this does not mean it was processed) or ``expired`` (the holder TTL
+    elapsed).  For a reply into a messaging app, ``fetched`` means that
+    the app accepted it.
+    Holder response health remains in ``diagnostics`` and never changes that
+    terminal outcome.  ``pending`` means a holder still has it and no verdict
+    exists yet; ``unknown`` means no reachable holder has a record.
     """
     services = get_services()
 

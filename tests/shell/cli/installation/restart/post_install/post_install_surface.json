@@ -152,7 +152,7 @@
     "mobe.kernel.impl.contracts.execution.readiness_budget",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 514,
+  "primedModuleCount": 515,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -541,6 +541,7 @@
     "mobe.core.runtime.ports.platform.transport.effects",
     "mobe.core.runtime.ports.platform.transport.types",
     "mobe.core.runtime.ports.platform.values",
+    "mobe.core.runtime.ports.platform_messaging",
     "mobe.core.runtime.ports.process",
     "mobe.core.runtime.ports.process.custody",
     "mobe.core.runtime.ports.process.delivery",
