@@ -207,12 +207,12 @@ describe('runtime action handler (start dispatch honesty, stop honesty)', () => 
           existing: {
             actor: 'agent:acme:node-1:worker',
             harness: 'claude',
-            runtime: 'headless',
+            runtime: 'interactive',
             sessionId: 'sess-1',
             boundAtMs: 1793604000000,
           },
           requestedHarness: 'claude',
-          requestedRuntime: 'headless',
+          requestedRuntime: 'interactive',
         },
       ),
     });
@@ -226,7 +226,7 @@ describe('runtime action handler (start dispatch honesty, stop honesty)', () => 
     expect(outcome.runningBinding).toMatchObject({
       actor: 'agent:acme:node-1:worker',
       harness: 'claude',
-      runtime: 'headless',
+      runtime: 'interactive',
       sessionId: 'sess-1',
     });
     expect(calls).toHaveLength(1);
