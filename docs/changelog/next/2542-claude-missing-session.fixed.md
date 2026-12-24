@@ -1,1 +1,1 @@
-- 没有说过话的 Claude Agent 在更新或后台重启后可以自己回来。此前已经回不来的，更新后手动启动一次即可：`mobe agent start claude --name <名字> --headless`。找不到之前的会话时会新开一个，并在 `mobe agent list` 里写明「没有找到之前的会话，已新开」。绑定逻辑模型的 Claude Agent 还不包括在内，更新前请先和它说一句话（#2581）（#2542）。
+- 没有说过话的 Claude Agent 在更新或后台重启后可以自己回来。此前已经回不来的，更新后手动启动一次即可：`mobe agent start claude --name <名字> --headless`。找不到之前的会话时会新开一个，并在 `mobe agent list` 里写明「没有可以接续的会话，已新开」。绑定逻辑模型的 Claude Agent 还不包括在内，更新前请先和它说一句话（#2581）（#2542）。
