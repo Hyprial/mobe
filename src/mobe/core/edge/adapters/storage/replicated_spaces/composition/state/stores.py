@@ -28,6 +28,7 @@ from contextlib import closing
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import re
 import stat
 from threading import Lock
 from typing import Literal
@@ -58,6 +59,11 @@ from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import (
 
 KEPT_JOIN_PREFIX = ".join-kept-"
 UNFINISHED_JOIN_GUIDE = "docs/guides/orgfs-unfinished-join.md"
+_OWN_NAMES = frozenset({
+    JOIN_MARKER, DOCS_DIR, "checkout", "space.json", "space.json.tmp",
+    "meta.state", "meta.state.tmp", "meta.delta", "tree.state", "tree.state.tmp", "tree.delta",
+})
+_JOIN_TEMP_NAME = re.compile(rf"\.{re.escape(JOIN_MARKER)}\.[a-z0-9_]{{8}}\.tmp")
 ScanVerdict = Literal["open", "refuse", "keep-join", "discard", "invalid-name", "skip", "unavailable"]
 
 
@@ -162,6 +168,8 @@ def join_has_local_writes(path: Path, author: str) -> bool:
             file.exists(follow_symlinks=False) for file in (path / PENDING_FILE, temp_path(path / PENDING_FILE))
         ):
             return True
+        if any(child.name not in _OWN_NAMES and not _JOIN_TEMP_NAME.fullmatch(child.name) for child in path.iterdir()):
+            return True
         if space_directory_kind(path) == "uninitialized":
             return has_document_payload(path) or any(
                 child.name not in {JOIN_MARKER, "space.json", DOCS_DIR} for child in path.iterdir()
@@ -193,7 +201,7 @@ def join_has_local_writes(path: Path, author: str) -> bool:
     return False
 
 
-def _classify_space(path: Path, purging: set[str], author: str) -> ScanEntry:
+def _classify_space(path: Path, purging: set[str], author: str, known: set[str] | None) -> ScanEntry:
     name = path.name
     if name in purging or (name.startswith(DISCARD_PREFIX) and is_space_directory_name(name.removeprefix(DISCARD_PREFIX))):
         return ScanEntry(path, "skip")
@@ -207,7 +215,7 @@ def _classify_space(path: Path, purging: set[str], author: str) -> ScanEntry:
     with os.scandir(path) as children:
         next(children, None)
     if (path / JOIN_MARKER).exists(follow_symlinks=False):
-        if join_has_local_writes(path, author):
+        if known is None or name in known or join_has_local_writes(path, author):
             return ScanEntry(path, "keep-join")
         return ScanEntry(path, "discard", "join-in-progress")
     kind = space_directory_kind(path)
@@ -222,7 +230,7 @@ def _classify_space(path: Path, purging: set[str], author: str) -> ScanEntry:
     return ScanEntry(path, "discard", "uninitialized")
 
 
-def classify_spaces(spaces_root: Path, purging: set[str], author: str) -> tuple[ScanEntry, ...]:
+def classify_spaces(spaces_root: Path, purging: set[str], author: str, known: set[str] | None) -> tuple[ScanEntry, ...]:
     """Classify every directory under ``spaces_root`` without changing any."""
 
     try:
@@ -232,7 +240,7 @@ def classify_spaces(spaces_root: Path, purging: set[str], author: str) -> tuple[
     entries: list[ScanEntry] = []
     for path in paths:
         try:
-            entries.append(_classify_space(path, purging, author))
+            entries.append(_classify_space(path, purging, author, known))
         except OSError as error:
             if not is_space_directory_name(path.name):
                 raise

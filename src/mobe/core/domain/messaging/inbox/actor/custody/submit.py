@@ -226,7 +226,16 @@ class DeliveryCustodySubmitMixin:
         message: InboxMessage,
         result: SubmissionResult,
         now_ms: int,
+        *,
+        acknowledge_source: bool = False,
     ) -> None:
+        """Write the submit receipt, or advance the one a queued submit left.
+
+        A first send that outlived its actor may have no caller left to
+        acknowledge the message it answers, so ``acknowledge_source`` does it
+        here, as the background outbox does.
+        """
+
         if receipt_correlation_id is not None:
             self._persist_submission_receipt_locked(
                 receipt_correlation_id,
@@ -234,7 +243,8 @@ class DeliveryCustodySubmitMixin:
                 result,
                 now_ms,
             )
-            return
+            if not acknowledge_source:
+                return
         self._advance_reply_receipt_locked(message, result, now_ms)
     def _persist_submission_receipt(
         self,

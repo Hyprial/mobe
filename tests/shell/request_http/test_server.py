@@ -263,7 +263,7 @@ def test_served_openapi_is_the_canonical_projection(tmp_path: Path) -> None:
                 "methods": [
                     {
                         **route.public_json(),
-                        "x-mobe-http-host-only": sorted(route.http_forbidden),
+                        "x-mobe-http-host-only": sorted(route.host_only),
                     }
                     for route in view.routes.values()
                 ],

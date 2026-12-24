@@ -36,7 +36,11 @@ from pydantic import Field
 from mobe import __version__
 from mobe.kernel import IPC_MESSAGE_READ_BODY, ipc_errors
 
-from mobe.core.edge.api.mcp.api  import DaemonDisconnected, DaemonRequestRejected
+from mobe.core.edge.api.mcp.api  import (
+    DaemonDisconnected,
+    DaemonOutcomeUnknown,
+    DaemonRequestRejected,
+)
 from mobe.core.edge.api.mcp.proxy  import StatelessDaemonProxy
 
 if TYPE_CHECKING:
@@ -169,14 +173,21 @@ def create_mcp_server(
                 params=params,
                 mutation=mutation,
             )
-        except DaemonRequestRejected as exc:
+        except (DaemonRequestRejected, DaemonOutcomeUnknown) as error:
+            check = _ORGFS_OUTCOME_CHECKS.get(method)
+            exc = error
+            if isinstance(exc, DaemonOutcomeUnknown):
+                if check is None:
+                    raise
+                exc = DaemonRequestRejected(
+                    ipc_errors.SUBMIT_OUTCOME_UNKNOWN, str(exc), {"commitState": "unknown"}
+                )
             if exc.code not in {
                 ipc_errors.ORGFS_CONTENT_PENDING,
                 ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
             }:
                 raise
             payload = {"code": exc.code, "data": exc.data}
-            check = _ORGFS_OUTCOME_CHECKS.get(method)
             if exc.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN and check is not None:
                 if method == "orgfs.remove" and params.get("permanent") is True:
                     check = "orgfs_stat (unknown-doc means the node was removed)"
@@ -194,7 +205,7 @@ def create_mcp_server(
                     sort_keys=True,
                     separators=(",", ":"),
                 )
-            ) from exc
+            ) from error
 
     def tool(
         *tool_args: Any, **tool_kwargs: Any

@@ -18,6 +18,15 @@
 #   looping on a claim nobody will settle.  A copy that was queued after all
 #   is ended by the actor's same-generation rule.  Ordinary exceptions keep
 #   the OVERLOADED retry.
+# - A handoff settles the receipt, so the actor drops a copy of the result
+#   that is still in its mailbox and the row is sent again (#2226).  At the
+#   completion deadline a successful result that a running actor has already
+#   taken therefore stays with the I/O worker, and the receipt is marked kept
+#   until it settles.  Once the actor is no longer running, a kept result is
+#   handed off like any result it never took.  There is no time limit while
+#   the actor runs: a limit would send the message twice again, and an actor
+#   that never returns from a command is an outage with or without one.
+#   drain() still ends at its own timeout then, before it asks the worker.
 from __future__ import annotations
 import logging
 import threading
@@ -66,6 +75,7 @@ from .events import (
     DispatchIoFailed,
     DispatchIoKind,
     DispatchIoRequested,
+    DispatchOutcomeKind,
     ReassociateIoCompletion,
     ReconcileIoHandoffs,
 )
@@ -76,11 +86,12 @@ from .internal import (
     _EventFanout,
     _ProjectionState,
 )
-from .worker import DeliveryIoWorker
+from .worker import COMPLETION_DEADLINE_REASON, DeliveryIoWorker
 from mobe.kernel import ipc_errors
 
 _LOG = logging.getLogger(__name__)
 _RETRY_KINDS = frozenset({"retry", "custody_retry"})
+_SENT_OUTCOMES = frozenset({DispatchOutcomeKind.DELIVERED, DispatchOutcomeKind.CUSTODY})
 
 class DeliveryCustodyCoordinator(InboxProjectionPort):
     """Bounded, event-only command admission for the delivery authority."""
@@ -382,6 +393,35 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
         request: DispatchIoRequested,
         event: DispatchIoCompleted | DispatchIoFailed,
     ) -> AdmissionResult:
+        admission = self._offer_io_completion(request, event)
+        if (
+            admission is not AdmissionResult.ACCEPTED
+            and self._receipts.is_kept(event.receipt_token)
+            and self._cell.snapshot().state is not ActorState.RUNNING
+            and self._record_durable_handoff(request, event, "state-actor-closed")
+        ):
+            return AdmissionResult.ACCEPTED
+        return admission
+
+    def _keep_sent_result(
+        self,
+        request: DispatchIoRequested,
+        completion: DispatchIoCompleted | DispatchIoFailed,
+    ) -> bool:
+        """Keep a result whose handoff would only make a sent message go out again."""
+
+        return (
+            isinstance(completion, DispatchIoCompleted)
+            and any(outcome.kind in _SENT_OUTCOMES for outcome in completion.outcomes)
+            and self._cell.snapshot().state is ActorState.RUNNING
+            and self._receipts.keep(request.receipt_token)
+        )
+
+    def _offer_io_completion(
+        self,
+        request: DispatchIoRequested,
+        event: DispatchIoCompleted | DispatchIoFailed,
+    ) -> AdmissionResult:
         snapshot = self._cell.snapshot()
         if snapshot.state is ActorState.RESTART_PENDING:
             return AdmissionResult.CLOSED
@@ -429,9 +469,10 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
                     generation=generation,
                 )
                 return admission
+        still_queued = claim is CompletionReceiptClaim.WAIT and self._receipts.is_kept(event.receipt_token)
         receipt = self._receipts.wait(
             event.receipt_token,
-            self._completion_receipt_timeout,
+            0.0 if still_queued else self._completion_receipt_timeout,
         )
         if receipt is CompletionReceiptState.SETTLED:
             return AdmissionResult.ACCEPTED
@@ -477,6 +518,8 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
         reason: str,
     ) -> bool:
         if request.kind is not DispatchIoKind.DELIVERY:
+            return False
+        if reason == COMPLETION_DEADLINE_REASON and self._keep_sent_result(request, completion):
             return False
         outbox_ids = tuple(
             item.message.message_id

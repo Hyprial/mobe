@@ -214,7 +214,10 @@ class _RegistryHolder:
         self._subjects: dict[str, str] | None = None
         if callable(getattr(agents, "cell_cleanups", None)):
             self.cell_cleanups = agents.cell_cleanups
-            self.cleanup_current = lambda record: self._ids is not None and agents.cleanup_current(record)
+            self.cleanup_current = lambda record, **how: self._ids is not None and agents.cleanup_current(record, **how)
+        if callable(getattr(agents, "forget_cleanup", None)):
+            self.cleanup_now_ms = agents.now_ms
+            self.forget_cleanup = agents.forget_cleanup
         if home is not None:
             store = OrgAgentExclusionStore(home)
             self.excluded_spaces = store.excluded_spaces

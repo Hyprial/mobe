@@ -38,10 +38,12 @@ from mobe.kernel import (
     request_cancellation,
 )
 from mobe.core.edge.api.ipc.ipc_request_owner  import IpcRequestOwner
+from mobe.core.edge.api.ipc.page import page_request
+from mobe.core.edge.api.ipc.page.serving import PageServingMixin, with_send_key
 from mobe.core.edge.api.ipc.subscription import METHOD as SUBSCRIPTION_METHOD
 from mobe.core.edge.api.ipc.subscription import ipc_request_metadata, same_user_peer, serve_subscription
 from mobe.kernel import ipc_errors
-from mobe.kernel import DaemonRequestError, DirectSendKey
+from mobe.kernel import DaemonRequestError
 if TYPE_CHECKING:
     pass
 
@@ -133,6 +135,7 @@ class _IpcClientState:
     tty_peer: bool = False
     tty_reserved: bool = False
     subscription_peer: LocalIpcPeer | None = None
+    page: bool = False
 
     def to_json(self) -> JsonObject:
         return {
@@ -150,7 +153,13 @@ class _IpcRequestResult:
     error: BaseException | None = None
 
 
-class _IpcServerMixin:
+def _counted_clients(states: dict[Any, _IpcClientState], clients: set[Any]) -> int:
+    """Clients that hold an ordinary slot; an open page window holds none."""
+
+    return len(clients) - sum(state.page for state in states.values())
+
+
+class _IpcServerMixin(PageServingMixin):
     """Application cluster mixin; the state owner is DaemonApplication."""
 
     def _start_server(self) -> None:
@@ -297,10 +306,10 @@ class _IpcServerMixin:
             else:
                 worker = self._new_ipc_client_worker(connection)
                 self._ipc_clients.add(connection)
-                self._ipc_clients_high_water = max(
-                    self._ipc_clients_high_water, len(self._ipc_clients)
-                )
                 self._ipc_client_states[connection] = rejected_state
+                self._ipc_clients_high_water = max(
+                    self._ipc_clients_high_water, _counted_clients(self._ipc_client_states, self._ipc_clients)
+                )
                 self._ipc_client_threads.add(worker)
                 try:
                     # Registration and start share the shutdown lock. Closing
@@ -346,9 +355,10 @@ class _IpcServerMixin:
                 current = threading.current_thread()
                 with self._ipc_clients_lock:
                     self._ipc_clients.discard(connection)
-                    self._ipc_client_states.pop(connection, None)
+                    state = self._ipc_client_states.pop(connection, None)
                     self._ipc_client_threads.discard(current)
-                self._ipc_client_slots.release()
+                if state is None or not state.page:
+                    self._ipc_client_slots.release()
 
         return threading.Thread(
             target=serve,
@@ -459,7 +469,8 @@ class _IpcServerMixin:
             with self._ipc_clients_lock:
                 if self._ipc_closing or self.stop_event.is_set():
                     return
-            request_id, method = self._ipc_request_metadata(line)
+            request_id, method, decoded = self._ipc_request_metadata(line)
+            page = page_request(decoded)
             with self._ipc_clients_lock:
                 state = self._ipc_client_states.get(connection)
                 if state is not None:
@@ -468,18 +479,9 @@ class _IpcServerMixin:
                     peer_pid = state.peer_pid
                 else:
                     peer_pid = None
-            if method == SUBSCRIPTION_METHOD:
+            if method == SUBSCRIPTION_METHOD and page is None:
                 stream_peer = state.subscription_peer if state is not None else None
                 self._serve_subscription(connection, line, stream_peer, pipelined=bool(remaining))
-                return
-            response = self._dispatch_ipc_response(
-                connection,
-                line,
-                request_id=request_id,
-                method=method,
-                peer_pid=peer_pid,
-            )
-            if response is None:
                 return
             def response_stopped() -> bool:
                 with self._ipc_clients_lock:
@@ -495,6 +497,18 @@ class _IpcServerMixin:
                     poll_interval=_IPC_CLIENT_POLL_INTERVAL, should_stop=response_stopped,
                 )
 
+            if page is not None:
+                self._serve_page(connection, line, page, state, send)
+                return
+            response = self._dispatch_ipc_response(
+                connection,
+                line,
+                request_id=request_id,
+                method=method,
+                peer_pid=peer_pid,
+            )
+            if response is None:
+                return
             result = response.get("result")
             if method == "agent.tui.attach" and isinstance(result, dict) and result.get("state") == "attach":
                 request = json.loads(line)
@@ -706,7 +720,7 @@ class _IpcServerMixin:
 
     def _ipc_client_status(self) -> JsonObject:
         with self._ipc_clients_lock:
-            active = len(self._ipc_clients)
+            active = _counted_clients(self._ipc_client_states, self._ipc_clients)
             self._ipc_clients_high_water = max(self._ipc_clients_high_water, active)
             high_water = self._ipc_clients_high_water
         return {
@@ -737,15 +751,8 @@ class _IpcServerMixin:
             params = request.get("params", {})
             if not isinstance(params, dict):
                 raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "params must be an object")
-            if (
-                method == "message.send"
-                and isinstance(request_id, str)
-                and request_id
-                and "idempotencyKey" not in params
-            ):
-                params = {**params, "idempotencyKey": DirectSendKey.implicit(request_id, request_id)}
             result = self._timed_handle(
-                method, params, _trusted_message_origin="ipc"
+                method, with_send_key(request_id, method, params), _trusted_message_origin="ipc"
             )
             return {"version": 1, "id": request_id, "result": result}
         except (NameError, ImportError):

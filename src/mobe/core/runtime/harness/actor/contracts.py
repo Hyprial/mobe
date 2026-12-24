@@ -174,6 +174,12 @@ class HarnessSettlementOutcomeUnknown(TimeoutError):
 
 @dataclass(slots=True)
 class _RestoreBatch:
+    """One restore round.
+
+    ``held`` keys still await their owner's decision.  A ``registered`` round
+    has no caller waiting for it as a whole, so nothing rejects it as a whole.
+    """
+
     correlation_id: str
     attempted: int
     pending: set[str]
@@ -198,6 +204,8 @@ class _RestoreBatch:
     # called for.  Draining this queue one start per settlement keeps every
     # in-flight start owning a real worker thread.
     queued: deque[str] = field(default_factory=deque)
+    held: set[str] = field(default_factory=set)
+    registered: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,7 +239,6 @@ class _EnsureFailureFence:
     control_correlations: list[str] = field(default_factory=list)
     unstopped: list[
         tuple[
-            str,
             str,
             int,
             ManagedHarnessProcess,
@@ -309,6 +316,19 @@ class _Record:
     # this flag pins the verdict where the budget refuses to.
     restore_failed_terminal: bool = False
     suppress_failure_alarm: bool = False
+    previous_run: dict[str, object] | None = None
+    process_generation: int = 0
+    stuck_generation: int = -1
+    retiring: bool = False
+
+    @property
+    def usable_process(self) -> ManagedHarnessProcess | None:
+        """The owned process, unless a replacing start may have asked it to stop."""
+        return None if self.retiring or self.stuck_generation == self.process_generation else self.process
+
+    @property
+    def run_generation(self) -> int:
+        return self.generation if self.process is None else self.process_generation or self.generation
 
 
 @dataclass(frozen=True, slots=True)
@@ -348,6 +368,7 @@ class HarnessProjection:
         self._rows: tuple[HarnessStatusProjection, ...] = ()
         self._last_errors: dict[str, str] = {}
         self._failed: frozenset[str] = frozenset()
+        self.starts_in_flight: frozenset[tuple[str, str, str]] = frozenset()
         self._streaming: tuple[str, ...] = ()
         self._streaming_generations: tuple[tuple[str, int], ...] = ()
         self._session_refs: dict[tuple[str, str, str], str] = {}
@@ -411,7 +432,8 @@ class HarnessProjection:
         processes: dict[str, ManagedHarnessProcess] = {}
         delivery_sessions: dict[str, tuple[str, str, str]] = {}
         for key, record in sorted(records.items()):
-            process = record.process
+            starting = record.starting or record.restore_batch is not None
+            process = None if record.starting else record.process
             if process is not None:
                 processes[key] = process
             running = bool(process is not None and process.running)
@@ -435,7 +457,7 @@ class HarnessProjection:
                         if running and record.identity is not None
                         else None
                     ),
-                    starting=record.starting,
+                    starting=starting,
                     state=_state(record),
                     error=error,
                     endpoint=endpoint,
@@ -452,9 +474,9 @@ class HarnessProjection:
                 errors[key] = error
             if _failed(record):
                 failed.add(key)
-            if running and isinstance(process, StreamingHarnessProcess):
+            if running and isinstance(record.usable_process, StreamingHarnessProcess):
                 streaming.append(record.spec.name)
-                streaming_generations.append((record.spec.name, record.generation))
+                streaming_generations.append((record.spec.name, record.run_generation))
             ref = getattr(process, "session_ref", None) if process else None
             if isinstance(ref, str) and ref:
                 refs[(record.spec.harness, record.spec.name, record.spec.member or record.spec.name)] = ref
@@ -470,7 +492,7 @@ class HarnessProjection:
             for key, record in records.items():
                 row = rows_by_key[key]
                 # The legacy healthy/running boolean is not an exit fact.
-                state = "running" if row.running else "starting" if record.starting else "unknown"
+                state = "running" if row.running else "starting" if row.starting else "unknown"
                 cause = {"running": "process-running", "starting": "start-pending",
                          "unknown": "process-unavailable"}[state]
                 if state == "unknown":
@@ -488,7 +510,7 @@ class HarnessProjection:
                 self.lifecycle_observations.publish(
                     key, record.incarnation, state=state, cause=cause,
                     available=state != "unknown",
-                    runtime_epoch=f"{record.incarnation}:{record.generation}",
+                    runtime_epoch=f"{record.incarnation}:{record.run_generation}",
                 )
             for key, incarnation in self._observation_sources.items():
                 if key not in records:
@@ -500,7 +522,7 @@ class HarnessProjection:
                 key: (record.observation_entity_token, record.observation_binding_revision,
                       record.incarnation) for key, record in records.items()
             }
-            self._run_epochs = {key: f"{record.incarnation}:{record.generation}" for key, record in records.items()}
+            self._run_epochs = {key: f"{record.incarnation}:{record.run_generation}" for key, record in records.items()}
             self._rows = tuple(rows)
             self._last_errors = errors
             self._failed = frozenset(failed)

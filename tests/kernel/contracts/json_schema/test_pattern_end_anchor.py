@@ -36,7 +36,7 @@ from mobe.core.edge.api.request_catalog.mobile.admission import (
 )
 from mobe.core.edge.api.request_catalog.onboarding.schemas import DEVICE_ID
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY, MethodRegistry
-from mobe.gui.request.request_http.server import _first_schema_error
+from mobe.kernel.impl.contracts.daemon.page_access.methods import first_schema_error
 from mobe.kernel import (
     DaemonRequestError,
     ExampleSpecError,
@@ -269,8 +269,8 @@ def test_http_projection_rejects_trailing_newline() -> None:
         else None
     )
     projected = project_http_params_schema(binding.spec.params_schema, constraints)
-    assert _first_schema_error(projected, {"operationId": "op-0123456789abcdef"}) is None
-    error = _first_schema_error(projected, {"operationId": "op-0123456789abcdef\n"})
+    assert first_schema_error(projected, {"operationId": "op-0123456789abcdef"}) is None
+    error = first_schema_error(projected, {"operationId": "op-0123456789abcdef\n"})
     assert error is not None
     assert error.validator == "pattern"
 

@@ -80,6 +80,7 @@ from mobe.core.edge.adapters.transport.network.route_delivery import (
     map_lark_send_error,
     resolve_gateway_routes,
 )
+from mobe.core.runtime.ports import ChatTarget, OperationFailure, SendRequest
 from mobe.kernel import ipc_errors
 
 
@@ -254,6 +255,7 @@ def push_to_adapter_route(
         raise PushFailure(NOT_SENT, "admission-changed", adapter=adapter, route=route_name)
     try:
         gateway = app._route_lark_gateway(gateway_config)
+        messaging = app._platform_messaging(gateway)
     except (NameError, ImportError):
         raise
     except Exception as error:  # noqa: BLE001 - pre-request failure boundary
@@ -262,26 +264,28 @@ def push_to_adapter_route(
     fanout = len(resolved) > 1
     posts: list[RoutePost] = []
     failures: list[tuple[str, str, Any, BaseException]] = []
-    lark_api_error = _lark_api_error()
     for item in resolved:
         key = f"{idempotency_key}:{item.route}" if fanout else idempotency_key
         if admitted is not None and not admitted():
             failures.append((NOT_SENT, "admission-changed", item, ValueError("copy admission changed")))
             break
+        request = SendRequest(key, gateway_config.name, ChatTarget(item.chat_id), attributed)
         try:
-            native_message_id = gateway.send_chat(item.chat_id, attributed, idempotency_key=key)
+            outcome = messaging.send(request)
         except (NameError, ImportError):
             raise
-        except lark_api_error as error:
-            failures.append((NOT_SENT, "provider-refused", item, error))
         except Exception as error:  # noqa: BLE001 - post outcome boundary
             failures.append((UNKNOWN, "outcome-unknown", item, error))
         else:
-            delivered, resource_failure = _send_resources(gateway, item, resources, key, admitted)
-            posts.append(RoutePost(item.route, item.chat_id, key, native_message_id, delivered))
-            if resource_failure is None:
-                continue
-            failures.append(resource_failure)
+            if isinstance(outcome, OperationFailure):
+                reason = "provider-refused" if outcome.state == NOT_SENT else "outcome-unknown"
+                failures.append((outcome.state, reason, item, outcome.cause))
+            else:
+                delivered, resource_failure = _send_resources(gateway, item, resources, key, admitted)
+                posts.append(RoutePost(item.route, item.chat_id, key, outcome.native_message_id, delivered))
+                if resource_failure is None:
+                    continue
+                failures.append(resource_failure)
         if stop_at_first_failure:
             break
     if failures:

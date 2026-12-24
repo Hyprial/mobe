@@ -831,14 +831,14 @@ def test_restart_once_then_confirm_and_recreate(tmp_path, monkeypatch):
 
     with monkeypatch.context() as patch:
         patch.setattr(app, "_stop_agent_runtime", fail_once)
-        app._restore_then_open_gate(lambda _callback, _phase: None)
+        app._open_gate_then_restore(lambda _callback, _phase: None)
     assert attempts == ["Automatic continuation interrupted"]
     plan, _ = app.agents.find_destroy_plan(agent.agent_id)
     assert plan.last_error == "Deletion stopped at step 1"
     app, inbox = _restart_destroy_loss_app(app, inbox, tmp_path)
     with monkeypatch.context() as patch:
         patch.setattr(app, "_stop_agent_runtime", fail_once)
-        app._restore_then_open_gate(lambda _callback, _phase: None)
+        app._open_gate_then_restore(lambda _callback, _phase: None)
     assert len(attempts) == 1
     assert app.agents.find_destroy_plan(agent.agent_id)[0] == plan
     preview = app.handle("agent.destroy.preview", {"name": agent.agent_id})

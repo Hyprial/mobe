@@ -5,7 +5,9 @@ Every Python source file is scanned except the historical ``docs/notes`` and
 ``scripts/archived`` trees. Local environments and VCS metadata are not source
 files and are skipped. Findings are counted by ``(path, kind, subject)`` rather
 than line number. The current ledger must exactly match the scan; with a full
-base SHA it must also be a row-and-count subset of the base ledger.
+base SHA it must also be a row-and-count subset of the base ledger. A base from before
+the ledger is replaced by the first parent of HEAD: CI tests a merge commit, and
+its first parent is the target branch.
 
 ``--write-pruned-ledger --base-ref <full SHA>`` is the ledger generator. First
 enablement writes the exact scan. Later updates refuse new findings and retain
@@ -133,14 +135,15 @@ def load_base_ledger(root: Path, ref: str) -> Counter[Key] | None:
     )
     if exists.returncode:
         raise ValueError(f"base commit {ref} is not available")
-    blob = subprocess.run(
-        ["git", "--no-replace-objects", "-C", str(root), "show", f"{ref}:{LEDGER_PATH}"],
-        capture_output=True,
-        check=False,
-    )
-    if blob.returncode:
-        return None
-    return _ledger(json.loads(blob.stdout.decode("utf-8")))
+    for commit in (ref, "HEAD^1"):
+        blob = subprocess.run(
+            ["git", "--no-replace-objects", "-C", str(root), "show", f"{commit}:{LEDGER_PATH}"],
+            capture_output=True,
+            check=False,
+        )
+        if not blob.returncode:
+            return _ledger(json.loads(blob.stdout.decode("utf-8")))
+    return None
 
 
 def render(counts: Counter[Key]) -> str:

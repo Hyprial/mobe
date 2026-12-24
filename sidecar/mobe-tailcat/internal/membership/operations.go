@@ -217,7 +217,7 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		return data, err
 	}
 	if err != nil {
-		m.noteFailure(id, Code(err))
+		m.noteFailure(id, err)
 		return nil, err
 	}
 	if r.Op == "roster-fetch" || r.Op == "invite-redeem" || r.Op == confirmOp {
@@ -228,13 +228,18 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 			start = time.Now()
 			snapshot, err = m.exchange(ctx, pin, Request{V: ProtocolVersion, Op: "roster-fetch", RequestID: randomToken(), Params: marshal(FetchParams{id})}, self)
 			if err != nil {
-				m.noteFailure(id, Code(err))
+				m.noteFailure(id, err)
 				return nil, err
 			}
 		}
 		var roster Roster
 		if Decode(snapshot, &roster) != nil {
 			return nil, fail("BAD_REQUEST")
+		}
+		if roster.TailnetID != id || len(pins) < 2 && roster.Authority != pin {
+			err = fail("AUTHORITY_PIN_MISMATCH")
+			m.noteFailure(id, err)
+			return nil, err
 		}
 		m.mu.Lock()
 		if m.store.Tailnets[id] == nil && (r.Op == "invite-redeem" || r.Op == confirmOp) {
@@ -246,7 +251,7 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		if err == nil {
 			err = m.ApplyRoster(roster, start)
 			if err != nil {
-				m.noteFailure(id, Code(err))
+				m.noteFailure(id, err)
 			}
 		}
 	} else if r.Op == "member-announce" {
@@ -630,6 +635,7 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 		delete(m.leases, id)
 		delete(m.suspended, id)
 		delete(m.codes, id)
+		delete(m.retries, id)
 		for operationID, announced := range m.expanded {
 			if announced.TailnetID == id {
 				delete(m.expanded, operationID)

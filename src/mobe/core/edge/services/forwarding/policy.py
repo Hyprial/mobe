@@ -14,6 +14,12 @@
 #   "request". It is a plain mapping, but the network reachability scan reads
 #   a ".get" on a receiver named "wire" as a transport get, so the old name
 #   put a pure comparison on an IPC-to-network path.
+#
+# Decision note (logged error codes, 2026-12-24):
+# - A remote device's error code reaches this process unchanged, so any text can
+#   arrive in it.  Only the fixed codes below and ALL_CODES may be written to the
+#   log; everything else is logged as OTHER.  A test compares SIDECAR_CODES with
+#   the sidecar source, so a new sidecar code cannot be forgotten here.
 """Forwarding validation, typed errors and membership operation wait policy."""
 
 from __future__ import annotations
@@ -29,6 +35,7 @@ from mobe.core.runtime.ports import TailnetError
 from mobe.kernel import (
     EXPOSURE_KINDS,
     MEMBERSHIP_BUDGETS,
+    ipc_errors,
     loopback_inbound_supported,
     private_metadata_violation,
 )
@@ -423,6 +430,65 @@ class ForwardingSidecarError(TailnetError):
     ) -> None:
         self.cause = cause
         super().__init__(message, code=code, details=details)
+
+
+SIDECAR_CODES = frozenset({
+    "ALREADY_UP",
+    "AUTHORITY_PIN_MISMATCH",
+    "AUTHORITY_REQUIRED",
+    "AUTHORITY_UNREACHABLE",
+    "BAD_REQUEST",
+    "CONFIRMATION_REQUIRED",
+    "DEVICE_NOT_FOUND",
+    "DIAL_FAILED",
+    "FORWARDING_UNAVAILABLE",
+    "FORWARD_PROTOCOL",
+    "INTERNAL",
+    "INVITE_CONSUMED",
+    "INVITE_EXPIRED",
+    "INVITE_GENERATION_MISMATCH",
+    "INVITE_INVALID",
+    "INVITE_VERSION_UNSUPPORTED",
+    "INVITE_WITHDRAWN",
+    "KEY_FILE_INVALID",
+    "LAST_AUTHORITY_REFUSED",
+    "MAILBOX_BOX_EXPIRED",
+    "MAILBOX_BOX_INVALID",
+    "MEMBERSHIP_ALREADY_INITIALIZED",
+    "MEMBERSHIP_BACKUP_FAILED",
+    "MEMBERSHIP_LEASE_EXPIRED",
+    "MEMBERSHIP_LIMIT_EXCEEDED",
+    "MEMBERSHIP_NOT_INITIALIZED",
+    "MEMBERSHIP_STORE_INVALID",
+    "MEMBER_CONFLICT",
+    "MEMBER_REVOKED",
+    "MEMBER_UNKNOWN",
+    "NETWORK_NOT_QUIESCENT",
+    "NOT_UP",
+    "OPERATION_CONFLICT",
+    "ORG_ACTION_NOT_AUTHORIZED",
+    "PEER_UNKNOWN",
+    "PEER_UPGRADE_REQUIRED",
+    "PORT_IN_USE",
+    "RELAY_MAP_UNREACHABLE",
+    "RELAY_MAP_UNTRUSTED",
+    "REVISION_CONFLICT",
+    "ROSTER_ROLLBACK",
+    "SELF_REVOKE_REFUSED",
+    "SIDECAR_EXPOSE_UNSUPPORTED",
+    "SIDECAR_PROTOCOL_MISMATCH",
+    "START_FAILED",
+})
+OTHER_CODE = "OTHER"
+
+
+def logged_code(error: BaseException) -> str:
+    """The error code as it may appear in the log; unknown text becomes ``OTHER``."""
+    code = getattr(error, "code", None)
+    if code is None:
+        return type(error).__name__
+    known = isinstance(code, str) and (code in SIDECAR_CODES or code in ipc_errors.ALL_CODES)
+    return code if known else OTHER_CODE
 
 
 def remote_cause(code: str) -> str | None:
