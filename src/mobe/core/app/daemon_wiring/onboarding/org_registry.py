@@ -13,6 +13,13 @@
 #   due-time queue of pending retries on that same thread. A terminal join error
 #   is scoped to its organization; identity and shutdown fences stop the pass.
 #   Calls without the callback keep the original synchronous error behavior.
+# - Departure during a pass (2026-12-24, #2784): a pass can last minutes, and the
+#   user may leave an organization meanwhile. Whether the account is out is read
+#   again before each member row write, activation and join request, and once more
+#   after the write. A departure is committed before its own row deletion, so either
+#   the second read sees it and deletes the row, or that deletion comes later. If
+#   the second read or its deletion fails, the row stays until the next pass, which
+#   deletes it.
 """App-layer composition seam for E1 organization UUID claim."""
 
 from __future__ import annotations
@@ -221,6 +228,8 @@ class OrgRegistryLifecycle:
             if self.app.stop_event.wait(max(0.0, item.not_before - time.monotonic())):
                 return
             pending.remove(item)
+            if item.record.org_id in left_organization_ids(self.app):
+                continue
             try:
                 result = self.admission.request(
                     item.record.join_address,
@@ -271,7 +280,7 @@ class OrgRegistryLifecycle:
 
         def automatic(row):
             replica = local.get(row.org_id)
-            if row.org_id in left or not row.creator or (replica and replica.seat == "removed"):
+            if not row.creator or self._departed(row.org_id):
                 return False
             self.require_current(principal)
             return activate_authority(self.admission, registry, row, principal, replica)
@@ -331,7 +340,7 @@ class OrgRegistryLifecycle:
                             pending=pending,
                         )
         elif not self._reconcile_teardown(default, local, registry):
-            if default.org_id not in left:
+            if default.org_id not in left_organization_ids(self.app):
                 require_default_storage(default.org_id)
             replica = local.get(default.org_id)
             creating = default_create_intent(self.app, org_key_for_space_id(default.org_id), default.org_id)
@@ -346,7 +355,7 @@ class OrgRegistryLifecycle:
                 name = pending_name if isinstance(pending_name, str) else default_name
                 outcome = claim(name, verified_default_org_id=default.org_id)
                 self._created_default(principal, registry, outcome, default, fresh=outcome.winning_org is not None)
-            elif default.org_id not in left:
+            elif default.org_id not in left_organization_ids(self.app):
                 self._request(default, principal, required=True, before_join=before_join, pending=pending)
 
         for record in known.values():
@@ -359,19 +368,36 @@ class OrgRegistryLifecycle:
             if automatic(record):
                 continue
             self.require_current(principal)
-            if record.org_id in left or (replica is not None and replica.seat == "removed"):
+            if self._departed(record.org_id):
                 registry.delete_self(record.org_id)
             else:
-                if replica is not None and replica.seat == "active":
-                    registry.upsert_self(record.org_id)
+                if replica is not None and replica.seat == "active" and not self.keep_member_row(registry, record.org_id):
+                    continue
                 if replica is None or not replica.attached:
                     self._request(record, principal, before_join=before_join, pending=pending)
 
         for org_id, replica in local.items():
             if org_id not in known and replica.seat == "active" and org_id not in left:
-                if registry.get_join_address(org_id) is not None:
+                if registry.get_join_address(org_id) is not None and not self._departed(org_id):
                     self.require_current(principal)
-                    registry.upsert_self(org_id)
+                    self.keep_member_row(registry, org_id)
+
+    def _departed(self, org_id: str) -> bool:
+        """Read now whether this account left the organization or was removed from it."""
+
+        if org_id in left_organization_ids(self.app):
+            return True
+        replica = local_organizations(self.app, only=org_id).get(org_id)
+        return replica is not None and replica.seat == "removed"
+
+    def keep_member_row(self, registry: Any, org_id: str) -> bool:
+        """Write this account's member row; take it back if the account departed meanwhile."""
+
+        registry.upsert_self(org_id)
+        if not self._departed(org_id):
+            return True
+        registry.delete_self(org_id)
+        return False
 
     def _default_creation_name(self, uid: str) -> str:
         username = read_settings_username(self.app.mobe_home)
@@ -432,6 +458,8 @@ class OrgRegistryLifecycle:
             if record.join_address is None:
                 raise DaemonRequestError(ipc_errors.ORG_REQUESTS_CLOSED, "the default organization has no published locator")
             self.app._start_forwarding_supervisor()
+            if record.org_id in left_organization_ids(self.app):
+                return
             result = self.admission.request(
                 record.join_address,
                 deadline_seconds=_REQUEST_DEADLINE_SECONDS,
@@ -475,7 +503,7 @@ class OrgRegistryLifecycle:
                     self.require_current(principal)
                     registry.set_join_address(record.org_id, locator)
         self.require_current(principal)
-        registry.upsert_self(record.org_id)
+        self.keep_member_row(registry, record.org_id)
 
     def policy_committed(
         self, org: str, accept: bool, space_id: str | None, *, bound_principal: Any = None, registry_claim: Any = None,
