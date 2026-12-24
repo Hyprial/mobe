@@ -92,11 +92,15 @@ def test_authenticated_group_projection_and_return_post(golden_daemon, monkeypat
     assert read.state.member("user:guest").manager is False
     assert not second.receive(route, cid, "snapshot", [row.to_line() for row in read.entries[:-2]])
     alpha = boot.agent_id("alpha")
-    entry = _message(second.app, read.timeline, created=read.state.created_at_ms, group_id=cid,
-                     entry_id="message-one", overlays=read.overlays, author="user:guest", sender="user:guest",
+    entry = _message(second.app, read, group_id=cid,
+                     entry_id="message-one", author="user:guest", sender="user:guest",
                      text="number two items", summary="两项更新 ✅", reply_to=None, mentions=(alpha,))
     joins = dict(read.state.join_ids)
+    assert entry.sender_join == joins[entry.sender] and entry.mention_joins == (joins[alpha],)
+    bound = entry.to_line()
+    entry = replace(entry, sender_join=None, mention_joins=())
     payload = dict(entry=entry.to_line(), join=joins[entry.sender], mentions=[joins[alpha]])
+    assert not second.channel.send(route, cid, "post", {**payload, "entry": bound})
     assert not second.channel.send(route, cid, "post", {**payload, "join": "stale"})
     assert not second.channel.send(route, cid, "post", {**payload, "mentions": ["old"]})
     forged = replace(entry, sender=read.state.created_by)
@@ -136,10 +140,11 @@ def test_receipt_keeps_valid_posts_when_others_are_refused(golden_daemon, monkey
     accepted, refused_posts = [], []
 
     def post(index, summary):
-        entry = _message(second.app, read.timeline, created=read.state.created_at_ms, group_id=cid,
-                         entry_id=f"receipt-{index}", overlays=read.overlays, author="user:guest",
+        entry = _message(second.app, read, group_id=cid,
+                         entry_id=f"receipt-{index}", author="user:guest",
                          sender="user:guest", text=f"note {index}", summary=summary, reply_to=None,
                          mentions=(alpha,))
+        entry = replace(entry, sender_join=None, mention_joins=())
         return second.channel.send(route, cid, "post", {
             "entry": entry.to_line(), "join": joins["user:guest"], "mentions": [joins[alpha]],
         })

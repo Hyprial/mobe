@@ -232,6 +232,46 @@ def test_unverified_macos_arg0_links_are_refused(
         _prepare(projection, native, sessions, codex)
 
 
+def test_codex_0144_personality_marker_passes_the_relaunch_prepare(tmp_path: Path) -> None:
+    projection, native, sessions = _roots(tmp_path)
+    codex = _codex_bin(tmp_path)
+    _prepare(projection, native, sessions, codex)
+    marker = native / ".personality_migration"
+    marker.write_text("v1\n", encoding="utf-8")
+    _prepare(projection, native, sessions, codex)
+    assert marker.read_text(encoding="utf-8") == "v1\n"
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        ".personality_migration.bak",
+        ".personality_migration_v2",
+        "personality_migration",
+        "nested/.personality_migration",
+        ".personality_migration/HOST_PERSONALITY_BAIT.md",
+    ],
+)
+def test_personality_marker_allowlist_is_exact(tmp_path: Path, relative: str) -> None:
+    projection, native, sessions = _roots(tmp_path)
+    codex = _codex_bin(tmp_path)
+    candidate = native / relative
+    candidate.parent.mkdir(parents=True, exist_ok=True)
+    candidate.touch()
+    with pytest.raises(CodexAgentHomeError, match="unprojected personality"):
+        _prepare(projection, native, sessions, codex)
+
+
+def test_personality_marker_link_is_refused(tmp_path: Path) -> None:
+    projection, native, sessions = _roots(tmp_path)
+    codex = _codex_bin(tmp_path)
+    outside = tmp_path / "outside"
+    outside.write_text("v1\n", encoding="utf-8")
+    (native / ".personality_migration").symlink_to(outside)
+    with pytest.raises(CodexAgentHomeError, match="unauthorized symbolic link"):
+        _prepare(projection, native, sessions, codex)
+
+
 @pytest.mark.parametrize(
     "relative",
     ["session_index.jsonl.bak", "session_index.json", "archive/session_index.jsonl"],

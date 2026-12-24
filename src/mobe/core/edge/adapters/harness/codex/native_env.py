@@ -23,6 +23,8 @@
 #   target check as arg0-linux; other names stay refused. No file in this
 #   repository tracks the Codex version in use, so these names must be
 #   rechecked by hand on every Codex upgrade (KP-480).
+# - 2026-12-24 (#2577): codex-cli 0.144.4 on macOS writes .personality_migration,
+#   a marker whose content is "v1". Admitted by exact name; links stay refused.
 """Codex agent-home projection, native-load validation, thread config
 and turn-result parsing helpers."""
 from __future__ import annotations
@@ -89,6 +91,7 @@ _CODEX_ARG0_ALIASES = frozenset(
 )
 _CODEX_MUTABLE_FILES = frozenset(
     {
+        ".personality_migration",
         ".sandbox_migration",
         # Codex SQLite housekeeping lock, not a personality/config input.
         ".sqlite-maintenance.lock",

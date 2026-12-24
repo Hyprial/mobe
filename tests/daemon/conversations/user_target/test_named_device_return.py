@@ -63,7 +63,7 @@ def test_reverse_match_does_not_upgrade_a_named_agent(tmp_path):
 
 
 def test_matching_current_device_and_uid_do_not_supply_missing_original_pin(monkeypatch):
-    route = SimpleNamespace(peer={"deviceId": "named-requester", "uid": UID}, pin="p" * 64)
+    route = SimpleNamespace(peer={"deviceId": "named-requester", "uid": UID}, seat_pin="p" * 64, message_pins=("p" * 64, "q" * 64))
     monkeypatch.setattr(peer, "routes_for", lambda app: [route])
     original = replace(question(), origin_node=route.peer["deviceId"])
     assert not original.direct_user

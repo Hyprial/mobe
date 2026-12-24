@@ -47,6 +47,7 @@ from mobe.core.domain.cells.kinds.org.network.create.sub_org import (
     sub_org_binding,
 )
 from mobe.core.domain.cells.kinds.org.network.lifecycle import refuse_resurrected_org
+from mobe.core.domain.cells.kinds.org.network.request.ports import LOGIN_BUSY, login_busy_text
 from mobe.core.domain.cells.kinds.org.network.state import (
     finish_org_create,
     org_create_intent,
@@ -176,6 +177,10 @@ def _translate_registry_error(
         return CreateClaimFailed(
             OrgNetworkError(error.code, "organization registry discovery failed", error.diagnostics()),
             clear_intent=False,
+        )
+    if busy := login_busy_text(error):
+        return CreateClaimFailed(
+            OrgNetworkError("unavailable", busy, {"leg": LOGIN_BUSY}), clear_intent=False,
         )
     if isinstance(error, (OrgRegistryUnavailable, OrgRegistryRateLimited)):
         return CreateClaimFailed(

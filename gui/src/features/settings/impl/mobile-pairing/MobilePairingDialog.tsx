@@ -1,6 +1,7 @@
 /**
  * Decision record (#1478 phone pairing on the PC GUI, 2026-12-20; design PR #1480 as a temporary reference):
- * - One dialog, 「连接手机」, opened from the current device page. Its overview shows 配对手机 (QR, the short code in two
+ * - One dialog, 「连接手机」, opened from the current device page and, since 2026-12-24, from the
+ *   devices popover through the shell's `mobile-pairing` modal. Its overview shows 配对手机 (QR, the short code in two
  *   groups of four, a live countdown, then a greyed code with 重新生成 once expired) and the paired phones with 撤销.
  * - Confirmations replace the overview inside the same dialog instead of stacking a second modal: stacked dialogs
  *   share one Escape listener order and the outer one would close first.
