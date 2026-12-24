@@ -98,7 +98,5 @@ mobe message send --from <自身 URI> --to user:<owner> --summary "<≤512 字�
   覆盖记住的旧值；或设置环境变量。
 - `mobe adapter user-auth complete` 遇到记住的旧值时照常完成授权，但不发恢复通知，结果带
   `error: notify-route-retired`。
-- 通知经新的 daemon 请求 `adapter.routes.send`（`{route, message, sender}`，仅本机 operator；`sender` 用于 `转述自` 前缀，按 `message.send` 的 `onBehalfOf` 同样解析，且必须是本机已注册的 agent，未注册的名字或完整 `agent:` URI 都答 `SENDER_UNRESOLVED`；每次发出与平台拒绝都以 `adapter.routes.send` 记入 daemon 日志，带 adapter、路由、发送方与 `larkCode`）发出：
-  daemon 找出唯一配置了该路由名的 adapter，带 `转述自 <发送方>：` 前缀发出。没有 adapter 有这个
-  路由名答 `ROUTE_NOT_FOUND`；多个 adapter 都有答 `INVALID_ARGUMENT`（改名让它唯一）；平台拒绝答
-  `USER_DELIVERY_FAILED`；结果未知答 `SUBMIT_OUTCOME_UNKNOWN`。
+- 通知经 daemon 请求 `adapter.routes.send` 发出：参数已由旧的 `{route, message, sender}` 改为 `{from, onBehalfOf, route, message}`（`from` 为本机 operator 身份，`onBehalfOf` 为本机已注册的 agent，未注册的名字或完整 `agent:` URI 都答 `SENDER_UNRESOLVED`；不带 `sessionRef`，保持默认超时；每次发出与平台拒绝都以 `adapter.routes.send` 记入 daemon 日志，带 adapter、路由、发送方与 `larkCode`）。daemon 找出唯一配置了该路由名的 adapter，带 `转述自 <发送方>：` 前缀发出：没有 adapter 有这个路由名答 `ROUTE_NOT_FOUND`；多个 adapter 都有答 `INVALID_ARGUMENT`（改名让它唯一）；平台拒绝答 `USER_DELIVERY_FAILED`；结果未知答 `SUBMIT_OUTCOME_UNKNOWN`。
+- **升级说明**：旧参数 `{route, message, sender}` 已删除，不再兼容（传 `sender` 会被 schema 以 `INVALID_ARGUMENT` 拒绝）。程序包已升级但 daemon 还没重启时，旧 daemon 会在参数校验阶段拒绝新请求（消息一定没有发出）：`mobe message send --route` 以退出码 1 明确提示未发出并请先执行 `mobe daemon restart`（`data.nextSteps` 同）；`mobe adapter user-auth check` / `complete` 会在结果记录 `daemon-restart-required`（定时任务记录在 `notifyError`）并提示未发出与重启命令，且 `check` 仍照常把授权链接写入本机状态文件与命令输出（不计入冷却时间），`complete` 仍照常完成授权。重启 daemon 后通知与发送立即恢复。

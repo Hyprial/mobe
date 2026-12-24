@@ -250,18 +250,90 @@ class _AdapterAdminMixin:
     def adapter_routes_send(self, params, *, trusted_message_origin=None) -> Any:
         from uuid import uuid4
 
-        from mobe.core.edge.adapters.transport.network.route_push import PushFailure, push_to_route_name
+        from mobe.core.edge.adapters.transport.network.route_delivery import (
+            RouteDeliveryError, parse_route_resources,
+        )
+        from mobe.core.edge.adapters.transport.network.route_push import (
+            PushFailure, push_to_adapter_route, push_to_route_name,
+        )
 
         route = _required_string(params.get("route"), "route")
-        text = _required_string(params.get("message"), "message")
-        sender = self._route_send_sender(_required_string(params.get("sender"), "sender"))
+        caller = self._authenticated_message_caller(
+            params, method="adapter.routes.send", trusted_origin=trusted_message_origin,
+        )
+        if caller.via not in ("session", "operator"):
+            raise self._sender_not_authenticated(caller.sender)
+        if caller.via == "operator" and caller.on_behalf_of is not None:
+            sender = self._route_send_sender(params["onBehalfOf"])
+        else:
+            sender = caller.subject
+        raw_message = params.get("message")
+        if raw_message is not None and (
+            not isinstance(raw_message, str) or not raw_message.strip()
+        ):
+            raise DaemonRequestError(
+                ipc_errors.INVALID_ARGUMENT, "message must be a non-empty string"
+            )
+        text: str | None = raw_message
+        raw_resources = params.get("resourcePaths")
+        if text is None and not (isinstance(raw_resources, list) and raw_resources):
+            raise DaemonRequestError(
+                ipc_errors.INVALID_ARGUMENT,
+                "message or non-empty resourcePaths is required",
+            )
+        raw_adapter = params.get("adapter")
+        adapter_name = _required_string(raw_adapter, "adapter") if raw_adapter is not None else None
+        policy = (
+            self._attachment_policy(caller, trusted_message_origin)
+            if isinstance(raw_resources, list) and raw_resources else None
+        )
         try:
-            pushed = push_to_route_name(
-                self, route=route, text=text, sender=sender,
-                idempotency_key=f"mobe:route-send:{uuid4()}",
+            resources = parse_route_resources(raw_resources, policy)
+        except RouteDeliveryError as error:
+            raise DaemonRequestError(error.code, str(error), error.data) from error
+        push_args: dict[str, Any] = {
+            "route": route, "text": text, "sender": sender,
+            "idempotency_key": f"mobe:route-send:{uuid4()}", "resources": resources,
+        }
+        try:
+            pushed = (
+                push_to_adapter_route(self, adapter=adapter_name, **push_args)
+                if adapter_name is not None
+                else push_to_route_name(self, **push_args)
             )
         except PushFailure as failure:
-            code, text = _ROUTE_SEND_REFUSALS.get(failure.reason, _ROUTE_SEND_REFUSALS["outcome-unknown"])
+            op = failure.operation_failure
+            error_data: dict[str, Any] | None = None
+            if op is not None and op.kind is not None:
+                code = ipc_errors.ADAPTER_OPERATION_FAILED
+                message = op.reason or str(op.cause) or op.kind
+                error_data = {
+                    "operation": op.operation, "kind": op.kind,
+                    "reason": message, "retryable": op.retryable,
+                }
+            elif adapter_name is not None and failure.reason == "adapter-unconfigured":
+                code, message = ipc_errors.ADAPTER_NOT_FOUND, f"adapter is not configured: {adapter_name}"
+            else:
+                code, message = _ROUTE_SEND_REFUSALS.get(
+                    failure.reason, _ROUTE_SEND_REFUSALS["outcome-unknown"]
+                )
+                if (
+                    code in (ipc_errors.USER_DELIVERY_FAILED, ipc_errors.SUBMIT_OUTCOME_UNKNOWN)
+                    and failure.chat_items
+                ):
+                    items_payload = [
+                        row.to_payload(chat_id)
+                        for chat_id, rows in failure.chat_items for row in rows
+                    ]
+                    error_data = {
+                        "adapter": failure.adapter, "route": failure.route or route,
+                        "partial": any(row["state"] == "confirmed" for row in items_payload),
+                        "posts": [
+                            {"chatId": p.chat_id, "nativeMessageId": p.native_message_id}
+                            for p in failure.posts
+                        ],
+                        "items": items_payload,
+                    }
             cause = failure.__cause__
             self._log(
                 "warn", "daemon", "adapter.routes.send", adapter=failure.adapter,
@@ -270,14 +342,24 @@ class _AdapterAdminMixin:
                 **({"chatId": failure.chat_id} if failure.chat_id else {}),
                 **({"larkCode": cause.code} if isinstance(cause, LarkApiError) else {}),
             )
-            raise DaemonRequestError(code, text) from failure
+            raise DaemonRequestError(code, message, error_data) from failure
         self._log(
             "info", "daemon", "adapter.routes.send", adapter=pushed.adapter, route=pushed.route,
             sender=sender, state="sent", chats=[post.chat_id for post in pushed.posts],
         )
-        return {"ok": True, "adapter": pushed.adapter, "route": pushed.route, "posts": [
-            {"chatId": post.chat_id, "nativeMessageId": post.native_message_id} for post in pushed.posts
-        ]}
+        response: dict[str, Any] = {
+            "ok": True, "adapter": pushed.adapter, "route": pushed.route,
+            "posts": [
+                {"chatId": post.chat_id, "nativeMessageId": post.native_message_id}
+                for post in pushed.posts
+            ],
+        }
+        if resources:
+            response["items"] = [
+                row.to_payload(post.chat_id)
+                for post in pushed.posts for row in post.items
+            ]
+        return response
 
     def _route_send_sender(self, actor: str) -> str:
         """The relayed-for agent of ``adapter.routes.send``: registered on this node or refused."""

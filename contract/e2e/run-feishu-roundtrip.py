@@ -471,10 +471,11 @@ def stop_outbound_daemon(
 
 
 def prepare_outbound_daemon(
-    root: Path, *, chat_id: str, cleanup: ExitStack
+    root: Path, *, chat_id: str, cleanup: ExitStack, group_chat_id: str | None = None
 ) -> tuple[Path, dict[str, str], dict[str, Any]]:
     return _transports_outbound.prepare_outbound_daemon(
-        root, chat_id=chat_id, cleanup=cleanup, _ports=_transports_outbound_ports()
+        root, chat_id=chat_id, cleanup=cleanup, _ports=_transports_outbound_ports(),
+        group_chat_id=group_chat_id,
     )
 
 

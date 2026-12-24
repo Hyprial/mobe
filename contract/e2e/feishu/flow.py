@@ -25,6 +25,7 @@ from mobe.core.edge.adapters.platform.lark import (
     LarkSdkGateway,
 )
 from feishu.content import _lark_message_content, expected_post_text, post_content
+from feishu.scenarios.route_send import run_route_send_steps
 from feishu.evidence import (
     ContractBlocked,
     ContractFailure,
@@ -571,7 +572,7 @@ def run_contract(*, _ports: FlowPorts) -> int:
             current_assertion = "A16-outbound-file-route-roundtrip"
             outbound_executable, outbound_environment, mobe_version = (
                 _ports.prepare_outbound_daemon(
-                    root, chat_id=dm_chat_id, cleanup=outbound_cleanup
+                    root, chat_id=dm_chat_id, group_chat_id=chat_id, cleanup=outbound_cleanup
                 )
             )
             outbound_text = f"CONTRACT_LARK_OUTBOUND_FILE_{nonce}"
@@ -672,6 +673,21 @@ def run_contract(*, _ports: FlowPorts) -> int:
                 raise ContractFailure(
                     "user-side downloaded attachment content differs from the sent file"
                 )
+            route_steps = run_route_send_steps(
+                executable=outbound_executable,
+                environment=outbound_environment,
+                root=root,
+                nonce=nonce,
+                group_chat_id=chat_id,
+                dm_chat_id=dm_chat_id,
+                group_route=_ports.TEST_ROUTE_NAME,
+                dm_route="e2e-dm",
+                fanout_route="e2e-both",
+                mobe_cli=_ports.mobe_cli,
+                get_message=_ports.get_message,
+                lark_cli=_ports.lark_cli,
+                cleanup_message_ids=cleanup_message_ids,
+            )
             _ports.stop_outbound_daemon(outbound_executable, outbound_environment)
             reporter.pass_(
                 current_assertion,
@@ -679,7 +695,7 @@ def run_contract(*, _ports: FlowPorts) -> int:
                 f"native={outbound_message_id} file_name={_ports.ATTACHMENT_FILE_NAME} "
                 f"size={attachment.stat().st_size} "
                 f"sha256={hashlib.sha256(attachment.read_bytes()).hexdigest()[:12]} "
-                "user_visible_type=file content_equal=true",
+                f"user_visible_type=file content_equal=true route_steps={len(route_steps)}",
             )
 
             current_assertion = "A14-merge-forward-not-dropped"

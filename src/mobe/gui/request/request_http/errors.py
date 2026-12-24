@@ -45,6 +45,7 @@ STATUS_BY_CODE: Mapping[str, int] = {
     "HTTP_UNAUTHORIZED": 401,
     ipc_errors.METHOD_NOT_FOUND: 404,
     ipc_errors.ADAPTER_NOT_FOUND: 404,
+    ipc_errors.ADAPTER_OPERATION_FAILED: 400,
     "HTTP_BODY_TOO_LARGE": 413,
     "HTTP_URI_TOO_LONG": 414,
     "HTTP_HEADERS_TOO_LARGE": 431,

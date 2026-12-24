@@ -29,6 +29,7 @@ from mobe.core.edge.adapters.transport.network.route_push import (
 from mobe.core.runtime.ports.platform_messaging import (
     ChatTarget,
     OperationFailure,
+    SendItemReceipt,
     SendReceipt,
     SendRequest,
 )
@@ -42,7 +43,7 @@ from tests.daemon.conversations.user_target.user_target_support import (
 from tests.daemon.routing.front_door.support import ADAPTER as FRONT_ADAPTER
 from tests.daemon.routing.front_door.support import Gateway as FrontGateway
 from tests.daemon.routing.front_door.support import make_app
-from tests.support.golden.app import ADAPTER, ALPHA, golden_daemon as golden_daemon
+from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon as golden_daemon
 from tests.support.identity.cell_push import edit_gateway, install_cell, push_cell
 from tests.support.runtime._owned_applications import (
     owned_applications as owned_applications,
@@ -102,7 +103,9 @@ def test_lark_messaging_resolves_send_chat_dynamically_and_propagates_code_error
 
     gateway.send_chat = replaced  # type: ignore[method-assign]
     req = SendRequest("op-dyn", "lark", ChatTarget("oc_dyn"), "hello")
-    assert port.send(req) == SendReceipt("replaced-id")
+    assert port.send(req) == SendReceipt(
+        "replaced-id", items=(SendItemReceipt("text", None, "confirmed", "replaced-id"),)
+    )
     assert calls == [("oc_dyn", "hello", "op-dyn")]
 
     for code_error in (NameError("missing"), ImportError("missing-mod")):
@@ -124,7 +127,9 @@ def test_route_once_single_chat_and_fanout_via_adapter_routes_send(
     edit_gateway(app, routes=FANOUT_ROUTES)
 
     single = app.handle(
-        "adapter.routes.send", {"route": "group", "message": "one", "sender": ALPHA}
+        "adapter.routes.send",
+        {"from": OWNER_USER, "onBehalfOf": ALPHA, "route": "group", "message": "one"},
+        _trusted_message_origin="ipc",
     )
     assert single["ok"] is True
     assert [post["chatId"] for post in single["posts"]] == [GROUP]
@@ -134,7 +139,9 @@ def test_route_once_single_chat_and_fanout_via_adapter_routes_send(
 
     before_fanout = len(gateway.calls)
     fanout = app.handle(
-        "adapter.routes.send", {"route": "both", "message": "many", "sender": ALPHA}
+        "adapter.routes.send",
+        {"from": OWNER_USER, "onBehalfOf": ALPHA, "route": "both", "message": "many"},
+        _trusted_message_origin="ipc",
     )
     assert fanout["ok"] is True
     assert [post["chatId"] for post in fanout["posts"]] == [DM, GROUP]
@@ -185,7 +192,8 @@ def test_blocking_lark_messaging_send_stops_push_to_route_name(
     with pytest.raises(DaemonRequestError) as raised:
         app.handle(
             "adapter.routes.send",
-            {"route": "group", "message": "blocked-route-name", "sender": ALPHA},
+            {"from": OWNER_USER, "onBehalfOf": ALPHA, "route": "group", "message": "blocked-route-name"},
+            _trusted_message_origin="ipc",
         )
 
     assert raised.value.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
@@ -193,7 +201,8 @@ def test_blocking_lark_messaging_send_stops_push_to_route_name(
     assert len(intercepted) == 1
     assert intercepted[0].instance == ADAPTER
     assert intercepted[0].target == ChatTarget(GROUP)
-    assert intercepted[0].text == f"转述自 {ALPHA}：\n\nblocked-route-name"
+    assert intercepted[0].text == "blocked-route-name"
+    assert intercepted[0].sender == ALPHA
 
 
 def test_blocking_lark_messaging_send_stops_user_copy(
@@ -317,7 +326,7 @@ def test_a_push_with_files_uses_one_gateway_and_posts_nothing_around_the_port(
             text="with a file",
             sender="agent:alice:fd-mac:worker",
             idempotency_key="op-file",
-            resources=(RouteResource("file", "report.pdf", b"%PDF", "application/pdf"),),
+            resources=(RouteResource("report.pdf", "file", "application/pdf", b"%PDF"),),
         )
 
     assert (raised.value.state, raised.value.posts) == (NOT_SENT, ())

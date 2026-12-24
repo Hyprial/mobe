@@ -708,22 +708,81 @@ def test_the_cli_posts_the_notice_through_one_adapter_routes_send_request(
 ) -> None:
     from mobe.cli.commands.adapter import lark_auth
 
-    seen: list[tuple[str, dict[str, Any]]] = []
+    seen: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
 
     class _Runtime:
-        def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
-            seen.append((method, params))
+        def request(self, method: str, params: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+            seen.append((method, params, kwargs))
             return {"ok": True}
 
     class _Services:
         runtime = _Runtime()
 
     monkeypatch.setattr(lark_auth, "get_services", lambda: _Services())
+    monkeypatch.setattr(lark_auth, "_local_operator_identity", lambda: "user:o")
     lark_auth._lark_auth_send("agent:o:m:w", "dm", "link text")
     assert seen == [(
         "adapter.routes.send",
-        {"route": "dm", "message": "link text", "sender": "agent:o:m:w"},
+        {
+            "from": "user:o",
+            "onBehalfOf": "agent:o:m:w",
+            "route": "dm",
+            "message": "link text",
+        },
+        {},
     )]
+
+
+def test_the_timer_check_preserves_notify_error_when_route_send_fails_with_data(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from mobe.cli.commands.adapter import lark_auth
+    from mobe.cli.commands.common.support import CliError
+
+    state_path = tmp_path / "state.json"
+    save_state(state_path, ReauthState(notify_route="dm", sender="agent:o:m:w"))
+    monkeypatch.setattr(reauth, "find_lark_cli", lambda: "/nonexistent/lark-cli")
+    monkeypatch.setattr(lark_auth, "_lark_auth_state_path", lambda: state_path)
+    monkeypatch.setattr(lark_auth, "_canonical_lark_auth_state_path", lambda: state_path)
+    monkeypatch.delenv(reauth.ENV_NOTIFY_ROUTE, raising=False)
+    monkeypatch.delenv(reauth.ENV_SENDER, raising=False)
+    runner, _calls = _runner([
+        _payload(token_status="expired"),
+        {"device_code": "dc-1", "verification_uri_complete": "https://example.invalid/auth", "expires_in": 600},
+    ])
+    monkeypatch.setattr(reauth, "make_cli_runner", lambda executable: runner)
+
+    class _FailingRuntime:
+        def request(self, method: str, params: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+            raise CliError(
+                "USER_DELIVERY_FAILED",
+                "the platform refused the post",
+                {
+                    "adapter": "lark",
+                    "route": "dm",
+                    "partial": False,
+                    "posts": [],
+                    "items": [{"chatId": "oc_dm", "kind": "text", "state": "not-sent", "reason": "provider-refused"}],
+                },
+            )
+
+    class _Services:
+        runtime = _FailingRuntime()
+
+    monkeypatch.setattr(lark_auth, "get_services", lambda: _Services())
+    monkeypatch.setattr(lark_auth, "_local_operator_identity", lambda: "user:o")
+
+    record = lark_auth._lark_auth_timer_check()
+
+    assert record == {
+        "status": "awaiting_user",
+        "notified": False,
+        "notifyRoute": "dm",
+        "notifyError": "CliError",
+    }
+    saved = load_state(state_path)
+    assert saved is not None and saved.verification_url == "https://example.invalid/auth"
+    assert saved.notified_at is None
 
 
 def test_the_timer_check_still_runs_under_a_remembered_retired_notify_route(

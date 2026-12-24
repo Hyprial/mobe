@@ -539,6 +539,11 @@ def _resolve_config(
 
 
 RETIRED_NOTIFY_ROUTE = "notify-route-retired"
+DAEMON_RESTART_REQUIRED = "daemon-restart-required"
+
+
+class DaemonRestartRequiredError(RuntimeError):
+    """The running daemon is older than the CLI and refused the new notice schema."""
 
 
 def _is_retired_route(route: str | None) -> bool:
@@ -665,6 +670,8 @@ def check(
                 ))
                 state.notified_at = current
                 notified = True
+            except DaemonRestartRequiredError:
+                notify_error = DAEMON_RESTART_REQUIRED
             except Exception as error:  # noqa: BLE001 - degrade to local state
                 notify_error = f"{type(error).__name__}"
         # Config may have been updated by this call's flag/env.
@@ -701,6 +708,8 @@ def check(
             send(from_identity, route, notification_text(url, expire_in, app_id))
             state.notified_at = current
             notified = True
+        except DaemonRestartRequiredError:
+            notify_error = DAEMON_RESTART_REQUIRED
         except Exception as error:  # noqa: BLE001 - degrade to local state
             notify_error = f"{type(error).__name__}"
     # The state file is saved even when notification fails: complete(…) can
@@ -757,6 +766,8 @@ def complete(
     if route and from_identity and send:
         try:
             send(from_identity, route, recovered_text(app_id))
+        except DaemonRestartRequiredError:
+            return CheckResult("authorized", app_id=app_id, error=DAEMON_RESTART_REQUIRED)
         except Exception:  # noqa: BLE001 - the recovery itself already happened
             pass
     return CheckResult("authorized", app_id=app_id)

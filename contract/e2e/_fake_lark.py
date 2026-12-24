@@ -89,9 +89,16 @@ class _State:
         self.unexpected: list[str] = []
         self.emitted_urls: list[str] = []
         self.messages: dict[str, dict[str, Any]] = {}
+        self.files: dict[str, dict[str, Any]] = {}
+        self.images: dict[str, bytes] = {}
         self.sent: list[dict[str, Any]] = []
         self._lock = threading.Lock()
         self._next_id = 0
+
+    def mint_media_key(self, prefix: str) -> str:
+        with self._lock:
+            self._next_id += 1
+            return f"{prefix}_fake{self._next_id:08d}"
 
     def record(self, route: str) -> None:
         with self._lock:
@@ -252,7 +259,8 @@ class FakeLark:
         return url
 
     def respond(
-        self, method: str, path: str, query: dict[str, list[str]], body: bytes
+        self, method: str, path: str, query: dict[str, list[str]], body: bytes,
+        content_type: str = "",
     ) -> tuple[int, dict[str, Any]]:
         route = _route_key(method, path)
         segments = path.strip("/").split("/")
@@ -303,6 +311,21 @@ class FakeLark:
         if path == "/open-apis/application/v6/scopes/apply":
             self.state.record(route)
             return 200, {"code": 0, "msg": "ok", "data": {}}
+
+        if path == "/open-apis/im/v1/files" and method == "POST":
+            self.state.record(route)
+            parts = _parse_multipart(content_type, body)
+            file_key = self.state.mint_media_key("file")
+            file_name = parts.get("file_name", b"upload.bin").decode("utf-8", errors="replace")
+            self.state.files[file_key] = {"file_name": file_name, "data": parts.get("file", b"")}
+            return 200, {"code": 0, "msg": "ok", "data": {"file_key": file_key}}
+
+        if path == "/open-apis/im/v1/images" and method == "POST":
+            self.state.record(route)
+            parts = _parse_multipart(content_type, body)
+            image_key = self.state.mint_media_key("img")
+            self.state.images[image_key] = parts.get("image", b"")
+            return 200, {"code": 0, "msg": "ok", "data": {"image_key": image_key}}
 
         if path == "/open-apis/im/v1/messages" and method == "POST":
             self.state.record(route)
@@ -387,6 +410,23 @@ class FakeLark:
         }
 
 
+def _parse_multipart(content_type: str, body: bytes) -> dict[str, bytes]:
+    from email.parser import BytesParser
+    from email.policy import default as default_policy
+
+    raw = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("utf-8") + body
+    msg = BytesParser(policy=default_policy).parsebytes(raw)
+    result: dict[str, bytes] = {}
+    if not msg.is_multipart():
+        return result
+    for part in msg.iter_parts():
+        name = part.get_param("name", header="content-disposition")
+        if isinstance(name, str):
+            payload = part.get_payload(decode=True)
+            result[name] = payload if isinstance(payload, bytes) else b""
+    return result
+
+
 def _decode_json(body: bytes) -> dict[str, Any]:
     if not body:
         return {}
@@ -422,7 +462,8 @@ def _build_handler(fake: FakeLark) -> type[BaseHTTPRequestHandler]:
             length = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(length) if length else b""
             status, payload = fake.respond(
-                method, parsed.path, urllib.parse.parse_qs(parsed.query), raw
+                method, parsed.path, urllib.parse.parse_qs(parsed.query), raw,
+                content_type=self.headers.get("Content-Type", ""),
             )
             encoded = json.dumps(payload).encode("utf-8")
             self.send_response(status)

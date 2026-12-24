@@ -1,0 +1,1 @@
+- 删除 `adapter.routes.send` 的旧请求形式 `{route, message, sender}`，统一使用 `from`（配合 `sessionRef` 或本机操作者 `onBehalfOf`）进行身份认证；`mobe adapter user-auth` 续期通知同步切换至新参数。升级后若旧 daemon 尚未重启，`mobe message send --route` 与 `mobe adapter user-auth check|complete` 会明确提示消息未发出并引导运行 `mobe daemon restart`（#PENDING）。
