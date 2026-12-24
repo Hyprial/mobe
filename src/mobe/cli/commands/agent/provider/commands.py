@@ -390,6 +390,17 @@ def agent_provider_default(
     services.runtime.execute(operation, json_output=json_output)
 
 
+def _magpie_model_step(actor: str) -> str:
+    return (f"choose a Magpie model (mobe passes no API key to an Agent in a terminal): "
+            f"mobe agent model configure {actor} --help")
+
+
+def _or_magpie_model(actor: str, harness: str | None) -> list[str]:
+    """agy runs with its own sign-in only, so it is not offered a Magpie model."""
+
+    return [] if harness == "agy" else [f"or {_magpie_model_step(actor)}"]
+
+
 def seed_new_agent(
     services: Any,
     actor: str,
@@ -418,8 +429,7 @@ def seed_new_agent(
             "hint": [
                 f"the agent selects custom Codex provider {model_provider}; "
                 "the machine's renewable OpenAI auth.json is not projected",
-                f"grant its API key: mobe agent secret grant {actor} "
-                "--source user-provider ...",
+                f"{_magpie_model_step(actor)}, then start it without --provider and --model",
             ],
         }
     elif (
@@ -436,8 +446,7 @@ def seed_new_agent(
                 f"the machine default seeds {default}; this agent prefers "
                 f"{preferred_harness}: mobe agent provider login "
                 f"{preferred_harness} --actor {actor}",
-                f"or grant an API key: mobe agent secret grant {actor} "
-                f"--source user-provider ...",
+                *_or_magpie_model(actor, preferred_harness),
             ],
         }
     elif not isinstance(default, str) or not default:
@@ -447,9 +456,7 @@ def seed_new_agent(
                 f"OAuth seed (copies this host's vendor CLI login, owned by the "
                 f"daemon's logged-in user): mobe agent provider login "
                 f"<provider> --actor {actor}",
-                f"API key (the default): mobe agent secret grant {actor} "
-                f"--source user-provider --entry-id <ENTRY> --field-name <FIELD> "
-                f"--environment-name <NAME> --grant-id <ID> --revision 1",
+                *_or_magpie_model(actor, preferred_harness),
             ],
         }
     else:
@@ -465,8 +472,7 @@ def seed_new_agent(
                 "hint": [
                     f"fix the cause, then: mobe agent provider login {default} "
                     f"--actor {actor}",
-                    f"or grant an API key: mobe agent secret grant {actor} "
-                    f"--source user-provider ...",
+                    *_or_magpie_model(actor, default),
                 ],
             }
         else:

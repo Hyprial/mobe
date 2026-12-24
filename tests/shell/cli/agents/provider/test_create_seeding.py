@@ -88,7 +88,7 @@ def test_without_a_default_create_prompts_for_either_fix(
     assert seed["state"] == "not-configured"
     hint = " ".join(seed["hint"])
     assert "mobe agent provider login <provider> --actor fresh" in hint
-    assert "mobe agent secret grant fresh" in hint
+    assert "mobe agent model configure fresh" in hint and "secret grant" not in hint
 
 
 def test_without_a_default_the_human_view_prints_the_hint_on_stderr(
@@ -139,6 +139,7 @@ def test_a_missing_host_login_is_refused_but_the_agent_is_created(
     assert seed["state"] == "refused"
     assert seed["code"] == ipc_errors.PROVIDER_SOURCE_MISSING
     assert any("provider login claude --actor fresh" in line for line in seed["hint"])
+    assert "secret grant" not in " ".join(seed["hint"])
 
 
 def test_a_daemon_refusal_is_reported_with_its_code(
@@ -170,6 +171,17 @@ def test_a_default_for_another_harness_is_skipped_not_copied(
     seed = json.loads(result.stdout)["providerSeed"]
     assert (seed["state"], seed["provider"]) == ("skipped", "claude")
     assert any("provider login pi --actor fresh" in line for line in seed["hint"])
+    assert "secret grant" not in " ".join(seed["hint"])
+
+
+def test_agy_is_offered_only_its_own_sign_in(operator_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _install(monkeypatch, _Daemon(default="claude"))
+
+    result = _create("--preferred-harness", "agy", "--json")
+
+    assert result.exit_code == 0, result.output
+    (hint,) = json.loads(result.stdout)["providerSeed"]["hint"]
+    assert "mobe agent provider login agy --actor fresh" in hint and "Magpie" not in hint
 
 
 def test_custom_codex_provider_does_not_receive_openai_auth_projection(
@@ -191,8 +203,8 @@ def test_custom_codex_provider_does_not_receive_openai_auth_projection(
         "hint": [
             "the agent selects custom Codex provider deepseek; the machine's "
             "renewable OpenAI auth.json is not projected",
-            "grant its API key: mobe agent secret grant fresh --source "
-            "user-provider ...",
+            "choose a Magpie model (mobe passes no API key to an Agent in a terminal): "
+            "mobe agent model configure fresh --help, then start it without --provider and --model",
         ],
     }
 

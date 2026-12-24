@@ -51,19 +51,13 @@ mobe agent model configure NAME --harness HARNESS --model MODEL_ID --binding-rev
 
 Use the binding revision (`0` for the first configuration) and the cell revision that `status` returns, and a new unique operation ID. An agent has one model setting. To use a saved model connection, add `--connection REF --config-revision N` with the values the product shows. If the result is unknown, read `status` again and retry with the same operation ID and exactly the same input. Configuring does not start the agent, and a saved binding is not a successful model request.
 
-## Per-agent native login or key grant
+## Per-agent native login
 
 Use these only when the user asks for them or the device model account does not cover the harness:
 
 - **Native login:** `mobe agent provider login HARNESS --actor NAME` copies the selected harness's existing local login into one agent. The argument is the harness, not the model vendor. Use `mobe agent provider login --help` for the supported inputs and scope. Don't set a global default, replace stored credentials, or copy files between homes to work around a refusal.
-- **Existing key entry:** confirm the harness supports the model and the key's environment variable, then grant the saved field to the intended agent.
-
-  ```text
-  mobe agent secret grant NAME --source user-provider --entry-id ENTRY --field-name apiKey --environment-name KEY_ENV --grant-id GRANT --revision 1 --json
-  mobe agent secret ls NAME --json
-  ```
-
-  This is a new grant example; do not reuse `1` to replace an existing grant. Verify the grant metadata without reading the secret back.
+- **API keys:** mobe does not pass keys to an Agent in a terminal, and a start with a granted key is refused (`INTERACTIVE_KEY_CONNECTION_UNSUPPORTED`). The refusal names what to revoke. Choose a Magpie model instead (see "Choose the model"), or use the harness's own login.
+- **Another provider for Claude:** Claude in a terminal uses its own login or a Magpie model. A start with `--provider deepseek` is refused; choose a Magpie model, then start again without `--provider` and `--model`.
 
 ## Start, verify, stop, or restart
 

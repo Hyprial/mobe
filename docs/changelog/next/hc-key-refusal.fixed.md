@@ -1,3 +1,4 @@
 - 带有模型 Key 或服务秘钥的 Agent 不能在终端里启动。拒绝的提示现在写明原因和下一步：要撤掉哪几项，以及改用 Magpie 模型还是程序自己的登录（#PRNUM）。
 - 选了 DeepSeek 却没有 Key 时，提示不再让人去给 Agent 配 Key（配了也会被终端启动拒绝），改为选 Magpie 模型，并去掉 `--provider` 和 `--model` 再启动；Pi 还可以用自己的登录（#PRNUM）。
 - 终端里的 Claude 用不了所选的 `--provider`（例如 `deepseek`）或 DeepSeek 模型时，启动前就拒绝并给出下一步，不再悄悄改用本机 Claude 账号的额度；命令行里给过的参数和 Agent 保存的设置同样检查（#PRNUM）。
+- 新建 Agent 没有登录凭据时，命令行提示改为原生登录或选 Magpie 模型，不再让人配 Key（#PRNUM）。

@@ -434,6 +434,8 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   文件存在时仍检查权限；系统不读取 Keychain。操作步骤见 `docs/guides/agent-secrets.md`。
 - **给 agent 下发 provider 凭据**（以下旧 `user-provider` 路径归 daemon 登录用户；不回显；每条可撤）。设计:
   `docs/design/provider-login-2026-10-14.md`。
+  - 终端里的 agent 不接收 key：带 grant 或本地 key 的终端启动会被拒绝（`INTERACTIVE_KEY_CONNECTION_UNSUPPORTED`），
+    改用 Magpie 模型或原生登录。Claude 在终端里也不接受 `--provider deepseek` 这类选择。
   - 已有 `user-provider` 条目可逐个授权给 agent：`mobe agent secret grant <actor> --source user-provider --entry-id <entry>
     --field-name apiKey --environment-name <ENV> --grant-id <id> --revision 1`。
     撤:`mobe agent secret revoke <actor> <grant-id>`(条目保留)。
