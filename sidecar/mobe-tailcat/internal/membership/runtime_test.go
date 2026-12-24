@@ -631,9 +631,16 @@ func redeemIntoTailnet(t *testing.T) (*Manager, string) {
 
 func TestTailnetForgetLeftAllowsMemberToForgetOpenTailnet(t *testing.T) {
 	m, authPeer := redeemIntoTailnet(t)
+	m.noteFailure("tn", fail("AUTHORITY_UNREACHABLE"))
+	if len(m.retries) != 1 {
+		t.Fatal("an unanswered fetch must be tried again")
+	}
 	data, err := m.Execute(context.Background(), request("tailnet-forget", map[string]any{"operationId": "forget-left", "tailnetId": "tn", "left": true}))
 	if err != nil {
 		t.Fatalf("tailnet-forget left failed: %v", err)
+	}
+	if len(m.retries) != 0 {
+		t.Error("a forgotten tailnet still has a try waiting")
 	}
 	var out struct {
 		TailnetID string `json:"tailnetId"`
@@ -940,7 +947,7 @@ func TestDMRosterUnavailableLeaseDoesNotImplyRevocation(t *testing.T) {
 	read := request(dmRosterOp, AdmissionFetchParams{TailnetID: "tn", SpaceID: "tn"})
 	for _, want := range []string{"MEMBERSHIP_LEASE_EXPIRED", "AUTHORITY_UNREACHABLE", "MEMBER_REVOKED"} {
 		if want != "MEMBERSHIP_LEASE_EXPIRED" {
-			m.noteFailure("tn", want)
+			m.noteFailure("tn", fail(want))
 		}
 		if _, err := m.RosterEvidence(AdmissionFetchParams{"tn", "tn"}, a.DeviceID); Code(err) != want {
 			t.Errorf("local evidence: want %s, got %s", want, Code(err))

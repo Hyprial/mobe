@@ -719,7 +719,9 @@ class _RestoreMixin:
         candidates = tuple(
             spec
             for spec in state.harnesses
-            if spec.status == "running" and restore_member(self, state, spec)
+            if spec.status == "running"
+            and ((spec.pinned_owner or self.owner) != self.owner or self.agents.find_destroy_plan(spec.name) is None)
+            and restore_member(self, state, spec)
         )
         self._restore_classifying = True
         try:
@@ -841,6 +843,7 @@ class _RestoreMixin:
             # Stopped mid-restore: the gate stays closed and `daemon.ready`
             # is not claimed for a daemon that is leaving.
             return
+        destroy_plans = tuple(plan for plan, _ in self.agents.list_destroy_plans() if plan.last_error is None)
         self._restore_done.set()
         if (subscriptions := getattr(self, "_subscriptions", None)) is not None:
             subscriptions.catalog_changed()
@@ -858,6 +861,7 @@ class _RestoreMixin:
 
         reset_start_failures(self.state_dir)
         self._start_maintenance_scheduler()
+        self._resume_agent_destroy_plans(destroy_plans)
         # #1803: PAC is restored, so a held graph can be aged and reminded.
         # Its own failure is logged and never undoes a finished restore.
         self._start_held_reminder()

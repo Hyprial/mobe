@@ -9,6 +9,7 @@
  *   freshly verified organization contact is required.
  * - The inbox/outbox query port is handed to the controller only while the served catalog admits `message.query`
  *   (#569 mobile guard, 2026-12-09). The mobile whitelist does not, so the phone discovers conversations through conversations.list.
+ * - The shared controller follows the connection's group list notices once, however many users it has (#1892).
  */
 import { useEffect } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
@@ -22,6 +23,7 @@ interface SharedEntry {
   readonly reporter: { current: Reporter | undefined };
   readonly scope: { current?: ChatSessionScope };
   users: number;
+  unwatch?: () => void;
 }
 
 type ChatSessionScope = NonNullable<GuiCapabilities['chatSession']> & {
@@ -80,10 +82,16 @@ export function useSharedConnectedChat(
     if (!entry) return undefined;
     entry.scope.current = scope;
     entry.users += 1;
-    if (entry.users === 1) void entry.controller.start();
+    if (entry.users === 1) {
+      void entry.controller.start();
+      entry.unwatch = capabilities.watchGroupList?.(entry.controller.directoryChanged);
+    }
     return () => {
       entry.users -= 1;
-      if (entry.users === 0) entry.controller.close();
+      if (entry.users > 0) return;
+      entry.unwatch?.();
+      entry.controller.directoryUnwatched();
+      entry.controller.close();
     };
   }, [capabilities, entry]);
   return entry?.controller ?? null;
