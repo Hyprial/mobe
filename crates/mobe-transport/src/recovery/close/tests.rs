@@ -125,7 +125,7 @@ fn another_thread_holding_the_lock_is_named_until_it_releases() {
     assert_eq!(holder.role, LockRole::Lock);
     assert_eq!(holder.python_thread, None);
     let site = holder.acquired_at.expect("the acquire is located").to_string();
-    assert!(site.contains("recovery/close.rs:"), "acquired at {site}");
+    assert!(site.contains("recovery/close/tests.rs:"), "acquired at {site}");
     assert_eq!(
         owner.lock_holder(),
         Some(holder.clone()),

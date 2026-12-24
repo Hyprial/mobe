@@ -3,11 +3,9 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::test_support::{names, owner_with_events, wait_for, TestFactory};
 use crate::recovery::RecoveryClock;
-use crate::{LockRole, TransportEvent};
-
-
+use crate::test_support::{names, owner_with_events, wait_for, TestFactory};
+use crate::{LockRole, SessionFactory, SessionState, TransportConfig, TransportEvent};
 
 struct RecordingClock(mpsc::Sender<Duration>);
 
@@ -31,8 +29,8 @@ fn reopen_worker_launch_failure_completes_the_wait_and_starts_recovery() {
     let end = Instant::now() + wait;
     let (_, generation) = owner.current_session(end).unwrap();
     let mut waiting = None;
-    let result = owner.reopen_after(generation, end, |owner, _| {
-        waiting = owner.shared.inner.lock_poison().foreground_rebuild.clone();
+    let result = owner.reopen_after(generation, end, |_| {
+        waiting = owner.shared.inner.lock_poison().rebuild.clone();
         Err(io::Error::other("injected launch failure"))
     });
 
@@ -40,7 +38,11 @@ fn reopen_worker_launch_failure_completes_the_wait_and_starts_recovery() {
         "could not start session reopen worker: injected launch failure".to_owned(),
     );
     assert_eq!(result, Err(error.clone()));
-    assert_eq!(waiting.unwrap().wait(end), Err(error.clone()));
+    assert_eq!(
+        waiting.unwrap().wait(end),
+        Err(error.clone()),
+        "waiters get the launch failure of the attempt they waited for"
+    );
     assert_eq!(backoff.recv_timeout(wait).unwrap(), Duration::from_secs(1));
     let health = owner.health();
     assert_eq!(health.state, SessionState::Degraded);
@@ -49,8 +51,6 @@ fn reopen_worker_launch_failure_completes_the_wait_and_starts_recovery() {
     assert!(!owner.has_session());
     owner.close(Some(wait)).unwrap();
 }
-
-
 
 #[derive(Default)]
 struct FlapFactory {
@@ -91,11 +91,7 @@ impl SessionFactory for FlapFactory {
         Ok(Arc::new(FlapSession { usable }))
     }
 
-    fn close(
-        &self,
-        session: Arc<dyn Session>,
-        deadline: Option<Duration>,
-    ) -> TransportResult<()> {
+    fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()> {
         session.close(deadline)
     }
 }
@@ -134,7 +130,11 @@ fn an_operation_triggered_reopen_emits_the_reconfigure_sequence() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(reasons.len(), 1, "the old session is closed and reported once");
+    assert_eq!(
+        reasons.len(),
+        1,
+        "the old session is closed and reported once"
+    );
     assert!(reasons[0].contains(&(
         "reason",
         crate::DiagnosticValue::Text("reconfigure".to_owned())

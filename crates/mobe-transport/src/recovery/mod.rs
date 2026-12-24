@@ -1,9 +1,10 @@
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::deadline::{lock_before, TrackedGuard, TrackedMutex};
+use crate::deadline::TrackedMutex;
 use crate::{
     HealthSnapshot, Session, SessionFactory, SessionState, Sink, TransportConfig, TransportError,
     TransportEvent, TransportResult, TransportSample,
@@ -11,9 +12,13 @@ use crate::{
 
 mod close;
 mod data;
+mod declare;
+mod rebuild;
 mod replay;
+#[cfg(test)]
+mod tests;
 
-use data::ForegroundRebuild;
+use rebuild::{RebuildGuard, Reservation};
 
 const INITIAL_SESSION_GENERATION: u64 = 1;
 
@@ -43,7 +48,6 @@ struct RecoveryControl {
     clock: Arc<dyn RecoveryClock>,
     cancelled: AtomicBool,
     active: AtomicBool,
-    handle: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl RecoveryControl {
@@ -52,51 +56,32 @@ impl RecoveryControl {
             clock,
             cancelled: AtomicBool::new(false),
             active: AtomicBool::new(false),
-            handle: Mutex::new(None),
         }
     }
 
+    /// Start the worker if the transport needs it and none runs. It is never
+    /// joined: an open it sits in has no deadline, so it ends by itself. The
+    /// flag is reset under ``inner``, where a later close is still to come.
     fn start(self: &Arc<Self>, shared: &Arc<Shared>) {
-        let mut handle = lock_poison(&self.handle);
         let inner = shared.inner.lock_poison();
         if !needs_recovery(&inner) || self.active.swap(true, Ordering::AcqRel) {
             return;
         }
-        drop(inner);
-        if let Some(previous) = handle.take() {
-            let _ = previous.join();
-        }
         self.cancelled.store(false, Ordering::Release);
+        drop(inner);
         let weak_shared = Arc::downgrade(shared);
         let control = Arc::clone(self);
-        match thread::Builder::new()
+        if thread::Builder::new()
             .name("mobe-zenoh-recovery".to_owned())
             .spawn(move || run_recovery(weak_shared, control))
+            .is_err()
         {
-            Ok(worker) => *handle = Some(worker),
-            Err(_) => self.active.store(false, Ordering::Release),
+            self.active.store(false, Ordering::Release);
         }
     }
 
-    fn cancel_and_join(&self, end: Instant) -> TransportResult<()> {
+    fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
-        loop {
-            let mut handle = lock_before(&self.handle, end)?;
-            match handle.as_ref() {
-                None => return Ok(()),
-                Some(worker) if worker.is_finished() => {
-                    let _ = handle.take().unwrap().join();
-                    return Ok(());
-                }
-                Some(_) => {}
-            }
-            drop(handle);
-            let remaining = end.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(TransportError::Timeout);
-            }
-            thread::sleep(remaining.min(Duration::from_millis(1)));
-        }
     }
 }
 
@@ -122,7 +107,7 @@ struct Inner {
     recovery_attempts: u32,
     recovery_last_error: Option<String>,
     recovery_error_type: Option<String>,
-    foreground_rebuild: Option<Arc<ForegroundRebuild>>,
+    rebuild: Option<Arc<Reservation>>,
     draining_for_reconfigure: bool,
     reopen_error: Option<TransportError>,
     active_queries: usize,
@@ -228,7 +213,7 @@ impl SessionOwner {
                     recovery_attempts: 0,
                     recovery_last_error: None,
                     recovery_error_type: None,
-                    foreground_rebuild: None,
+                    rebuild: None,
                     draining_for_reconfigure: false,
                     reopen_error: None,
                     active_queries: 0,
@@ -306,7 +291,6 @@ impl SessionOwner {
         }
     }
 
-
     pub fn dispatch_sample(
         &self,
         subscription: &Subscription,
@@ -327,50 +311,25 @@ impl SessionOwner {
     pub fn reconfigure(&self, config: TransportConfig) -> TransportResult<()> {
         config.lock_wait_duration()?;
         let _attempt;
-        let (factory, old_config, old_session, generation) = {
+        let mut guard = {
             let mut inner = self.lock_drained_for_reconfigure()?;
-            inner.begin_foreground_rebuild();
             _attempt = self.shared.rebuild.begin();
-            (
-                Arc::clone(&inner.factory),
-                inner.config.clone(),
-                inner.retire_session(),
-                inner.generation,
-            )
+            RebuildGuard::begin(&self.shared, &mut inner, true)
         };
-
-        let closed = self.close_retiring(factory.as_ref(), &old_session, generation);
-        let close_error = match closed {
+        let close_error = match guard.retire("reconfigure") {
             Ok(close_error) => close_error,
-            Err(error) => {
-                self.fail_foreground_rebuild(generation, error.clone())?;
-                return Err(error);
-            }
+            Err(error) => return guard.fail(error, true),
         };
-
-        let candidate_error = match factory.open(&config) {
-            Ok(session) => {
-                return self.install_session(
-                    session,
-                    config,
-                    TransportEvent::SessionRebuilt,
-                    generation,
-                    Some(Announce::Reconfigure("reconfigure")),
-                );
-            }
+        let rebuilt = TransportEvent::SessionRebuilt;
+        let candidate_error = match guard.open(&config) {
+            Ok(()) => return guard.install(config, rebuilt, Announce::Reconfigure("reconfigure")),
             Err(error) => error,
         };
-
-        validate_rebuild(&self.shared.inner.lock_poison(), generation)?;
-        let fallback_error = match factory.open(&old_config) {
-            Ok(session) => {
-                self.install_session(
-                    session,
-                    old_config,
-                    TransportEvent::SessionRebuilt,
-                    generation,
-                    Some(Announce::Reconfigure("reconfigure-restored")),
-                )?;
+        let previous = guard.config.clone();
+        let fallback_error = match guard.open(&previous) {
+            Ok(()) => {
+                let announce = Announce::Reconfigure("reconfigure-restored");
+                guard.install(previous, rebuilt, announce)?;
                 return Err(candidate_error);
             }
             Err(error) => error,
@@ -381,76 +340,28 @@ impl SessionOwner {
             message.push_str(&format!("; old close: {error}"));
         }
         let error = TransportError::Native(format!("session rebuild failed ({message})"));
-        let mut inner = self.shared.inner.lock_poison();
-        validate_rebuild(&inner, generation)?;
-        inner.state = SessionState::Degraded;
-        inner.recovery_attempts = 0;
-        inner.recovery_last_error = Some(short_error(&error));
-        inner.finish_foreground_rebuild(Err(unavailable()));
-        drop(inner);
-        self.start_recovery_worker();
-        Err(error)
+        guard.fail(error, false)
     }
 
     pub fn recover(&self) -> TransportResult<()> {
-        let result = self.recover_once(false);
-        if result.is_err() {
-            self.start_recovery_worker();
-        }
-        result
+        self.recover_once(false)
     }
 
     fn recover_once(&self, background: bool) -> TransportResult<()> {
         let _attempt;
-        let (factory, config, old_session, generation) = {
+        let guard = {
             let mut inner = self.shared.inner.lock_poison();
-            if matches!(inner.state, SessionState::Closed | SessionState::Closing) {
-                return Err(TransportError::Closed);
-            }
-            if inner.foreground_rebuild.is_some() {
+            ensure_not_closing(&inner)?;
+            if inner.rebuild.is_some() || inner.draining_for_reconfigure {
                 return Err(unavailable());
             }
             if background && inner.state != SessionState::Degraded {
                 return Ok(());
             }
-            if inner.draining_for_reconfigure
-                || (inner.state == SessionState::Rebuilding && inner.retiring_session.is_some())
-            {
-                return Err(unavailable());
-            }
-            inner.enter_rebuilding();
             _attempt = self.shared.rebuild.begin();
-            (
-                Arc::clone(&inner.factory),
-                inner.config.clone(),
-                inner.retire_session(),
-                inner.generation,
-            )
+            RebuildGuard::begin(&self.shared, &mut inner, false)
         };
-
-        let session = match self
-            .finish_retiring_session(factory.as_ref(), old_session, generation)
-            .and_then(|_| factory.open(&config))
-        {
-            Ok(session) => session,
-            Err(error) => {
-                let mut inner = self.shared.inner.lock_poison();
-                validate_rebuild(&inner, generation)?;
-                if inner.foreground_rebuild.is_none() {
-                    inner.state = SessionState::Degraded;
-                    inner.recovery_attempts = inner.recovery_attempts.saturating_add(1);
-                    inner.recovery_last_error = Some(short_error(&error));
-                }
-                return Err(error);
-            }
-        };
-        self.install_session(
-            session,
-            config,
-            TransportEvent::SessionReopened,
-            generation,
-            Some(Announce::Recovery),
-        )
+        guard.reopen("recovery", Announce::Recovery)
     }
 
     pub fn on_rebuild(&self, hook: Arc<dyn Fn() + Send + Sync>) -> crate::Registration {
@@ -516,105 +427,6 @@ impl SessionOwner {
         inner.before_install_hooks.clear();
         inner.before_install_hooks.push(hook);
     }
-
-    fn start_recovery_worker(&self) {
-        self.shared.recovery.start(&self.shared);
-    }
-
-    fn install_session(
-        &self,
-        session: Arc<dyn Session>,
-        config: TransportConfig,
-        event: TransportEvent,
-        generation: u64,
-        announce: Option<Announce>,
-    ) -> TransportResult<()> {
-        let opened = Opened::new(session);
-        let mut inner = self.shared.inner.lock_poison();
-        let mut permission = validate_rebuild(&inner, generation);
-        let mut after_hooks = Vec::new();
-        if permission.is_ok() {
-            let before_hooks = inner.before_install_hooks.clone();
-            after_hooks = inner.after_install_hooks.clone();
-            if let Some(rebuild) = inner.foreground_rebuild.as_ref() {
-                rebuild.mark_hooks();
-            }
-            drop(inner);
-            for hook in before_hooks {
-                hook();
-            }
-            inner = self.shared.inner.lock_poison();
-            permission = validate_rebuild(&inner, generation);
-        }
-        if let Err(error) = permission {
-            let factory = Arc::clone(&inner.factory);
-            drop(inner);
-            let reason = match announce {
-                Some(Announce::Reconfigure(_)) => "transport-close-during-reconfigure",
-                _ => "recovery-race-close",
-            };
-            opened.session.mark_closing(reason);
-            let closed = factory.close(
-                Arc::clone(&opened.session),
-                Some(close::SESSION_CLOSE_BUDGET),
-            );
-            if closed.is_ok() && matches!(announce, Some(Announce::Reconfigure(_))) {
-                self.emit_closed(&opened, reason);
-            }
-            let mut inner = self.shared.inner.lock_poison();
-            if error == TransportError::Closed {
-                inner.recovery_last_error = Some("recovery-race-close".to_owned());
-            }
-            inner.finish_foreground_rebuild(Err(error.clone()));
-            return Err(error);
-        }
-        self.shared
-            .lock_wait_seconds
-            .store(config.lock_wait_seconds.to_bits(), Ordering::Relaxed);
-        let announced = config.clone();
-        inner.config = config;
-        after_hooks.retain(|hook| {
-            inner
-                .after_install_hooks
-                .iter()
-                .any(|current| Arc::ptr_eq(current, hook))
-        });
-        inner.replay_completion_hooks = after_hooks;
-        self.finish_install(inner, opened, event, announced, announce);
-        Ok(())
-    }
-
-    pub(crate) fn emit_closed(&self, opened: &Opened, reason: &str) {
-        self.shared
-            .diagnostics
-            .session_closed(&opened.closed, &opened.zid(), reason);
-    }
-
-    fn finish_install(
-        &self,
-        mut inner: TrackedGuard<'_, Inner>,
-        opened: Opened,
-        event: TransportEvent,
-        announced: TransportConfig,
-        announce: Option<Announce>,
-    ) {
-        inner.install_open_session(
-            opened,
-            event,
-            announced,
-            announce,
-            &self.shared.diagnostics,
-        );
-        let needs_retry = inner.recovery_last_error.is_some();
-        let hooks = inner.take_completed_replay_hooks();
-        drop(inner);
-        if needs_retry {
-            self.start_recovery_worker();
-        }
-        for hook in hooks {
-            hook();
-        }
-    }
 }
 
 impl Drop for QueryGuard {
@@ -652,6 +464,10 @@ impl Opened {
             .zid()
             .unwrap_or_else(|| "unavailable".to_owned())
     }
+
+    pub(super) fn emit_closed(&self, hub: &crate::diagnostics::DiagnosticHub, reason: &str) {
+        hub.session_closed(&self.closed, &self.zid(), reason);
+    }
 }
 
 impl Clone for Opened {
@@ -668,6 +484,8 @@ fn needs_recovery(inner: &Inner) -> bool {
         || (inner.state == SessionState::Open && inner.recovery_last_error.is_some())
 }
 
+/// A panic in a user hook must not end the worker: it would leave ``active``
+/// set, and no later recovery could start.
 fn run_recovery(weak_shared: Weak<Shared>, control: Arc<RecoveryControl>) {
     while let Some(shared) = weak_shared.upgrade() {
         let (state, generation, delay) = {
@@ -692,11 +510,13 @@ fn run_recovery(weak_shared: Weak<Shared>, control: Arc<RecoveryControl>) {
             break;
         };
         let owner = SessionOwner { shared };
-        if state == SessionState::Degraded {
-            let _ = owner.recover_once(true);
-        } else {
-            owner.retry_missing_declarations(generation);
-        }
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            if state == SessionState::Degraded {
+                let _ = owner.recover_once(true);
+            } else {
+                owner.retry_missing_declarations(generation);
+            }
+        }));
     }
     control.active.store(false, Ordering::Release);
 }
@@ -716,16 +536,11 @@ fn lock_poison<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn validate_rebuild(inner: &Inner, generation: u64) -> TransportResult<()> {
-    if matches!(inner.state, SessionState::Closed | SessionState::Closing) {
-        return Err(TransportError::Closed);
+fn ensure_not_closing(inner: &Inner) -> TransportResult<()> {
+    match inner.state {
+        SessionState::Closing | SessionState::Closed => Err(TransportError::Closed),
+        _ => Ok(()),
     }
-    if inner.generation != generation {
-        return Err(TransportError::Native(
-            "transport rebuild superseded".to_owned(),
-        ));
-    }
-    Ok(())
 }
 
 fn ensure_accepting(inner: &Inner) -> TransportResult<()> {
@@ -757,8 +572,3 @@ pub(super) fn error_type(error: &TransportError) -> String {
 fn short_error(error: &TransportError) -> String {
     error.to_string().chars().take(300).collect()
 }
-
-
-mod declare;
-#[cfg(test)]
-mod tests;

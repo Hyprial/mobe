@@ -1,60 +1,23 @@
 use std::io;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use super::{
-    ensure_accepting, lock_poison, short_error, validate_rebuild, Declaration, Inner,
-    ReplayDeclaration, SessionOwner,
+    ensure_accepting, ensure_not_closing, lock_poison, Announce, Declaration, Inner, RebuildGuard,
+    ReplayDeclaration, Reservation, SessionOwner,
 };
-use crate::deadline::{lock_before, remaining, TrackedGuard};
-use crate::{
-    Session, SessionFactory, SessionState, TransportConfig, TransportError, TransportEvent,
-    TransportResult, TransportSample,
-};
-
-#[derive(Default)]
-pub(super) struct ForegroundRebuild {
-    result: Mutex<Option<TransportResult<()>>>,
-    finished: Condvar,
-    producer: Mutex<Option<std::thread::ThreadId>>,
-    in_hooks: std::sync::atomic::AtomicBool,
-}
-
-impl ForegroundRebuild {
-    pub(super) fn set_producer(&self) {
-        *lock_poison(&self.producer) = Some(std::thread::current().id());
-    }
-
-    pub(super) fn is_producer_thread(&self) -> bool {
-        *lock_poison(&self.producer) == Some(std::thread::current().id())
-    }
-
-    /// A producer running a user hook may be waiting on this very close,
-    /// directly or through the authority's control lane, so no close may
-    /// wait for it. The install is cancelled by the Closing state instead.
-    pub(super) fn in_hooks(&self) -> bool {
-        self.in_hooks.load(Ordering::Acquire)
-    }
-
-    pub(super) fn mark_hooks(&self) {
-        self.in_hooks.store(true, Ordering::Release);
-    }
-
-    pub(super) fn wait(&self, end: Instant) -> TransportResult<()> {
-        let mut result = lock_before(&self.result, end)?;
-        if result.is_none() {
-            (result, _) = self
-                .finished
-                .wait_timeout_while(result, remaining(end)?, |value| value.is_none())
-                .unwrap_or_else(PoisonError::into_inner);
-        }
-        result.clone().ok_or(TransportError::Timeout)?
-    }
-}
+use crate::deadline::{remaining, TrackedGuard};
+use crate::{Session, TransportError, TransportResult, TransportSample};
 
 impl Inner {
+    /// Operations wait for a foreground rebuild only. During background
+    /// recovery and ``recover`` they fail at once, as in Python.
+    fn foreground_rebuild(&self) -> Option<Arc<Reservation>> {
+        self.rebuild.clone().filter(|rebuild| rebuild.foreground)
+    }
+
     fn install_declaration(&mut self, replay: ReplayDeclaration) -> TransportResult<u64> {
         let session = self
             .session
@@ -72,30 +35,9 @@ impl Inner {
         });
         Ok(id)
     }
-
-    pub(super) fn begin_foreground_rebuild(&mut self) -> Arc<ForegroundRebuild> {
-        let rebuild = Arc::new(ForegroundRebuild::default());
-        self.enter_rebuilding();
-        rebuild.set_producer();
-        self.foreground_rebuild = Some(Arc::clone(&rebuild));
-        rebuild
-    }
-
-    pub(super) fn finish_foreground_rebuild(&mut self, result: TransportResult<()>) {
-        if let Some(rebuild) = self.foreground_rebuild.take() {
-            *lock_poison(&rebuild.result) = Some(result);
-            rebuild.finished.notify_all();
-        }
-    }
 }
 
-struct Reopen {
-    factory: Arc<dyn SessionFactory>,
-    config: TransportConfig,
-    old_session: Option<super::Opened>,
-    generation: u64,
-    rebuild: Arc<ForegroundRebuild>,
-}
+type Job = Box<dyn FnOnce() + Send>;
 
 impl SessionOwner {
     pub(super) fn lock_wait_deadline(&self) -> TransportResult<Instant> {
@@ -108,7 +50,8 @@ impl SessionOwner {
     pub(super) fn lock_open_session(&self, end: Instant) -> TransportResult<TrackedGuard<'_, Inner>> {
         loop {
             let inner = self.shared.inner.lock_before(end)?;
-            if let Some(rebuild) = inner.foreground_rebuild.clone() {
+            ensure_not_closing(&inner)?;
+            if let Some(rebuild) = inner.foreground_rebuild() {
                 drop(inner);
                 rebuild.wait(end)?;
                 remaining(end)?;
@@ -167,19 +110,17 @@ impl SessionOwner {
         &self,
         generation: u64,
         end: Instant,
-        spawn: impl FnOnce(Self, Reopen) -> io::Result<()>,
+        spawn: impl FnOnce(Job) -> io::Result<()>,
     ) -> TransportResult<()> {
         let mut inner = self.shared.inner.lock_before(end)?;
         if inner.draining_for_reconfigure {
             inner = self.wait_for_reconfigure_drain(inner, end)?;
         }
-        if matches!(inner.state, SessionState::Closing | SessionState::Closed) {
-            return Err(TransportError::Closed);
-        }
+        ensure_not_closing(&inner)?;
         if inner.generation != generation {
             return Ok(());
         }
-        if let Some(rebuild) = inner.foreground_rebuild.clone() {
+        if let Some(rebuild) = inner.foreground_rebuild() {
             drop(inner);
             return rebuild.wait(end);
         }
@@ -188,79 +129,33 @@ impl SessionOwner {
         }
         ensure_accepting(&inner)?;
         remaining(end)?;
-        let rebuild = inner.begin_foreground_rebuild();
-        let reopen = Reopen {
-            factory: Arc::clone(&inner.factory),
-            config: inner.config.clone(),
-            old_session: inner.retire_session(),
-            generation,
-            rebuild: Arc::clone(&rebuild),
-        };
+        let guard = RebuildGuard::begin(&self.shared, &mut inner, true);
         drop(inner);
-        if let Err(error) = spawn(self.clone(), reopen) {
-            self.fail_foreground_rebuild(
-                generation,
-                TransportError::Native(format!("could not start session reopen worker: {error}")),
-            )?;
+        let rebuild = Arc::clone(&guard.reservation);
+        let slot = Arc::new(Mutex::new(Some(guard)));
+        let worker_slot = Arc::clone(&slot);
+        let launched = spawn(Box::new(move || {
+            let guard = lock_poison(&worker_slot).take();
+            if let Some(guard) = guard {
+                let _attempt = guard.shared.rebuild.begin();
+                let _ = guard.reopen("reconfigure", Announce::Reconfigure("reconfigure"));
+            }
+        }));
+        if let Err(error) = launched {
+            let guard = lock_poison(&slot).take();
+            if let Some(guard) = guard {
+                let message = format!("could not start session reopen worker: {error}");
+                let _ = guard.fail(TransportError::Native(message), true);
+            }
         }
         rebuild.wait(end)
     }
 
-    fn spawn_reopen(self, reopen: Reopen) -> io::Result<()> {
+    fn spawn_reopen(job: Job) -> io::Result<()> {
         thread::Builder::new()
             .name("mobe-zenoh-reopen".to_owned())
-            .spawn(move || self.run_reopen(reopen))
+            .spawn(job)
             .map(drop)
-    }
-
-    pub(super) fn fail_foreground_rebuild(
-        &self,
-        generation: u64,
-        error: TransportError,
-    ) -> TransportResult<()> {
-        let mut inner = self.shared.inner.lock_poison();
-        if inner.generation != generation {
-            return validate_rebuild(&inner, generation);
-        }
-        if matches!(inner.state, SessionState::Closing | SessionState::Closed) {
-            inner.finish_foreground_rebuild(Err(error));
-            return Ok(());
-        }
-        inner.state = SessionState::Degraded;
-        inner.recovery_attempts = 0;
-        inner.recovery_last_error = Some(short_error(&error));
-        inner.reopen_error = Some(error.clone());
-        inner.finish_foreground_rebuild(Err(error));
-        drop(inner);
-        self.start_recovery_worker();
-        Ok(())
-    }
-
-    fn run_reopen(&self, reopen: Reopen) {
-        let Reopen {
-            factory,
-            config,
-            old_session,
-            generation,
-            rebuild,
-        } = reopen;
-        rebuild.set_producer();
-        let _attempt = self.shared.rebuild.begin();
-        let closed = self.close_retiring(factory.as_ref(), &old_session, generation);
-        let session = match closed.and_then(|_| factory.open(&config)) {
-            Ok(session) => session,
-            Err(error) => {
-                let _ = self.fail_foreground_rebuild(generation, error);
-                return;
-            }
-        };
-        let _ = self.install_session(
-            session,
-            config,
-            TransportEvent::SessionReopened,
-            generation,
-            Some(super::Announce::Reconfigure("reconfigure")),
-        );
     }
 
     pub fn put(&self, key: &str, payload: &[u8]) -> TransportResult<()> {
@@ -327,5 +222,6 @@ fn is_session_closed(error: &TransportError) -> bool {
         _ => false,
     }
 }
+
 #[cfg(test)]
 mod tests;

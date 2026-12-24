@@ -2,7 +2,8 @@
 // is still held, before waiters wake and before any completion hook runs, so
 // no close or competing rebuild can overtake them. All values come from this
 // attempt: the candidate's zid and close-once flag, the configuration it
-// opened with, and the replay result just computed here. The lock order is
+// opened with, and the replay result just computed here. A failed replay is
+// reported after ``rebuilt`` and before ``reopened``. The lock order is
 // ``inner`` then the hub's sender; nothing takes ``inner`` holding a hub
 // lock, and delivery stays on the hub's own thread.
 use std::mem;
@@ -16,8 +17,7 @@ impl Inner {
         &mut self,
         opened: Opened,
         event: TransportEvent,
-        announced: crate::TransportConfig,
-        announce: Option<Announce>,
+        announce: Announce,
         hub: &crate::diagnostics::DiagnosticHub,
     ) {
         for declaration in &mut self.declarations {
@@ -37,28 +37,26 @@ impl Inner {
         }
         self.events.push(event);
         self.reopen_error = None;
-        let replay_error = if announce.is_some() {
-            self.recovery_last_error.clone()
-        } else {
-            None
-        };
-        if let Some(detail) = replay_error {
-            hub.session_replay_failed(
-                detail,
-                self.recovery_error_type.as_deref().unwrap_or("Native"),
-            );
-        }
-        match announce {
-            Some(Announce::Reconfigure(reason)) => {
-                hub.session_opened(&zid, &announced, reason);
-                hub.session_rebuilt(&zid, &announced);
+        let replay_failed = || {
+            if let Some(detail) = self.recovery_last_error.clone() {
+                let error_type = self.recovery_error_type.as_deref().unwrap_or("Native");
+                hub.session_replay_failed(detail, error_type);
             }
-            Some(Announce::Recovery) => {
+        };
+        match announce {
+            Announce::Reconfigure(reason) => {
+                hub.session_opened(&zid, &self.config, reason);
+                hub.session_rebuilt(&zid, &self.config);
+                replay_failed();
+            }
+            Announce::Recovery => {
+                replay_failed();
                 hub.session_reopened(&zid, attempts);
             }
-            None => {}
         }
-        self.finish_foreground_rebuild(Ok(()));
+        if let Some(rebuild) = self.rebuild.take() {
+            rebuild.finish(Ok(()));
+        }
     }
 
     pub(super) fn take_completed_replay_hooks(&mut self) -> Vec<Arc<dyn Fn() + Send + Sync>> {

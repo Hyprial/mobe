@@ -693,10 +693,12 @@ fn close_deadline_bounds_recovery_worker_waiting_in_before_hook() {
     assert_eq!(intermediate, SessionState::Closing);
     assert_eq!(owner.health().state, SessionState::Closed);
     assert_eq!(owner.event_count(TransportEvent::SessionReopened), 0);
-    assert_eq!(
-        owner.last_recovery_error().as_deref(),
-        Some("recovery-race-close")
-    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while owner.last_recovery_error().as_deref() != Some("recovery-race-close") {
+        assert!(Instant::now() < deadline, "the candidate was not rejected");
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!owner.has_session());
 }
 
 #[test]

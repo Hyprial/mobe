@@ -311,7 +311,7 @@ fn operations_arriving_in_open_receive_that_attempts_error() {
 }
 
 #[test]
-fn close_waits_for_a_blocked_open_and_discards_the_candidate() {
+fn close_wakes_data_while_open_is_still_blocked() {
     let (mut factory, opening, release) = Factory::paused(1);
     let (closed, closes) = mpsc::channel();
     factory.closed = Some(closed);
@@ -321,20 +321,14 @@ fn close_waits_for_a_blocked_open_and_discards_the_candidate() {
     closes.recv_timeout(WAIT).unwrap();
     let waiting = operation(&owner, Operation::Query);
     let pending = waiting.recv_timeout(PENDING);
-    assert_eq!(
-        owner.close(Some(PENDING)),
-        Err(TransportError::Timeout),
-        "close waits for the candidate producer and keeps its own deadline"
-    );
-    assert_eq!(owner.health().state, SessionState::Closing);
+    owner.close(Some(WAIT)).unwrap();
+    let result = waiting.recv_timeout(WAIT);
+    let initiating = original.recv_timeout(WAIT);
     release.send(Ok(())).unwrap();
-    let result = waiting.recv_timeout(Duration::from_secs(1));
-    let initiating = original.recv_timeout(Duration::from_secs(1));
     assert_eq!(pending, Err(RecvTimeoutError::Timeout));
     assert_eq!(result, Ok(Err(TransportError::Closed)));
     assert_eq!(initiating, Ok(Err(TransportError::Closed)));
     closes.recv_timeout(WAIT).unwrap();
-    owner.close(Some(WAIT)).unwrap();
     assert_eq!(owner.health().generation, 0);
     assert!(!owner.has_session());
 }
@@ -486,14 +480,10 @@ fn controls_after_query_timeout(outcome: TransportResult<()>) {
     let pending = waiting.each_ref().map(|call| call.recv_timeout(PENDING));
     let closing = outcome == Err(TransportError::Closed);
     let results = if closing {
-        assert_eq!(
-            owner.close(Some(PENDING)),
-            Err(TransportError::Timeout),
-            "close waits for the candidate producer and stays Closing"
-        );
-        assert_eq!(owner.health().state, SessionState::Closing);
+        owner.close(Some(WAIT)).unwrap();
+        let results = waiting.map(|call| call.recv_timeout(WAIT));
         release.send(Ok(())).unwrap();
-        waiting.map(|call| call.recv_timeout(WAIT))
+        results
     } else {
         release.send(outcome.clone()).unwrap();
         waiting.map(|call| call.recv_timeout(WAIT))
@@ -518,7 +508,7 @@ fn waiting_controls_receive_the_reopen_error() {
 }
 
 #[test]
-fn close_wakes_waiting_controls_once_the_reopen_is_discarded() {
+fn close_wakes_waiting_controls_before_the_reopen_finishes() {
     controls_after_query_timeout(Err(TransportError::Closed));
 }
 
@@ -555,4 +545,21 @@ fn operations_remain_unavailable_during_degraded_background_open() {
     assert!(rebuilding.rebuilding_since_ms.unwrap() > 0);
     owner.close(Some(WAIT)).unwrap();
     assert_eq!(owner.health().rebuilding_since_ms, None);
+}
+
+#[test]
+fn close_after_the_query_gave_up_succeeds_while_the_reopen_worker_is_in_open() {
+    let (factory, opening, release) = Factory::paused(1);
+    let owner = Arc::new(factory).owner();
+    let querying = owner.clone();
+    let query = start(move || Operation::Query.call(&querying, Duration::from_millis(250)));
+    opening.recv_timeout(WAIT).unwrap();
+    assert_eq!(query.recv_timeout(WAIT), Ok(Err(TransportError::Timeout)));
+    owner
+        .close(Some(WAIT))
+        .expect("the authority's close must not wait for the detached worker's open");
+    release.send(Ok(())).unwrap();
+    owner.close(Some(WAIT)).unwrap();
+    assert!(!owner.has_session());
+    assert_eq!(owner.health().generation, 0);
 }
