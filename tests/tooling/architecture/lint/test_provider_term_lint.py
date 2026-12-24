@@ -310,10 +310,7 @@ _RULES: tuple[tuple[str, str], ...] = (
     (r"^(?:src/mobe/cli/commands/agent/runtime/tiers\.py)$", r"provider"),
     # squire: "provider" is the correct term for a model vendor.
     (r"^(?:src/mobe/core/domain/messaging/user_delivery/__init__\.py|src/mobe/core/domain/messaging/user_delivery/actor\.py|src/mobe/core/domain/messaging/user_delivery/ledger_actor\.py|src/mobe/core/domain/messaging/user_delivery/receiver\.py|src/mobe/core/runtime/harness/probe\.py|src/mobe/core/domain/cells/kinds/user/users/runtime_capabilities\.py)$", r"provider"),
-    # provider_auth: the whole package is model-vendor OAuth terminology
-    # (kimi-coding/openai-codex credential relogin), the same vocabulary
-    # class as squire's — no harness is renamed here.
-    (r"^(?:src/mobe/identity/interface\.py|src/mobe/core/edge/adapters/provider/provider_auth/__init__\.py|src/mobe/core/edge/adapters/provider/provider_auth/actor/__init__\.py|src/mobe/core/edge/adapters/provider/provider_auth/actor/_authority\.py|src/mobe/core/edge/adapters/provider/provider_auth/actor/_base\.py|src/mobe/core/edge/adapters/provider/provider_auth/actor/_episode\.py|src/mobe/core/edge/adapters/provider/provider_auth/classification\.py|src/mobe/core/edge/adapters/provider/provider_auth/coordinator/__init__\.py|src/mobe/core/edge/adapters/provider/provider_auth/coordinator/_base\.py|src/mobe/core/edge/adapters/provider/provider_auth/coordinator/_coordinator\.py|src/mobe/core/edge/adapters/provider/provider_auth/helper\.py|src/mobe/core/edge/adapters/provider/provider_auth/pi_device_login\.mjs)$", r"provider"),
+    (r"^src/mobe/identity/interface\.py$", r"provider"),
     # availability_loud: this module exists to name the model-vendor
     # availability policy and its notification vocabulary; "provider" is the
     # subject of the policy, not a renamed harness.
@@ -340,12 +337,6 @@ _RULES: tuple[tuple[str, str], ...] = (
         r"^src/mobe/core/runtime/harness/runtime/launcher\.py$",
         r"^(?:from mobe\.core\.runtime\.harness\.model_provider import agy_provider_environment|        agy_provider_environment\()$",
     ),
-    # daemon composition wires the provider_auth coordinator.
-    (r"^(?:src/mobe/core/app/application/__init__\.py|src/mobe/core/app/application/restore\.py|src/mobe/core/app/application/shutdown\.py|src/mobe/core/app/application/startup\.py|src/mobe/core/app/application/wiring/transport\.py|src/mobe/core/app/application/actors/agents_admin/registry_ops\.py|src/mobe/core/app/application/actors/agents_registry\.py|src/mobe/core/app/application/actors/lifecycle_ops\.py|src/mobe/core/app/application/actors/agent_start/__init__\.py|src/mobe/core/app/application/actors/routines\.py|src/mobe/core/app/application/actors/sessions/registry\.py|src/mobe/core/app/application/actors/transfer\.py|src/mobe/core/app/application/messaging/visibility\.py|src/mobe/core/app/application/messaging/inbox_surface/queries\.py|src/mobe/core/app/application/messaging/inbox_surface/send\.py)$", r"provider_auth|provider\.auth\.|provider-auth"),
-    (r"^src/mobe/core/app/shutdown/steps\.py$", r"provider_auth"),
-    # The same startup phase name, moved into the shared phase enum (#26); only
-    # that one member line, whose value the daemon emits unchanged.
-    (r"^(?:src/mobe/kernel/impl/contracts/daemon/daemon_diagnostics\.py)$", r'^\s*RESTORE_PROVIDER_AUTH = "restore-provider-auth"$'),
     # alert.py's shared notify_owner docstring names the provider-auth
     # relogin feature as its first reuse caller.
     (r"^src/mobe/core/app/autoupdate/alert\.py$", r"provider-auth"),

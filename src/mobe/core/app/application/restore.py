@@ -817,7 +817,6 @@ class _RestoreMixin(_RestoreRoundMixin):
         self._restore_step(self._restore_harnesses, DaemonStartupPhase.RESTORE_HARNESSES)
         self._restore_step(self._settle_harness_restore, DaemonStartupPhase.RESTORE_HARNESSES)
         self._wait_for_workers([adapters])
-        self._restore_step(self._restore_provider_auth, DaemonStartupPhase.RESTORE_PROVIDER_AUTH)
         if self.stop_event.is_set():
             return
         for error in self._cell_reconcile_barrier.open():
@@ -834,18 +833,6 @@ class _RestoreMixin(_RestoreRoundMixin):
         if discover is not None and not self.stop_event.is_set():
             self._organization_discovery_after_restore = None
             discover()
-
-    def _restore_provider_auth(self) -> None:
-        """Re-open broken provider-auth episodes after a daemon restart.
-
-        追加 1 ①: the dispatch mark blocks the failures that would re-trigger
-        a relogin flow, so restore is the bounded re-trigger point.  The
-        coordinator reconciles first — a credential fixed while the daemon
-        was down is a recovery, not a new flow.
-        """
-
-        if self._provider_auth is not None:
-            self._provider_auth.resume_after_restore()
 
     def _submit_restore_wake(
         self, actor: str | None = None, *, reason: str = "scan"

@@ -371,27 +371,6 @@
       "method": "get",
       "call": "self._queue.get()",
       "reason": "Existing call predates the 2026-10-20 bounded-wait gate; migrate it to a bounded or nonblocking protocol."
-    },
-    {
-      "path": "src/mobe/core/edge/adapters/provider/provider_auth/actor/_authority.py",
-      "line": 478,
-      "method": "wait",
-      "call": "self._retry_condition.wait()",
-      "reason": "Existing call predates the 2026-10-20 bounded-wait gate; migrate it to a bounded or nonblocking protocol."
-    },
-    {
-      "path": "src/mobe/core/edge/adapters/provider/provider_auth/helper.py",
-      "line": 167,
-      "method": "wait",
-      "call": "process.wait()",
-      "reason": "Existing call predates the 2026-10-20 bounded-wait gate; migrate it to a bounded or nonblocking protocol."
-    },
-    {
-      "path": "src/mobe/core/edge/adapters/provider/provider_auth/helper.py",
-      "line": 215,
-      "method": "wait",
-      "call": "process.wait()",
-      "reason": "Existing call predates the 2026-10-20 bounded-wait gate; migrate it to a bounded or nonblocking protocol."
     }
   ]
 }

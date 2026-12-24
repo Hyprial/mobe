@@ -950,10 +950,6 @@ class _ShutdownMixin:
         self._log("warn", "daemon", "agent.blocked.notice", idempotencyKey=idempotency_key, text=text)
         return SimpleNamespace(delivered=True)
 
-    def _provider_auth_notifier(self, text: str, *, idempotency_key: str) -> Any:
-        self._log("warn", "daemon", "provider_auth.notice", idempotencyKey=idempotency_key, text=text)
-        return SimpleNamespace(delivered=True)
-
     def _report_legacy_agent_home(self, actor: str, reason: str) -> None:
         """Emit the legacy fallback once for each actor in this daemon epoch."""
 

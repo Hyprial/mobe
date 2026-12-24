@@ -367,7 +367,7 @@ def test_a_restore_step_that_collapses_leaves_the_daemon_serving(
         raise RuntimeError("synthetic restore collapse")
 
     monkeypatch.setattr(app, step, collapsing_restore)
-    monkeypatch.setattr(app, "_restore_provider_auth", settled.set)
+    monkeypatch.setattr(app, "_start_held_reminder", settled.set)
     try:
         blocked.release.set()
         assert settled.wait(10.0), "the steps after the collapsed one never ran"

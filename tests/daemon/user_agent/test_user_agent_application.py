@@ -169,7 +169,6 @@ def test_owner_agent_inventory_and_routines_after_restore(
     for name in (
         "_restore_adapters",
         "_restore_harnesses",
-        "_restore_provider_auth",
         "_start_maintenance_scheduler",
         "_start_held_reminder",
     ):

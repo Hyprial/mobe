@@ -239,15 +239,6 @@ def close_harnesses_before_agent_domains(
         preserve_dependencies=True,
     ):
         application._member_terminal_connector = None
-    provider_auth = getattr(application, "_provider_auth", None)
-    if provider_auth is not None and close_result(
-        steps,
-        lambda: provider_auth.close(5.0),
-        "provider-auth",
-        "provider auth authority did not drain",
-        preserve_dependencies=True,
-    ):
-        application._provider_auth = None
     domains = application._agent_session_domains
     if domains is not None and close_result(
         steps,

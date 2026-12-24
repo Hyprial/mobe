@@ -294,7 +294,6 @@ class Scenario:
         harness_close, _ = _method(self.source, "_close_harnesses_before_agent_domains")
         self.app._close_harnesses_before_agent_domains = lambda **kwargs: harness_close(self.app, **kwargs)
         self.close_final = lambda: close_method(self.app, final=True)
-        self.app._provider_auth = None
         self.app._agent_session_domains = None
 
 

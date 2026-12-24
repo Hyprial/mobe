@@ -71,7 +71,6 @@ KNOWN_NON_HOLDERS = (
     "core/domain/cells/kinds/org/mesh.py",
     "core/domain/pac/held_reminder/core.py",
     "core/domain/cells/kinds/agent/actor/_core.py",
-    "core/edge/adapters/provider/provider_auth/actor/_authority.py",
     "core/domain/pac/routine/execution/coordinator/__init__.py",
     "core/domain/pac/routine/execution/service.py",
     "core/runtime/harness/carrier/interactive_carrier_runtime.py",

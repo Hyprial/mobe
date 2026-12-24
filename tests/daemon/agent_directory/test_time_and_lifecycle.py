@@ -62,7 +62,7 @@ def test_daemon_close_stops_the_worker(golden_daemon):
 
 def test_restore_completion_starts_the_owner_once(golden_daemon, monkeypatch):
     app = golden_daemon().app
-    for name in ("_restore_adapters", "_restore_harnesses", "_restore_provider_auth",
+    for name in ("_restore_adapters", "_restore_harnesses",
                  "_start_maintenance_scheduler", "_start_held_reminder"):
         monkeypatch.setattr(app, name, lambda: None)
     assert getattr(app, "_agent_directory", None) is None
