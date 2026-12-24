@@ -1,0 +1,31 @@
+# Temporary, branch test/mac-gate only, never merged. What a hosted Mac offers for the pre-release checks: system integrity
+# protection, library validation, a login session with launchd, a visible desktop, memory. No secrets, no product install.
+name: mac-gate-facts
+on:
+  push:
+    branches: [test/mac-gate]
+    paths: [.github/workflows/mac-gate-facts.yml]
+permissions:
+  contents: read
+jobs:
+  facts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 6
+    steps:
+      - shell: bash
+        run: |
+          set -uo pipefail
+          { echo "### ${{ matrix.os }}"; echo '```'
+          sw_vers | tr '\n' ' '; uname -m; csrutil status; csrutil authenticated-root status
+          echo "cpus $(sysctl -n hw.ncpu) memory $(( $(sysctl -n hw.memsize) / 1073741824 )) GB"; df -h / | tail -1
+          echo "gui session: $(launchctl print "gui/$(id -u)" > /dev/null 2>&1 && echo yes || echo no); console user $(stat -f %Su /dev/console | sed "s/$(id -un)/same/")"
+          screencapture -x /tmp/s.png; echo "screenshot exit $? size $(stat -f %z /tmp/s.png 2>/dev/null)"
+          osascript -e 'tell application "System Events" to get name of first process whose frontmost is true' > /dev/null 2>&1; echo "ui scripting exit $?"
+          mkdir -p /tmp/lv; cd /tmp/lv
+          printf 'int f(void){return 7;}\n' > l.c; printf '#include <dlfcn.h>\n#include <stdio.h>\nint main(void){void*h=dlopen("/tmp/lv/l.dylib",2);puts(h?"library validation NOT enforced":dlerror());return h?0:1;}\n' > m.c
+          clang -dynamiclib l.c -o l.dylib; clang m.c -o m; codesign -f -s - l.dylib; codesign -f -s - -o runtime,library m; ./m; echo "exit $?"
+          echo '```'; } 2>&1 | cut -c1-220 | tee -a "$GITHUB_STEP_SUMMARY"
