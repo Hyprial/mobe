@@ -536,7 +536,7 @@ export interface OrgGateway {
   ): Promise<OrgResult<OrgSummary>>;
   configureAuthorities?(orgId: string, change: AuthorityChange): Promise<OrgResult>;
   setRequestPolicy?(orgId: string, accept: boolean): Promise<OrgResult<OrgRequestPolicyView>>;
-  refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean }): Promise<OrgResult>;
+  refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean; readonly listOnly?: boolean }): Promise<OrgResult>;
   /**
    * 只读取指定组织的明细并合并缓存；不改变当前组织或列表。
    * 切换查看对象时由页面显式调用，绝不自动调用 org.fetch。

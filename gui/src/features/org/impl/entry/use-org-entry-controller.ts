@@ -96,9 +96,9 @@ function useDialogModes(): readonly OrgDialogMode[] {
   return modes;
 }
 
-export function useJoinOrCreate(shell: OrgEntryShell): (() => void) | undefined {
+export function useJoinOrCreate(shell: OrgEntryShell, entry: 'org-dialog' | 'org-join-dialog' = 'org-dialog'): (() => void) | undefined {
   const modes = useDialogModes();
-  return modes.length > 0 ? () => shell.openPopover('org-dialog') : undefined;
+  return modes.length > 0 ? () => shell.openPopover(entry) : undefined;
 }
 
 export interface OrgPillController {
@@ -122,7 +122,7 @@ export function useCurrentInviteOrg(currentOrgId: string | null): OrgSummary | n
 export function useOrgPill(shell: OrgEntryShell): OrgPillController {
   const domain = useOrgDomain();
   const expanded = shell.popover === 'org-switcher';
-  const { phase, join } = useMembershipRecheck(shell, useJoinOrCreate(shell));
+  const { phase, join } = useMembershipRecheck(shell, useJoinOrCreate(shell, 'org-join-dialog'));
   const model = orgPillModel(domain.snapshot, shell.currentOrgId);
   const checking = model.status === 'none' && phase !== 'idle';
   return {
@@ -163,7 +163,7 @@ export function useOrgSwitcher(shell: OrgEntryShell, manage: boolean, roster: bo
       shell.closePopover();
       shell.navigate({ page: 'org-manage', orgId });
     } : undefined,
-    onJoinOrCreate: useJoinOrCreate(shell),
+    onJoinOrCreate: useJoinOrCreate(shell, 'org-join-dialog'),
   };
 }
 
@@ -203,6 +203,7 @@ export interface OrgDialogOutcome {
   readonly tone: 'error' | 'unknown';
   readonly text: string;
   readonly next?: string;
+  readonly reviewMembership?: boolean;
 }
 
 type RequestContinuation =
@@ -362,7 +363,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, i
     if (shell.route?.page !== 'group-new') shell.navigate({ page: 'org', orgId: org.id });
   }, [shell]);
 
-  const settle = (result: OrgResult<OrgSummary>, verb: string, lastStep: JoinStep | null): void => {
+  const settle = (result: OrgResult<OrgSummary>, verb: string, lastStep: JoinStep | null, verified: boolean): void => {
     if (result.kind === 'ok') {
       createIntent.current = null;
       finish(result.value, verb);
@@ -375,7 +376,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, i
     }
     if (result.kind === 'failed' && result.unknown) {
       setProgress(null);
-      setOutcome({ tone: 'unknown', text: result.message });
+      setOutcome({ tone: 'unknown', text: result.message, reviewMembership: verified });
       return;
     }
     const known = result.kind === 'failed' && result.code ? JOIN_FAILURES[result.code] : undefined;
@@ -408,11 +409,11 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, i
         setProgress(null);
         return;
       }
-      settle(result, verb, joining ? lastStep : null);
+      settle(result, verb, joining ? lastStep : null, kind === 'verified');
     } catch {
       if (alive.current && (!joining || round.current === id)) {
         setProgress(null);
-        setOutcome({ tone: 'unknown', text: joining ? ORG_COPY.joinUnknown : ORG_COPY.createUnknown });
+        setOutcome({ tone: 'unknown', text: joining ? ORG_COPY.joinUnknown : ORG_COPY.createUnknown, reviewMembership: kind === 'verified' });
       }
     } finally {
       inFlight.current = false;
@@ -531,6 +532,24 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, i
     }
   };
 
+  const reviewMembership = async () => {
+    if (busy || checking || !outcome?.reviewMembership || !domain.guard('核对组织列表', 'refresh')) return;
+    const id = round.current;
+    setChecking(true);
+    try {
+      const result = await domain.gateway.refresh(null, { listOnly: true });
+      if (!alive.current || round.current !== id) return;
+      if (result.kind !== 'ok' || !domain.currentSnapshot().orgs?.length) {
+        setOutcome({ ...outcome, next: result.kind === 'ok' ? '组织列表为空，请稍后再次核对。' : '读取组织列表失败，请稍后再次核对。' });
+        return;
+      }
+      shell.closePopover();
+      shell.openPopover('org-switcher');
+    } finally {
+      if (alive.current && round.current === id) setChecking(false);
+    }
+  };
+
   const onSubmit = () => {
     if (inFlight.current || joined || checking || preview || checkUnavailable) return;
     if (mode === 'request') {
@@ -622,11 +641,17 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, i
     onSubmit,
     onRecheck: () => {
       if (mode === 'request' && continuation) void submitRequest(continuation.address);
+      else if (mode === 'join' && outcome?.reviewMembership) void reviewMembership();
     },
     onClose: () => {
       discard();
-      if (joined) finish(joined, '已加入组织');
-      else shell.closePopover();
+      if (joined && mode === 'request') {
+        finish(joined, '已加入组织');
+        return;
+      }
+      if (joined) shell.setCurrentOrgId(joined.id);
+      shell.closePopover();
+      if (joined || initialMode === 'join') domain.orgTrigger?.current?.focus({ preventScroll: true });
     },
   };
 }
