@@ -79,7 +79,9 @@ class ArrivalIndex:
         self._lock = threading.RLock()
         self._db = sqlite3.connect(path, check_same_thread=False, timeout=5.0)
         self._db.execute("PRAGMA journal_mode=WAL")
-        self._db.execute("PRAGMA synchronous=FULL")
+        self._db.execute(
+            "PRAGMA synchronous=FULL -- durability: FULL -- what is handled must not come again after a power cut"
+        )
         self._db.executescript(_SCHEMA)
         with self._transaction() as db:
             db.execute("DELETE FROM entries WHERE kind = ''")
