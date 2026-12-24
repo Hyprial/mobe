@@ -126070,7 +126070,7 @@
             "resourcePaths": [
               {
                 "kind": "file",
-                "path": "/tmp/report.pdf"
+                "path": "report.pdf"
               }
             ],
             "route": "main"
