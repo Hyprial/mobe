@@ -68,6 +68,8 @@ def test_asking_in_a_folder_the_user_named_is_refused_as_today(workspace):
     spec, kwargs = workspace
     with pytest.raises(ValueError, match="requires explicit --approve trust"):
         prepare_pi_terminal(without_approval(spec), permissions="ask", **kwargs)
+    with pytest.raises(ValueError, match=r"Run: `mobe agent start pi .* -- --approve"):
+        prepare_pi_terminal(without_approval(spec), permissions="ask", **kwargs)
     typed = prepare_pi_terminal(spec, permissions="ask", **kwargs)
     assert typed.argv == prepare_pi_terminal(spec, **kwargs).argv
 

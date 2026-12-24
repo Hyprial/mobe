@@ -10,6 +10,7 @@ import pytest
 
 from mobe.core.edge.adapters.harness.codex import CodexAgentHomeError
 from mobe.core.edge.adapters.harness.codex.launch import _validate_codex_native_load, build_codex_launch_inputs
+from mobe.core.edge.adapters.harness.codex.launch.inputs import trust_ahead
 from mobe.kernel import HarnessLaunchSpec
 from tests.daemon.harnesses.codex.launch.test_launch_inputs import _responses_for
 from tests.daemon.harnesses.codex.launch.test_member_terminals import prepare
@@ -108,6 +109,32 @@ def test_a_workspace_that_gains_project_settings_loses_trust_at_the_next_launch(
     second = member(root, permissions="ask", mobe_workspace=True)
     assert "projects" not in {**config(second.server_argv), **config(second.tui_argv)}
     assert second.trust_question_expected is True
+
+
+@pytest.mark.parametrize("resume", [None, "thread-1"], ids=["start", "resume"])
+def test_no_ask_is_refused_in_a_named_folder_with_codex_settings(root, resume):
+    assert member(root, permissions="no-ask-any", resume=resume)
+    (root / ".codex").mkdir()
+    with pytest.raises(ValueError, match="has its own Codex settings.*Let this member ask"):
+        member(root, permissions="no-ask-any", resume=resume)
+    assert member(root, permissions="ask", resume=resume).trust_question_expected is True
+    assert member(root, resume=resume)
+
+
+def test_the_refusal_covers_every_folder_codex_loads_settings_from(tmp_path):
+    main, tree = tmp_path / "main", tmp_path / "tree"
+    inner = tree / "inner"
+    inner.mkdir(parents=True)
+    (tmp_path / ".codex").mkdir()
+    assert trust_ahead(inner, permissions="no-ask-any", mobe_workspace=False) is True
+    (main / ".git" / "worktrees" / "tree").mkdir(parents=True)
+    (tree / ".git").write_text(f"gitdir: {main / '.git' / 'worktrees' / 'tree'}\n")
+    assert trust_ahead(inner, permissions="no-ask-any", mobe_workspace=False) is True
+    for folder in (main, tree):
+        (folder / ".codex").mkdir()
+        with pytest.raises(ValueError, match="has its own Codex settings"):
+            trust_ahead(inner, permissions="no-ask-any", mobe_workspace=False)
+        (folder / ".codex").rmdir()
 
 
 def test_only_member_terminals_accept_the_policy_inputs(root):

@@ -7,6 +7,11 @@ Decision record (hc-only step 2, #2463, 2026-12-24):
 - Trust turns on the project's ``.codex`` (config, hooks, command rules).  Under
   ``ask`` the folder is trusted ahead of time only when mobe made it and it has
   no ``.codex``, judged at every launch (t1rd, 2026-12-24).
+- ``no-ask-any`` is refused in a folder the user named when a ``.codex`` that
+  Codex would load exists there: until it is measured that project hooks stay in
+  the sandbox, trust could run more than the member may (t1rd, 2026-12-24).
+  Codex looks from the Git root down to the folder, and for a worktree also in
+  the main checkout.
 - Under ``never`` Codex refuses MCP calls that need approval.  codex-cli 0.162.1
   was measured to refuse them even with this key set to ``approve``; the current
   upstream source accepts them.  Measure the installed version before use.
@@ -101,9 +106,33 @@ def workspace_trust(cwd: Path) -> dict[str, object]:
     return {"projects": {str(workspace): {"trust_level": "trusted"}}}
 
 
+def _project_settings(cwd: Path) -> Path | None:
+    """The first ``.codex`` that trusting *cwd* could activate."""
+
+    workspace = Path(cwd).resolve(strict=True)
+    chain = (workspace, *workspace.parents)
+    root = next((folder for folder in chain if os.path.lexists(folder / ".git")), workspace)
+    folders = [folder for folder in chain if folder.is_relative_to(root)]
+    pointer = root / ".git"
+    if pointer.is_file():
+        target = pointer.read_text(encoding="utf-8").strip().removeprefix("gitdir:").strip()
+        git_dir = (root / target).resolve()
+        if git_dir.parent.name == "worktrees":
+            folders.append(git_dir.parents[2])
+    return next((folder / ".codex" for folder in folders if os.path.lexists(folder / ".codex")), None)
+
+
 def trust_ahead(cwd: Path, *, permissions: str | None, mobe_workspace: bool) -> bool:
     """Whether a member launch may answer Codex's trust question for the user."""
 
+    if permissions == "no-ask-any" and not mobe_workspace:
+        settings = _project_settings(cwd)
+        if settings is not None:
+            raise ValueError(
+                f"Codex cannot run without asking here, because this project has its own Codex settings: {settings}. "
+                "Their hooks and command rules could run outside the sandbox. "
+                "Let this member ask, or choose a folder without .codex."
+            )
     if permissions != "ask":
         return permissions is not None
     return mobe_workspace and not os.path.lexists(Path(cwd).resolve(strict=True) / ".codex")
