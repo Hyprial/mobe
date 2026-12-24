@@ -9,11 +9,13 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
+from mobe.error.codes import HARNESS_START_FAILED
+
 __all__ = [
     "STDERR_TAIL_BYTES",
     "STDERR_TAIL_LINES",
     "STDERR_TRUNCATION_MARKER",
-    "HarnessStartError",
+    "HarnessStartError", "SdkNotDownloadedError", "sdk_not_downloaded_reason",
     "summarize_stderr",
 ]
 
@@ -57,6 +59,21 @@ class HarnessStartError(RuntimeError):
         if stderr_tail:
             message += f"\nRecent stderr:\n{stderr_tail}"
         super().__init__(message)
+
+
+class SdkNotDownloadedError(RuntimeError):
+    """The SDK is confirmed missing at the start limit (#2237); the text holds no program output."""
+
+    code = HARNESS_START_FAILED
+    permanent_start_failure = True
+    final_start_failure = True
+    MARK = "Claude SDK 没下完"
+
+
+def sdk_not_downloaded_reason(error: str) -> str | None:
+    """The text of ``SdkNotDownloadedError`` in a recorded failure, else ``None``."""
+    text = error.removeprefix(f"harness.ensure failed: {HARNESS_START_FAILED}: ")
+    return text if text.startswith(SdkNotDownloadedError.MARK) else None
 
 
 def summarize_stderr(

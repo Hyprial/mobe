@@ -57,6 +57,7 @@ import type { MethodAccess } from '../../../../client';
 export { AGENTS_CLIENT_METHODS, type AgentsClient } from './client';
 import {
   AgentRequestError,
+  startFailureText,
   toAgentRequestError,
   type AgentCreateInput,
   type AgentCreateOutcome,
@@ -448,9 +449,7 @@ function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
       && typeof (row.startupFailure as { operationId?: unknown }).operationId === 'string'
       ? { startupFailure: {
         operationId: (row.startupFailure as { operationId: string }).operationId,
-        message: String((row.startupFailure as { message?: unknown }).message ?? '').includes('configured Pi model')
-          ? '启动失败：未找到所选模型，请修改模型配置后重新启动。'
-          : '启动失败：运行程序未就绪，请检查配置后重新启动。',
+        message: startFailureText((row.startupFailure as { message?: unknown }).message),
       } } : {}),
     cwd: asNullableString(row.cwd),
     homeMtimeMs: activityHintNumber(row.activityHints, 'agentHomeMtimeMs'),

@@ -26,6 +26,7 @@ from mobe.core.app.composition.events import CorrelatedDomainEvents
 from mobe.core.app.composition.harness_ports import HarnessPortClient
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness.actor import HarnessRuntimeActor
+from mobe.core.runtime.ports.interface import SdkNotDownloadedError
 from mobe.kernel import StateDatabase
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import (
     _cell,
@@ -119,6 +120,24 @@ def test_a_policy_restart_whose_starts_fail_keeps_a_restorable_launch_intent(
     broken = _break(launcher, monkeypatch)
     _set_rules(app, "foo", allow=allow, deny=[*deny, _EXTRA_DENY])
     _keeps_intent_after_failed_restart(app, launcher, broken, cell.cell_id)
+
+
+def test_a_restart_without_the_sdk_records_the_whole_command(
+    real_rig: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, launcher = real_rig
+    cell = _started_with_template(app)
+    allow, deny = _template_rules()
+    text = f"{SdkNotDownloadedError.MARK}\n{'x' * 600} --version"
+
+    def failing(_spec: Any) -> Any:
+        raise SdkNotDownloadedError(text)
+
+    monkeypatch.setattr(launcher, "start", failing)
+    _set_rules(app, "foo", allow=allow, deny=[*deny, _EXTRA_DENY])
+    wait_until(lambda: (member := _member(app, cell.cell_id)) is not None
+               and member.last_error is not None, timeout=30.0)
+    assert text in _member(app, cell.cell_id).last_error
 
 
 def test_a_first_compose_ensure_whose_starts_fail_keeps_a_restorable_launch_intent(

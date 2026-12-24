@@ -37,6 +37,7 @@ class PortCommandRejected:
     code: str
     detail: str
     admission: PortAdmission | None = None
+    final: bool = False
 
 
 CommandT = TypeVar("CommandT", contravariant=True)
