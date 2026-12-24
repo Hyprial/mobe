@@ -3,12 +3,15 @@
 import re
 import shlex
 import shutil
+from types import SimpleNamespace
 
 import pytest
 import typer
 
-from mobe.cli.commands.agent.runtime.start import start
+from mobe.cli.commands.agent.runtime.start import _request_start, start
+from mobe.cli.commands.agent.model import configure
 from mobe.core.app.composition.harness_ports import HarnessPortClient
+from mobe.core.app.terminals.connector.agy import prepare_agy_member
 from mobe.kernel import DaemonRequestError, HarnessLaunchSpec
 
 
@@ -56,4 +59,73 @@ def test_the_parser_reads_the_command_for_a_saved_program_that_is_gone(
     read = context.params
     assert (read["harness_kind"], read["name"], read["member"]) == (harness, "worker", read_member)
     assert not context.args
+    assert text.index("stops every member") < text.index("mobe agent stop") and "new conversation" in text
+
+
+class _Refused(Exception):
+    def __init__(self, code, message, data=None):
+        super().__init__(message)
+        self.code, self.data = code, data
+
+
+def _cli_refusal(member, status):
+    """What `mobe agent start` answers when the daemon refuses another model than the saved one."""
+
+    def request(method, params, **_):
+        if method == "agent.model.status":
+            return status()
+        raise _Refused("MODEL_COMBINATION_UNSUPPORTED", "Saved model differs.",
+                       {"phase": "admission", "reason": "model-mismatch"})
+
+    services = SimpleNamespace(CliError=_Refused, runtime=SimpleNamespace(request=request))
+    params = {"name": "worker", "harness": "pi", "model": "other/model", **({"member": member} if member else {})}
+    with pytest.raises(_Refused) as refused:
+        _request_start(services, "agent.start", params, ignore_stored_args=False)
+    return str(refused.value)
+
+
+@pytest.mark.parametrize("member", [None, "review"])
+def test_the_parser_reads_the_command_that_changes_the_saved_model(member):
+    text = _cli_refusal(member, lambda: {
+        "binding": {"bindingRevision": 3, "configuration": {"harness": "pi", "model": "group/work"}},
+        "cell": {"revision": 7},
+    })
+
+    assert text.startswith("Saved model differs. Leave out --model to use the saved model. "), text
+    line, = re.findall(r"'(mobe agent [^']+)'", text)
+    command = typer.Typer()
+    command.command("configure")(configure)
+    read = typer.main.get_command(command).make_context("configure", shlex.split(line)[4:]).params
+    assert (read["name"], read["harness"], read["model"], read["member"]) == ("worker", "pi", "other/model", member)
+    assert (read["binding_revision"], read["cell_revision"]) == (3, 7)
+    assert read["operation_id"] and read["connection"] is None
+
+
+def test_an_unreadable_saved_state_still_says_what_to_do():
+    def unreadable():
+        raise RuntimeError("no answer")
+
+    text = _cli_refusal("review", unreadable)
+
+    assert "Leave out --model" in text and "'mobe agent model status worker --member review'" in text
+
+
+@pytest.mark.parametrize("member", [None, "review"])
+def test_the_parser_reads_the_commands_for_agy_arguments(monkeypatch, tmp_path, member):
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: name)
+    spec = HarnessLaunchSpec("agy", "worker", True, member=member, command=("/opt/agy", "--extra"))
+
+    with pytest.raises(ValueError) as refused:
+        prepare_agy_member(spec, member=member or "worker", channel=None, context=None,
+                           environment={"MOBE_AGENT_DIR": str(tmp_path)}, cwd=tmp_path, session_ref="s",
+                           directory=tmp_path / "launch")
+
+    text = str(refused.value)
+    assert "install" not in text
+    stop, line = re.findall(r"'(mobe agent [^']+)'", text)
+    assert stop == "mobe agent stop worker"
+    app = typer.Typer()
+    app.command("start", context_settings={"allow_extra_args": True, "ignore_unknown_options": True})(start)
+    read = typer.main.get_command(app).make_context("start", shlex.split(line)[3:]).params
+    assert (read["harness_kind"], read["name"], read["member"]) == ("agy", "worker", member)
     assert text.index("stops every member") < text.index("mobe agent stop") and "new conversation" in text

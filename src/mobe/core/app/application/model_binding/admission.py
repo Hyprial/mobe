@@ -95,8 +95,12 @@ def select(app, spec, *, allow_unpinned=False):
     if config.harness != spec.harness or spec.model_provider is not None:
         refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "runtime-option")
     if spec.model is not None and spec.model != config.model:
-        refuse(codes.MODEL_RESUME_MISMATCH if spec.model_binding else codes.MODEL_COMBINATION_UNSUPPORTED,
-               "admission", "model-mismatch")
+        if spec.model_binding:
+            refuse(codes.MODEL_RESUME_MISMATCH, "admission", "model-mismatch")
+        refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "model-mismatch",
+               f"This member's saved model is the Magpie model {config.model}; it cannot be started with "
+               f"{spec.model}. To use the saved model, start it again without choosing a model. To start it with "
+               f"{spec.model}, change the saved model first, then start it again.")
     validate_cell(app, agent, member, binding)
     return binding
 
