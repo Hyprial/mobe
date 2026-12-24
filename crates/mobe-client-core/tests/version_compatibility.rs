@@ -491,6 +491,25 @@ fn a_preview_that_names_a_read_does_not_disable_that_read() {
 }
 
 #[test]
+fn a_bad_preview_does_not_disable_the_group_it_wrongly_names() {
+    let mut methods = confirmation_group();
+    let mut bad = preview_method("bad.preview");
+    bad.mutates = true;
+    bad.preview_of = Some("agent.destroy.preview".into());
+    bad.revision = compute_method_revision(&bad).unwrap().0;
+    methods.push(bad);
+    methods.push(execute_method("bad.execute", "bad.preview"));
+    let descriptor = validated(methods);
+    assert_eq!(
+        descriptor.incompatible_methods(),
+        vec!["bad.execute", "bad.preview"]
+    );
+    assert!(descriptor.is_readable("agent.destroy.preview"));
+    assert!(descriptor.is_writable("agent.destroy"));
+    assert!(descriptor.is_writable("agent.cleanup"));
+}
+
+#[test]
 fn one_preview_disables_all_execute_methods_for_initial_revision_skew() {
     let valid = validated(confirmation_group());
     assert!(valid.is_readable("agent.destroy.preview"));

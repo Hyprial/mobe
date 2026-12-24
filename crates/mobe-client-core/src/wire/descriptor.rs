@@ -413,7 +413,8 @@ impl ValidatedDescriptor {
         let mut invalid_confirmations = BTreeSet::new();
         for m in methods.values() {
             if let Some(preview) = m.preview_of.as_deref().and_then(|name| methods.get(name)) {
-                let linked = preview.confirmation.as_deref() == Some("preview")
+                let linked = m.confirmation.as_deref() != Some("preview")
+                    && preview.confirmation.as_deref() == Some("preview")
                     && (m.confirmation.as_deref() == Some("execute") || m.mutates);
                 if linked {
                     link_confirmation_methods(&mut preview_pairs, &m.name, &preview.name);
