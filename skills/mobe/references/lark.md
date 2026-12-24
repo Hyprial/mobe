@@ -9,7 +9,6 @@ Use a signed-in, serving mobe home and an existing agent that can respond. Confi
    ```text
    mobe adapter route add ADAPTER ROUTE=NATIVE_CHAT_ID --default
    mobe adapter route list ADAPTER --json
-   mobe message send --from USER_URI --route ROUTE --file REPORT.pdf --json 'Report ready.'
    ```
 
 4. Bind inbound delivery to the selected agent. Read `mobe agent cell show AGENT --json` and note the returned `cell.revision`. In a new `CELL.json` fragment, copy `members` and `params` from `cell`, preserving existing entries. Append `{"ref":"lark","role":"adapter"}` to `members` using a free member ref (here `lark`). In `params["cell.members"]`, add the matching entry `"lark": {"adapter":"ADAPTER"}` with the actual adapter name. Do not copy read-only fields or the output envelope into the fragment. An adapter must not be claimed by two agents' cells.

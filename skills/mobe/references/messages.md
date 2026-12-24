@@ -13,16 +13,6 @@ Always pass `--from USER_URI` from an operator shell: without it, `send` uses th
 
 The reply returns only while both devices can read the organization's member list. If one cannot, the reply waits and is sent after recovery, up to 12 hours after it was written; the daemon log names the reason (`group.application.route`).
 
-## Send to a configured adapter route
-
-```text
-mobe message send --from USER_URI --route ROUTE_NAME --json 'Status update.'
-mobe message send --from USER_URI --route ROUTE_NAME --file report.pdf --image chart.png --json 'Quarterly report attached.'
-mobe message send --from USER_URI --route ROUTE_NAME --file report.pdf --json
-```
-
-Use `--route` to post text and/or files directly to a configured adapter route (such as a Lark group or DM listed by `mobe adapter route list ADAPTER --json`). Add `--adapter ADAPTER` when more than one configured adapter has a route with the same name. Inside a verified agent session, `--from` defaults to that session's agent; outside one, pass `--from USER_URI` (and optionally `--on-behalf-of LOCAL_AGENT`). `--route` does not take `--to`, `--conversation`, `--reply-to`, `--mention`, or `--topic`; `--summary` is not needed with `--route` and is ignored if given (not sent). When sending files without text, Lark posts a single attribution header line first (`转述自 ...`) followed by each attachment in order (files first, then images). On partial failure, resend only the items marked `not-sent` or `unattempted` (do not resend the whole message), and check the chat before resending any item marked `unknown`. On `SUBMIT_OUTCOME_UNKNOWN` with no receipt, check the chat and do not resend.
-
 ## Groups and mentions
 
 ```text
