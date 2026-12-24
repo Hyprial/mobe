@@ -3,7 +3,8 @@
 One move has one channel and one content key. Each direction is one unbroken
 sequence of blocks. Consecutive blocks of one kind form a message and ``last``
 ends it. A caller that hits ``MoveChannelBroken`` gives up the whole move; a new
-attempt needs a new operation ID.
+attempt needs a new operation ID. Both ends call ``close`` when the move ends,
+fails or is cancelled.
 """
 
 from __future__ import annotations
@@ -129,6 +130,10 @@ class MoveChannel(Protocol):
         """Confirm that the last received message is complete."""
         ...
 
+    def close(self) -> None:
+        """Drop the keys of this end, from any thread; every later use fails."""
+        ...
+
 
 class DeviceMovePort(Protocol):
     def check(self, device_id: str) -> OwnDevice: ...
@@ -138,7 +143,10 @@ class DeviceMovePort(Protocol):
         ...
 
     def accept(self, operation_id: str, offer: bytes) -> MoveChannel:
-        """Check the source and return the target end. The caller refuses an operation ID it has seen."""
+        """Check the source and return the target end, once per operation ID.
+
+        The caller stores the ID and refuses it after a restart.
+        """
         ...
 
 

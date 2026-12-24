@@ -352,6 +352,10 @@ func TestDMDeviceMoveRoundTrip(t *testing.T) {
 	stale := in
 	stale.Revision = "r0"
 	reject("another roster", b, "b", stale)
+	renamed := in
+	renamed.PeerDeviceID = "c"
+	reject("another source name", b, "b", renamed)
+	reject("another target name", b, "c", in)
 }
 
 func TestDMDeviceMoveRejects(t *testing.T) {

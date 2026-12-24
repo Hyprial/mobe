@@ -1,0 +1,237 @@
+"""One key per move: made after the check, bound to the move, and dropped by both ends when it is over."""
+
+from __future__ import annotations
+
+import base64
+from dataclasses import replace
+import logging
+from threading import Event, Thread
+from types import SimpleNamespace
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+import pytest
+
+from mobe.core.edge.adapters.teleport import DeviceMoves, channel, devices
+from mobe.core.runtime.ports import TailnetError
+from mobe.core.runtime.ports.interface import DeviceRosters, MoveChannelBroken, MoveRefused
+
+from .support import ALICE, BOB, BOBS, DESKTOP, LAPTOP, OPERATION, PHONE, KeyBox, connected, device, roster, row
+
+KEY = bytes(range(100, 132))
+PAYLOAD = base64.urlsafe_b64encode(KEY).decode().rstrip("=")
+FORMS = (PAYLOAD, base64.b64encode(KEY).decode().rstrip("="), KEY.hex(), repr(KEY)[2:-1])
+
+
+@pytest.fixture
+def fixed_key(monkeypatch) -> None:
+    monkeypatch.setattr(devices, "secrets", SimpleNamespace(token_bytes=lambda size: KEY[:size]))
+
+
+def held_keys(*roots) -> list:
+    """Every key or cipher that ``roots`` can reach, without looking into the test's own key port."""
+    found, seen, queue = [], set(), list(roots)
+    while queue:
+        item = queue.pop()
+        if id(item) in seen or isinstance(item, (KeyBox, type)) or callable(item):
+            continue
+        seen.add(id(item))
+        if isinstance(item, AESGCM) or (isinstance(item, (bytes, str)) and item and (item == KEY or PAYLOAD in str(item))):
+            found.append(item)
+        elif isinstance(item, dict):
+            queue.extend(item.values())
+        elif isinstance(item, (list, tuple, set)):
+            queue.extend(item)
+        elif hasattr(item, "__dict__"):
+            queue.extend(vars(item).values())
+    return found
+
+
+def raised_values(error: BaseException) -> list:
+    """The locals of every frame of the adapter that the raised error still refers to."""
+    values, trace = [error.__context__, error.__cause__], error.__traceback__
+    while trace is not None:
+        if trace.tb_frame.f_globals["__name__"].startswith(devices.__package__):
+            values.extend(trace.tb_frame.f_locals.values())
+        trace = trace.tb_next
+    assert len(values) > 2
+    return values
+
+
+def assert_closed(end) -> None:
+    for action in (
+        lambda: end.seal("file", b"", last=True), lambda: end.open(b"x"), lambda: end.open_reply([]), end.finish,
+    ):
+        with pytest.raises(MoveChannelBroken):
+            action()
+
+
+def test_every_move_draws_its_own_key() -> None:
+    box = KeyBox()
+    moves = device(LAPTOP, box)
+    for number in range(5):
+        moves.offer(f"operation-{number}", DESKTOP)
+    moves.offer("operation-0", DESKTOP)
+    assert len(box.sealed) == len({params["payload"] for params in box.sealed}) == 6
+
+
+def test_one_offer_gives_the_target_one_channel(fixed_key) -> None:
+    box = KeyBox()
+    offer, source = device(LAPTOP, box).offer(OPERATION, DESKTOP)
+    target = device(DESKTOP, box)
+    first = target.accept(OPERATION, offer)
+    with pytest.raises(MoveChannelBroken) as caught:
+        target.accept(OPERATION, offer)
+    assert held_keys(caught.value.__traceback__.tb_next.tb_frame.f_locals["opened"]) == []
+    assert first.open(source.seal("file", b"one", last=True)).data == b"one"
+
+
+def test_a_failed_accept_does_not_use_up_the_operation() -> None:
+    box = KeyBox()
+    offer, _source = device(LAPTOP, box).offer(OPERATION, DESKTOP)
+    target = device(DESKTOP, box)
+    box.failure = TailnetError("later", code="BAD_REQUEST")
+    with pytest.raises(MoveChannelBroken):
+        target.accept(OPERATION, offer)
+    box.failure = None
+    assert target.accept(OPERATION, offer).peer.device_id == LAPTOP
+
+
+@pytest.mark.parametrize(("operation", "change"), [
+    ("operation-2", {}), (OPERATION, {"uid": BOB}), (OPERATION, {"device_id": PHONE}), (OPERATION, {"local_device_id": PHONE}),
+])
+def test_the_same_key_opens_nothing_for_another_move(operation, change) -> None:
+    source, target = connected()
+    sender = channel.EncryptedMoveChannel(KEY, OPERATION, source.peer, source=True)
+    wire = sender.seal("file", b"one", last=True)
+    assert channel.EncryptedMoveChannel(KEY, OPERATION, target.peer, source=False).open(wire).data == b"one"
+    other = channel.EncryptedMoveChannel(KEY, operation, replace(target.peer, **change), source=False)
+    with pytest.raises(MoveChannelBroken):
+        other.open(wire)
+
+
+def test_the_target_is_checked_before_a_key_exists(monkeypatch) -> None:
+    events = []
+
+    class Port(KeyBox):
+        def seal_move_key(self, params, *, deadline=None):
+            events.append("seal")
+            return super().seal_move_key(params, deadline=deadline)
+
+    def read(space_id=None):
+        events.append("check")
+        return DeviceRosters(ALICE, LAPTOP, True, True, (views[0],))
+
+    monkeypatch.setattr(devices, "secrets", SimpleNamespace(token_bytes=lambda size: events.append("key") or KEY[:size]))
+    views = [roster()]
+    moves = DeviceMoves(read, Port())
+    moves.check(DESKTOP)
+    moves.offer(OPERATION, DESKTOP)
+    assert events == ["check", "check", "key", "seal"]
+    events.clear()
+    with pytest.raises(MoveRefused):
+        moves.offer("operation-2", BOBS)
+    views[0] = roster(rows=(row(LAPTOP), row(PHONE)))
+    with pytest.raises(MoveRefused):
+        moves.offer("operation-3", DESKTOP)
+    assert events == ["check", "check"]
+
+
+@pytest.mark.parametrize("failure", [
+    TailnetError(f"request {PAYLOAD}", code="BAD_REQUEST"), TailnetError(PAYLOAD, code="PEER_UPGRADE_REQUIRED"),
+])
+def test_a_failed_handover_keeps_and_tells_no_key(fixed_key, caplog, failure) -> None:
+    caplog.set_level(logging.DEBUG)
+    box = KeyBox()
+    offer, _source = device(LAPTOP, box).offer(OPERATION, DESKTOP)
+    assert box.sealed[0]["payload"] == PAYLOAD
+    box.failure = failure
+    for action in (
+        lambda: device(LAPTOP, box).offer("operation-2", DESKTOP), lambda: device(DESKTOP, box).accept(OPERATION, offer),
+    ):
+        with pytest.raises((MoveRefused, MoveChannelBroken)) as caught:
+            action()
+        assert held_keys(*raised_values(caught.value)) == []
+        assert not any(form in str(caught.value) + repr(caught.value) + caplog.text for form in FORMS)
+
+
+def test_a_malformed_answer_keeps_no_key(fixed_key) -> None:
+    box = KeyBox()
+    box.seal_move_key = lambda params, *, deadline=None: {}
+    with pytest.raises(MoveRefused) as caught:
+        device(LAPTOP, box).offer(OPERATION, DESKTOP)
+    assert held_keys(*raised_values(caught.value)) == []
+
+
+def test_a_refused_binding_keeps_no_key(fixed_key) -> None:
+    box = KeyBox()
+    offer, _source = device(LAPTOP, box).offer(OPERATION, DESKTOP)
+    box.sealed[0]["binding"] = {**box.sealed[0]["binding"], "messageId": "other"}
+    with pytest.raises(MoveChannelBroken) as caught:
+        device(DESKTOP, box).accept(OPERATION, offer)
+    assert held_keys(*raised_values(caught.value)) == []
+
+
+@pytest.mark.parametrize("started", [False, True])
+def test_cancel_drops_the_key_at_both_ends(fixed_key, caplog, started) -> None:
+    caplog.set_level(logging.DEBUG)
+    source, target = connected()
+    if started:
+        target.open(source.seal("prepare", b"", last=True))
+        source.open(target.seal("ready", b"", last=True))
+    for end in (source, target):
+        parts = [part for part in (end._sending, end._receiving) if part is not None]
+        assert held_keys(end) and held_keys(*parts)
+        end.close()
+        end.close()
+        assert held_keys(end, *parts) == []
+        assert_closed(end)
+    assert not any(form in caplog.text for form in FORMS)
+
+
+@pytest.mark.parametrize("started", [False, True])
+def test_a_broken_channel_drops_the_key(fixed_key, started) -> None:
+    source, target = connected()
+    if started:
+        target.open(source.seal("prepare", b"", last=True))
+        source.open(target.seal("ready", b"", last=True))
+    for end in (source, target):
+        parts = [part for part in (end._sending, end._receiving) if part is not None]
+        with pytest.raises(MoveChannelBroken) as caught:
+            end.open(bytes(80))
+        assert held_keys(end, *parts, *raised_values(caught.value)) == []
+        assert_closed(end)
+
+
+def test_a_wrong_kind_in_the_first_block_drops_the_key(fixed_key, monkeypatch) -> None:
+    source, target = connected()
+    wire = source.seal("file", b"one", last=True)
+    monkeypatch.setattr(channel, "MAX_MOVE_BLOCKS", 0)
+    with pytest.raises(MoveChannelBroken) as caught:
+        target.open(wire)
+    assert held_keys(target, *raised_values(caught.value)) == []
+
+
+def test_cancel_does_not_wait_for_a_reply() -> None:
+    source, target = connected()
+    target.open(source.seal("prepare", b"", last=True))
+    reply = target.seal("ready", b"", last=True)
+    waiting, release, results = Event(), Event(), []
+
+    def replies():
+        waiting.set()
+        release.wait(5)
+        yield reply
+
+    def read() -> None:
+        try:
+            results.append(source.open_reply(replies()))
+        except MoveChannelBroken as error:
+            results.append(error)
+
+    reader = Thread(target=read)
+    reader.start()
+    assert waiting.wait(5)
+    source.close()
+    release.set()
+    reader.join(5)
+    assert [type(result) for result in results] == [MoveChannelBroken]

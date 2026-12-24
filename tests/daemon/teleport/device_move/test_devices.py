@@ -112,7 +112,9 @@ def test_the_target_checks_the_source_in_its_own_roster() -> None:
         device(DESKTOP, box, view=roster(revision="b" * 64)).accept(OPERATION, offer)
 
 
-@pytest.mark.parametrize("field", ["senderUid", "senderDeviceId", "recipientDeviceId", "conversationId", "digest"])
+@pytest.mark.parametrize("field", [
+    "senderUid", "recipientUid", "senderDeviceId", "recipientDeviceId", "messageId", "conversationId", "digest",
+])
 def test_an_opened_key_with_another_binding_is_refused(field) -> None:
     box = KeyBox()
     offer, _source = device(LAPTOP, box).offer(OPERATION, DESKTOP)

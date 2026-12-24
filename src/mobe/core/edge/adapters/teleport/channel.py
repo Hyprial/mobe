@@ -6,7 +6,11 @@
 # - The sequence number is not on the wire. The receiver uses the one it expects, so a missing, repeated or swapped
 #   block does not open. The sender cannot choose it either.
 # - The first block that opens fixes the peer's salt for the rest of the move.
-# - Every failure drops the keys. A lock keeps two threads from using one number.
+# - The user, the operation and both devices are part of the derivation, so another value of any of them gives another key.
+# - Every failure and close() drop the keys, and the cipher is cleared inside its holder too, because a raised error can
+#   still refer to that holder. Python cannot erase the bytes from memory.
+# - A lock keeps two threads from using one number. It is not held while a caller waits for a reply, so close() is
+#   never delayed by the network.
 """The two ends of one move's encrypted channel."""
 
 from __future__ import annotations
@@ -45,7 +49,7 @@ class _Direction:
     def __init__(self, secret: bytes, salt: bytes, context: bytes) -> None:
         self.salt = salt
         self._context = context
-        self._aead = AESGCM(HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=context).derive(secret))
+        self._aead: AESGCM | None = AESGCM(HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=context).derive(secret))
         self._next = 0
         self.open_kind: str | None = None
 
@@ -56,10 +60,17 @@ class _Direction:
         self._next += 1
         self.open_kind = None if last else kind
 
+    def drop(self) -> None:
+        self._aead = None
+
     def encrypt(self, header: bytes, data: bytes) -> bytes:
+        if self._aead is None:
+            raise MoveChannelBroken
         return self._aead.encrypt(self._next.to_bytes(12, "big"), data, self._context + header)
 
     def decrypt(self, header: bytes, box: bytes) -> bytes:
+        if self._aead is None:
+            raise MoveChannelBroken
         return self._aead.decrypt(self._next.to_bytes(12, "big"), box, self._context + header)
 
 
@@ -69,7 +80,7 @@ class EncryptedMoveChannel:
             raise MoveChannelBroken
         devices = (peer.local_device_id, peer.device_id) if source else (peer.device_id, peer.local_device_id)
         directions = ("to-target", "to-source") if source else ("to-source", "to-target")
-        outgoing, incoming = (_fields(_LABEL, name, operation_id, *devices) for name in directions)
+        outgoing, incoming = (_fields(_LABEL, name, operation_id, peer.uid, *devices) for name in directions)
         self._peer = peer
         self._lock = Lock()
         self._secret: bytes | None = secret
@@ -81,9 +92,16 @@ class EncryptedMoveChannel:
     def peer(self) -> OwnDevice:
         return self._peer
 
-    def _break(self) -> MoveChannelBroken:
+    def _break(self, *others: _Direction) -> MoveChannelBroken:
+        for direction in (self._sending, self._receiving, *others):
+            if direction is not None:
+                direction.drop()
         self._secret = self._sending = self._receiving = None
         return MoveChannelBroken()
+
+    def close(self) -> None:
+        with self._lock:
+            self._break()
 
     def seal(self, kind: str, data: bytes, *, last: bool) -> bytes:
         with self._lock:
@@ -124,18 +142,25 @@ class EncryptedMoveChannel:
         try:
             data = direction.decrypt(header, box)
         except InvalidTag:
+            if direction is not self._receiving:
+                direction.drop()
             return None
         return direction, MoveBlock(kind, data, bool(last))
 
     def open_reply(self, candidates: Iterable[bytes]) -> MoveBlock:
+        for wire in candidates:
+            with self._lock:
+                opened = self._try(wire)
+                if opened is None:
+                    continue
+                direction, block = opened
+                if not direction.fits(block.kind):
+                    raise self._break(direction)
+                direction.advance(block.kind, block.last)
+                self._receiving, self._secret = direction, None
+                return block
         with self._lock:
-            opened = next((found for wire in candidates if (found := self._try(wire)) is not None), None)
-            if opened is None or not opened[0].fits(opened[1].kind):
-                raise self._break()
-            self._receiving, block = opened
-            self._receiving.advance(block.kind, block.last)
-            self._secret = None
-            return block
+            raise self._break()
 
     def open(self, block: bytes) -> MoveBlock:
         return self.open_reply((block,))
