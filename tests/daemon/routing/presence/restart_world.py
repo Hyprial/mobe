@@ -11,6 +11,9 @@ to start.
   or is just being replaced.  ``host.silent = False`` lets it answer.
 - The Agent is made with ``agent.create``, as a user's is.  Only that gives it the
   settings folder from which a restore builds the environment of Pi and Codex.
+  A daemon answers it only with its runtime (inbox, harnesses, presence), so an
+  earlier daemon over the same home makes it and ends before the case begins.
+- A World whose set-up fails closes what it opened.
 - ``World.reopen`` ends the daemon and builds a new one over the same home.  The
   terminal host stays as it is, as at a real daemon restart.
 - ``WAIT_SECONDS`` is how long a case waits for an Agent before it says "never".
@@ -91,12 +94,25 @@ class World:
         self.events: list[tuple[str, dict]] = []
         self.timers: list[Timer] = []
         self.endpoint = hc_core_socket_path(home)
+        self.app: DaemonApplication | None = None
+        try:
+            self._create_the_agent()
+            self._declare_writer()
+        except BaseException:
+            self.close()
+            raise
+
+    def _create_the_agent(self) -> None:
         self.app = self._daemon()
+        self.app._start_runtime()
         self.app.handle("agent.create", {"name": "writer"})
+        self.reopen()
+
+    def _declare_writer(self) -> None:
         self.agent = self.app.agents.require("writer")
         command, args, work = self._program()
         self.row = HarnessLaunchSpec(
-            harness, "writer", False, member=member, session_ref=self.session, cwd=str(work),
+            self.harness, "writer", False, member=self.member, session_ref=self.session, cwd=str(work),
             command=(str(command),), args=args,
         )
         self.app.desired_state.upsert_harness(self.row)
@@ -283,8 +299,9 @@ class World:
                 stack.callback(host.close)
             for timer in self.timers:
                 stack.callback(timer.cancel)
-            stack.callback(self.app._close_home_lease)
-            stack.callback(self.app._close)
+            if self.app is not None:
+                stack.callback(self.app._close_home_lease)
+                stack.callback(self.app._close)
 
 
 def stand_in_for_the_codex_pair(monkeypatch, world: World) -> None:
