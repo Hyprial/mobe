@@ -215,6 +215,16 @@ def test_a_recorded_move_fails_at_its_second_block(restarted, answered) -> None:
     assert_unusable(again)
 
 
+def test_the_target_is_not_finished_after_the_first_block_alone() -> None:
+    source, target = connected()
+    target.open(source.seal("prepare", b"", last=True))
+    broken(target.finish)
+    source, target = talking()
+    target.open(source.seal("commit", b"", last=True))
+    target.finish()
+    source.finish()
+
+
 def test_a_reply_to_another_run_does_not_start_the_content() -> None:
     source, target = connected()
     twin = channel.EncryptedMoveChannel(target._secret, OPERATION, target.peer, source=False)

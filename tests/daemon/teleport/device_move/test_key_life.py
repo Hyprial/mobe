@@ -248,15 +248,30 @@ def test_cancel_does_not_wait_for_a_reply() -> None:
     assert [type(result) for result in results] == [MoveChannelBroken] and asked == []
 
 
-def test_replies_that_fail_drop_the_key(fixed_key) -> None:
-    source, _target = talking()
-    parts = [source._sending, source._receiving]
+def test_a_closed_channel_asks_for_no_reply() -> None:
+    source, _target = connected()
+    source.close()
+    asked = []
+
+    def replies():
+        asked.append("a reply")
+        yield b""
+
+    with pytest.raises(MoveChannelBroken):
+        source.open_reply(replies())
+    assert asked == []
+
+
+@pytest.mark.parametrize("ends", [connected, talking])
+def test_replies_that_fail_drop_the_key(fixed_key, ends) -> None:
+    source, _target = ends()
+    parts = [part for part in (source._sending, source._receiving) if part is not None]
 
     def replies():
         yield b"noise"
         raise ConnectionError("the network is gone")
 
-    with pytest.raises(ConnectionError, match="the network is gone"):
+    with pytest.raises(ConnectionError, match="the network is gone") as caught:
         source.open_reply(replies())
-    assert held_keys(source, *parts) == []
+    assert held_keys(source, *parts, *raised_values(caught.value)) == []
     assert_closed(source)
