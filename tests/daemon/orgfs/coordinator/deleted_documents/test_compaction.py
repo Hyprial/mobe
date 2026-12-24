@@ -168,12 +168,14 @@ def test_an_offline_edit_that_wins_keeps_the_document_until_it_is_deleted_again(
     assert kept[0] == kept[1] and kept[0] not in ("", "{}")
     assert a.fs.trash(space_id) == b.fs.trash(space_id) == ()
     assert b.on_disk(space_id)
+    assert a.on_disk(space_id, "offline edit") and b.on_disk(space_id, "offline edit")
 
     withdraw(a, space_id)
     cluster.settle()
 
-    assert not a.on_disk(space_id)
-    assert not b.on_disk(space_id)
+    for node in (a, b):
+        assert not node.on_disk(space_id)
+        assert not node.on_disk(space_id, "offline edit")
     assert trashed_text(b, space_id) == "{}"
 
 
