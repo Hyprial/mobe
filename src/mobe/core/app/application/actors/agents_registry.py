@@ -41,6 +41,12 @@ from mobe.core.app.lifecycle.primitives import session_ref_for
 from mobe.core.edge.api.ipc.params import JsonObject
 
 
+def _ended_by_itself(row: Any) -> bool:
+    """A terminal member that is not running and was not stopped: a stop by the user removes the row."""
+
+    return row.status == "stopped" and not row.headless
+
+
 class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
     """Application cluster mixin; the state owner is DaemonApplication."""
 
@@ -362,6 +368,9 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         Bindings are per daemon generation, so without this a restarted daemon
         would forget that ``foo`` is already running and let a second
         connector claim the same URI -- the exact collision A1 forbids.
+
+        A member whose program ended by itself gets its address back but no
+        binding: it does not run, and a message to it must still arrive.
         """
 
         from mobe.core.app.terminals.members import launch_resource_token, remember_member_binding
@@ -373,7 +382,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             agent.uri: agent.entity_token for agent in self.agents.list()
             if agent_custody(agent) != CUSTODY_EXTERNAL
         } if routes is not None and any(
-            row.member != row.name and row.status == "running"
+            row.member != row.name and (row.status == "running" or _ended_by_itself(row))
             for row in state.harnesses
         ) else {}
         for spec in state.harnesses:
@@ -387,15 +396,18 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
                     owner_uri, harness=spec.harness,
                     cwd=spec.cwd, args=spec.args, provider=spec.model_provider, model=spec.model,
                 )
-            if not running:
+            if not running and not _ended_by_itself(spec):
                 continue
             actor = self._canonical_harness_uri(spec.name, spec)
-            binding = self._agent_liveness.bind(
-                actor,
-                harness=spec.harness,
-                runtime=RUNTIME_HEADLESS if spec.headless else RUNTIME_INTERACTIVE,
-                session_id=spec.session_ref,
-            )
+            if running:
+                binding = self._agent_liveness.bind(
+                    actor,
+                    harness=spec.harness,
+                    runtime=RUNTIME_HEADLESS if spec.headless else RUNTIME_INTERACTIVE,
+                    session_id=spec.session_ref,
+                )
+            else:
+                agent = self.agents.get(owner_uri)
             if (
                 routes is not None and spec.member != spec.name
                 and agent is not None and agent.uri == owner_uri
@@ -406,7 +418,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
                 if claim.changed:
                     key = (spec.harness, spec.name, f"{spec.harness}:{spec.member}")
                     self._seeded_member_routes[key] = (actor, claim.provenance.resource_token)
-            if not spec.headless and spec.harness in {'claude', 'pi', 'codex', 'agy'}:
+            if running and not spec.headless and spec.harness in {'claude', 'pi', 'codex', 'agy'}:
                 remember_member_binding(self, spec, launch_resource_token(state, spec), binding)
 
     def _agent_name_for(self, actor: str) -> str | None:

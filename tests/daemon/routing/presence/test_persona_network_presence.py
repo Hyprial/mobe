@@ -264,9 +264,10 @@ def test_restart_reopens_member_routes_without_aliasing_the_parent(tmp_path: Pat
         fresh._seed_agent_bindings()
         author = f"{URI}@author"
         editor = f"{URI}@copy%20editor"
-        assert set(fresh._routes.registered()) == {parent, author, editor}
+        ended = f"{URI}@retired"
+        assert set(fresh._routes.registered()) == {parent, author, editor, ended}
         assert fresh._routes.owners(parent) == (f"persona:{parent}",)
-        assert len(transport.liveliness_keys) == 3
+        assert len(transport.liveliness_keys) == 4
         assert [row.uri for row in fresh.agents.list()] == [parent]
         spec = fresh._actor_route_spec(editor)
         message = InboxMessage(
@@ -288,7 +289,7 @@ def test_restart_reopens_member_routes_without_aliasing_the_parent(tmp_path: Pat
         assert not reopened.pending_messages(parent)
         assert not reopened.pending_messages(author)
         fresh._routes.drop(editor, owner_lease=f"managed:{editor}")
-        assert set(fresh._routes.registered()) == {parent, author}
+        assert set(fresh._routes.registered()) == {parent, author, ended}
     finally:
         _close_application(fresh, reopened)
 
