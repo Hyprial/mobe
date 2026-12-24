@@ -148,6 +148,14 @@ returning any data. A matching active device without a current lease reports
 suspended, revoked or mismatched devices remain denied even if the lease
 has also expired. An explicit refusal from the authority is never retried.
 
+When the periodic membership refresh gets no answer, the member tries it again
+after 2, 4 and 8 seconds and then returns to the regular interval. Until those
+tries are used up, a member whose lease is still current is not refused in
+advance: a `dm-roster` request still makes its live read and reports that read's
+failure. The lease is not extended. A regular refresh that fails in this time
+counts as one of the tries. An `AUTHORITY_UNREACHABLE` that the authority itself
+sends is a refusal and ends them.
+
 The stdio budget is 35 seconds with a 30-second control deadline. Frames
 retain the 1 MiB limit. An oversized proof or result fails as a whole.
 The daemon must obtain fresh evidence before sending, opening, retrying

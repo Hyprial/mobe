@@ -454,6 +454,7 @@ type Manager struct {
 	refreshMu            sync.Mutex
 	pendingRosters       map[string]pendingRoster
 	rosterWake           chan struct{}
+	retries              map[string]rosterRetry
 	rosterApplied        chan struct{}
 	derive               Derive
 	dial                 Dial

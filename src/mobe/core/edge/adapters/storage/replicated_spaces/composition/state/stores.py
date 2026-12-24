@@ -28,6 +28,7 @@ from contextlib import closing
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import re
 import stat
 from threading import Lock
 from typing import Literal
@@ -58,6 +59,11 @@ from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import (
 
 KEPT_JOIN_PREFIX = ".join-kept-"
 UNFINISHED_JOIN_GUIDE = "docs/guides/orgfs-unfinished-join.md"
+_OWN_NAMES = frozenset({
+    JOIN_MARKER, DOCS_DIR, "checkout", "space.json", "space.json.tmp",
+    "meta.state", "meta.state.tmp", "meta.delta", "tree.state", "tree.state.tmp", "tree.delta",
+})
+_JOIN_TEMP_NAME = re.compile(rf"\.{re.escape(JOIN_MARKER)}\.[a-z0-9_]{{8}}\.tmp")
 ScanVerdict = Literal["open", "refuse", "keep-join", "discard", "invalid-name", "skip", "unavailable"]
 
 
@@ -161,6 +167,8 @@ def join_has_local_writes(path: Path, author: str) -> bool:
         if any(path.glob("admission.json*")) or any(
             file.exists(follow_symlinks=False) for file in (path / PENDING_FILE, temp_path(path / PENDING_FILE))
         ):
+            return True
+        if any(child.name not in _OWN_NAMES and not _JOIN_TEMP_NAME.fullmatch(child.name) for child in path.iterdir()):
             return True
         if space_directory_kind(path) == "uninitialized":
             return has_document_payload(path) or any(

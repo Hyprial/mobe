@@ -3,13 +3,15 @@
 
 Cargo metadata is attempted with ``--locked --offline`` and then with
 ``--no-deps`` for a resolution-light path. If Cargo cannot run offline, workspace
-and package ``Cargo.toml`` files are read directly with ``tomllib``. Only direct
+and package ``Cargo.toml`` files are read directly with ``tomllib``, following
+path dependencies inside the workspace, which Cargo also makes members. Only direct
 workspace-package dependencies are judged: every ``zenoh*`` dependency must
 belong to ``mobe-transport`` and require exactly ``=1.9.0``.
 
 The source scan ignores comments and string literals. It rejects ``zenoh::``
 in public item signatures while allowing private fields and implementations to
-own native types; restricted visibility (``pub(crate)``, ``pub(super)``,
+own native types; a public field ends at its comma, and the fields of a tuple
+struct count by their own visibility; restricted visibility (``pub(crate)``, ``pub(super)``,
 ``pub(in …)``) is not public API and is skipped. The unstable listener/event APIs and event accessors are
 accepted only below ``src/diagnostics/``. An absent transport crate skips the
 source rules but does not excuse Zenoh dependencies in other workspace crates.
@@ -32,6 +34,11 @@ UNSAFE_LISTENERS = ("transport_events_listener", "link_events_listener")
 EVENT_TYPES = ("TransportEvent", "LinkEvent")
 EVENT_ACCESSORS = re.compile(r"\.\s*(?:transport|link|src|dst|whatami)\s*\(\s*\)")
 PUB_ITEM = re.compile(r"\bpub\b")
+RESTRICTED = re.compile(r"\s*\(\s*(?:(?:crate|self|super)\s*\)|in\b)")
+NAMED_FIELD = re.compile(r"\s*(?:r#)?\w+\s*:(?!:)")
+ITEM = re.compile(r"\s*(?:async|auto|const|enum|extern|fn|macro|mod|static|struct|trait|type|union|unsafe|use)\b")
+STRUCT_NAME = re.compile(r"\s*struct\s+\w+\s*")
+SECTIONS = ("dependencies", "dev-dependencies", "build-dependencies")
 
 
 def _manifest(root: Path) -> Path:
@@ -53,15 +60,23 @@ def _dependency(name: str, value, workspace: dict) -> dict:
 
 
 def _dependencies(document: dict, workspace: dict) -> list[dict]:
-    rows = []
-    for section in ("dependencies", "dev-dependencies", "build-dependencies"):
-        for name, value in document.get(section, {}).items():
-            rows.append(_dependency(name, value, workspace))
-    for target in document.get("target", {}).values():
-        for section in ("dependencies", "dev-dependencies", "build-dependencies"):
-            for name, value in target.get(section, {}).items():
-                rows.append(_dependency(name, value, workspace))
-    return rows
+    return [_dependency(name, value, workspace) for name, value in _declared(document)]
+
+
+def _declared(document: dict) -> list[tuple]:
+    tables = [document, *document.get("target", {}).values()]
+    return [row for table in tables for section in SECTIONS for row in table.get(section, {}).items()]
+
+
+def _path_dependencies(manifest: Path, root_manifest: Path, workspace: dict) -> list[Path]:
+    found = []
+    for name, value in _declared(_toml(manifest)):
+        base = manifest.parent
+        if isinstance(value, dict) and value.get("workspace") is True:
+            value, base = workspace.get(name), root_manifest.parent
+        if isinstance(value, dict) and "path" in value:
+            found.append((base / value["path"] / "Cargo.toml").resolve())
+    return found
 
 
 def _package(manifest: Path, workspace: dict) -> dict:
@@ -96,8 +111,20 @@ def manifest_inventory(root: Path) -> list[dict]:
             members.append(manifest)
     else:
         members.append(manifest)
-    unique = sorted({path.resolve() for path in members}, key=str)
-    return [_package(path, workspace) for path in unique]
+    unique, queue = set(), [path.resolve() for path in members]
+    while queue:
+        path = queue.pop()
+        if path in unique:
+            continue
+        unique.add(path)
+        if "workspace" in document:
+            queue += [
+                found for found in _path_dependencies(path, manifest, workspace)
+                if found.is_file()
+                and found.is_relative_to(manifest.parent.resolve())
+                and not any(str(parent) in excluded for parent in found.parents)
+            ]
+    return [_package(path, workspace) for path in sorted(unique, key=str)]
 
 
 def _metadata_packages(document: dict) -> list[dict]:
@@ -211,6 +238,40 @@ def _matching(text: str, start: int, opening: str, closing: str) -> int:
     return len(text) - 1
 
 
+def _tuple_body(text: str, start: int) -> int | None:
+    """Where the field list of a tuple struct opens; its fields have a visibility of their own."""
+    name = STRUCT_NAME.match(text, start)
+    if name is None:
+        return None
+    index = depth = 0
+    for index in range(name.end(), len(text)):
+        character = text[index]
+        if character == "<":
+            depth += 1
+        elif character == ">" and depth and text[index - 1] != "-":
+            depth -= 1
+        elif not depth and not character.isspace():
+            return index if character == "(" else None
+    return None
+
+
+def _field_end(text: str, start: int) -> int:
+    depth = 0
+    for index in range(start, len(text)):
+        character = text[index]
+        if character in "([{<":
+            depth += 1
+        elif character == ">" and text[index - 1] == "-":
+            continue
+        elif character in ")]}>":
+            if not depth:
+                return index
+            depth -= 1
+        elif character == "," and not depth:
+            return index
+    return len(text)
+
+
 def _signature_end(text: str, start: int) -> int:
     round_depth = square_depth = angle_depth = 0
     for index in range(start, len(text)):
@@ -256,12 +317,16 @@ def _public_signatures(path: str, text: str) -> list[dict]:
     for match in PUB_ITEM.finditer(text):
         start = match.start()
         cursor = match.end()
-        if re.match(r"\s*\(", text[cursor:]):
+        if RESTRICTED.match(text, cursor):
             continue
-        end = _signature_end(text, cursor)
+        field = NAMED_FIELD.match(text, cursor) or not ITEM.match(text, cursor)
+        end = _field_end(text, cursor) if field else _signature_end(text, cursor)
         header = text[start:end]
+        opening = None if field else _tuple_body(text, cursor)
+        if opening is not None:
+            header = text[start:opening] + text[_matching(text, opening, "(", ")"):end]
         leaked = "zenoh::" in header
-        if not leaked and end < len(text) and text[end] == "{":
+        if not field and not leaked and end < len(text) and text[end] == "{":
             close = _matching(text, end, "{", "}")
             if re.search(r"\benum\b", header):
                 leaked = "zenoh::" in text[end + 1:close]

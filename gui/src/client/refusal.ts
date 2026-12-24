@@ -2,7 +2,8 @@
  * Decision record (unavailable copy to notifications, PR 1f/F0b, 2026-11-14):
  * - One classifier for "this method was refused before dispatch": the pinned
  *   catalog or the composition did not admit it (METHOD_NOT_FOUND,
- *   METHOD_NOT_CALLABLE, WRITE_METHOD_UNVERIFIED, METHOD_NOT_AVAILABLE) or the
+ *   METHOD_NOT_CALLABLE, METHOD_INCOMPATIBLE, WRITE_METHOD_UNVERIFIED,
+ *   METHOD_NOT_AVAILABLE) or the
  *   composition has no handler (GUI_CAPABILITY_UNAVAILABLE, M1_WRITE_UNAVAILABLE).
  *   Adapters throw MethodRefusedError instead of building their own sentence;
  *   click handlers ask accessRefusal; catch blocks ask methodRefusal.
@@ -22,6 +23,7 @@ import type { MethodAccess } from './types';
 export const METHOD_REFUSAL_CODES: ReadonlySet<string> = new Set([
   'METHOD_NOT_FOUND',
   'METHOD_NOT_CALLABLE',
+  'METHOD_INCOMPATIBLE',
   'WRITE_METHOD_UNVERIFIED',
   'METHOD_NOT_AVAILABLE',
   'GUI_CAPABILITY_UNAVAILABLE',

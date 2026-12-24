@@ -539,6 +539,58 @@ class MethodRegistrationTests(unittest.TestCase):
             actual = "registered-legacy-method-shadow" in self.kinds(report)
             self.assertEqual(actual, expected, report)
 
+    def test_the_page_entry_exception_covers_two_names_in_one_directory(self):
+        directory = "src/mobe/core/edge/api/ipc/page"
+        self.assertEqual(GATE.PAGE_ENTRY_DIRECTORY, directory)
+        self.assertEqual(GATE.PAGE_ENTRY_METHODS, {"page.open", "page.methods"})
+        GATE.write_baseline(self.root, self.baseline)
+        cases = (
+            (f"{directory}/serve.py", "page.open", False),
+            (f"{directory}/call.py", "page.methods", False),
+            (f"{directory}/call.py", "page.close", True),
+            (f"{directory}/call.py", "agent.create", True),
+            (f"{directory}/deeper/call.py", "page.open", True),
+            ("src/mobe/core/edge/api/ipc/page_copy.py", "page.open", True),
+            ("src/mobe/core/edge/api/ipc/router.py", "page.methods", True),
+            ("src/mobe/core/app/application/onboarding/bootstrap/page.py", "page.open", True),
+        )
+        router = self.router.read_text()
+        for relative, name, refused in cases:
+            with self.subTest(relative=relative, name=name):
+                branch = f'def handle(method):\n    if method == "{name}":\n        return 1\n'
+                path = self.write(relative, branch if relative != GATE.ROUTER else router + "\n\n" + branch)
+                report = GATE.check(self.root, self.baseline)
+                found = [row for row in report["violations"]
+                         if row["kind"] == "unregistered-router-method" and row["method"] == name]
+                self.assertEqual(bool(found), refused, report)
+                path.unlink() if relative != GATE.ROUTER else path.write_text(router)
+
+    def test_the_page_entry_exception_keeps_the_dynamic_dispatch_checks(self):
+        GATE.write_baseline(self.root, self.baseline)
+        known = {
+            "comparison": 'def known(method):\n    return method == "page.open"\n',
+            "table": '_METHODS = ("page.methods",)\n',
+        }
+        dynamic = {
+            "subscript-dispatch": "    return handlers[method]\n",
+            "mapping-dispatch": "    return handlers.get(method)\n",
+            "getattr-dispatch": "    return getattr(handlers, method)\n",
+            "match-dispatch": "    match method:\n        case _:\n            return handlers\n",
+        }
+        path = f"{GATE.PAGE_ENTRY_DIRECTORY}/call.py"
+        for label, source in known.items():
+            self.write(path, source)
+            self.assertEqual(GATE.check(self.root, self.baseline)["status"], "PASS", label)
+            for form, body in dynamic.items():
+                handle = f"def handle(method, handlers):\n{body}"
+                for parts in ((source, handle), (handle, source)):
+                    with self.subTest(known=label, form=form, first=parts[0]):
+                        self.write(path, "\n\n".join(parts))
+                        report = GATE.check(self.root, self.baseline)
+                        self.assertIn(
+                            {"kind": "unsupported-router-method-dispatch", "form": f"{form}:{path}"},
+                            report["violations"])
+
     def test_a_new_prefix_and_stale_entries_are_rejected(self):
         GATE.write_baseline(self.root, self.baseline)
         self.router.write_text(

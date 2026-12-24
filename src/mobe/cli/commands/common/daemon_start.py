@@ -75,6 +75,7 @@ _SAFE_DAEMON_STARTUP_EVENTS = frozenset(
         "zenoh.forwarding.exited",
         "zenoh.forwarding.failed",
         "zenoh.forwarding.start_failed",
+        "zenoh.forwarding.waiting_network",
         "zenoh.listen.derived_unavailable",
         "zenoh.endpoints.unset",
         "zenoh.endpoints.invalid",
@@ -795,12 +796,14 @@ def _launch_daemon_process_locked(
                     raise _launch_process_error(
                         launch_error, process, process_identity
                     ) from error
+                health = error.data.get("storageHealth") if isinstance(error.data, dict) else None
                 launch_error = services.CliError(
                     error.code,
                     str(error),
                     {
                         "phase": "startup",
-                        "errorType": "processExit",
+                        "errorType": "processExit" if health is None else "databaseHealth",
+                        **({} if health is None else {"storageHealth": health}),
                         "exitCode": process.returncode,
                         "logPath": str(log_path),
                         **diagnostics,

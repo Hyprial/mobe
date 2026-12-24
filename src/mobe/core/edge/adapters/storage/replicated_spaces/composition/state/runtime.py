@@ -323,7 +323,11 @@ class OrgFsRuntime(
             self._join_marker(space_id).lstat()
         except FileNotFoundError:
             return
-        raise _join_incomplete(space_id, "the space has an unfinished join")
+        raise _join_incomplete(
+            space_id,
+            "the space has an unfinished join, and its directory was kept. "
+            "If no join is running, restart the daemon, then try again",
+        )
 
     def _check_kept_join(self, space_id: str) -> None:
         with self.facade._lock:

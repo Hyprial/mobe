@@ -95,7 +95,26 @@ Cell 不直接指向 Model Provider Port 或 Harness Port；两条路径都经 A
 - Agent Runtime 负责解析 Agent 的模型绑定、选择 Provider Adapter，并通过 Harness Runtime 管理执行能力生命周期和错误语义。Harness Runtime 通过 Harness Port 接入具体 Harness Adapter。
 - Magpie 可以在 Provider Adapter 边界后被替换或升级，而不要求修改 Cell 领域代码。按照已批准的 Provider/Magpie 设计，Magpie 是目标部署中的必需网关依赖；“可替换”描述的是架构依赖方向，不代表当前设计支持无 Magpie 的模型执行。
 - 具体 Harness 可替换；Harness 特有协议与 SDK 限定在 Adapter 内。
+- 换 harness 或模型之后能不能接着原来的对话，由 Harness Runtime 和各 Harness Adapter 判断并给出原因。teleport、GUI、CLI 都不自己判断，只显示结果。负责人 2026-12-24：「teleport 设计批准，你做的对，换 harness/model 后能不能继续对话，这是 harness 模块该管的事情，teleport 只管迁移」。本条部分未实现，由 #2713 跟踪。
 - 如果实现需要 Cell 直接依赖某个 Adapter，先检查是否缺少 Runtime Port，或 Port 是否泄漏了实现细节。
+
+### 3.1 Agent 搬迁（teleport）
+
+本节部分未实现：现在的 `teleport`、`transfer` 还不符合，差距与分步见 [teleport 改造](agent-teleport-rebuild-2026-12-24.md) 第 6、7 节。
+
+搬迁是同一个 Cell 换一台 Host，单位是 Cell 和它的全部成员：
+
+| 层 | 搬迁时 |
+| --- | --- |
+| Host：harness 程序、模型账号登录、网关地址、终端和进程、设备身份 | 不搬，用目标设备自己的 |
+| Cell：身份、成员、参数、授权、对话、例行任务、密钥、工作区 | 身份不变，只改在哪台 Host |
+| Harness：每个成员自己的会话、记忆、设置 | 跟着成员走，由该 harness 的 Adapter 导出和落地 |
+| Model：逻辑模型 ID | 只带 ID，由目标设备的 Agent Runtime 经 Provider Port 重新解析 |
+
+- 每一层实现 `core/runtime/ports` 里的同一个搬迁端口。`core/engine/teleport` 只负责顺序、操作记录和失败处理，不知道是哪一层、哪个 harness。
+- harness 的数据按成员和 harness 存放，与模型和本机绑定无关。
+- 加密分块和收发在 `core/edge/adapters/teleport`；实现由 `core/app/composition` 装配。
+- 任何时刻最多一台 Host 持有这个 Cell。
 
 ## 4. CI 可执行的架构约束
 
@@ -111,6 +130,7 @@ Cell 不直接指向 Model Provider Port 或 Harness Port；两条路径都经 A
 | A6 Graph Ownership | 领域 Graph 只由对应领域权威读写 | 跨域绕过接口直接访问数据库/表/文件 |
 | A7 Composition Root | 具体实现选择集中在 composition root | 领域模块隐式实例化或全局发现实现 |
 | A8 Stable Runtime Surface | 对外 API（Daemon Request 契约）不泄漏 Rust ABI、Engine、mailbox、线程或第三方类型，也不暴露 Harness/Provider 的实现细节：原生目录与文件路径、启动环境变量、凭据位置，以及以具体 Harness 或 Provider 命名的错误码；Harness 相关失败用中性错误码加 `harness` 字段表达 | 领域契约出现实现专属类型；契约 schema 或错误码出现上述实现细节 |
+| A9 Teleport Isolation | `core/engine/teleport` 只依赖 kernel 和 Runtime 端口 | 出现具体 harness 的名字，或 import `edge/adapters`、`core/app`、`core/domain`；重新建立 `core/engine/transfer` |
 
 检查应以 Python AST/import graph、包边界规则和必要的文本/配置扫描实现；文本扫描只作补充，不能替代语义 import 检查。每条规则应有允许列表、反例测试和明确的例外到期条件。对现存违规先建立基线，不应把历史债务误报为本次新增回归。
 

@@ -531,6 +531,8 @@ class OrgRequestMailboxPort(Protocol):
 
     def local_mailboxes(self) -> tuple[LocalMailbox, ...]: ...
 
+    def holds_mailbox(self, mailbox_id: str) -> bool: ...
+
     def post_request(
         self,
         mailbox_id: str,

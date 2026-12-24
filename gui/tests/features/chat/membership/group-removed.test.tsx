@@ -1,0 +1,238 @@
+/**
+ * Decision record (#2132 R4, 2026-12-24):
+ * - The open group says "removed" only when the daemon answers `CONVERSATION_NOT_MEMBER` with `reason: "removed"`.
+ *   Every other loss of access keeps the read failure, and so does a group that only left the list.
+ * - jsdom evidence with hand-written ports: it proves neither a daemon that gives the reason nor a real browser.
+ * - Leaving the list makes the page ask the history once; what it then says is still the history's answer (2026-12-24).
+ */
+import { useState } from 'react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createWebGuiCapabilities, type GuiCapabilities } from '../../../../src/app/capabilities';
+import { DomainError, HttpError } from '../../../../src/client';
+import { ChatView, useChatController } from '../../../../src/features/chat';
+import type { GroupChatReadApi, HistoryPage } from '../../../../src/features/chat-channels';
+
+const OWNER = 'user:u.aaaaaaaaaaaaaaaaaaaaaaaaaa';
+const PEER = 'user:u.bbbbbbbbbbbbbbbbbbbbbbbbbb';
+const GROUP_ID = 'g.5nwm5tv7i6fkxiryphjufinzvu';
+const REMOVED = '你已被移出该群，无法继续在群内发言';
+const FAILED = '暂时无法访问群聊。';
+const diagnostics = {
+  method: 'conversations.history', requestId: 'r-1', status: 403, dispatch: 'dispatched' as const,
+  catalogDigest: 'd', attempts: 1, startedAt: 1, durationMs: 1,
+};
+const domain = (code: string, data: unknown) => new DomainError(code, code, data, diagnostics);
+const removed = () => domain('CONVERSATION_NOT_MEMBER', { conversationId: GROUP_ID, reason: 'removed' });
+
+const page: HistoryPage = {
+  entries: [{
+    kind: 'message', messageId: 'm-1', conversationId: GROUP_ID, from: PEER, to: GROUP_ID, intent: 'request',
+    createdAtMs: 1000, message: 'shared draft', origin: {}, messageClass: 'interaction',
+  }],
+  nextCursor: null,
+};
+
+function setup() {
+  const state = { listed: true, fail: null as Error | null };
+  const history = vi.fn<GroupChatReadApi['history']>(async () => {
+    if (state.fail) throw state.fail;
+    return page;
+  });
+  let notifyHistory: (kind: 'history' | 'reset' | 'interrupted') => void = () => {};
+  const listWatchers = new Set<() => void>();
+  const capabilities: GuiCapabilities = {
+    ...createWebGuiCapabilities(),
+    chatTargets: async () => [],
+    messageRead: {
+      conversations: async () => ({
+        entries: [],
+        groups: state.listed ? [{ conversationId: GROUP_ID, title: 'release', memberCount: 3, lastMessageAtMs: 5000 }] : [],
+        nextCursor: null, recordAvailable: true,
+      }),
+      history: async () => ({ entries: [], nextCursor: null }),
+      query: async () => [],
+      lookup: async () => ({ status: 'unknown', reason: 'not-found' }),
+    },
+    groupChatRead: { history },
+    groupPost: { post: vi.fn() },
+    watchHistory: (_document, notify) => {
+      notifyHistory = notify;
+      return () => {};
+    },
+    watchGroupList: notify => {
+      listWatchers.add(notify);
+      return () => { listWatchers.delete(notify); };
+    },
+    chatSession: { actor: OWNER, generation: 'g-1' },
+  };
+  const navigate = vi.fn();
+  let show: (route: { conversationId?: string }) => void = () => {};
+  function Page() {
+    const [route, setRoute] = useState<{ conversationId?: string }>({ conversationId: GROUP_ID });
+    show = setRoute;
+    const chat = useChatController({ capabilities, route, navigate, openPanel: vi.fn() });
+    return <ChatView {...chat} />;
+  }
+  const view = render(<Page />);
+  return {
+    state, history, navigate,
+    leavePage: () => act(async () => { view.rerender(<p>通讯录</p>); }),
+    returnToPage: () => act(async () => { view.rerender(<Page />); }),
+    show: (conversationId?: string) => act(async () => { show({ conversationId }); }),
+    historyNotice: () => act(async () => { notifyHistory('reset'); }),
+    listNotice: () => act(async () => { for (const notify of listWatchers) notify(); }),
+  };
+}
+
+const composer = () => screen.queryByRole('textbox', { name: '发消息' });
+
+describe('the open group after the reader was removed', () => {
+  it('says so, takes the composer away and leads to the contacts', async () => {
+    const chat = setup();
+    expect(await screen.findByText('shared draft')).toBeVisible();
+    expect(composer()).not.toBeNull();
+    chat.state.fail = removed();
+    await chat.historyNotice();
+    expect(await screen.findByText(REMOVED)).toBeVisible();
+    expect(screen.getByText('你仍是组织成员。')).toBeVisible();
+    expect(composer()).toBeNull();
+    expect(screen.queryByText(FAILED)).toBeNull();
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '组织通讯录' }));
+    expect(chat.navigate).toHaveBeenLastCalledWith({ page: 'contacts' });
+  });
+
+  it('stays on the group when the list drops it before the history answers', async () => {
+    const chat = setup();
+    expect(await screen.findByText('shared draft')).toBeVisible();
+    chat.state.listed = false;
+    await chat.listNotice();
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'release', level: 1 })).toBeInTheDocument());
+    chat.state.fail = removed();
+    await chat.historyNotice();
+    expect(await screen.findByText(REMOVED)).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'release', level: 1 })).toBeInTheDocument();
+  });
+
+  it('learns it after a time without access', async () => {
+    const chat = setup();
+    expect(await screen.findByText('shared draft')).toBeVisible();
+    chat.state.listed = false;
+    chat.state.fail = domain('CONVERSATION_NOT_FOUND', { conversationId: GROUP_ID });
+    await chat.historyNotice();
+    expect(await screen.findByText(FAILED)).toBeVisible();
+    expect(screen.queryByText(REMOVED)).toBeNull();
+    chat.state.fail = removed();
+    await chat.listNotice();
+    expect(await screen.findByText(REMOVED)).toBeVisible();
+  });
+
+  it('opens again after the reader was added back', async () => {
+    const chat = setup();
+    expect(await screen.findByText('shared draft')).toBeVisible();
+    chat.state.fail = removed();
+    await chat.historyNotice();
+    expect(await screen.findByText(REMOVED)).toBeVisible();
+    chat.state.fail = null;
+    await chat.listNotice();
+    expect(await screen.findByText('shared draft')).toBeVisible();
+    expect(composer()).not.toBeNull();
+  });
+
+  it('says so again after going elsewhere and back once the list dropped the group', async () => {
+    const chat = setup();
+    expect(await screen.findByText('shared draft')).toBeVisible();
+    chat.state.listed = false;
+    chat.state.fail = removed();
+    await chat.listNotice();
+    expect(await screen.findByText(REMOVED)).toBeVisible();
+    await waitFor(() => expect(chat.history.mock.calls.length).toBeGreaterThan(1));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 200)); });
+    await chat.show();
+    expect(await screen.findByText('选择一个对话')).toBeVisible();
+    await chat.show(GROUP_ID);
+    expect(await screen.findByText(REMOVED)).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'release', level: 1 })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['the removal', removed(), REMOVED],
+    ['the read failure', domain('CONVERSATION_NOT_FOUND', { conversationId: GROUP_ID }), FAILED],
+  ])('shows %s again after leaving the chat page and coming back', async (_name, error, text) => {
+    const chat = setup();
+    expect(await screen.findByText('shared draft')).toBeVisible();
+    chat.state.listed = false;
+    chat.state.fail = error;
+    await chat.listNotice();
+    expect(await screen.findByText(text)).toBeVisible();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 200)); });
+    await chat.leavePage();
+    expect(screen.queryByText(text)).toBeNull();
+    await chat.returnToPage();
+    expect(await screen.findByText(text)).toBeVisible();
+    expect(composer()).toBeNull();
+    chat.state.listed = true;
+    chat.state.fail = null;
+    await chat.listNotice();
+    expect(await screen.findByText('shared draft')).toBeVisible();
+  });
+
+  it('keeps the notice and tries again when the first read after being added back fails for now', async () => {
+    const chat = setup();
+    expect(await screen.findByText('shared draft')).toBeVisible();
+    chat.state.fail = removed();
+    await chat.historyNotice();
+    expect(await screen.findByText(REMOVED)).toBeVisible();
+    chat.state.fail = domain('DAEMON_UNAVAILABLE', {});
+    const reads = chat.history.mock.calls.length;
+    await chat.listNotice();
+    await waitFor(() => expect(chat.history.mock.calls.length).toBeGreaterThan(reads));
+    expect(screen.getByText(REMOVED)).toBeVisible();
+    expect(screen.queryByText(/消息更新失败/)).toBeNull();
+    chat.state.fail = null;
+    expect(await screen.findByText('shared draft', undefined, { timeout: 4000 })).toBeVisible();
+  });
+
+  it('reads once more when the group is listed again after its history still refused', async () => {
+    const chat = setup();
+    expect(await screen.findByText('shared draft')).toBeVisible();
+    chat.state.listed = false;
+    chat.state.fail = removed();
+    await chat.listNotice();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 200)); });
+    expect(await screen.findByText(REMOVED)).toBeVisible();
+    chat.state.listed = true;
+    chat.state.fail = null;
+    chat.history.mockImplementationOnce(async () => { throw removed(); });
+    await chat.listNotice();
+    expect(await screen.findByText('shared draft')).toBeVisible();
+    expect(composer()).not.toBeNull();
+  });
+
+  it('shows the read failure when the group leaves the list and the daemon gives no reason', async () => {
+    const chat = setup();
+    expect(await screen.findByText('shared draft')).toBeVisible();
+    chat.state.listed = false;
+    chat.state.fail = domain('CONVERSATION_NOT_MEMBER', { conversationId: GROUP_ID });
+    await chat.listNotice();
+    expect(await screen.findByText(FAILED)).toBeVisible();
+    expect(composer()).toBeNull();
+    expect(screen.queryByText(REMOVED)).toBeNull();
+  });
+
+  it.each([
+    ['no reason', domain('CONVERSATION_NOT_MEMBER', { conversationId: GROUP_ID })],
+    ['another reason', domain('CONVERSATION_NOT_MEMBER', { conversationId: GROUP_ID, reason: 'expired' })],
+    ['a refusal without data', new HttpError('CONVERSATION_NOT_MEMBER', 'x', 403, diagnostics)],
+    ['a missing group', domain('CONVERSATION_NOT_FOUND', { conversationId: GROUP_ID, reason: 'removed' })],
+    ['a lost connection', domain('DAEMON_UNAVAILABLE', { reason: 'removed' })],
+  ])('does not claim a removal for %s', async (_name, error) => {
+    const chat = setup();
+    expect(await screen.findByText('shared draft')).toBeVisible();
+    chat.state.fail = error;
+    await chat.historyNotice();
+    await waitFor(() => expect(chat.history.mock.calls.length).toBeGreaterThan(1));
+    expect(await screen.findByText(/暂时无法访问群聊|DAEMON_UNAVAILABLE/)).toBeVisible();
+    expect(screen.queryByText(REMOVED)).toBeNull();
+  });
+});

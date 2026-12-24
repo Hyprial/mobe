@@ -11,6 +11,7 @@ that has not happened yet.  Instead every message ends in exactly one of three
 **persisted** terminal states, written by whoever observed the outcome:
 
 ``fetched``
+    It is in the recipient's inbox; this does not mean it was processed.
     The recipient daemon durably took the message.  Written at the recipient
     inside the same SQLite transaction that commits the message to its inbox,
     so it is a purely local fact -- no receipt leg, no network step can lose

@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/signingkeys"
@@ -975,4 +976,11 @@ func (r InvitationRecord) validProjection() bool {
 		return r.DeviceID != "" && c.Revision > 0 && c.Revision <= p.Revision && (!p.Active || c.Revision == p.Revision) && c.ExpiresAtMs == r.ExpiresAtMs && c.Digest == p.Digest && c.ACL == p.ACL
 	}
 	return true
+}
+
+var rosterRetryDelays = [...]time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second}
+
+type rosterRetry struct {
+	tries int
+	due   time.Time
 }

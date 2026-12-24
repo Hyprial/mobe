@@ -1,4 +1,10 @@
-"""The developer script stages the artefact cargo reports, never a guessed path."""
+"""The developer script stages the artefact cargo reports, never a guessed path.
+
+The fake artefact is text and cannot be imported, so a stand-in ``uv`` records the
+script's last step, the import check, instead of running it. Every other ``uv`` call
+goes to the real one. The recorded check then runs here on a Python source file that
+stands in for the native module, so its code and the version it requires are tested.
+"""
 
 from __future__ import annotations
 
@@ -32,6 +38,16 @@ shift 2
 exec "$@"
 """
 
+FAKE_UV = """#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = -c ]; then
+    printf '%s\\0' "$@" >> "$IMPORT_CHECK_LOG"
+    exit 0
+  fi
+done
+exec "$REAL_UV" "$@"
+"""
+
 
 def _checkout(tmp_path: Path) -> Path:
     source_root = Path(__file__).parents[4]
@@ -58,13 +74,27 @@ def _checkout(tmp_path: Path) -> Path:
 def _fake_toolchain(tmp_path: Path) -> Path:
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
-    for name, text in (("rustup", FAKE_RUSTUP), ("cargo", FAKE_CARGO)):
+    for name, text in (("rustup", FAKE_RUSTUP), ("cargo", FAKE_CARGO), ("uv", FAKE_UV)):
         (fake_bin / name).write_text(text, encoding="utf-8")
         (fake_bin / name).chmod(0o755)
     return fake_bin
 
 
-@pytest.mark.parametrize("way", ["CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "config", "default"])
+def _run_check(check: str, tmp_path: Path, *, version: int) -> subprocess.CompletedProcess[str]:
+    module = tmp_path / f"stand_in_{version}.py"
+    module.write_text(f"class transport:\n    TRANSPORT_ABI_VERSION = {version}\n", encoding="utf-8")
+    as_source = "import importlib.machinery as m; m.ExtensionFileLoader = m.SourceFileLoader\n"
+    return subprocess.run(
+        [sys.executable, "-I", "-c", as_source + check, str(module)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize(
+    "way", ["CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "config", "default", "path with (from "]
+)
 def test_script_stages_the_artefact_cargo_reports(tmp_path: Path, way: str) -> None:
     root = _checkout(tmp_path)
     decoy = root / "crates/target/release/libactors.so"
@@ -76,10 +106,17 @@ def test_script_stages_the_artefact_cargo_reports(tmp_path: Path, way: str) -> N
         for key, value in os.environ.items()
         if key not in ("CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR")
     }
+    real_uv = shutil.which("uv")
+    assert real_uv is not None
+    import_check = tmp_path / "import-check.log"
+    env["REAL_UV"] = real_uv
+    env["IMPORT_CHECK_LOG"] = str(import_check)
     env["PATH"] = f"{_fake_toolchain(tmp_path)}:{env['PATH']}"
     env["PYO3_PYTHON"] = sys.executable
     if way in ("CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR"):
         env[way] = "external-target"
+    elif way == "path with (from ":
+        env["CARGO_TARGET_DIR"] = "external (from here)/target (from there)"
     elif way == "config":
         (root / ".cargo").mkdir()
         (root / ".cargo/config.toml").write_text(
@@ -103,3 +140,10 @@ def test_script_stages_the_artefact_cargo_reports(tmp_path: Path, way: str) -> N
         assert hashlib.sha256(decoy.read_bytes()).hexdigest() == decoy_before
     assert (root / "src/mobe/_core/actors.stamp.json").is_file()
     assert "staged src/mobe/_core/actors.abi3.so (from " in completed.stdout
+    *command, check, checked, end = import_check.read_text(encoding="utf-8").split("\0")
+    assert command == ["run", "--no-project", "--python", "3.12", "python", "-I", "-c"]
+    assert (checked, end) == ("src/mobe/_core/actors.abi3.so", "")
+    assert _run_check(check, tmp_path, version=1).returncode == 0
+    refused = _run_check(check, tmp_path, version=10)
+    assert refused.returncode == 1
+    assert "reports TRANSPORT_ABI_VERSION 10; this source tree requires 1" in refused.stderr

@@ -59,6 +59,7 @@ def harness(monkeypatch, *, rows=(), local=None, left=(), intent=False, uid=UID)
         or SimpleNamespace(org_id=ORG_ID, created={"org": f"group-{ORG_ID}", "spaceId": ORG_ID}, winning_org=record(default=True, uid=uid)),
         request=lambda address, **_: calls.append(("request", address)) or {"spaceId": ORG_ID},
         address=lambda _: {"address": "verified-address"},
+        locator=lambda _: "verified-address",
         set_policy=lambda *args, **kwargs: calls.append(("policy", *args)),
     )
     return OrgRegistryLifecycle(admission), registry, calls
@@ -681,17 +682,17 @@ def test_renewing_a_closed_mailbox_publishes_only_a_replacement(monkeypatch, rep
     admission.app = SimpleNamespace(network_isolated=False)
     admission._registry_policy_lock = Lock()
     admission.registry_lifecycle = SimpleNamespace(
-        enabled=True, policy_committed=lambda org, accept, space_id, **_: published.append((org, accept, space_id)))
+        enabled=True, policy_committed=lambda org, space_id, **_: published.append((org, space_id)))
 
-    def commit(app, params, *, replacing):
-        calls.append((params, replacing))
-        return params if replaced else None
+    def ensure(app, org, *, replacing=None):
+        calls.append((org, replacing))
+        return {"org": org, "accept": False} if replaced else None
 
-    monkeypatch.setattr(org_mailbox, "ipc_org_request_policy_set", commit)
+    monkeypatch.setattr(org_mailbox, "ipc_org_mailbox_ensure", ensure)
     monkeypatch.setattr(operations, "registry_directory_id", lambda *_: ORG_ID)
     admission.renew("group-team", "mbx-closed")
-    assert calls == [({"org": "group-team", "accept": True}, "mbx-closed")]
-    assert published == ([("group-team", True, ORG_ID)] if replaced else [])
+    assert calls == [("group-team", "mbx-closed")]
+    assert published == ([("group-team", ORG_ID)] if replaced else [])
 
 
 @pytest.mark.parametrize(("registered", "writes"), [(None, 1), ("stale-address", 1), ("current-address", 0)])
@@ -703,7 +704,7 @@ def test_publishing_the_address_writes_only_a_difference(monkeypatch, registered
 
     lifecycle, _, calls = harness(monkeypatch, rows=[record(address=registered)])
     admission = org_mailbox.OrgRequestAdmission(lifecycle.app, lambda *_: object(), None)
-    admission.address = lambda _: {"address": "current-address"}
+    admission.locator = lambda _: "current-address"
     admission.org_registry_claim = lifecycle.admission.org_registry_claim
     admission._registry_policy_lock = Lock()
     admission.registry_lifecycle = org_registry.OrgRegistryLifecycle(admission)
@@ -892,7 +893,7 @@ def test_recovered_discovery_keeps_the_registry_and_session_of_the_first_login(
         return params
 
     admission.registry_lifecycle = lifecycle
-    admission.address = lambda _: {"address": "verified-address"}
+    admission.locator = lambda _: "verified-address"
     registry.get_org = lambda _: change("locator") or record(default=True)
     monkeypatch.setattr(org_mailbox, "ipc_org_request_policy_set", publish)
     monkeypatch.setattr(operations, "registry_directory_id", lambda *_: ORG_ID)

@@ -61,13 +61,8 @@ from mobe.kernel.impl.contracts.channels.forwarding import (
     TAILCAT_DERP_ENV,
     UNREVOKED_CODES,
 )
-from mobe.kernel.impl.contracts.channels.teleport_budget import (
-    TELEPORT_BUDGET,
-    TeleportBudget,
-)
-from mobe.kernel.impl.contracts.channels.lark import (
-    lark_recovery_coverage,
-)
+from mobe.kernel.impl.contracts.channels.teleport_budget import TELEPORT_BUDGET, TeleportBudget
+from mobe.kernel.impl.contracts.channels.lark import lark_recovery_coverage
 from mobe.kernel.impl.contracts.channels.worker_channel import (
     DirectSendKey,
     WORKER_CHANNEL_METHODS,
@@ -76,9 +71,7 @@ from mobe.kernel.impl.contracts.channels.worker_channel import (
     WorkerBinding,
     WorkerChannelError,
 )
-from mobe.kernel.impl.contracts.daemon import (
-    ipc_errors,
-)
+from mobe.kernel.impl.contracts.daemon import ipc_errors
 from mobe.kernel.impl.contracts.daemon.daemon_diagnostics import (
     DAEMON_STARTUP_PHASES,
     DaemonStartupPhase,
@@ -95,16 +88,9 @@ from mobe.kernel.impl.contracts.daemon.daemon_teardown import (
     TEARDOWN_BUDGETED_SECONDS,
     TURN_HOOK_CLOSE_TIMEOUT_SECONDS,
 )
-from mobe.kernel.impl.contracts.daemon.ipc_errors import (
-    DaemonOwnershipBusy,
-    DaemonRequestError,
-    ORGFS_CONTENT_PENDING,
-    OnboardingGatewayError,
-)
-from mobe.kernel.impl.contracts.daemon.legacy_error_codes import (
-    LEGACY_KEBAB_CODES,
-    is_declared_error_code,
-)
+from mobe.kernel.impl.contracts.daemon.ipc_errors import DaemonOwnershipBusy, DaemonRequestError
+from mobe.kernel.impl.contracts.daemon.ipc_errors import ORGFS_CONTENT_PENDING, OnboardingGatewayError
+from mobe.kernel.impl.contracts.daemon.legacy_error_codes import LEGACY_KEBAB_CODES, is_declared_error_code
 from mobe.kernel.impl.contracts.daemon.http_params import project_http_params_schema
 from mobe.kernel.impl.contracts.daemon.http_params.results import project_http_result
 from mobe.kernel.impl.contracts.daemon.method_spec import (
@@ -276,6 +262,7 @@ from mobe.kernel.impl.manysys.interface import (
     executable_filename,
     file_modes_are_significant,
     native_app_uses_applications_folder,
+    terminal_agents_supported,
     user_service_manager,
     fsync_directory,
     harden_private_path,
@@ -430,6 +417,7 @@ __all__ = [
     "executable_filename",
     "file_modes_are_significant",
     "native_app_uses_applications_folder",
+    "terminal_agents_supported",
     "host_hc_release_target",
     "user_service_manager",
     "MachineIdentity",
@@ -539,6 +527,10 @@ __all__ = [
     "HttpBinding",
     "project_http_params_schema",
     "project_http_result",
+    "PageAccessError",
+    "PageMethod",
+    "confirmation_fields",
+    "missing_preview_pairs",
     "HttpIdentityMode",
     "IdentityBinding",
     "IdempotencySpec",
@@ -903,6 +895,8 @@ if TYPE_CHECKING:
     from mobe.kernel.impl.contracts.daemon.request_declarations import daemon_request_declarations as daemon_request_declarations
     from mobe.kernel.impl.contracts.daemon.request_declarations import daemon_request_examples as daemon_request_examples
     from mobe.kernel.impl.contracts.json_schema import SchemaValidator as SchemaValidator
+    from mobe.kernel.impl.contracts.daemon.page_access import PageAccessError as PageAccessError, PageMethod as PageMethod
+    from mobe.kernel.impl.contracts.daemon.page_access import confirmation_fields as confirmation_fields, missing_preview_pairs as missing_preview_pairs
     from mobe.kernel.impl.ipc.gui_host import GuiRuntimeHost as GuiRuntimeHost
     from mobe.kernel.impl.configuration.identity_transaction import (
         EXPECTED_IDENTITY_GENERATION_ENV as EXPECTED_IDENTITY_GENERATION_ENV,
@@ -971,6 +965,10 @@ _ENGINE_AND_HOOK_EXPORTS = {
     'daemon_request_declarations': ('mobe.kernel.impl.contracts.daemon.request_declarations', 'daemon_request_declarations'),
     'daemon_request_examples': ('mobe.kernel.impl.contracts.daemon.request_declarations', 'daemon_request_examples'),
     'SchemaValidator': ('mobe.kernel.impl.contracts.json_schema', 'SchemaValidator'),
+    'PageAccessError': ('mobe.kernel.impl.contracts.daemon.page_access', 'PageAccessError'),
+    'PageMethod': ('mobe.kernel.impl.contracts.daemon.page_access', 'PageMethod'),
+    'confirmation_fields': ('mobe.kernel.impl.contracts.daemon.page_access', 'confirmation_fields'),
+    'missing_preview_pairs': ('mobe.kernel.impl.contracts.daemon.page_access', 'missing_preview_pairs'),
     'GuiRuntimeHost': ('mobe.kernel.impl.ipc.gui_host', 'GuiRuntimeHost'),
     'EXPECTED_IDENTITY_GENERATION_ENV': ('mobe.kernel.impl.configuration.identity_transaction', 'EXPECTED_IDENTITY_GENERATION_ENV'),
     'IDENTITY_TRANSACTION_LOCK': ('mobe.kernel.impl.configuration.identity_transaction', 'IDENTITY_TRANSACTION_LOCK'),

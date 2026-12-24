@@ -2,6 +2,7 @@
 
 import json
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -91,6 +92,38 @@ def test_group_append_wakes_only_its_document_and_leaves_unary_ipc_available(gol
                          "conversationId": first, "version": event["version"]}
         assert event["version"]
         assert posted["messageId"] in {row["messageId"] for row in history(daemon, first)["entries"]}
+
+
+def test_frames_arrive_in_order_until_the_client_leaves_and_the_server_still_stops(golden_daemon, monkeypatch):
+    daemon = group_daemon(golden_daemon, monkeypatch)
+    app = daemon.app
+    document = make_group(daemon, key="live")
+    left = threading.Event()
+
+    def keep_notifying():
+        while not left.wait(0.002):
+            app._subscriptions.history(document)
+
+    notifier = threading.Thread(target=keep_notifying, daemon=True)
+    with serving(app), request(app, serverStream=True) as parked:
+        assert read_frame(parked)["result"]["reason"] == "open"
+        with request(app, params={"from": OWNER, "conversationId": document}, serverStream=True) as stream:
+            frames = [read_frame(stream)["result"]]
+            for index in range(5):
+                handle(daemon, "conversations.post", "alpha",
+                       **send_params(document, f"message {index}", f"{index}" * 24))
+                frames.append(read_frame(stream)["result"])
+            assert [(frame["seq"], frame["type"]) for frame in frames] == [
+                (1, "reset"), *((seq, "history") for seq in range(2, 7))]
+            notifier.start()
+            assert [read_frame(stream)["result"]["seq"] for _ in range(20)] == list(range(7, 27))
+        deadline = time.monotonic() + 2
+        while len(app._ipc_clients) > 1 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        left.set()
+        notifier.join(2)
+        assert len(app._ipc_clients) == 1
+    assert not app._ipc_clients
 
 
 @pytest.mark.parametrize(("params", "operator", "code"), [

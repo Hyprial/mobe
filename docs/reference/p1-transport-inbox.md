@@ -38,7 +38,8 @@ Every message ends in one persisted state, and both are readable long after the
 fact — a sender is routinely offline at the moment its message ends, so the
 verdict cannot be a one-shot notification.
 
-- `fetched` — the recipient durably took it. Written at the recipient, inside
+- `fetched` — it is in the recipient's inbox; this does not mean it was
+  processed. The recipient durably took it: written at the recipient, inside
   the transaction that commits the message to its inbox. It is a local fact,
   so no network leg can lose it. The public reason is `ACK_RECEIVED` for
   interactive and headless recipients alike.

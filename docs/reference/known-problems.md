@@ -323,12 +323,14 @@
 | KP-492 | 隔离契约检查在 daemon-lifecycle 创建状态刷新器时缺少 `actor_host` | 待修，两版均可复现，2026-12-23 |
 | KP-493 | 清理一个空间或退出组织时，另一个空间仍在用的相同文件可能被删除；本机是最后一份时内容丢失 | 部分修复（unreleased (dev)，#2138）；空间目录缺失、为空或停在未完成加入时仍会误删（#2103）；规避：完整修复前不要清理空间，也不要让设备退出组织；核实 2026-12-23 |
 | KP-494 | `HARNESS_STATE_DIR` 经过用户自建的符号链接时，中途放弃的 OrgFS 加入留下删不掉的文件，此后加入该空间一律被拒 | 只登记，不修（#1833 不改删除逻辑）；规避：用解析后的真实路径；核实 2026-12-22 |
-| KP-495 | 机器繁忙时，`test_outbox_ack_or_ttl.py` 的两个 `[actor]` 用例偶发 `InboxAuthorityTimeout`（2 秒命令时限） | 观察；只见于测试；核实 2026-12-23 |
+| KP-495 | 磁盘很忙时，收件箱命令会超过 2 秒时限（`InboxAuthorityTimeout`）；最初见于 `test_outbox_ack_or_ttl.py` 的 `[actor]` 用例 | 待排期（#2759）；人为加压时实测，真实频率 UNKNOWN；核实 2026-12-24 |
 | KP-496 | 飞书已收下回复但确认丢失，且下一次重试在一小时之后时，同一条回复可能再发一次 | 只登记，暂不改代码；读代码与官方文档得出，未实测；核实 2026-12-23 |
-| KP-500 | daemon 重启后，要等每个 Agent 都有恢复结果才回答请求；一个启动慢的 Agent 会挡住全部请求 | 0.5.7 不修；0.5.8 第一批修（#2518）；核实 2026-12-24 |
-| KP-501 | Agent 第一次启动失败后重试，或崩溃后自动重启时，`mobe agent stop` 显示成功却停不住；有时程序会一直留着 | 0.5.7 不修；0.5.8 修停止（#2528），删除归 #2455；核实 2026-12-24 |
+| KP-499 | 消息状态 `fetched` 容易被当成已处理；它只表示已进入对方的收件箱 | 0.5.7 不改状态含义，拆分状态归 #17 |
+| KP-500 | daemon 重启后，要等每个 Agent 都有恢复结果才回答请求；一个启动慢的 Agent 会挡住全部请求 | 0.5.7 不修；已排期（#2518）；核实 2026-12-24 |
+| KP-501 | Agent 第一次启动失败后重试，或崩溃后自动重启时，`mobe agent stop` 显示成功却停不住；有时程序会一直留着 | 0.5.7 不修；停止已排期（#2528），删除归 #2455；核实 2026-12-24 |
 | KP-502 | 新建并启动、但还没说过话的 Claude Agent，在 daemon 重启或更新后不会自动回来 | 已修复（unreleased (dev)，#2585）；绑定了逻辑模型的 Agent 不在内（#2581） |
 | KP-503 | 更新已装好、后台还没重启时，旧后台第一次用到某些功能会报错 | 0.5.7 不修；重启后台即消失；核实 2026-12-24 |
+| KP-504 | 连接或 `cell.failOpen` 指向附加 harness 成员时，`agent.reset` 被拒绝，要先手动改 cell | 暂不改，维持拒绝（不丢数据）；读代码得出，未重现；核实 2026-12-24 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -3645,6 +3647,7 @@
 - 规避：修复前遇到短链超时后，在本机重新登录一次，不再用旧值刷新。
 - 原决定：修复中，分两部分。(1) token 请求有自己的预算（30 s），短链的 3 s 只决定是否显示短链；刷新在独立线程跑，首次刷新时注册退出钩子，CLI 输出结果后在退出前最多再等 30 s，等刷新写回。(2) 发请求前把要花掉的 token 的 SHA-256（不存 token 本身）持久写进 `secrets/refresh-intent.json`。只有应答能证明结果时才删除：写回成功、确实未轮换，或 4xx 的 OAuth 错误 JSON。传输错误、5xx、非 JSON 应答和写盘失败都保留意图。下次刷新若发现意图仍指向当前 token，不再发送，报 `REFRESH_INTERRUPTED` 并提示 `mobe login`；邀请命令把它显示为 `SHORT_LINK_RELOGIN_REQUIRED`。意图指向别的 token（新登录或已写回）时视为过期并删除。discovery 失败时还没写意图，离线不会废掉本机登录。代价：issuer 前面的网关返回一次 5xx，本机也要重新登录。
 - 依据：`tests/shell/login/refresh/`（⑤ L2 起经邀请短链驱动，第二次刷新为 `SHORT_LINK_RELOGIN_REQUIRED`）。应答丢失、5xx、写盘失败三种情况下，第二次刷新不发请求，issuer 只收到一次，没有整族吊销。慢响应按比例缩小到 0.5 s 预算、1.0 s 应答，在进程内和真实 CLI 子进程里都验证了本地最终等于 issuer 当前值。⑤ L1（2026-12-08）删除了 CLI 短链逻辑及其退出前等待，也删除了验证它的 `tests/shell/invites/test_shortlink.py` 与 `tests/shell/login/refresh/test_shortlink_budget.py`：短链改由 daemon 刷新，刷新线程在常驻进程里跑完 30 s 预算并写回，不再需要退出钩子。对应用例迁到 `tests/daemon/identity/invite_short_link/`：`test_budget_and_proxy.py` 的慢响应（0.5 s 显示预算、1.0 s 应答，之后本地等于 issuer 当前值），`test_refresh_semantics.py` 的应答丢失与 5xx（首次即 `SHORT_LINK_RELOGIN_REQUIRED`，第二次不重放）。修复前这些用例全部按断言失败。BetterAuth 1.7.28 支持 `refreshTokenReuseInterval`：在这个秒数内，用已轮换 token 发同样的请求会拿回存档的同一份应答，可从服务端缓解本问题。本仓库的 BetterAuth 配置未设置该项（为 0），本修复不依赖也不修改它。该结论只读了 dist 源码，未实测。
+- 补充（#2504）：登录服务明确答复「繁忙」时，请求没有被受理，refresh token 未被使用，因此清除意图、保留登录，稍后再试；只认该服务自己的答复格式。其他结果未知的情形（超时、5xx、重定向、无法识别的答复）仍按本条处理，意图保留并要求重新登录。
 - 负责人：User Cell 身份线。
 
 ## KP-280 隔离 `HOME` 下 `mobe doctor` 恒为退出码 1：`daemon-service` 按契约报 `service-account-home-mismatch`
@@ -5609,14 +5612,18 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定。只登记，不修。#1833 不改删除逻辑；是否放宽对链接的检查另行决定。
 - 依据。#1833 的实测记录（2026-12-22）。
 
-## KP-495 机器繁忙时，两个 outbox 用例偶发 2 秒命令超时
+## KP-495 磁盘很忙时，收件箱命令会超过 2 秒时限
 
 - 现象。`tests/daemon/outbox/ack/test_outbox_ack_or_ttl.py` 的 `test_explicit_twelve_hour_deadline_outlives_the_retry_counter_overflow[actor]` 和 `test_online_refusal_is_bounded_over_the_default_hold_window[actor]` 报 `InboxAuthorityTimeout: inbox command timed out`，等待刚过 2.000 秒，`in_flight=1`。
 - 条件。macOS，负载约 8，同时运行 6 个 pytest 进程。单独运行都通过，两个用例各需 4 到 7 秒。
 - 对照。2026-12-23，同样负载、交替运行：dev `5710e61055` 9 次中失败 3 次，#1807 的分支也是 9 次中失败 3 次，所以与 #1807 无关。
-- 影响。目前只见于测试。产品在同样繁忙时，命令是否会超过这个时限：UNKNOWN。
-- 规避。单独重跑这两个用例。
-- 决定。观察，不修。CI 上出现时补充记录，再决定是否调整用例。
+- 又见一次。2026-12-24，Linux，运行整个 `tests/daemon/transport` 时 1 个用例报同样的错误，`inbox:submit` 等了 2.000 秒。之后 85 次重跑没有再出现，原因 UNKNOWN。
+- CI 上出现一次。nightly-full 运行 51442702832（dev `0ee44a7a8e`）的分片 4，只有 `test_explicit_twelve_hour_deadline_outlives_the_retry_counter_overflow[actor]` 失败：一次 `inbox:retry` 等满 2.000 秒，`queued=0 in_flight=1`。之前约 1648 轮都在时限内。
+- 实测。2026-12-24，GitHub Linux，dev `26039d05b5`（运行 51592100672、51593938164）。普通负载 60 轮没有超时。另有程序不停写 4 GB 文件时，3 轮完整加 3 轮中断的运行里超时 66 次，主要停在数据库提交或关闭上，最慢一次提交 4.334 秒。同机同时用内存盘跑 33 轮，没有超时。
+- 影响。产品用同一段提交代码和同一个时限，所以磁盘很忙时用户也会遇到。以下来自读代码：后台重试推迟一轮后自动再试；发消息会提示结果未确认，不查就重发，对方会收到两条；没有发现会丢消息的路径。
+- 未知。真实用户遇到的频率。夜测那一次是否也因磁盘慢：普通负载下没有重现。
+- 规避。发消息提示结果未确认时，先查对方是否收到，不要直接重发。测试失败时单独重跑。
+- 决定。待排期（#2759）：先给慢提交记日志，再设计时限，不降低 `synchronous=FULL`。
 - 负责人。由 agent t3b8@hq 跟踪。
 
 ## KP-496 飞书回复的确认丢失超过一小时后，重试可能再发一次
@@ -5633,13 +5640,23 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定。只登记，暂不改代码。更严格的防重复列为以后可选，要做时另写设计。
 - 负责人。由 agent t3pd@hq 跟踪（平台接入公共接口，#2305）。
 
+## KP-499 消息状态 fetched 容易被当成已处理
+
+- 现象。`mobe message status` 显示 `fetched` / `ACK_RECEIVED` 时，发送方容易以为对方已经处理。它的含义是：已进入对方的收件箱，不表示已经处理。飞书回复例外：`fetched` 表示飞书已收下这条回复。
+- 机理。收件方 daemon 在把消息写进收件箱的同一事务里写下这个状态，不等消息交给 Agent 进程（`src/mobe/core/domain/messaging/inbox/service/delivery/receive.py`）。
+- 影响。普通消息也一样，不限于某类收件人。v0.5.6.2 与 dev 相同。消息停在收件箱里没有被处理的一种情形见 #2484。
+- 规避。需要确认已处理时，看对方的回复或实际结果，不以 `fetched` 为准。
+- 决定。0.5.7 不改状态含义；拆分状态归 #17。
+- 依据。2026-12-24 读代码核对 v0.5.6.2 与 dev `62ba884902`。同日在隔离环境实测：v0.5.6.2 和 dev 上，普通消息都在创建后几毫秒内写成 `fetched`，约 0.5 秒后 Agent 才开始处理。Agent 停着时也立即显示 `fetched`，启动后消息才送到 Agent；停着这一种只在 dev 测过。
+- 负责人。由 agent t39r@hq 登记；拆分状态由 #17 跟踪。
+
 ## KP-500 daemon 重启后，启动慢的 Agent 会挡住全部请求
 
 - 现象。daemon 重启后，要等适配器和每个 Agent 都有恢复结果才回答请求。有一个 Agent 启动慢或卡住时，`mobe ps`、界面和发消息都会得到 `DAEMON_RESTORING`。
 - 影响范围。每次 daemon 重启，包括升级。Agent 这一步最多约 65 秒，每个适配器另加最多 15 秒（读代码得出）。时间到了会自动恢复，已经收下的消息仍在收件箱。
 - 依据。实测：在 dev `938a84b72a` 上，1 个或 4 个 Agent 的启动不返回，或者一个适配器卡住时，`ps`、`agent.list` 和 `message.send` 全部被拒绝。用的是真实的 daemon 应用和 harness actor，Agent 启动器和收件箱传输是测试替身。
 - 规避。重启后等一两分钟再试，不要反复重启 daemon。
-- 决定。0.5.7 不修。这是每次重启都要走的路径，修复要两轮评审和完整测试，放 0.5.8 第一批，见 #2516、#2518。
+- 决定。0.5.7 不修。这是每次重启都要走的路径，修复要两轮评审和完整测试，已排期，见 #2516、#2518。
 - 负责人。由 agent t3v6@hq 跟踪。
 
 ## KP-501 正在重试或自动重启的 Agent 停不住
@@ -5654,7 +5671,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 现象一的依据。由 agent t39r@hq 实测，条件是 Linux、下载源一直不通：首次启动命令约 80 秒后报失败；不执行任何命令时，重试在 dev 上 122 秒结束，在 0.5.6.2 上一次为 182 秒。见 #2528。
 - 现象一的规避。等 2 到 3 分钟，重试会自己结束。要立刻停掉，运行 `mobe daemon stop`（重试进行中执行 9 次都有效）；它会停掉同一个 daemon 里的所有 Agent。重试结束后，网络恢复也不会自动启动，要手动启动。
 - 未测，UNKNOWN：重新启动 daemon 后会不会又重试；由系统服务管理时会不会被自动拉起；`mobe agent stop --all` 能否停住进行中的重试。
-- 决定。0.5.7 不修。两种现象的停止都在 0.5.8 修（#2528）；删除有同样的漏洞，归 #2455。
+- 决定。0.5.7 不修。两种现象的停止已排期（#2528）；删除有同样的漏洞，归 #2455。
 - 负责人。由 agent t3v6@hq 跟踪。
 
 ## KP-502 还没说过话的 Claude Agent，在 daemon 重启后不会自动回来
@@ -5689,3 +5706,16 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定。0.5.7 不修，只登记。彻底解决要让更新和重启之间不再读取被替换的文件，改动较大。
 - 依据。#2537。
 - 负责人。由 agent t3bv@hq 跟踪。
+
+## KP-504 连接或 failOpen 涉及附加 harness 成员时，要先手动改 cell 才能重置
+
+- 现象。重置会移除附加的 harness 成员，但不改 `cell.connections` 和 `cell.failOpen`。其中有一项仍涉及附加 harness 成员时，重置后的 cell 不合法，重置在改动任何设置之前被拒绝，错误是 `INVALID_ARGUMENT`，写明 `connection-unknown-member` 或 `fail-open-unknown-member` 和位置。预览会列出要移除的成员，但不会提前说明重置会因此被拒。
+- 触发条件。有附加 harness 成员，并且有连接指向它或从它连出，或者 `cell.failOpen` 指向它。平台接入不受影响：平台成员和 Agent 自己到平台的连接都保留。
+- 规避。
+  1. `mobe agent cell show <名字> --json`，记下 `cell.revision` 和 `cell.params`。
+  2. 把整份 `params` 写进 JSON 文件，格式为 `{"params": {...}}`，只去掉有问题的连接，或改掉 `cell.failOpen`。`params` 是整体替换，漏写的其他参数会丢失。
+  3. `mobe agent cell apply <名字> --expected-revision <revision> --file <文件>`。
+  4. 重新执行 `mobe agent reset <名字>`。
+- 决定。暂不改，维持拒绝。自动删除会丢掉连接（来源、触发标签、目标和平台群）与 `cell.failOpen` 设置，而且找不回来；如果改成自动删除，预览要先逐条列出。
+- 依据。2026-12-24 读代码核对（`main_agent/reset.py`），没有重现。
+- 负责人。由主 Agent 工作线跟踪。

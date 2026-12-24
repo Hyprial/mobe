@@ -1,6 +1,6 @@
-"""HTTP projection of daemon-owned preview confirmation declarations.
+"""Daemon-owned preview confirmation declarations.
 
-Transport retains the preview metadata and admits only a closed operationId
+The entry retains the preview metadata and admits only a closed operationId
 execute body. Authorization, session binding, atomic resource-version checks
 and execution ownership remain in the daemon's domain handler. No transport
 record, automatic confirmation or write retry is introduced here.
@@ -9,7 +9,7 @@ record, automatic confirmation or write retry is introduced here.
 from collections.abc import Mapping
 from typing import Any
 
-from .envelope import thaw_json
+from ..http_params import _plain
 
 
 def confirmation_fields(
@@ -68,7 +68,7 @@ def confirmation_fields(
             raise ValueError("preview result must declare its confirmation fields")
         if key != "summaryField" and field not in required:
             raise ValueError("preview result must require operation and expiry")
-    return {"preview": thaw_json(preview)}
+    return {"preview": _plain(preview)}
 
 
 def missing_preview_pairs(methods: Mapping[str, Any]) -> tuple[str, ...]:

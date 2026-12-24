@@ -38,6 +38,11 @@
 # - An unreadable device roster (#1940) says nothing about the holder, so it is
 #   the error a caller sees first but no refusal for good: busy holders are
 #   still asked again, and the org join repeats until its own limit.
+# - #2144: a question that this node's own session replacement cut says
+#   nothing about the holder.  The join goes on with the next one, and
+#   ``sync-interrupted`` ranks like an offline holder: above "no holder", never
+#   a refusal for good, and the org join repeats it.  A candidate query cut the
+#   same way matters only when no other source names a holder.
 """Which holders a join asks, in which order, and when again."""
 
 from __future__ import annotations
@@ -47,10 +52,14 @@ import random
 import time
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+from mobe.core.runtime.ports.interface import KeySpace, TransportSession
 
 JOIN_ROUND_TIMEOUT_SECONDS = 10.0
 BUSY_WAIT_SECONDS = 0.2
 BUSY_WAIT_LIMIT_SECONDS = 1.0
+
+CANDIDATE_QUERY_SECONDS = 1.0
+SYNC_INTERRUPTED = "sync-interrupted"
 
 _NO_HOLDER = frozenset({"no-holder-online", "unknown-space", "unavailable"})
 _BUSY_RANK = 2
@@ -71,13 +80,21 @@ def join_error_rank(error: OrgFsError) -> int:
     reason = error.details.get("reason") if isinstance(error.details, dict) else None
     if error.code == "no-holder-online":
         return 0
-    if reason == "supplier-not-online":
+    if reason in ("supplier-not-online", SYNC_INTERRUPTED):
         return 1
     if reason == "busy":
         return 2
     if error.code == "not-a-member":
         return _ROSTER_RANK if reason == "roster-unavailable" else 4
     return 3
+
+
+def join_interrupted(space_id: str, message: str, **details: str) -> OrgFsError:
+    """The retryable error of a join whose question this node's session replacement cut."""
+
+    return OrgFsError(
+        "unavailable", {"spaceId": space_id, **details, "reason": SYNC_INTERRUPTED, "message": message}
+    )
 
 
 def supplier_refused(space_id: str, holder: str, reason: str) -> OrgFsError:
@@ -98,6 +115,39 @@ def join_error_code(code: str) -> str:
     if code == "busy":
         return "unavailable"
     return "no-holder-online" if code in _NO_HOLDER else code
+
+
+def transport_holder_candidates(
+    session: TransportSession | None, node_id: str, is_host_peer: Callable[[str], bool],
+) -> tuple[tuple[str, ...], bool]:
+    """Recover host candidates from live transport tokens after a missed announce.
+
+    The second value says that a session replacement cut the query, so that an
+    empty result does not mean that no host is online.  A query that used its
+    whole time was not cut: a silent peer ends in the same ``TimeoutError``.
+    The last tenth counts as the whole time, because a timer may fire early.
+    """
+
+    if session is None:
+        return (), False
+    started = time.monotonic()
+    try:
+        samples = session.get_liveliness(
+            f"{KeySpace().prefix}/liveliness/actor/*", timeout=CANDIDATE_QUERY_SECONDS
+        )
+    except TimeoutError:
+        return (), time.monotonic() - started < 0.9 * CANDIDATE_QUERY_SECONDS
+    except Exception:
+        return (), False
+    prefix = f"{KeySpace().prefix}/liveliness/actor/"
+    candidates: set[str] = set()
+    for sample in samples:
+        if not sample.key.startswith(prefix):
+            continue
+        node = KeySpace().announced_identity(sample.key[len(prefix):])
+        if node is not None and node != node_id and is_host_peer(node):
+            candidates.add(node)
+    return tuple(sorted(candidates)), False
 
 
 class HolderRounds:
@@ -200,10 +250,14 @@ class HolderRounds:
 __all__ = [
     "BUSY_WAIT_LIMIT_SECONDS",
     "BUSY_WAIT_SECONDS",
+    "CANDIDATE_QUERY_SECONDS",
     "HolderRounds",
     "JoinNotAwaited",
     "JOIN_ROUND_TIMEOUT_SECONDS",
+    "SYNC_INTERRUPTED",
     "join_error_code",
     "join_error_rank",
+    "join_interrupted",
     "supplier_refused",
+    "transport_holder_candidates",
 ]

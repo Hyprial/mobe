@@ -1,7 +1,25 @@
+# Decision notes (offline start, #2766):
+# - A sidecar that waits for the network does not stop the daemon. The receipts
+#   it could not replay are owed, and org maintenance replays them once after the
+#   first sidecar is installed: that pass repeats, runs on its own cadence and
+#   starts only when the runtime is composed, which on_installed cannot promise.
+# - Only the supervisor's "waiting-network" state is let through. Reporting the
+#   membership service as unavailable instead would change what every other caller
+#   reads from a sidecar that is down: some take an empty answer for "no network
+#   exists", which is a different fact from "cannot ask now".
+# - The owed imports are planned again at replay time and limited to those owed at
+#   startup, so an organization left or created meanwhile is not imported.
+# - A replay that fails, or finds the membership service unavailable, is logged once
+#   per code and tried again after 30 seconds. Only a finished one is forgotten.
+# - The debt belongs to one start of one home. A home keeps its account for good, so
+#   a new start only has to drop what an earlier one left.
+#   At startup the same failure ends the daemon; a serving daemon keeps running.
 """Prepare the existing directory import before launching the local sidecar."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+import time
 from typing import Any
 
 from mobe.core.edge.services.tailnet import (
@@ -15,6 +33,19 @@ from mobe.core.edge.services.tailnet import (
 )
 from mobe.core.runtime.ports import AllLocal, PreparedSpaceImport, TailnetError
 from mobe.identity import org_from_space_name
+
+
+_WAITING_NETWORK = "waiting-network"
+_REPLAY_AGAIN_SECONDS = 30.0
+
+
+@dataclass
+class OwedReplay:
+    """Startup receipts that wait for the first installed sidecar."""
+
+    tailnet_ids: frozenset[str]
+    due_at: float = 0.0
+    failed_code: str | None = None
 
 
 def build_tailnet_service(app: Any) -> TailnetService:
@@ -68,14 +99,17 @@ def plan_migrations(app: Any) -> list[dict]:
     return tailnet.plan_startup_imports(spaces=spaces)
 
 
-def migrate_for_app(app: Any, plans: list[dict] | None = None) -> None:
+def migrate_for_app(app: Any, plans: list[dict] | None = None) -> bool:
+    """Import and replay; False when the membership service could not be asked."""
+
     tailnet = app._tailnet_service
     snapshot = tailnet.status(AllLocal())
     if snapshot.source == "unavailable":
-        return
+        return False
     if plans is None:
         plans = plan_migrations(app)
     tailnet.replay_startup_receipts(plans=plans, snapshot=snapshot)
+    return True
 
 
 def start_before_transport(
@@ -83,8 +117,37 @@ def start_before_transport(
 ) -> None:
     validate_managed_listeners(listen, connect)
     app.zenoh_listen = listen
+    app._owed_startup_replay = None
     plans = plan_migrations(app)
     startup_failure = app._start_forwarding_supervisor()
     if isinstance(startup_failure, TailnetError):
         raise startup_failure
+    supervisor = getattr(app, "_forwarding_supervisor", None)
+    if getattr(supervisor, "state", None) == _WAITING_NETWORK:
+        app._owed_startup_replay = OwedReplay(frozenset(plan["tailnetId"] for plan in plans))
+        return
     migrate_for_app(app, plans)
+
+
+def replay_owed_receipts(app: Any) -> None:
+    """Finish the startup replay once a sidecar runs; never raises."""
+
+    owed = getattr(app, "_owed_startup_replay", None)
+    supervisor = getattr(app, "_forwarding_supervisor", None)
+    if owed is None or supervisor is None or time.monotonic() < owed.due_at:
+        return
+    if supervisor.endpoints() is None:
+        return
+    try:
+        plans = [plan for plan in plan_migrations(app) if plan["tailnetId"] in owed.tailnet_ids]
+        if not migrate_for_app(app, plans):
+            raise TailnetError("the membership service is unavailable", code="AUTHORITY_UNREACHABLE")
+    except Exception as error:  # noqa: BLE001 - a serving daemon outlives a failed replay
+        code = getattr(error, "code", None) or type(error).__name__
+        if code != owed.failed_code:
+            app._log("error", "zenoh", "membership.startup_replay.failed", code=code, error=str(error)[:300])
+        owed.failed_code = code
+        owed.due_at = time.monotonic() + _REPLAY_AGAIN_SECONDS
+        return
+    app._owed_startup_replay = None
+    app._log("info", "zenoh", "membership.startup_replay.completed")

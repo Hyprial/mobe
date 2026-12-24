@@ -12,6 +12,16 @@ class DaemonDisconnected(ConnectionError):
     """The daemon connection ended before a request produced a response."""
 
 
+class DaemonOutcomeUnknown(DaemonDisconnected):
+    """A write was sent once, its answer was lost, and it was not sent again."""
+
+    def __init__(self, method: str) -> None:
+        super().__init__(
+            f"{ipc_errors.SUBMIT_OUTCOME_UNKNOWN}: the answer to {method} was lost, "
+            "so its outcome is unknown; it was not sent again"
+        )
+
+
 SESSION_SUPERSEDED_CODE = ipc_errors.SESSION_SUPERSEDED
 
 

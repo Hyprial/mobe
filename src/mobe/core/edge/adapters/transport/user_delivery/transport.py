@@ -148,6 +148,11 @@ class ZenohUserDeliveryTransport:
         self._logger = logger
 
     def deliver(self, request: UserDeliveryRequest) -> UserDeliveryResult:
+        """Send once and poll for the receipt of this attempt until its own deadline.
+
+        A send or a poll that timed out decides nothing: the request may have arrived.
+        """
+
         if _user_sender(request.sender):
             return UserDeliveryResult(
                 request.message_id, False, code=ipc_errors.TARGET_UNRESOLVED, definitely_not_sent=True,
@@ -162,15 +167,22 @@ class ZenohUserDeliveryTransport:
         )
         attempt_id = uuid4().hex
         outgoing = replace(request, attempt_id=attempt_id)
-        self._session.put(
-            self._keys.user_delivery(request.owner, request.message_id),
-            encode_user_delivery(outgoing),
-        )
+        try:
+            self._session.put(
+                self._keys.user_delivery(request.owner, request.message_id),
+                encode_user_delivery(outgoing),
+            )
+        except TimeoutError:
+            self._safe_log("warn", "user-delivery.send_unconfirmed", messageId=request.message_id)
         receipt_key = self._keys.user_receipt(request.sender, attempt_id)
         deadline = time.monotonic() + self._receipt_timeout
         while time.monotonic() < deadline:
             timeout = min(0.2, max(0.01, deadline - time.monotonic()))
-            for sample in self._session.get(receipt_key, timeout=timeout):
+            try:
+                samples = self._session.get(receipt_key, timeout=timeout)
+            except TimeoutError:
+                continue
+            for sample in samples:
                 try:
                     result = decode_user_result(sample.payload)
                 except (ValueError, RecursionError):

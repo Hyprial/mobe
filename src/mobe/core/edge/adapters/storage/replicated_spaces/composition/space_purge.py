@@ -913,6 +913,7 @@ class RuntimeSpacePurge:
         for space_id in self._pending_space_purge_ids():
             try:
                 intent_state = self._read_space_purge_intent(space_id)
+                intent_state = self._defer_departure_acl(space_id, intent_state)
                 if intent_state is not None:
                     with self._space_purge_lock:
                         self._finish_space_purge(space_id, intent_state)
