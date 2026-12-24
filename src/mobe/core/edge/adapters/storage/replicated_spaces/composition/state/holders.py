@@ -53,6 +53,8 @@ JOIN_ROUND_TIMEOUT_SECONDS = 10.0
 BUSY_WAIT_SECONDS = 0.2
 BUSY_WAIT_LIMIT_SECONDS = 1.0
 
+SYNC_INTERRUPTED = "sync-interrupted"
+
 _NO_HOLDER = frozenset({"no-holder-online", "unknown-space", "unavailable"})
 _BUSY_RANK = 2
 _ROSTER_RANK = 5
@@ -228,6 +230,7 @@ __all__ = [
     "HolderRounds",
     "JoinNotAwaited",
     "JOIN_ROUND_TIMEOUT_SECONDS",
+    "SYNC_INTERRUPTED",
     "join_error_code",
     "join_error_rank",
     "supplier_refused",
