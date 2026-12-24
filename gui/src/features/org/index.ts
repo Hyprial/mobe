@@ -14,6 +14,7 @@ export {
   orgTree,
   resolveViewedOrgId,
   rootOf,
+  sameUser,
   type OrgTreeRow,
 } from './impl/domain/selectors';
 export { UNWIRED_SNAPSHOT, createUnwiredGateway } from './impl/domain/unwired';
