@@ -46,6 +46,9 @@ export function terminalKeyText(target?: StartTarget): string {
 }
 
 export function terminalProviderText(target?: StartTarget): string {
-  return '终端里的程序用不了指定的模型供应商，启动未完成。Claude：给这个成员选一个 Magpie 模型，再启动。agy：只能用自己的登录，'
-    + (target ? `请在命令行运行 ${startCommand({ ...target, harness: 'agy' })}，不要带 --provider。` : ON_THE_AGENT_PAGE);
+  const head = '终端里的程序用不了指定的模型供应商，启动未完成。';
+  if (!target) return head + ON_THE_AGENT_PAGE;
+  if (target.harness === 'claude') return `${head}请给这个成员选一个 Magpie 模型，再启动。`;
+  if (target.harness === 'agy') return `${head}agy 只能用自己的登录，请在命令行运行 ${startCommand(target)}，不要带 --provider。`;
+  return `${head}请给这个成员换一个模型，再启动。`;
 }
