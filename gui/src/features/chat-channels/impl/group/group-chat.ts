@@ -12,13 +12,25 @@
  *   mention chips share the same 3-tier name lookup without extra requests.
  */
 import { useEffect, useMemo } from 'react';
-import { ClientError, methodRefusal } from '../../../../client';
+import { ClientError, DomainError, methodRefusal } from '../../../../client';
 import type { UnavailableDetail } from '../../../../components/notifications';
 import type { ConversationMessage } from '../../../../state/gui-view-model';
 import { historyBlockMetadata, type GroupChatReadApi, type GroupHead, type HistoryPage } from '../message-read-api';
 import { applyHistoryPage, EMPTY_HISTORY_PROGRESS, HISTORY_RETRY_NOTICE, historyNeedsRetry, rememberOlderRead, TAIL_HISTORY_QUERY, type HistoryProgress, type HistoryQuery } from '../history-progress';
 import { HistoryQueue, historyErrorCode as errorCodeOf, temporaryHistoryError, type HistoryRefresh } from '../history-queue';
 import { refreshHistory } from '../history-read';
+
+/**
+ * Why the open group cannot be read any more. `removed` is the daemon's own word (#2132): `CONVERSATION_NOT_MEMBER`
+ * with `reason: "removed"`. A group whose copy is missing here gives the other two, and says nothing about removal.
+ */
+export type GroupAccessLoss = 'not-member' | 'not-found' | 'removed';
+
+function wasRemoved(error: unknown): boolean {
+  if (!(error instanceof DomainError)) return false;
+  const data = error.data;
+  return typeof data === 'object' && data !== null && (data as { readonly reason?: unknown }).reason === 'removed';
+}
 
 export interface GroupMemberNameSource {
   readonly memberId: string;
@@ -41,7 +53,7 @@ export interface GroupChatEntry extends HistoryProgress {
   readonly historyStatus: 'loading' | 'ready' | 'error' | 'unread';
   readonly historyError?: string;
   readonly stale?: boolean;
-  readonly membershipStatus?: 'not-member' | 'not-found';
+  readonly membershipStatus?: GroupAccessLoss;
   readonly messages: readonly ConversationMessage[];
   readonly loadingMore?: boolean;
 }
@@ -279,7 +291,7 @@ export class GroupChatController {
 
   private rejectMembership(groupId: string, error: unknown): boolean {
     const code = errorCodeOf(error);
-    const membership = code === 'CONVERSATION_NOT_MEMBER' ? 'not-member'
+    const membership = code === 'CONVERSATION_NOT_MEMBER' ? (wasRemoved(error) ? 'removed' : 'not-member')
       : code === 'CONVERSATION_NOT_FOUND' ? 'not-found' : null;
     if (membership === null) return false;
     this.reads.clear();
@@ -358,6 +370,12 @@ export class GroupChatController {
         messages: [],
       });
     }
+  }
+
+  /** Reads the open group again after its access was lost: it may be back, or the daemon may now know of a removal. */
+  recheckAccess(): Promise<void> {
+    const groupId = this.snapshot.activeGroupId;
+    return groupId && this.snapshot.entries[groupId]?.membershipStatus ? this.reads.request('retry') : Promise.resolve();
   }
 
   refresh(reload = false): Promise<void> {

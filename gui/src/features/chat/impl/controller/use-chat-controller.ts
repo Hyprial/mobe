@@ -27,6 +27,9 @@
  *   Agent's direct conversation (local contact quick action, harness prompt, quick actions).
  * - (#1896, 2026-12-23) Wires `useMemberChangeRefresh` so new membership change events in an open group's
  *   history refresh cached group members in the background even when the group panel is closed.
+ * - (#2132, 2026-12-24) An open group that leaves the list stays open until its history answers: leaving the list is
+ *   not proof of a removal, and closing it would drop the subscription that brings the answer. While its access is
+ *   lost it is read again on a group list notice and when the page is shown, not on a timer.
  */
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
@@ -59,7 +62,6 @@ import {
   chatViewModel,
   type ChatActions,
   type ChatHistoryInput,
-  type ChatMembership,
   type ChatModelInput,
   type ChatSubjectModel,
   type ChatViewModel,
@@ -171,12 +173,6 @@ function avatarOf(seed: SubjectSeed | null, resolved: ReturnType<typeof useAvata
   return { kind: seed?.avatarKind ?? 'agent', name, image: resolved.image, look: resolved.look };
 }
 
-function membershipOf(status: 'not-member' | 'not-found' | undefined): ChatMembership {
-  if (status === 'not-member') return 'not-member';
-  if (status === 'not-found') return 'removed';
-  return 'member';
-}
-
 /** The chat view's model and actions for the conversation the route names, on the connection's shared controller. */
 export function useChatController(input: ChatControllerInput): ChatController {
   const notifyUnavailable = useNotifyUnavailable();
@@ -265,7 +261,12 @@ function useChatProjection({
     attempted.current = target;
     if (!state.targets.some(row => row.id === target)) void controller.refreshTargets();
   }, [controller, target, draftId, state.status, state.targetRefresh, state.targets]);
-  const groupIds = useMemo(() => state.groups.map(group => group.conversationId), [state.groups]);
+  const openGroupId = groupState.activeGroupId;
+  const groupIds = useMemo(() => {
+    const listed = state.groups.map(group => group.conversationId);
+    return openGroupId && openGroupId === route.conversationId && !listed.includes(openGroupId)
+      ? [...listed, openGroupId] : listed;
+  }, [state.groups, openGroupId, route.conversationId]);
   const targetIds = useMemo(() => verified.row ? [verified.row.uri] : state.targets
     .filter(row => !member || (row.kind === 'human' && (!route.orgId || row.orgs?.includes(route.orgId))))
     .map(row => row.id), [state.targets, member, route.orgId, verified.row]);
@@ -355,7 +356,10 @@ function useChatProjection({
         && (!startNew || appliedRoute.current === chatRouteKey(ref))))
     ? activeTargetId : null;
   const groupTabs = useGroupTabs(capabilities, groupSelected, navigate, refreshDirectory);
-  const groupHead = groupSelected ? state.groups.find(group => group.conversationId === groupSelected) : undefined;
+  const listedHead = groupSelected ? state.groups.find(group => group.conversationId === groupSelected) : undefined;
+  const lastHead = useRef(listedHead);
+  if (listedHead) lastHead.current = listedHead;
+  const groupHead = listedHead ?? (lastHead.current?.conversationId === groupSelected ? lastHead.current : undefined);
   const peopleNames = usePeopleNames(readPorts?.people, state);
   const verifiedName = verified.row?.displayName;
   const knownNames = useMemo(() => directSelected && verifiedName
@@ -394,7 +398,7 @@ function useChatProjection({
     groupSend.reconcileMessages(groupSelected, groupEntry.messages);
   }, [groupSend, groupSelected, groupEntry?.historyStatus, groupEntry?.messages, groupSendState.sentMessages]);
   const lostMembership = activeGroupId && (groupState.entries[activeGroupId]?.membershipStatus
-    || (!state.groupsUnknown && !groupIds.includes(activeGroupId))) ? activeGroupId : null;
+    || (!state.groupsUnknown && !state.groups.some(group => group.conversationId === activeGroupId))) ? activeGroupId : null;
   useEffect(() => {
     if (lostMembership) groupSend?.clearTransient(lostMembership);
   }, [groupSend, lostMembership]);
@@ -408,6 +412,16 @@ function useChatProjection({
     if (!groupSelected || !hasRecapBlock || !groupAdmin) return;
     void groupAdmin.ensureMembersLoaded(groupSelected);
   }, [groupSelected, hasRecapBlock, groupAdmin]);
+  useEffect(() => {
+    if (!groupController) return undefined;
+    const recheck = () => { if (document.visibilityState !== 'hidden') void groupController.recheckAccess(); };
+    document.addEventListener('visibilitychange', recheck);
+    const stop = capabilities.watchGroupList?.(recheck);
+    return () => {
+      document.removeEventListener('visibilitychange', recheck);
+      stop?.();
+    };
+  }, [groupController, capabilities.watchGroupList]);
   useMemberChangeRefresh({
     groupId: groupSelected,
     historyStatus: groupEntry?.historyStatus,
@@ -473,7 +487,7 @@ function useChatProjection({
     }))
     : [];
   if (groupSelected) {
-    const membership = membershipOf(groupEntry?.membershipStatus);
+    const membership = groupEntry?.membershipStatus ?? 'member';
     const members = groupAdminState.groups[groupSelected];
     const candidates: MentionCandidatesModel | null = groupAdmin
       ? {
@@ -574,6 +588,7 @@ function useChatProjection({
 
   const panel = subject?.panel ?? null;
   const createShown = usePageAvailable('agent-create');
+  const contactsShown = usePageAvailable('contacts');
   const groupAvailable = usePageAvailable('group-new');
   const client = capabilities.client;
   const blocked = groupSelected ? groupTabs.busy : state.recoveryPending || directEntry?.operation?.status === 'in-flight';
@@ -668,6 +683,7 @@ function useChatProjection({
         else void controller.refresh(true);
       }
       : undefined,
+    onOpenContacts: contactsShown ? () => navigate({ page: 'contacts' }) : undefined,
     onLookupUnknown: state.recoveryPending && controller ? () => { void controller.recover(); } : undefined,
     onAbandonUnknown: state.recoveryPending && controller ? () => controller.abandon() : undefined,
     onQuote: groupComposing && groupSelected
