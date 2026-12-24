@@ -704,10 +704,10 @@ class _LifecycleBehavior:
                 )
             )
             return
-        if record is not None and record.retiring:
+        if record is not None and (record.retiring or self._start_unfinished(key)):
             self._reject_correlation(
                 command.correlation_id, ipc_errors.HARNESS_LIFECYCLE_IN_PROGRESS,
-                "the previous start is still replacing the running process; try again when it has settled",
+                f"The last start of {key} has not ended yet. Try again when it has.",
             )
             return
         if (left := self.left_by_start(key)) is not None:

@@ -114,12 +114,9 @@ def test_concurrent_start_terminal_results_and_stale_child_cleanup(launch_contex
         first.join(20)
         assert not first.is_alive()
         codes = {getattr(value, "code", None) for value in outcomes if isinstance(value, Exception)}
-        assert "MODEL_SESSION_BUSY" in codes, [(type(v).__name__, str(v)) for v in outcomes]
-        if same_resource:
-            assert "HARNESS_START_SUPERSEDED" in codes
-            wait_for(lambda: all(not process.running for process in processes))
-        else:
-            assert processes[0].running
+        expected = "HARNESS_LIFECYCLE_IN_PROGRESS" if same_resource else "MODEL_SESSION_BUSY"
+        assert codes == {expected} and True in outcomes, [(type(v).__name__, str(v)) for v in outcomes]
+        assert len(processes) == (1 if same_resource else 2) and processes[0].running
     finally:
         release.set()
         first.join(20)

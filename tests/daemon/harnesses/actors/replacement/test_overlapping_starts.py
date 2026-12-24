@@ -18,7 +18,7 @@ from tests.daemon.harnesses.actors.replacement.test_failed_replacement import (
 )
 from tests.support.agent_destroy import destroy_agent
 
-BUSY = "previous start is still replacing the running process"
+BUSY = "The last start of pi:worker has not ended yet"
 
 
 def _start(rig, spec, errors):

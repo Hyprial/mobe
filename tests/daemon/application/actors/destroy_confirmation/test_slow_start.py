@@ -376,6 +376,9 @@ def test_a_pending_start_that_times_out_in_the_deletion_keeps_the_folder(slow, d
     slow.release, admitted, proceed, failures = Event(), Event(), Event(), []
     kept = []
     slow.monkeypatch.setattr(slow.harness, "_start_timeout_seconds", 0.2)
+    engine = slow.app._lifecycle_manager._effects_engine
+    slow.monkeypatch.setattr(engine, "_operation_deadline", 0.5)
+    slow.monkeypatch.setattr(engine, "_completion_timeout", 0.05)
     ensure = slow.harness._on_ensure
 
     def held(*args, **kwargs):
@@ -395,7 +398,7 @@ def test_a_pending_start_that_times_out_in_the_deletion_keeps_the_folder(slow, d
         observer.start()
 
     def observe():
-        wait_until(lambda: slow.record is None or not slow.record.starting, timeout=5)
+        wait_until(lambda: slow.harness._lifecycle_ensure_failure_fences, timeout=5)
         kept.append((slow.sentinel.is_file(), len(slow.harness._start_inflight) == 1 and slow.harness.has_inflight_start("worker")))
         slow.release.set()
 
