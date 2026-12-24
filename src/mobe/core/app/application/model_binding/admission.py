@@ -8,9 +8,16 @@ Terminal mode is refused where the platform has no terminal Agents (Windows,
 restore passes; ``agent.start`` and ``agent.model.configure`` also ask first.
 The refusal uses the declared ``admission/mode`` pair, so the GUI recognises it
 by the first words of ``TERMINAL_UNSUPPORTED_TEXT``.
+
+A conversation is continued only while the saved launch row still names the
+model it used; a stop by the user removes that row (#2873).  ``refuse_resume``
+is the one refusal for this: it uses the pair ``resume`` that ``agent.start``
+declares, because any other pair is replaced by a general text on the way to
+the user, and it names the command that starts the Agent.
 """
 
 from dataclasses import replace
+from shlex import quote
 from mobe.core.runtime.agent.interface import LogicalConfiguration, intent_digest as intent_digest
 
 from mobe.error import codes
@@ -30,6 +37,35 @@ class ModelLaunchAdmissionError(DaemonRequestError):
 def refuse(code, phase, reason):
     raise ModelLaunchAdmissionError(
         code, f"{code}: {phase}/{reason}", data={"phase": phase, "reason": reason}
+    )
+
+
+def _same_member(row, spec):
+    return (row.name, row.harness, row.member or row.name) == (spec.name, spec.harness, spec.member or spec.name)
+
+
+def refuse_resume(rows, spec):
+    """Say why the conversation of *spec* cannot continue, and how to start the Agent instead."""
+    kept = next((row for row in rows if _same_member(row, spec) and row.session_ref), None)
+    same = kept is not None and kept.session_ref == spec.session_ref
+    if not same or kept.model_binding is None or not kept.model:
+        reason, why = "provenance-missing", "mobe has no record of the model this conversation used"
+    elif kept.model != spec.model:
+        reason, why = "model-changed", "this conversation used another model than the Agent uses now"
+    else:
+        reason, why = "binding-changed", "the model settings of this Agent changed after this conversation"
+    member = f" --member {quote(spec.member)}" if spec.member and spec.member != spec.name else ""
+    start = f"`mobe agent start {spec.harness} --name {quote(spec.name)}{member}{' --headless' if spec.headless else ''}`"
+    if same:
+        advice = f"To begin a new conversation, run `mobe agent stop {quote(spec.name)}`, then {start}."
+    elif kept is not None:
+        advice = f"Start it without a session: {start}."
+    else:
+        advice = f"Start it without a session: {start}. That begins a new conversation."
+    raise ModelLaunchAdmissionError(
+        codes.MODEL_RESUME_MISMATCH,
+        f"{codes.MODEL_RESUME_MISMATCH}: resume/{reason}. Cannot continue the conversation: {why}. {advice}",
+        data={"phase": "resume", "reason": reason},
     )
 
 
@@ -127,8 +163,9 @@ def select(app, spec, *, allow_unpinned=False):
         if config.harness != spec.harness or spec.model_provider is not None:
             refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "runtime-option")
         if spec.model is not None and spec.model != config.model:
-            refuse(codes.MODEL_RESUME_MISMATCH if spec.model_binding else codes.MODEL_COMBINATION_UNSUPPORTED,
-                   "admission", "model-mismatch")
+            if spec.model_binding:
+                refuse(codes.MODEL_RESUME_MISMATCH, "resume", "model-changed")
+            refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "model-mismatch")
         validate_cell(app, agent, member, binding)
         return binding
     if not spec.headless and config.auth_kind == "connection":
@@ -154,11 +191,10 @@ def select(app, spec, *, allow_unpinned=False):
 def saved_session_model(rows, spec):
     if spec.session_ref is None:
         return None
-    matches = [row for row in rows if row.name == spec.name and row.harness == spec.harness
-               and (row.member or row.name) == (spec.member or spec.name) and row.session_ref == spec.session_ref]
+    matches = [row for row in rows if _same_member(row, spec) and row.session_ref == spec.session_ref]
     if (len(matches) != 1 or matches[0].model_binding is None or spec.model_binding is None
             or matches[0].model_binding['bindingRef'] != spec.model_binding['bindingRef'] or not matches[0].model):
-        refuse(codes.MODEL_RESUME_MISMATCH, 'admission', 'model-mismatch')
+        refuse_resume(rows, spec)
     return matches[0].model
 
 
