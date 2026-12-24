@@ -858,8 +858,70 @@ def test_a_silent_device_asked_again_does_not_use_up_the_time(monkeypatch: pytes
         else:
             asking.failed(name, _not_ready_error())
     assert given["node-c"][0] == holders.JOIN_ROUND_TIMEOUT_SECONDS
-    assert all(left <= holders.OTHER_HOLDER_TIMEOUT_SECONDS for left in given["node-c"][1:])
+    assert given["node-c"][1:4] == pytest.approx([holders.OTHER_HOLDER_TIMEOUT_SECONDS * step for step in (1, 2, 4)])
     assert len(given["node-b"]) > 4
+
+
+def test_several_silent_devices_leave_the_not_ready_one_its_turns(monkeypatch: pytest.MonkeyPatch) -> None:
+    now, pause = _frozen_clock(monkeypatch)
+    names = ["node-b", "node-c", "node-d", "node-e"]
+    asking = holders.HolderRounds(names, pause, candidates=lambda: tuple(names))
+    given: dict[str, list[float]] = {name: [] for name in names}
+    for name, until in asking:
+        given[name].append(until - now[0])
+        if name == "node-b":
+            asking.failed(name, _not_ready_error())
+        else:
+            now[0] = until
+            asking.failed(name, OrgFsError("no-holder-online"))
+    assert len(given["node-b"]) >= 3
+    assert given["node-c"][1:3] == pytest.approx([holders.OTHER_HOLDER_TIMEOUT_SECONDS * step for step in (1, 2)])
+
+
+@pytest.mark.parametrize(("callers", "end"), [(float("inf"), 40.0), (34.0, 34.0)])
+def test_asking_silent_devices_again_ends_with_the_limit_or_the_callers(
+    monkeypatch: pytest.MonkeyPatch, callers: float, end: float,
+) -> None:
+    now, pause = _frozen_clock(monkeypatch)
+    names = ["node-b", "node-c", "node-d", "node-e"]
+    asking = holders.HolderRounds(names, pause, lambda: callers, lambda: tuple(names))
+    asked: list[tuple[str, float]] = []
+    for name, until in asking:
+        asked.append((name, until))
+        if name == "node-b":
+            asking.failed(name, _not_ready_error())
+        else:
+            now[0] = until
+            asking.failed(name, OrgFsError("no-holder-online"))
+    assert [name for name, _until in asked].count("node-b") >= 2
+    assert max(until for _name, until in asked) <= end and now[0] <= end
+
+
+def test_a_returned_holder_with_a_slow_reply_is_joined(
+    joining: Any, monkeypatch: pytest.MonkeyPatch, holder: Any,
+) -> None:
+    monkeypatch.setattr(holders, "JOIN_ROUND_TIMEOUT_SECONDS", 3.0)
+    monkeypatch.setattr(holders, "OTHER_HOLDER_TIMEOUT_SECONDS", 0.1)
+    node = joining({"node-b": refuse("unavailable"), "node-c": silent})
+    session = node.serving.runtime._session  # noqa: SLF001
+    original = session.query
+    allowed: list[float] = []
+    delay = 0.3
+
+    def query(key: str, payload: bytes, **options: Any) -> Any:
+        if "/sync/" in key and key.endswith("/node-c"):
+            allowed.append(options["timeout"])
+            if len(allowed) > 1:
+                node.answers["node-c"] = holder.answer
+                time.sleep(min(delay, options["timeout"]))
+                if options["timeout"] < delay:
+                    return []
+        return original(key, payload, **options)
+
+    monkeypatch.setattr(session, "query", query)
+
+    assert node.join(holder.space).space_id == holder.space
+    assert max(allowed[1:3]) < delay < allowed[3]
 
 
 def _unreadable() -> tuple[str, ...]:

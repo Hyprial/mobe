@@ -24,10 +24,12 @@
 #   directory lifecycle, as before.
 # - While a holder of the last round was not ready, the next round reads the
 #   candidates again: the busy and not-ready ones first, then devices never
-#   asked, then the rest, each of the rest for at most
-#   ``OTHER_HOLDER_TIMEOUT_SECONDS``.  Devices that are no longer candidates
-#   are not asked.  When the list is empty or cannot be read, the previous one
-#   is used.  With only busy holders left, only those are asked again.
+#   asked, then the rest, each of the rest for a short time only: it starts at
+#   ``OTHER_HOLDER_TIMEOUT_SECONDS`` and doubles with each round of asking
+#   again, so that a reply which is slow to arrive still gets in.  Devices that
+#   are no longer candidates are not asked.  When the list is empty or cannot
+#   be read, the previous one is used.  With only busy holders left, only those
+#   are asked again.
 # - Lead ruling r2 (2026-12-22), the commit point: after a holder's pages
 #   have been taken in, the join is kept only if a caller still waits at that
 #   moment.  A caller that left before it gets its timeout and the space is
@@ -280,6 +282,7 @@ class HolderRounds:
                 return
         limit = BUSY_WAIT_SECONDS
         known, asked = self._holders, set(self._holders)
+        short = OTHER_HOLDER_TIMEOUT_SECONDS
         while self._again and not self._final:
             if self._deadline is None:
                 self._deadline = time.monotonic() + JOIN_ROUND_TIMEOUT_SECONDS
@@ -298,7 +301,8 @@ class HolderRounds:
                 again += [holder for holder in known if holder not in asked]
                 asked.update(again)
             turns = [(holder, None) for holder in again]
-            turns += [(holder, OTHER_HOLDER_TIMEOUT_SECONDS) for holder in others]
+            turns += [(holder, short) for holder in others]
+            short *= 2
             for holder, most in turns:
                 if self._final:
                     return
