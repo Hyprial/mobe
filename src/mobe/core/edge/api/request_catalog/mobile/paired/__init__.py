@@ -22,7 +22,13 @@ from typing import TYPE_CHECKING, Any
 
 from mobe.kernel import DaemonRequestError, PageAccessError, PageMethod, ipc_errors
 
-from ....ipc.page import PairedCallExpired, PairedPageMixin, PairedPeerGone, bind_page_params
+from ....ipc.page import (
+    UNDECLARED_CALL_SECONDS,
+    PairedCallExpired,
+    PairedPageMixin,
+    PairedPeerGone,
+    bind_page_params,
+)
 from ..codec import canonical_json_bytes
 from ..wire import (
     MAX_REQUEST_PARAMS_BYTES,
@@ -82,7 +88,10 @@ def published_schema(value: Any) -> Any:
 
 
 def published_entry(method: PageMethod, *, ready: bool) -> dict[str, Any]:
-    """One method of the hello; ``revision`` covers everything but readiness and the time limit."""
+    """One method of the hello; ``revision`` covers everything but readiness and the time limit.
+
+    The time limit is always sent: without one the phone waits 15 seconds, not as long as here.
+    """
 
     params_schema, result_schema = published_schema(method.params_schema), published_schema(method.result_schema)
     confirmation: dict[str, Any] = {"confirmation": method.confirmation}
@@ -101,7 +110,7 @@ def published_entry(method: PageMethod, *, ready: bool) -> dict[str, Any]:
         "resultSchema": result_schema,
         **({"mode": method.mode} if method.mode != "unary" else {}),
         **confirmation,
-        **({"timeoutSeconds": method.timeout_seconds} if method.timeout_seconds is not None else {}),
+        "timeoutSeconds": method.deadline(UNDECLARED_CALL_SECONDS),
     }
 
 

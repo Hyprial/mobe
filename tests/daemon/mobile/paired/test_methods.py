@@ -71,7 +71,7 @@ def test_methods_and_rules_are_those_of_the_page(app: PhoneApp) -> None:
         assert entry["confirmation"] == method.confirmation
         assert entry.get("preview") == (None if method.preview is None else _plain(method.preview))
         assert entry.get("previewOf") == method.preview_of
-        assert entry.get("timeoutSeconds") == method.timeout_seconds
+        assert entry["timeoutSeconds"] == (method.timeout_seconds or 90)
     assert reply["catalogDigest"] == compute_catalog_digest(reply["methods"])
     assert reply["verifiedWrites"] == sorted(m.name for m in page.values() if m.mutates and m.ready)
 

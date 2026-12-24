@@ -60,7 +60,7 @@ A paired phone that negotiates `method-metadata-v1` is its user: it has the meth
 - The daemon verifies the pairing again for every request, supplies the user itself, and refuses a request that names one. Revoking the pairing refuses the next request and ends live updates at their next check. A change to another phone's pairing has no effect.
 - A preview, its confirmation and a sign-in belong to the pairing that started them, across reconnects. Another phone, or a desktop window, cannot continue them. A new pairing of the same phone starts without them.
 - Every write carries `revision` and `operationKey`. Only a method that declares `idempotencyKey` needs the parameter, and then it must equal `operationKey`. A `revision` sent with a read is checked too.
-- A call may take the method's `timeoutSeconds`, or 90 seconds when it declares none. After that the answer is `IPC_TIMEOUT` with `dispatch: "unknown"`, and the call may still be carried out.
+- Every method carries `timeoutSeconds`, 90 when it declares none. A call may take that long. After that the answer is `IPC_TIMEOUT` with `dispatch: "unknown"`, and the call may still be carried out.
 - `dispatch` is `not-dispatched` only when the method did not run. For a write, `DAEMON_ERROR`, `SUBMIT_OUTCOME_UNKNOWN` and a result outside its schema are `unknown`.
 - A numeric bound beyond 2^53-1 is left out of the published schema, because the canonical JSON of the digests cannot hold it. The daemon still applies it. `revision` and `catalogDigest` cover the schema as published.
 
