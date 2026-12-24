@@ -10,7 +10,10 @@ import pytest
 
 from mobe.core.edge.api.ipc.page import paired
 from mobe.core.edge.api.request_catalog.mobile import CAPABILITY_METHOD_METADATA, serve_stream_request
-from mobe.kernel import DaemonRequestError, PageMethod, canonical_user_uri, daemon_request_declarations, ipc_errors
+from mobe.kernel import (
+    DaemonRequestError, PageMethod, canonical_user_uri, current_request_cancellation, daemon_request_declarations,
+    ipc_errors,
+)
 
 from ..stream.test_mobile_stream import _BufferStream, _decode_first_frame_and_tail, _FakeSubscription, _open_event
 from ..support import CLIENT_PUBLIC_B, TEST_OWNER
@@ -204,6 +207,45 @@ def test_waiting_ends_when_the_phone_leaves(app: PhoneApp) -> None:
             phone.send(phone.frame(WRITE, _params(WRITE)), peer_gone=lambda: bool(app.calls))
     finally:
         app.gate.set()
+
+
+@pytest.mark.parametrize("ending", ["expired", "gone", "answered"])
+@pytest.mark.parametrize(("name", "cancellable"), [("user.provider.login.status", True), (WRITE, False)])
+def test_only_a_cancellable_call_is_told_that_nobody_waits(
+    app: PhoneApp, monkeypatch: pytest.MonkeyPatch, name: str, cancellable: bool, ending: str,
+) -> None:
+    given: list[Any] = []
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+    def handler(_method: str, _params: dict[str, Any], **_origin: Any) -> Any:
+        given.append(current_request_cancellation())
+        entered.set()
+        assert release.wait(10)
+        finished.set()
+        return example(name, "result")
+
+    monkeypatch.setattr(app, "_timed_handle", handler)
+    if ending == "answered":
+        release.set()
+    try:
+        with Phone(app).connection() as phone:
+            frame = phone.frame(name, _params(name))
+            if ending == "gone":
+                with pytest.raises(OSError):
+                    phone.send(frame, peer_gone=entered.is_set)
+            else:
+                if ending == "expired":
+                    monkeypatch.setattr(PageMethod, "deadline", lambda _method, _default: 0.3)
+                answer = phone.send(frame)[0]
+                assert answer.get("code") == ("IPC_TIMEOUT" if ending == "expired" else None), answer
+        assert entered.wait(5)
+        assert (given[0] is not None) is cancellable
+        if cancellable:
+            assert given[0].cancelled is (ending != "answered")
+        assert finished.is_set() is (ending == "answered")
+    finally:
+        release.set()
+    assert finished.wait(5)
 
 
 def _open_stream(app: PhoneApp, connection: Any, **changes: Any) -> tuple[dict[str, Any], bytes]:
