@@ -51,6 +51,7 @@ class _ProcessEventsBehavior:
         replace: tuple[ManagedHarnessProcess, ProcessIdentity | None] | None = None,
         allow_lifecycle: bool = False,
     ) -> None:
+        self._finish_ended_starts()
         if len(self._start_inflight) >= self._start_admission_width * 4:
             # Same slots as ProcessIoPort. A caller timeout cannot make room
             # while its native start/late cleanup still owns a process.
@@ -776,7 +777,8 @@ class _ProcessEventsBehavior:
                     process,
                     identity,
                 )
-                self._start_stops[retry] = self._start_stops.pop(previous)
+                if (late := self._start_stops.pop(previous, None)) is not None:
+                    self._start_stops[retry] = late
         self._maybe_finish_ensure_failure_fence(attempt_token)
 
 

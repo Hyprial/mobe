@@ -82,6 +82,7 @@ class _ReconcileBehavior:
                 )
             )
             return
+        self._finish_ended_starts()
         now = self._clock()
         restarted = 0
         for key, record in self._records.items():

@@ -465,7 +465,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
                     cast(ManagedHarnessProcess, event.process),
                     ProcessIdentity(event.pid, event.identity_marker),
                 )
-                self._start_stops[stop_correlation] = event.correlation_id
+                self._start_stops[stop_correlation] = (event.correlation_id, event.process)
             self._publish()
             self._maybe_finish_ensure_failure_fence(attempt_token)
             return
@@ -480,7 +480,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
             if event.process is not None:
                 assert self._io is not None
                 stop_correlation = uuid.uuid4().hex
-                self._start_stops[stop_correlation] = event.correlation_id
+                self._start_stops[stop_correlation] = (event.correlation_id, event.process)
                 self._io.stop(
                     stop_correlation,
                     event.harness_id,

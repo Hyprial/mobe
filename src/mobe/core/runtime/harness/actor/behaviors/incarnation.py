@@ -13,9 +13,14 @@ start's I/O completion tells what became of a replaced process (incumbent_stoppe
 None never asked, True ended, False still there).  A start time-out decides nothing:
 the old process stays out of delivery, and no other start runs for the key, so one
 job at most can stop a process.  A managed start waits for it up to its own deadline.
+
+A late process keeps its start open until its stop succeeded or its cached facts say
+DEAD.  A successful stop is enough: a program stopped before it was spawned was never
+observed, so its liveness stays UNKNOWN for good.
 """
 
-from mobe.kernel import ipc_errors
+from mobe.core.runtime.ports import OwnedHarnessProcess
+from mobe.kernel import ProcessLivenessState, ipc_errors
 
 
 class _IncarnationBehavior:
@@ -42,7 +47,7 @@ class _IncarnationBehavior:
 
     def _init_start_tracking(self) -> None:
         self._start_inflight: dict[str, str] = {}
-        self._start_stops: dict[str, str] = {}
+        self._start_stops: dict[str, tuple[str, object]] = {}
         self._start_keys: dict[str, str] = {}
 
     def _agent_entity(self, actor: str) -> str | None:
@@ -54,7 +59,21 @@ class _IncarnationBehavior:
             return None
 
     def has_inflight_start(self, actor: str) -> bool:
-        return actor in self._start_inflight.copy().values()
+        ended = self._ended_starts().values()
+        return any(name == actor and start not in ended for start, name in self._start_inflight.copy().items())
+
+    def has_unstopped_process(self, actor: str) -> bool:
+        return any(self._start_inflight.get(start) == actor for start, _ in self._start_stops.copy().values())
+
+    def _ended_starts(self) -> dict[str, str]:
+        return {stop: start for stop, (start, process) in self._start_stops.copy().items()
+                if isinstance(process, OwnedHarnessProcess) and not (facts := process.facts()).running
+                and facts.liveness is not None and facts.liveness.state is ProcessLivenessState.DEAD}
+
+    def _finish_ended_starts(self) -> None:
+        for stop, start in self._ended_starts().items():
+            self._start_stops.pop(stop)
+            self._finish_start(start)
 
     def _finish_start(self, correlation: str) -> None:
         self._start_inflight.pop(correlation, None)
@@ -91,7 +110,7 @@ class _IncarnationBehavior:
             self._start_completed(done)
 
     def _start_completed(self, event) -> None:
-        if event.correlation_id in self._start_stops.values():
+        if any(start == event.correlation_id for start, _ in self._start_stops.values()):
             return
         record = self._records.get(event.harness_id)
         if record is not None and record.completed_start is event:
@@ -100,6 +119,6 @@ class _IncarnationBehavior:
 
     def _stop_completed(self, event) -> None:
         if event.stopped:
-            start = self._start_stops.pop(event.correlation_id, None)
+            start, _ = self._start_stops.pop(event.correlation_id, (None, None))
             if start is not None:
                 self._finish_start(start)
