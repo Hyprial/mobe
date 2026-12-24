@@ -66,10 +66,19 @@ class _JoinSpace:
     space_id: str
 
 
+@dataclass(eq=False, slots=True)
+class _CheckoutTicket:
+    """The place of one checkout request among those for the same space."""
+
+    deadline: float
+    running: bool = False
+
+
 @dataclass(frozen=True, slots=True)
 class _CheckoutSpace:
     space_id: str
     enabled: bool
+    ticket: _CheckoutTicket | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
