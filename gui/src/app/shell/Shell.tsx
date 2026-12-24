@@ -147,7 +147,8 @@ function AccountAndDomain(props: AppShellProps) {
       dispatch={dispatch}
       account={account}
       authenticated={authenticated}
-      loginConfirmed={accountStatus.status === 'unauthenticated'}
+      loginConfirmed={accountStatus.status === 'unauthenticated'
+        || (accountStatus.status === 'failed' && accountStatus.loginEnding === 'start-failed')}
       onRefreshAccount={() => void account.run('read')}
     />
   );
@@ -355,7 +356,8 @@ function ShellBody({
   const session = account.snapshot.account;
   const accountName = session.status === 'authenticated' ? session.username?.trim() || session.owner?.trim() || null : null;
   const modal = invitation.owner !== null
-    ? <OrgDialogScreen initialMode="join" accountName={accountName} held={{ ask: invitation.asking, markShown: invitation.markShown, take: invitation.take }} shell={{ ...shell, closePopover: invitation.close }} />
+    ? <OrgDialogScreen initialMode="join" accountName={accountName} deviceReady={account.snapshot.device.status === 'ready'}
+        held={{ ask: invitation.asking, markShown: invitation.markShown, take: invitation.take }} shell={{ ...shell, closePopover: invitation.close }} />
     : invitation.unavailable
       ? <Dialog open title="登录后加入组织" onClose={invitation.close}>
           <p role="status">暂时无法加入组织。</p>

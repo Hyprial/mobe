@@ -13,6 +13,7 @@ const TIMEOUT = 180_000;
 const NOT_SUBMITTED = '未提交加入申请。';
 const CHECK_LOGIN = '请先检查登录状态。' + NOT_SUBMITTED;
 const LOGIN_ENDING: Record<NonNullable<AccountSnapshot['endedLogins']>[number]['ending'], string> = {
+  'start-failed': '未能获取授权页，请检查网络或登录服务后重试。',
   failed: '登录未完成，请检查登录状态。',
   denied: '授权未获允许，请重新登录。',
   expired: '授权已过期，请重新登录。',
@@ -84,11 +85,13 @@ export function useInviteLogin(store: InviteLogin, account: ReturnType<typeof us
         if (pending.owner !== undefined && owner !== undefined && owner !== pending.owner) reason = '账号已变化，';
         else if (pending.shown && current.status === 'unauthenticated') reason = '已退出登录，';
         else if (!pending.shown && endedLogin) reason = LOGIN_ENDING[endedLogin.ending];
+        else if (!pending.shown && !pending.operationId && !account.busy && current.status === 'failed'
+          && current.loginEnding === 'start-failed') reason = LOGIN_ENDING[current.loginEnding];
         else if (pending.owner === undefined && owner !== undefined) store.set({ ...pending, owner });
       }
       if (reason) store.set({ kind: 'notice', text: reason + NOT_SUBMITTED });
     }
-  }, [store, state, pending, onPage, owner, current.status, endedLogin, account.statusLoaded, notify]);
+  }, [store, state, pending, onPage, owner, current, endedLogin, account.statusLoaded, account.busy, notify]);
 
   const activeIntent = (intent: Intent) => {
     const active = store.get();

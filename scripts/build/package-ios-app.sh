@@ -41,6 +41,11 @@
 # - NSCameraUsageDescription (#1478, 2026-12-20): the phone scans the pairing QR
 #   code with the WebView camera (getUserMedia); iOS terminates an app that opens
 #   the camera without this string. The build fails if plutil cannot extract it.
+#   en.lproj and zh-Hans.lproj carry the same reason so the system prompt follows
+#   the phone's language (#2527, 2026-12-24); other languages fall back to English.
+# - The name shown on the phone is lowercase mobe (owner decision 2026-12-24).
+#   Mobe.app, Mobe.xcarchive and the executable keep their file names: users never
+#   see them and the upload and check workflows address them by path.
 # - TestFlight (owner approved 2026-12-20): the app-store mode builds the same
 #   device bundle, adds the App Store keys (DT* SDK keys, UILaunchScreen,
 #   orientations, UIRequiredDeviceCapabilities and an AppIcon compiled by actool
@@ -304,7 +309,7 @@ cat > "$APP_BUNDLE/Info.plist" <<EOF
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>Mobe</string>
+    <string>mobe</string>
     <key>CFBundleExecutable</key>
     <string>Mobe</string>
     <key>CFBundleIdentifier</key>
@@ -312,7 +317,7 @@ cat > "$APP_BUNDLE/Info.plist" <<EOF
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Mobe</string>
+    <string>mobe</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -342,6 +347,16 @@ cat > "$APP_BUNDLE/Info.plist" <<EOF
 </plist>
 EOF
 
+write_camera_reason() {
+    local strings="$APP_BUNDLE/$1.lproj/InfoPlist.strings"
+    mkdir -p "${strings%/*}"
+    plutil -create xml1 "$strings"
+    plutil -insert NSCameraUsageDescription -string "$2" "$strings"
+    plutil -convert binary1 "$strings"
+}
+write_camera_reason en "$(plutil -extract NSCameraUsageDescription raw -expect string -o - "$APP_BUNDLE/Info.plist")"
+write_camera_reason zh-Hans "mobe 只用相机扫描电脑上显示的配对二维码。"
+
 if [[ "$TARGET_MODE" == "app-store" ]]; then
     add_app_store_bundle_keys
 fi
@@ -351,6 +366,10 @@ plutil -extract UILaunchScreen raw -expect dictionary "$APP_BUNDLE/Info.plist" >
     fail "Info.plist has no UILaunchScreen dictionary; iOS would run the app in 320x480 compatibility mode"
 plutil -extract NSCameraUsageDescription raw -expect string "$APP_BUNDLE/Info.plist" >/dev/null 2>&1 || \
     fail "Info.plist has no NSCameraUsageDescription; iOS would terminate the app when pairing opens the camera"
+for locale in en zh-Hans; do
+    plutil -extract NSCameraUsageDescription raw -expect string "$APP_BUNDLE/$locale.lproj/InfoPlist.strings" >/dev/null 2>&1 || \
+        fail "$locale.lproj/InfoPlist.strings has no NSCameraUsageDescription"
+done
 
 FILE_OUTPUT="$(file "$APP_BUNDLE/Mobe")"
 [[ "$FILE_OUTPUT" == *"Mach-O 64-bit executable arm64"* ]] || \
