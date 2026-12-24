@@ -21,8 +21,13 @@ child, never of the test process. All must exit 0 promptly:
   ordinary reconfigure and proves that the hook is registered. To make both
   opens of the second reconfigure fail, a subscriber callback holds the old
   session's close until it has taken the released listener port.
-- parked_subscriber_callback, parked_query_handler: like the released sink, for
-  a callback on a lane and a handler on a query worker. A second sample waits
+- parked_hook: like the released sink, for a rebuild hook on the recovery thread.
+  It takes the set-up of hook_after_gate_closed, frees the port before the exit
+  and parks a second hook. That scenario's exit callback still runs last, so
+  ``open`` is the last entry.
+- parked_subscriber_callback, parked_query_handler, parked_queryable: like the
+  released sink, for a callback on a lane and for both kinds of handler on a
+  query worker. A second sample waits
   behind the parked one and must be dropped. The query's caller has given up
   before the exit starts, so no Python thread is inside a native call then.
 - sample_and_query_after_gate_closed: a sample and one query for each kind of
@@ -159,6 +164,21 @@ else:
     raise AssertionError("the taken port did not make both opens fail")
 """
 
+PARKED_HOOK = """
+release = threading.Event()
+parked = threading.Event()
+
+def park():
+    entries.write("entered\\n")
+    parked.set()
+    release.wait(60)
+    entries.write("left\\n")
+
+second_hook = transport.on_rebuild(park)
+thief.close()
+assert parked.wait(20), "the hook was never entered"
+"""
+
 OPEN_FOR_CALLBACKS = """
 import atexit
 import sys
@@ -231,6 +251,15 @@ except Exception:
 assert entered.wait(20), "the handler was never entered"
 """
 
+PARKED_QUERYABLE = """
+queryable = transport.declare_queryable(ASKED, lambda _: park() or b"reply", generation=1)
+try:
+    transport.get(ASKED, timeout=1.0)
+except Exception:
+    pass
+assert entered.wait(20), "the handler was never entered"
+"""
+
 AFTER_GATE = """
 def record(name):
     entries.write(name + "\\n")
@@ -270,6 +299,11 @@ transport.reconfigure_connect([])
     + PARKED_QUERY
     + RELEASE_AFTER_GATE
     + STAMP,
+    "parked_queryable": OPEN_FOR_CALLBACKS
+    + PARKED_QUERYABLE
+    + RELEASE_AFTER_GATE
+    + STAMP,
+    "parked_hook": HOOK_AFTER_GATE + PARKED_HOOK + RELEASE_AFTER_GATE,
     "sample_and_query_after_gate_closed": OPEN_FOR_CALLBACKS + AFTER_GATE,
 }
 AFTER_THE_FIRST_ENTRY = {
@@ -280,6 +314,8 @@ AFTER_THE_FIRST_ENTRY = {
     "hook_after_gate_closed": ["open"],
     "parked_subscriber_callback": ["released", "left"],
     "parked_query_handler": ["released", "left"],
+    "parked_queryable": ["released", "left"],
+    "parked_hook": ["hook", "entered", "released", "left", "open"],
     "sample_and_query_after_gate_closed": [
         "queryable",
         "replies 0 errors 0",
