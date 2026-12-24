@@ -3,11 +3,11 @@ import threading
 
 from mobe.core.app.terminals.client.events import HcEventSubscription
 from mobe.core.app.terminals.client.rpc import HcClient
-from tests.daemon.terminals.fake_hc.server import FakeHcServer
+from tests.daemon.terminals.fake_hc.server import FakeHcServer, fake_hc_endpoint
 
 
 def test_fake_server_supports_multiple_clients_and_configurable_status(tmp_path: Path) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     with FakeHcServer(
         endpoint,
         version="0.1.21",
@@ -26,7 +26,7 @@ def test_fake_server_supports_multiple_clients_and_configurable_status(tmp_path:
 
 
 def test_fake_server_lifecycle_helpers_mark_lost_terminals(tmp_path: Path) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     with FakeHcServer(endpoint) as server:
         client = HcClient(endpoint)
         terminal = client.terminal_run(["pi"], name="member")
@@ -37,7 +37,7 @@ def test_fake_server_lifecycle_helpers_mark_lost_terminals(tmp_path: Path) -> No
 
 
 def test_subscribe_response_precedes_concurrent_broadcast(tmp_path: Path) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     seam_calls = 0
     terminal_address: list[str] = []
     broadcast_threads: list[threading.Thread] = []

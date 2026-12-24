@@ -13,19 +13,62 @@ Subscription handshake ordering:
 - The optional ``before_subscribe_response`` constructor hook is a test seam
   invoked for ``events.subscribe`` after registration and before writing the
   response so tests can deterministically interleave a concurrent broadcast.
+
+Endpoints:
+- On POSIX the server listens on the given socket path. On Windows hc serves a
+  raw named pipe, so tests pass their path through ``fake_hc_endpoint``, and a
+  pipe name is served by ``raw_pipe`` with hc's own access rule.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import hashlib
 import json
+import os
 from pathlib import Path
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from mobe.kernel import listen_local_ipc
+from mobe.kernel import hc_core_socket_path, listen_local_ipc
+
+_PIPE_PREFIX = "\\\\.\\pipe\\"
+_CORE_SOCKET_PARTS = ("state", "hc", "core", "hc.sock")
+
+
+def _is_pipe(endpoint: Path) -> bool:
+    return str(endpoint).lower().startswith(_PIPE_PREFIX)
+
+
+def fake_hc_endpoint(path: Path) -> Path:
+    """Return where a fake core for ``path`` listens: ``path`` itself on POSIX."""
+    if os.name != "nt" or _is_pipe(path):
+        return path
+    if path.parts[-4:] == _CORE_SOCKET_PARTS:
+        return hc_core_socket_path(path.parents[3])
+    digest = hashlib.sha256(str(path).encode()).hexdigest()[:12]
+    return Path(f"{_PIPE_PREFIX}hc-test-{digest}.sock")
+
+
+def make_fake_hc_unreachable(endpoint: Path) -> None:
+    """Leave ``endpoint`` as a core that died: a dead file, or no pipe at all."""
+    if _is_pipe(endpoint):
+        from tests.daemon.terminals.fake_hc.raw_pipe import close_listener
+
+        close_listener(str(endpoint))
+        return
+    endpoint.unlink(missing_ok=True)
+    endpoint.write_text("")
+
+
+def _listen(endpoint: Path) -> Any:
+    if _is_pipe(endpoint):
+        from tests.daemon.terminals.fake_hc.raw_pipe import RawPipeListener
+
+        return RawPipeListener(str(endpoint))
+    return listen_local_ipc(endpoint)
 
 
 @dataclass
@@ -118,7 +161,7 @@ class FakeHcServer:
         self._core = {"id": "fake-core-id", "name": "fake-core"}
         self._holders = [dict(holder) for holder in holders or ()]
         self.server_pid = server_pid
-        self._listener = listen_local_ipc(self.endpoint)
+        self._listener = _listen(self.endpoint)
         self._stop = threading.Event()
         self._lock = threading.RLock()
         self.frames: list[dict[str, Any]] = []
@@ -142,7 +185,9 @@ class FakeHcServer:
 
     @property
     def socket_alive(self) -> bool:
-        return not self._stop.is_set() and self.endpoint.exists()
+        if self._stop.is_set():
+            return False
+        return self._listener.alive if _is_pipe(self.endpoint) else self.endpoint.exists()
 
     def close(self) -> None:
         if self._stop.is_set():
