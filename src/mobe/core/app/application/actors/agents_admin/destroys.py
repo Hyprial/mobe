@@ -104,7 +104,7 @@ class _AgentDestroyMixin:
         plan, _ = self.agents.find_destroy_plan(agent.agent_id) or (None, None)
         live = self.agents.current(agent.actor) is not None
         receipt = self._agent_registry.home_receipt(agent.actor, require_ready=False, validate_mirror=False) if live else None
-        routines = self._destroy_routines(agent)
+        routines = self._destroy_routines(agent) if live else []
         counts, digest = self._model_binding_cleanup_summary(agent)
         return {
             "name": agent.actor,
@@ -112,7 +112,7 @@ class _AgentDestroyMixin:
             "homeToken": receipt.resource_token if receipt is not None else None,
             "adapterBindings": sorted(self.agent_adapter_bindings(agent)) if live else [],
             "routines": sorted((row["name"], row["registrationId"]) for row in routines
-                               if plan is None or live and row["registrationId"] in plan.registration_ids),
+                               if plan is None or row["registrationId"] in plan.registration_ids),
             "modelBindingCleanup": counts,
             "modelBindingDigest": digest,
         }
@@ -507,9 +507,8 @@ class _AgentDestroyMixin:
             for step in ("2", "3", "4", "5"):
                 self.agents.record_destroy_step(plan, step=step, last_error=plan.last_error)
                 plan = replace(plan, step=step)
-                if step == "2":
-                    routines = self._destroy_routines(agent)
-                    removed_routines = self._remove_agent_routines(agent, plan, routines) if live else []
+                if step == "2" and live:
+                    removed_routines = self._remove_agent_routines(agent, plan, self._destroy_routines(agent))
                 elif step == "3" and live:
                     destroyed_messages = self._destroy_agent_messages(agent)
                 elif step == "4":
