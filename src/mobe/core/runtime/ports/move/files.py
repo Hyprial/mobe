@@ -1,10 +1,13 @@
 """Read and write the files of an agent home during a move.
 
 Nothing follows a link. Links are written after all files, so no file can be
-written through one. A link that points outside the home is kept as it is.
+written through one. None may lead out of the home, whoever sent it. A later link
+can change where an earlier one leads, so all of them are checked again at the end.
 
 A file gets its name only after its content was checked. One that did not arrive
-leaves nothing under that name, so it can be sent again.
+leaves nothing under that name, so it can be sent again. The name is given with a
+hard link, because a rename would replace a file that appeared meanwhile. On a file
+system without hard links nothing can land.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ import os
 import stat
 import tempfile
 from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from functools import partial
 from pathlib import Path, PurePosixPath
@@ -67,6 +71,23 @@ def read_entry(path: Path, name: str) -> MoveFile:
     return MoveFile(name, kind, mode, size, digest.hexdigest(), blocks=partial(_blocks, path))
 
 
+def read_inner(home: Path, name: str) -> MoveFile:
+    """Describe an entry of a home; an absolute link names the real path of the home, which the new device can replace."""
+    item = read_entry(home / name, name)
+    if item.kind is FileKind.LINK and os.path.isabs(item.target) and not Path(item.target).is_relative_to(home):
+        return replace(item, target=os.path.realpath(home / name))
+    return item
+
+
+def leads_outside(home: Path, name: str) -> bool:
+    """Whether a link really leads out of the home, also through other links."""
+    return not _really_inside(home.resolve(), home / name)
+
+
+def _really_inside(home: Path, path: Path) -> bool:
+    return Path(os.path.realpath(path)).is_relative_to(home)
+
+
 def made_entry(name: str, body: bytes) -> MoveFile:
     return MoveFile(name, FileKind.FILE, 0o600, len(body), hashlib.sha256(body).hexdigest(), blocks=lambda: iter((body,)))
 
@@ -115,9 +136,27 @@ def write_entries(home: Path, files: Iterable[MoveFile]) -> set[str]:
             harden_private_path(path, mode=item.mode)
         else:
             _write_file(path, item)
-    for item in links:
-        link_directory(item.target, _free_place(home, item.path))
+    if links:
+        _write_links(home, links)
     return names
+
+
+def _write_links(home: Path, links: Iterable[MoveFile]) -> None:
+    made = []
+    try:
+        for item in links:
+            path = _free_place(home, item.path)
+            if not _really_inside(home, path.parent / item.target):
+                raise MoveError(f"{item.path} is a link out of the agent home")
+            link_directory(item.target, path)
+            made.append(path)
+        for name, kind in entries(home):
+            if kind is FileKind.LINK and leads_outside(home, name):
+                raise MoveError(f"{name} is a link out of the agent home")
+    except BaseException:
+        for path in made:
+            unlink_directory_link(path)
+        raise
 
 
 def inner_folders(home: Path, patterns: Iterable[str]) -> list[Path]:
@@ -127,11 +166,17 @@ def inner_folders(home: Path, patterns: Iterable[str]) -> list[Path]:
     return sorted(path for path in found if path.is_relative_to(home))
 
 
-def _free_place(home: Path, name: str) -> Path:
-    parts = PurePosixPath(name).parts
-    path = home.joinpath(*parts)
-    if not parts or ".." in parts or not path.is_relative_to(home) or path.parent.resolve() != path.parent:
+def _inner_place(home: Path, name: str) -> Path:
+    place = PurePosixPath(name)
+    path = home.joinpath(*place.parts)
+    if (not place.parts or place.is_absolute() or ".." in path.parts or not path.is_relative_to(home)
+            or path.parent.resolve() != path.parent):
         raise MoveError(f"{name!r} does not lie in the agent home")
+    return path
+
+
+def _free_place(home: Path, name: str) -> Path:
+    path = _inner_place(home, name)
     if os.path.lexists(path):
         raise MoveError(f"{name} exists already")
     for folder in reversed(path.relative_to(home).parents):
@@ -143,29 +188,42 @@ def _free_place(home: Path, name: str) -> Path:
 
 def _write_file(path: Path, item: MoveFile) -> None:
     digest, size = hashlib.sha256(), 0
-    descriptor, temporary = tempfile.mkstemp(prefix=".mobe-move-", dir=path.parent)
-    try:
-        with open(descriptor, "wb") as stream:
+    with new_file(path, item.mode) as temporary:
+        with temporary.open("wb") as stream:
             for block in item.blocks():
                 digest.update(block)
                 size += len(block)
                 stream.write(block)
-            stream.flush()
-            os.fsync(stream.fileno())
         if (size, digest.hexdigest()) != (item.size, item.sha256):
             raise MoveError(f"{item.path} did not arrive as it was sent")
-        harden_private_path(Path(temporary), mode=item.mode)
-        os.replace(temporary, path)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
+
+
+@contextmanager
+def new_file(path: Path, mode: int, *, replaces: bool = False) -> Iterator[Path]:
+    """An empty file to fill, which is stored and gets the name ``path`` at the end if nothing failed."""
+    descriptor, name = tempfile.mkstemp(prefix=".mobe-move-", dir=path.parent)
+    os.close(descriptor)
+    temporary = Path(name)
+    try:
+        yield temporary
+        with temporary.open("rb+") as stream:
+            os.fsync(stream.fileno())
+        harden_private_path(temporary, mode=mode)
+        if replaces:
+            os.replace(temporary, path)
+        else:
+            os.link(temporary, path, follow_symlinks=False)
+    except FileExistsError as error:
+        raise MoveError(f"{path} exists already") from error
+    finally:
+        temporary.unlink(missing_ok=True)
     fsync_directory(path.parent)
 
 
 def remove_entries(home: Path, names: Iterable[str]) -> None:
-    """Remove the named entries and the folders this leaves empty."""
-    for name in names:
-        path = home.joinpath(*PurePosixPath(name).parts)
+    """Remove the named entries and the folders this leaves empty; nothing if one name does not lie in the home."""
+    home = home.resolve(strict=True)
+    for path in [_inner_place(home, name) for name in names]:
         kind = _kind(path)
         if kind is FileKind.LINK:
             unlink_directory_link(path)

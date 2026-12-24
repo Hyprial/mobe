@@ -116,7 +116,9 @@ from .model_projection import (
     takeover_pending, write_settings,
 )
 from .move import Fate, FileKind, HarnessHome, MoveError, MoveFile, MovePart, MovingCell, Owned, Problem
-from .move.files import entries, inner_folders, made_entry, read_entry, remove_entries, renamed, write_entries
+from .move.files import (
+    entries, inner_folders, leads_outside, made_entry, new_file, read_entry, read_inner, remove_entries, renamed, write_entries,
+)
 from .member_terminal import MemberTerminalKey, ObservedTerminal, TerminalEvidence
 from .observation import (
     AgentDirectoryNotice,
@@ -549,7 +551,7 @@ __all__ = [
     "takeover",
     "takeover_pending",
     "Fate", "FileKind", "HarnessHome", "MoveError", "MoveFile", "MovePart", "MovingCell", "Owned", "Problem", "entries",
-    "inner_folders", "made_entry", "read_entry", "remove_entries", "renamed", "write_entries",
+    "inner_folders", "leads_outside", "made_entry", "new_file", "read_entry", "read_inner", "remove_entries", "renamed", "write_entries",
     "write_settings",
     "ModelProviderError",
     "ModelProviderPort",
