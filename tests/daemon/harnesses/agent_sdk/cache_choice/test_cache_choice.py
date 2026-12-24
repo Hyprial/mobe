@@ -38,7 +38,6 @@ async def _start(client) -> None:
 
 async def test_a_full_shared_cache_is_used_without_the_network(rig: Rig) -> None:
     rig.fill(shared=True)
-    rig.fill()
 
     client = rig.client()
     await _start(client)
@@ -106,10 +105,10 @@ async def test_an_incomplete_old_cache_is_not_used(rig: Rig, lost: str) -> None:
 _HANG = "sleep 60 & wait"
 
 
-def _hanging_uv(rig: Rig, shared: str = _HANG) -> tuple[str, Path]:
+def _hanging_uv(rig: Rig, own: str = _HANG) -> tuple[str, Path]:
     """A uv whose offline checks hang with a child of their own; every run records its process group.
 
-    ``shared`` replaces what the check of the shared cache does.
+    ``own`` replaces what an offline run with the Agent's own cache does.
     """
 
     runs = rig.root / "runs"
@@ -117,7 +116,7 @@ def _hanging_uv(rig: Rig, shared: str = _HANG) -> tuple[str, Path]:
     slow.write_text(
         "#!/bin/sh\n"
         f'echo $$ >> "{runs}"\n'
-        f'case " $* " in *" --offline "*" --cache-dir "*) {shared};; *" --offline "*) {_HANG};; esac\n'
+        f'case " $* " in *" --offline "*" --cache-dir "*) {_HANG};; *" --offline "*) {own};; esac\n'
         f'exec "{rig.uv}" "$@"\n',
         encoding="utf-8",
     )
@@ -134,12 +133,12 @@ def _assert_ended(runs: Path, count: int) -> None:
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the stand-in uv is a POSIX script")
-@pytest.mark.parametrize(("shared", "count"), [(_HANG, 2), ("sleep 1; exit 1", 3)], ids=["both-hang", "slow-then-hang"])
+@pytest.mark.parametrize(("own", "count"), [(_HANG, 2), ("sleep 1; exit 1", 3)], ids=["both-hang", "slow-then-hang"])
 async def test_the_checks_together_delay_the_worker_by_one_limit_and_leave_no_process(
-    rig: Rig, monkeypatch: pytest.MonkeyPatch, shared: str, count: int
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, own: str, count: int
 ) -> None:
     rig.fill(shared=True)
-    uv, runs = _hanging_uv(rig, shared)
+    uv, runs = _hanging_uv(rig, own)
     monkeypatch.setattr(sdk_cache, "OFFLINE_CHECK_SECONDS", 5.0)
     client = rig.client(uv=uv)
     spawn, spawned = client._spawn, []
@@ -159,7 +158,7 @@ async def test_the_checks_together_delay_the_worker_by_one_limit_and_leave_no_pr
     _assert_ended(runs, count)
 
 
-@pytest.mark.parametrize(("code", "source"), [(0, "shared"), (1, "network")], ids=["passed", "failed"])
+@pytest.mark.parametrize(("code", "source"), [(0, "agent"), (1, "network")], ids=["passed", "failed"])
 async def test_cleanup_that_crosses_the_limit_is_finished_and_keeps_the_result(
     monkeypatch: pytest.MonkeyPatch, code: int, source: str
 ) -> None:
@@ -178,6 +177,20 @@ async def test_cleanup_that_crosses_the_limit_is_finished_and_keeps_the_result(
     assert log.sources == [source]
     assert ("--offline" in chosen) == (code == 0)
     assert len(spawned) == 1
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in uv is a POSIX script")
+async def test_an_old_cache_is_used_while_another_agent_holds_up_the_shared_one(rig: Rig) -> None:
+    rig.fill()
+    uv, runs = _hanging_uv(rig, own=":")
+
+    began = time.monotonic()
+    await _start(rig.client(uv=uv))
+
+    assert rig.log.sources == ["agent"]
+    assert rig.index.requests == []
+    assert time.monotonic() - began < 10
+    _assert_ended(runs, 2)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the stand-in uv is a POSIX script")

@@ -3,8 +3,8 @@
 
 0.5.6.2 kept one SDK copy per Agent. #1919 moved to one cache shared by a
 MOBE_HOME, which is empty after an update, so the first start had to download
-the whole SDK inside the start limit. A start now uses the shared cache if it
-is complete, else the Agent's own old one, else it downloads as before.
+the whole SDK inside the start limit. A start now uses the Agent's own old
+cache if it is complete, else the shared one, else it downloads as before.
 """
 
 from __future__ import annotations
@@ -22,7 +22,12 @@ _REAP_SECONDS = 1.0
 
 
 def offline_commands(command: tuple[str, ...]) -> tuple[tuple[str, tuple[str, ...]], ...]:
-    """The starts without network: from the shared cache, then from the Agent's own.
+    """The starts without network: from the Agent's own cache, then from the shared one.
+
+    uv locks a package in a cache while it downloads it, and an offline start
+    waits for that lock. The Agent's own cache comes first, because a download
+    of another Agent into the shared cache must not hold up a start that needs
+    no download.
 
     0.5.6.2 passed no ``--cache-dir`` and uv took the cache of the Agent's own
     environment. The same command without the option finds it on every
@@ -34,7 +39,7 @@ def offline_commands(command: tuple[str, ...]) -> tuple[tuple[str, tuple[str, ..
         return ()
     at = command.index("--cache-dir")
     shared = (*command[:2], "--offline", *command[2:])
-    return ("shared", shared), ("agent", (*shared[: at + 1], *shared[at + 3 :]))
+    return ("agent", (*shared[: at + 1], *shared[at + 3 :])), ("shared", shared)
 
 
 async def choose_sdk_cache(
