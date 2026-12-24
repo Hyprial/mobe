@@ -3,7 +3,8 @@
 Decision record (hc-only step 2, #2463, t1rd 2026-12-24): trust turns on the
 project files in ``_TRUSTED_FILES`` and ``.agents/skills``.  Under ``ask`` the
 folder is trusted ahead of time only when mobe made it and holds none of them,
-judged at every launch.  mobe's Pi launcher runs trusted folders only and Pi's
+judged at every launch; that mobe made it is proven, not taken on the caller's
+word.  mobe's Pi launcher runs trusted folders only and Pi's
 own question is never shown, so any other folder is refused as today until the
 user types ``--approve``.
 """
@@ -15,6 +16,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Mapping
 
+from mobe.core.runtime.ports.interface import require_agent_workspace
 from mobe.kernel import validate_harness_launch_args
 from .. import PI_HARNESS_ATTACH_EXTENSION
 from ..bindings.errors import MODEL_START_FAILURES
@@ -57,6 +59,8 @@ def prepare_pi_terminal(
         raise ValueError('Pi terminal requires one SDK executable')
     args = validate_harness_launch_args('pi', spec.args, permissions=permissions)
     trust = None
+    if permissions is not None and mobe_workspace:
+        require_agent_workspace(cwd, context.roots.agent_home)
     if _trust_ahead(cwd, permissions, mobe_workspace) and '--approve' not in args:
         trust = resolve_approved_pi_project(cwd=str(cwd), runtime_args=(*args, '--approve'),
                                             own_workspace=context.roots.workspace_root, command_name=spec.name)

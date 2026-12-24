@@ -49,7 +49,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
-from mobe.core.runtime.ports.interface import main_checkout
+from mobe.core.runtime.ports.interface import main_checkout, require_agent_workspace
 from mobe.kernel import (
     HarnessLaunchSpec,
     child_state_environment,
@@ -132,9 +132,9 @@ def _own_config_directory(config_dir: Path | None, agent_home: Path | None) -> P
 def _trust_ahead(cwd: Path, agent_home: Path, *, permissions: str, mobe_workspace: bool) -> bool:
     """Whether this launch may answer Claude's trust question for the user."""
 
+    if mobe_workspace:
+        require_agent_workspace(cwd, agent_home)
     workspace, home = cwd.resolve(strict=True), agent_home.resolve(strict=True)
-    if mobe_workspace and (workspace == home or not workspace.is_relative_to(home)):
-        raise ValueError("Claude workspace was not made by mobe for this agent")
     if permissions == "ask" and (not mobe_workspace or os.path.lexists(workspace / ".claude")):
         return False
     if not workspace.is_dir() or any(path.is_relative_to(workspace) for path in (Path.home().resolve(), home)):

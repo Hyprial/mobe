@@ -5,10 +5,12 @@ The exact argv of a launch without a permission policy is pinned in ``test_full_
 
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from mobe.core.edge.adapters.harness.codex import CodexAgentHomeError
+from mobe.core.edge.adapters.harness.codex.interface import prepare_codex_terminals
 from mobe.core.edge.adapters.harness.codex.launch import _validate_codex_native_load, build_codex_launch_inputs
 from mobe.core.edge.adapters.harness.codex.launch.inputs import trust_ahead, trust_question_expected
 from mobe.kernel import HarnessLaunchSpec
@@ -44,9 +46,20 @@ def config(argv):
     return tomllib.loads("\n".join(values))
 
 
-def member(root, **options):
-    channel = dict(session_ref_file=root / "session-ref", actor="alice", mobe_home=root, state_dir=root)
-    return prepare(root, channel=channel, **options)
+def member(root, *, cwd=None, agent_home=None, args=(), resume=None, **options):
+    """The launch ``prepare`` makes, for an agent whose home is the parent of *root* unless given."""
+
+    roots = SimpleNamespace(native_root=root / "native", projection_root=root / "projection",
+                            session_root=root / "sessions", tool_home=root / "home", agent_home=agent_home or root.parent)
+    for name in ("native", "projection", "sessions", "home"):
+        (root / name).mkdir(mode=0o700, exist_ok=True)
+    return prepare_codex_terminals(
+        HarnessLaunchSpec("codex", "alice", False, args=args), command=("/bin/codex",), cwd=cwd or root,
+        context=SimpleNamespace(harness="codex", roots=roots, shared_credential=None, model_provider=None,
+                                authority_prepared=False),
+        generation_dir=root, environment={"CODEX_HOME": str(root / "native"), "HOME": str(root / "home")},
+        interactive_channel=dict(session_ref_file=root / "session-ref", actor="alice", mobe_home=root, state_dir=root),
+        session_ref=resume, **options)
 
 
 @pytest.mark.parametrize("permissions,approval", [("ask", "on-request"), ("no-ask-any", "never")])
@@ -117,12 +130,40 @@ def test_a_workspace_that_gains_project_settings_loses_trust_at_the_next_launch(
     assert second.trust_question_expected is True
 
 
+@pytest.mark.parametrize("place", ["root", "main"])
+def test_a_workspace_below_a_project_with_settings_is_not_trusted_ahead(tmp_path, monkeypatch, place):
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path.parent / "someone"))
+    main, inner = tmp_path / "main", tmp_path / "root" / "inner"
+    inner.mkdir(parents=True)
+    (main / ".git" / "worktrees" / "w").mkdir(parents=True)
+    (tmp_path / "root" / ".git").write_text(f"gitdir: {main / '.git' / 'worktrees' / 'w'}\n")
+    own = dict(cwd=inner, permissions="ask", mobe_workspace=True)
+    assert "projects" in config(member(tmp_path, **own).server_argv)
+    (tmp_path / place / ".codex").mkdir()
+    pair = member(tmp_path, **own)
+    assert "projects" not in {**config(pair.server_argv), **config(pair.tui_argv)}
+    assert pair.trust_question_expected is True
+
+
+@pytest.mark.parametrize("permissions", ["ask", "no-ask-any"])
+def test_a_folder_outside_the_agents_home_is_not_mobes_workspace(root, permissions):
+    home = root / "agent"
+    link = home / "workspace"
+    home.mkdir()
+    link.symlink_to(root)
+    for cwd in (root, home, link):
+        with pytest.raises(ValueError, match="not made by mobe"):
+            member(root, cwd=cwd, agent_home=home, permissions=permissions, mobe_workspace=True)
+        assert member(root, cwd=cwd, agent_home=home, mobe_workspace=True)
+
+
+@pytest.mark.parametrize("mobe_workspace", [False, True])
 @pytest.mark.parametrize("resume", [None, "thread-1"], ids=["start", "resume"])
-def test_no_ask_is_refused_in_a_named_folder_with_codex_settings(root, resume):
-    assert member(root, permissions="no-ask-any", resume=resume)
+def test_no_ask_is_refused_wherever_codex_settings_exist(root, resume, mobe_workspace):
+    assert member(root, permissions="no-ask-any", resume=resume, mobe_workspace=mobe_workspace)
     (root / ".codex").mkdir()
-    with pytest.raises(ValueError, match="has its own Codex settings.*Let this member ask"):
-        member(root, permissions="no-ask-any", resume=resume)
+    with pytest.raises(ValueError, match=r"own Codex settings, .*\.codex\. .*not checked yet.*Let this member ask, or choose"):
+        member(root, permissions="no-ask-any", resume=resume, mobe_workspace=mobe_workspace)
     assert member(root, permissions="ask", resume=resume).trust_question_expected is True
     assert member(root, resume=resume)
 
@@ -137,7 +178,7 @@ def test_the_refusal_covers_every_folder_codex_loads_settings_from(tmp_path, pla
     (tmp_path / ".codex").mkdir()
     assert trust_ahead(inner, permissions="no-ask-any", mobe_workspace=False) is True
     (tmp_path / place / ".codex").mkdir()
-    with pytest.raises(ValueError, match="has its own Codex settings"):
+    with pytest.raises(ValueError, match="own Codex settings"):
         trust_ahead(inner, permissions="no-ask-any", mobe_workspace=False)
 
 

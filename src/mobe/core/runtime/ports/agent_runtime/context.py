@@ -12,6 +12,8 @@
 # - main_checkout is the one reader of a worktree's ``.git`` file for the member
 #   launches.  A file that cannot be read or names no Git folder raises, because
 #   its callers differ: a forecast goes on, a refusal has to refuse.
+# - require_agent_workspace is the one proof, for every harness, that a folder a
+#   launch calls mobe's own lies inside this agent's home once links are followed.
 """Agent runtime context, roots, notices, receipts, and credential validators."""
 
 from __future__ import annotations
@@ -55,6 +57,7 @@ __all__ = [
     "derive_runtime_roots",
     "main_checkout",
     "preflight_codex_credential",
+    "require_agent_workspace",
     "validate_shared_credential_binding",
     "validate_shared_credential_environment",
 ]
@@ -249,6 +252,15 @@ def derive_runtime_roots(
         xdg_state_home=xdg_root / "state",
         tool_profile_root=revision_root / "tools" / tool_profile_id,
     )
+
+
+def require_agent_workspace(cwd: Path, agent_home: Path) -> Path:
+    """The resolved *cwd*, refused unless it lies inside *agent_home*."""
+
+    workspace, home = Path(cwd).resolve(strict=True), Path(agent_home).resolve(strict=True)
+    if workspace == home or not workspace.is_relative_to(home):
+        raise ValueError(f"{cwd} was not made by mobe for this agent")
+    return workspace
 
 
 def main_checkout(root: Path) -> Path | None:

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from mobe.core.runtime.ports.interface import require_agent_workspace
 from mobe.kernel import HarnessLaunchSpec, Logger, interactive_codex_runtime_args, validate_codex_member_plugins, validate_harness_launch_args
 from ..app_server import (
     THREAD_START_TIMEOUT_SECONDS_DEFAULT,
@@ -62,6 +63,8 @@ def prepare_codex_terminals(
     if full_access:
         args = full_access_args(args)
     trust_args: tuple[str, ...] = ()
+    if permissions is not None and mobe_workspace:
+        require_agent_workspace(cwd, context.roots.agent_home)
     ahead = trust_ahead(cwd, permissions=permissions, mobe_workspace=mobe_workspace)
     if ahead:
         trust_args = _config_argv(workspace_trust(cwd))

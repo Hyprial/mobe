@@ -5,11 +5,12 @@ Decision record (hc-only step 2, #2463, 2026-12-24):
   so no config file is written.  ``approve_mobe_tools`` approves the tools of
   mobe's own server only.  Both default to off and belong to member terminals.
 - Trust turns on the project's ``.codex`` (config, hooks, command rules).  Under
-  ``ask`` the folder is trusted ahead of time only when mobe made it and it has
-  no ``.codex``, judged at every launch (t1rd, 2026-12-24).
-- ``no-ask-any`` is refused in a folder the user named when a ``.codex`` that
-  Codex would load exists there: until it is measured that project hooks stay in
-  the sandbox, trust could run more than the member may (t1rd, 2026-12-24).
+  ``ask`` the folder is trusted ahead of time only when mobe made it and Codex
+  would load no ``.codex`` for it, judged at every launch (t1rd, 2026-12-24).
+- ``no-ask-any`` is refused wherever Codex would load a ``.codex``, in the
+  workspace mobe made as well, because a member can create one there: until it is
+  measured that a project's hooks and MCP servers stay in the sandbox, trust
+  could run more than the member may (t1rd, 2026-12-24).
   Codex looks from the Git root down to the folder, and for a worktree also in
   the main checkout.  A ``.git`` folder without ``HEAD`` is no Git root to it.
 - When mobe cannot tell whether such a ``.codex`` exists, it counts as found.
@@ -147,17 +148,21 @@ def _project_settings(cwd: Path) -> Path | None:
 def trust_ahead(cwd: Path, *, permissions: str | None, mobe_workspace: bool) -> bool:
     """Whether a member launch may answer Codex's trust question for the user."""
 
-    if permissions == "no-ask-any" and not mobe_workspace:
+    if permissions is None or permissions == "ask" and not mobe_workspace:
+        return False
+    try:
         settings = _project_settings(cwd)
-        if settings is not None:
-            raise ValueError(
-                f"Codex cannot run without asking here, because this project has its own Codex settings: {settings}. "
-                "Their hooks and command rules could run outside the sandbox. "
-                "Let this member ask, or choose a folder without .codex."
-            )
-    if permissions != "ask":
-        return permissions is not None
-    return mobe_workspace and not os.path.lexists(Path(cwd).resolve(strict=True) / ".codex")
+    except ValueError:
+        if permissions == "ask":
+            return False
+        raise
+    if settings is not None and permissions != "ask":
+        raise ValueError(
+            f"Codex cannot run without asking here yet: this project has its own Codex settings, {settings}. "
+            "They can start hooks and MCP servers, and mobe has not checked yet that these stay inside the sandbox. "
+            "Let this member ask, or choose another folder without .codex."
+        )
+    return settings is None
 
 
 def _path_key(path: object) -> str:

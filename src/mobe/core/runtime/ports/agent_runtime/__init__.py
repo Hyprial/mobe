@@ -25,6 +25,7 @@ from .context import (
     derive_runtime_roots,
     main_checkout,
     preflight_codex_credential,
+    require_agent_workspace,
     validate_shared_credential_binding,
     validate_shared_credential_environment,
 )
@@ -86,6 +87,7 @@ __all__ = [
     "native_secrets_root",
     "preflight_codex_credential",
     "prepare_legacy_claude_native_root",
+    "require_agent_workspace",
     "validate_shared_credential_binding",
     "validate_shared_credential_environment",
     "verify_native_projection",

@@ -32,7 +32,9 @@ def without_approval(spec):
 
 @pytest.fixture
 def workspace(launch_inputs, monkeypatch):
-    monkeypatch.setattr(Path, "home", staticmethod(lambda: launch_inputs[1]["cwd"].parent / "someone"))
+    kwargs = launch_inputs[1]
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: kwargs["cwd"].parent / "someone"))
+    kwargs["context"].roots.agent_home = kwargs["cwd"].parent
     return launch_inputs
 
 
@@ -56,6 +58,19 @@ def test_a_policy_never_trusts_more_than_the_workspace(workspace, monkeypatch):
     monkeypatch.setattr(Path, "home", staticmethod(lambda: inner))
     with pytest.raises(ValueError, match="limited to the member's workspace"):
         prepare_pi_terminal(spec, permissions="no-ask-any", **kwargs)
+
+
+@pytest.mark.parametrize("permissions", ["ask", "no-ask-any"])
+def test_a_folder_outside_the_agents_home_is_not_mobes_workspace(workspace, permissions):
+    spec, kwargs = workspace
+    roots = kwargs["context"].roots
+    roots.agent_home = roots.agent_home / "home"
+    link = roots.agent_home / "workspace"
+    link.symlink_to(kwargs["cwd"])
+    for cwd in (kwargs["cwd"], roots.agent_home, link):
+        with pytest.raises(ValueError, match="not made by mobe"):
+            prepare_pi_terminal(spec, permissions=permissions, mobe_workspace=True, **(kwargs | {"cwd": cwd}))
+    assert prepare_pi_terminal(spec, mobe_workspace=True, **kwargs)
 
 
 def test_a_narrowing_policy_is_refused(workspace):
