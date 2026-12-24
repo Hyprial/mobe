@@ -4,7 +4,8 @@
  *   compares rectangles: a click passed through the old toasts, so hit testing could not see the defect.
  * - Every notice is raised the way a user raises it: a refused clipboard, a publish conflict (the one with an action),
  *   and the two refusals of the new-group form. Only the browser's clipboard is replaced.
- * - Problems are collected and asserted together, so a run on the old code reports the overlap itself.
+ * - Problems are collected and asserted together, so a run on the old code reports the overlap itself. A view that
+ *   stops half way is one more problem and does not hide the others.
  * - A phone keyboard is imitated by a shorter window. Real keyboards are not covered here.
  * - MOBE_NOTICE_SHOTS names a folder that receives screenshots.
  */
@@ -32,6 +33,8 @@ function measure() {
   const toasts = all('.toast').map(toast => ({
     ...toast, top: Math.max(toast.top, clip.top), bottom: Math.min(toast.bottom, clip.bottom),
   })).filter(toast => toast.bottom - toast.top > 0.5);
+  const main = box(document.querySelector('.app-main'));
+  const clipped = button => ({ ...button, top: Math.max(button.top, main.top), bottom: Math.min(button.bottom, main.bottom) });
   const stream = document.querySelector('.chat-stream');
   return {
     view: { width: innerWidth, height: innerHeight }, dock: clip, toasts,
@@ -40,7 +43,7 @@ function measure() {
     composer: all('.app-main .chat-composer-float__row'),
     controls: all('.app-main .chat-composer-float__row button'),
     panel: all('.app-panel'), dialog: all('.ui-dialog'), backdrop: all('.ui-dialog-backdrop'), mention: all('.chat-mention'),
-    create: all('.group-new__actions button'),
+    create: all('.group-new__actions button').map(clipped).filter(button => button.bottom - button.top > 0.5),
     fromBottom: stream ? stream.scrollHeight - stream.clientHeight - stream.scrollTop : null,
   };
 }
@@ -96,7 +99,7 @@ test('notices that stay never cover the composer, a panel or a dialog', { timeou
         const row = page.locator('.recents .ui-list-row').filter({ hasText: name }).last();
         const back = button('返回').first();
         for (let step = 0; phone && step < 3; step += 1) {
-          await row.or(back).first().waitFor();
+          await row.or(back).filter({ visible: true }).first().waitFor();
           if (await row.isVisible()) break;
           await back.click();
           await settled();
@@ -108,75 +111,80 @@ test('notices that stay never cover the composer, a panel or a dialog', { timeou
       };
       const toast = text => page.locator('.toast').filter({ hasText: text });
 
-      await page.goto(view.launchUrl());
-      await openChat('release');
-      const plain = await page.evaluate(measure);
-      assert.equal(plain.count, 0);
+      try {
+        await page.goto(view.launchUrl());
+        await openChat('release');
+        const plain = await page.evaluate(measure);
+        assert.equal(plain.count, 0);
 
-      await openChat('worker');
-      await button('打开对象面板').click();
-      await button('复制工作目录').click();
-      await toast('未能复制工作目录').waitFor();
-      await look('panel', phone ? ['panel'] : ['panel', 'composer']);
-      await button('编辑资料').click();
-      const duty = page.getByLabel('职责');
-      await duty.fill(`${await duty.inputValue()} 改动`);
-      await button('检查并发布').click();
-      await button('发布').click();
-      const refresh = page.locator('.toast').getByRole('button', { name: '刷新', exact: true });
-      await refresh.waitFor();
-      await openChat('worker');
-      await look('action', ['composer', 'controls']);
+        await openChat('worker');
+        await button('打开对象面板').click();
+        await button('复制工作目录').click();
+        await toast('未能复制工作目录').waitFor();
+        await look('panel', phone ? ['panel'] : ['panel', 'composer']);
+        await button('编辑资料').click();
+        const duty = page.getByLabel('职责');
+        await duty.fill(`${await duty.inputValue()} 改动`);
+        await button('检查并发布').click();
+        await button('发布').click();
+        const refresh = page.locator('.toast').getByRole('button', { name: '刷新', exact: true });
+        await refresh.waitFor();
+        await openChat('worker');
+        await look('action', ['composer', 'controls']);
 
-      if (phone) await button('返回').first().click();
-      await button('新建').first().click();
-      await page.getByRole('menuitem', { name: '新建群聊' }).click();
-      await button('创建群聊').click();
-      await toast('先给群聊起个名字').waitFor();
-      await button('创建群聊').click();
-      await settled();
-      assert.equal(await toast('先给群聊起个名字').count(), 1);
-      await page.getByLabel('群聊名称').fill('发布');
-      await button('创建群聊').click();
-      await toast('至少选择一位成员').waitFor();
-      await button('创建群聊').scrollIntoViewIfNeeded();
-      await look('form', ['create']);
-
-      await openChat('release');
-      const several = await look('chat', ['composer', 'controls']);
-      if (several.count !== 4) problems.push({ label: `${where} chat`, texts: several.texts });
-      stays('chat', several, plain);
-      if (phone) {
-        await page.setViewportSize({ width, height: height - KEYBOARD });
-        const typing = await look('keyboard', ['composer', 'controls']);
-        if (typing.fromBottom > 1) problems.push({ label: `${where} keyboard`, streamLeftBottom: typing.fromBottom });
-        await page.setViewportSize({ width, height });
-      }
-      const input = page.getByRole('textbox', { name: '发消息', exact: true });
-      await input.fill('@');
-      await page.locator('.chat-mention').waitFor();
-      await look('mention', ['mention', 'composer']);
-      await input.fill('');
-
-      if (phone) await button('返回').first().click();
-      await button('当前组织，点击切换').click();
-      await button('加入或创建组织').click();
-      await page.getByRole('dialog').waitFor();
-      const modal = await look('dialog', ['dialog']);
-      const backdrop = modal.backdrop[0];
-      if (!backdrop || backdrop.bottom < height - 0.5 || backdrop.right < width - 0.5) problems.push({ label: `${where} dialog`, backdrop });
-      await page.keyboard.press('Escape');
-      await page.getByRole('dialog').waitFor({ state: 'detached' });
-
-      if (phone) await openChat('release');
-      for (let left = 3; left >= 0; left -= 1) {
-        await button('关闭提示').first().click();
-        await page.waitForFunction(count => document.querySelectorAll('.toast').length === count, left);
+        if (phone) await button('返回').first().click();
+        await button('新建').first().click();
+        await page.getByRole('menuitem', { name: '新建群聊' }).click();
+        await button('创建群聊').click();
+        await toast('先给群聊起个名字').waitFor();
+        await button('创建群聊').click();
         await settled();
-        stays(`closed to ${left}`, await page.evaluate(measure), plain);
+        assert.equal(await toast('先给群聊起个名字').count(), 1);
+        await page.getByLabel('群聊名称').fill('发布');
+        await button('创建群聊').click();
+        await toast('至少选择一位成员').waitFor();
+        await button('创建群聊').scrollIntoViewIfNeeded();
+        await look('form', ['create']);
+
+        await openChat('release');
+        const several = await look('chat', ['composer', 'controls']);
+        if (several.count !== 4) problems.push({ label: `${where} chat`, texts: several.texts });
+        stays('chat', several, plain);
+        if (phone) {
+          await page.setViewportSize({ width, height: height - KEYBOARD });
+          const typing = await look('keyboard', ['composer', 'controls']);
+          if (typing.fromBottom > 1) problems.push({ label: `${where} keyboard`, streamLeftBottom: typing.fromBottom });
+          await page.setViewportSize({ width, height });
+        }
+        const input = page.getByRole('textbox', { name: '发消息', exact: true });
+        await input.fill('@');
+        await page.locator('.chat-mention').waitFor();
+        await look('mention', ['mention', 'composer']);
+        await input.fill('');
+
+        if (phone) await button('返回').first().click();
+        await button('当前组织，点击切换').click();
+        await button('加入或创建组织').click();
+        await page.getByRole('dialog').waitFor();
+        const modal = await look('dialog', ['dialog']);
+        const backdrop = modal.backdrop[0];
+        if (!backdrop || backdrop.bottom < height - 0.5 || backdrop.right < width - 0.5) problems.push({ label: `${where} dialog`, backdrop });
+        await page.keyboard.press('Escape');
+        await page.getByRole('dialog').waitFor({ state: 'detached' });
+
+        if (phone) await openChat('release');
+        for (let left = 3; left >= 0; left -= 1) {
+          await button('关闭提示').first().click();
+          await page.waitForFunction(count => document.querySelectorAll('.toast').length === count, left);
+          await settled();
+          stays(`closed to ${left}`, await page.evaluate(measure), plain);
+        }
+      } catch (error) {
+        problems.push({ label: where, stopped: error.message.split('\n').slice(0, 3).join(' ') });
+        if (shots) await page.screenshot({ path: `${shots}/stopped-${where}.png` });
       }
       await page.close();
     });
   }
-  assert.deepEqual(problems, []);
+  assert.equal(problems.length, 0, problems.map(problem => JSON.stringify(problem)).join('\n'));
 });
