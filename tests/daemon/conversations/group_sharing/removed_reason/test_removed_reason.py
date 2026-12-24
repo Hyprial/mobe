@@ -185,7 +185,7 @@ def test_agent_reader_keeps_not_found_after_owner_removal(pair):
     _assert_error(_refused(lambda: _history(pair)), pair.cid)
     notices = []
     pair.guest._subscriptions = SimpleNamespace(groups_changed=lambda: notices.append("groups"),
-                                                history_changed=lambda *args, **kwargs: None)
+                                                history=lambda *args, **kwargs: None)
     _remove(pair, member=BOT, key="remove-agent")
     assert "groups" in notices
     _assert_error(
