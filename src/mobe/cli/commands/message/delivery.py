@@ -28,7 +28,8 @@ def delivery_status(
 
     Every persisted outcome is ``fetched`` (it is in the recipient's inbox;
     this does not mean it was processed) or ``expired`` (the holder TTL
-    elapsed).  For a Lark reply, ``fetched`` means that Lark accepted it.
+    elapsed).  For a reply into a messaging app, ``fetched`` means that
+    the app accepted it.
     Holder response health remains in ``diagnostics`` and never changes that
     terminal outcome.  ``pending`` means a holder still has it and no verdict
     exists yet; ``unknown`` means no reachable holder has a record.
