@@ -41,20 +41,80 @@ def test_a_message_starts_only_a_program_that_ended_by_itself(app, interactive_m
         assert argv[argv.index('--resume') + 1] == native and resumed == [native]
 
 
-def test_a_message_start_without_the_program_shows_on_the_agent(app, interactive_member, monkeypatch):
+def _end_program(app, supervisor):
+    from mobe.core.runtime.ports import TerminalEvidence
+    from tests.daemon.harnesses.actors.authority.support import _wait_for
+
+    row, = app.desired_state.load().harnesses
+    supervisor.rows = tuple(replace(item, evidence=TerminalEvidence.PROGRAM_ENDED) for item in supervisor.rows)
+
+    def stopped():
+        app._harnesses.reconcile()
+        return app.desired_state.load().harnesses == (replace(row, status='stopped'),)
+
+    _wait_for(stopped)
+
+
+def _listed(app):
+    listed, = [item for item in app.handle('agent.list', {})['agents'] if item['actor'] == 'worker']
+    return listed
+
+
+def _journal_rows(app):
+    with app._lifecycle_manager._store._state_db.read() as db:
+        return db.execute('SELECT COUNT(*) FROM lifecycle_operations').fetchone()[0]
+
+
+def test_a_missing_program_is_shown_once_and_cleared_by_a_successful_start(app, interactive_member, monkeypatch):
     import shutil
 
     from mobe.core.app.terminals.members import start_ended_member
 
     supervisor, row, _ = interactive_member
-    address = app.agents.require('worker').uri
-    app.desired_state.upsert_harness(replace(row, status='stopped'))
+    monkeypatch.setattr(app, '_require_resumable_session', lambda spec, session_ref: None)
     monkeypatch.delenv('MOBE_CLAUDE_EXECUTABLE', raising=False)
-    monkeypatch.setattr(shutil, 'which', lambda name, *args, **kwargs: None)
+    address = app.agents.require('worker').uri
+    found = shutil.which
+
+    def missing(name, *args, **kwargs):
+        return None
+
     start_ended_member(app, address)
-    assert len(supervisor.launches) == 1
-    listed, = [item for item in app.handle('agent.list', {})['agents'] if item['actor'] == 'worker']
-    assert listed['startupFailure']['code'] == 'HARNESS_BINARY_MISSING'
+    _end_program(app, supervisor)
+
+    monkeypatch.setattr(shutil, 'which', missing)
+    start_ended_member(app, address)
+    rows = _journal_rows(app)
+    start_ended_member(app, address)
+    assert len(supervisor.launches) == 1 and _journal_rows(app) == rows
+    assert _listed(app)['startupFailure']['code'] == 'HARNESS_BINARY_MISSING'
+
+    monkeypatch.setattr(shutil, 'which', found)
+    start_ended_member(app, address)
+    assert len(supervisor.launches) == 2 and 'startupFailure' not in _listed(app)
+
+    _end_program(app, supervisor)
+    monkeypatch.setattr(shutil, 'which', missing)
+    start_ended_member(app, address)
+    assert _listed(app)['startupFailure']['code'] == 'HARNESS_BINARY_MISSING'
+
+
+def test_a_restore_without_one_program_shows_it_and_restores_the_others(app, interactive_member, monkeypatch):
+    import shutil
+
+    from mobe.core.app.lifecycle.program_check import restorable
+    from mobe.kernel import HarnessLaunchSpec
+
+    _, row, _ = interactive_member
+    other = HarnessLaunchSpec('codex', 'other', False)
+    monkeypatch.delenv('MOBE_CLAUDE_EXECUTABLE', raising=False)
+    monkeypatch.setattr(shutil, 'which', lambda name, *args, **kwargs: '/bin/codex' if name == 'codex' else None)
+    stored = app.desired_state.load().harnesses
+    assert stored == (replace(row, status='running'),)
+    assert restorable(app, other) is True
+    assert restorable(app, stored[0]) is False
+    assert [item.status for item in app.desired_state.load().harnesses] == ['failed']
+    assert _listed(app)['startupFailure']['code'] == 'HARNESS_BINARY_MISSING'
 
 
 @pytest.mark.parametrize('saved', [None, 'same', 'moved-link'])

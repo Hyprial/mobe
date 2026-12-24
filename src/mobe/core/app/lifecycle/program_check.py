@@ -7,7 +7,9 @@ The text never names a stored path: a stored command that is gone reads like a m
 replaced by another program here. Nothing retries after an install, so the next step says to start by hand.
 
 A start a message asked for is refused by `agent.start` before anything is written, so nothing would show on the
-Agent. `record_refused_start` writes a settled failed start, without running any step, for `startupFailure`.
+Agent. `record_refused_start` writes a settled failed start, without running any step, for `startupFailure`; one is
+kept while it is what the Agent shows. At daemon start, `restorable` does the same and marks that one row failed,
+which a restart leaves for a person, and the other Agents are restored.
 """
 
 from __future__ import annotations
@@ -55,3 +57,19 @@ def record_refused_start(app, row, error: Exception) -> None:
     operation = replace(LifecycleOperation.resume(f"start-refused:{uuid4().hex}", target),
                         observed_entity_token=agent.entity_token)
     manager.record_refusal(operation, f"{error.code}: {error}", error.code)
+    if (directory := getattr(app, "_agent_directory", None)) is not None:
+        directory.notice()
+
+
+def restorable(app, row) -> bool:
+    text = missing_program(row.harness, row.command)
+    if text is None:
+        return True
+    app._log("warn", "daemon", "harness.restore.program_missing", actor=row.name, harness=row.harness)
+    try:
+        record_refused_start(app, row, DaemonRequestError(ipc_errors.HARNESS_BINARY_MISSING, text))
+        app.desired_state.mark_harness_failed(row.harness, row.name, row.member)
+    except Exception as error:  # noqa: BLE001 - one row's bookkeeping must not stop the other restores
+        app._log("warn", "daemon", "harness.restore.refusal_unrecorded", actor=row.name,
+                 errorType=type(error).__name__)
+    return False

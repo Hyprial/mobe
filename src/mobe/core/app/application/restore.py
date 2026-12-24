@@ -701,6 +701,7 @@ class _RestoreMixin:
 
         from mobe.core.app.application.model_binding.cleanup import recover_destroyed
 
+        from mobe.core.app.lifecycle.program_check import restorable
         from mobe.core.app.terminals.members import restore_member
 
         recover_destroyed(self)
@@ -722,6 +723,7 @@ class _RestoreMixin:
             if spec.status == "running"
             and ((spec.pinned_owner or self.owner) != self.owner or self.agents.find_destroy_plan(spec.name) is None)
             and restore_member(self, state, spec)
+            and restorable(self, spec)
         )
         self._restore_classifying = True
         try:
