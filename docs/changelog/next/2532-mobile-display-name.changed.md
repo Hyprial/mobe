@@ -1,1 +1,1 @@
-- The mobile app is now shown as `mobe` in lowercase on iOS and Android, and the iOS camera prompt is in Chinese when the phone's language is Simplified Chinese (#2532, #2527).
+- The mobile app is now shown as `mobe` in lowercase on iOS and Android, and the iOS camera prompt is in Chinese when the phone's language is Simplified Chinese (#2539).
