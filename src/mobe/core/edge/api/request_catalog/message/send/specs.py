@@ -135,6 +135,7 @@ from mobe.kernel import (
     MethodError,
     MethodSpec,
     ipc_errors,
+    message_limits,
 )
 
 from ....ports import MessagePort
@@ -317,6 +318,7 @@ MESSAGE_SEND_SPEC = MethodSpec(
     errors=(
         MethodError(ipc_errors.INVALID_ARGUMENT, _data({
             "sender": _STRING, "target": _STRING, "messageId": _STRING,
+            **message_limits.REFUSAL_PROPERTIES,
         })),
         MethodError(ipc_errors.DAEMON_UNAVAILABLE),
         MethodError(ipc_errors.SUMMARY_REQUIRED, _SUMMARY_DATA),
