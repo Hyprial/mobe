@@ -111,7 +111,7 @@ def test_terminal_read_allows_new_submission(tmp_path, status, reason, expected)
 
 
 def test_ended_session_prompts_login_and_preserves_pending_request(tmp_path, monkeypatch):
-    from mobe.identity import MailboxNotLoggedIn
+    from mobe.core.domain.cells.kinds.user.interface import MailboxNotLoggedIn
 
     mailbox = Mailbox()
     clock = [2_000_000_000.0]

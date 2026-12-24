@@ -36,6 +36,50 @@ def test_org_remove_reports_the_membership_removal(monkeypatch, tmp_path: Path) 
     assert "Casdoor" not in help_result.stdout
 
 
+@pytest.mark.parametrize(
+    ("extra_args", "preview_extra", "expected_branch"),
+    [
+        ([], {}, "Cut off owner bob"),
+        (
+            ["--device", "b1"],
+            {"membershipAction": "preserved", "remainingDeviceIds": ["b2"]},
+            "retain user memberships",
+        ),
+    ],
+)
+def test_org_remove_warns_revoked_devices_cannot_rejoin(
+    monkeypatch,
+    tmp_path: Path,
+    extra_args: list[str],
+    preview_extra: dict[str, object],
+    expected_branch: str,
+) -> None:
+    _org_ipc_env(monkeypatch, tmp_path)
+
+    def request(method, params=None, **_kwargs):
+        if method == "org.resolve":
+            return {"ok": True, "org": "group-acme", "spaceId": "space-1", "notices": []}
+        return {
+            "org": "group-acme",
+            "operationId": "preview-id",
+            "deviceIds": ["b1"],
+            "phase": "complete" if (params or {}).get("confirmed") else "pending-confirmation",
+            **preview_extra,
+        }
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
+    result = CliRunner().invoke(
+        _cli_root_app,
+        ["org", "remove", "group-acme", "bob", *extra_args, "--yes", "--json"],
+    )
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["ok"] is True
+    assert payload["phase"] == "complete"
+    assert expected_branch in result.stderr
+    assert "Removed devices currently cannot rejoin this organization." in result.stderr
+
+
 def test_org_create_publish_failure_is_reported_and_exits_nonzero(
     monkeypatch, tmp_path: Path
 ) -> None:

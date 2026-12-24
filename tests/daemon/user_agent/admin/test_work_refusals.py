@@ -19,7 +19,7 @@ from mobe.core.app.application import DaemonRequestError
 from mobe.core.domain.messaging.dispatch.remote import RemoteWorkflow
 from mobe.core.domain.cells.user_agent import USER_AGENT_NAME, local_user_agent
 from tests.support.user_cell.retained import install_retained_user_agent
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from tests.identity.agents.registry.entity.support import (
     NODE,
     OWNER,

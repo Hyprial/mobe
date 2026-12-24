@@ -516,3 +516,35 @@ def test_empty_string_attributed_and_fanout_match_baseline(
         (DM, expected_text, f"{base_key}:dm"),
         (GROUP, expected_text, f"{base_key}:group"),
     ]
+
+
+def test_a_delivered_push_with_files_resolves_the_gateway_once(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gateway = FrontGateway()
+    app = make_app(tmp_path, monkeypatch, gateway)
+    resolve = app._route_lark_gateway
+    resolved: list[object] = []
+
+    def record(config: Any) -> object:
+        resolved.append(resolve(config))
+        return resolved[-1]
+
+    monkeypatch.setattr(app, "_route_lark_gateway", record)
+
+    pushed = push_to_adapter_route(
+        app,
+        adapter=FRONT_ADAPTER,
+        route="dm",
+        text="with a file",
+        sender="agent:alice:fd-mac:worker",
+        idempotency_key="op-file",
+        resources=(RouteResource("report.pdf", "file", "application/pdf", b"%PDF"),),
+    )
+
+    assert len(pushed.posts) == 1
+    assert [call[2] for call in gateway.calls] == ["op-file"]
+    assert gateway.file_calls == [
+        ("oc_dm", "report.pdf", b"%PDF", "application/pdf", "op-file:resource:0")
+    ]
+    assert len(resolved) == 1

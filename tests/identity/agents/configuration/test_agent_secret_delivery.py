@@ -49,18 +49,16 @@ def custody(tmp_path: Path):
         registry.close()
 
 
-def test_t06_catalog_keeps_login_adapter_user_provider_and_agent_custody_distinct(
+def test_t06_catalog_keeps_adapter_user_provider_and_agent_custody_distinct_without_the_login(
     custody: tuple[AgentRegistry, SecretResolver],
 ) -> None:
     _registry, resolver = custody
-    login = resolver.catalog_entry(SecretCustody.USER_LOGIN, "login")
     adapter = resolver.catalog_entry(SecretCustody.ADAPTER, "work")
     provider = resolver.catalog_entry(SecretCustody.USER_PROVIDER, "deepseek")
     private = resolver.catalog_entry(
         SecretCustody.AGENT_PRIVATE, "tool-forge", actor="alpha"
     )
 
-    assert login.path == resolver.mobe_home / "secrets" / "login.json"
     assert adapter.path == resolver.mobe_home / "secrets" / "lark-work.json"
     assert provider.path == (
         resolver.mobe_home / "secrets" / "providers" / "deepseek.json"
@@ -68,7 +66,11 @@ def test_t06_catalog_keeps_login_adapter_user_provider_and_agent_custody_distinc
     assert private.path == (
         resolver.mobe_home / "agents" / "alpha" / "secrets.sqlite"
     )
-    assert not login.distributable
+    assert {custody.value for custody in SecretCustody} == {
+        "user-provider",
+        "adapter",
+        "agent-private",
+    }
     assert not adapter.distributable
     assert provider.distributable
     assert private.distributable

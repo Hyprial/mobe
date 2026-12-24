@@ -22,11 +22,7 @@ from mobe.core.domain.pac.contracts.workflow import (
     launch,
     load_workflow_text,
 )
-from mobe.identity import (
-    PAC_EXPANSION_INVALID,
-    PAC_EXPANSION_POLICY_UNAVAILABLE,
-    PacError,
-)
+from mobe.error.pac import PAC_EXPANSION_INVALID, PAC_EXPANSION_POLICY_UNAVAILABLE, PacError
 from mobe.kernel import parse_duration, tier_for_model
 
 _CHILD_ROOT_KEYS = {"version", "nodes", "edges"}

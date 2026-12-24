@@ -141,6 +141,8 @@ def _render_everyday(payload: Mapping[str, Any]) -> str:
         lines.append(NATIVE_APP_POINTER)
     if payload.get("handoff_path"):
         lines.append(f"Open the address in {payload['handoff_path']} (it works once).")
+    else:
+        lines.append("If no page opened, press Ctrl-C, run `mobe gui --no-open` and open the address it names yourself.")
     return "\n".join(lines)
 
 

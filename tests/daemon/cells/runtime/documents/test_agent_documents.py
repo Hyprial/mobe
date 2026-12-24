@@ -282,8 +282,10 @@ def test_a_document_that_keeps_being_removed_returns_at_a_growing_interval(team:
 
 def test_a_removed_retired_cell_is_not_written_again(team: Team) -> None:
     cell = team.cells.ensure(SPEC)
+    team.settle()
     team.cells.retire(cell.cell_id)
     team.settle()
+    assert stored(team, team.owner, current(cell))[0].retired
     team.bob.fs.remove(team.space, current(cell))
     team.settle()
     assert team.places() == []

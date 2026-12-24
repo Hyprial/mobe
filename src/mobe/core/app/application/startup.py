@@ -872,9 +872,7 @@ class _StartupMixin:
                 )
 
             def runtime_helper(context: Any) -> Any:
-                from mobe.identity import (
-                    apply_runtime_environment_profile,
-                )
+                from mobe.core.runtime.ports import apply_runtime_environment_profile
 
                 environment = apply_runtime_environment_profile(
                     os.environ, context.environment()

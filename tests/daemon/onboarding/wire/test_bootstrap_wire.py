@@ -27,7 +27,8 @@ import pytest
 from mobe import __version__
 from mobe.kernel import DaemonOwnershipBusy, DaemonStateOwnershipFence
 from mobe.core.app.application.onboarding.bootstrap.wire import BootstrapWireHost
-from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock
+from mobe.kernel import IdentityTransactionBusy
+from mobe.identity import IdentityTransactionLock
 from mobe.core.app.application.onboarding.bootstrap import wire as wire_module
 from mobe.core.edge.api.request_catalog.daemon.declared import DECLARED_ONLY_REASON, declared_only_names
 from mobe.kernel import (

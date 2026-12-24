@@ -201,7 +201,7 @@ class _RegistryLifecycleMixin:
                 )
                 if home_attempt is not None:
                     home_attempts.append(home_attempt)
-                self._db.execute(*self._insert_statement(agent))
+                self._insert_agent_locked(agent)
                 if home_attempt is not None:
                     self._record_home_resource_locked(home_attempt.receipt, True)
                 self._grant_default_claude_locked(agent)
@@ -219,6 +219,10 @@ class _RegistryLifecycleMixin:
                     self._revoke_home_locked(prior_agent)
                 self._db.execute(
                     "DELETE FROM agents WHERE actor = ?", (agent_name,)
+                )
+                self._record_cleanup_locked(
+                    prior_agent, "landing-rolled-back" if _is_compensating_attempt(request.attempt_token)
+                    else payload.cleanup_reason,
                 )
             elif changed and operation == "bind" and binding_uri == agent.uri:
                 assert isinstance(payload, BindAgentCommand)
@@ -437,6 +441,10 @@ class _RegistryLifecycleMixin:
                 prior_agent = self._row_agent(agent_row)
                 revoked_home = self._revoke_home_locked(prior_agent)
                 self._db.execute("DELETE FROM agents WHERE actor = ?", (name,))
+                self._record_cleanup_locked(
+                    prior_agent, "landing-rolled-back" if _is_compensating_attempt(request.attempt_token)
+                    else payload.cleanup_reason,
+                )
             self._db.execute(
                 "INSERT INTO lifecycle_resources VALUES(?, ?, ?, ?) "
                 "ON CONFLICT(resource_key) DO UPDATE SET "
@@ -613,7 +621,7 @@ class _RegistryLifecycleMixin:
                         "create-fenced", actor, "lifecycle-commit"
                     )
                 agent = reservation.agent
-                self._db.execute(*self._insert_statement(agent))
+                self._insert_agent_locked(agent)
                 self._record_home_resource_locked(receipt, True)
                 self._grant_default_claude_locked(agent)
             elif incumbent is not None:

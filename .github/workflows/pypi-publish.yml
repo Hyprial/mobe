@@ -109,6 +109,8 @@ jobs:
         run: |
           set -euo pipefail
           uv run --no-project --python 3.12 python scripts/ci/verify_tailcat_wheels.py dist
+          uv run --no-project --with packaging --python 3.12 python scripts/build/locked_dependencies.py \
+            wheels dist --source-sha "$SOURCE_SHA"
           uv run --no-project --python 3.12 python scripts/ci/wheel_release_run.py check-bound-manifest dist
           {
             printf 'Wheel stage run %s, attempt %s, artifact %s, SHA256SUMS SHA-256 `%s`\n\n' \
@@ -140,6 +142,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: uv run --no-project --python 3.12 python scripts/ci/stable_release.py "$TAG" dist --download
+      - name: Verify locked dependencies against the stable source
+        env:
+          SOURCE_SHA: ${{ steps.verify.outputs.sha }}
+        run: uv run --no-project --with packaging --python 3.12 python scripts/build/locked_dependencies.py wheels dist --source-sha "$SOURCE_SHA"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: stable-wheels-${{ steps.verify.outputs.sha }}-${{ github.run_attempt }}
@@ -200,9 +206,13 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
           version: "0.11.7"
-      - run: |
+      - env:
+          SOURCE_SHA: ${{ needs.release.outputs.sha }}
+        run: |
           set -euo pipefail
           uv run --no-project --python 3.12 python scripts/ci/stable_release.py "$TAG" dist --require-approval
+          uv run --no-project --with packaging --python 3.12 python scripts/build/locked_dependencies.py \
+            wheels dist --source-sha "$SOURCE_SHA"
           uv publish --publish-url https://upload.pypi.org/legacy/ --check-url https://pypi.org/simple --trusted-publishing always dist/*.whl
 
   public-digests:

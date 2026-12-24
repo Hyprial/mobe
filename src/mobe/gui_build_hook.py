@@ -238,6 +238,9 @@ class CustomBuildHook(BuildHookInterface):
         if version == "editable":
             self._verify_editable_native(root)
             return
+        if self.target_name == "wheel" and SOURCE_REMOTE_ENV in os.environ:
+            locks = runpy.run_path(str(Path(__file__).parent / "cli/packaging/locked_dependencies.py"))
+            build_data["dependencies"].extend(locks["export_pins"](root))
         self._stages: list[tempfile.TemporaryDirectory] = []
         self._preflight_native(root)
         self._stage_tailcat(root, build_data)

@@ -125,6 +125,10 @@ driver, the Contract Mock answers its own health route). For `--no-open`, the co
 first and the `launch.ready` marker that starts the grant lifetime is published
 after it; the lifetime never starts from host process start or before the
 handoff is complete.
+The browser is opened on a page only you can read, `mobe-open-<random>.html` in your home
+directory, which goes to the one-time URL. The host removes the page once the link is
+used or expires. If no page appears, stop the command, run `mobe gui --no-open` and open
+the address in the file it names.
 If the desktop opener fails, the CLI reports `GUI_BROWSER_FAILED`, terminates
 only the children it started, removes the private runtime files and returns
 nonzero. This controlled failure and cleanup also applies to the installed

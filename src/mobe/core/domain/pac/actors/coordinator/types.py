@@ -11,12 +11,7 @@ from uuid import uuid4
 
 import yaml
 
-from mobe.identity import (
-    PAC_GRAPH_NOT_FOUND,
-    PAC_GRAPH_NOT_OWNER,
-    PAC_NODE_NOT_FOUND,
-    PacError,
-)
+from mobe.error.pac import PAC_GRAPH_NOT_FOUND, PAC_GRAPH_NOT_OWNER, PAC_NODE_NOT_FOUND, PacError
 from mobe.core.domain.pac.storage.migrations  import unrewritten_owners_note
 from mobe.core.domain.pac.storage.store  import NodeRow, PacGraphStore
 

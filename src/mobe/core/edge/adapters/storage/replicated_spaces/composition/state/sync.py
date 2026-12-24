@@ -173,14 +173,14 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.holders
     join_error_rank,
     supplier_refused,
 )
-from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import JOIN_MARKER, KEPT_JOIN_PREFIX
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import JOIN_MARKER, KEPT_JOIN_PREFIX, join_has_local_writes
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import LIFECYCLE_CLOSING, _SpaceResourceHandle
 from mobe.core.edge.adapters.storage.replicated_spaces.state import has_document_payload, is_space_directory_name, space_directory_kind
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
 from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError, SyncStopped, covers
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import CATALOG_DOC_IDS, SupplierGate
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import StateSpaceSync
-from mobe.core.edge.adapters.transport.transport import KeySpace
+from mobe.core.runtime.ports.interface import KeySpace
 from mobe.identity import directory_owner_principal, is_org_directory_space
 from mobe.kernel import ORGFS_CONTENT_PENDING, atomic_json_write, fsync_directory
 
@@ -704,6 +704,11 @@ class StateLifecycle:
                 self._write_join_marker(space_id, preserve=not created)
             info, holder = self._fill_joined_space(space_id, holders)
         except BaseException as exc:
+            if begun and space_id in {listed.space_id for listed in self.facade.spaces()}:
+                if not isinstance(exc, Exception):
+                    raise
+                raise _join_incomplete(space_id, f"the space is joined but a later step failed ({_failure_detail(exc)}); "
+                                                 "join again to finish") from exc
             self.release_space_room(space_id)
             refused = isinstance(exc, OrgFsError) or not isinstance(exc, Exception)
             if begun:
@@ -732,7 +737,9 @@ class StateLifecycle:
             return False
         if space_id in self.facade._refused_spaces or self._kept_join_marker(space_id).exists(follow_symlinks=False):
             return False
-        return (directory / JOIN_MARKER).exists() or (
+        if (directory / JOIN_MARKER).exists(follow_symlinks=False):
+            return not join_has_local_writes(directory, self.author)
+        return (
             space_directory_kind(directory) == "uninitialized" and not has_document_payload(directory)
         )
 

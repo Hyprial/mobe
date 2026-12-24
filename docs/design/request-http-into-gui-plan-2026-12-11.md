@@ -1,6 +1,6 @@
 # 计划：把 `request_http` 与 `http_contract` 迁入 `gui/`（M1 的 GUI host 部分）
 
-> 第 7 节「保留 `serve`」由[浏览器入口只留一层 FastAPI](../reference/decisions.md#d-gui-one-http)（2026-12-23）取代，待其实现合入后生效。
+> 第 7 节「保留 `serve`」由[浏览器入口只留一层 FastAPI](../reference/decisions.md#d-gui-one-http)（2026-12-23）取代，已随 #2325 生效。
 
 - 日期：2026-12-11
 - 状态：2026-12-11 获准并实施（第 12 节三点均已裁定：位置 `gui/request/`，独立入口选 A，`http_contract` 一起迁）

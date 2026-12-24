@@ -17,8 +17,8 @@ from typing import Any
 import yaml
 
 from mobe.kernel import DurationParseError, parse_duration
-from mobe.identity import parse_principal
-from mobe.identity import PacError
+from mobe.core.domain.pac.principal import parse_principal
+from mobe.error.pac import PacError
 
 MAX_NODES = 100
 MAX_TEXT = 65536

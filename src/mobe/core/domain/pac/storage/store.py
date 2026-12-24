@@ -665,7 +665,7 @@ class PacGraphStore:
         reference exactly.
         """
 
-        from mobe.identity import WORKFLOW_WORKER_RECEIPT_MISMATCH, PacError
+        from mobe.error.pac import WORKFLOW_WORKER_RECEIPT_MISMATCH, PacError
         from mobe.core.domain.pac.contracts.roster  import validate_roster_document
 
         meta = self._db.execute(

@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from mobe.core.edge.services.tailnet import (
+    DeviceKeyReader,
+    DeviceKeys,
     TailnetService,
     offline_rows,
     space_skip_reason,
@@ -16,9 +18,16 @@ from mobe.identity import org_from_space_name
 
 
 def build_tailnet_service(app: Any) -> TailnetService:
+    """Bind independent device operations and mesh to this home's live supervisor."""
+    def supervisor():
+        return getattr(app, "_forwarding_supervisor", None)
+
+    reader = DeviceKeyReader(app.mobe_home)
+    app._device_keys = DeviceKeys(reader, get_supervisor=supervisor)
     return TailnetService(
         home=app.mobe_home,
-        get_supervisor=lambda: getattr(app, "_forwarding_supervisor", None),
+        keys=reader,
+        get_supervisor=supervisor,
         logger=getattr(app, "_log", None),
     )
 
@@ -52,7 +61,7 @@ def prepare_startup_spaces(
 
 def plan_migrations(app: Any) -> list[dict]:
     tailnet = app._tailnet_service
-    identity = tailnet.read_device_identity()
+    identity = app._device_keys.read_device_identity()
     if identity is None:
         return []
     spaces = prepare_startup_spaces(app, local_owner=identity.owner)

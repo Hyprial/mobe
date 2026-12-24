@@ -152,7 +152,7 @@
     "mobe.kernel.impl.contracts.execution.readiness_budget",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 513,
+  "primedModuleCount": 515,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -304,6 +304,7 @@
     "mobe.cli.commands.workflow.run",
     "mobe.cli.help_panels",
     "mobe.cli.inventory",
+    "mobe.cli.macos_python",
     "mobe.cli.output",
     "mobe.cli.output.channels",
     "mobe.cli.output.emit",
@@ -370,6 +371,7 @@
     "mobe.core.domain.cells.kinds.agent.registry._home_destroy",
     "mobe.core.domain.cells.kinds.agent.registry._lifecycle",
     "mobe.core.domain.cells.kinds.agent.registry._records",
+    "mobe.core.domain.cells.kinds.agent.registry.cleanup",
     "mobe.core.domain.cells.kinds.agent.registry.config_binding",
     "mobe.core.domain.cells.kinds.agent.registry.harness_args",
     "mobe.core.domain.cells.kinds.agent.registry.main_marker",

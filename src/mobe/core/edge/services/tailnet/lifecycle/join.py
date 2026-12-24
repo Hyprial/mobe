@@ -37,7 +37,6 @@ from mobe.core.runtime.ports import (
     Op,
     RedeemInvite,
     ResumeReceipt,
-    TailnetDeviceKeyPort,
     TailnetRow,
 )
 from mobe.kernel import ipc_errors
@@ -54,7 +53,7 @@ from ..receipts import (
     stale_redemption_code,
     stale_redemption_error,
 )
-from ..sidecar import SidecarRpc
+from ..sidecar import NetworkIdentity, SidecarRpc
 
 
 def _mutable(value: Any) -> Any:
@@ -452,7 +451,7 @@ def join_tailnet(
     target: Binding,
     entry: JoinEntry,
     op: Op,
-    keys: TailnetDeviceKeyPort,
+    keys: NetworkIdentity,
     rpc: SidecarRpc,
     status_reader: Callable[..., MembershipSnapshot],
     clock: Callable[[], float] | None = None,
@@ -523,7 +522,7 @@ def join_tailnet(
 
 def announce_join(
     receipt: JoinReceipt, *, address: str | None, deadline: float | None,
-    keys: TailnetDeviceKeyPort, rpc: SidecarRpc,
+    keys: NetworkIdentity, rpc: SidecarRpc,
 ) -> JoinReceipt:
     """Complete the fresh join after the caller has committed local consumption."""
     if receipt.announced or not (receipt.redeemed or receipt.already_redeemed):

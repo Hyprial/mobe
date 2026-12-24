@@ -146,8 +146,8 @@ import sys
 
 import pytest
 
+from mobe.core.runtime.ports import AgentRuntimeError
 from mobe.identity import (
-    AgentRuntimeError,
     SharedCredentialBinding,
     preflight_codex_credential,
     resolve_agent_runtime_context,

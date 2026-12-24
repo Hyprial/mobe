@@ -236,7 +236,7 @@ def test_f5_concurrent_edit_during_requeue_missing_copies_survives_restart(
     assert changed and w.start().lookup(CID) == changed[0]
 
 
-def test_retired_missing_document_keeps_dev_behavior(world):
+def test_retired_missing_document_is_never_recreated(world):
     w = world
     rt = w.start()
     w.seed(rt)
@@ -250,7 +250,8 @@ def test_retired_missing_document_keeps_dev_behavior(world):
     new = w.fs.create_space(org_space_name("group-next")).space_id
     rt.run_once()
     rt.run_once()
-    assert w.read(new) == retired
+    with pytest.raises(StorageError):
+        w.read(new)
 
 
 @pytest.mark.parametrize("stale", [True, False])

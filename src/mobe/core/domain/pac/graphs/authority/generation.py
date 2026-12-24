@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from mobe.identity import (
+from mobe.error.pac import (
     PAC_GRAPH_NOT_FOUND,
     PAC_GRAPH_NOT_OWNER,
     PAC_OPERATION_KEY_CONFLICT,

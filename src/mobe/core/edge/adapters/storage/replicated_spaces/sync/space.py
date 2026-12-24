@@ -127,7 +127,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import (
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.pull import SyncPullMixin
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.vectors import FrameError, covers
-from mobe.core.edge.adapters.transport.transport import KeySpace, Registration, TransportSample, TransportSession
+from mobe.core.runtime.ports.interface import KeySpace, Registration, TransportSample, TransportSession
 
 _KNOWN_PEER_LIMIT = 256
 ABSENCE = "unknown-space"

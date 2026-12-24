@@ -42,7 +42,7 @@ from time import time_ns
 from typing import Any, Protocol
 from mobe.core.domain.pac.storage.agent_uris import AgentReader, node_owner_matches
 
-from mobe.identity import (
+from mobe.error.pac import (
     PAC_EXPANSION_INVALID,
     PAC_EXPANSION_SYSTEM_NODE,
     PAC_FLAG_ALREADY_SET,

@@ -164,6 +164,7 @@ def _sessions(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
             count += 1
             home = tmp_path / f"session-{count}"
             home.mkdir()
+            monkeypatch.setattr(Path, "home", lambda home=home: home)
             if kind == "installed":
                 plan = fixtures._installed_plan(home, open_browser=open_browser)
                 session, _events, _captured = fixtures._start_installed(monkeypatch, plan, [])

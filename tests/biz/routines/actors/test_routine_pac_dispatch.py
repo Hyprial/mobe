@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.core.domain.pac.graphs.edits import add_node, create_graph
 from mobe.core.domain.pac.graphs.reactor import PacReactor
 from mobe.core.domain.pac.storage.store import PacGraphStore, default_database_path

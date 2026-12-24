@@ -177,6 +177,8 @@ export const ORG_COPY = {
     '只在这台电脑上离开：删除本机的组织目录与权限副本，并记为已离开；tailnet 与成员席位都不变。确认后提交，不自动重试。',
   leaveImpactLabel: '离开影响',
   removalImpactLabel: '断连影响',
+  leaveRejoinWarning: '目前退出后不能用这台设备重新加入，请先确认',
+  removalRejoinWarning: '被移除的设备目前不能重新加入。',
   deleteOrg: '删除组织',
   authorityCannotLeave: '这台电脑是该组织的管理设备，不能直接离开组织。',
   typeNameToConfirm: (name: string) => `输入组织名“${name}”确认`,

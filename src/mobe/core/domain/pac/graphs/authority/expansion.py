@@ -31,7 +31,7 @@ from mobe.core.domain.pac.workflows.graphs import (
     prepare_workflow_artifacts,
     read_specification,
 )
-from mobe.identity import PAC_EXPANSION_INVALID, PacError
+from mobe.error.pac import PAC_EXPANSION_INVALID, PacError
 from mobe.kernel import PAC_WORKTREE_GIT_TIMEOUT_SECONDS
 
 

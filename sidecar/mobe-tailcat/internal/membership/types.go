@@ -875,12 +875,34 @@ func (m *Manager) submitSigningKey(ctx context.Context, id string, refreshed boo
 	}
 	m.mu.Unlock()
 
+	currentLocked := func(pin Authority) bool {
+		tn := m.store.Tailnets[id]
+		if tn == nil || tn.Closed || !m.keySchedule.IsCurrent(id, network) || !m.valid(tn, time.Now()) ||
+			m.self != self || m.signingKey == nil || *m.signingKey != key || !slices.Contains(tn.authorityIDs(), pin.DeviceID) {
+			return false
+		}
+		row := tn.Members[pin.DeviceID]
+		if row.State != "active" {
+			return false
+		}
+		if pin.DeviceID == tn.Authority.DeviceID {
+			return tn.Authority == pin
+		}
+		return pin == (Authority{row.Owner, row.DeviceID, row.MasterPublic, row.ServerPublic, row.Address, tn.Authority.ControlPort})
+	}
 	deadline := time.Now().Add(signingKeyBudget)
 	want := SigningKey{self.DeviceID, key.DeviceUID, key.PublicKey}
 	for i, pin := range due {
+		stopped := false
+		current := func() bool {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			stopped = !currentLocked(pin)
+			return !stopped
+		}
 		attempt, stop := context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(due)-i))
-		data, err := m.exchange(attempt, pin, Request{Op: memberSigningKeyOp, RequestID: randomToken(),
-			Params: marshal(SigningKeyParams{id, key.DeviceUID, key.PublicKey})}, self)
+		data, err := m.exchangeVersion(attempt, pin, Request{Op: memberSigningKeyOp, RequestID: randomToken(),
+			Params: marshal(SigningKeyParams{id, key.DeviceUID, key.PublicKey})}, self, PeerVersion, current)
 		stop()
 		if ctx.Err() != nil {
 			return
@@ -890,7 +912,9 @@ func (m *Manager) submitSigningKey(ctx context.Context, id string, refreshed boo
 			err = fail("BAD_REQUEST")
 		}
 		m.mu.Lock()
-		m.keySchedule.Done(id, network, pin.DeviceID, key, keyOutcome(err))
+		if !stopped && currentLocked(pin) {
+			m.keySchedule.Done(id, network, pin.DeviceID, key, keyOutcome(err))
+		}
 		m.mu.Unlock()
 	}
 }
