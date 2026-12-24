@@ -313,17 +313,18 @@ fn overflow_and_callback_failures_share_the_bounded_capacity() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let entered = Arc::new(AtomicBool::new(false));
     let release = Arc::new(AtomicBool::new(false));
+    let recorder = crate::events::EventRecorder::with_hub(Arc::clone(&hub));
     hub.set_sink(parking_sink(&seen, Arc::clone(&entered), Arc::clone(&release)));
     hub.transport_event("put", "zid".to_owned(), "peer".to_owned());
     wait_for_sink(&entered);
     for index in 0..CAPACITY {
         if index % 2 == 0 {
-            hub.offer(TransportEvent::SubscriberOverflow, true);
+            recorder.record(TransportEvent::SubscriberOverflow);
         } else {
-            hub.offer(TransportEvent::QueryableCallbackFailed, true);
+            recorder.record(TransportEvent::QueryableCallbackFailed);
         }
     }
-    hub.offer(TransportEvent::SubscriberCallbackFailed, true);
+    recorder.record(TransportEvent::SubscriberCallbackFailed);
     hub.session_opened("zid", &crate::TransportConfig::default(), "initial");
     release.store(true, AtomicOrdering::SeqCst);
     assert!(hub.stop(Instant::now() + Duration::from_secs(5)));

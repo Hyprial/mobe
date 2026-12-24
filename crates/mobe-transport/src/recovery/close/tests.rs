@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::session::ZenohSessionFactory;
-use crate::test_support::TestFactory;
+use crate::test_support::{names, owner_with_events, stop, TestFactory};
 use crate::{LockRole, Session, SessionFactory, TransportConfig};
 
 #[test]
@@ -33,11 +33,7 @@ fn close_times_out_while_waiting_for_the_initial_state_lock() {
 
 #[test]
 fn close_finishes_while_another_threads_reconfigure_hook_is_parked() {
-    let owner = SessionOwner::with_factory(
-        TransportConfig::default(),
-        Arc::new(ZenohSessionFactory::default()),
-    )
-    .unwrap();
+    let owner = owner();
     let (entered, entered_rx) = mpsc::channel();
     let (release, release_rx) = mpsc::channel::<()>();
     let release_rx = std::sync::Mutex::new(release_rx);
@@ -53,13 +49,13 @@ fn close_finishes_while_another_threads_reconfigure_hook_is_parked() {
 
     let started = Instant::now();
     let result = owner.close(Some(Duration::from_secs(5)));
+    let elapsed = started.elapsed();
     release.send(()).unwrap();
     assert_eq!(worker.join().unwrap(), Err(TransportError::Closed));
     assert_eq!(result, Ok(()));
     assert!(
-        started.elapsed() < Duration::from_secs(4),
-        "close waited for the parked hook: {:?}",
-        started.elapsed()
+        elapsed < Duration::from_secs(4),
+        "close waited for the parked hook: {elapsed:?}"
     );
     assert_eq!(owner.health().state, SessionState::Closed);
 }
@@ -286,4 +282,41 @@ fn closed_is_reported_once_and_only_after_a_successful_native_close() {
         ["zenoh.session.closed"],
         "the retry reports the same session exactly once"
     );
+}
+
+struct OverdueSession;
+
+impl Session for OverdueSession {
+    fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
+        thread::sleep(deadline.unwrap() + Duration::from_millis(50));
+        Ok(())
+    }
+}
+
+struct OverdueFactory;
+
+impl SessionFactory for OverdueFactory {
+    fn open(&self, _config: &TransportConfig) -> TransportResult<Arc<dyn Session>> {
+        Ok(Arc::new(OverdueSession))
+    }
+
+    fn close(
+        &self,
+        session: Arc<dyn Session>,
+        deadline: Option<Duration>,
+    ) -> TransportResult<()> {
+        session.close(deadline)
+    }
+}
+
+#[test]
+fn close_succeeds_when_its_budget_ran_out_inside_a_native_close_that_worked() {
+    let (owner, seen) = owner_with_events(Arc::new(OverdueFactory));
+    let budget = Duration::from_millis(250);
+    let started = Instant::now();
+    assert_eq!(owner.close(Some(budget)), Ok(()));
+    assert!(started.elapsed() > budget, "the budget did not run out");
+    assert_eq!(owner.health().state, SessionState::Closed);
+    stop(&owner);
+    assert_eq!(names(&seen), ["zenoh.session.opened", "zenoh.session.closed"]);
 }

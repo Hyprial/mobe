@@ -18,6 +18,8 @@ const CLOSED: &str = "zenoh.session.closed";
 const REBUILT: &str = "zenoh.session.rebuilt";
 const REOPENED: &str = "zenoh.session.reopened";
 const WAIT: Duration = Duration::from_secs(5);
+/// Holders of a reservation nobody waits for; every waiter adds one.
+const PRODUCER_AND_OWNER: usize = 2;
 
 #[test]
 fn poisoned_mutex_keeps_transport_lock_usable() {
@@ -479,6 +481,10 @@ fn close_times_out_while_retiring_answers_waiters_and_can_be_retried() {
     let putting = owner.clone();
     let (answer, answered) = mpsc::channel();
     thread::spawn(move || answer.send(putting.put("key", b"data")));
+    wait_for("the put joining the rebuild", || {
+        let inner = owner.shared.inner.lock_poison();
+        Arc::strong_count(inner.rebuild.as_ref().unwrap()) == PRODUCER_AND_OWNER + 1
+    });
     assert_eq!(
         owner.close(Some(Duration::from_millis(50))),
         Err(TransportError::Timeout)

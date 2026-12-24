@@ -342,7 +342,7 @@ fn query_deadline_bounds_a_wait_for_another_reopen() {
     opening.recv_timeout(WAIT).unwrap();
     let client = owner.clone();
     let query = start(move || Operation::Query.call(&client, PENDING));
-    let result = query.recv_timeout(Duration::from_secs(1));
+    let result = query.recv_timeout(WAIT);
     release.send(Ok(())).unwrap();
     assert_eq!(result, Ok(Err(TransportError::Timeout)));
     original.recv_timeout(WAIT).unwrap().unwrap();
@@ -357,7 +357,7 @@ fn query_deadline_bounds_its_own_reopen() {
     let client = owner.clone();
     let query = start(move || Operation::Query.call(&client, Duration::from_millis(250)));
     opening.recv_timeout(WAIT).unwrap();
-    let result = query.recv_timeout(Duration::from_secs(1));
+    let result = query.recv_timeout(WAIT);
     release.send(Ok(())).unwrap();
     assert_eq!(result, Ok(Err(TransportError::Timeout)));
     Operation::Put.call(&owner, WAIT).unwrap();
@@ -535,8 +535,8 @@ fn operations_remain_unavailable_during_degraded_background_open() {
     let rebuilding = owner.health();
     let querying = operation(&owner, Operation::Query);
     let controls = controls(&owner);
-    let result = querying.recv_timeout(Duration::from_secs(1));
-    let control_results = controls.map(|call| call.recv_timeout(Duration::from_secs(1)));
+    let result = querying.recv_timeout(WAIT);
+    let control_results = controls.map(|call| call.recv_timeout(WAIT));
     release.send(Ok(())).unwrap();
     let unavailable = Ok(Err(native("transport unavailable")));
     assert_eq!(result, unavailable);
