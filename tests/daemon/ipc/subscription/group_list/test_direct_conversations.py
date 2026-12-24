@@ -7,6 +7,8 @@ row and no row in the local record index.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from mobe.core.app.application.messaging.subscription import _SubscriptionMixin
@@ -59,9 +61,13 @@ def refuse(booted, monkeypatch, cell, code):
     read = booted.fs.inner.read_text
 
     def read_text(space, path, *args, **kwargs):
-        if path == block_path(cell):
+        if path != block_path(cell):
+            return read(space, path, *args, **kwargs)
+        if code != "malformed":
             raise OrgFsError(code, {"message": "refused by the test"})
-        return read(space, path, *args, **kwargs)
+        text, version = read(space, path, *args, **kwargs)
+        broken = {key: json.dumps({**json.loads(value), "sources": 5}) for key, value in json.loads(text).items()}
+        return json.dumps(broken), version
 
     monkeypatch.setattr(booted.fs, "read_text", read_text, raising=False)
     return lambda: monkeypatch.setattr(booted.fs, "read_text", read)
@@ -142,14 +148,14 @@ def test_a_conversation_file_from_another_device_sends_one_frame_and_is_listed_a
 def test_a_file_that_arrived_while_no_page_was_open_is_listed_when_one_opens(booted):
     there = elsewhere(booted, BETA, "conv-while-closed")
     arrive(booted, there)
-    assert listed(booted) == set()
+    assert listed(booted) == {there}
     with watched(booted.app, READER) as watch:
         assert listed(booted) == {there}
         arrive(booted, there)
         assert watch.count() == 0
 
 
-@pytest.mark.parametrize("code", ["content-pending", "unavailable"])
+@pytest.mark.parametrize("code", ["content-pending", "unavailable", "malformed"])
 def test_a_file_that_cannot_be_read_yet_is_announced_later_and_holds_back_no_other(booted, monkeypatch, code):
     with watched(booted.app, READER) as watch:
         late, ready = elsewhere(booted, BETA, "conv-late"), elsewhere(booted, GAMMA, "conv-ready")
@@ -165,6 +171,7 @@ def test_a_file_that_cannot_be_read_yet_is_announced_later_and_holds_back_no_oth
 def test_a_page_opened_while_the_record_cannot_be_read_is_told_once_it_can(booted, monkeypatch):
     late = elsewhere(booted, BETA, "conv-at-open")
     restore = refuse(booted, monkeypatch, late, "unavailable")
+    arrive(booted, late)
     with watched(booted.app, READER) as watch:
         assert kinds(watch.subscription, 0.3) == []
         restore()

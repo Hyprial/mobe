@@ -131,7 +131,9 @@ def group_list_revision(app: Any, hub: SubscriptionHub) -> AgentDirectoryRevisio
 
 
 def notify_group_list(app: Any, document: str) -> None:
-    """A writer changed who is in ``document``, or its file or snapshot; inert until started."""
+    """A writer changed who is in ``document``, or its file or snapshot; the frame is inert until started."""
+    if is_cell_id_segment(document) and (documents := getattr(app, "_conversation_documents", None)) is not None:
+        documents.changed(document)
     if (revision := getattr(app, "_group_list", None)) is None:
         return
     if is_group_id_segment(document) or (

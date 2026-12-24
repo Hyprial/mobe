@@ -85,10 +85,16 @@ class ConversationDocuments:
         )
         self._cells: dict[str, set[FileKey]] = {}
         self._pending_cells: set[str] = set()
+        self._changed: dict[str, None] = {}
         self._markers: dict[str, tuple[int, int]] = {}
         self._swept_at: float | None = None
         self.reads = 0
         self.listings = 0
+
+    def changed(self, cell_id: str) -> None:
+        """The file was written or replicated: the next ``known_cells`` reads it.  Takes no lock and reads nothing."""
+
+        self._changed[cell_id] = None
 
     def cell_entries(self, cell_id: str) -> tuple[RecordEntry, ...]:
         """Every entry of one conversation, bodies included; raises ``RecordUnavailable``."""
@@ -108,11 +114,14 @@ class ConversationDocuments:
         with self._lock:
             return self._known()
 
-    def _known(self, *, sweep: bool = False) -> dict[str, tuple[RecordEntry, ...]]:
+    def _known(self) -> dict[str, tuple[RecordEntry, ...]]:
         fs, spaces = self._open()
+        for cell_id in list(self._changed):
+            self._changed.pop(cell_id, None)
+            self._pending_cells.add(cell_id)
         markers = self._index_markers()
         now = self._clock()
-        if sweep or self._swept_at is None or now - self._swept_at >= self._sweep_s:
+        if self._swept_at is None or now - self._swept_at >= self._sweep_s:
             self._sweep(fs, spaces)
             self._swept_at = now
         else:
@@ -137,14 +146,13 @@ class ConversationDocuments:
         """Whether *keys* take part in each known conversation, or in *cells* alone.
 
         ``None`` means that the file cannot be read now; a conversation with no message is left out.  Asking for
-        all of them sweeps, so a file that another device wrote is found at once, and raises ``RecordUnavailable``.
-        Named cells are read one by one, so an unreadable file does not hold back another, and the next
-        ``known_cells`` includes them.
+        all of them raises ``RecordUnavailable``.  Named cells are read one by one, so an unreadable file does not
+        hold back another, and the next ``known_cells`` includes them.
         """
 
         if cells is None:
             with self._lock:
-                known = self._known(sweep=True)
+                known = self._known()
                 found = {cell: CellRead(entries, cell in self._pending_cells) for cell, entries in known.items()}
         else:
             found = {cell: self._read_or_pending(cell) for cell in sorted(cells)}
@@ -262,8 +270,13 @@ class ConversationDocuments:
         except Exception as error:  # noqa: BLE001 - any OrgFS failure falls back to the queue
             raise RecordUnavailable(type(error).__name__) from error
         text = str(content)
-        entries = tuple(parse_records(text).values())
-        overlays = parse_block_overlays(decode_blocks(text))
+        try:
+            entries = tuple(parse_records(text).values())
+            overlays = parse_block_overlays(decode_blocks(text))
+        except RecordUnavailable:
+            raise
+        except Exception as error:  # noqa: BLE001 - another device wrote it; what it broke is this file alone
+            raise RecordUnavailable("invalid-block-document") from error
         self._light[key] = (
             str(read_version), tuple(dataclasses.replace(entry, body=b"") for entry in entries)
         )
