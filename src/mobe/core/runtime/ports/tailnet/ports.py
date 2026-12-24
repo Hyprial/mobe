@@ -156,9 +156,11 @@ class TailnetJoinPort(Protocol):
 
 
 class TailnetAdmissionPort(Protocol):
-    """Read the legacy DM roster from the fixed authority."""
+    """Read the legacy DM roster from the fixed authority, or this device's own evidence."""
 
     def fetch_dm_roster(self, target: Binding, deadline: float | None = None) -> Mapping[str, Any]: ...
+
+    def read_org_evidence(self, target: Binding, deadline: float | None = None) -> Mapping[str, Any]: ...
 
 class TailnetPort(
     TailnetBindPort,
