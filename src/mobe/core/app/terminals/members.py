@@ -50,13 +50,13 @@ def member_supervisor(app):
         return supervisor
 
 
-def unlisted_program_alive(listed, identities) -> tuple[int, bool] | None:
-    """(pid, identity confirmed) of an unlisted program that may still run; only a surely gone one has ended."""
+def unended_program(identities) -> tuple[int, bool] | None:
+    """(pid, identity confirmed) of a recorded program not surely ended; an unreadable one has not."""
     from mobe.core.edge.api.mcp.channel.ownership import _OwnerProcessStatus, _owner_process_status
 
     gone = (_OwnerProcessStatus.PID_MISSING, _OwnerProcessStatus.IDENTITY_MISMATCH)
     for pid, marker in identities:
-        if pid and pid not in listed and not process_exited_unreaped(pid, marker or ""):
+        if pid and not process_exited_unreaped(pid, marker or ""):
             if (status := _owner_process_status(pid, marker or "")) not in gone:
                 return pid, status is _OwnerProcessStatus.ALIVE
     return None
@@ -79,7 +79,8 @@ def revive_terminal_service(app, spec, refusal=DaemonRequestError, text=_NOT_STO
             rows = supervisor.member_roles_snapshot(keys)
         if rows is None:
             raise RuntimeError("Cannot verify member terminal")
-        alive = unlisted_program_alive({row.process_pid for row in rows}, ((status.pid, status.identity_marker),))
+        listed = status.pid in {row.process_pid for row in rows}
+        alive = None if listed else unended_program(((status.pid, status.identity_marker),))
     except Exception as error:
         app._log("warn", "daemon", "member.terminal.restart_failed", member=member, error=str(error))
         raise refusal(ipc_errors.HARNESS_IO_FAILED, text) from error
