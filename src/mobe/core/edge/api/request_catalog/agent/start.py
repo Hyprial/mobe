@@ -410,7 +410,7 @@ _START_ERRORS = _WRITE_ERRORS + (
         ),
     ),
     MethodError(ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED, data_schema=_START_ERROR_DATA, description="An Agent in a terminal cannot use a key that was entered directly; use Magpie or the program's own sign-in."),
-    MethodError(ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED, data_schema=_START_ERROR_DATA, description="The terminal program cannot use the Agent's model provider."),
+    MethodError(ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED, data_schema=_START_ERROR_DATA, description="The terminal program cannot use the Agent's model vendor."),
     MethodError(ipc_errors.TERMINAL_STILL_FINISHING, data_schema=_START_ERROR_DATA, description="The previous member terminal is still exiting."),
     MethodError(ipc_errors.TERMINAL_HOST_UNAVAILABLE, data_schema=_START_ERROR_DATA, description="The private terminal host could not serve the launch."),
     MethodError(ipc_errors.TERMINAL_SOCKET_PATH_TOO_LONG, data_schema=_START_ERROR_DATA, description="The terminal socket path exceeds the platform limit."),

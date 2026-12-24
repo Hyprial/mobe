@@ -41,8 +41,10 @@ from .selection import (
     pi_model_definitions,
     pi_provider_environment,
     require_deepseek_key,
+    same_model_choice,
     split_effort_args,
     validate_model_selection,
+    with_saved_choice,
     with_reasoning_effort,
 )
 
@@ -83,7 +85,9 @@ __all__ = [
     "pi_model_definitions",
     "pi_provider_environment",
     "require_deepseek_key",
+    "same_model_choice",
     "split_effort_args",
+    "with_saved_choice",
     "validate_endpoint",
     "validate_key",
     "validate_model_selection",

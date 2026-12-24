@@ -10,6 +10,8 @@ an install, so the next step says to start by hand.
 A start in a terminal is also refused when keys would have to be passed to it. These refusals carry their own codes,
 and a message start and a restore record them like a missing program. Such a record is not added when the member has had
 an operation since ``start_mark``, so an older refusal never covers a later start or stop.
+A model choice saved on the Agent only is written into the record of a refused choice, because a failure whose choice
+differs from the saved one counts as outdated and is not shown.
 
 A start a message asked for is refused by `agent.start` before anything is written, so nothing would show on the
 Agent. `record_refused_start` writes a settled failed start, without running any step, for `startupFailure`; one is
@@ -34,6 +36,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from mobe.core.app.lifecycle_manager import LifecycleOperation
+from mobe.core.runtime.ports.interface import with_saved_choice
 from mobe.identity import desired_generation
 from mobe.kernel import DaemonRequestError, ipc_errors
 
@@ -115,6 +118,8 @@ def record_refused_start(app, row, error: Exception, since: int | None = None) -
     manager, agent = app._lifecycle_manager, app.agents.get(row.name)
     if manager is None or agent is None:
         return
+    if error.code == ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED:
+        row = with_saved_choice(row, agent)
     try:
         target = replace(app._lifecycle_spec(row), expected_entity_token=agent.entity_token)
         operation = replace(LifecycleOperation.resume(f"start-refused:{uuid4().hex}", target),

@@ -65,6 +65,7 @@ from .model_provider import (
     pi_effective_model_selection, pi_model_args, pi_model_definitions,
     pi_provider_environment, require_deepseek_key, split_effort_args,
     validate_endpoint, validate_key, validate_model_selection, with_reasoning_effort,
+    same_model_choice, with_saved_choice,
 )
 from .cadence.bounded_cadence import (
     BoundedCadence,
@@ -817,6 +818,7 @@ __all__ = [
     "pi_effective_model_selection", "pi_model_args", "pi_model_definitions",
     "pi_provider_environment", "require_deepseek_key", "split_effort_args",
     "validate_endpoint", "validate_key", "validate_model_selection", "with_reasoning_effort",
+    "same_model_choice", "with_saved_choice",
     "ignore_agent_directory_notice",
     "ChatTarget", "FailureState", "OperationFailure", "PlatformMessaging", "SendReceipt", "SendRequest",
 ]

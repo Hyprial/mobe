@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import time
 from mobe.core.edge.adapters.platform.spec import is_adapter_provider
+from mobe.core.runtime.ports.interface import same_model_choice
 from collections import defaultdict
 from collections.abc import Iterator
 from mobe.core.runtime.harness.capabilities import worker_spec
@@ -127,17 +128,14 @@ class _WorkerSnapshotMixin:
             return {}
         operation, error, failed_at = row
         target = operation.target
-        expected = (agent.cwd, agent.preferred_harness or agent.last_harness, agent.model, agent.provider)
-        if stored is not None:
-            expected = (stored.cwd, stored.harness, stored.model, stored.model_provider)
+        cwd, harness = ((agent.cwd, agent.preferred_harness or agent.last_harness) if stored is None
+                        else (stored.cwd, stored.harness))
         if (operation.observed_entity_token != agent.entity_token
-                or (target.harness.cwd, target.harness.harness) != expected[:2]
+                or (target.harness.cwd, target.harness.harness) != (cwd, harness)
                 or snapshot.start_models is None
                 or not snapshot.start_models.matches(self, agent, target.harness)):
             return {}
-        if target.harness.model_binding is None and (
-                (target.harness.model, target.harness.model_provider) != expected[2:]
-        ):
+        if target.harness.model_binding is None and not same_model_choice(target.harness, agent, stored):
             return {}
         code = ipc_errors.HARNESS_START_FAILED
         message = "Harness did not become ready; check its configuration."
@@ -148,7 +146,7 @@ class _WorkerSnapshotMixin:
             message = "mobe does not pass keys or tokens to a terminal."
         elif ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED in error:
             code = ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED
-            message = "The terminal program cannot use the Agent's model provider."
+            message = "The terminal program cannot use the Agent's model vendor."
         elif "configured Pi model is unavailable" in error:
             message = "configured Pi model is unavailable; check the selected model configuration"
         return {"startupFailure": {"operationId": operation.operation_id,

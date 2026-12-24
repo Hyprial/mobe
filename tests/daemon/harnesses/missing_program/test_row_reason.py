@@ -6,8 +6,11 @@ cell, nothing recorded or cached for a different member is shown.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
+from mobe.core.app.application.actors import agent_start
 from mobe.core.app.lifecycle import program_check
 from mobe.core.app.terminals.members import start_ended_member
 from mobe.kernel import DaemonRequestError, HarnessLaunchSpec, ipc_errors
@@ -60,3 +63,18 @@ def test_the_row_shows_refused_codex_arguments_only_for_their_own_member(app, in
     assert "startupFailure" not in _listed(app)
     monkeypatch.setattr(app, "_harness_entry_member", lambda agent: "review")
     assert _listed(app)["startupFailure"]["code"] == ipc_errors.HARNESS_ARGS_INVALID
+
+
+def test_a_refused_vendor_saved_on_the_agent_only_is_still_shown(app, interactive_member, monkeypatch):
+    supervisor, _, _ = interactive_member
+    monkeypatch.setattr(app, "_require_resumable_session", lambda spec, session_ref: None)
+    _end_program(app, supervisor)
+    app.agents.save(replace(app.agents.require("worker"), provider="deepseek"))
+
+    def refuse(*args, **kwargs):
+        raise DaemonRequestError(ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED, "unusable vendor")
+
+    monkeypatch.setattr(agent_start, "check_member", refuse)
+    start_ended_member(app, app.agents.require("worker").uri)
+    assert _listed(app)["startupFailure"]["code"] == ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED
+    assert len(supervisor.launches) == 1

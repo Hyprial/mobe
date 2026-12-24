@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import tomllib
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 
 from mobe.kernel import HarnessLaunchSpec, merge_harness_launch_args
@@ -51,6 +52,8 @@ __all__ = [
     "require_deepseek_key",
     "split_effort_args",
     "validate_model_selection",
+    "same_model_choice",
+    "with_saved_choice",
     "with_reasoning_effort",
 ]
 
@@ -263,6 +266,21 @@ def validate_model_selection(
             f"{DEEPSEEK_MODEL!r}"
         )
     return encoded_args
+
+
+def with_saved_choice(spec: HarnessLaunchSpec, saved) -> HarnessLaunchSpec:
+    """*spec* with the choice saved on the Agent, for the Agent's own member; another member keeps its own."""
+
+    if spec.member not in (None, spec.name):
+        return spec
+    return replace(spec, model=saved.model, model_provider=saved.provider)
+
+
+def same_model_choice(spec: HarnessLaunchSpec, saved, stored: HarnessLaunchSpec | None) -> bool:
+    """Whether *spec* still names the model and vendor kept for its member: *stored*, else those on the Agent."""
+
+    kept = (saved.model, saved.provider) if stored is None else (stored.model, stored.model_provider)
+    return (spec.model, spec.model_provider) == kept
 
 
 def _pi_auth_key(root: Path, provider: str = DEEPSEEK_PROVIDER) -> str | None:
