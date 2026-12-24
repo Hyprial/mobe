@@ -418,7 +418,7 @@ fn assert_execute_never_dispatched(methods: Vec<MethodDescriptor>) {
         resource: "agent-1".into(),
         operation_key: operation_key.into(),
     };
-    assert!(ledger.get(&key).unwrap().is_none());
+    assert!(ledger.get(&key).is_none());
 }
 
 #[test]
