@@ -238,6 +238,16 @@ class ProcessIoPort:
                 process: OwnedHarnessProcess | None = None
                 launch_error: BaseException | None = None
 
+                def own(raw: ManagedHarnessProcess) -> OwnedHarnessProcess:
+                    return self._process_owner_factory(
+                        raw,
+                        observer=lambda token, facts: self._observe(
+                            ProcessFactsObserved(harness_id, token, facts.running)
+                        ),
+                        actor_host=self._actor_host,
+                        actor=validated_spec.name,
+                    )
+
                 def observe_created(raw: ManagedHarnessProcess) -> None:
                     nonlocal created_identity, created_process, custody_started, watcher_thread, watcher_state
                     if not validated_spec.headless:
@@ -304,14 +314,7 @@ class ProcessIoPort:
                                 )
                 if raw_process is None:
                     raise RuntimeError("harness launcher returned no process")
-                process = self._process_owner_factory(
-                    raw_process,
-                    observer=lambda token, facts: self._observe(
-                        ProcessFactsObserved(harness_id, token, facts.running)
-                    ),
-                    actor_host=self._actor_host,
-                    actor=validated_spec.name,
-                )
+                process = own(raw_process)
                 if validated_spec.headless:
                     self._orphan_processes.observe_start(
                         harness_id, process, pid=identity.pid, marker=identity.marker
@@ -325,17 +328,28 @@ class ProcessIoPort:
                 if launch_error is not None and error is not launch_error:
                     launch_error.add_note(f"Could not reconcile launch custody: {error}")
                     error = launch_error
-                if raw_process is not None:
+                left = raw_process if raw_process is not None else getattr(error, "unstopped_process", None)
+                if left is not None:
                     try:
-                        (process if process is not None else raw_process).stop()
+                        if process is None:
+                            process = own(left)
+                    except BaseException as own_error:
+                        error.add_note(f"Could not take over the worker: {own_error}")
+                    try:
+                        (left if process is None else process).stop()
+                        process = None
                     except BaseException as stop_error:
                         error.add_note(f"Could not stop the worker after launch handoff failed: {stop_error}")
+                if process is not None:
+                    with self._lock:
+                        self._process_owners.add(process)
                 return HarnessProcessStarted(
                     correlation_id=correlation_id,
                     generation=generation,
                     version=version,
                     harness_id=harness_id,
                     pid=identity.pid,
+                    process=process,
                     identity_marker=identity.marker,
                     error=error,
                     incumbent_stopped=incumbent_stopped,

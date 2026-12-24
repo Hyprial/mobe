@@ -379,7 +379,12 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
                     process.wait(timeout=1.0)
                 except subprocess.TimeoutExpired:
                     process.kill()
-                    process.wait(timeout=1.0)
+                    try:
+                        process.wait(timeout=1.0)
+                    except subprocess.TimeoutExpired as error:
+                        self._stopping.clear()
+                        setattr(error, "unstopped_process", self)
+                        raise
         reader = self._reader_thread
         if reader is not None:
             reader.join(timeout=1.0)

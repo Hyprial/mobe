@@ -137,11 +137,14 @@ class _IncarnationBehavior:
     def _release_ended(self) -> None:
         for start, late in tuple(self._late_processes.items()):
             if self._has_ended(late.process):
-                self._finish_start(start)
                 del self._late_processes[start]
+                self._finish_start(start)
 
     def _start_unfinished(self, key: str) -> bool:
         return any(start[0] == key for start in self._start_inflight.values())
+
+    def _start_left_process(self, key: str) -> bool:
+        return any(self._start_inflight.get(start, ("",))[0] == key for start in self._late_processes)
 
     def _on_end_unfinished_starts(self, command) -> None:
         """Fence every matching start operation; each settles on its own.
@@ -273,6 +276,8 @@ class _IncarnationBehavior:
         record.restore_failed_terminal = False
 
     def _finish_start(self, correlation: str) -> None:
+        if correlation in self._late_processes:
+            return
         self._start_inflight.pop(correlation, None)
         self._restore_starts.pop(correlation, None)
         self._let_go_names.pop(correlation, None)
@@ -320,8 +325,6 @@ class _IncarnationBehavior:
         self._start_completed(done)
 
     def _start_completed(self, event) -> None:
-        if event.correlation_id in self._late_processes:
-            return
         record = self._records.get(event.harness_id)
         if record is not None and record.completed_start is event:
             return

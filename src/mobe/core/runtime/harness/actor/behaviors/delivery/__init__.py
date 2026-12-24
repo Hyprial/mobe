@@ -474,6 +474,9 @@ class _DeliveryBehavior(_DeliveryGateMixin):
             self._maybe_finish_ensure_failure_fence(attempt_token)
             return
         self._cancel_start_timer(event.harness_id, event.generation)
+        if event.error is not None and event.process is not None:
+            self._stop_late_process(event)
+            event = replace(event, process=None)
         record = self._records.get(event.harness_id)
         if (
             record is None
