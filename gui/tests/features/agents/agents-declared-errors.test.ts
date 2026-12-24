@@ -159,6 +159,15 @@ describe('agent.start declared error codes have honest UI wording (implS2)', () 
     )).text).toContain('结果未知');
   });
 
+  it('terminal mode refused on Windows names the background mode and never says to retry later (#2772)', () => {
+    const refused = (message: string) => startFailureMessage(new AgentRequestError(
+      'MODEL_COMBINATION_UNSUPPORTED', message, 'dispatched', { phase: 'admission', reason: 'mode' }, true,
+    )).text;
+    expect(refused('Windows does not support terminal Agents yet. Use background (headless) mode.'))
+      .toBe('Windows 暂不支持终端方式，请改用后台方式。');
+    expect(refused('MODEL_COMBINATION_UNSUPPORTED: admission/mode')).toMatch(/组合不受支持/);
+  });
+
   it('missing runtime points to installation and daemon PATH without exposing raw errors', () => {
     const { text } = startFailureMessage(new AgentRequestError(
       'HARNESS_BINARY_MISSING', 'private-path-and-key-sentinel', 'dispatched', null, true,

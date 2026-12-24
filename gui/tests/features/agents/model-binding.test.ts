@@ -243,6 +243,15 @@ describe('model configuration validation refusals', () => {
     expect(modelBindingStatusText(modelBindingFailureOf(error))).toBe(text);
   });
 
+  it.each([
+    ['Windows does not support terminal Agents yet. Use background (headless) mode.', 'Windows 暂不支持终端方式，请改用后台方式。'],
+    ['MODEL_COMBINATION_UNSUPPORTED: admission/mode', '所选模型或运行方式与这个 harness 不兼容，未执行。'],
+  ])('saving terminal mode refused with "%s"', (message, text) => {
+    const error = new AgentRequestError('MODEL_COMBINATION_UNSUPPORTED', message, 'dispatched', { phase: 'admission', reason: 'mode' });
+    expect(modelBindingFailureOf(error)).toMatchObject({ kind: 'failed', sameOperation: false });
+    expect(modelBindingStatusText(modelBindingFailureOf(error))).toBe(text);
+  });
+
   it('requires readback when the daemon cannot observe the cell outcome', () => {
     const error = new AgentRequestError('MODEL_CONFIGURATION_INCOMPLETE', 'unknown', 'dispatched', { phase: 'bind', reason: 'cell-outcome-unknown' });
     expect(modelBindingFailureOf(error)).toMatchObject({ kind: 'failed', sameOperation: true });
