@@ -187,7 +187,7 @@ class OfflineMembership:
         pinned_device = existing.get("deviceId") if isinstance(existing, dict) else None
         if confirmed:
             authority = {key: selected[key] for key in AUTHORITY_KEYS} | {"controlPort": control_port}
-            pin_authority(self.home, space_id, authority)
+            pin_authority(self.home, space_id, authority, replace=True)
             pinned_device = device_id
         return {
             "spaceId": space_id,

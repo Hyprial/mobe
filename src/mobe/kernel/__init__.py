@@ -145,6 +145,7 @@ from mobe.kernel.interface import (
     FORWARDING_UP_ENV as FORWARDING_UP_ENV,
     ForwardingConfigurationError as ForwardingConfigurationError,
     TAILCAT_DERP_ENV as TAILCAT_DERP_ENV,
+    address_notice_enabled as address_notice_enabled,
     MEMBERSHIP_BUDGETS as MEMBERSHIP_BUDGETS,
     MODEL_GATEWAY_KIND as MODEL_GATEWAY_KIND,
     UNREVOKED_CODES as UNREVOKED_CODES,
