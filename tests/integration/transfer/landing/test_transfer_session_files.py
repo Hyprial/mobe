@@ -7,6 +7,7 @@ fail these tests rather than silently cold-start a transferred worker.
 
 from __future__ import annotations
 
+import functools
 import json
 from pathlib import Path
 
@@ -168,6 +169,16 @@ def test_pi_locate_for_a_folder_leaves_out_sessions_of_another(tmp_path: Path) -
     assert pi_session_file_in_dir(tmp_path, "session-1", cwd=str(here)).name == "2_session-1.jsonl"
     with pytest.raises(SessionFileNotFound):
         pi_session_file_in_dir(tmp_path, "session-1", cwd=str(tmp_path))
+
+
+def test_a_move_takes_the_pi_session_of_the_agents_folder(tmp_path: Path) -> None:
+    """A start in another folder leaves a second file with the same id; Pi continues only the one of its folder."""
+    here, there = tmp_path / "here", tmp_path / "there"
+    _write_jsonl(tmp_path / "1_session-1.jsonl", {"type": "session", "id": "session-1", "cwd": str(there.resolve())})
+    located = functools.partial(pi_session_file_in_dir, tmp_path, "session-1", cwd=str(here), any_folder=True)
+    assert located().name == "1_session-1.jsonl"
+    _write_jsonl(tmp_path / "2_session-1.jsonl", {"type": "session", "id": "session-1", "cwd": str(here.resolve())})
+    assert located().name == "2_session-1.jsonl"
 
 
 @pytest.mark.parametrize("locate", [

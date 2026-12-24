@@ -406,3 +406,16 @@ def test_p2_pi_complete_environment_carries_a_granted_credential(
         assert channel.runtime_context is context
     finally:
         registry.close()
+
+
+@pytest.mark.parametrize(("args", "expected"), [
+    (("--approve",), ("deepseek", "one")), (("--offline",), (None, None)), (("--no-approve",), (None, None)),
+])
+def test_the_settings_of_a_folder_choose_the_model_only_with_approval(tmp_path: Path, args, expected) -> None:
+    from mobe.core.runtime.harness.model_provider import pi_effective_model_selection
+
+    (tmp_path / ".pi").mkdir()
+    (tmp_path / ".pi" / "settings.json").write_text(
+        json.dumps({"defaultProvider": "deepseek", "defaultModel": "one"}), encoding="utf-8")
+    spec = replace(_deepseek_spec(tmp_path), model_provider=None, model=None, args=args)
+    assert pi_effective_model_selection(spec) == expected
