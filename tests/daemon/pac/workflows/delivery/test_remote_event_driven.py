@@ -10,7 +10,7 @@ import pytest
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.domain.pac.graphs.authority import PacGraphAuthority
 from mobe.core.domain.pac.graphs.reactor import NullSender
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from tests.daemon.pac.workflows.delivery.test_pac_remote_workflow import (
     Mesh, application, dispatch, pair as pair, params,
 )

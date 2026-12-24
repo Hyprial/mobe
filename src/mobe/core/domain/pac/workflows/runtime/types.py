@@ -8,7 +8,7 @@ import sqlite3
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
 
-from mobe.identity import PacError, WORKFLOW_WORKER_RECEIPT_MISMATCH
+from mobe.error.pac import PacError, WORKFLOW_WORKER_RECEIPT_MISMATCH
 from mobe.core.domain.pac.storage.agent_uris import AgentReader, resolved_node_owner
 from mobe.core.domain.pac.storage.journal  import GraphClosedRecord, append_event
 from mobe.core.domain.pac.graphs.reactor  import NotificationSender

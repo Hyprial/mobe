@@ -21,7 +21,7 @@ from uuid import uuid4
 from mobe.kernel import ActorSpec, AdmissionResult, EffectCompleted, EffectRequest
 from mobe.kernel import ipc_errors
 from mobe.core.domain.messaging.dispatch.identity import dispatch_message_id
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.core.domain.pac.interface import (
     PacGraphStore,
     PacReactor,

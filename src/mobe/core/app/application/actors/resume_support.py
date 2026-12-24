@@ -64,9 +64,9 @@ class _ResumeSupportMixin:
         runtime_context = None
         agent = self.agents.get(spec.name)
         if agent is not None and agent.config is not None:
-            from mobe.identity import AgentConfigError
+            from mobe.core.runtime.ports import AgentConfigError
             from mobe.identity import AgentHomeError
-            from mobe.identity import AgentRuntimeError
+            from mobe.core.runtime.ports import AgentRuntimeError
 
             try:
                 runtime_context = self._agent_session_domains.agent.prepare_runtime_context(

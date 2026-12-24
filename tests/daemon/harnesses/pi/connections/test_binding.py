@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from mobe.identity import ModelConnection
+from mobe.core.runtime.ports import ModelConnection
 from mobe.core.edge.adapters.harness.pi.bindings import PiModelBinding
 
 

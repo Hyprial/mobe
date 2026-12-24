@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import uuid4
 
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.core.domain.pac.storage.journal import append_event
 from mobe.core.domain.pac.workflows.graphs import input_token_from_connection
 

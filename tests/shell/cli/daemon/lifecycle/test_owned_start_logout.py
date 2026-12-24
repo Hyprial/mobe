@@ -24,7 +24,7 @@ import mobe.cli.commands.daemon.commands as _daemon_commands
 import mobe.cli.runtime.entry  # noqa: F401
 import mobe.core.app.daemon_wiring.onboarding as _onboarding
 import mobe.core.app.daemon_wiring.onboarding.launch as _wiring_launch
-from mobe.identity import EXPECTED_IDENTITY_GENERATION_ENV
+from mobe.kernel import EXPECTED_IDENTITY_GENERATION_ENV
 from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
 from mobe.identity import identity_credential_path

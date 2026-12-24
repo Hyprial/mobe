@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from time import monotonic
 from uuid import uuid4
 
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.core.runtime.ports.interface import KeySpace
 from mobe.kernel import parse_agent_uri
 

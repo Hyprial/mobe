@@ -55,7 +55,8 @@ from mobe.core.app.onboarding.first_run_attempt import (
     FirstRunCredentialBinding,
 )
 from mobe.core.edge.api.request_catalog.onboarding import FirstRunSnapshot
-from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock, OnboardingSubject
+from mobe.kernel import IdentityTransactionBusy
+from mobe.identity import IdentityTransactionLock, OnboardingSubject
 from mobe.kernel import canonical_user_uri, is_user_id_segment, parse_user_uri
 
 CONFIRMED_STEPS = ("configuration", "reply")

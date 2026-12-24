@@ -14,7 +14,7 @@ import pytest
 
 from mobe.kernel import ipc_errors
 from mobe.cli.commands.common.services import get_services as _cli_get_services
-from mobe.identity import EXPECTED_IDENTITY_GENERATION_ENV
+from mobe.kernel import EXPECTED_IDENTITY_GENERATION_ENV
 from mobe.core.app.login.generation import (
     IdentityGenerationStale,
     next_identity_generation,

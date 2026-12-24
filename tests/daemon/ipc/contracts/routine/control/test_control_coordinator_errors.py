@@ -22,7 +22,7 @@ from mobe.core.domain.pac.graphs.edits import create_graph
 from mobe.core.domain.pac.graphs.reactor import NullSender
 from mobe.core.domain.pac.storage.store import PacGraphStore
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
-from mobe.identity import PAC_GRAPH_NOT_OWNER
+from mobe.error.pac import PAC_GRAPH_NOT_OWNER
 from mobe.kernel import AdmissionResult, DaemonRequestError, PortAdmission, ipc_errors
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile_real_manager import (
     real_rig as real_rig,

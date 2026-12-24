@@ -366,7 +366,8 @@ def issuer_transport(
 ) -> HttpTransport:
     """The issuer transport for ``environ``, or one home's daemon proxy policy."""
 
-    from mobe.identity import HttpTransport, derived_proxy_environment
+    from mobe.identity import HttpTransport
+    from mobe.core.runtime.ports import derived_proxy_environment
 
     if home is None:
         proxy = derived_proxy_environment(environ).get("HTTPS_PROXY")

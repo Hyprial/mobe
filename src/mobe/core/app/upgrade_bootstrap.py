@@ -52,10 +52,9 @@ def prime_post_install_imports() -> frozenset[str]:
     from mobe.core.app.upgrade.runner import run_upgrade_steps
     from mobe.core.runtime.harness import PLUGIN_KINDS, harness_desired_generation
     from mobe.kernel import DECLARED_HARNESSES
+    from mobe.kernel import EXPECTED_IDENTITY_GENERATION_ENV, IdentityTransactionBusy
     from mobe.identity import (
-        EXPECTED_IDENTITY_GENERATION_ENV,
         AgentRegistry,
-        IdentityTransactionBusy,
         IdentityTransactionLock,
     )
     from mobe.kernel import DaemonLaunchResult, HarnessLaunchSpec

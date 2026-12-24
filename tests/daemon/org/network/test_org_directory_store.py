@@ -35,7 +35,7 @@ from mobe.core.domain.cells.kinds.org.org_directory import (
     INVITES_DIR,
     PEOPLE_DIR,
 )
-from mobe.identity import identity_slug
+from mobe.kernel import identity_slug
 
 
 def _device(device_id: str, owner: str = "owner@example") -> DirectoryDevice:

@@ -16,7 +16,7 @@ from typing import Any
 
 from mobe.core.domain.messaging.dispatch.admission import dispatch_gate
 from mobe.core.domain.cells.interface import refuse_user_agent_work
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.kernel import parse_agent_uri
 
 __all__ = ["admit_local_actor"]

@@ -61,7 +61,7 @@ def check_codex_launch(app, spec, agent, receipt):
     """Refuse unusable merged inputs before handing a member to the terminal host."""
     from mobe.core.app.plugins import codex_plan, load_manifest
     from mobe.core.edge.adapters.harness.codex.interface import interactive_codex_runtime_args, preflight_member_credential, validate_codex_member_plugins
-    from mobe.identity import AgentRuntimeError
+    from mobe.core.runtime.ports import AgentRuntimeError
     from ..harness_args import harness_args_invalid
 
     try:

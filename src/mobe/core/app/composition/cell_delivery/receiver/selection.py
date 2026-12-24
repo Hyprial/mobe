@@ -6,7 +6,8 @@ from mobe.core.domain.cells.kinds.user.interface import ReceivingDevice
 from mobe.core.domain.cells.model import CellError
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
 from mobe.core.runtime.ports.interface import HandoffError
-from mobe.identity import IdentityRecordError, IdentityTransactionBusy
+from mobe.identity import IdentityRecordError
+from mobe.kernel import IdentityTransactionBusy
 from mobe.kernel import DaemonRequestError, PrivateAccessUnsupported, ipc_errors
 
 from ..approval import confirmed_roster
