@@ -456,6 +456,7 @@ type Manager struct {
 	pendingRosters       map[string]pendingRoster
 	roster               *rosterexchange.Exchange
 	rosterWake           chan struct{}
+	retries              map[string]rosterRetry
 	rosterApplied        chan struct{}
 	derive               Derive
 	dial                 Dial

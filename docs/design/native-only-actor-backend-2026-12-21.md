@@ -85,6 +85,12 @@ uv run --locked --no-sync pytest tests/kernel/actors/port -q -rs \
 
 `mobe-transport` 将与引擎编进同一个扩展，`crates/Cargo.lock` 也会明显变大，届时构建时间会上升，上表与第 2 节的「约 30 秒」都不再适用。该绑定合入 dev 后重测一次；若 `gui-unit` 的 native 步骤超过 90 秒，重新讨论缓存。
 
+2026-12-23 重测（#1610 的 `d91d70ea9b` 一次，对照 dev 两次）：pytest 分片中的引擎构建从 32–34 秒升到 128 秒（只读了分片 1），`native-conformance` 的两份扩展从 43–44 秒升到 243 秒。`gui-unit` 的 native 步骤没有单独读取；它与分片用同一条构建命令。据此 t1rd 裁定改为加 Rust 缓存，这是技术裁定，不是负责人批准：
+
+- 缓存只由 dev 写入，PR 只读；键包含锁文件、工具链和目标平台。
+- 发布构建仍不用缓存。
+- 用单独的 PR 实现，正文写明加缓存前后的实测时间。
+
 ### 3.4 `gui-unit`
 
 在运行 GUI 单元套件之前增加与 pytest 分片相同的构建步骤（普通构建）。分片中该步骤 24 次采样为 23–33 秒。没有它，切片 2 把 loopback 测试改用 native 后会因缺少扩展而失败。
