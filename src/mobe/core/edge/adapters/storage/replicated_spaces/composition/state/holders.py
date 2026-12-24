@@ -9,9 +9,9 @@
 #   space: a device that is itself joining answers the same.  So a not-ready
 #   answer never costs another device its question: every holder of the first
 #   round is asked as if nobody had been not-ready.
-# - Only busy and not-ready holders are asked again, and only while no holder
-#   refused for good.  The waits are random between zero and a limit that
-#   doubles, so that devices which were refused together do not come back
+# - Only busy and not-ready holders keep a join asking, and only while no
+#   holder refused for good.  The waits are random between zero and a limit
+#   that doubles, so that devices which were refused together do not come back
 #   together.
 # - Asking ends ``JOIN_ROUND_TIMEOUT_SECONDS`` after the first busy answer,
 #   for every holder after it, in the first round as well, so a slow holder
@@ -19,17 +19,25 @@
 #   starts when asking again starts.  No holder is asked once no caller (the
 #   first or one that joined it) waits any more, or once the runtime closes;
 #   each question gets the time that is left as its deadline, the callers' own
-#   deadlines included.  A holder that refuses for good in a later round ends
-#   the join at once.  The join runs on one of the four workers of the
-#   directory lifecycle, as before.
+#   deadlines included.  A refusal for good ends the join after its round: the
+#   devices left in the round are still asked, as in the first round, so that
+#   one device does not take away another's question.  The join runs on one of
+#   the four workers of the directory lifecycle, as before.
 # - While a holder of the last round was not ready, the next round reads the
-#   candidates again: the busy and not-ready ones first, then devices never
-#   asked, then the rest, each of the rest for a short time only: it starts at
+#   candidates again: after the pause, only if a caller still waits and time is
+#   left, and with that time as the limit of the read.  Asked first are those
+#   that answered busy or not-ready in the last round, whether or not the list
+#   has them; then devices never asked, then the rest.  A device leaves with
+#   the list only if it never answered busy or not-ready.  When the list is
+#   empty or cannot be read, the previous one is used.  With only busy holders
+#   left, only those are asked again.
+# - Devices never asked and the rest get a short time only: it starts at
 #   ``OTHER_HOLDER_TIMEOUT_SECONDS`` and doubles with each round of asking
-#   again, so that a reply which is slow to arrive still gets in.  Devices that
-#   are no longer candidates are not asked.  When the list is empty or cannot
-#   be read, the previous one is used.  With only busy holders left, only those
-#   are asked again.
+#   again, so that a reply which is slow to arrive still gets in.  A device
+#   that answered busy or not-ready in the last round gets all the time that is
+#   left, also if it then stays silent (accepted): only a busy answer proves
+#   the space, but a not-ready device is still the most likely holder, the
+#   owner that has not opened its sync yet.
 # - Lead ruling r2 (2026-12-22), the commit point: after a holder's pages
 #   have been taken in, the join is kept only if a caller still waits at that
 #   moment.  A caller that left before it gets its timeout and the space is
@@ -76,7 +84,7 @@ from mobe.core.runtime.ports.interface import KeySpace, TransportSession
 JOIN_ROUND_TIMEOUT_SECONDS = 10.0
 BUSY_WAIT_SECONDS = 0.2
 BUSY_WAIT_LIMIT_SECONDS = 1.0
-OTHER_HOLDER_TIMEOUT_SECONDS = 1.0
+OTHER_HOLDER_TIMEOUT_SECONDS = 2.0
 
 CANDIDATE_QUERY_SECONDS = 1.0
 SYNC_INTERRUPTED = "sync-interrupted"
@@ -154,24 +162,27 @@ def join_error_details(code: str, details: object, *, space_id: str, holder: str
 
 def transport_holder_candidates(
     session: TransportSession | None, node_id: str, is_host_peer: Callable[[str], bool],
+    seconds: float | None = None,
 ) -> tuple[tuple[str, ...], bool]:
     """Recover host candidates from live transport tokens after a missed announce.
 
     The second value says that a session replacement cut the query, so that an
     empty result does not mean that no host is online.  A query that used its
     whole time was not cut: a silent peer ends in the same ``TimeoutError``.
+    That time is ``CANDIDATE_QUERY_SECONDS``, or ``seconds`` when less is left.
     The last tenth counts as the whole time, because a timer may fire early.
     """
 
     if session is None:
         return (), False
+    given = CANDIDATE_QUERY_SECONDS if seconds is None else min(CANDIDATE_QUERY_SECONDS, seconds)
     started = time.monotonic()
     try:
         samples = session.get_liveliness(
-            f"{KeySpace().prefix}/liveliness/actor/*", timeout=CANDIDATE_QUERY_SECONDS
+            f"{KeySpace().prefix}/liveliness/actor/*", timeout=given
         )
     except TimeoutError:
-        return (), time.monotonic() - started < 0.9 * CANDIDATE_QUERY_SECONDS
+        return (), time.monotonic() - started < 0.9 * given
     except Exception:
         return (), False
     prefix = f"{KeySpace().prefix}/liveliness/actor/"
@@ -190,7 +201,7 @@ class HolderRounds:
 
     ``pause`` waits and answers whether to stop; ``callers`` answers until when
     a caller waits, or None when none waits any more; ``candidates`` lists the
-    devices that may be asked now.
+    devices that may be asked now, within the seconds it is given.
     """
 
     def __init__(
@@ -198,11 +209,12 @@ class HolderRounds:
         holders: Iterable[str],
         pause: Callable[[float], bool],
         callers: Callable[[], float | None] = lambda: float("inf"),
-        candidates: Callable[[], Iterable[str]] = lambda: (),
+        candidates: Callable[[float], Iterable[str]] = lambda _seconds: (),
     ) -> None:
         self._holders = list(holders)
         self._candidates = candidates
         self._unready = False
+        self._answered: dict[str, None] = {}
         self._pause = pause
         self._callers = callers
         self._deadline: float | None = None
@@ -222,6 +234,7 @@ class HolderRounds:
             self._cut = from_callers and rank < _NOT_READY_RANK and time.monotonic() >= until
         if _NOT_READY_RANK <= rank <= _BUSY_RANK:
             self._again.append(holder)
+            self._answered[holder] = None
             self._unready = self._unready or rank == _NOT_READY_RANK
             if rank == _BUSY_RANK and self._deadline is None:
                 self._deadline = time.monotonic() + JOIN_ROUND_TIMEOUT_SECONDS
@@ -268,9 +281,21 @@ class HolderRounds:
             if not self._cut:
                 return
 
-    def _listed(self, previous: list[str]) -> list[str]:
+    def _time_left(self) -> float | None:
+        """The seconds left for asking again; None when there are none or nobody waits."""
+
+        callers = self._callers()
+        now = time.monotonic()
+        if callers is None or callers <= now:
+            self.unwaited = True
+        if self.unwaited or callers is None or self._deadline is None:
+            return None
+        left = min(callers, self._deadline) - now
+        return left if left > 0 else None
+
+    def _listed(self, previous: list[str], seconds: float) -> list[str]:
         try:
-            found = list(self._candidates())
+            found = list(self._candidates(seconds))
         except Exception:  # noqa: BLE001 - a failed read keeps the previous list
             return previous
         return found or previous
@@ -295,17 +320,18 @@ class HolderRounds:
             unready, self._unready = self._unready, False
             others: list[str] = []
             if unready:
-                known = self._listed(known)
-                others = [holder for holder in known if holder in asked and holder not in again]
-                again = [holder for holder in again if holder in known]
-                again += [holder for holder in known if holder not in asked]
-                asked.update(again)
+                seconds = self._time_left()
+                if seconds is None:
+                    return
+                known = self._listed(known, seconds)
+                others = [holder for holder in known if holder not in asked]
+                others += [holder for holder in dict.fromkeys((*known, *self._answered))
+                           if holder in asked and holder not in again]
+                asked.update(others)
             turns = [(holder, None) for holder in again]
             turns += [(holder, short) for holder in others]
             short *= 2
             for holder, most in turns:
-                if self._final:
-                    return
                 yield from self._ask(holder, most)
                 if self._stopped:
                     return

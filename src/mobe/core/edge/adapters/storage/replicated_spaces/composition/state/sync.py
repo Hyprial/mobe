@@ -312,10 +312,10 @@ class StateLifecycle:
     def _transport_holder_candidates(self) -> tuple[str, ...]:
         return self._query_holder_candidates()[0]
 
-    def _query_holder_candidates(self) -> tuple[tuple[str, ...], bool]:
+    def _query_holder_candidates(self, timeout: float | None = None) -> tuple[tuple[str, ...], bool]:
         with self._resource_lock:
             session = self._session
-        return transport_holder_candidates(session, self.node_id, self._is_host_peer)
+        return transport_holder_candidates(session, self.node_id, self._is_host_peer, timeout)
 
     def _directory_spaces(self, space_id: str) -> tuple[str, ...]:
         directories = [
@@ -359,12 +359,12 @@ class StateLifecycle:
 
         return discover
 
-    def _join_candidates(self, space_id: str, later: bool = False) -> list[str]:
-        """The devices a join may ask now, in a fixed order; a cut search fails a later list and an empty first one."""
+    def _join_candidates(self, space_id: str, timeout: float | None = None) -> list[str]:
+        """The devices a join may ask now; a cut search fails a later list (one with ``timeout``) and an empty first one."""
 
-        transport, cut = self._query_holder_candidates()
+        transport, cut = self._query_holder_candidates(timeout)
         found = {*self._holder_snapshot(space_id), *self._holder_candidates(), *transport} - {self.node_id}
-        if cut and (later or not found):
+        if cut and (timeout is not None or not found):
             raise join_interrupted(space_id, "the search for holders was interrupted; join again")
         return sorted(found)
 
@@ -920,7 +920,7 @@ class StateLifecycle:
         def awaited() -> float | None:
             return None if self._closed_event.is_set() else self._join_deadline(space_id)
 
-        asking = HolderRounds(holders, self._closed_event.wait, awaited, lambda: self._join_candidates(space_id, later=True))
+        asking = HolderRounds(holders, self._closed_event.wait, awaited, lambda left: self._join_candidates(space_id, left))
 
         def keep(error: OrgFsError) -> None:
             nonlocal best

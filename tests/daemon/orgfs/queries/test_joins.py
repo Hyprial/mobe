@@ -831,139 +831,39 @@ def test_a_holder_found_later_that_refuses_for_good_ends_the_join(joining: Any, 
     assert [name for name, _at in nodes[0].asked] == ["node-b", "node-b", "node-c"]
 
 
-def _frozen_clock(monkeypatch: pytest.MonkeyPatch) -> tuple[list[float], Callable[[float], bool]]:
-    now = [0.0]
-    monkeypatch.setattr(holders, "time", SimpleNamespace(monotonic=lambda: now[0]))
+def test_the_read_of_the_candidates_is_limited_by_the_time_left(joining: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    node = joining({"node-b": refuse("busy")})
+    runtime = node.serving.runtime
+    limits: list[float] = []
 
-    def pause(seconds: float) -> bool:
-        now[0] += seconds
-        return False
+    def get_liveliness(_key: str, *, timeout: float) -> list[Any]:
+        limits.append(timeout)
+        return []
 
-    return now, pause
-
-
-def _not_ready_error() -> OrgFsError:
-    return OrgFsError("unavailable", {"reason": holders.NOT_READY_REASON})
-
-
-def test_a_silent_device_asked_again_does_not_use_up_the_time(monkeypatch: pytest.MonkeyPatch) -> None:
-    now, pause = _frozen_clock(monkeypatch)
-    asking = holders.HolderRounds(["node-b", "node-c"], pause, candidates=lambda: ("node-b", "node-c"))
-    given: dict[str, list[float]] = {"node-b": [], "node-c": []}
-    for name, until in asking:
-        given[name].append(until - now[0])
-        if name == "node-c":
-            now[0] = until
-            asking.failed(name, OrgFsError("no-holder-online"))
-        else:
-            asking.failed(name, _not_ready_error())
-    assert given["node-c"][0] == holders.JOIN_ROUND_TIMEOUT_SECONDS
-    assert given["node-c"][1:4] == pytest.approx([holders.OTHER_HOLDER_TIMEOUT_SECONDS * step for step in (1, 2, 4)])
-    assert len(given["node-b"]) > 4
+    monkeypatch.setattr(runtime._session, "get_liveliness", get_liveliness, raising=False)  # noqa: SLF001
+    runtime._join_candidates(ABSENT, 0.2)  # noqa: SLF001
+    runtime._join_candidates(ABSENT, 5.0)  # noqa: SLF001
+    assert limits == [0.2, 1.0]
 
 
-def test_several_silent_devices_leave_the_not_ready_one_its_turns(monkeypatch: pytest.MonkeyPatch) -> None:
-    now, pause = _frozen_clock(monkeypatch)
-    names = ["node-b", "node-c", "node-d", "node-e"]
-    asking = holders.HolderRounds(names, pause, candidates=lambda: tuple(names))
-    given: dict[str, list[float]] = {name: [] for name in names}
-    for name, until in asking:
-        given[name].append(until - now[0])
-        if name == "node-b":
-            asking.failed(name, _not_ready_error())
-        else:
-            now[0] = until
-            asking.failed(name, OrgFsError("no-holder-online"))
-    assert len(given["node-b"]) >= 3
-    assert given["node-c"][1:3] == pytest.approx([holders.OTHER_HOLDER_TIMEOUT_SECONDS * step for step in (1, 2)])
+def test_a_not_ready_holder_that_the_next_list_misses_is_still_joined(joining: Any, holder: Any) -> None:
+    nodes: list[Joining] = []
+
+    def first_not_ready(key: str, payload: bytes) -> list[bytes]:
+        nodes[0].answers["node-b"] = holder.answer
+        nodes[0].serving.runtime._holder_candidates = lambda: ("node-c",)  # noqa: SLF001
+        return refuse("unavailable")(key, payload)
+
+    nodes.append(joining({"node-b": first_not_ready}))
+    nodes[0].answers["node-c"] = silent
+    nodes[0].serving.runtime._holder_candidates = lambda: ("node-b",)  # noqa: SLF001
+    assert nodes[0].join(holder.space).space_id == holder.space
 
 
-@pytest.mark.parametrize(("callers", "end"), [(float("inf"), 40.0), (34.0, 34.0)])
-def test_asking_silent_devices_again_ends_with_the_limit_or_the_callers(
-    monkeypatch: pytest.MonkeyPatch, callers: float, end: float,
-) -> None:
-    now, pause = _frozen_clock(monkeypatch)
-    names = ["node-b", "node-c", "node-d", "node-e"]
-    asking = holders.HolderRounds(names, pause, lambda: callers, lambda: tuple(names))
-    asked: list[tuple[str, float]] = []
-    for name, until in asking:
-        asked.append((name, until))
-        if name == "node-b":
-            asking.failed(name, _not_ready_error())
-        else:
-            now[0] = until
-            asking.failed(name, OrgFsError("no-holder-online"))
-    assert [name for name, _until in asked].count("node-b") >= 2
-    assert max(until for _name, until in asked) <= end and now[0] <= end
+def test_a_refusal_for_good_does_not_take_the_rest_of_the_round(joining: Any, holder: Any) -> None:
+    nodes: list[Joining] = []
+    later = {"node-c": refuse("not-a-member"), "node-d": holder.answer}
+    nodes.append(joining({"node-b": not_ready_then(nodes, later)}))
+    assert nodes[0].join(holder.space).space_id == holder.space
+    assert [name for name, _at in nodes[0].asked][:4] == ["node-b", "node-b", "node-c", "node-d"]
 
-
-def test_a_returned_holder_with_a_slow_reply_is_joined(
-    joining: Any, monkeypatch: pytest.MonkeyPatch, holder: Any,
-) -> None:
-    monkeypatch.setattr(holders, "JOIN_ROUND_TIMEOUT_SECONDS", 3.0)
-    monkeypatch.setattr(holders, "OTHER_HOLDER_TIMEOUT_SECONDS", 0.1)
-    node = joining({"node-b": refuse("unavailable"), "node-c": silent})
-    session = node.serving.runtime._session  # noqa: SLF001
-    original = session.query
-    allowed: list[float] = []
-    delay = 0.3
-
-    def query(key: str, payload: bytes, **options: Any) -> Any:
-        if "/sync/" in key and key.endswith("/node-c"):
-            allowed.append(options["timeout"])
-            if len(allowed) > 1:
-                node.answers["node-c"] = holder.answer
-                time.sleep(min(delay, options["timeout"]))
-                if options["timeout"] < delay:
-                    return []
-        return original(key, payload, **options)
-
-    monkeypatch.setattr(session, "query", query)
-
-    assert node.join(holder.space).space_id == holder.space
-    assert max(allowed[1:3]) < delay < allowed[3]
-
-
-def _unreadable() -> tuple[str, ...]:
-    raise OSError("unreadable")
-
-
-@pytest.mark.parametrize("candidates", [tuple, _unreadable])
-def test_an_empty_or_unreadable_candidate_list_keeps_the_previous_one(
-    monkeypatch: pytest.MonkeyPatch, candidates: Callable[[], tuple[str, ...]],
-) -> None:
-    _now, pause = _frozen_clock(monkeypatch)
-    asking = holders.HolderRounds(["node-b"], pause, candidates=candidates)
-    asked: list[str] = []
-    for name, _until in asking:
-        asked.append(name)
-        if len(asked) == 3:
-            break
-        asking.failed(name, _not_ready_error())
-    assert asked == ["node-b"] * 3
-
-
-def test_a_device_that_is_no_longer_a_candidate_is_not_asked(monkeypatch: pytest.MonkeyPatch) -> None:
-    _now, pause = _frozen_clock(monkeypatch)
-    asking = holders.HolderRounds(["node-b"], pause, candidates=lambda: ("node-c",))
-    asked: list[str] = []
-    for name, _until in asking:
-        asked.append(name)
-        asking.failed(name, _not_ready_error() if name == "node-b" else OrgFsError("no-holder-online"))
-    assert asked == ["node-b", "node-c"]
-
-
-def test_with_only_busy_holders_the_candidates_are_not_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    _now, pause = _frozen_clock(monkeypatch)
-    reads: list[bool] = []
-
-    def candidates() -> tuple[str, ...]:
-        reads.append(True)
-        return ("node-b", "node-c")
-
-    asking = holders.HolderRounds(["node-b"], pause, candidates=candidates)
-    asked: list[str] = []
-    for name, _until in asking:
-        asked.append(name)
-        asking.failed(name, OrgFsError("unavailable", {"reason": "busy"}))
-    assert set(asked) == {"node-b"} and len(asked) > 1 and reads == []
