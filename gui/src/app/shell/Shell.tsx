@@ -322,7 +322,7 @@ function ShellBody({
     const slot = module?.popovers?.[popover];
     if (!module || !slot) return null;
     const render = popoverRender(slot);
-    return <Slot key={popover} render={() => render({ ...contextFor(module), deviceLabel })} />;
+    return <Slot key={popover} render={() => render(contextFor(module))} />;
   };
 
   const go = (next: GuiRoute) => () => {
@@ -356,7 +356,7 @@ function ShellBody({
   const session = account.snapshot.account;
   const accountName = session.status === 'authenticated' ? session.username?.trim() || session.owner?.trim() || null : null;
   const modal = invitation.owner !== null
-    ? <OrgDialogScreen initialMode="join" accountName={accountName} deviceLabel={deviceLabel} deviceReady={account.snapshot.device.status === 'ready'}
+    ? <OrgDialogScreen initialMode="join" accountName={accountName} deviceReady={account.snapshot.device.status === 'ready'}
         held={{ ask: invitation.asking, markShown: invitation.markShown, take: invitation.take }} shell={{ ...shell, closePopover: invitation.close }} />
     : invitation.unavailable
       ? <Dialog open title="登录后加入组织" onClose={invitation.close}>

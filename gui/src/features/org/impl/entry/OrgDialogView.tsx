@@ -44,7 +44,7 @@ function joinSteps(progress: OrgDialogController['progress']): readonly StepDefi
   });
 }
 
-export function OrgDialogView({ controller, deviceLabel }: { readonly controller: OrgDialogController; readonly deviceLabel: string | null }) {
+export function OrgDialogView({ controller }: { readonly controller: OrgDialogController }) {
   const { modes, mode, draft, fieldError, busy, progress, outcome, pending, requestUnknown, cooldown, joined,
     onMode, onDraft, onSubmit, onRecheck, onClose, preview, onConfirm, checking, checkUnavailable,
     verifiedInvite, inviteWaiting, inviteWaitText, onStopWaiting, confirmAccount, onConfirmAccount, accountName, held } = controller;
@@ -109,8 +109,7 @@ export function OrgDialogView({ controller, deviceLabel }: { readonly controller
         {heldJoining && busy ? <Notice><span id={inviteHintId}>已登录为 <bdi>{accountName}</bdi>，正在用此账号加入组织。</span></Notice> : null}
         {asking || verifiedInvite && !(heldJoining && busy) ? <Notice><span id={inviteHintId}>
           {accountName ? <>当前账号 <bdi>{accountName}</bdi>。</> : null}
-          {!controller.deviceReady ? '当前设备状态未确认，请检查设备状态后重试。'
-            : deviceLabel?.trim() ? <>当前设备 <bdi>{deviceLabel}</bdi> 已就绪。</> : '当前设备已就绪，名称暂不可用。'}
+          {!controller.deviceReady && '当前设备状态未确认，请检查设备状态后重试。'}
           {ORG_COPY.inviteProofSharing}
         </span></Notice> : null}
         {asking ? (
@@ -196,13 +195,12 @@ export function OrgDialogView({ controller, deviceLabel }: { readonly controller
 }
 
 /** The `org-dialog` modal wired to the shell. */
-export function OrgDialogScreen({ shell, accountName, deviceLabel, deviceReady, initialMode, held }: {
+export function OrgDialogScreen({ shell, accountName, deviceReady, initialMode, held }: {
   readonly shell: OrgEntryShell;
   readonly accountName: string | null;
-  readonly deviceLabel: string | null;
   readonly deviceReady: boolean;
   readonly initialMode?: OrgDialogMode;
   readonly held?: HeldInvitation;
 }) {
-  return <OrgDialogView controller={useOrgDialog(shell, accountName, deviceReady, initialMode, held)} deviceLabel={deviceLabel} />;
+  return <OrgDialogView controller={useOrgDialog(shell, accountName, deviceReady, initialMode, held)} />;
 }

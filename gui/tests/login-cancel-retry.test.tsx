@@ -99,7 +99,7 @@ async function startInviteLogin(join: () => unknown = () => joinResult('group-' 
   };
 }
 
-const questionFor = (account: string) => `当前账号 ${account}。当前设备已就绪，名称暂不可用。加入会向组织提供当前账号和设备证明。`;
+const questionFor = (account: string) => `当前账号 ${account}。加入会向组织提供当前账号和设备证明。`;
 const QUESTION = questionFor(OWNER);
 const question = (_text: string, element: Element | null) => element?.tagName === 'SPAN' && element.textContent === QUESTION;
 const OLD_QUESTION = /用此账号加入组织？/;

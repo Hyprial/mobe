@@ -441,13 +441,16 @@ describe('the organisation dialog: join', () => {
     }
   });
 
-  it('shows the current device from the shell before submitting a verified invitation', async () => {
+  it('identifies the account and proof purpose without exposing the device name', async () => {
     const double = port(() => joinResult(key));
     await renderOrgShell(double, { extraModules: [{ id: 'device', pages: {}, sidebar: { deviceLabel: () => 'Test laptop' } }] });
     act(() => harnessShell().openPopover('org-dialog'));
     const dialog = await screen.findByRole('dialog', { name: '加入或创建组织' });
     verifiedInput(dialog);
-    expect(within(dialog).getByRole('button', { name: '加入组织' })).toHaveAccessibleDescription(/当前设备 Test laptop/);
+    const submit = within(dialog).getByRole('button', { name: '加入组织' });
+    expect(submit).toBeEnabled();
+    expect(submit).toHaveAccessibleDescription('当前账号 test@example.invalid。加入会向组织提供当前账号和设备证明。');
+    expect(dialog).not.toHaveTextContent('Test laptop');
     expect(writes(double, 'org.join')).toHaveLength(0);
     expect(writes(double, 'org.join.preview')).toHaveLength(0);
   });
@@ -591,7 +594,7 @@ describe('the organisation dialog: join', () => {
       currentOrgId: null, setCurrentOrgId: noop, popover: 'org-dialog', openPopover: noop, closePopover: noop, navigate: noop, toast: noop,
     };
     const dialog = (accountName: string, deviceReady = true) => (
-      <OrgDomainProvider source={source}><OrgDialogScreen shell={shell} accountName={accountName} deviceLabel={null} deviceReady={deviceReady} initialMode="join" /></OrgDomainProvider>
+      <OrgDomainProvider source={source}><OrgDialogScreen shell={shell} accountName={accountName} deviceReady={deviceReady} initialMode="join" /></OrgDomainProvider>
     );
     const view = render(dialog('first'));
     const field = screen.getByLabelText('邀请码或邀请链接');
@@ -623,7 +626,7 @@ describe('the organisation dialog: join', () => {
       closePopover: () => view.unmount(), navigate: noop, toast: noop,
     };
     const dialog = (value: OrgDomainSource, accountName = 'first') => (
-      <OrgDomainProvider source={value}><OrgDialogScreen shell={shell} accountName={accountName} deviceLabel={null} deviceReady initialMode="join" /></OrgDomainProvider>
+      <OrgDomainProvider source={value}><OrgDialogScreen shell={shell} accountName={accountName} deviceReady initialMode="join" /></OrgDomainProvider>
     );
     const stable = source(first);
     const view = render(dialog(stable));
