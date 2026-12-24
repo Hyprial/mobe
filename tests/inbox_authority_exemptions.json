@@ -333,12 +333,6 @@
       "owner": "InboxReplyReminders.post_reply_reminder",
       "operation": "receive_system_notice",
       "reason": "2026-10-14 WP7: the reply reminder writes its durable system notice through the injected inbox port. In composition that port is the DeliveryCustodyFacade, whose receive_system_notice sends ReceiveSystemNoticeCommand to the Inbox owner; this adapter never constructs or mutates a raw InboxService."
-    },
-    {
-      "path": "src/mobe/core/app/runtime/cell_results/handoff.py",
-      "owner": "hand_off_cell_work",
-      "operation": "hand_on",
-      "reason": "2026-12-24 #2467: the only caller that hands a member's work to the next member. It goes through the injected DeliveryCustodyFacade, whose hand_on sends HandOnMessageCommand to the Inbox owner, so closing the row and storing the next one is one write of that owner; this module never constructs or mutates a raw InboxService."
     }
   ]
 }
