@@ -99,6 +99,7 @@ def harness() -> Iterator[IsolatedHarness]:
             pass
         if value.daemon is not None:
             value.stop_daemon()
+        value.stop_private_hc()
         shutil.rmtree(root, ignore_errors=True)
 
 

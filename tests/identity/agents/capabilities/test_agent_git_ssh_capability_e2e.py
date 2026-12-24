@@ -310,6 +310,7 @@ class _GitCapabilityHarness:
         except Exception:  # noqa: BLE001 - teardown must not mask the failure
             pass
         self.harness.stop_daemon()
+        self.harness.stop_private_hc()
         if self.agent_pid is not None:
             try:
                 os.kill(self.agent_pid, 15)

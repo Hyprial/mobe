@@ -19,6 +19,9 @@ from typing import Any
 
 import anyio
 
+from mobe.core.app.terminals.client.rpc import HcClient, probe_socket_alive
+from mobe.kernel import hc_core_socket_path
+
 NODE = "node-e2e"
 
 
@@ -142,6 +145,24 @@ class IsolatedHarness:
         # By PID only — never a pattern-matched kill.
         daemon.terminate()
         daemon.wait(timeout=30)
+
+    def stop_private_hc(self) -> None:
+        """Stop the hc this test's daemon started; one outside the test folder is never touched.
+
+        Not part of ``stop_daemon``: a restart case needs the hc to outlive the daemon.
+        """
+
+        endpoint = hc_core_socket_path(self.home)
+        default = hc_core_socket_path(Path.home() / ".mobe")
+        if not endpoint.resolve().is_relative_to(self.root.resolve()) or endpoint.resolve() == default.resolve():
+            raise AssertionError(f"refusing to stop an hc outside this test: {endpoint}")
+        if not probe_socket_alive(endpoint):
+            return
+        HcClient(endpoint).server_stop()
+        deadline = time.monotonic() + 10
+        while probe_socket_alive(endpoint):
+            assert time.monotonic() < deadline, f"the hc of this test did not stop: {endpoint}"
+            time.sleep(0.05)
 
     def _ready(self) -> bool:
         """Serving AND restore settled -- the milestone the test's next calls need.
