@@ -92,7 +92,9 @@ def _run_check(check: str, tmp_path: Path, *, version: int) -> subprocess.Comple
     )
 
 
-@pytest.mark.parametrize("way", ["CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "config", "default"])
+@pytest.mark.parametrize(
+    "way", ["CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "config", "default", "path with (from "]
+)
 def test_script_stages_the_artefact_cargo_reports(tmp_path: Path, way: str) -> None:
     root = _checkout(tmp_path)
     decoy = root / "crates/target/release/libactors.so"
@@ -113,6 +115,8 @@ def test_script_stages_the_artefact_cargo_reports(tmp_path: Path, way: str) -> N
     env["PYO3_PYTHON"] = sys.executable
     if way in ("CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR"):
         env[way] = "external-target"
+    elif way == "path with (from ":
+        env["CARGO_TARGET_DIR"] = "external (from here)/target (from there)"
     elif way == "config":
         (root / ".cargo").mkdir()
         (root / ".cargo/config.toml").write_text(

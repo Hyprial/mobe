@@ -118,7 +118,7 @@ BUILD_ARGS=()
 BUILD_OUTPUT="$(uv run --no-project --python 3.12 python src/mobe/cli/packaging/native_editable.py \
     build "${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"}")"
 printf '%s\n' "${BUILD_OUTPUT}"
-STAGED="$(printf '%s\n' "${BUILD_OUTPUT}" | sed -n 's/^staged \(.*\) (from .*$/\1/p')"
+STAGED="$(printf '%s\n' "${BUILD_OUTPUT}" | sed -n '/^staged /{s///;s/ (from .*$//;p;}')"
 if [[ ! -f "${STAGED}" ]]; then
     echo "error: the build did not report the module it staged" >&2
     exit 1
