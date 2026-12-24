@@ -15,8 +15,7 @@ from mobe.core.app.user_key.issuer.login import ensure_login_binding
 from mobe.core.app.user_key.issuer.state import IssuerState
 from mobe.core.app.user_key.login_key import ensure_login_user_key
 from mobe.core.domain.cells.kinds.user.user_key import store as signing
-from mobe.core.edge.adapters.provider.provider_key_management import context as provider_context
-from mobe.identity import ProviderKeys, UserKey
+from mobe.identity import UserKey
 from mobe.kernel import MachineIdentity, atomic_json_write, ipc_errors
 
 from test_login import ISSUER, OWNER, SUBJECT, _binding_token, _revocations
@@ -472,7 +471,7 @@ def test_shared_signer_preserves_revocation(tmp_path, home_and_device, issuer, m
         recovery.close()
 
 
-@pytest.mark.parametrize("entry", ["identity", "permit", "preauthorize", "recompose", "owner-context"])
+@pytest.mark.parametrize("entry", ["identity", "permit", "preauthorize", "recompose"])
 def test_shared_signer_retries_local_write(initialized_issuer_home, issuer, monkeypatch, local_permit, entry):
     home, device, root, _ = initialized_issuer_home
     app = signing_app(home, root)
@@ -480,8 +479,8 @@ def test_shared_signer_retries_local_write(initialized_issuer_home, issuer, monk
     keys.ensure()
     original = keys.load_for_signing()
     monkeypatch.setattr(ipc, "machine_identity", lambda: A)
-    if entry in {"recompose", "owner-context"}:
-        assert app._user_key_signer_for().store.fingerprint == A.fingerprint
+    if entry == "recompose":
+        assert ipc.signer_for(app).store.fingerprint == A.fingerprint
         monkeypatch.setattr(ipc, "machine_identity", lambda: B)
     save_revocations(issuer_state(root), issuer, [original.key_id])
     write = signing._write_key_record
@@ -497,10 +496,6 @@ def test_shared_signer_retries_local_write(initialized_issuer_home, issuer, monk
     if entry == "permit":
         denied = local_permit(app, device, original) is None
         assert denied
-    elif entry == "owner-context":
-        with pytest.raises(ProviderKeys.Error) as refused:
-            provider_context.owner_context(app)
-        assert refused.value.code == ipc_errors.PROVIDER_STORE_UNAVAILABLE
     elif entry == "preauthorize":
         with pytest.raises(UserKey.Error) as refused:
             ipc.preauthorize("userKey.sign", app, {}, trusted_message_origin="worker")
@@ -532,7 +527,7 @@ def test_shared_signer_retries_local_read(initialized_issuer_home, issuer, monke
     with monkeypatch.context() as patch:
         patch.setattr(signing, "read_private_file", fail_current)
         with pytest.raises(UserKey.Error) as refused:
-            app._user_key_signer_for()
+            ipc.signer_for(app)
         assert refused.value.code == ipc_errors.USER_KEY_QUARANTINED
     assert getattr(app, "_user_key_signer", None) is None
     assert ipc.handle("userKey.status", app, {}, trusted_message_origin="ipc")["state"] == "retired"
@@ -574,7 +569,7 @@ def test_shared_signer_keeps_usable_key(initialized_issuer_home, issuer, monkeyp
     app = signing_app(home, root)
     assert owner.local_signing_identity(app)[1][0] == current.key_id
     assert local_permit(app, device, current) is not None
-    assert app._user_key_signer_for() is app._user_key_signer
+    assert ipc.signer_for(app) is app._user_key_signer
     assert attempts == ["scrub", "unlink"]
     assert len(caplog.records) == 1
     assert caplog.records[0].levelname == "WARNING"

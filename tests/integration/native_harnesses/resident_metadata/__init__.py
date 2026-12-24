@@ -63,6 +63,8 @@ moved to the install-script channel (2026-12-10).
 daemon/impl/configuration/ownership.py moved to kernel/impl/configuration/ownership.py
 (#1332, 2026-12-19) so daemon ownership fencing is available through mobe.kernel without
 core/app imports.
+The provider-key store modules and org/membership/owner_store.py were retired when
+mobe stopped keeping model keys of its own (#2804).
 """
 HISTORICAL_ROWS = frozenset(
     {
@@ -98,6 +100,26 @@ HISTORICAL_ROWS = frozenset(
         "daemon/impl/owner_migration/user_agent.py",
         "daemon/impl/owner_migration/vocabulary.py",
         "daemon/impl/provider_keys/examples/__init__.py",
+        "daemon/impl/provider_keys/launch.py",
+        "daemon/impl/provider_keys/__init__.py",
+        "daemon/impl/provider_keys/api.py",
+        "daemon/impl/provider_keys/context.py",
+        "daemon/impl/provider_keys/ipc.py",
+        "daemon/impl/provider_keys/legacy.py",
+        "daemon/impl/provider_keys/service.py",
+        "daemon/impl/provider_keys/ops/__init__.py",
+        "daemon/impl/provider_keys/ops/records.py",
+        "daemon/impl/provider_keys/ops/keys.py",
+        "daemon/impl/provider_keys/ops/grants.py",
+        "daemon/impl/provider_keys/ops/marks.py",
+        "daemon/impl/provider_keys/storage/__init__.py",
+        "daemon/impl/provider_keys/storage/gate.py",
+        "daemon/impl/provider_keys/storage/local.py",
+        "daemon/impl/provider_keys/storage/orgfs.py",
+        "daemon/impl/provider_keys/storage/port.py",
+        "daemon/impl/provider_keys/storage/receipts.py",
+        "daemon/impl/org/membership/owner_store.py",
+        "core/edge/adapters/provider/provider_key_management/interface/__init__.py",
         "daemon/impl/harnesses/python_worker/_user_proxy_worker.py",
         "daemon/impl/application/messaging/inbox_surface/send_targets/route.py",
         "daemon/impl/harnesses/actor/behaviors/transfer.py",

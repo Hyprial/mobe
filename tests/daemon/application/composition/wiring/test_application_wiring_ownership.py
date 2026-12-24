@@ -97,7 +97,7 @@ def test_native_startup_retries_signing_store(application, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(signing_ipc, "compose", unavailable)
         _start_native_runtime(application, monkeypatch)
-    assert application._user_key_signer_for().store.subject == ""
+    assert signing_ipc.signer_for(application).store.subject == ""
     assert getattr(application, "_user_key_signer", None) is None
     home = application.mobe_home
     atomic_json_write(home / "settings.json", {
@@ -108,7 +108,7 @@ def test_native_startup_retries_signing_store(application, monkeypatch):
         "test-node", application.owner, "nodekey:server", "nodekey:client",
         device_uid="12345678123442348234123456789abc", name="synthetic-device",
     ))
-    signer = application._user_key_signer_for()
+    signer = signing_ipc.signer_for(application)
     assert signer.store.subject == application.user_id
     assert signer is application._user_key_signer
     warnings = [row for row in _closed_records(application) if row["event"] == "identity.signing_store_unavailable"]

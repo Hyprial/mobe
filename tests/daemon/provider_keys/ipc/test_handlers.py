@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import pytest
 
-from mobe.core.edge.adapters.provider.provider_key_management import api
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError, ipc_errors
 
@@ -22,39 +21,38 @@ def _error(app, method, params):
     return caught.value
 
 BAD_PARAMS = [
-    (api.USER_PROVIDER_LOGIN, {"provider": "anthropic", "kind": "api-key", "secret": SECRET,
+    ("user.provider.login", {"provider": "anthropic", "kind": "api-key", "secret": SECRET,
                                "extra": 1}),
-    (api.USER_PROVIDER_LOGIN, {"provider": "anthropic", "kind": "api-key",
+    ("user.provider.login", {"provider": "anthropic", "kind": "api-key",
                                "secret": SECRET + "\nnext"}),
-    (api.USER_PROVIDER_LOGIN, {"provider": "anthropic", "kind": "api-key",
+    ("user.provider.login", {"provider": "anthropic", "kind": "api-key",
                                "secret": SECRET + "\r"}),
-    (api.USER_PROVIDER_LOGIN, {"provider": "anthropic", "kind": "api-key", "secret": ""}),
-    (api.USER_PROVIDER_LOGIN, {"provider": "anthropic", "kind": "api-key",
+    ("user.provider.login", {"provider": "anthropic", "kind": "api-key", "secret": ""}),
+    ("user.provider.login", {"provider": "anthropic", "kind": "api-key",
                                "secret": "x" * 16385}),
-    (api.USER_PROVIDER_LOGIN, {"provider": "anthropic", "kind": "oauth", "secret": SECRET}),
-    (api.USER_PROVIDER_LOGIN, {"provider": "../etc", "kind": "api-key", "secret": SECRET}),
-    (api.USER_PROVIDER_LOGIN, {"provider": "anthropic", "kind": "api-key", "secret": SECRET,
+    ("user.provider.login", {"provider": "anthropic", "kind": "oauth", "secret": SECRET}),
+    ("user.provider.login", {"provider": "../etc", "kind": "api-key", "secret": SECRET}),
+    ("user.provider.login", {"provider": "anthropic", "kind": "api-key", "secret": SECRET,
                                "label": "x" * 129}),
-    (api.USER_PROVIDER_LOGIN, {"provider": "anthropic", "kind": "api-key", "secret": SECRET,
+    ("user.provider.login", {"provider": "anthropic", "kind": "api-key", "secret": SECRET,
                                "environmentNames": []}),
-    (api.USER_PROVIDER_LOGIN, {"provider": "anthropic", "kind": "api-key", "secret": SECRET,
+    ("user.provider.login", {"provider": "anthropic", "kind": "api-key", "secret": SECRET,
                                "environmentNames": ["lower"]}),
-    (api.USER_PROVIDER_LOGIN, {"provider": "anthropic", "kind": "api-key", "secret": SECRET,
+    ("user.provider.login", {"provider": "anthropic", "kind": "api-key", "secret": SECRET,
                                "environmentNames": ["A", "A"]}),
-    (api.USER_PROVIDER_LOGIN, {"provider": "anthropic", "kind": "api-key", "secret": SECRET,
+    ("user.provider.login", {"provider": "anthropic", "kind": "api-key", "secret": SECRET,
                                "environmentNames": [f"N{i}" for i in range(9)]}),
-    (api.USER_PROVIDER_LIST, {"includeDeleted": "yes"}),
-    (api.USER_PROVIDER_LOGOUT, {}),
-    (api.USER_PROVIDER_LOGOUT, {"keyId": "pk.short"}),
+    ("user.provider.list", {"includeDeleted": "yes"}),
+    ("user.provider.logout", {}),
+    ("user.provider.logout", {"keyId": "pk.short"}),
 ]
 
 
 @pytest.mark.parametrize(("method", "params"), BAD_PARAMS)
-def test_schema_rejections_are_invalid_argument_without_values(app, service, resolver,
-                                                               method, params):
+def test_schema_rejections_are_invalid_argument_without_values(app, service, method, params):
     error = _error(app, method, params)
     assert error.code == ipc_errors.INVALID_ARGUMENT
-    assert service.calls == [] and resolver.calls == []
+    assert service.calls == []
 
 
 def test_undeclared_user_method_is_not_found(app):
@@ -63,7 +61,7 @@ def test_undeclared_user_method_is_not_found(app):
     assert caught.value.code == ipc_errors.METHOD_NOT_FOUND
 
 
-WRITE_ONLY = [(api.USER_PROVIDER_LOGIN, "secret")]
+WRITE_ONLY = [("user.provider.login", "secret")]
 
 
 def _with_value(method, field, value):
@@ -98,9 +96,9 @@ def test_write_only_value_inside_utf8_byte_bounds_reaches_the_service(app, servi
                          ids=["Cf-zero-width", "Cf-bidi-override", "Co-private-use",
                               "Cs-surrogate", "Cc-next-line", "Cn-unassigned"])
 def test_label_with_any_unicode_other_category_is_invalid_argument(app, service, char):
-    params = {**_with_value(api.USER_PROVIDER_LOGIN, "secret", "example"), "label": f"a{char}b"}
+    params = {**_with_value("user.provider.login", "secret", "example"), "label": f"a{char}b"}
     with pytest.raises(DaemonRequestError) as caught:
-        _invoke(app, api.USER_PROVIDER_LOGIN, params)
+        _invoke(app, "user.provider.login", params)
     assert caught.value.code == ipc_errors.INVALID_ARGUMENT
     assert char not in str(caught.value)
     assert service.calls == []

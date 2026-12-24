@@ -222,61 +222,23 @@ def test_another_recipient_key_cannot_open(sealed, envelope):
             private_key=EVE_PRIVATE)
 
 
-def test_service_grant_envelope_does_not_open_as_provider_key(provider, envelope, materials):
-    _, owner, _ = materials
-    for call in (provider.verify_envelope, provider.open_envelope):
-        kwargs = {"owner_key": owner}
-        if call is provider.open_envelope:
-            kwargs.update(recipient_key_id=kid(public(BOB_PRIVATE)), private_key=BOB_PRIVATE)
-        with pytest.raises(provider.Error):
-            call(envelope, **kwargs)
-    signed = {**envelope, "sealedBy": {"keyId": "ed25519:" + "0" * 32, "sig": "AA=="}}
-    with pytest.raises(provider.Error):
-        provider.open_envelope(signed, owner_key=owner, recipient_key_id=kid(public(BOB_PRIVATE)),
-                               private_key=BOB_PRIVATE)
-
-
-def test_provider_key_envelope_does_not_open_as_service_grant(sealed, vector):
-    row = vector["recipients"][0]
-    private = base64.b64decode(row["private"])
-    target = header_fields(encryption_key_id=row["keyId"])
-    refused(sealed, "PAYLOAD_INVALID", sealed.open_service_grant, vector["envelope"], **target,
-            private_key=private)
-    stripped = {key: vector["envelope"][key] for key in ("header", "recipients", "payload")}
-    refused(sealed, "PAYLOAD_INVALID", sealed.open_service_grant, stripped, **target,
-            private_key=private)
-
-
-def test_transplanted_provider_key_row_and_payload_fails_crypto_check(
-    sealed, sealed_core, service_grant_mod, vector,
-):
-    from mobe.core.edge.adapters.provider.provider_keys import envelope as provider_envelope
-
-    row = vector["recipients"][0]
-    private = base64.b64decode(row["private"])
-    target = header_fields(encryption_key_id=row["keyId"])
-    transplanted = {
-        "header": sealed.service_grant_header(**target),
-        "recipients": [vector["envelope"]["recipients"][0]],
-        "payload": vector["envelope"]["payload"],
-    }
-    assert sealed_core.verify(service_grant_mod.SERVICE_GRANT, transplanted) == transplanted
-    refused(sealed, "PAYLOAD_INVALID", sealed.open_service_grant, transplanted, **target, private_key=private)
-    same_domain = dataclasses.replace(service_grant_mod.SERVICE_GRANT,
-                                      wrap_domain=provider_envelope.PROFILE.wrap_domain)
-    refused(sealed, "PAYLOAD_INVALID", sealed_core.open, same_domain, transplanted,
-            recipient_key_id=row["keyId"], private_key=private)
-
-
 def test_wrap_domain_separates_profiles(sealed, sealed_core, service_grant_mod, header, envelope):
-    from mobe.core.edge.adapters.provider.provider_keys import envelope as provider_envelope
-
-    assert service_grant_mod.SERVICE_GRANT.wrap_domain != provider_envelope.PROFILE.wrap_domain
-    swapped = dataclasses.replace(service_grant_mod.SERVICE_GRANT,
-                                  wrap_domain=provider_envelope.PROFILE.wrap_domain)
+    other_domain = b"mobe/test/wrap/v1"
+    assert service_grant_mod.SERVICE_GRANT.wrap_domain != other_domain
+    swapped = dataclasses.replace(service_grant_mod.SERVICE_GRANT, wrap_domain=other_domain)
     with pytest.raises(sealed.ServiceGrantError) as caught:
         sealed_core.open(swapped, envelope, recipient_key_id=header["encryptionKeyId"], private_key=BOB_PRIVATE)
     assert caught.value.code == "PAYLOAD_INVALID"
+
+
+def test_profile_rejects_weak_recipients_by_default(sealed):
+    profile = sealed.Profile(
+        name="default-check", wrap_domain=b"mobe/test/wrap/v1",
+        header_fields=frozenset({"v"}), check_header=lambda h: None,
+        signature=None, error=ValueError, invalid="INVALID", unseal="UNSEAL",
+        missing="MISSING", argument="ARGUMENT",
+    )
+    assert profile.reject_weak_recipients is True
 
 
 @pytest.mark.parametrize("value", LOW_ORDER, ids=lambda value: value.hex()[:8] + value.hex()[-2:])

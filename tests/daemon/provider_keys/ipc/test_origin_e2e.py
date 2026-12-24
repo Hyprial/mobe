@@ -11,7 +11,7 @@ End to end (real daemon subprocess, real Unix socket, embedded ASGI transport):
 - the seven methods are HTTP-routed; a forwarded request reaches the daemon with
   origin "ipc" and passes the provider-key preauthorize (the HTTP request app
   is a non-interactive peer).
-The probe declaration is injected into the daemon and the embedded app for this test and is bound with the production provider-key preauthorize.
+The probe declaration is injected into the daemon and the embedded app for this test and is bound with the production local-operator admission.
 
 Unit level only (tests/daemon/provider_keys/ipc/test_preauthorize.py), not proven here:
 - preauthorize refusing origin "worker" (test_router_refuses_worker_origin,
@@ -28,7 +28,6 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.edge.adapters.provider.provider_key_management import api
 from mobe.kernel import daemon_request_once, ipc_errors
 
 from tests.integration.request_http.conftest import (  # noqa: F401
@@ -45,8 +44,7 @@ PROBE ="synthetic.pkOriginProbe"
 _SITECUSTOMIZE = textwrap.dedent(
     '''
     """Extend the frozen registry with one origin probe inside the test subprocesses."""
-    from functools import partial
-    from mobe.core.edge.adapters.provider.provider_key_management.ipc import preauthorize
+    from mobe.core.edge.api.request_catalog.model import admit
     from mobe.core.edge.api.request_catalog import registry as _registry
     import mobe.core.edge.api.request_catalog as _package
     from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
@@ -75,13 +73,13 @@ _SITECUSTOMIZE = textwrap.dedent(
 
 
     def _origin(app, params, *, trusted_message_origin=None):
-        preauthorize(_NAME, app, params, trusted_message_origin=trusted_message_origin)
+        admit(app, params, trusted_message_origin=trusted_message_origin)
         return {"origin": str(trusted_message_origin)}
 
 
     def _extended():
         existing = [_registry.METHOD_REGISTRY.get(name) for name in _registry.METHOD_REGISTRY.names]
-        probe = _registry.BoundMethod(_SPEC, _origin, preauthorize=partial(preauthorize, _NAME))
+        probe = _registry.BoundMethod(_SPEC, _origin, preauthorize=admit)
         return _registry.MethodRegistry.from_bindings((*existing, probe))
 
 
@@ -145,20 +143,20 @@ def test_http_forwarded_requests_arrive_as_ipc_and_workers_cannot_reach_provider
             "daemon.catalog", {}, socket_path=isolation.socket_path, timeout=5
         )
         names = {item["name"] for item in catalog["methods"]}
-        assert PROBE in names and api.USER_PROVIDER_LIST in names
+        assert PROBE in names and "user.provider.list" in names
 
         assert daemon_request_once(
             PROBE, {}, socket_path=isolation.socket_path, timeout=5
         ) == {"origin": "ipc"}
-        assert _code(isolation.socket_path, api.USER_PROVIDER_LIST, {}) == \
+        assert _code(isolation.socket_path, "user.provider.list", {}) == \
             ipc_errors.SERVICE_UNAVAILABLE
         for key in ("actor", "sessionRef"):
-            assert _code(isolation.socket_path, api.USER_PROVIDER_LIST, {key: ACTOR}) == \
+            assert _code(isolation.socket_path, "user.provider.list", {key: ACTOR}) == \
                 ipc_errors.INVALID_ARGUMENT
             assert _code(isolation.socket_path, PROBE, {key: ACTOR}) == ipc_errors.INVALID_ARGUMENT
         assert _code(isolation.socket_path, "user.provider.import", {}) == ipc_errors.METHOD_NOT_FOUND
 
-        for inner in (api.USER_PROVIDER_LIST, PROBE):
+        for inner in ("user.provider.list", PROBE):
             envelope = {
                 "actor": "agent:h01-owner:h01-node:worker", "sessionRef": "synthetic-session", "daemonEpoch": "0",
                 "request": {"version": 1, "id": "w1", "method": inner, "params": {}},
@@ -184,12 +182,12 @@ def test_http_forwarded_requests_arrive_as_ipc_and_workers_cannot_reach_provider
             assert status == 200, catalog
             routed = {item["name"] for item in catalog["methods"]}
             assert PROBE in routed
-            assert api.USER_PROVIDER_LIST in routed
+            assert "user.provider.list" in routed
             status, _, payload = http.request(
-                "POST", f"/daemon/request/{api.USER_PROVIDER_LIST}", body={}
+                "POST", "/daemon/request/user.provider.list", body={}
             )
             assert payload["code"] == ipc_errors.SERVICE_UNAVAILABLE, (status, payload)
-            for name in (api.USER_PROVIDER_LOGIN, api.USER_PROVIDER_LOGOUT):
+            for name in ("user.provider.login", "user.provider.logout"):
                 status, _, payload = http.request("POST", f"/daemon/request/{name}", body={})
                 assert payload["code"] == ipc_errors.INVALID_ARGUMENT, (name, status, payload)
     finally:

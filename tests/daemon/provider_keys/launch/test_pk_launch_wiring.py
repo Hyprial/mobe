@@ -1,8 +1,8 @@
-"""The daemon binds its own application to every owner-key consumer it wires.
+"""The daemon binds its own application to the worker launch it composes.
 
-Building the full transport graph needs a live daemon; these checks pin the
-two production call sites instead: each passes ``app=self`` so the owner-key
-authority (behind its gate) can see the daemon that owns the launch or export.
+Building the full transport graph needs a live daemon; this pins the
+production call site instead: it passes ``app=self`` so a model binding can
+see the daemon that owns the launch.
 """
 from __future__ import annotations
 

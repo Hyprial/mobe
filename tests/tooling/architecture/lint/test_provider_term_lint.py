@@ -13,13 +13,6 @@ vocabulary shared by Squire, Agent and harness launch selection, plus the typed
 external-adapter provider vocabulary. Any new hit
 fails here, preventing regressions of the provider -> harness rename.
 
-Owner-held provider keys (#2195, contract freeze r3, OC4 owner_store): the
-provider_keys modules, the local owner-store path router (`org/membership/owner_store.py`
-routing `directory/provider-keys` / `directory/provider-grants` to `provider_keys.storage.local`),
-the `provider` CLI package and `agent provider` commands use "provider"
-only as the model vendor whose credential a key wraps or as the frozen wire names
-user.provider.* / agent.provider.*; other files may only name that package in an
-import line, and the composition root is pinned to its exact registration lines.
 The migration registry allowance covers only frozen provider wire names as exact
 source lines, including their actual quoting; it does not authorize new provider terms.
 
@@ -52,8 +45,7 @@ from tests.tooling.architecture.lint.adapter_source_terms import ADAPTER_SOURCE_
 from tests.tooling.architecture.lint.pi_model_connection_terms import PI_MODEL_CONNECTION_LINES
 from tests.tooling.architecture.lint.provider_a2_terms import A2_PROVIDER_CASES, A2_PROVIDER_RULES
 from tests.tooling.architecture.lint.provider_term_lines import (
-    PROVIDER_KEY_IMPORT_LINES,
-    SERVICE_GRANT_PROVIDER_LINES,
+        SERVICE_GRANT_PROVIDER_LINES,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -195,12 +187,6 @@ _MODEL_ROUTE_LINES += PI_MODEL_CONNECTION_LINES
 _RULES: tuple[tuple[str, str], ...] = (
     *((f"^{re.escape('src/mobe/' + path)}$", f"^{re.escape(line)}$") for path, line in _FIRST_RUN_MODEL_VENDOR_LINES),
     *((f"^{re.escape('src/mobe/' + path)}$", f"^{re.escape(line)}$") for path, line in _MODEL_ROUTE_LINES),
-    # The type-only facade keeps the existing public ProviderKeys alias after
-    # interface.py was split to meet the structural line limit.
-    (
-        r"^src/mobe/core/app/identity_facade/types\.py$",
-        r"^    from mobe\.core\.edge\.adapters\.provider\.provider_keys import ProviderKeys as ProviderKeys$",
-    ),
     *((r"^src/mobe/core/edge/api/request_catalog/setup/specs\.py$", f"^{re.escape(line)}$") for line in _SETUP_SECRET_WIRE_LINES),
     (r"^src/mobe/core/domain/cells/observability/model\.py$", r"^    provider_block: bool = False$"),
     (r"^src/mobe/core/domain/cells/observability/reducer\.py$", r"^        elif facts\.provider_block:$"),
@@ -209,7 +195,7 @@ _RULES: tuple[tuple[str, str], ...] = (
     (r"^src/mobe/cli/output/status/__init__\.py$", r"^\s+(?:# A diagnostic label must never become a raw prompt/provider error renderer\.|text \+= \" provider-blocked=true\")$"),
     *((f"^{re.escape(path)}$", f"^{re.escape(line)}$") for path, line in _ADAPTER_PROVIDER_LINES),
     *((f"^{re.escape('src/mobe/' + path)}$", f"^{re.escape(line)}$")
-      for path, line in SERVICE_GRANT_PROVIDER_LINES + PROVIDER_KEY_IMPORT_LINES),
+      for path, line in SERVICE_GRANT_PROVIDER_LINES),
     *(
         (r"^src/mobe/core/edge/api/request_catalog/agent/provider\.py$", f"^{re.escape(line)}$")
         for line in _AGENT_PROVIDER_WIRE_LINES
@@ -268,30 +254,16 @@ _RULES: tuple[tuple[str, str], ...] = (
         r"^(?:src/mobe/core/app/application/actors/lifecycle_ops\.py)$",
         re.escape("from mobe.core.runtime.harness.model_provider import ("),
     ),
-    # User-owned provider keys (#2195): "provider" is the model vendor whose
-    # credential the key wraps -- the model-vendor meaning, never a renamed
-    # harness. Domain strings and purposes are frozen wire values (R1 v1).
+    (r"^(?:src/mobe/cli/commands/provider/(?:__init__|commands|signin)\.py)$", r"provider"),
     (
-        r"^(?:src/mobe/core/edge/adapters/provider/provider_keys/(?:__init__|models|ports)\.py)$",
-        r"provider-key|def read_grant\(self, agent: str, provider: str\)",
+        r"^src/mobe/core/edge/api/request_catalog/model/__init__\.py$",
+        r'trusted_message_origin, "provider key methods accept only a local operator over ipc"',
     ),
-    (
-        r"^(?:src/mobe/core/edge/adapters/provider/provider_keys/records\.py"
-        r"|src/mobe/core/edge/adapters/provider/provider_key_management/(?:[a-z_]+/)?[a-z_]+\.py"
-        r"|src/mobe/cli/commands/provider/(?:__init__|commands|signin)\.py)$",
-        r"provider",
-    ),
-    (
-        r"^src/mobe/core/domain/cells/kinds/org/membership/owner_store\.py$",
-        r"(?:provider_keys\.storage\.local|directory/provider-(?:keys|grants))",
-    ),
-    # The user-key docstrings name what they are NOT: the provider envelope,
-    # grant, wrap and wire formats owned by provider_keys above.
     (
         r"^(?:src/mobe/core/domain/cells/kinds/user/user_key/(?:crypto|purposes|encryption/(?:crypto|models|store))\.py)$",
         r"provider (?:envelope|wrap|wire|rewrap)",
     ),
-    (r"^(?:src/mobe/error/codes\.py)$", r"User-owned provider envelopes and grants"),
+    (r"^(?:src/mobe/error/codes\.py)$", r"The local provider grant ledger could not be read"),
     # Planning validates the model with the launch's own validate_model_selection (#1224).
     (
         r"^src/mobe/core/domain/pac/contracts/workflow\.py$",
@@ -859,7 +831,7 @@ def test_model_route_terms_only_admit_the_exact_wire_or_selection_line(relative,
     assert not allowed("src/mobe/unregistered.py", line)
 
 
-@pytest.mark.parametrize("relative,line", SERVICE_GRANT_PROVIDER_LINES + PROVIDER_KEY_IMPORT_LINES)
+@pytest.mark.parametrize("relative,line", SERVICE_GRANT_PROVIDER_LINES)
 def test_projected_provider_allowance_is_exact(relative: str, line: str) -> None:
     path = f"src/mobe/{relative}"
 
