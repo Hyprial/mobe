@@ -436,7 +436,8 @@ def test_shutdown_during_a_start_leaves_no_subscription(tmp_path: Path) -> None:
         closing = threading.Thread(target=supervisor.close_for_daemon_shutdown)
         closing.start()
         _wait_until(lambda: supervisor._closed)
-        closing.join(1)
+        closing.join(5)
+        assert not closing.is_alive()
         release.set()
         for thread in (starting, closing):
             thread.join(10)
@@ -445,3 +446,43 @@ def test_shutdown_during_a_start_leaves_no_subscription(tmp_path: Path) -> None:
     finally:
         for server in servers:
             server.close()
+
+
+@pytest.mark.parametrize("old_core", [False, True], ids=["same-version", "old-version"])
+def test_shutdown_while_adopting_neither_waits_nor_leaves_a_subscription(tmp_path: Path, old_core: bool) -> None:
+    endpoint = tmp_path / "state" / "hc" / "core" / "hc.sock"
+    server = FakeHcServer(endpoint, version="0.1.21" if old_core else "0.1.22")
+    waiting, release = threading.Event(), threading.Event()
+    restarts: list[tuple] = []
+
+    def hold():
+        waiting.set()
+        assert release.wait(5)
+
+    def acquire():
+        hold()
+        return tmp_path / "hc"
+
+    supervisor = PrivateCoreSupervisor(
+        tmp_path, lock=_lock(), acquirer=acquire, cleanup=lambda _: (),
+        restart_runner=lambda argv, env: restarts.append(tuple(argv)),
+    )
+    if not old_core:
+        opened = supervisor._open_subscription
+        supervisor._open_subscription = lambda client: hold() or opened(client)
+    try:
+        starting = _ensure(supervisor, [])
+        assert waiting.wait(5)
+        closing = threading.Thread(target=supervisor.close_for_daemon_shutdown)
+        closing.start()
+        _wait_until(lambda: supervisor._closed)
+        if not old_core:
+            closing.join(5)
+            assert not closing.is_alive()
+        release.set()
+        for thread in (starting, closing):
+            thread.join(10)
+            assert not thread.is_alive()
+        assert supervisor._subscription is None and restarts == []
+    finally:
+        server.close()

@@ -7,6 +7,7 @@ from pathlib import Path
 from shutil import rmtree
 from threading import RLock
 from time import monotonic, sleep
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 from mobe.core.app.application.messaging.subscription import notify_agent_directory
@@ -182,8 +183,8 @@ class CodexMemberProcess(MemberProcess):
     def identities(self):
         return (*super().identities(), (self.pair.server.process_pid, self.server_birth))
 
-    def _read_pair(self):
-        pair = observe_pair(self.supervisor, self.observed.key)
+    def _read_pair(self, supervisor=None):
+        pair = observe_pair(supervisor or self.supervisor, self.observed.key)
         for current, original, birth in ((pair.server, self.pair.server, self.server_birth),
                                          (pair.tui, self.pair.tui, self.binding.process_identity)):
             if current is None:
@@ -197,8 +198,11 @@ class CodexMemberProcess(MemberProcess):
                     'defer': TerminalEvidence.UNKNOWN, 'relaunch': TerminalEvidence.HOST_LOST}
         return pair, evidence[pair.action]
 
-    def _listed_evidence(self):
-        return self._read_pair()[1]
+    def own_terminals(self):
+        return (self.pair.server, self.pair.tui)
+
+    def _listed_evidence(self, rows):
+        return self._read_pair(SimpleNamespace(member_roles_snapshot=lambda _: rows))[1]
 
     def _stop_observed(self, *, ended_only=False):
         pair, evidence = self._read_pair()
