@@ -360,28 +360,6 @@ def _save_plan(app, worker) -> None:
         app._release_agent_destroy_reservation(reservation.reservation_token)
 
 
-@pytest.fixture
-def owned_inbox(flipped, tmp_path, monkeypatch):
-    claim = flipped._local_recipient_claimed
-    delivery = LocalFirstDeliveryTransport(
-        MemoryDeliveryTransport(), origin_node=NODE, local_node_id=NODE,
-        local_owner=OWNER, recipient_claimed=claim,
-    )
-    database = tmp_path / "owned" / "inbox.sqlite3"
-    coordinator = DeliveryCustodyCoordinator(
-        database, delivery, SimpleNamespace(publish=lambda _event: None),
-        node_id=NODE, service_options={"recipient_claimed": claim}, actor_host=new_actor_host(),
-    )
-    inbox = DeliveryCustodyFacade(coordinator, database)
-    delivery.bind_receiver(inbox.receive)
-    with monkeypatch.context() as patch:
-        patch.setattr(flipped, "_inbox", inbox)
-        try:
-            yield inbox
-        finally:
-            inbox.close()
-
-
 def test_replay_before_deleting_refusal(flipped, owned_inbox) -> None:
     worker = flipped.agents.rename("worker", "Worker-Prime")
     sender = flipped.agents.require("driver").uri

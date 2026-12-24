@@ -1,6 +1,7 @@
 from __future__ import annotations
 from collections.abc import Callable
 from typing import Self
+from mobe.kernel import member_actor_parts, parse_agent_uri
 from mobe.core.domain.messaging.inbox.contracts.api  import (
     InboxMessage,
     InboxPruneItem,
@@ -519,14 +520,23 @@ class InboxServiceProjectionMixin:
     def _batch_keys_sql(keys: tuple[str, ...]) -> str:
         return ", ".join("?" for _ in keys)
 
+    @staticmethod
+    def _batch_since(keys: tuple[str, ...], since: int | None) -> tuple[str, tuple[object, ...]]:
+        """Rows after ``since``; a cell's entry member also gets the Agent's unread rows."""
+
+        if since is None:
+            return "", ()
+        reader = parse_agent_uri(keys[0]) if len(keys) > 1 else None
+        if reader is None or member_actor_parts(reader[2]) is None:
+            return "AND arrival_ordinal > ?", (since,)
+        return "AND (arrival_ordinal > ? OR (recipient <> ? AND fetched_at_ms IS NULL))", (since, keys[0])
+
     def _batch_live_inbox(
         self, keys: tuple[str, ...], now: int, *, since: int | None = None
     ) -> tuple[InboxMessage, ...]:
         placeholders = self._batch_keys_sql(keys)
-        since_sql = "" if since is None else "AND arrival_ordinal > ?"
-        params: tuple[object, ...] = (*keys, now)
-        if since is not None:
-            params += (since,)
+        since_sql, since_params = self._batch_since(keys, since)
+        params: tuple[object, ...] = (*keys, now, *since_params)
         rows = self._db.execute(
             f"""SELECT * FROM inbox WHERE recipient IN ({placeholders})
                   AND consumed = 0 AND (expires_at_ms IS NULL OR expires_at_ms > ?)
@@ -542,8 +552,8 @@ class InboxServiceProjectionMixin:
         self, keys: tuple[str, ...], *, since: int | None = None
     ) -> tuple[InboxMessage, ...]:
         placeholders = self._batch_keys_sql(keys)
-        since_sql = "" if since is None else "AND arrival_ordinal > ?"
-        params: tuple[object, ...] = (*keys,) if since is None else (*keys, since)
+        since_sql, since_params = self._batch_since(keys, since)
+        params: tuple[object, ...] = (*keys, *since_params)
         rows = self._db.execute(
             f"SELECT * FROM system_notices WHERE recipient IN ({placeholders}) "  # noqa: S608
             f"{since_sql} ORDER BY arrival_ordinal",
@@ -717,6 +727,8 @@ class InboxServiceProjectionMixin:
         reads only that vector and subtracts settled members.  An
         ``after`` successor admits the predecessor's still-deferred rows plus
         rows above its capture bound, and never repeats a predecessor member.
+        A member that becomes its cell's entry gains the Agent's key, so its
+        successor also admits rows there that nobody was given (no fetched stamp).
         Confirmation stamps the replay only when every prepared member matches.
         """
 
