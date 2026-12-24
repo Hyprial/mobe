@@ -1,6 +1,8 @@
 """The routines of an agent arrive as a file with its new address; the new device does not run them yet (#2719)."""
 
 import json
+import sqlite3
+from contextlib import closing
 
 import pytest
 import yaml
@@ -75,6 +77,22 @@ def test_a_routine_of_another_agent_that_names_this_one_is_reported(services, ce
     assert not problem.blocks and "other" in problem.message and OLD in problem.message
 
 
+@pytest.mark.parametrize("statement", [
+    "UPDATE routines SET outcomes = '[\"done\"]' WHERE name IN ('mine', 'other')",
+    "INSERT INTO routine_schedule_events SELECT name, 1, 'missed', 1, 'offline', 1 FROM routines WHERE name IN ('mine', 'other')",
+    "INSERT INTO in_flight SELECT name, 'task', 'run', 'self', 1, 0, 0 FROM routines WHERE name IN ('mine', 'other')",
+])
+def test_earlier_runs_that_stay_are_named_only_if_there_are_any(services, cells, tmp_path, statement):
+    old, source = services[0], cells[0]
+    for name, actor in (("mine", OLD), ("unused", OLD), ("other", OTHER)):
+        old.add(yaml_text=routine(name, actor), owner=actor)
+    assert part(old).check(source) == ()
+    with closing(sqlite3.connect(tmp_path / "old/routines.sqlite3")) as connection, connection:
+        connection.execute(statement)
+    assert [(item.message, item.blocks) for item in part(old).check(source)] == [
+        ("Not carried: the history of the routines mine", False)]
+
+
 def test_a_name_that_is_taken_refuses_the_landing(services, cells):
     (old, new), (source, target) = services, cells
     old.add(yaml_text=routine("mine", OLD), owner=OLD)
@@ -87,8 +105,9 @@ def test_a_name_that_is_taken_refuses_the_landing(services, cells):
 def test_only_its_own_file_lands_and_only_on_the_new_device(services, cells):
     (_, new), (source, target) = services, cells
     for wrong in ([], [made_entry("workspace/notes", b"[]")], [made_entry(FILE, b"damaged")], [made_entry(FILE, b'[{"name": "x"}]')]):
-        with pytest.raises(MoveError):
+        with pytest.raises(MoveError) as refused:
             part(new).land(target, wrong)
+        assert "Error(" not in str(refused.value)
         part(new).undo(target)
         assert list(entries(target.home)) == []
     for refused in (lambda: part(new).land(source, []), lambda: part(new).undo(source)):
