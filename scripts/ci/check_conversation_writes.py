@@ -20,6 +20,12 @@
 # - CHANNEL: the encrypted device channel stays, because conversation records are replicated over it. Only the files that
 #   use it outside CHANNEL_HOME are counted, one per file, whatever they do with it. Looking up which devices exist
 #   (routes_for) does not count: record replication needs it, and a message cannot be sent without the channel.
+# - PURPOSE: a dm-seal purpose other than the two that carry conversations (CONVERSATION_PURPOSES) is an error unless
+#   PURPOSES registers that purpose, file and function. Seen are: the name of a registered purpose as a string, the names
+#   that stand for it (PURPOSE_NAMES: its constant and the methods that wrap the seal), and in a file that uses the
+#   channel every value given as `purpose`, also a computed one, and the purpose passed to _seal and _open. The old
+#   modules hand their two purposes on as a variable, so only a literal counts there. It has no ledger: a new purpose
+#   needs a row in PURPOSES, which a reader sees in the diff of this file.
 # - COPY (reminder): a table with a message text column, or a class named like a delivery queue, that is new against
 #   the base. Adapters and workflows have good reasons for both, so it never fails the run.
 #
@@ -31,7 +37,8 @@
 # each gain is printed.
 # Known gaps: removing one use and adding another elsewhere looks like a move; an entry fetched by a computed name, a
 # path built by a helper, and a `**` argument that is not a dict literal of the same function are not seen (a
-# UserDeliveryRequest built from such an argument counts). Each run first checks its own controls.
+# UserDeliveryRequest built from such an argument counts). A purpose that is chosen in a file without any use of the
+# channel, and handed on from there as a variable, is not seen either. Each run first checks its own controls.
 # Exit codes: 0 pass, 1 violation, 2 bad input, 3 control failure.
 """Keep new code off the old one-by-one message delivery.
 
@@ -79,6 +86,18 @@ PEER_NAMES = frozenset({"agent_author", "verify_size", "body_bytes"})
 OLD_IMPORTS = frozenset({f"{OLD_PACKAGE}/owner_history", f"{CHANNEL_HOME}/authority"})
 CHANNEL_NAMES = frozenset({"dm_seal", "dm_open", "GroupChannel"})
 CHANNEL_METHODS = frozenset({"dm-seal", "dm-open"})
+CONVERSATION_PURPOSES = frozenset({"body", "receipt"})
+PURPOSE_NAMES = {"DEVICE_MOVE": "device-move", "seal_move_key": "device-move", "open_move_key": "device-move"}
+PURPOSES = {
+    "device-move": frozenset({
+        ("src/mobe/core/edge/services/forwarding/membership/wire.py", "<module>"),
+        ("src/mobe/core/edge/services/tailnet/sidecar/keys.py", "DeviceKeys.seal_move_key"),
+        ("src/mobe/core/edge/services/tailnet/sidecar/keys.py", "DeviceKeys.open_move_key"),
+        ("src/mobe/core/edge/adapters/teleport/devices.py", "DeviceMoves._seal_new_key"),
+        ("src/mobe/core/edge/adapters/teleport/devices.py", "DeviceMoves._open_key"),
+    }),
+}
+COMPUTED = "<computed>"
 DEVICE_FIELD = "reply_device"
 USER_REQUEST = "UserDeliveryRequest"
 NOTICES = ("quota-watchdog", "inbox-watchdog", "daemon-", "_ORGFS_NOTICE_NAMESPACE")
@@ -100,6 +119,9 @@ ADVICE = {
                "record; looking up devices with routes_for is free",
     "COPY": "if this holds conversation text, keep it in the conversation record instead of a queue or a table",
 }
+
+PURPOSE_ADVICE = ("a dm-seal purpose is registered by its exact name, file and function in PURPOSES of this check; "
+                  "a message goes into the local conversation record and needs no purpose of its own")
 
 Key = tuple[str, str, str]
 
@@ -209,6 +231,10 @@ class _Scanner(ast.NodeVisitor):
         self.imported: set[str] = set()
         self.from_peer: set[str] = set()
         self.peers = {"peer"}
+        self.uses_channel = any(
+            _last_name(node) in CHANNEL_NAMES or (isinstance(node, ast.Constant) and node.value in CHANNEL_METHODS)
+            for node in ast.walk(tree)
+        )
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
                 module = _imported_module(path, node)
@@ -223,7 +249,21 @@ class _Scanner(ast.NodeVisitor):
         function = ".".join(name for name, _is_class in self.scopes) or "<module>"
         self.found.append(Finding(self.path, getattr(node, "lineno", 0), rule, function, detail))
 
+    def _purpose(self, node: ast.AST, purpose: str) -> None:
+        function = ".".join(name for name, _is_class in self.scopes) or "<module>"
+        if not any((item.rule, item.function, item.detail) == ("PURPOSE", function, purpose) for item in self.found):
+            self._hit(node, "PURPOSE", purpose)
+
+    def _purpose_value(self, value: ast.expr, computed: bool = True) -> None:
+        if isinstance(value, ast.Constant):
+            if value.value not in CONVERSATION_PURPOSES:
+                self._purpose(value, str(value.value))
+        elif computed and not self.old:
+            self._purpose(value, COMPUTED)
+
     def _use(self, node: ast.AST, name: str, from_peer: bool = False) -> None:
+        if name in PURPOSE_NAMES:
+            self._purpose(node, PURPOSE_NAMES[name])
         if name in (OLD_NAMES | PEER_NAMES if from_peer else OLD_NAMES) and not self.old:
             self._hit(node, "SEND", f"uses {name}")
         if name in CHANNEL_NAMES:
@@ -283,9 +323,26 @@ class _Scanner(ast.NodeVisitor):
             self._use(node, node.attr, _last_name(node.value) in self.peers)
         self.generic_visit(node)
 
+    def visit_Dict(self, node: ast.Dict) -> None:
+        if self.uses_channel:
+            for key, value in zip(node.keys, node.values, strict=True):
+                if isinstance(key, ast.Constant) and key.value == "purpose":
+                    self._purpose_value(value)
+        self.generic_visit(node)
+
+    def visit_Assign(self, node: ast.Assign) -> None:
+        if self.uses_channel and any(
+            isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant) and target.slice.value == "purpose"
+            for target in node.targets
+        ):
+            self._purpose_value(node.value)
+        self.generic_visit(node)
+
     def visit_Constant(self, node: ast.Constant) -> None:
         if not isinstance(node.value, str):
             return
+        if node.value in PURPOSES:
+            self._purpose(node, node.value)
         if node.value in CHANNEL_METHODS:
             self._channel(node, node.value)
         table = TABLE.search(node.value)
@@ -310,6 +367,12 @@ class _Scanner(ast.NodeVisitor):
         name = _last_name(node.func)
         if name == "getattr" and len(node.args) > 1 and isinstance(node.args[1], ast.Constant):
             self._use(node, str(node.args[1].value), _last_name(node.args[0]) in self.peers)
+        if name in ("_seal", "_open") and len(node.args) > 1:
+            self._purpose_value(node.args[1], computed=False)
+        if self.uses_channel:
+            for keyword in node.keywords:
+                if keyword.arg == "purpose":
+                    self._purpose_value(keyword.value)
         if name in TEXT_WRITERS and not self.owner and any(map(_is_conversation_path, _file_argument(node))):
             self._hit(node, "BODY", f"{name} to a conversation path")
         if not self.old:
@@ -351,6 +414,27 @@ CONTROLS: dict[str, tuple[str, str, list[str]]] = {
     "reach the channel by getattr": (OUTSIDE, "def f(a):\n    return getattr(a, '_direct_messages', None)\n", ["SEND"]),
     "seal for one device": (OUTSIDE, "def f(keys, p):\n    return keys.dm_seal(p) or keys.dm_open(p)\n", ["CHANNEL"]),
     "seal by method name": (OUTSIDE, "def f(rpc, p):\n    return rpc.request('dm-seal', p)\n", ["CHANNEL"]),
+    "seal for a new purpose": (
+        OUTSIDE, "def f(keys, p):\n    return keys.dm_seal({**p, 'purpose': 'device-copy'})\n", ["CHANNEL", "PURPOSE"]),
+    "seal for a purpose set later": (
+        OUTSIDE, "def f(keys, p):\n    p['purpose'] = 'device-copy'\n    return keys.dm_seal(p)\n", ["CHANNEL", "PURPOSE"]),
+    "seal for a computed purpose": (
+        OUTSIDE, "def f(keys, p, x):\n    return keys.dm_seal({**p, 'purpose': x}), keys.dm_open(dict(p, purpose=x + 'y'))\n",
+        ["CHANNEL", "PURPOSE"]),
+    "a new purpose in the old code": (
+        OLD_FILE, "class _A:\n    def _f(self, r, x):\n        return self._seal(r, 'device-copy', x, b'')\n", ["PURPOSE"]),
+    "the purposes of a conversation": (
+        OLD_FILE, "class _A:\n    def _f(self, r, purpose):\n        self.keys.dm_seal({'purpose': purpose})\n"
+        "        return self._seal(r, 'body', 1, b''), self._open(r, 'receipt', 2)\n", ["CHANNEL"]),
+    "use the wrapped seal": (
+        OUTSIDE, "def f(keys, p):\n    return keys.seal_move_key(p)\ndef g(keys):\n    return getattr(keys, 'open_move_key')\n",
+        ["PURPOSE", "PURPOSE"]),
+    "name a registered purpose": (OUTSIDE, "KIND = 'device-move'\n", ["PURPOSE"]),
+    "import the name of a purpose": (
+        OUTSIDE, "from .wire import DEVICE_MOVE\nfrom .wire import DEVICE_MOVE as kind\ndef f():\n    return DEVICE_MOVE\n",
+        ["PURPOSE", "PURPOSE"]),
+    "a purpose of something else": (
+        OUTSIDE, "def f(sign, x):\n    return sign({'purpose': 'history-offer'}), sign(purpose=x)\n", []),
     "address a device": (OUTSIDE, "def f(m, pin):\n    return replace(m, reply_device=pin)\n", ["SEND"]),
     "send a conversation message to a user": (
         OUTSIDE, "def f(c):\n    return UserDeliveryRequest(message=text, conversation_id=c)\n", ["SEND"]),
@@ -526,6 +610,11 @@ def check(root: Path, base_ref: str | None) -> dict[str, Any]:
         elif current[key] < allowed[key]:
             violations.append(_row(key, kind="stale-ledger-row", count=current[key], allowed=allowed[key],
                                    fix="run this check with --write-pruned-baseline --base-ref <full SHA of the PR base>"))
+    for item in found:
+        if item.rule == "PURPOSE" and (item.path, item.function) not in PURPOSES.get(item.detail, ()):
+            violations.append({"rule": item.rule, "path": item.path, "function": item.function, "kind": "unregistered-purpose",
+                               "purpose": item.detail, "sites": [f"{item.line}: dm-seal purpose {item.detail}"],
+                               "fix": f"{PURPOSE_ADVICE}; explain a new one in an issue first"})
     moved: list[Key] = []
     reminders: list[Finding] = []
     if base_ref is not None:

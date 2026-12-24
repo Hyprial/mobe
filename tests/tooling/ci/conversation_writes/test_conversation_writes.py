@@ -82,6 +82,48 @@ def test_a_new_violation_fails_and_says_what_to_do(repo: Path, rule: str, capsys
     assert gate.ADVICE[rule] in violation["fix"] and gate.DESIGN in violation["fix"] and gate.EXCEPTION in violation["fix"]
 
 
+KEYS = "src/mobe/core/edge/services/tailnet/sidecar/keys.py"
+SEAL = "class DeviceKeys:\n    def {name}(self, p):\n        return self.rpc.request('dm-seal', {{**p, 'purpose': '{purpose}'}})\n"
+
+
+def purposes(root: Path, base: str | None = None) -> list[tuple[str, str, str]]:
+    return [(row["purpose"], row["path"], row["function"]) for row in gate.check(root, base)["violations"]
+            if row["kind"] == "unregistered-purpose"]
+
+
+@pytest.mark.parametrize(("path", "source", "found"), [
+    (KEYS, SEAL.format(name="seal_copy_key", purpose="device-copy"), ("device-copy", KEYS, "DeviceKeys.seal_copy_key")),
+    (KEYS, SEAL.format(name="seal_any_key", purpose="device-move"), ("device-move", KEYS, "DeviceKeys.seal_any_key")),
+    (SENDER, "def f(keys, p):\n    return keys.seal_move_key(p)\n", ("device-move", SENDER, "f")),
+])
+def test_an_unregistered_purpose_fails(repo: Path, path: str, source: str, found: tuple[str, str, str], capsys) -> None:
+    write(repo, path, source)
+    accept(repo)
+    assert purposes(repo) == [found]
+    assert gate.main(["--root", str(repo)]) == 1
+    (violation,) = json.loads(capsys.readouterr().out)["violations"]
+    assert violation["rule"] == "PURPOSE" and gate.PURPOSE_ADVICE in violation["fix"]
+
+
+def test_the_registered_purpose_passes(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write(repo, KEYS, SEAL.format(name="seal_move_key", purpose="device-move"))
+    accept(repo)
+    assert gate.main(["--root", str(repo)]) == 0
+    monkeypatch.setitem(gate.PURPOSES, "device-move", frozenset())
+    assert purposes(repo) == [("device-move", KEYS, "DeviceKeys.seal_move_key")]
+
+
+def test_a_purpose_cannot_enter_the_ledger(repo: Path) -> None:
+    write(repo, gate.BASELINE_RELATIVE_PATH, '{"schema": 1, "entries": [{"path": "a", "function": "f", "rule": "PURPOSE", "count": 1}]}')
+    assert gate.main(["--root", str(repo)]) == 2
+
+
+def test_every_registered_purpose_is_still_used() -> None:
+    used = {(item.detail, item.path, item.function) for item in gate.scan(gate.ROOT) if item.rule == "PURPOSE"}
+    assert used == {(purpose, *row) for purpose, rows in gate.PURPOSES.items() for row in rows}
+    assert set(gate.PURPOSE_NAMES.values()) == set(gate.PURPOSES)
+
+
 def test_every_ledger_rule_has_a_violation_and_advice() -> None:
     assert set(VIOLATIONS) == set(gate.LEDGER_RULES)
     assert set(gate.ADVICE) == {*gate.LEDGER_RULES, "COPY"}
