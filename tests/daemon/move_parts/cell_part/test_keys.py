@@ -46,9 +46,10 @@ def test_no_key_is_outside_the_store_and_no_login_leaves_the_device(keys):
     assert not (keys.target.home / KEYS).exists()
 
 
-def test_the_login_that_stays_is_named(keys):
+def test_the_login_and_the_history_that_stay_are_named(keys):
     assert [(item.message, item.blocks) for item in keys.old.part.check(keys.source)] == [
-        ("Not carried: the login claude/CLAUDE_CODE_OAUTH_TOKEN in the key store", False)]
+        ("Not carried: the login claude/CLAUDE_CODE_OAUTH_TOKEN in the key store", False),
+        ("Not carried: the history of the key store", False)]
 
 
 @pytest.mark.parametrize("damage", [
@@ -84,5 +85,6 @@ def test_a_damaged_key_store_blocks_before_the_move(keys):
 
 
 def test_an_agent_without_keys_gets_no_store(pair):
+    assert pair.old.part.check(pair.source) == ()
     move(pair)
     assert not (pair.target.home / "secrets.sqlite").exists()

@@ -156,8 +156,25 @@ def test_records_that_do_not_fit_are_refused(pair, spoil):
     sent = {item.path: item for item in pair.old.part.export(pair.source)}
     records = json.loads(b"".join(sent[RECORDS].blocks()))
     spoil(records)
-    with pytest.raises(MoveError):
+    with pytest.raises(MoveError) as refused:
         pair.new.part.land(pair.target, [made_entry(RECORDS, json.dumps(records).encode())])
+    assert "Error(" not in str(refused.value)
+
+
+@pytest.mark.parametrize(("kind", "grant"), [
+    ("capabilityGrants", {"actor": "worker", "entity_token": "t", "grant_id": "spoiled", "capability": "send-to",
+                          "scope": json.dumps(["synthetic text"]), "granted_by": "user:alice", "revision": 1}),
+    ("capabilityGrants", {"actor": "worker", "entity_token": "t", "grant_id": "spoiled", "capability": "send-to",
+                          "scope": json.dumps(["user:alice"]), "granted_by": "synthetic text", "revision": 1}),
+    ("keyGrants", {"grant_id": "spoiled", "source": "synthetic text", "environment_names": []}),
+])
+def test_a_grant_that_cannot_be_used_is_named_without_its_text(pair, kind, grant):
+    sent = {item.path: item for item in pair.old.part.export(pair.source)}
+    records = json.loads(b"".join(sent[RECORDS].blocks()))
+    records[kind].append(grant)
+    with pytest.raises(MoveError, match="spoiled") as refused:
+        pair.new.part.land(pair.target, [made_entry(RECORDS, json.dumps(records).encode())])
+    assert "synthetic text" not in str(refused.value)
 
 
 def test_a_landing_without_records_fails(pair):

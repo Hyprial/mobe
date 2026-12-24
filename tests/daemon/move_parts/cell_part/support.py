@@ -2,6 +2,7 @@
 
 import os
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 from mobe.core.app.composition.harness_homes import harness_homes
@@ -20,7 +21,7 @@ def device(root, name):
     home = root / name
     home.mkdir(mode=0o700)
     registry = AgentRegistry(root / f"{name}.sqlite3", owner="alice", machine=name, mobe_home=home)
-    others = HarnessMovePart(harness_homes(), {}), ModelMovePart(DesiredStateStore(root / f"{name}.json"), lambda: ())
+    others = HarnessMovePart(harness_homes(), {}, Path("/no-such-home"), lambda spec: False), ModelMovePart(DesiredStateStore(root / f"{name}.json"), lambda: ())
     documents = {}
     return SimpleNamespace(home=home, registry=registry, documents=documents, others=others,
                            part=CellMovePart(home, registry, documents.get, others))

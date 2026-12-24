@@ -41,7 +41,7 @@ STORE = {"secrets.sqlite": "stays", ".secret-hmac-key": "stays"}
 def test_every_file_and_every_key_has_exactly_one_owner(pair):
     home, receipt = pair.source.home, pair.source.home / "state/home-receipt.json"
     assert receipt.is_file()
-    for name in {**FILES, **CELL, "state/arrived/launch.json": None}:
+    for name in {**FILES, **CELL}:
         if name not in STORE and name != "state/home-receipt.json":
             write(home, name, pi_talk() if name == "state/pi/1_x.jsonl" else "synthetic")
     store = AgentSecretStore(home)
@@ -54,7 +54,7 @@ def test_every_file_and_every_key_has_exactly_one_owner(pair):
         ("claude/CLAUDE_CODE_OAUTH_TOKEN", "stays"), ("forge/FORGE_TOKEN", "carried")]
     of_cell = {item.name: str(item.fate) for item in pair.old.part.owns(pair.source) if not item.secret}
     assert of_cell == {**CELL, **STORE}
-    assert {name for name, fate in FILES.items() if fate is None} <= set(of_cell)
+    assert {name for name, fate in FILES.items() if fate is None} - set(of_cell) == {"state/arrived/launch.json"}
 
 
 def test_what_is_not_known_is_carried_and_named(pair):
@@ -67,6 +67,29 @@ def test_what_is_not_known_is_carried_and_named(pair):
     }
     sent = {item.path for item in pair.old.part.export(pair.source)}
     assert sent == {"state/home/.some-tool/token", "state/home/.gitconfig", "notes", "config", "state/arrived/cell.json"}
+
+
+def test_places_that_may_hold_a_login_travel_and_are_named_once(pair):
+    carried = {
+        "state/home/.ssh": ("id_work", "config"), "state/home/.aws": ("credentials", "sso/cache/a.json"), "state/home/.config/gh": ("hosts.yml",),
+        "state/home/.docker/config.json": ("",), "state/home/.netrc": ("",), "state/home/.npmrc": ("",),
+        "secrets/tools/xdg/tool": ("token", "more/token"),
+    }
+    names = [f"{place}/{name}".rstrip("/") for place, inner in carried.items() for name in inner]
+    others = ["state/home/.bashrc", "state/home/.cargo/registry/index", "state/home/.docker/buildx/current", "workspace/.ssh/notes"]
+    for name in (*names, *others, "secrets/tools/xdg/claude/settings"):
+        write(pair.source.home, name)
+    problems = pair.old.part.check(pair.source)
+    assert sorted((item.message, item.blocks) for item in problems) == sorted([
+        *((f"Carried, and may hold a login: {place}", False) for place in carried), ("Not carried: secrets/tools/xdg/claude/settings", False)])
+    assert {*names, *others} <= {item.path for item in pair.old.part.export(pair.source)}
+
+
+def test_a_keychain_is_named_as_not_carried(pair):
+    names = {f"{place}Library/Keychains/login.keychain-db" for place in ("", "state/home/")}
+    for name in names:
+        write(pair.source.home, name)
+    assert {(item.message, item.blocks) for item in pair.old.part.check(pair.source)} == {(f"Not carried: {name}", False) for name in names}
 
 
 @pytest.mark.skipif(UNREADABLE, reason="needs a file the user cannot read")
@@ -103,7 +126,7 @@ def test_files_and_links_land_and_can_be_undone(pair):
 
 
 @pytest.mark.parametrize("name", [
-    "state/home-receipt.json", "secrets.sqlite", ".secret-hmac-key", "state/arrived/launch.json",
+    "state/home-receipt.json", "secrets.sqlite", ".secret-hmac-key", "state/arrived/launch.json", "state/arrived/conversations.json",
     "state/config/token/rev/native/pi/settings.json", "secrets/native/codex/auth.json", "state/home/.claude/.credentials.json"])
 def test_a_file_that_is_not_of_the_cell_does_not_land(pair, name):
     with pytest.raises(MoveError, match="Not of the Cell"):
