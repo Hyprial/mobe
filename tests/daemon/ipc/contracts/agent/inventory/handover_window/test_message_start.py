@@ -70,3 +70,19 @@ def test_an_interactive_pi_trusts_the_folder_chosen_for_it(app, pinned_binary, l
     assert response.get('result', {}).get('running') is True, response
     assert len(attempts) == 1 and attempts[0].cwd == str(folder.resolve())
     assert ('--approve' in attempts[0].args) is (saved != 'moved-link')
+
+
+def test_a_start_refused_after_a_message_shows_in_the_agent_list(app, pinned_binary, tmp_path):
+    from mobe.core.app.terminals.members import start_ended_member
+    from mobe.kernel import HarnessLaunchSpec
+
+    work = tmp_path / 'work'
+    work.mkdir()
+    agent = app.agents.create('worker', harness_args={'codex': ['-a', 'never']})
+    app.desired_state.upsert_harness(HarnessLaunchSpec(
+        'codex', agent.actor, False, cwd=str(work.resolve()), status='stopped'))
+    start_ended_member(app, agent.uri)
+    row, = app.handle('agent.list', {})['agents']
+    assert row['startupFailure']['code'] == 'HARNESS_ARGS_INVALID'
+    assert "'--ask-for-approval never'" in row['startupFailure']['message']
+    assert 'mobe agent args clear worker codex' in row['startupFailure']['message']
