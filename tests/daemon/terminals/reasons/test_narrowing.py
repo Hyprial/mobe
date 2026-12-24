@@ -7,12 +7,16 @@ c38deaad741577294d6fc4769532ec6c3d07dc79. DST cases use a New York zone defined
 here with the 2026 rules, so they need no time zone data on the host.
 """
 
+import json
+import re
 from datetime import datetime, timedelta, timezone, tzinfo
+from importlib.resources import files
 
 import pytest
 
 from mobe.core.app.terminals.reasons import classify_reason
 from mobe.core.app.terminals.reasons.classifier import MAX_TEXT, _match
+from mobe.core.app.terminals.reasons.resume import parse_resume_time
 
 
 ZONE = timezone(timedelta(hours=8))
@@ -148,7 +152,6 @@ def test_reset_next_to_quota_wording(message) -> None:
         "2026-12-00 08:42 UTC+8",
         "0000-12-25 00:00 UTC",
         "Dec 0",
-        "8pm " + "x" * 200,
     ],
 )
 def test_time_that_cannot_be_read_whole_is_unknown(value) -> None:
@@ -228,7 +231,9 @@ def test_missing_local_time_and_real_seven_days(value, error_time, monkeypatch) 
 
     monkeypatch.setattr(ZONE_LOADER, {"America/New_York": NEW_YORK}.__getitem__)
 
-    result = classify("claude", f"You've hit your session limit · resets {value}", error_time)
+    local = error_time.astimezone(NEW_YORK)
+
+    result = classify("claude", f"You've hit your session limit · resets {value}", local)
 
     assert result.reason_class == "quota_unknown"
     assert result.resume_at is None
@@ -319,12 +324,159 @@ def test_text_at_the_limit_is_matched() -> None:
     assert classify("claude", head + "a" * (MAX_TEXT - len(head))).reason_class == "too_long"
 
 
-def test_long_codex_message_still_uses_the_error_info() -> None:
+def test_long_codex_message_is_not_read_in_part() -> None:
     """Source: invented boundary case."""
 
     result = codex("unauthorized", "x" * (MAX_TEXT + 1))
 
-    assert result.reason_class == "login"
+    assert result.reason_class == "unrecognised"
+    assert result.source == "none"
+
+
+@pytest.mark.parametrize(
+    ("harness", "status", "extra"),
+    [
+        (
+            "codex",
+            {"state": "error"},
+            {
+                "codex_error": {
+                    "message": "sign-in has expired " + "x" * MAX_TEXT,
+                    "codex_error_info": {"http_connection_failed": {"http_status_code": 502}},
+                }
+            },
+        ),
+        (
+            "codex",
+            {"state": "error", "msg": "sign-in has expired " + "x" * MAX_TEXT},
+            {"codex_error": {"codex_error_info": "internal_server_error"}},
+        ),
+        ("claude", {"state": "blocked", "kind": "permission", "msg": "x" * (MAX_TEXT + 1)}, {}),
+        ("agy", {"state": "blocked", "kind": "permission", "msg": "x" * (MAX_TEXT + 1)}, {}),
+        ("claude", {"state": "blocked", "kind": "k" * (MAX_TEXT + 1)}, {}),
+        ("claude", {"state": "error", "msg": "Prompt is too long"}, {"hook_reason": "h" * 4001}),
+    ],
+)
+def test_any_text_over_the_limit_is_unrecognised(harness, status, extra) -> None:
+    """Source: invented, to prove a refusal."""
+
+    result = classify_reason(harness, status, ERROR_TIME, **extra)
+
+    assert result.reason_class == "unrecognised"
+    assert result.source == "none"
+
+
+def unbounded_repeats(node) -> bool:
+    if isinstance(node, re._parser.SubPattern):
+        node = list(node)
+    if not isinstance(node, (list, tuple)):
+        return False
+    if len(node) == 2 and str(node[0]) in {"MAX_REPEAT", "MIN_REPEAT", "POSSESSIVE_REPEAT"}:
+        if node[1][1] == re._parser.MAXREPEAT:
+            return True
+    return any(unbounded_repeats(item) for item in node)
+
+
+@pytest.mark.parametrize("harness", ["agy", "claude", "codex", "pi"])
+def test_no_template_pattern_repeats_without_a_bound(harness) -> None:
+    """Source: invented rule check; it reads the patterns and measures no time."""
+
+    templates = files("mobe.core.app.terminals.reasons").joinpath("templates")
+    document = json.loads(templates.joinpath(f"{harness}.json").read_text(encoding="utf-8"))
+    unbounded = [
+        pattern
+        for rule in document["rules"]
+        for key, pattern in rule.items()
+        if key != "class" and unbounded_repeats(re._parser.parse(pattern))
+    ]
+
+    assert unbounded == []
+
+
+@pytest.mark.parametrize(
+    "secret_line",
+    [
+        "x-api-key: {s}",
+        "api-key: {s}",
+        "api_key: {s}",
+        'api_key: "{s}"',
+        "token: {s}",
+        "secret: {s}",
+        "password: {s}",
+        '401: "{{\\"api_key\\": \\"{s}\\"}}"',
+        "Authorization: Basic {s}",
+        "Authorization: Bearer 42|{s}",
+        "Authorization: Bearer a:{s}",
+        "ghs_{s}",
+        "ghu_{s}",
+        "ghr_{s}",
+    ],
+)
+def test_more_secret_forms_are_hidden(secret_line) -> None:
+    """Source: invented values in the forms the second review names."""
+
+    secret = "Zz9" + "Qq8" * 4
+
+    result = classify("claude", secret_line.format(s=secret) + " rejected")
+
+    assert secret not in result.text
+    assert "rejected" in result.text
+
+
+def test_gateway_time_comes_before_the_upstream_reset() -> None:
+    """Source: gateway wrapper from the samples around the docs limit wording."""
+
+    result = classify(
+        "claude",
+        "API Error: Request rejected (429) · Claude: You've hit your session limit · "
+        "resets 11pm (Asia/Shanghai). (out of its allowance: not asked again before 08:42 UTC+8)",
+    )
+
+    assert result.resume_at == datetime(2026, 12, 24, 8, 42, tzinfo=ZONE)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "YOU'VE HIT YOUR WEEKLY LIMIT · RESETS THU 3:45PM",
+        "You've hit your session limit · resets AT 3:45pm",
+    ],
+)
+def test_reset_time_ignores_case(message) -> None:
+    """Source: docs wording with invented capitals."""
+
+    assert classify("claude", message).resume_at == datetime(2026, 12, 24, 15, 45, tzinfo=ZONE)
+
+
+def test_gap_earlier_the_same_day_means_the_next_day(monkeypatch) -> None:
+    """Source: docs wording; the instants are invented around the 2026 spring change."""
+
+    monkeypatch.setattr(ZONE_LOADER, {"America/New_York": NEW_YORK}.__getitem__)
+    error_time = datetime(2026, 3, 9, 1, 35, tzinfo=timezone.utc)
+
+    result = classify(
+        "claude",
+        "You've hit your session limit · resets 2:35am (America/New_York)",
+        error_time,
+    )
+
+    assert result.resume_at.astimezone(timezone.utc) == datetime(
+        2026, 3, 9, 6, 35, tzinfo=timezone.utc
+    )
+
+
+def test_codex_too_many_attempts_without_a_status_is_transient() -> None:
+    """Source: codex protocol.rs, ResponseTooManyFailedAttempts with an optional status."""
+
+    info = {"response_too_many_failed_attempts": {"http_status_code": None}}
+
+    assert codex(info).reason_class == "transient"
+
+
+def test_an_over_long_resume_value_is_refused() -> None:
+    """Source: invented; readable apart from its length."""
+
+    assert parse_resume_time("8pm" + " " * 200 + "(UTC)", ERROR_TIME) is None
 
 
 def test_cut_does_not_leave_part_of_a_secret() -> None:

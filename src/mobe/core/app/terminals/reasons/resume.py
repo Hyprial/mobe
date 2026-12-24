@@ -187,7 +187,8 @@ def _resolve(body: _Body, zone: tzinfo, error_time: datetime) -> datetime | None
     if body.weekday is not None:
         wall += timedelta(days=(body.weekday - reference.weekday()) % 7)
     found = _instants(wall, zone)
-    if not found:
+    passed = body.year is None and body.month is None and wall < reference.replace(tzinfo=None)
+    if not found and not passed:
         return None
     current = [
         instant

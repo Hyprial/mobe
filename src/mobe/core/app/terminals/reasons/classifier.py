@@ -8,12 +8,12 @@ OpenAI's error code guide (``insufficient_quota``), so anything else is
 ``unrecognised``. The Claude hook rules are two ``StopFailure`` error types,
 ``authentication_failed`` and ``model_not_found``. ``rate_limit`` is not one,
 since it would hide the reset time in the text, nor is ``server_error``, which
-could hide "sign-in has expired" behind a 502. A text longer than
-``MAX_TEXT`` is not matched, because a cut time could be read wrongly. An
-unusable quota resume time becomes ``quota_unknown``; no later rule is tried,
+could hide "sign-in has expired" behind a 502. When any text that would be
+read is longer than ``MAX_TEXT``, the result is ``unrecognised`` whatever the
+code or kind says: nothing is read in part. An unusable quota resume time becomes ``quota_unknown``; no later rule is tried,
 since every time rule requires quota wording. All human-readable output is
-redacted: addresses, bearer tokens, ``key=value`` secrets, known key prefixes
-and the user part of a URL. The address pattern also hides ``package@version``.
+redacted: addresses, bearer and basic credentials, ``key=value`` and
+``key: value`` secrets, known key prefixes and the user part of a URL. The address pattern also hides ``package@version``.
 """
 
 from __future__ import annotations
@@ -35,17 +35,17 @@ _PREDICATES = ("hook", "kind", "text", "code")
 _LOCAL = r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]"
 _REDACTIONS = (
     (re.compile(r"(://)[^/\s?#]*@"), r"\1[redacted]@"),
-    (re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9._~+/=-]+"), r"\1[redacted]"),
+    (re.compile(r"""(?i)\b((?:Bearer|Basic)\s+)[^\s"']+"""), r"\1[redacted]"),
     (
         re.compile(
-            r"""(?i)((?:key|token|secret|password)(?:\s{0,4}=\s{0,4}["']?|["']\s{0,4}:\s{0,4}["']))"""
-            r"""[^\s&,;"'})]+"""
+            r"""(?i)((?:key|token|secret|password)\\?["']?\s{0,4}[=:]\s{0,4}\\?["']?)"""
+            r"""[^\s"']+"""
         ),
         r"\1[redacted]",
     ),
     (
         re.compile(
-            r"(?<![A-Za-z0-9])(?:sk-|sk_|AIza|ghp_|gho_|github_pat_|xox[abprs]-|AKIA|eyJ)"
+            r"(?<![A-Za-z0-9])(?:sk-|sk_|AIza|gh[pousr]_|github_pat_|xox[abprs]-|AKIA|eyJ)"
             r"[A-Za-z0-9_.-]{8,}"
         ),
         "[redacted]",
@@ -75,10 +75,6 @@ def _redact(text: str) -> str:
     for pattern, replacement in _REDACTIONS:
         text = pattern.sub(replacement, text)
     return text[:MAX_TEXT]
-
-
-def _readable(value: object) -> str:
-    return value if isinstance(value, str) and len(value) <= MAX_TEXT else ""
 
 
 @lru_cache(maxsize=len(SUPPORTED_HARNESSES))
@@ -128,7 +124,7 @@ def _codex_parts(codex_error: Mapping[str, object] | str | None) -> tuple[str, s
         code = json.dumps(info) if info else ""
     except (TypeError, ValueError):
         code = ""
-    return _readable(code), message if isinstance(message, str) else ""
+    return code, message if isinstance(message, str) else ""
 
 
 def _result(
@@ -161,28 +157,29 @@ def classify_reason(
     codex_code, codex_raw = "", ""
     if harness == "codex" and stopped:
         codex_code, codex_raw = _codex_parts(codex_error)
-    kind = _readable(status.get("kind", ""))
-    message = _readable(raw)
-    codex_message = _readable(codex_raw)
+    kind = status.get("kind", "")
+    kind = kind if isinstance(kind, str) else ""
+    hook = hook_reason if harness == "claude" and isinstance(hook_reason, str) else ""
     text = raw or codex_raw
     if state not in {"error", "blocked"}:
         return ReasonResult("not-an-error", None, _redact(text), "state")
-    if harness not in SUPPORTED_HARNESSES:
+    read = (raw, kind, hook, codex_code, codex_raw)
+    if harness not in SUPPORTED_HARNESSES or any(len(value) > MAX_TEXT for value in read):
         return ReasonResult("unrecognised", None, _redact(text), "none")
 
     rules = _rules(harness)
     matched = None
     source = "none"
     if harness == "claude":
-        matched = _match(rules, {"hook": _readable(hook_reason)})
+        matched = _match(rules, {"hook": hook})
         if matched is not None:
             source = "hook"
     if matched is None:
-        matched = _match(rules, {"kind": kind, "text": message})
+        matched = _match(rules, {"kind": kind, "text": raw})
         if matched is not None:
             source = "status"
     if matched is None and harness == "codex":
-        matched = _match(rules, {"code": codex_code, "text": codex_message})
+        matched = _match(rules, {"code": codex_code, "text": codex_raw})
         if matched is not None:
             source = "codex"
     if matched is None:
