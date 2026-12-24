@@ -951,6 +951,7 @@ it.each([
   [{ harness: 'codex', name: 'worker', member: 'review' }, 'mobe agent start codex --name worker --member review，'],
   [{ harness: 'pi', name: "老王's bot" }, "mobe agent start pi --name '老王'\\''s bot'，"],
   [{}, 'mobe agent start 程序 --name 名字，'],
+  [{ harness: 'pi', name: 'worker', cwd: '/work/my team' }, "mobe agent start pi --name worker --cwd '/work/my team'，"],
 ])('writes the command for a start by hand from %o', (target, command) => {
   const failure = new AgentRequestError('INTERACTIVE_KEY_CONNECTION_UNSUPPORTED', 'refused', 'dispatched');
   expect(startFailureMessage(failure, target).text).toContain(command);

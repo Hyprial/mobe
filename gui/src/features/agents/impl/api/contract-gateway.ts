@@ -158,7 +158,8 @@ export function createRuntimeActionHandler(
         }
         const failure = toAgentRequestError(error);
         const message = startFailureMessage(failure,
-          { harness: options?.harness, name: options?.agentName ?? actor, member: options?.member });
+          { harness: options?.harness, name: options?.agentName ?? actor,
+            member: options?.member, cwd: options?.cwd });
         if (message.dispatch !== 'not-dispatched') {
           afterSettled?.();
         }

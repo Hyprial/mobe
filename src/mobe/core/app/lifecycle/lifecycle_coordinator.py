@@ -630,24 +630,23 @@ class LifecycleCoordinator:
     def read_runtime_receipts(self):
         return self._store.read_runtime_receipts()
 
-    def record_refusal(self, operation: LifecycleOperation, cause: str, error_code: str) -> None:
+    def start_mark(self) -> int:
+        return self._store.start_mark()
+
+    def record_refusal(
+        self, operation: LifecycleOperation, cause: str, error_code: str, since: int | None = None,
+    ) -> None:
         """Keep a start refused before any step ran, so the Agent's row can show it.
 
-        Nothing is added while the Agent already shows this refusal for the same target.
+        Nothing is added while the Agent already shows this refusal for the same target, or when the member has had a
+        newer operation since ``since``: an older refusal must not cover a later start or stop.
         """
         shown = self._store.read_runtime_receipts()[0].get(operation.target.actor)
         if (shown is not None and error_code in shown[1]
                 and _spec_payload(shown[0].target) == _spec_payload(operation.target)):
             return
-        with self._condition:
-            self._owned.add(operation.operation_id)
-        try:
-            self._store.reserve(operation)
-            self._store.set_state(operation.operation_id, LifecycleState.COMPENSATED, cause, error_code)
-        finally:
-            with self._condition:
-                self._owned.discard(operation.operation_id)
-        self.directory_notice()
+        if self._store.record_refusal(operation, cause, error_code, since):
+            self.directory_notice()
 
     def read_start_failures(self):
         """Read compensated startup failures from the existing lifecycle journal."""

@@ -4,7 +4,7 @@ from hashlib import sha256
 import json
 from threading import Lock
 
-from mobe.core.app.lifecycle.program_check import EXPECTED_ROW, record_refused_start, restorable
+from mobe.core.app.lifecycle.program_check import EXPECTED_ROW, record_refused_start, restorable, start_mark
 from mobe.core.runtime.harness import reconcile_snapshot
 from mobe.core.runtime.ports import MemberTerminalKey, TerminalEvidence
 from mobe.identity import desired_generation
@@ -134,7 +134,7 @@ def _ended_row(app, address):
 
 
 def start_ended_member(app, address):
-    row = None
+    row, since = None, start_mark(app)
     try:
         row = _ended_row(app, address)
         if row is not None:
@@ -147,7 +147,7 @@ def start_ended_member(app, address):
         app._log("warn", "daemon", "member.terminal.message_start_failed", actor=address,
                  errorType=type(error).__name__, error=str(error)[:300])
         if row is not None:
-            record_refused_start(app, row, error)
+            record_refused_start(app, row, error, since)
 
 
 def message_reader(app, address):

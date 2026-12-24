@@ -94,21 +94,26 @@ class _WorkerSnapshotMixin:
         rows = snapshot.run_states if snapshot is not None else self._cell_run_state_rows()
         return {"runState": rows[actor]} if actor in rows else {}
 
-    def _member_start_failure(self, agent, snapshot, failures):
-        """The refused start to show on the Agent row, and the stored member it belongs to."""
+    def _row_member(self, agent) -> str:
+        """The member whose refused start the Agent row shows: the entry of its cell, else the Agent's own."""
 
         entry = self._harness_entry_member(agent)
-        if entry is not None and entry not in (agent.uri, agent.actor):
-            row = failures.get(self._agent_address(f"{agent.actor}@{entry}", agent.owner))
-            if row is not None:
-                desired = snapshot.desired or self.desired_state.load()
-                stored = next((spec for spec in desired.harnesses
-                               if spec.name == agent.actor and spec.member == entry), None)
-                return row, stored
-        return failures.get(agent.uri), None
+        return agent.actor if entry in (None, agent.uri) else entry
+
+    def _member_start_failure(self, agent, snapshot, failures):
+        """That member's refused start and the stored settings to hold it against; never another member's."""
+
+        member = self._row_member(agent)
+        if member == agent.actor:
+            return failures.get(agent.uri), None
+        desired = snapshot.desired or self.desired_state.load()
+        stored = next((spec for spec in desired.harnesses
+                       if spec.name == agent.actor and spec.member == member), None)
+        return failures.get(self._agent_address(f"{agent.actor}@{member}", agent.owner)), stored
 
     def _startup_failure_field(self, agent):
-        token, refusal = getattr(self, "_refused_starts", {}).get(agent.actor, (None, None))
+        cached = getattr(self, "_refused_starts", {})
+        token, refusal = cached.get((agent.actor, self._row_member(agent)), (None, None)) if cached else (None, None)
         if refusal is not None and token == agent.entity_token:
             return {"startupFailure": dict(refusal)}
         snapshot = self._current_worker_snapshot()

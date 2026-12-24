@@ -106,13 +106,14 @@ def check_codex_launch(app, spec, agent, receipt):
     from ..harness_args import harness_args_invalid
 
     refused = app.__dict__.setdefault("_refused_starts", {})
-    refused.pop(spec.name, None)
+    member = (spec.name, spec.member or spec.name)
+    refused.pop(member, None)
     try:
         interactive_codex_runtime_args(spec.args)
     except ValueError as error:
         failure = harness_args_invalid(spec.harness, error, reason=f"{error}. {_codex_args_remedy(agent)}")
         if agent is not None:
-            refused[spec.name] = (agent.entity_token, {
+            refused[member] = (agent.entity_token, {
                 "operationId": f"start-refused:{uuid4().hex}", "code": failure.code,
                 "message": str(failure), "failedAtMs": time.time_ns() // 1_000_000,
             })

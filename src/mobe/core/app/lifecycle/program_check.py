@@ -8,7 +8,9 @@ is gone is replaced by the program found on PATH, and only a program found nowhe
 an install, so the next step says to start by hand.
 
 A start in a terminal is also refused when keys would have to be passed to it. These refusals carry their own codes,
-and a message start and a restore record them like a missing program. 
+and a message start and a restore record them like a missing program. Such a record is not added when the member has had
+an operation since ``start_mark``, so an older refusal never covers a later start or stop.
+
 A start a message asked for is refused by `agent.start` before anything is written, so nothing would show on the
 Agent. `record_refused_start` writes a settled failed start, without running any step, for `startupFailure`; one is
 kept while it is what the Agent shows. At daemon start, `restorable` does the same and marks that one row failed,
@@ -97,7 +99,17 @@ def require_program(harness: str, command: object, running: Callable[[], bool] =
         raise DaemonRequestError(ipc_errors.HARNESS_BINARY_MISSING, text)
 
 
-def record_refused_start(app, row, error: Exception) -> None:
+def start_mark(app) -> int | None:
+    """Taken before a start is tried, so that its refusal is not recorded over anything newer."""
+
+    try:
+        return app._lifecycle_manager.start_mark()
+    except Exception as error:  # noqa: BLE001 - without it the refusal is recorded as before
+        app._log("warn", "daemon", "harness.start.mark_unread", errorType=type(error).__name__)
+        return None
+
+
+def record_refused_start(app, row, error: Exception, since: int | None = None) -> None:
     if getattr(error, "code", None) not in _RECORDED:
         return
     manager, agent = app._lifecycle_manager, app.agents.get(row.name)
@@ -107,7 +119,7 @@ def record_refused_start(app, row, error: Exception) -> None:
         target = replace(app._lifecycle_spec(row), expected_entity_token=agent.entity_token)
         operation = replace(LifecycleOperation.resume(f"start-refused:{uuid4().hex}", target),
                             observed_entity_token=agent.entity_token)
-        manager.record_refusal(operation, f"{error.code}: {error}", error.code)
+        manager.record_refusal(operation, f"{error.code}: {error}", error.code, since)
     except Exception as failure:  # noqa: BLE001 - the refusal itself stands whether or not it can be kept
         app._log("warn", "daemon", "harness.start.refusal_unrecorded", actor=row.name,
                  errorType=type(failure).__name__)
@@ -140,6 +152,7 @@ def _secret_refusal(app, row) -> DaemonRequestError | None:
 
 
 def restorable(app, row) -> bool:
+    since = start_mark(app)
     text = missing_program(row.harness, row.command)
     refusal = (DaemonRequestError(ipc_errors.HARNESS_BINARY_MISSING, text) if text is not None
                else _secret_refusal(app, row))
@@ -147,7 +160,7 @@ def restorable(app, row) -> bool:
         return True
     app._log("warn", "daemon", "harness.restore.start_refused", actor=row.name, harness=row.harness,
              code=refusal.code)
-    record_refused_start(app, row, refusal)
+    record_refused_start(app, row, refusal, since)
     try:
         app.desired_state.mark_harness_failed(row.harness, row.name, row.member)
     except Exception as error:  # noqa: BLE001 - one row's bookkeeping must not stop the other restores

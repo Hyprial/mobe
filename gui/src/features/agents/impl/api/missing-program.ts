@@ -20,6 +20,7 @@ export interface StartTarget {
   readonly harness?: string | null;
   readonly name?: string | null;
   readonly member?: string | null;
+  readonly cwd?: string | null;
 }
 
 const PROGRAMS = ['claude', 'codex', 'pi', 'agy'];
@@ -30,10 +31,11 @@ function argument(value: string): string {
   return PLAIN.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
-export function startCommand({ harness, name, member }: StartTarget): string {
+export function startCommand({ harness, name, member, cwd }: StartTarget): string {
   const program = harness && PROGRAMS.includes(harness) ? harness : '程序';
   return `mobe agent start ${program} --name ${name ? argument(name) : '名字'}`
-    + (member ? ` --member ${argument(member)}` : '');
+    + (member ? ` --member ${argument(member)}` : '')
+    + (cwd ? ` --cwd ${argument(cwd)}` : '');
 }
 
 export function seeReasonText(target?: StartTarget, what = '可以看到具体原因'): string {

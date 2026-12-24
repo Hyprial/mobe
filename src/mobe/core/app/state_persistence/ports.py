@@ -181,6 +181,8 @@ def run_journal_query(journal: _LifecycleStore, command: ReadJournalQuery) -> An
         result = journal.read_runtime_receipts()
     elif command.operation is JournalQuery.START_FAILURES:
         result = journal.read_start_failures()
+    elif command.operation is JournalQuery.START_MARK:
+        result = journal.start_mark()
     else:
         assert op_id is not None
         if command.operation is JournalQuery.LOAD:
@@ -376,7 +378,8 @@ class _Generation:
                 if timing is not None:
                     timing.mark("writer")
                 with _track_reservation(timing):
-                    result = self.journal.reserve(command.operation)
+                    result = (self.journal.reserve(command.operation) if command.refusal is None
+                              else self.journal.record_refusal(command.operation, *command.refusal))
             elif isinstance(command, PrepareLifecycleEffect):
                 result = self.journal.prepare_effect(
                     command.operation_id, command.ordinal, command.effect_name,
@@ -788,6 +791,13 @@ class _JournalPort:
         return self._owner._call(
             ReserveLifecycle(f"state-reserve-{uuid4().hex}", operation)
         )
+
+    def record_refusal(
+        self, operation: LifecycleOperation, cause: str, error_code: str, since: int | None,
+    ) -> object:
+        return self._owner._call(ReserveLifecycle(
+            f"state-refusal-{uuid4().hex}", operation, (cause, error_code, since)
+        ))
 
     def prepare_effect(
         self, operation_id: str, ordinal: int, name: str, direction: str,
