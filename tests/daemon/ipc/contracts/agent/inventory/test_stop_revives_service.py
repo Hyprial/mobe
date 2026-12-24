@@ -1,0 +1,160 @@
+"""Stop and delete a terminal Agent whose terminal service is gone (#2522).
+
+The supervisor, the member terminal connector and the lifecycle manager are the
+product ones. The terminal service is the wire-compatible fake; "gone" leaves
+its socket file behind and nothing listening. The program of a member is a real
+child process, so no pid named here belongs to anything else.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
+
+import pytest
+
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
+from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.app.terminals.connector import MemberTerminalConnector
+from mobe.core.app.terminals.members import _active_members
+from mobe.core.app.terminals.supervisor.supervisor import PrivateCoreSupervisor
+from mobe.core.runtime.harness import HarnessLauncher
+from mobe.core.runtime.harness.worker_channel import build_worker_channel
+from mobe.kernel import DaemonRequestError, hc_core_socket_path
+from tests.daemon.terminals.fake_hc.server import FakeHcServer
+from tests.daemon.terminals.supervisor.test_supervisor_lifecycle import _lock
+
+
+class _Service:
+    def __init__(self, endpoint, program_pid):
+        self.endpoint = endpoint
+        self.program_pid = program_pid
+        self.servers = []
+        self.restart = "keeps"
+        self.starts = 0
+
+    def start(self, argv, env):
+        assert argv[1:] == ("server", "start")
+        self.starts += 1
+        if self.servers and self.restart == "broken":
+            raise OSError("injected terminal service start failure")
+        time.sleep(0.2)
+        self.endpoint.unlink(missing_ok=True)
+        server = FakeHcServer(self.endpoint)
+        server._next_pid = self.program_pid
+        if self.servers and self.restart == "keeps":
+            server._terminals = dict(self.servers[-1]._terminals)
+            server._next_address = self.servers[-1]._next_address
+        self.servers.append(server)
+
+    def die(self):
+        kept = self.endpoint.with_name("kept")
+        kept.hardlink_to(self.endpoint)
+        self.servers[-1].close()
+        kept.replace(self.endpoint)
+
+    def methods(self):
+        return [frame["method"] for frame in self.servers[-1].frames]
+
+
+@pytest.fixture
+def terminals(app, pinned_binary, lifecycle_host, tmp_path):
+    program = subprocess.Popen(["sleep", "600"])
+    service = _Service(hc_core_socket_path(app.mobe_home), program.pid)
+    supervisor = PrivateCoreSupervisor(
+        app.mobe_home, lock=_lock(), cleanup=lambda _: (), acquirer=lambda: tmp_path / "hc",
+        launcher=service.start, active_launch_rows_source=lambda: _active_members(app),
+    )
+    app._member_terminal_supervisor = supervisor
+    connector = MemberTerminalConnector(app, inbox=None, drain_member_turns=lambda: None)
+
+    def channel(spec):
+        return build_worker_channel(actor=app.agents.require(spec.name).uri, session_ref=str(uuid4()),
+                                    mobe_home=app.mobe_home, state_dir=app.state_dir)
+
+    launcher = HarnessLauncher(
+        interactive_connectors={"claude": connector}, worker_channel_factory=channel,
+        actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate,
+        recorded_codex_versions=recorded_codex_versions,
+    )
+    lifecycle_host(launcher.start, automatic_restore_allowed=connector.automatic_restore_allowed)
+
+    def start(name):
+        if service.servers:
+            service.servers[-1]._next_pid = program.pid
+        request = {"name": name, "harness": "claude", "mode": "interactive", "cwd": str(tmp_path)}
+        assert app.handle("agent.start", request)["running"]
+
+    try:
+        yield app, service, start
+    finally:
+        connector.close()
+        supervisor.close_for_daemon_shutdown()
+        for server in service.servers:
+            server.close()
+        program.kill()
+        program.wait()
+
+
+def _names(app):
+    return sorted(row.name for row in app.desired_state.load().harnesses)
+
+
+@pytest.mark.parametrize("program", ["keeps", "lost"])
+def test_stop_starts_the_service_once_and_asks_again(terminals, program):
+    app, service, start = terminals
+    start("worker")
+    service.restart = program
+    service.die()
+
+    assert app.handle("agent.stop", {"name": "worker"})["ok"]
+
+    assert service.starts == 2 and _names(app) == []
+    ended = 1 if program == "keeps" else 0
+    assert service.methods().count("terminal.kill") == service.methods().count("terminal.rm") == ended
+
+
+def test_stop_is_refused_while_the_service_cannot_start_and_works_later(terminals):
+    app, service, start = terminals
+    start("worker")
+    service.restart = "broken"
+    service.die()
+    directories = sorted(app.state_dir.glob("claude-member-*"))
+
+    with pytest.raises(DaemonRequestError, match="terminal"):
+        app.handle("agent.stop", {"name": "worker"})
+
+    assert service.starts == 2 and _names(app) == ["worker"]
+    assert directories and sorted(app.state_dir.glob("claude-member-*")) == directories
+    service.restart = "keeps"
+    assert app.handle("agent.stop", {"name": "worker"})["ok"]
+    assert service.starts == 3 and _names(app) == []
+    assert service.methods().count("terminal.kill") == 1
+
+
+def test_delete_starts_the_service_for_a_running_member(terminals):
+    app, service, start = terminals
+    start("worker")
+    service.die()
+
+    preview = app.handle("agent.destroy.preview", {"name": "worker"}, _trusted_message_origin="ipc")
+    result = app.handle("agent.destroy", {"operationId": preview["operationId"]}, _trusted_message_origin="ipc")
+
+    assert result["destroyed"] and app.agents.get("worker") is None
+    assert service.starts == 2 and service.methods().count("terminal.kill") == 1
+
+
+def test_two_stops_at_once_start_the_service_once(terminals):
+    app, service, start = terminals
+    start("worker")
+    start("editor")
+    service.die()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [pool.submit(app.handle, "agent.stop", {"name": name}) for name in ("worker", "editor")]
+        assert all(result.result(timeout=60)["ok"] for result in results)
+
+    assert service.starts == 2 and _names(app) == []
+    assert service.methods().count("terminal.kill") == 2
