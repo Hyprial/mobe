@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Networked collectors for the third-party notice generator.
 
-Run on a development machine only; CI never executes this module.  Each
+The collectors run on a development machine only; of this module, CI runs just
+the sidecar module listing (``list_go_modules``), which compiles nothing.  Each
 collector returns component dicts with ``_texts`` (destination-relative path ->
 bytes) so ``third_party_notices.build_trees`` stays tool-free.
 

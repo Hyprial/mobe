@@ -14,6 +14,11 @@ on:
       - scripts/build/build-wheel.sh
       - scripts/build/wheel-manylinux.sh
       - scripts/build/wheel-manylinux.Dockerfile
+      - sidecar/mobe-tailcat/go.mod
+      - sidecar/mobe-tailcat/go.sum
+      - scripts/ci/third_party_notices.py
+      - scripts/ci/third_party_collectors.py
+      - scripts/verify/verify_third_party_notices.py
   workflow_call:
     inputs:
       source_sha:
@@ -104,6 +109,15 @@ jobs:
             export CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_DEBUG=true
           fi
           bash scripts/build/build-wheel.sh "$RUNNER_TEMP/wheels"
+      - name: Check third-party notices against the modules inside the wheel
+        run: |
+          set -eu
+          source_root="$PWD"
+          cd "$RUNNER_TEMP"
+          wheels=(wheels/*.whl)
+          test "${#wheels[@]}" = 1
+          cd "$source_root"
+          uv run --no-project --python 3.12 python scripts/verify/verify_third_party_notices.py --wheel "$RUNNER_TEMP/${wheels[0]}"
       - name: Install and check the wheel on its native host
         env:
           EXPECTED_VERSION: ${{ inputs.expected_version }}

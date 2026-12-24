@@ -13,8 +13,11 @@
 # - Gap 5 (t1rd ruling 2026-12-11): the build-wheel job also runs the offline
 #   third-party notice artifact gate on the wheel it just built, so PR CI proves
 #   the hatchling license-files mapping on a real wheel without any additional
-#   build. The notice tree is platform-independent, so the Windows wheel stands
-#   for every platform. The verifier's own path is a trigger input.
+#   build. The sidecar links different Go modules per platform, so the Windows
+#   wheel only proves Windows: wheel-build checks each native wheel, and this job
+#   lists the modules of every published target. The verifier's and the listing
+#   check's own paths are trigger inputs. The job checks out with LF endings, as
+#   wheel-build does, because the notice checks compare the committed bytes.
 name: windows-smoke
 
 on:
@@ -65,6 +68,9 @@ on:
       - "scripts/verify/test-wheel-on-windows.ps1"
       - "scripts/verify/windows_followup_probe.py"
       - "scripts/verify/verify_third_party_notices.py"
+      - "scripts/ci/check_third_party_notices.py"
+      - "scripts/ci/third_party_notices.py"
+      - "scripts/ci/third_party_collectors.py"
       - "scripts/ci/windows/**"
       - "scripts/ci/check_windows_portability.py"
       - "scripts/ci/windows_portability_semantics.py"
@@ -102,6 +108,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
+      - name: Check out with LF line endings
+        run: |
+          git config --global core.autocrlf false
+          $code = $LASTEXITCODE
+          exit $code
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -126,6 +137,11 @@ jobs:
           $wheels = Get-ChildItem "$env:RUNNER_TEMP\wci\wheel\*.whl"
           if ($wheels.Count -ne 1) { throw "expected exactly one wheel, found $($wheels.Count)" }
           uv run --no-project --python $env:PYTHON_VERSION python scripts/verify/verify_third_party_notices.py --wheel $wheels[0].FullName
+          $code = $LASTEXITCODE
+          exit $code
+      - name: Check the sidecar's Go modules have notices on every platform
+        run: |
+          uv run --no-project --python $env:PYTHON_VERSION python scripts/ci/check_third_party_notices.py --go-modules
           $code = $LASTEXITCODE
           exit $code
       - name: Upload wheel

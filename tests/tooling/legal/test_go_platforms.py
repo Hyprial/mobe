@@ -14,6 +14,7 @@ import random
 import pytest
 
 from tests.tooling.legal.notice_fixtures import make_repo, write
+import check_third_party_notices as repository_gate
 import third_party_collectors as collectors
 import third_party_notices as notices
 
@@ -249,3 +250,20 @@ def test_a_module_never_takes_a_nested_modules_texts(tmp_path: Path, monkeypatch
         return
     built = {c["name"]: list(c["_texts"].values()) for c in collectors.collect_go(root, tmp_path / "work")}
     assert built == {outer: [b"outer text\n"], inner: [b"inner text\n"]}
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux", "windows"])
+def test_listing_names_a_module_one_platform_newly_links(repo: Path, monkeypatch, platform: str) -> None:
+    def listing(arguments, cwd, env=None) -> str:
+        names = ["github.com/spf13/cobra"]
+        if env["GOOS"] == platform:
+            names.append("example.test/new")
+        versions = {"github.com/spf13/cobra": "v1.8.0", "example.test/new": "v1.0.0"}
+        return "".join(json.dumps({"Module": {"Path": n, "Version": versions[n]}}) for n in names)
+
+    monkeypatch.setattr(collectors, "run", listing)
+    assert repository_gate.check_go_listing(repo) == [
+        f"{platform}: Go module example.test/new v1.0.0 has no notice entry"
+    ]
+    assert repository_gate.main(["--root", str(repo), "--go-modules"]) == 1
+    assert repository_gate.main(["--root", str(repo)]) == 0
