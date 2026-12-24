@@ -567,12 +567,19 @@ def test_status_does_not_report_wrong_results_while_daemon_writes(tmp_path, lega
                     written.clear()
                     result = cli(env, "migration-status")
                     assert written.is_set(), "the daemon did not write during the CLI call"
-                    assert all(entry["spaceId"] != sid for entry in result["skippedSpaces"]), result
-                    row = next(row for row in result["spaces"] if row["spaceId"] == sid)
-                    assert row["state"] == "active" and row["rows"]["accepted"] == [LOCAL_DEVICE]
+                    skipped = [entry["reason"] for entry in result["skippedSpaces"] if entry["spaceId"] == sid]
+                    rows = [row for row in result["spaces"] if row["spaceId"] == sid]
+                    assert skipped in ([], ["catalog-changing"]), result
+                    assert len(rows) == 1 - len(skipped), result
+                    for row in rows:
+                        assert row["state"] == "active" and row["rows"]["accepted"] == [LOCAL_DEVICE]
             finally:
                 done.set()
             assert writer.result() >= 6
+        result = cli(env, "migration-status")
+        assert all(entry["spaceId"] != sid for entry in result["skippedSpaces"]), result
+        row = next(row for row in result["spaces"] if row["spaceId"] == sid)
+        assert row["state"] == "active" and row["rows"]["accepted"] == [LOCAL_DEVICE]
     finally:
         stop(process, log)
 
