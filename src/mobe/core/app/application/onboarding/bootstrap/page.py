@@ -17,12 +17,10 @@ from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
 
-from mobe import __version__
 from mobe.core.edge.api.interface import (
-    OPEN_METHOD, PAGE_VERSION, PageSession, PageSessions, hold_window, page_params, page_reply,
-    run_page_call, same_user_peer,
+    OPEN_METHOD, PAGE_VERSION, PageSessions, hold_window, open_window, page_params, page_reply, run_page_call,
 )
-from mobe.kernel import DaemonRequestError, LocalIpcPeer, LocalIpcStream, PageMethod, ipc_errors
+from mobe.kernel import DaemonRequestError, LocalIpcPeer, LocalIpcStream, PageMethod
 from mobe.kernel.impl.contracts.daemon.page_access.phase import bootstrap_state, with_state
 
 
@@ -36,7 +34,8 @@ class PageBootstrapMixin:
         """Serve a window until it ends and return ``None``, or return the reply of one call."""
 
         if request.get("method") == OPEN_METHOD:
-            return self._serve_page_window(connection, request, peer)
+            self._serve_page_window(connection, request, peer)
+            return None
         replies: list[Any] = []
 
         def handle(name: str, params: dict[str, Any]) -> Any:
@@ -50,9 +49,7 @@ class PageBootstrapMixin:
             return answer["result"]
 
         def answer() -> Any:
-            if not same_user_peer(peer):
-                raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "a page needs a same-user local connection")
-            name, params = page_params(request, PAGE_VERSION)
+            name, params = page_params(request, PAGE_VERSION, peer)
             with self.page_sessions.call(request["page"]) as session:
                 return run_page_call(
                     name, params, session=session, sessions=self.page_sessions, methods=self._page_catalog(),
@@ -66,20 +63,9 @@ class PageBootstrapMixin:
         return replace((armed or replies)[-1], frame=frame)
 
     def _serve_page_window(self, connection: LocalIpcStream, request: dict[str, Any], peer: LocalIpcPeer) -> None:
-        opened: list[PageSession] = []
-
-        def answer() -> dict[str, Any]:
-            if not same_user_peer(peer):
-                raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "a page needs a same-user local connection")
-            _name, params = page_params(request, 1)
-            opened.append(self.page_sessions.open(params, daemon_version=__version__))
-            return {
-                "session": opened[0].id, "compat": params["compat"], "daemonVersion": __version__,
-                "phase": "bootstrap", "owner": None,
-            }
-
-        frame = self._encode(page_reply(request, 1, answer))
-        if not opened:
+        session, reply = open_window(request, self.page_sessions, peer, phase="bootstrap", owner=None)
+        frame = self._encode(reply)
+        if session is None:
             self._write(connection, frame)
             return
         with self._state_lock:
@@ -88,11 +74,11 @@ class PageBootstrapMixin:
         try:
             if self._write(connection, frame):
                 hold_window(
-                    connection, opened[0], self.page_sessions,
+                    connection, session, self.page_sessions,
                     stopping=lambda: self._outcome is not None or self._leaving(),
                 )
         finally:
-            self.page_sessions.end(opened[0])
+            self.page_sessions.end(session)
 
     def _page_catalog(self) -> Mapping[str, PageMethod]:
         entries = self._dispatcher.catalog()["methods"]

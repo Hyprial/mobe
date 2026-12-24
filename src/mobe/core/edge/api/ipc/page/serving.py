@@ -9,14 +9,12 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from mobe import __version__
-from mobe.kernel import DaemonRequestError, DirectSendKey, PageMethod, ipc_errors
+from mobe.kernel import DaemonRequestError, DirectSendKey, PageMethod
 from mobe.kernel.impl.contracts.daemon.page_access.phase import serving_state, with_state
 
-from ..subscription import same_user_peer
 from .call import run_page_call
-from .serve import OPEN_METHOD, PAGE_VERSION, hold_window, page_params, page_reply
-from .sessions import PageSession, PageSessions
+from .serve import OPEN_METHOD, PAGE_VERSION, hold_window, open_window, page_failure, page_params, page_reply
+from .sessions import PageSessions
 
 
 class PageServingMixin:
@@ -32,60 +30,36 @@ class PageServingMixin:
             return self._page_sessions
 
     def _serve_page(self, connection, line: bytes, request: dict[str, Any], state, send: Callable[[Any], bool]) -> None:
-        if request.get("method") == OPEN_METHOD:
-            self._serve_page_window(connection, request, state, send)
-            return
-        with_session = self._page_table()
-
-        def answer(session: PageSession) -> Any:
-            name, params = page_params(request, PAGE_VERSION)
-            return run_page_call(
-                name, params, session=session, sessions=with_session, methods=self._page_catalog(),
-                owner=self.owner or None, actor=None, handle=lambda method, bound: self._page_handle(request, method, bound),
-            )
-
-        try:
-            _require_same_user(state)
-            page_params(request, PAGE_VERSION)
-            admitted = with_session.call(request["page"])
-            session = admitted.__enter__()
-        except DaemonRequestError as error:
-            send(page_reply(request, PAGE_VERSION, lambda error=error: _raise(error)))
-            return
-        try:
-            response = self._dispatch_ipc_response(
-                connection, line, request_id=request.get("id"), method=request["method"],
-                peer_pid=state.peer_pid, response_version=PAGE_VERSION,
-                handler=lambda: page_reply(request, PAGE_VERSION, lambda: answer(session)),
-            )
-            if response is not None:
-                send(response)
-        finally:
-            admitted.__exit__(None, None, None)
-
-    def _serve_page_window(self, connection, request: dict[str, Any], state, send: Callable[[Any], bool]) -> None:
         sessions = self._page_table()
-        opened: list[PageSession] = []
-
-        def answer() -> dict[str, Any]:
-            _require_same_user(state)
-            _name, params = page_params(request, 1)
-            opened.append(sessions.open(params, daemon_version=__version__))
-            return {
-                "session": opened[0].id, "compat": params["compat"], "daemonVersion": __version__,
-                "phase": "serving", "owner": self.owner or None,
-            }
-
-        reply = page_reply(request, 1, answer)
-        if not opened:
-            send(reply)
+        peer = state.subscription_peer if state is not None else None
+        if request.get("method") == OPEN_METHOD:
+            session, reply = open_window(request, sessions, peer, phase="serving", owner=self.owner or None)
+            if session is None:
+                send(reply)
+                return
+            try:
+                self._release_page_slot(state)
+                if send(reply):
+                    hold_window(connection, session, sessions, stopping=lambda: self._ipc_closing or self.stop_event.is_set())
+            finally:
+                sessions.end(session)
             return
         try:
-            self._release_page_slot(state)
-            if send(reply):
-                hold_window(connection, opened[0], sessions, stopping=lambda: self._ipc_closing or self.stop_event.is_set())
-        finally:
-            sessions.end(opened[0])
+            name, params = page_params(request, PAGE_VERSION, peer)
+            with sessions.call(request["page"]) as session:
+                response = self._dispatch_ipc_response(
+                    connection, line, request_id=request.get("id"), method=name,
+                    peer_pid=state.peer_pid, response_version=PAGE_VERSION,
+                    handler=lambda: page_reply(request, PAGE_VERSION, lambda: run_page_call(
+                        name, params, session=session, sessions=sessions, methods=self._page_catalog(),
+                        owner=self.owner or None, actor=None,
+                        handle=lambda method, bound: self._page_handle(request, method, bound),
+                    )),
+                )
+                if response is not None:
+                    send(response)
+        except DaemonRequestError as error:
+            send(page_failure(request, PAGE_VERSION, error))
 
     def _release_page_slot(self, state) -> None:
         with self._ipc_clients_lock:
@@ -115,15 +89,6 @@ class PageServingMixin:
         if method == "message.send" and isinstance(request_id, str) and request_id and "idempotencyKey" not in params:
             params = {**params, "idempotencyKey": DirectSendKey.implicit(request_id, request_id)}
         return self._timed_handle(method, params, _trusted_message_origin="ipc")
-
-
-def _require_same_user(state) -> None:
-    if state is None or not same_user_peer(state.subscription_peer):
-        raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "a page needs a same-user local connection")
-
-
-def _raise(error: Exception) -> Any:
-    raise error
 
 
 __all__ = ["PageServingMixin"]
