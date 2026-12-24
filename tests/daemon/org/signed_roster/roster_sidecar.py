@@ -102,7 +102,9 @@ class RosterSidecar:
 
 
 def table(root, role="authority", **fields):
-    return SimpleNamespace(tailnet_id=root, role=role, closed=False, member_ready=True, revision=1, **fields)
+    return SimpleNamespace(
+        tailnet_id=root, role=role, closed=False, member_ready=True, revision=1, authority_device_ids=("a",), **fields,
+    )
 
 
 def signed_rosters(app, label="owner-1"):

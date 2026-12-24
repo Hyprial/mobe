@@ -294,7 +294,6 @@ def test_with_several_managing_devices_only_the_member_is_accepted(network):
     assert manager.log == member.log == []
 
     manager.service.set_authorities(manager.target, ("a",))
-    manager.renew()
     assert manager.cycle() == 1
     assert set(manager.read()[1]) == {"a", "b", "c"}
     time.sleep(5.0)
