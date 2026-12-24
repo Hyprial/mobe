@@ -6,6 +6,13 @@
 #   pid after the program ended could describe a stranger.
 # - No process group or session field appears here: whether the pid that hc
 #   reports leads its own group is not measured yet.
+# To settle once step 0 has chosen a mechanism (this interface is provisional):
+# - mark a launch when it starts, and capture its birth marker there;
+# - give end() the launch, so a container can be ended as a whole;
+# - keep time back for the second look;
+# - end processes that were started while the others were being ended;
+# - forget finished launches, and store the birth identity so that a check is
+#   still possible after a daemon restart.
 """Values and the mechanism port for processes a finished terminal left behind."""
 
 from __future__ import annotations
@@ -13,6 +20,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
+
+
+def is_identity_text(value: object) -> bool:
+    """Whether ``value`` can name a launch or a birth: text that is not blank."""
+    return isinstance(value, str) and bool(value.strip())
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,7 +37,8 @@ class LaunchIdentity:
 
     @property
     def complete(self) -> bool:
-        return bool(self.launch_id and self.birth_marker) and type(self.pid) is int and self.pid > 0
+        return (is_identity_text(self.launch_id) and is_identity_text(self.birth_marker)
+                and type(self.pid) is int and self.pid > 0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,7 +49,7 @@ class LeftoverProcess:
     birth_marker: str
 
     def __post_init__(self) -> None:
-        if type(self.pid) is not int or self.pid <= 0 or not self.birth_marker:
+        if type(self.pid) is not int or self.pid <= 0 or not is_identity_text(self.birth_marker):
             raise ValueError("a leftover process needs a pid and its birth marker")
 
 
@@ -49,7 +62,8 @@ class LeftoverState(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class LeftoverResult:
-    """``processes`` holds what was ended for ENDED and what survived for ALIVE."""
+    """``processes``: ended for ENDED, survivors for ALIVE, and for UNKNOWN
+    what the first look found when the end could not be confirmed."""
 
     state: LeftoverState
     processes: tuple[LeftoverProcess, ...] = ()
