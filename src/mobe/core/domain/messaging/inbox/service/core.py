@@ -12,6 +12,7 @@ from mobe.core.domain.messaging.inbox.contracts.api  import (
     DeliveryTransport,
     InboxMessage,
     SubmissionResult,
+    first_custodian,
 )
 from mobe.core.domain.messaging.inbox.links.pull  import (
     DEFAULT_HOLD_TTL_MS,
@@ -831,10 +832,7 @@ class InboxServiceCoreMixin:
     def _attempt_custody(self, message: InboxMessage) -> str | None:
         if message.direct_user or message.reply_device is not None:
             return None
-        for mailbox in self._transport.online_mailboxes():
-            if self._transport.transfer_custody(mailbox, message):
-                return mailbox
-        return None
+        return first_custodian(self._transport, message)
     def _defer_outbox(self, message: InboxMessage, now_ms: int) -> None:
         """Park an offline recipient's row for a bounded recheck, not its TTL.
 
