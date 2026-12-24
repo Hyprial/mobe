@@ -48,7 +48,7 @@ from .harness import (
     RunScope, RunState, SessionFileAmbiguous, SessionFileError, SessionFileNotFound,
     SessionFileOutsideCwd, SteerRejected, SteerUnknown, TurnClient, TurnClientFactory,
     TurnCompletedObserver, TurnFailureSpecObserver, TurnStartedObserver,
-    WorkerAuthorityPolicy, WorkerChannel, claude_project_dir_name, concurrency,
+    MOBE_MESSAGE_TOOLS, WorkerAuthorityPolicy, WorkerChannel, claude_project_dir_name, concurrency,
     resolve_turn_timeout_seconds, summarize_stderr, worker_mcp_server_config,
     is_user_named_session, mark_user_named_session,
 )
@@ -117,6 +117,15 @@ from .inbox_watch import (
     backoff_ms,
 )
 from .model_projection import binding_directory, execution_directory, write_settings
+from .agent_terminal import (
+    AgentActivity,
+    AgentBlocked,
+    AgentCommand,
+    AgentNotReady,
+    AgentTerminalError,
+    AgentTerminalState,
+    AgentTerminals,
+)
 from .member_terminal import MemberTerminalKey, ObservedTerminal, TerminalEvidence
 from .observation import (
     AgentDirectoryNotice,
@@ -537,6 +546,13 @@ __all__ = [
     "is_adapter_platform",
     "is_adapter_provider",
     "split_legacy_launch_rows",
+    "AgentActivity",
+    "AgentBlocked",
+    "AgentCommand",
+    "AgentNotReady",
+    "AgentTerminalError",
+    "AgentTerminalState",
+    "AgentTerminals",
     "MemberTerminalKey",
     "ObservedTerminal",
     "TurnRoute",
@@ -790,7 +806,7 @@ __all__ = [
     "RunScope", "RunState", "SessionFileAmbiguous", "SessionFileError", "SessionFileNotFound",
     "SessionFileOutsideCwd", "SteerRejected", "SteerUnknown", "TurnClient", "TurnClientFactory",
     "TurnCompletedObserver", "TurnFailureSpecObserver", "TurnStartedObserver",
-    "WorkerAuthorityPolicy", "WorkerChannel", "claude_project_dir_name", "concurrency",
+    "MOBE_MESSAGE_TOOLS", "WorkerAuthorityPolicy", "WorkerChannel", "claude_project_dir_name", "concurrency",
     "is_user_named_session", "mark_user_named_session",
     "resolve_turn_timeout_seconds", "summarize_stderr", "worker_mcp_server_config",
     "AGY_EFFORTS", "ANTHROPIC_BASE_URL_ENV", "CLAUDE_AUTO_COMPACT_WINDOW_ENV",

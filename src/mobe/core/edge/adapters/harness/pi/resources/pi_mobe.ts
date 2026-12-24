@@ -94,7 +94,7 @@ export default function (pi: ExtensionAPI, observer?: BridgeObserver, request = 
     }
   }
 
-  if (!observer && identityFromEnv() !== null) {
+  if (!observer && !process.env.MOBE_PI_TERMINAL && identityFromEnv() !== null) {
     pi.registerTool({
       name: "harness_route",
       label: "Choose a cell connection",

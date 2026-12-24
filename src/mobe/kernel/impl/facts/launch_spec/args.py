@@ -6,8 +6,8 @@ all public and private symbols on the package facade.
 
 Decision record (hc-only step 2, #2463, 2026-12-24):
 - ``permissions`` is the one internal switch for member terminals.  Its default,
-  None, is off: the result is exactly what the stored arguments give.  No caller
-  passes it yet.
+  None, is off: the result is exactly what the stored arguments give.
+- ``auto`` is the default of a Claude member: Claude judges each step itself (#2464).
 - ``ask`` keeps the questions, ``no-ask-any`` runs every tool, ``no-ask-listed``
   runs only the member's listed tools, and reading files in its folder, and
   refuses the rest.
@@ -329,8 +329,9 @@ def _reject_unsupported_option(harness: str, key: str) -> None:
     )
 
 
-_TERMINAL_PERMISSIONS = frozenset({"ask", "no-ask-any", "no-ask-listed"})
+_TERMINAL_PERMISSIONS = frozenset({"auto", "ask", "no-ask-any", "no-ask-listed"})
 _PERMISSION_ARGS: dict[tuple[str, str], tuple[str, ...]] = {
+    ("claude", "auto"): ("--permission-mode", "auto"),
     ("claude", "ask"): (),
     ("codex", "ask"): (),
     ("pi", "ask"): (),

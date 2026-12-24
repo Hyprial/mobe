@@ -33,8 +33,9 @@ put. Once agent.create accepts it, a later launch failure retains the setting.
 
 Pi approve is an explicit directory-bound launch approval, retained with cwd
 in desired state for automatic restoration, not a one-shot permission. False
-refuses before mutation even with stored --approve; omission preserves legacy
-callers. The existing argument merge and Pi project guard remain authoritative.
+refuses before mutation even with stored --approve; omission approves the folder
+of an interactive member (#2464), but not a saved folder that now leads elsewhere,
+and changes nothing for a headless one. The existing argument merge and Pi project guard remain authoritative.
 
 2026-12-03 A8: a harness-related start failure reaches the caller as a
 neutral code plus ``data.harness``, and ``agent.start`` is the only method
@@ -243,7 +244,8 @@ class _AgentStartMixin:
         if cwd is None:
             cwd = self._agent_session_domains.agent.resolve_workspace_path(name)
         exclude_stored_pi_approval = False
-        if harness == "pi" and (retained is not None or params.get("approve") is True):
+        if harness == "pi" and (retained is not None or params.get("approve") is True
+                                or not headless and requested_cwd is not None):
             try:
                 canonical_cwd = Path(cwd).resolve(strict=True)
             except (OSError, RuntimeError) as error:
@@ -271,7 +273,8 @@ class _AgentStartMixin:
         args = list(params.get("args", inherited))
         if exclude_stored_pi_approval and ("args" not in params or requested_cwd is None):
             args = [arg for arg in args if arg != "--approve"]
-        if params.get("approve") is True and "--approve" not in args:
+        chosen = harness == "pi" and not headless and not (exclude_stored_pi_approval and requested_cwd is None)
+        if (params.get("approve") is True or chosen) and "--approve" not in args:
             args.append("--approve")
         if session_ref is None and retained is not None:
             session_ref = retained.session_ref

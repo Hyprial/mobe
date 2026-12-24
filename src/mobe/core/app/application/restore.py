@@ -299,6 +299,7 @@ class _RestoreMixin:
                 spec.args,
                 ignore_stored=False,
                 reject_invalid=False,
+                **({"interactive_cwd": spec.cwd} if spec.harness == "pi" and not spec.headless else {}),
             )
             merged.append(spec if args == spec.args else replace(spec, args=args))
         return tuple(merged)
@@ -863,6 +864,9 @@ class _RestoreMixin:
         reset_start_failures(self.state_dir)
         self._start_maintenance_scheduler()
         self._resume_agent_destroy_plans(destroy_plans)
+        from mobe.core.app.terminals.members import announce_unread
+
+        announce_unread(self)
         # #1803: PAC is restored, so a held graph can be aged and reminded.
         # Its own failure is logged and never undoes a finished restore.
         self._start_held_reminder()

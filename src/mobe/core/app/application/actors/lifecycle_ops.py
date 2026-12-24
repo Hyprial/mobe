@@ -670,6 +670,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             spec.args,
             ignore_stored=params.get("ignoreStoredHarnessArgs") is True,
             **({"exclude_stored_pi_approval": True} if exclude_stored_pi_approval else {}),
+            **({"interactive_cwd": spec.cwd} if harness == "pi" and not spec.headless else {}),
         )
         if expected_entity_token is not None and (registered_agent is None or registered_agent.entity_token != expected_entity_token):
             raise DaemonRequestError(ipc_errors.AGENT_INCARNATION_MISMATCH, "Agent changed before fenced start")

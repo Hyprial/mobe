@@ -1,6 +1,13 @@
-"""Effective harness arguments shared by explicit start and restore."""
+"""Effective harness arguments shared by explicit start, restore and cell members.
+
+``interactive_cwd`` is the folder of a member that runs in a terminal. Pi then gets ``--approve`` by default (#2464),
+because nobody may be there to approve the folder. A folder that now leads elsewhere is left out, except the
+workspace mobe made for the agent, which Pi's own project guard checks.
+"""
 
 from __future__ import annotations
+
+from pathlib import Path
 
 from mobe.identity import Agent
 from mobe.kernel import (
@@ -45,6 +52,7 @@ class _HarnessArgsLifecycleMixin:
         ignore_stored: bool,
         reject_invalid: bool = True,
         exclude_stored_pi_approval: bool = False,
+        interactive_cwd: str | None = None,
     ) -> tuple[tuple[str, ...], Agent | None, tuple[str, ...]]:
         registered = self.agents.current(name)
         available = () if registered is None else registered.args_for(harness)
@@ -54,6 +62,9 @@ class _HarnessArgsLifecycleMixin:
         merged = merge_harness_launch_args(
             stored, explicit, harness=harness, validate=False
         )
+        if (harness == "pi" and interactive_cwd is not None and not exclude_stored_pi_approval
+                and "--approve" not in merged and self._pi_folder_unchanged(name, interactive_cwd)):
+            merged = (*merged, "--approve")
         if not managed_harness_args_supported(harness):
             # dsh and test doubles keep their own command line; only the
             # managed harnesses have a phase-one argument policy.
@@ -65,6 +76,14 @@ class _HarnessArgsLifecycleMixin:
                 raise harness_args_invalid(harness, error) from error
             validated = merged
         return validated, registered, available
+
+    def _pi_folder_unchanged(self, name: str, cwd: str) -> bool:
+        try:
+            if str(Path(cwd).resolve(strict=True)) == cwd:
+                return True
+            return str(self._agent_session_domains.agent.resolve_workspace_path(name)) == cwd
+        except (OSError, RuntimeError):
+            return False
 
 
 __all__ = ["_HarnessArgsLifecycleMixin", "harness_args_invalid"]

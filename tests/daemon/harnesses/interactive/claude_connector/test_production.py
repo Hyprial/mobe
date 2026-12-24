@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import pytest
 
+from mobe.core.app.terminals.client import TerminalStatus
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness import HarnessLauncher
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
@@ -29,9 +30,39 @@ class Supervisor:
         self.launches = []
         self.removed = []
         self.status = {}
+        self.watchers = []
+        self.sent = []
 
     def member_status(self, observed):
         return self.status.get(observed.launch_id)
+
+    def member_records(self):
+        if self.rows is None:
+            return None
+        records = {}
+        for row in self.rows:
+            if row.evidence is TerminalEvidence.LIVE:
+                state, kind, since = self.status.get(row.launch_id, (None, None, None))
+                records[row.key] = SimpleNamespace(address=row.ref, state='live', status_ms=since,
+                                                   status=TerminalStatus(state, kind) if state else None)
+        return records
+
+    def watch(self, changed):
+        self.watchers.append(changed)
+        return lambda: self.watchers.remove(changed)
+
+    def report(self, launch_id, state, kind=None, since=1):
+        self.status[launch_id] = (state, kind, since)
+        for changed in tuple(self.watchers):
+            changed(None)
+
+    def require_client(self):
+        return self
+
+    def terminal_send(self, address, text):
+        live = [row for row in self.rows if row.ref == address and row.evidence is TerminalEvidence.LIVE]
+        assert len(live) == 1 and self.status[live[0].launch_id][0] != 'blocked'
+        self.sent.append((address, text))
 
     def observe_existing_member(self, observed):
         assert observed in self.rows
@@ -74,7 +105,7 @@ def rig(tmp_path_factory, authority):
     desired = DesiredStateStore(tmp_path / 'state' / 'desired.json')
     app = SimpleNamespace(
         agents=SimpleNamespace(require=lambda _: SimpleNamespace(agent_id='durable-id', is_main=False),
-                               find_destroy_plan=lambda _: None),
+                               get=lambda _: None, find_destroy_plan=lambda _: None),
         _agent_address=lambda name, owner=None: name,
         desired_state=desired, state_dir=tmp_path / 'state', mobe_home=tmp_path, epoch='epoch',
         _member_terminal_bindings={}, _agent_liveness=SimpleNamespace(binding=lambda _: None),
@@ -114,28 +145,33 @@ def test_fresh_adopt_then_fenced_exit(rig):
     argv, kwargs = rig.host.launches[0]
     assert kwargs['agent_id'] == 'durable-id' and kwargs['member'] == 'editor' and kwargs['keep'] is False
     assert argv[argv.index('--session-id') + 1] == process.session_ref
+    assert argv[argv.index('--permission-mode') + 1] == 'auto' and kwargs['cwd'] == str(Path(rig.spec.cwd).resolve())
     assert kwargs['env']['MOBE_WORKER_ACTOR'] == 'agent:owner:node:worker'
     cfg = Path(argv[argv.index('--mcp-config') + 1])
     args = json.loads(cfg.read_bytes())['mcpServers']['mobe']['args']
-    relay = Path(args[args.index('--member-relay') + 1])
-    assert not relay.exists() and process._current() is None
+    assert args[2:] == ['agent-channel', '--actor', 'agent:owner:node:worker', '--session-ref', process.session_ref]
+    assert not process.dispatch_ready and process._current() is None
     durable = replace(rig.spec, session_ref=process.session_ref)
     assert rig.desired.confirm_harness_lifecycle(request.attempt_token, provenance.resource_token, durable)
-    assert process.running and relay.exists() and process._current() == process.binding
+    assert process.running and process.dispatch_ready and process._current() == process.binding
     facts = process.read_run_facts()
     assert facts.known is False and facts.terminal_observed and facts.terminal_status is None
     rig.host.status[process.observed.launch_id] = ('blocked', 'auth', 74)
     facts = process.read_run_facts()
     assert (facts.terminal_status, facts.terminal_status_kind, facts.terminal_status_since_ms) == ('blocked', 'auth', 74)
+    for state, count in (('working', 1), ('idle', 0), ('done', 0), ('error', 0)):
+        rig.host.status[process.observed.launch_id] = (state, None, 80)
+        facts = process.read_run_facts()
+        assert facts.known and facts.running and (facts.open_count, facts.since_ms) == (count, 80)
     connector.close()
     assert process.read_run_facts().terminal_status is None
-    assert cfg.exists() and not relay.exists() and not rig.host.removed
+    assert cfg.exists() and not rig.host.removed
     next_connector, restarted = rig.boot()
     adopted = restarted.start(durable)
-    assert len(rig.host.launches) == 1 and relay.exists() and adopted.session_ref == process.session_ref
+    assert len(rig.host.launches) == 1 and adopted.session_ref == process.session_ref
     rig.host.rows = (replace(rig.host.rows[0], evidence=TerminalEvidence.PROGRAM_ENDED),)
     assert not adopted.running
-    assert not cfg.exists() and not relay.exists()
+    assert not cfg.exists()
     assert rig.desired.load().harnesses == (replace(durable, status='stopped'),)
     assert not next_connector.automatic_restore_allowed(durable)
     assert [r.evidence for r in rig.host.removed] == [TerminalEvidence.PROGRAM_ENDED]
@@ -199,75 +235,77 @@ def _pi_launch_inputs(rig, tmp_path):
     return spec, context
 
 
-def test_pi_member_launch_reports_over_private_ipc_and_survives_adoption(rig, tmp_path):
-    from mobe.core.edge.api.mcp.unix import UnixDaemonConnection
-    from tests.daemon.harnesses.interactive.member_channel.test_reports import CAPS, END, HELLO, START
-
+def test_pi_member_launch_survives_adoption(rig, tmp_path):
     spec, context = _pi_launch_inputs(rig, tmp_path)
     spec = replace(spec, session_ref='pi-session-' + uuid4().hex * 2)
     rig.desired.upsert_harness(spec)
     connector, launcher = rig.boot('pi', context)
     process = launcher.start(spec)
     argv, launch = rig.host.launches[0]
-    assert argv[2] == 'run-tui' and json.loads(argv[-1])['requireExistingSession']
-    config_file = Path(launch['env']['MOBE_PI_MEMBER_CONFIG'])
-    config = json.loads(config_file.read_bytes())
-    assert config['reportToken'] not in repr((argv, launch))
+    options = json.loads(argv[-1])
+    assert argv[2] == 'run-tui' and options['requireExistingSession']
+    assert [Path(path).name for path in options['additionalExtensionPaths']][0] == 'pi_mobe.ts'
+    assert 'MOBE_PI_MEMBER_CONFIG' not in launch['env'] and launch['env']['MOBE_PI_TERMINAL'] == '1'
     assert launch['env']['MOBE_WORKER_SESSION_REF'] == spec.session_ref
     assert launch['env']['PI_CODING_AGENT_DIR'] == str(context.roots.native_root)
-    identity = {k: config[k] for k in ('reportToken', 'member')}
-    identity.update(actor=process.worker_channel.actor, sessionRef=spec.session_ref, producerEpoch='pi-one')
-    hello = {k: config[k] for k in ('channelBuildVersion', 'channelProtocolVersion')}
-    hello['capabilities'] = CAPS
-    request = UnixDaemonConnection(Path(config['relay']))._request_sync
-    epoch = {'daemonEpoch': request(HELLO, dict(identity, **hello), None)['daemonEpoch']}
-    assert request(START, dict(identity, **epoch, reportId='one'), None)['ok']
+    directory = process.directory
     connector.close()
-    assert config_file.exists()
+    assert directory.exists()
     replacement, launcher = rig.boot('pi', context)
     adopted = launcher.start(spec)
     assert adopted.binding == process.binding and len(rig.host.launches) == 1
-    request(HELLO, dict(identity, **hello), None)
-    assert request(END, dict(identity, **epoch, reportIds=['one']), None)['turnCount'] == 1
     rig.host.rows = (replace(adopted.observed, evidence=TerminalEvidence.PROGRAM_ENDED),)
     assert not adopted.running and not replacement.automatic_restore_allowed(spec)
-    assert not config_file.exists()
+    assert not directory.exists()
 
 
-def test_completion_scope_follows_adopted_launch_and_changes_on_relaunch(rig):
-    from mobe import __version__
-    from mobe.kernel import CHANNEL_PROTOCOL_VERSION
+@pytest.mark.parametrize('text', ["You are member 'editor'.", None])
+@pytest.mark.parametrize('harness', ['claude', 'pi'])
+def test_the_start_text_follows_the_channel_text(rig, tmp_path, monkeypatch, harness, text):
+    from mobe.core.app.terminals import connector as module
 
-    def finish(process, *reports):
-        binding = process.binding
-        params = dict(actor=binding.actor, member=binding.member, sessionRef=binding.session_ref,
-                      producerEpoch='reporter')
-        carrier = process.relay.reports
-        hello = carrier.hello(dict(params, channelBuildVersion=__version__,
-                                   channelProtocolVersion=CHANNEL_PROTOCOL_VERSION))
-        assert hello['ready']
-        return carrier.turn_ended(dict(params, daemonEpoch=hello['daemonEpoch'], reportIds=list(reports)))
+    asked = []
 
-    spec = replace(rig.spec, session_ref=str(uuid4()))
+    def start_text(app, agent, member):
+        asked.append((agent.agent_id, member))
+        return text
+
+    monkeypatch.setattr(module, 'member_start_text', start_text)
+    spec, context = _pi_launch_inputs(rig, tmp_path) if harness == 'pi' else (rig.spec, None)
+    spec = replace(spec, session_ref=str(uuid4()))
     rig.desired.upsert_harness(spec)
-    connector, launcher = rig.boot()
-    first = launcher.start(spec)
-    original = finish(first, 'one', 'two')
-    assert original['turnCount'] == 2
-    connector.close()
+    _, launcher = rig.boot(harness, context)
+    launcher.start(spec)
+    argv, _ = rig.host.launches[0]
+    if harness == 'pi':
+        first, *rest = json.loads(argv[-1])['appendSystemPrompt']
+    else:
+        first, *rest = argv[argv.index('--append-system-prompt') + 1].split('\n\n')
+    assert 'harness_read' in first and rest == ([text] if text else [])
+    assert asked == [('durable-id', 'editor')]
 
-    _, resumed = rig.boot()
-    adopted = resumed.start(spec)
-    assert adopted.binding.launch_id == first.binding.launch_id
-    assert finish(adopted, 'one') == original
 
-    live, = rig.host.rows
-    rig.host.rows = (replace(live, evidence=TerminalEvidence.HOST_LOST),)
-    assert not adopted.running
-    replacement = resumed.start(spec)
-    assert replacement.session_ref == first.session_ref
-    assert replacement.binding.launch_id != first.binding.launch_id
-    assert finish(replacement, 'one')['turnCount'] == 1
+@pytest.mark.parametrize('harness', ['claude', 'pi'])
+def test_a_member_with_unread_messages_gets_one_line_after_its_first_state(rig, tmp_path, harness):
+    from mobe.core.app.terminals.notices import NOTICE
+
+    spec, context = _pi_launch_inputs(rig, tmp_path) if harness == 'pi' else (rig.spec, None)
+    spec = replace(spec, session_ref=str(uuid4()))
+    rig.desired.upsert_harness(spec)
+    connector, launcher = rig.boot(harness, context)
+    connector.notices._pending = {'agent:owner:node:worker'}.__contains__
+    process = launcher.start(spec)
+    assert process.dispatch_ready
+    time.sleep(0.1)
+    assert rig.host.sent == []
+    rig.host.report(process.observed.launch_id, 'idle')
+    deadline = time.monotonic() + 5
+    while not rig.host.sent and time.monotonic() < deadline:
+        time.sleep(0.01)
+    rig.host.report(process.observed.launch_id, 'working')
+    rig.host.report(process.observed.launch_id, 'done')
+    time.sleep(0.1)
+    assert rig.host.sent == [(process.observed.ref, NOTICE)]
 
 
 def test_resume_host_loss_and_stale_exit(rig):
@@ -292,6 +330,32 @@ def test_resume_host_loss_and_stale_exit(rig):
     rig.host.rows = (replace(second, evidence=TerminalEvidence.PROGRAM_ENDED),)
     assert not replacement.running
     assert rig.desired.load().harnesses == (spec,)
+
+
+MESSAGE_RULES = [f'mcp__mobe__{name}' for name in (
+    'harness_read', 'harness_read_body', 'harness_reply', 'harness_ack', 'harness_send', 'harness_whoami',
+    'harness_targets', 'harness_progress', 'workflow_complete', 'workflow_fail')]
+
+
+@pytest.mark.parametrize('options,allow,deny', [
+    (None, ['mcp__mobe__harness_delegate', 'mcp__mobe__harness_admit_member'], []),
+    ({'allowedTools': ['Read'], 'disallowedTools': ['mcp__mobe__harness_send', 'Bash(rm:*)']},
+     ['Read'], ['mcp__mobe__harness_send', 'Bash(rm:*)']),
+    ({'allowedTools': ['Bash(mobe:*)', 'mcp__mobe__harness_delegate']}, ['Bash(mobe:*)', 'mcp__mobe__harness_delegate'], []),
+])
+def test_every_claude_start_adds_exactly_mobes_message_tools_to_its_rules(rig, options, allow, deny):
+    from mobe.core.runtime.harness.worker_channel import WorkerAuthorityPolicy
+
+    connector, _ = rig.boot()
+    authority = None if options is None else WorkerAuthorityPolicy(options, 1, 'policy')
+    channel = build_worker_channel(actor='agent:owner:node:worker', session_ref=str(uuid4()),
+                                   mobe_home=connector.app.mobe_home, state_dir=connector.app.state_dir, authority=authority)
+    connector(rig.spec, channel, None, {})
+    argv, _ = rig.host.launches[0]
+    settings = json.loads(Path(argv[argv.index('--settings') + 1]).read_text())
+    assert sorted(settings['permissions']['allow']) == sorted([*allow, *MESSAGE_RULES])
+    assert settings['permissions']['deny'] == deny
+    assert argv[argv.index('--permission-mode') + 1] == 'auto'
 
 
 def test_own_member_digest_uses_cell_name_env_and_launched_policy(rig, monkeypatch):
