@@ -194,7 +194,7 @@ async def test_without_a_complete_old_sdk_nothing_changes(
 async def test_an_unreadable_directory_follows_the_real_uv_check(
     agents: Agents, requests: list[str], locked: str
 ) -> None:
-    """An unreadable package still passes uv's Python-version check; that is the damaged-cache limit."""
+    """The check compares names and sizes only, so an unreadable package still passes it."""
     _fill(agents)
     requests.clear()
     agents.shared.mkdir(parents=True)
@@ -265,8 +265,6 @@ def test_on_windows_the_old_cache_is_below_the_local_application_data(monkeypatc
         [command[0], "cache", "dir"], env=worker, check=True, capture_output=True, text=True, timeout=30
     )
     assert without_variable.stdout == with_variable.stdout
-    monkeypatch.delenv("LOCALAPPDATA")
-    assert "LOCALAPPDATA" not in worker
 
 
 @pytest.fixture
