@@ -166,16 +166,16 @@ def test_the_command_pins_the_workers_system_config(
     uv = _uv_with_system_config(rig, xdg_root if prefer_xdg else etc_root)
     mirror = Index(write_wheel(tmp_path))
     try:
-        system = _write_uv_config(xdg_root if prefer_xdg else etc_root, f'default-index = "{rig.index.url}"\n')
+        system = _write_uv_config(xdg_root if prefer_xdg else etc_root, f'[[index]]\nurl = "{rig.index.url}"\ndefault = true\n')
         if prefer_xdg:
-            _write_uv_config(etc_root, f'default-index = "{mirror.url}"\n')
+            _write_uv_config(etc_root, f'[[index]]\nurl = "{mirror.url}"\ndefault = true\n')
         monkeypatch.setattr(
             sdk_cache, "_POSIX_UV_CONFIG_FILES",
             (xdg_root / "uv" / "uv.toml", etc_root / "uv" / "uv.toml"), raising=False,
         )
         user_env = rig.environment("user")
         user_env.pop("UV_DEFAULT_INDEX")
-        _write_uv_config(Path(user_env["XDG_CONFIG_HOME"]), f'default-index = "{mirror.url}"\n')
+        _write_uv_config(Path(user_env["XDG_CONFIG_HOME"]), f'[[index]]\nurl = "{mirror.url}"\ndefault = true\n')
         real = rig.client(uv=uv).command
 
         _, line = sdk_cache.sdk_not_downloaded_text(real, windows=False).split("\n")
