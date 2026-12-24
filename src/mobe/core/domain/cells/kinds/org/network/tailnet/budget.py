@@ -2,7 +2,8 @@
 
 Inside it, waiting for a missing seat (``not-a-member`` / ``not-invited``) has
 its own shorter limit, ``SEAT_WAIT_SECONDS``.  One limit covers every space of
-the join and starts at the first such refusal.  A seat came within 7.9 s in ten
+the join and starts at the first such refusal; from then on every OrgFS attempt
+and wait of the join ends within it, whatever the later answer is.  A seat came within 7.9 s in ten
 real rejoins on one machine; real networks are slower, and a refusal that comes
 too early costs the user a new invitation and a new data directory.
 """
@@ -39,12 +40,23 @@ class JoinBudget:
         self.seat_deadline: float | None = None
 
     def seat_wait(self, refusal: Refusal | None, maximum: float) -> float:
-        """``maximum``, cut to what is left of the seat wait after ``not-invited``."""
-        if not _not_invited(refusal):
-            return maximum
+        """``maximum``, cut to what is left of the seat wait once it has started."""
         if self.seat_deadline is None:
+            if not _not_invited(refusal):
+                return maximum
             self.seat_deadline = self.clock() + SEAT_WAIT_SECONDS
         return max(0.0, min(maximum, self.seat_deadline - self.clock()))
+
+    def seat_spent(self) -> bool:
+        return self.seat_deadline is not None and self.clock() >= self.seat_deadline
+
+    def seat_timeout(self, leg: str) -> dict[str, Any]:
+        """Details of the lifecycle wait timeout, for an attempt with no time left."""
+        return {"message": "OrgFS lifecycle wait timed out", "leg": leg, "budgetSeconds": SEAT_WAIT_SECONDS}
+
+    def kept_refusal(self, roster: RefusalT | None, seat: RefusalT | None) -> RefusalT | None:
+        """The refusal to report when the join budget ends, rather than its timeout."""
+        return roster or (seat if _not_invited(seat) else None)
 
     def answer(self, kept: RefusalT | None, error: RefusalT) -> RefusalT:
         """``kept`` while it is ``not-invited`` and its attempt is still cleaning up."""

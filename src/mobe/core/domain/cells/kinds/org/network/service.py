@@ -746,8 +746,8 @@ class OrgNetworkService(TailnetLifecycle):
             try:
                 return budget.remaining(leg, maximum)
             except OrgNetworkError:
-                if roster_error is not None:
-                    raise roster_error from None
+                if kept := budget.kept_refusal(roster_error, seat_error):
+                    raise kept from None
                 raise
 
         while True:
@@ -756,8 +756,8 @@ class OrgNetworkService(TailnetLifecycle):
             if self._join_timeout_seconds > 0 and (timeout is not None or kept_error is not None):
                 space_remaining = max(0.0, deadline - time.monotonic())
                 space_remaining = budget.seat_wait(seat_error, space_remaining) if budget else space_remaining
-                if space_remaining == 0 and kept_error is not None:
-                    raise kept_error
+                if space_remaining == 0 and (kept_error is not None or budget is not None and budget.seat_spent()):
+                    raise kept_error or OrgFsError("unavailable", budget.seat_timeout(leg))
                 timeout = space_remaining if timeout is None else min(timeout, space_remaining)
             try:
                 self._fs.join(space_id) if timeout is None else self._fs.join(space_id, timeout=timeout)
@@ -792,8 +792,10 @@ class OrgNetworkService(TailnetLifecycle):
                 if budget is not None:
                     wait = remaining(wait)
                 self._sleep(wait)
+                if budget is not None and budget.seat_spent():
+                    raise error
                 if awaiting_seat and time.monotonic() >= deadline:
-                    budget.remaining(leg)
+                    remaining()
                     raise error
 
     def _publish_into(self, org: str) -> bool:

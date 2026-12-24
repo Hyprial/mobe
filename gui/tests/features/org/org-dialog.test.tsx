@@ -880,11 +880,11 @@ describe('the organisation dialog: join', () => {
     try {
       await act(async () => { fireEvent.submit(field); });
       await act(async () => vi.advanceTimersByTimeAsync(4999));
-      expect(within(dialog).queryByText('正在等组织所有者的设备确认…')).toBeNull();
+      expect(within(dialog).queryByText('正在加入，可能要等组织所有者的设备确认…')).toBeNull();
       await act(async () => vi.advanceTimersByTimeAsync(1));
-      expect(within(dialog).getByText('正在等组织所有者的设备确认…')).toBeVisible();
+      expect(within(dialog).getByText('正在加入，可能要等组织所有者的设备确认…')).toBeVisible();
       await act(async () => { resolveJoin?.(joinResult('group-x')); });
-      expect(within(dialog).queryByText('正在等组织所有者的设备确认…')).toBeNull();
+      expect(within(dialog).queryByText('正在加入，可能要等组织所有者的设备确认…')).toBeNull();
     } finally {
       vi.useRealTimers();
     }
@@ -901,7 +901,7 @@ describe('the organisation dialog: join', () => {
       await act(async () => vi.advanceTimersByTimeAsync(2000));
       await act(async () => { resolveJoin?.(joinResult('group-x')); });
       await act(async () => vi.advanceTimersByTimeAsync(5000));
-      expect(within(dialog).queryByText('正在等组织所有者的设备确认…')).toBeNull();
+      expect(within(dialog).queryByText('正在加入，可能要等组织所有者的设备确认…')).toBeNull();
     } finally {
       vi.useRealTimers();
     }

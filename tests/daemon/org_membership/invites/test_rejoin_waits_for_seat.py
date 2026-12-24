@@ -491,3 +491,70 @@ def test_rejoin_waits_out_cleanup_reported_by_the_real_lifecycle(monkeypatch, tm
     finally:
         cleaning.clear()
         invitee.close()
+
+
+def test_rejoin_resumes_after_the_seat_limit_cuts_a_blocked_acl_attempt(monkeypatch, tmp_path, owner_org):
+    """An ACL attempt cut by the seat limit is discarded, so the same link and home resume."""
+    owner_org.membership._fixture_grants.clear()
+    authority = owner_org.runtime.facade
+    directory, acl = owner_org.directory_id, owner_org.acl_id
+    user = f"user:{INVITEE}"
+    authority.invite(directory, user, "rw")
+    authority.invite(acl, user, "ro")
+    authority.remove_member(acl, user)
+    authority.remove_member(directory, user)
+
+    old_dev = member(INVITEE, "node-acl-cut-old")
+    old_dev["state"] = "tombstone"
+    old_dev["address"] = ""
+    owner_org.membership.tailnets[directory]["members"]["node-acl-cut-old"] = old_dev
+
+    _fake_time(monkeypatch, clock := [4000.0])
+    invitee = InviteeNode(tmp_path, owner_org, node="node-acl-cut", join_timeout_seconds=30.0)
+    _allow_rejoin_after_tombstone(invitee.membership)
+    facade = invitee.runtime.facade
+    fill, real_join = invitee.runtime._fill_joined_space, facade.join
+    release = threading.Event()
+
+    def fake_sleep(seconds: float) -> None:
+        clock[0] += seconds
+        authority.invite(directory, user, "rw")
+        authority.invite(acl, user, "ro")
+
+    def join_then_age(space_id: str, **kwargs):
+        info = real_join(space_id, **kwargs)
+        if space_id == directory:
+            clock[0] = 4029.8
+        return info
+
+    def blocked_fill(space_id: str, holders):
+        if space_id == acl:
+            assert release.wait(10.0)
+        return fill(space_id, holders)
+
+    monkeypatch.setattr(facade, "join", join_then_age)
+    monkeypatch.setattr(invitee.runtime, "_fill_joined_space", blocked_fill)
+    try:
+        invitee.service = _service(invitee.runtime, invitee.home, invitee.membership, sleep=fake_sleep)
+        with pytest.raises(DaemonRequestError) as caught:
+            invitee.join()
+        assert caught.value.code == "unavailable"
+        assert caught.value.data["leg"] == "join-orgfs"
+        assert caught.value.data.get("reason") != "not-invited"
+        token_id = hashlib.sha256(decode_invite(owner_org.link).token.encode("utf-8")).hexdigest()
+        attempt_file = invitee.home / "org" / "join-attempts" / f"{token_id}.json"
+        assert attempt_file.exists()
+
+        release.set()
+        deadline = time.monotonic() + 5.0
+        while (invitee.runtime._spaces_root / acl).exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert not (invitee.runtime._spaces_root / acl).exists()
+
+        assert invitee.join()["org"] == ORG
+        assert not attempt_file.exists()
+        for space, mode in ((directory, "rw"), (acl, "ro")):
+            assert [m.mode for m in facade.members(space) if m.user == user] == [mode]
+    finally:
+        release.set()
+        invitee.close()

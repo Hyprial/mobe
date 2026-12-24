@@ -370,7 +370,7 @@ def test_both_spaces_share_one_seat_limit(monkeypatch, directory_refusals):
         service._join_with_retry("acl", await_reconciliation=True)
     assert caught.value is error
     assert sum(waits) == 30.0
-    assert calls[directory_refusals + 1] == ("acl", 30)
+    assert calls[directory_refusals + 1] == ("acl", 30 - directory_refusals * 0.5)
 
 
 @pytest.mark.parametrize("details", [{}, {"reason": "not-a-member"}])
@@ -557,3 +557,89 @@ def test_awaiting_seat_refusal_then_seat_arrives_succeeds(monkeypatch):
     service._join_with_retry("directory", await_reconciliation=True)
     assert calls == [("directory", 5.0), ("directory", 4.5), ("directory", 4.0)]
     assert waits == [0.5, 0.5]
+
+
+def _timed_service(monkeypatch, steps, *, space_timeout=100.0):
+    """A service whose OrgFS attempts take time and are cut at their timeout."""
+    from mobe.core.domain.cells.kinds.org.network import service as module
+    from mobe.core.domain.cells.kinds.org.network.tailnet.budget import JoinBudget
+
+    clock = [0.0]
+    calls = []
+    remaining_steps = iter(steps)
+
+    def join(space, *, timeout=None):
+        duration, error = next(remaining_steps)
+        calls.append((space, timeout))
+        if duration > timeout:
+            clock[0] += timeout
+            raise OrgFsError("unavailable", {
+                "message": "OrgFS lifecycle wait timed out", "leg": "join-orgfs", "budgetSeconds": timeout,
+            })
+        clock[0] += duration
+        if error is not None:
+            raise error
+
+    def sleep(seconds):
+        clock[0] += seconds
+
+    timer = SimpleNamespace(monotonic=lambda: clock[0])
+    monkeypatch.setattr(module, "time", timer)
+    service = object.__new__(OrgNetworkService)
+    service._join_budget = JoinBudget(clock=timer.monotonic)
+    service._join_timeout_seconds = space_timeout
+    service._fs = SimpleNamespace(join=join)
+    service._sleep = sleep
+    return service, calls, clock
+
+
+def test_blocking_acl_attempt_ends_with_the_seat_limit(monkeypatch):
+    steps = [(0, _not_invited()), (29.4, None), (100, None)]
+    service, calls, clock = _timed_service(monkeypatch, steps)
+    service._join_with_retry("directory", await_reconciliation=True)
+    with pytest.raises(OrgFsError) as caught:
+        service._join_with_retry("acl", await_reconciliation=True)
+    assert clock[0] == pytest.approx(30.0)
+    assert calls[-1] == ("acl", pytest.approx(0.1))
+    assert (caught.value.code, caught.value.details.get("reason")) == ("unavailable", None)
+
+
+def test_acl_is_not_attempted_when_the_seat_limit_is_used_up(monkeypatch):
+    service, calls, clock = _timed_service(monkeypatch, [(0, _not_invited()), (29.5, None)])
+    service._join_with_retry("directory", await_reconciliation=True)
+    with pytest.raises(OrgFsError) as caught:
+        service._join_with_retry("acl", await_reconciliation=True)
+    assert clock[0] == 30.0
+    assert [space for space, _timeout in calls] == ["directory", "directory"]
+    assert caught.value.code == "unavailable"
+    assert caught.value.details["leg"] == "join-orgfs"
+    assert "reason" not in caught.value.details
+
+
+def test_slow_refusals_end_thirty_seconds_after_the_first(monkeypatch):
+    error = _not_invited()
+    service, _calls, clock = _timed_service(monkeypatch, [(8, error)] * 20)
+    with pytest.raises(OrgFsError) as caught:
+        service._join_with_retry("directory", await_reconciliation=True)
+    assert caught.value is error
+    assert clock[0] == pytest.approx(38.0)
+
+
+def test_later_answer_stays_inside_the_seat_limit_and_is_reported(monkeypatch):
+    offline = OrgFsError("no-holder-online", {})
+    service, _calls, clock = _timed_service(monkeypatch, [(0, _not_invited())] + [(1, offline)] * 100)
+    with pytest.raises(OrgFsError) as caught:
+        service._join_with_retry("directory", await_reconciliation=True)
+    assert caught.value is offline
+    assert clock[0] == 30.0
+
+
+@pytest.mark.parametrize("space_timeout", [30, 0.75], ids=["budget-first", "simultaneous"])
+def test_not_invited_survives_the_end_of_the_join_budget(monkeypatch, space_timeout):
+    first, last = _not_invited(), _not_invited()
+    service, _calls, waits = _retry_service(monkeypatch, [first, last], elapsed=104.25)
+    service._join_timeout_seconds = space_timeout
+    with pytest.raises(OrgFsError) as caught:
+        service._join_with_retry("directory", await_reconciliation=True)
+    assert caught.value is last
+    assert waits == [0.5, 0.25]

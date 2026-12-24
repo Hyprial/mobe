@@ -475,7 +475,7 @@ def test_org_join_first_line_mentions_owner_wait_only_for_verified_invitation(
         return {"org": "group-acme", "spaceId": "space-1", "steps": []}
 
     monkeypatch.setattr(_cli_support, "_daemon_request", ok_daemon)
-    expected = f"正在加入组织；正在等组织所有者的设备确认，最多约 {MEMBERSHIP_BUDGETS['join-cli'].seconds:g} 秒。"
+    expected = f"正在加入组织，最多约 {MEMBERSHIP_BUDGETS['join-cli'].seconds:g} 秒；可能要等组织所有者的设备确认。"
     flags = ["--json"] if json_output else []
 
     verified = CliRunner().invoke(_cli_root_app, ["org", "join", "mobe://join#v4.example", *flags])
