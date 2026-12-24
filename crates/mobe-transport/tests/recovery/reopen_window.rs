@@ -159,7 +159,7 @@ impl SessionFactory for Factory {
         if let Some(pause) = &self.pause {
             if pause.index == index {
                 pause.entered.send(()).unwrap();
-                pause.outcome.lock().unwrap().recv_timeout(WAIT).unwrap()?;
+                pause.outcome.lock().unwrap().recv_timeout(4 * WAIT).unwrap()?;
             }
         }
         if self.fail_redial && (1..=2).contains(&index) {

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::session::ZenohSessionFactory;
-use crate::test_support::{names, owner_with_events, stop, TestFactory};
+use crate::test_support::{names, owner_with_events, stop, wait_for, TestFactory};
 use crate::{LockRole, Session, SessionFactory, TransportConfig};
 
 #[test]
@@ -254,50 +254,42 @@ impl SessionFactory for FlakyFactory {
 
 #[test]
 fn closed_is_reported_once_and_only_after_a_successful_native_close() {
-    let owner =
-        SessionOwner::with_factory(TransportConfig::default(), Arc::new(FlakyFactory)).unwrap();
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let sink_seen = Arc::clone(&seen);
-    owner.diagnostics().set_sink(Arc::new(move |event| {
-        if let TransportEvent::Diagnostic { name, .. } = event {
-            if name == "zenoh.session.closed" {
-                sink_seen.lock().unwrap().push(name);
-            }
-        }
-    }));
+    let (owner, seen) = owner_with_events(Arc::new(FlakyFactory));
     assert!(
         owner.close(Some(Duration::from_millis(50))).is_err(),
         "the injected native close failure is reported"
     );
-    assert!(
-        seen.lock().unwrap().is_empty(),
-        "a failed native close queues no closed event: {:?}",
-        seen.lock().unwrap()
-    );
+    owner.diagnostics().unavailable("marker", "between the closes");
     owner.close(Some(Duration::from_secs(5))).unwrap();
-    let diagnostics = Arc::clone(owner.diagnostics());
-    diagnostics.stop(Instant::now() + Duration::from_secs(5));
+    stop(&owner);
     assert_eq!(
-        seen.lock().unwrap().as_slice(),
-        ["zenoh.session.closed"],
-        "the retry reports the same session exactly once"
+        names(&seen),
+        [
+            "zenoh.session.opened",
+            "zenoh.diagnostic.unavailable",
+            "zenoh.session.closed"
+        ],
+        "closed is reported once, after the close that worked"
     );
 }
 
-struct OverdueSession;
+/// Its native close works, but only after the budget it was given.
+struct OverdueSession(Mutex<Sender<()>>);
 
 impl Session for OverdueSession {
     fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
+        self.0.lock().unwrap().send(()).unwrap();
         thread::sleep(deadline.unwrap() + Duration::from_millis(50));
         Ok(())
     }
 }
 
-struct OverdueFactory;
+struct OverdueFactory(Mutex<Sender<()>>);
 
 impl SessionFactory for OverdueFactory {
     fn open(&self, _config: &TransportConfig) -> TransportResult<Arc<dyn Session>> {
-        Ok(Arc::new(OverdueSession))
+        let closing = self.0.lock().unwrap().clone();
+        Ok(Arc::new(OverdueSession(Mutex::new(closing))))
     }
 
     fn close(
@@ -311,11 +303,23 @@ impl SessionFactory for OverdueFactory {
 
 #[test]
 fn close_succeeds_when_its_budget_ran_out_inside_a_native_close_that_worked() {
-    let (owner, seen) = owner_with_events(Arc::new(OverdueFactory));
-    let budget = Duration::from_millis(250);
-    let started = Instant::now();
-    assert_eq!(owner.close(Some(budget)), Ok(()));
-    assert!(started.elapsed() > budget, "the budget did not run out");
+    let (entered, in_native_close) = channel();
+    let (owner, seen) = owner_with_events(Arc::new(OverdueFactory(Mutex::new(entered))));
+    let closing = owner.clone();
+    let (send, answer) = channel();
+    thread::spawn(move || send.send(closing.close(Some(Duration::from_millis(250)))));
+    in_native_close.recv_timeout(Duration::from_secs(5)).unwrap();
+    let busy = owner.shared.inner.lock_poison();
+    wait_for("the event of the close that worked", || {
+        names(&seen).contains(&"zenoh.session.closed")
+    });
+    assert_eq!(
+        answer.recv_timeout(Duration::from_millis(250)),
+        Err(mpsc::RecvTimeoutError::Timeout),
+        "close waits for the owner lock although its budget has run out"
+    );
+    drop(busy);
+    assert_eq!(answer.recv_timeout(Duration::from_secs(5)), Ok(Ok(())));
     assert_eq!(owner.health().state, SessionState::Closed);
     stop(&owner);
     assert_eq!(names(&seen), ["zenoh.session.opened", "zenoh.session.closed"]);
