@@ -395,10 +395,13 @@ it('asks only for what the catalog lets this page read', async () => {
   expect(asked(e)).toEqual(['groups']);
 });
 
-it('never asks for groups on a connection nobody prepared, such as a phone on an older computer', async () => {
-  const d = daemon();
-  page(createConnectedGuiCapabilities(d.connection), { page: 'chat', conversationId: DIRECT });
-  expect(createConnectedGuiCapabilities(daemon({ methods: METHODS }).connection).watchGroupList).toBeUndefined();
+it('asks for groups on a connection nobody prepared, such as the phone, only where the watch is handed out', async () => {
+  const older = daemon({ methods: METHODS });
+  page(createConnectedGuiCapabilities(older.connection), { page: 'chat', conversationId: DIRECT });
+  expect(createConnectedGuiCapabilities(older.connection).watchGroupList).toBeUndefined();
+  const newer = daemon();
+  page(createConnectedGuiCapabilities(newer.connection), { page: 'chat', conversationId: DIRECT });
   await pass(3000);
-  expect(asked(d).some(name => name.includes('groups'))).toBe(false);
+  expect(asked(older).some(name => name.includes('groups'))).toBe(false);
+  expect(asked(newer).at(-1)).toContain('groups');
 });

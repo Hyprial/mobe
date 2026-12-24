@@ -671,11 +671,11 @@ describe('mobile-shell composition root', () => {
     }} />);
     await screen.findByText('ready');
     await waitFor(() => expect(opened).toHaveLength(1));
-    expect('groups' in opened[0]).toBe(asks);
     expect(watch !== undefined).toBe(asks);
     if (watch) {
       const notified = vi.fn();
       const stop = watch(notified);
+      await waitFor(() => expect(opened.at(-1)).toHaveProperty('groups', true));
       const frame = { type: 'reset', reason: 'open', seq: 1, epoch: 'e1', phase: 'serving' };
       await waitFor(() => {
         send(new TextEncoder().encode(`event: reset\ndata: ${JSON.stringify(frame)}\n\n`));
@@ -683,6 +683,7 @@ describe('mobile-shell composition root', () => {
       });
       stop();
     }
+    expect(opened.some(params => 'groups' in params)).toBe(asks);
     view.unmount();
   });
 
