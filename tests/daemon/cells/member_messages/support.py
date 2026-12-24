@@ -1,7 +1,8 @@
 """A daemon with real inbox rows and Agents whose members run in terminals.
 
 The cell snapshot is a stand-in: composing the real registry has its own timing,
-which must not decide a test.  Members are launch rows with the session ref the
+which must not decide a test.  Agents are therefore created before it is replaced.
+Members are launch rows with the session ref the
 daemon checks, so every request here passes the real session fence.
 """
 
@@ -29,9 +30,6 @@ class Cells:
         self.app._cell_actor_registry = SimpleNamespace(snapshot=self.snapshots.get)
 
     def agent(self, name: str) -> str:
-        if self.app.agents.get(name) is None:
-            self.app.handle("agent.create", {"name": name})
-        self.app._cell_actor_registry = SimpleNamespace(snapshot=self.snapshots.get)
         return str(self.app.agents.require(name).uri)
 
     def publish(self, name: str, entry: str | None, *members: str, connections: tuple = ()) -> None:
