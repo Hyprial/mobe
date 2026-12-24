@@ -75,6 +75,19 @@ def routes_for(
     app: Any, *, required_org: str | None = None, owner_devices: bool = False,
     space_id: str | None = None,
 ):
+    for org, view, local, members in local_rosters(
+        app, required_org=required_org, owner_devices=owner_devices, space_id=space_id,
+    ):
+        for row in members:
+            if (row["uid"] == local["uid"]) == owner_devices and row["deviceId"] != app.node_id:
+                yield Route(org, view, local, row)
+
+
+def local_rosters(
+    app: Any, *, required_org: str | None = None, owner_devices: bool = False,
+    space_id: str | None = None,
+):
+    """Include verified local seats even when there are no remaining peers."""
     uid = app._bound_inbox_uid()
     if not uid or not callable(getattr(app, "_dm_roster", None)):
         if required_org is not None:
@@ -138,9 +151,7 @@ def routes_for(
                 key=("owner-space", space.space_id),
                 deduplicate=True,
             )
-        for row in members:
-            if (row["uid"] == uid) == owner_devices and row["deviceId"] != app.node_id:
-                yield Route(org, view, local, row)
+        yield org, view, local, members
     if required_org is not None and not matched:
         _trace_route(app, "no_matching_org")
 
