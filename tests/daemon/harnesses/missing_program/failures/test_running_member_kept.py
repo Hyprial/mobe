@@ -3,7 +3,8 @@
 "Cannot be read counts as not running" may only lead to a refusal: never to a stopped or failed row, a removal or a
 stop. A start by hand reads the harness status before it looks for the program, so it ends there. A message leaves a
 running row alone. The lifecycle ensure is where the unread member is taken as not running, so it is driven on the
-app's own harness port; the whole resume is run too, for what its compensation undoes.
+app's own harness port. The whole resume is run too: with the status unreadable it ends at ``agent.bind``, which gets
+no answer, so it shows that nothing changes but not what the harness step's refusal would undo.
 """
 
 from __future__ import annotations
@@ -71,9 +72,8 @@ def test_nothing_about_the_member_changes(app, interactive_member, monkeypatch, 
         target = replace(app._lifecycle_spec(row), expected_entity_token=agent.entity_token)
         operation = replace(LifecycleOperation.resume(f"guard:{uuid4().hex}", target),
                             observed_entity_token=agent.entity_token)
-        with pytest.raises(RuntimeError) as refused:
+        with pytest.raises(RuntimeError):
             app._run_lifecycle_operation(operation)
-        print("resume refused with", getattr(refused.value, "code", None))
 
     assert app.desired_state.load().harnesses == rows
     assert [item.status for item in rows] == ["running"]

@@ -242,7 +242,8 @@ def test_provider_keys_never_reach_a_terminal(tmp_path: Path, provider: str) -> 
         _prepare(tmp_path, _spec(model_provider=provider))
 
     text = str(refused.value)
-    assert refused.value.code == "INTERACTIVE_PROVIDER_UNSUPPORTED" and f"provider {provider!r}" in text
+    assert refused.value.code == "INTERACTIVE_PROVIDER_UNSUPPORTED" and "the provider chosen for this start" in text
+    assert provider not in text
     assert "without --provider and --model" in text and "Magpie" not in text
     assert "mobe agent provider login agy --actor reviewer" in text
     assert not (tmp_path / "home" / ".gemini").exists()
