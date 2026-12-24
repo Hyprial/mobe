@@ -108,7 +108,7 @@ class _ProcessEventsBehavior:
         record.attempt_correlation_id = correlation_id
         generation = record.generation
         scheduled_version = self._version
-        self._start_inflight[correlation_id] = (key, record.spec.name)
+        self._start_inflight[correlation_id] = (key, record.spec.name, record.spec.harness)
         self._start_threads[correlation_id] = key
         if kind == "restore":
             self._restore_starts[correlation_id] = key

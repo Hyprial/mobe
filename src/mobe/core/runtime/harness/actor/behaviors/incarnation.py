@@ -48,7 +48,7 @@ class _IncarnationBehavior:
         return None
 
     def _init_start_tracking(self) -> None:
-        self._start_inflight: dict[str, tuple[str, str]] = {}
+        self._start_inflight: dict[str, tuple[str, str, str]] = {}
         self._late_processes: dict[str, HarnessProcessStarted] = {}
         self._start_stops: dict[str, str] = {}
         self._starts_being_saved: dict[str, list[FailHarnessLifecycleCommand]] = {}

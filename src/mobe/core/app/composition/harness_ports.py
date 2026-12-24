@@ -276,11 +276,10 @@ class HarnessPortClient:
         deadline = time.monotonic() + max(0.0, timeout)
         while True:
             left = set()
-            for key, name in self.actor._projection.starts_in_flight:
-                provider = key.partition(":")[0]
-                shown = f"{provider}:{name}"
+            for _key, name, kind in self.actor._projection.starts_in_flight:
+                shown = f"{kind}:{name}"
                 wanted = targets is None or not {name, shown}.isdisjoint(targets)
-                if wanted and harness in (None, provider):
+                if wanted and harness in (None, kind):
                     left.add(shown)
             if not left or time.monotonic() >= deadline:
                 return tuple(sorted(left))

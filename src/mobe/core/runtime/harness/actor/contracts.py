@@ -368,7 +368,7 @@ class HarnessProjection:
         self._rows: tuple[HarnessStatusProjection, ...] = ()
         self._last_errors: dict[str, str] = {}
         self._failed: frozenset[str] = frozenset()
-        self.starts_in_flight: frozenset[tuple[str, str]] = frozenset()
+        self.starts_in_flight: frozenset[tuple[str, str, str]] = frozenset()
         self._streaming: tuple[str, ...] = ()
         self._streaming_generations: tuple[tuple[str, int], ...] = ()
         self._session_refs: dict[tuple[str, str, str], str] = {}
