@@ -8,6 +8,7 @@ import pytest
 
 from mobe.core.app.application.netendpoints.org_admission import _AdmitFailure
 from mobe.core.app.application.netendpoints.reconciliation import roster_content
+from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.services.forwarding import ForwardingSidecarError
 from mobe.identity import ORG_META_DOC
 from tests.daemon.forwarding.membership.budgets.test_timeouts import fake_wire
@@ -55,8 +56,12 @@ def _answer(app, *replies):
     return calls
 
 
+def _content(app, root):
+    return roster_content.org_roster_devices(app, root)
+
+
 def _devices(app, root):
-    return {entry.row.device: entry for entry in roster_content.org_roster_devices(app, root)}
+    return {entry.row.device: entry for entry in _content(app, root).devices}
 
 
 def _child(app, root, name="group-child"):
@@ -84,7 +89,9 @@ def test_one_row_per_device(authority):
         app, root, query, extra=("node-z",), removed=("node-r",), signing=("node-b", "node-z"),
     )
     calls = _answer(app, evidence)
-    entries = roster_content.org_roster_devices(app, root)
+    content = _content(app, root)
+    entries = content.devices
+    assert (content.read, content.deleted) == ((root,), ())
 
     def row(node, owner, **fields):
         device = member(owner, node)
@@ -165,26 +172,43 @@ def test_spaces_that_prove_different_accounts_for_a_device_refuse(authority, mon
         _devices(app, root)
 
 
-def test_a_deleted_child_organization_and_its_grants_are_left_out(authority):
+def test_a_deleted_child_organization_is_reported_as_deleted(authority):
     app, root, _, query = authority
     child, _ = _child(app, root)
     _join_child(app, root, query, child)
     _set_meta(app, child, state="deleted")
     _answer(app, _evidence(app, root, query))
-    assert {e.row.spaces for e in _devices(app, root).values()} == {(root,)}
+    content = _content(app, root)
+    assert (content.read, content.deleted) == ((root,), (child,))
+    assert {entry.row.spaces for entry in content.devices} == {(root,)}
 
 
 def test_an_organization_of_another_network_is_left_out(authority):
     app, root, _, query = authority
     _create_bound_org(app, "group-other")
     _answer(app, _evidence(app, root, query))
-    assert {e.row.spaces for e in _devices(app, root).values()} == {(root,)}
+    content = _content(app, root)
+    assert (content.read, content.deleted) == ((root,), ())
 
 
-@pytest.mark.parametrize("damage", ["partial", "unreadable", "no-network", "wrong-parent", "refused", "unknown-grant"])
-def test_a_space_that_cannot_be_proven_refuses_the_whole_call(authority, monkeypatch, damage):
+def test_a_grant_for_an_unknown_space_is_ignored(authority):
+    app, root, _, query = authority
+    lost = deepcopy(query["grants"][0])
+    lost["decision"].update(spaceId="missing", inviteId="i-lost")
+    query["grants"].append(lost)
+    _answer(app, _evidence(app, root, query))
+    content = _content(app, root)
+    assert content.read == (root,)
+    assert [(e.row.spaces, e.admission) for e in content.devices if e.row.device == "node-b"] == [
+        ((root,), "i-node-b" + root)
+    ]
+
+
+@pytest.mark.parametrize("damage", ["partial", "unreadable", "no-network", "wrong-parent", "storage", "refused"])
+def test_a_child_that_cannot_be_proven_is_not_read(authority, monkeypatch, damage):
     app, root, _, query = authority
     child, _ = _child(app, root)
+    _join_child(app, root, query, child)
     fs = app._orgfs_runtime.facade
     if damage == "partial":
         _set_meta(app, child, state="partial")
@@ -194,15 +218,74 @@ def test_a_space_that_cannot_be_proven_refuses_the_whole_call(authority, monkeyp
         _set_meta(app, child, tailnetId=None)
     elif damage == "wrong-parent":
         _set_meta(app, child, parentSpaceId="missing")
-    elif damage == "refused":
-        monkeypatch.setattr(fs, "has_refused_space", lambda space_id=None: True)
+    elif damage == "storage":
+        read = fs.read_space_members
+
+        def failing(space_id):
+            if space_id == child:
+                raise OrgFsError("unavailable", {"spaceId": space_id})
+            return read(space_id)
+
+        monkeypatch.setattr(fs, "read_space_members", failing)
     else:
-        lost = deepcopy(query["grants"][0])
-        lost["decision"].update(spaceId="missing", inviteId="i-lost")
-        query["grants"].append(lost)
+        listed = fs.spaces
+        monkeypatch.setattr(fs, "spaces", lambda: tuple(s for s in listed() if s.space_id != child))
+    _answer(app, _evidence(app, root, query, removed=("node-r",)))
+    content = _content(app, root)
+    assert (content.read, content.deleted) == ((root,), ())
+    assert [(e.row.device, e.row.uid, e.row.spaces, e.row.state) for e in content.devices] == [
+        (app.node_id, f"u.{ALICE_UID}", (root,), "active"),
+        ("node-b", BOB_UID, (root,), "active"),
+        ("node-r", None, (), "removed"),
+    ]
+
+
+def test_a_damaged_root_space_still_yields_every_device(authority):
+    app, root, _, query = authority
+    app._orgfs_runtime.facade.write_text(root, ORG_META_DOC, "{")
+    _answer(app, _evidence(app, root, query, extra=("node-z",), removed=("node-r",)))
+    content = _content(app, root)
+    assert (content.read, content.deleted) == ((), ())
+    assert [(e.row.device, e.row.uid, e.row.spaces, e.row.state, e.admission) for e in content.devices] == [
+        (app.node_id, None, (), "active", None),
+        ("node-b", None, (), "active", "i-node-b" + root),
+        ("node-r", None, (), "removed", None),
+        ("node-z", None, (), "active", None),
+    ]
+
+
+@pytest.mark.parametrize("target", ["unrelated", "own"])
+def test_an_unreadable_admission_that_leaves_a_seat_unproven_unreads_the_space(authority, target):
+    app, root, acl, query = authority
+    dm_tests._second_device(app, query, root, root, acl)
+    record, = (app.mobe_home / "state/org/member-admit/invites").glob("*.json")
+    if target == "unrelated":
+        dm_tests._remove_device(query, "node-b")
+        record = record.with_name("another.json")
+    record.write_text("{")
+    _answer(app, _evidence(app, root, query, signing=()))
+    content = _content(app, root)
+    assert content.read == ((root,) if target == "unrelated" else ())
+
+
+def test_an_unread_space_is_warned_about_each_time_it_becomes_unreadable(authority, monkeypatch):
+    app, root, _, query = authority
+    child, _ = _child(app, root)
+    events = []
+    monkeypatch.setattr(app, "_log", lambda level, area, event, **fields: events.append((level, event, fields)))
     _answer(app, _evidence(app, root, query))
-    with pytest.raises(_AdmitFailure):
-        _devices(app, root)
+
+    def noted():
+        return [
+            (level, set(fields), fields["space"])
+            for level, event, fields in events if event == "org.roster.space-unreadable"
+        ]
+
+    warning = ("warn", {"space", "errorType"}, child)
+    for state, expected in (("partial", 1), ("partial", 1), ("active", 1), ("partial", 2), ("partial", 2)):
+        _set_meta(app, child, state=state)
+        assert (child in _content(app, root).read) is (state == "active")
+        assert noted() == [warning] * expected
 
 
 @pytest.mark.parametrize("change", ["member-role", "other-authority"])
@@ -242,24 +325,29 @@ def test_the_lease_is_not_part_of_the_comparison(authority):
     app, root, _, query = authority
     first = _evidence(app, root, query)
     _answer(app, first, first | {"leaseRemainingSeconds": 5})
-    assert len(_devices(app, root)) == 2
+    assert len(_content(app, root).devices) == 2
 
 
-def test_seats_that_change_between_readings_refuse(authority, monkeypatch):
+@pytest.mark.parametrize("change", ["seats-change", "first-reading-fails", "second-reading-fails"])
+def test_a_space_that_differs_between_the_readings_is_not_read(authority, monkeypatch, change):
     app, root, acl, query = authority
     _answer(app, _evidence(app, root, query))
     publish, readings = roster_content.published_seats, []
 
-    def removed_after_the_first(*args):
-        readings.append(publish(*args))
-        if len(readings) == 1:
+    def unsteady(*args):
+        readings.append(None)
+        if change == ("first-reading-fails" if len(readings) == 1 else "second-reading-fails"):
+            raise OSError("busy")
+        publication = publish(*args)
+        if change == "seats-change" and len(readings) == 1:
             app._orgfs_runtime.facade.remove_member(acl, "user:bob")
-        return readings[-1]
+        return publication
 
-    monkeypatch.setattr(roster_content, "published_seats", removed_after_the_first)
-    with pytest.raises(_AdmitFailure):
-        _devices(app, root)
+    monkeypatch.setattr(roster_content, "published_seats", unsteady)
+    content = _content(app, root)
     assert len(readings) == 2
+    assert content.read == ()
+    assert [(e.row.uid, e.row.spaces) for e in content.devices] == [(None, ()), (None, ())]
 
 
 @pytest.mark.parametrize("rows", [

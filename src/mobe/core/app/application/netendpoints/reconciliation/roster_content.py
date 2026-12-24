@@ -1,15 +1,21 @@
 """Assemble the organization roster rows at the authority device from local data.
 
-One row per device of one root network, the same for every requester: the
-account its seats prove, the identity the sidecar holds, the signing key the
-device handed over, and the organization spaces of the network where its seat is
-proven. ``RosterDevice.admission`` is not part of the row: it is the invitation
-of the device's root grant, kept beside the row as evidence for the signer.
-Nothing here versions, signs, stores or sends anything.
+One row per device of one root network, the same for every requester. The
+device identity, state, signing key and ``admission`` come from the sidecar
+evidence alone and are always present. ``RosterDevice.admission`` is not part of
+the row: it is the invitation of the device's root grant, kept beside the row as
+evidence for the signer. Nothing here versions, signs, stores or sends anything.
 
-The evidence and the seats are read twice and must agree; only the lease may
-differ. A space that cannot be read or proven refuses the whole call. Only
-organizations recorded as deleted are left out.
+``RosterContent.read`` holds the organization spaces whose seats were fully
+proven in both readings, ``deleted`` those recorded as deleted, and
+``row.spaces`` lists only spaces in ``read``. The caller computes a row's new
+spaces as ``row.spaces + (old spaces - read - deleted)``: a space in neither set
+is unknown and keeps the old answer. ``uid`` None while the root space is not in
+``read`` means unknown, not "no account". A removed device always has empty
+spaces, whatever could be read.
+
+The evidence is read twice and must agree; only the lease may differ. A space
+that cannot be read or proven never refuses the call.
 """
 
 from __future__ import annotations
@@ -17,11 +23,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from mobe.core.runtime.ports import Scope
+from mobe.core.runtime.ports import Scope, StorageError
 from mobe.identity import org_from_space_name
+from mobe.kernel import canonical_user_uri
 
 from ..org_admission import _read_org_meta_strict
 from .dm_roster import _Admissions, _local, _require, published_seats
+from .seats import UNREADABLE
+
+_SPACE_UNREADABLE = (*UNREADABLE, StorageError)
 
 
 @dataclass(frozen=True)
@@ -46,27 +56,61 @@ class RosterDevice:
     admission: str | None
 
 
-def _network_spaces(fs, root: str) -> tuple[tuple[str, ...], frozenset[str]]:
-    """Organization directory spaces of this network: the live ones and the deleted ones."""
-    _require(not fs.has_refused_space())
-    spaces = {space.space_id: space for space in fs.spaces()}
-    _require(root in spaces)
-    live, deleted = [], set()
-    for space_id, space in spaces.items():
-        if space.owner != spaces[root].owner or org_from_space_name(space.name, space_id=space_id) is None:
+@dataclass(frozen=True)
+class RosterContent:
+    devices: tuple[RosterDevice, ...]
+    read: tuple[str, ...]
+    deleted: tuple[str, ...]
+
+
+class _SpaceAdmissions(_Admissions):
+    """The admission search for one space, noting an unreadable record that left a seat unproven."""
+
+    doubts = 0
+    cause: Exception | None = None
+
+    def unreadable(self, record: str, error: Exception) -> None:
+        self.doubts += 1
+        self.cause = error
+        super().unreadable(record, error)
+
+    def prove(self, scope, row, seat) -> bool:
+        before = self.doubts
+        proven = super().prove(scope, row, seat)
+        if proven:
+            self.doubts = before
+        return proven
+
+
+def _unread(app, space_id: str, error: Exception) -> None:
+    """Warn once each time a space becomes unreadable; a full read forgets it."""
+    reported = app.__dict__.setdefault("_unreadable_roster_spaces", set())
+    if space_id not in reported:
+        reported.add(space_id)
+        app._log("warn", "org", "org.roster.space-unreadable", space=space_id, errorType=type(error).__name__)
+
+
+def _network_spaces(app, fs, root: str) -> tuple[tuple[str, ...], frozenset[str]]:
+    """Organization spaces that may belong to this network, and those recorded as deleted."""
+    owner = canonical_user_uri(app.owner.removeprefix("user:"))
+    candidates, deleted = {root}, set()
+    for space in fs.spaces():
+        space_id = space.space_id
+        if space.owner != owner or org_from_space_name(space.name, space_id=space_id) is None:
             continue
-        meta = _read_org_meta_strict(fs, space_id, missing_code="MEMBER_CONFLICT")
+        try:
+            meta = _read_org_meta_strict(fs, space_id, missing_code="MEMBER_CONFLICT")
+        except _SPACE_UNREADABLE as error:
+            _unread(app, space_id, error)
+            continue
         if meta.get("state") == "deleted":
             deleted.add(space_id)
-        elif space_id == root or meta.get("tailnetId") == root:
-            live.append(space_id)
-        else:
-            _require(
-                meta.get("tailnetId") is not None
-                or (meta.get("parent") is None and meta.get("parentSpaceId") is None)
-            )
-    _require(root in live)
-    return tuple(sorted(live)), frozenset(deleted)
+        elif meta.get("tailnetId") == root or (
+            meta.get("tailnetId") is None
+            and (meta.get("parent") is not None or meta.get("parentSpaceId") is not None)
+        ):
+            candidates.add(space_id)
+    return tuple(sorted(candidates - deleted)), frozenset(deleted)
 
 
 def _signing_keys(rows) -> dict[str, tuple[str, str]]:
@@ -81,7 +125,7 @@ def _signing_keys(rows) -> dict[str, tuple[str, str]]:
     return keys
 
 
-def _devices(root: str, evidence: dict, published: dict, grants: list) -> tuple[RosterDevice, ...]:
+def _devices(root: str, evidence: dict, published: dict) -> tuple[RosterDevice, ...]:
     members = {row["deviceId"]: row for row in evidence["members"]}
     _require(
         len(members) == len(evidence["members"])
@@ -92,13 +136,16 @@ def _devices(root: str, evidence: dict, published: dict, grants: list) -> tuple[
     _require(set(keys) <= active)
     accounts: dict[str, set[str]] = {}
     spaces: dict[str, list[str]] = {}
-    for space_id, publication in published.items():
+    for space_id, publication in sorted(published.items()):
         for seat in publication["seats"]:
             _require(seat["deviceId"] in active)
             accounts.setdefault(seat["deviceId"], set()).add(seat["uid"])
             spaces.setdefault(seat["deviceId"], []).append(space_id)
     _require(all(len(found) == 1 for found in accounts.values()))
-    root_grants = [grant for grant in grants if grant["spaceId"] == root]
+    root_grants = [
+        decision for grant in evidence["query"]["grants"]
+        if (decision := grant["decision"])["spaceId"] == root
+    ]
     admissions = {grant["deviceId"]: grant["inviteId"] for grant in root_grants}
     _require(len(admissions) == len(root_grants))
     result = []
@@ -118,7 +165,20 @@ def _devices(root: str, evidence: dict, published: dict, grants: list) -> tuple[
     return tuple(result)
 
 
-def _reading(app, home, service, target, admissions):
+def _publication(app, home, root: str, space_id: str, query: dict) -> dict | None:
+    admissions = _SpaceAdmissions(app, home)
+    try:
+        publication = published_seats(app, home, root, space_id, query, admissions)
+    except _SPACE_UNREADABLE as error:
+        _unread(app, space_id, error)
+        return None
+    if admissions.doubts:
+        _unread(app, space_id, admissions.cause)
+        return None
+    return publication
+
+
+def _reading(app, home, service, target) -> tuple[dict, dict, frozenset[str]]:
     evidence = dict(service.read_org_evidence(target))
     evidence.pop("leaseRemainingSeconds", None)
     root = target.tailnet_id
@@ -126,27 +186,35 @@ def _reading(app, home, service, target, admissions):
     _require(
         evidence["role"] == "authority" and evidence["authority"] == device
         and evidence["tailnetId"] == root and evidence["spaceId"] == root
-        and evidence["revision"] == evidence["query"]["tailnetRevision"]
     )
-    live, deleted = _network_spaces(app._orgfs_runtime.facade, root)
+    query = evidence["query"]
+    _require(
+        query["authority"] == device and type(query["tailnetRevision"]) is int
+        and 0 < query["tailnetRevision"] < 2**53 and evidence["revision"] == query["tailnetRevision"]
+        and all(grant["decision"]["tailnetId"] == root for grant in query["grants"])
+    )
+    candidates, deleted = _network_spaces(app, app._orgfs_runtime.facade, root)
     published = {
-        space_id: published_seats(app, home, root, space_id, evidence["query"], admissions)
-        for space_id in live
+        space_id: publication for space_id in candidates
+        if (publication := _publication(app, home, root, space_id, query)) is not None
     }
-    grants = [
-        decision for grant in evidence["query"]["grants"]
-        if (decision := grant["decision"])["spaceId"] not in deleted
-    ]
-    _require(all(grant["spaceId"] in published for grant in grants))
-    return evidence, published, _devices(root, evidence, published, grants)
+    return evidence, published, deleted
 
 
-def org_roster_devices(app, tailnet_id: str) -> tuple[RosterDevice, ...]:
+def org_roster_devices(app, tailnet_id: str) -> RosterContent:
     """Return every device of the network sorted by id, or raise; authority device only."""
     home = Path(app.mobe_home)
     service = app._tailnet_service
     target = service.bind(Scope(local_scope_id=tailnet_id, tailnet_id=tailnet_id, owns_network=True))
-    args = (app, home, service, target, _Admissions(app, home))
-    first = _reading(*args)
-    _require(first == _reading(*args))
-    return first[-1]
+    evidence, published, deleted = _reading(app, home, service, target)
+    again, republished, still_deleted = _reading(app, home, service, target)
+    _require(evidence == again)
+    agreed = {
+        space_id: publication for space_id, publication in published.items()
+        if republished.get(space_id) == publication
+    }
+    app.__dict__.get("_unreadable_roster_spaces", set()).difference_update(agreed)
+    return RosterContent(
+        _devices(tailnet_id, evidence, agreed),
+        tuple(sorted(agreed)), tuple(sorted(deleted & still_deleted)),
+    )
