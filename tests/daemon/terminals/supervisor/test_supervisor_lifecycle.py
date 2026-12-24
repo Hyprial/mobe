@@ -343,3 +343,38 @@ def test_a_slow_acquisition_keeps_a_compatible_core_in_degraded_mode(
         release.set()
         supervisor.close_for_daemon_shutdown()
         server.close()
+
+
+def test_two_starts_at_once_launch_the_core_once(tmp_path: Path) -> None:
+    endpoint = tmp_path / "state" / "hc" / "core" / "hc.sock"
+    servers: list[FakeHcServer] = []
+    launches: list[tuple] = []
+    acquired = threading.Event()
+
+    def acquire():
+        assert acquired.wait(5)
+        return tmp_path / "hc"
+
+    def launch(argv, env):
+        launches.append(tuple(argv))
+        time.sleep(0.2)
+        if not servers:
+            _start(servers, endpoint)
+
+    supervisor = PrivateCoreSupervisor(
+        tmp_path, lock=_lock(), acquirer=acquire, launcher=launch, cleanup=lambda _: (),
+    )
+    started = [threading.Thread(target=supervisor.ensure_running) for _ in range(2)]
+    try:
+        for thread in started:
+            thread.start()
+        time.sleep(0.2)
+        acquired.set()
+        for thread in started:
+            thread.join(10)
+        assert not any(thread.is_alive() for thread in started)
+        assert len(launches) == 1 and supervisor.snapshot().running
+    finally:
+        supervisor.close_for_daemon_shutdown()
+        for server in servers:
+            server.close()

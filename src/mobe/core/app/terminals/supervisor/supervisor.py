@@ -256,13 +256,17 @@ class PrivateCoreSupervisor:
                     )
                 return client
         executable = self._acquire().result(timeout=self._acquire_timeout)
-        self._launcher((str(executable), "server", "start"), self._environment)
-        client = self._wait_for_client()
-        hello = client.hello()
-        if hello.version != self.lock.version or hello.generation != self.lock.generation:
-            raise RuntimeError("started private hc core does not match the pinned lock")
-        self._adopt_connected(client, hello)
-        return client
+        with self._lifecycle_lock:
+            try:
+                self._client_factory(self._socket).hello()
+            except HcTransportError:
+                self._launcher((str(executable), "server", "start"), self._environment)
+            client = self._wait_for_client()
+            hello = client.hello()
+            if hello.version != self.lock.version or hello.generation != self.lock.generation:
+                raise RuntimeError("started private hc core does not match the pinned lock")
+            self._adopt_connected(client, hello)
+            return client
 
     def ensure_running_and_run_terminal(
         self,
