@@ -392,20 +392,23 @@ class _AgentDestroyMixin:
             ):
                 continue
             member = spec.member or spec.name
-            if deleting and not spec.headless and spec.harness in {"claude", "pi", "codex"}:
+            if deleting and not spec.headless and spec.harness in {"claude", "pi", "codex", "agy"}:
                 status = harness.read_harness(f"{spec.harness}:{member}") if harness is not None else None
                 if status is None or not status.running:
                     from mobe.core.app.terminals.members import member_supervisor
-                    from mobe.core.app.terminals.supervisor.pair import observe_pair
-                    from mobe.core.runtime.ports import MemberTerminalKey
-                    supervisor, key = member_supervisor(self), MemberTerminalKey(destroying.agent_id, member, "tui")
-                    pair = observe_pair(supervisor, key)
-                    if pair.action == "defer" and not supervisor.core_absent():
+                    from mobe.core.runtime.ports import MemberTerminalKey, TerminalEvidence
+                    supervisor = member_supervisor(self)
+                    keys = tuple(MemberTerminalKey(destroying.agent_id, member, role) for role in ("tui", "app-server"))
+                    rows = supervisor.member_roles_snapshot(keys)
+                    if rows is None and not supervisor.core_absent():
                         supervisor.ensure_running()
-                        if (pair := observe_pair(supervisor, key)).action == "defer":
+                        rows = supervisor.member_roles_snapshot(keys)
+                        if rows is None:
                             raise RuntimeError("Cannot verify member terminal")
-                    for role in filter(None, (pair.tui, pair.server)):
-                        supervisor.stop_member_terminal(role)
+                    if any(item.evidence is TerminalEvidence.UNKNOWN for item in rows or ()):
+                        raise RuntimeError("Cannot verify member terminal")
+                    for item in rows or ():
+                        supervisor.stop_member_terminal(item)
             target = self._lifecycle_spec(spec)
             if destroying is not None and (deleting or target.actor != actor):
                 target = replace(target, expected_entity_token=destroying.entity_token)

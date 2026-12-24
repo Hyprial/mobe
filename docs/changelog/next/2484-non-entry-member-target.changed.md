@@ -1,0 +1,1 @@
+- 直接给 Agent 的非入口成员发消息时，现在当场拒绝，并说明改发给 Agent 或把该成员设为入口。以前命令答成功，消息却没有人处理。已经停在该成员收件箱里的旧消息不会删除，把它设为入口后会送达。飞书里用 `/mobe ask` 指名这样的成员时，机器人会回复没有送达和改法：改发给 Agent，或用 `mobe agent cell show`、`mobe agent cell apply` 把该成员设为入口（`cell.entry`）（#PRNUM）。

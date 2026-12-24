@@ -1,13 +1,32 @@
 // Diagnostics observe failures; only the control transport owns its lifetime.
 // Each observation covers one control dial, including optional netcheck logs.
 // Raw errors can contain proxy credentials or Tailcat PSKs and are never emitted.
+//
+// Unreachable tells a missing network from a broken configuration when the relay
+// list could not be fetched. Only failures that a later try can outlive count: no
+// connection, no name, no answer in time, or a server that is busy. An invalid
+// address, another HTTP status and unreadable content are not among them.
+// The list library reports a bad HTTP status only as text, and net/http reports a
+// proxy's CONNECT refusal as the bare status text.
+//
+// Untrusted names a second group a later try can outlive: the server's certificate
+// was not accepted, or an https request got an answer that is not TLS. A network
+// login page and a wrong local clock look like this. net/http replaces the record
+// header error with ErrSchemeMismatch when that answer is plain HTTP.
+//
+// WithoutURL drops the request address from such an error. The address can carry a
+// path, a query and a user name; callers name the host on its own instead.
 package outbound
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"sort"
@@ -190,4 +209,57 @@ func (o *Observation) Failure(err error) Detail {
 	}
 	sort.Slice(result.Attempts, func(i, j int) bool { return result.Attempts[i].Node < result.Attempts[j].Node })
 	return result
+}
+
+var busy = []int{
+	http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusInternalServerError,
+	http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout,
+}
+
+var network = []string{"dial", "read", "write"}
+
+func WithoutURL(err error, listURL string) error {
+	var request *url.Error
+	if errors.As(err, &request) {
+		return request.Err
+	}
+	if status, found := strings.CutPrefix(err.Error(), "fetching "+listURL+": "); found {
+		return errors.New(status)
+	}
+	return err
+}
+
+func Untrusted(err error) bool {
+	var certificate *tls.CertificateVerificationError
+	var record tls.RecordHeaderError
+	return errors.As(err, &certificate) || errors.As(err, &record) || errors.Is(err, http.ErrSchemeMismatch)
+}
+
+func Unreachable(err error, listURL string) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var name *net.DNSError
+	if errors.As(err, &name) {
+		return true
+	}
+	var op *net.OpError
+	for cause := err; errors.As(cause, &op); cause = op.Err {
+		if slices.Contains(network, op.Op) {
+			return true
+		}
+	}
+	var timed net.Error
+	if errors.As(err, &timed) && timed.Timeout() {
+		return true
+	}
+	var request *url.Error
+	if errors.As(err, &request) {
+		return slices.ContainsFunc(busy, func(code int) bool { return request.Err.Error() == http.StatusText(code) })
+	}
+	status, found := strings.CutPrefix(err.Error(), "fetching "+listURL+": ")
+	return found && slices.ContainsFunc(busy, func(code int) bool { return strings.HasPrefix(status, strconv.Itoa(code)) })
 }

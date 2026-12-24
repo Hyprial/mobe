@@ -186,6 +186,7 @@ def test_interactive_start_refreshes_capabilities_for_same_agent(app, pinned_bin
 @pytest.mark.parametrize('ending', ['stop', 'program-ended'])
 def test_default_interactive_member_handover(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch, ending):
     from dataclasses import replace
+    from types import SimpleNamespace
     from uuid import uuid4
 
     from mobe.core.app.terminals.connector import MemberTerminalConnector
@@ -200,8 +201,8 @@ def test_default_interactive_member_handover(app, pinned_binary, lifecycle_host,
     from mobe.core.app.terminals import members
 
     monkeypatch.setattr(members, 'member_supervisor', lambda _: supervisor)
-    connector = MemberTerminalConnector(app, inbox=None, drain_member_turns=lambda: None,
-                                        supervisor_for=members.member_supervisor)
+    connector = MemberTerminalConnector(app, inbox=SimpleNamespace(has_pending_work=lambda _: False),
+                                        drain_member_turns=lambda: None, supervisor_for=members.member_supervisor)
 
     def channel(spec):
         return build_worker_channel(actor=app.agents.require(spec.name).uri, session_ref=str(uuid4()),
@@ -272,6 +273,32 @@ def test_stopped_member_is_confirmed_running_then_explicitly_stopped(app, lifecy
     stopped = _wire_af_unix(app, "agent.stop", {"name": agent.actor})
     assert stopped.get("result", {}).get("ok"), stopped
     assert not app.desired_state.load().harnesses
+
+
+@pytest.mark.parametrize("member", ["worker", "harness-2"])
+def test_an_ended_agy_member_starts_again_with_its_session(app, lifecycle_host, tmp_path, member):
+    from mobe.kernel import HarnessLaunchSpec
+    from tests.daemon.harnesses.actors.authority.support import _Process
+
+    attempts = []
+
+    def launch(spec):
+        attempts.append(spec)
+        process = _Process()
+        process.session_ref = spec.session_ref
+        return process
+
+    agent = app.agents.create("worker")
+    app.desired_state.upsert_harness(HarnessLaunchSpec(
+        "agy", agent.actor, False, cwd=str(tmp_path), member=member, command=("/worker/agy",),
+        session_ref="mobe-session", status="stopped"))
+    lifecycle_host(launch)
+    request = {"name": agent.actor, "member": member}
+    refused = _wire_af_unix(app, "agent.start", {**request, "sessionRef": "other"})
+    assert "not agy" in refused["error"]["message"], refused
+    started = _wire_af_unix(app, "agent.start", request)
+    assert started.get("result", {}).get("running") is True, started
+    assert [(spec.harness, spec.member, spec.session_ref) for spec in attempts] == [("agy", member, "mobe-session")]
 
 
 @pytest.mark.parametrize("selection", ["same", "changed", "reapproved", "explicit-args", "implicit", "implicit-alias"])
@@ -896,8 +923,10 @@ def test_immediate_codex_resume_after_member_exit(app, pinned_binary, tmp_path, 
         app.desired_state.remove_harness(row.harness, row.name, row.member)
         app.desired_state.upsert_harness(row)
     before = liveness.binding(uri)
-    pair = SimpleNamespace(action='adopt' if incumbent == 'live' else 'retain-stopped', tui=None, remove=lambda _: None)
-    monkeypatch.setattr(members, 'observe_pair', lambda *_: pair)
+    ended = SimpleNamespace(ref='t1', launch_id=None)
+    decision = SimpleNamespace(action='adopt' if incumbent == 'live' else 'retain-stopped', observed_ref='t1')
+    monkeypatch.setattr(members, 'member_supervisor', lambda _: SimpleNamespace(member_snapshot=lambda _: (ended,)))
+    monkeypatch.setattr(members, 'reconcile_snapshot', lambda *_: decision)
     assert members.restore_member(app, app.desired_state.load(), row) == (incumbent == 'live')
 
     launches = []

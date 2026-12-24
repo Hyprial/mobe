@@ -223,7 +223,7 @@ def test_shutdown_between_the_check_and_the_start_of_a_read_still_ends_it(
 
 def _abandoning(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, Any, Any]]:
     abandoned: list[tuple[Any, Any, Any]] = []
-    monkeypatch.setattr(foreign_windows, "_SETTLE_SECONDS", 0.05)
+    monkeypatch.setattr(foreign_windows, "_CANCEL_WAIT_SECONDS", 0.05)
     monkeypatch.setattr(foreign_windows, "_WAIT_SLICE_SECONDS", 0.01)
     monkeypatch.setattr(foreign_windows, "_ABANDONED", abandoned)
     return abandoned
@@ -286,7 +286,7 @@ def test_a_stop_ends_a_read_although_nothing_can_be_cancelled(
 def test_the_last_user_closes_a_handle_that_close_could_not_wait_for(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(foreign_windows, "_SETTLE_SECONDS", 0.05)
+    monkeypatch.setattr(foreign_windows, "_CANCEL_WAIT_SECONDS", 0.05)
     api = FakeWin32ForeignPipeApi()
     api.block_reads = True
     release = api.release_settlement = threading.Event()

@@ -59,6 +59,8 @@ def _record_confirmations(app, monkeypatch, before=lambda: None):
 
 @pytest.fixture
 def interactive_member(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
     from mobe.core.app.terminals import members
     from mobe.core.app.terminals.connector import MemberTerminalConnector
     from mobe.core.runtime.harness import HarnessLauncher
@@ -67,8 +69,8 @@ def interactive_member(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch
 
     supervisor = Supervisor()
     monkeypatch.setattr(members, 'member_supervisor', lambda _: supervisor)
-    connector = MemberTerminalConnector(app, inbox=None, drain_member_turns=lambda: None,
-                                        supervisor_for=members.member_supervisor)
+    connector = MemberTerminalConnector(app, inbox=SimpleNamespace(has_pending_work=lambda _: False),
+                                        drain_member_turns=lambda: None, supervisor_for=members.member_supervisor)
 
     def channel(spec):
         return build_worker_channel(actor=app.agents.require(spec.name).uri, session_ref=str(uuid4()),

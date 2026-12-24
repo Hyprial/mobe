@@ -569,11 +569,10 @@ class _WiringTransportMixin:
                     "hold_policy": hold_policy,
                     "logger": self._logger,
                     "alarm_human_delivery": deliver_human_alarm,
-                    "notice_recipient_resolver": lambda name: self._resolve_agent_alias(
-                        normalize_agent_recipient(name)
-                    ),
+                    "notice_recipient_resolver": lambda name: self._resolve_agent_alias(normalize_agent_recipient(name)),
                     "recipient_claimed": self._local_recipient_claimed,
                     "on_history_commit": self._notify_inbox_history,
+                    "on_received": self._notify_member_terminal,
                 },
             ),
             DaemonStartupPhase.ACTOR_RUNTIME_INBOX_STORE,
@@ -722,7 +721,7 @@ class _WiringTransportMixin:
         harness_actor = HarnessRuntimeActor(
             HarnessLauncher(
                 worker_channel_factory=worker_channel,
-                interactive_connectors={"claude": connector, "pi": connector, "codex": connector},
+                interactive_connectors={"claude": connector, "pi": connector, "codex": connector, "agy": connector},
                 child_environment_factory=child_environment,
                 turn_completed_observer=turn_observer,
                 python_delivery_gate=python_worker_delivery_gate,

@@ -406,7 +406,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
                 if claim.changed:
                     key = (spec.harness, spec.name, f"{spec.harness}:{spec.member}")
                     self._seeded_member_routes[key] = (actor, claim.provenance.resource_token)
-            if not spec.headless and spec.harness in {'claude', 'pi', 'codex'}:
+            if not spec.headless and spec.harness in {'claude', 'pi', 'codex', 'agy'}:
                 remember_member_binding(self, spec, launch_resource_token(state, spec), binding)
 
     def _agent_name_for(self, actor: str) -> str | None:

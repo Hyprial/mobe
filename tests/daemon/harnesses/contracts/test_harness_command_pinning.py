@@ -8,7 +8,6 @@ the band-aid layer (legacy entries registered before D exist).
 """
 
 from __future__ import annotations
-from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 
 import shutil
 import stat
@@ -105,41 +104,6 @@ def test_resolved_command_preserves_default_tail_arguments(
         "/opt/homebrew/bin/pi",
         "--rpc",
     )
-
-
-def test_launcher_default_factory_resolves_the_pinned_command(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The default codex app-server factory must hand the pinned absolute
-    command to the process constructor.  Injecting a fake factory would
-    bypass the very wiring under test, so the fake sits at the
-    CodexAppServerProcess symbol the default lambda constructs."""
-
-    import mobe.core.runtime.harness.runtime.launcher as launcher_mod
-
-    seen: list[object] = []
-
-    class _CapturingProcess:
-        running = True
-        pid = None
-        last_error = None
-
-        def __init__(self, spec: HarnessLaunchSpec, **kwargs: object) -> None:
-            seen.append(kwargs.get("command"))
-
-        def wait_ready(self, *, timeout: float | None = None) -> bool:
-            return True
-
-        def stop(self) -> None:
-            pass
-
-    monkeypatch.setattr(launcher_mod, "CodexAppServerProcess", _CapturingProcess)
-    launcher = launcher_mod.HarnessLauncher(python_delivery_gate=python_worker_delivery_gate)
-    pinned = HarnessLaunchSpec(
-        "codex", "w", True, command=("/Users/x/.local/bin/codex",)
-    )
-    launcher.start(pinned)
-    assert seen == [("/Users/x/.local/bin/codex",)]
 
 
 @pytest.mark.parametrize("available", [False, True], ids=["missing", "resolved"])

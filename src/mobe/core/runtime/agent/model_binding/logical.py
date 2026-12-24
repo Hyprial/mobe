@@ -59,7 +59,9 @@ class GatewayModels:
 
     def check_harness(self, config):
         if config.harness == "agy":
-            refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "runtime-option", "admission")
+            refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "runtime-option", "admission", message=(
+                   "agy runs with its own sign-in only, so Magpie models are not available for it. "
+                   "Remove the model binding of this Agent, or choose another program."))
         if not self.supports(config.harness):
             refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "runtime-option", "admission")
 

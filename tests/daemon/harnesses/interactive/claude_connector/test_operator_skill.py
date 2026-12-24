@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.app.plugins import OPERATOR_SKILL_NAME, operator_skill_dir
+from tests.daemon.harnesses.interactive.claude_connector.test_codex_production import codex_rig as codex_rig
 from tests.daemon.harnesses.interactive.claude_connector.test_production import rig as rig
 from tests.daemon.inbox.authority.full_writer.support import authority as authority
 
@@ -57,53 +58,16 @@ def test_pi_member_launch_passes_operator_skill_dir(tmp_path, monkeypatch, opera
     with pytest.raises(_Captured):
         prepare.prepare_launch(
             spec, key=None, channel=SimpleNamespace(mobe_home=tmp_path), context=None, environment={},
-            cwd=tmp_path, session_ref='s', mode='fresh', digest='d', endpoint=tmp_path / 'e', launch_id=None,
+            cwd=tmp_path, session_ref='s', mode='fresh', digest='d', launch_id=None,
             directory=tmp_path / 'generation', operator_skill=operator_skill,
         )
     assert (operator_skill_dir() in seen['skill_dirs']) is operator_skill
 
 
-def _start_codex_member(rig, monkeypatch, tmp_path, *, is_main, full_access=False):
-    from dataclasses import replace
-
-    from mobe.core.edge.adapters.harness.codex import interface
-    from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection
-    from tests.daemon.lifecycle.lifecycle.ports.support import _request
-
-    seen = {}
-
-    def capture(spec, **kwargs):
-        seen.update(kwargs, listed=[sorted(path.name for path in root.iterdir()) for root in kwargs['extra_skill_roots']])
-        raise _Captured
-
-    monkeypatch.setattr(interface, 'prepare_codex_terminals', capture)
-    spec = replace(rig.spec, harness='codex', command=(str(tmp_path / 'codex'),))
-    request = _request('codex-fresh', 0, EnsureHarnessCommand('start', HarnessLaunchProjection(
-        spec.harness, spec.name, False, member=spec.member, cwd=spec.cwd, command=spec.command)))
-    rig.desired.apply_harness_lifecycle(request)
-    context = SimpleNamespace(roots=SimpleNamespace(native_root=tmp_path))
-    connector, launcher = rig.boot('codex', context)
-    make_channel = launcher._worker_channel_factory
-    launcher._worker_channel_factory = lambda spec: replace(make_channel(spec), full_access=full_access)
-    connector.app.agents = SimpleNamespace(
-        require=lambda _: SimpleNamespace(agent_id='durable-id', is_main=is_main))
-    with pytest.raises(Exception):
-        launcher.start(spec)
-    return seen
-
-
-@pytest.mark.parametrize('full_access', [True, False])
-def test_codex_member_launch_passes_the_channel_s_access(rig, monkeypatch, tmp_path, full_access):
-    seen = _start_codex_member(rig, monkeypatch, tmp_path, is_main=False, full_access=full_access)
-    assert seen['full_access'] is full_access
-
-
 @pytest.mark.parametrize('is_main', [True, False])
-def test_codex_member_launch_hands_operator_root_only_to_the_main_agent(rig, monkeypatch, tmp_path, is_main):
-    seen = _start_codex_member(rig, monkeypatch, tmp_path, is_main=is_main)
-    roots = seen['extra_skill_roots']
-    if is_main:
-        assert seen['listed'] == [[OPERATOR_SKILL_NAME]]
-        assert roots[0] == seen['generation_dir'] / 'skills'
-    else:
-        assert roots == ()
+def test_codex_member_launch_gives_the_operator_skill_only_to_the_main_agent(codex_rig, is_main):
+    member = codex_rig(is_main=is_main, full_access=is_main)
+    skills = Path(member.launch['env']['HOME']) / '.agents' / 'skills'
+    assert [path.name for path in skills.glob('*')] == ([OPERATOR_SKILL_NAME] if is_main else [])
+    argv = member.argv
+    assert ('danger-full-access' in argv) is is_main and ('workspace-write' in argv) is not is_main

@@ -1,8 +1,11 @@
 """Prepare one private Claude TUI generation from daemon-provided launch inputs.
 
 Decision record (hc-only step 2, #2463, 2026-12-24):
-- ``permissions`` (values in ``launch_spec/args.py``) is off by default and no
-  caller passes it.  Off, the argv, files and environment are unchanged.
+- ``permissions`` (values in ``launch_spec/args.py``) is off by default.  Off, the
+  argv, files and environment are unchanged.
+- ``auto`` is what mobe starts a member with (#2464).  The folder was chosen for the
+  member, so it is trusted ahead of time.  Where that cannot be done inside this
+  agent's home, or the folder holds a home, Claude asks the user as before.
 - ``--dangerously-skip-permissions`` makes Claude ignore allow rules.  Whether
   the user limited the tools is the caller's answer (t1rd, 2026-12-24): it
   passes ``no-ask-listed`` when the user changed the allow list or when that is
@@ -57,10 +60,8 @@ Decision record (hc-only step 2, #2463, 2026-12-24):
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import os
-import secrets
 import shutil
 import sys
 import tempfile
@@ -91,10 +92,10 @@ _TRUST_KEY = "hasTrustDialogAccepted"
 _TRUST_NOTES = "mobe-folder-trust.json"
 _FILE_ERRORS = (OSError, RuntimeError, ValueError)
 _CHANNEL_PROMPT = (
-    "Harness Network is connected through the mobe MCP server. When a Harness channel "
-    "notification arrives, call harness_read and handle pending messages in FIFO order. "
-    "Use harness_reply for requests and harness_ack when no reply is required. "
-    "Read the message body from harness_read."
+    "Harness Network is connected through the mobe MCP server. A line that says a Harness "
+    "Network message has arrived is only a notice: call harness_read and handle all pending "
+    "messages in FIFO order. Use harness_reply for requests and harness_ack for every message "
+    "that needs no reply. A message stays unread until you do one of the two."
 )
 
 
@@ -166,6 +167,14 @@ def _trust_ahead(
     if not workspace.is_dir() or any(path.is_relative_to(workspace) for path in (Path.home().resolve(), home)):
         raise ValueError("Claude folder trust is limited to the member's workspace")
     return True
+
+
+def _auto_trust(cwd: Path, config_dir: Path | None, agent_home: Path | None) -> tuple[Path, bool] | None:
+    try:
+        config = _own_config_directory(config_dir, agent_home)
+        return config, _trust_ahead(cwd, agent_home, permissions="auto", mobe_workspace=False, workspace_root=None)
+    except _FILE_ERRORS:
+        return None
 
 
 def _json_object(path: Path) -> dict:
@@ -304,40 +313,18 @@ def _settle_trust(config: Path, workspace: Path, *, ahead: bool, required: bool)
             save(path, {**state, "projects": granted})
             projects = granted
         except _FILE_ERRORS as error:
+            found = None
             with contextlib.suppress(*_FILE_ERRORS):
                 found = _json_object(path).get("projects", {})
-                if isinstance(found, dict):
-                    projects = found
-                    if _trust_entry(found, key).get(_TRUST_KEY) is not True:
-                        save(notes_path, notes)
+                if isinstance(found, dict) and _trust_entry(found, key).get(_TRUST_KEY) is not True:
+                    save(notes_path, notes)
             if required:
                 raise _trust_refused(path, workspace, required=required) from error
+            if not isinstance(found, dict):
+                return None
+            projects = found
     root = _trust_root(workspace)
     return not any(holds(folder.as_posix()) for folder in (root, *root.parents))
-
-
-def _settings(
-    recovery: Path, turns: Path, allow: Sequence[str], deny: Sequence[str],
-    *, mcp_module: str, turn_pulse_module: str,
-) -> dict:
-    recover = {"type": "command", "command": sys.executable, "args": [
-        "-m", mcp_module, "claude-channel-recover", "--signal-path", str(recovery),
-    ]}
-
-    def pulse(path: Path) -> dict:
-        return {"type": "command", "command": sys.executable, "args": [
-            "-m", turn_pulse_module, "--signal-dir", str(path),
-        ], "timeout": 5}
-
-    return {
-        "permissions": {"allow": list(allow), "deny": list(deny)},
-        "hooks": {
-            "SessionStart": [{"matcher": "startup|resume|clear|compact", "hooks": [recover]}],
-            "UserPromptSubmit": [{"hooks": [pulse(turns / "start")]}],
-            "Stop": [{"hooks": [pulse(turns)]}],
-            "StopFailure": [{"hooks": [recover]}],
-        },
-    }
 
 
 def prepare_claude_terminal(
@@ -348,13 +335,11 @@ def prepare_claude_terminal(
     session_ref: str,
     mode: Literal["fresh", "resume"],
     config_digest: str,
-    carrier_endpoint: Path,
     executable: Path,
     cwd: Path,
     mobe_home: Path,
     state_dir: Path,
     mcp_module: str,
-    turn_pulse_module: str,
     allowed_tools: Sequence[str],
     disallowed_tools: Sequence[str],
     plugin_dirs: Sequence[Path] = (),
@@ -366,8 +351,9 @@ def prepare_claude_terminal(
     agent_home: Path | None = None,
     mobe_workspace: bool = False,
     workspace_root: Path | None = None,
+    start_text: str | None = None,
 ) -> PreparedClaudeTerminal:
-    """Prepare a launch. The caller owns relay lifetime and retains live generations on adoption.
+    """Prepare a launch. The caller retains live generations on adoption.
 
     *mobe_workspace* says that mobe made *cwd* for this agent; leave it False
     when the user named the folder or when that is unknown.  It needs
@@ -380,14 +366,15 @@ def prepare_claude_terminal(
         raise ValueError("Claude launch mode or retained session reference is inconsistent")
     if str(UUID(session_ref)) != session_ref:
         raise ValueError("Claude session reference must be a canonical UUID")
-    executable, cwd, relay = map(_absolute, (executable, cwd, carrier_endpoint))
+    executable, cwd = map(_absolute, (executable, cwd))
     mobe_home, state_dir = map(_absolute, (mobe_home, state_dir))
     options = (*validate_harness_launch_args("claude", (), permissions=permissions), *_options(spec))
     trust = None
     if permissions is not None:
         cwd = cwd.resolve(strict=True)
-        trust = _own_config_directory(config_dir, agent_home), _trust_ahead(
-            cwd, agent_home, permissions=permissions, mobe_workspace=mobe_workspace, workspace_root=workspace_root)
+        trust = _auto_trust(cwd, config_dir, agent_home) if permissions == "auto" else (
+            _own_config_directory(config_dir, agent_home), _trust_ahead(
+                cwd, agent_home, permissions=permissions, mobe_workspace=mobe_workspace, workspace_root=workspace_root))
         if permissions == "no-ask-listed":
             _require_only_listed_tools(spec, trust[0])
     configs = tuple(str(_absolute(path)) for path in plugin_mcp_configs)
@@ -403,24 +390,13 @@ def prepare_claude_terminal(
     try:
         secure_private_directory(directory, create=True)
         config, settings = directory / "mcp.json", directory / "settings.json"
-        recovery, turns = directory / "recover", directory / "turns"
         ref = directory / "session-ref"
         args = [
-            "-m", mcp_module, "claude-channel", "--actor", actor or agent_id, "--member", member,
-            "--member-relay", str(relay), "--session-ref", session_ref, "--cwd", str(cwd),
-            "--command", str(executable), "--recovery-signal", str(recovery),
-            "--turn-signal-dir", str(turns),
+            "-m", mcp_module, "agent-channel", "--actor", actor or agent_id, "--session-ref", session_ref,
         ]
-        token = secrets.token_hex(32)
-        verifier = hashlib.sha256(token.encode("ascii")).digest()
-        write_private_file_atomic(directory / "member-report.sha256", verifier, exclusive=True)
-        server = {"type": "stdio", "command": sys.executable, "args": args,
-                  "env": {**state_env, "MOBE_MEMBER_REPORT_TOKEN": token}}
+        server = {"type": "stdio", "command": sys.executable, "args": args, "env": state_env}
         write_private_file_atomic(config, json.dumps({"mcpServers": {"mobe": server}}).encode(), exclusive=True)
-        policy = _settings(
-            recovery, turns, allowed_tools, disallowed_tools,
-            mcp_module=mcp_module, turn_pulse_module=turn_pulse_module,
-        )
+        policy = {"permissions": {"allow": list(allowed_tools), "deny": list(disallowed_tools)}}
         if permissions == "no-ask-any":
             policy["skipDangerousModePermissionPrompt"] = True
         write_private_file_atomic(settings, json.dumps(policy).encode(), exclusive=True)
@@ -428,8 +404,8 @@ def prepare_claude_terminal(
         argv = (
             str(executable), *options, "--resume" if mode == "resume" else "--session-id", session_ref,
             "--name", spec.nickname or member, "--strict-mcp-config", "--mcp-config", *configs,
-            str(config), *plugins, "--settings", str(settings), "--dangerously-load-development-channels",
-            "server:mobe", "--append-system-prompt", _CHANNEL_PROMPT,
+            str(config), *plugins, "--settings", str(settings), "--append-system-prompt",
+            "\n\n".join(filter(None, (_CHANNEL_PROMPT, start_text))),
         )
         environment = {
             **state_env, "MOBE_MANAGED_WORKER": "1", "MOBE_WORKER_ACTOR": actor or agent_id,
@@ -437,7 +413,7 @@ def prepare_claude_terminal(
         }
         question = None
         if trust is not None:
-            question = _settle_trust(trust[0], cwd, ahead=trust[1], required=permissions != "ask")
+            question = _settle_trust(trust[0], cwd, ahead=trust[1], required=permissions not in ("auto", "ask"))
         return PreparedClaudeTerminal(
             agent_id, member, session_ref, config_digest, argv, cwd, environment, directory,
             project_settings_read="--setting-sources" not in options, trust_question_expected=question,

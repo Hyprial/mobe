@@ -41,16 +41,16 @@ MECHANISM_IMPLEMENTATIONS = {
         ("mobe.core.edge.api.mcp.channel", "serve_channel_stdio"),
     ],
     "app_server": [
-        ("mobe.core.edge.adapters.harness.codex", "CodexAppServerProcess"),
-        ("mobe.core.edge.adapters.harness.codex.interface", "prepare_codex_terminals"),
+        ("mobe.core.edge.adapters.harness.codex.interface", "prepare_codex_terminal"),
     ],
     "extension": [
         ("mobe.core.edge.adapters.harness.pi.interface", "prepare_pi_terminal"),
-        ("mobe.core.edge.adapters.harness.pi", "PI_HARNESS_ATTACH_EXTENSION"),
+        ("mobe.core.edge.adapters.harness.pi", "PI_TERMINAL_EXTENSION"),
     ],
     "python_worker": [("mobe.core.edge.adapters.harness.python_worker", "PythonHarnessProcess")],
     "launch_args": [
         ("mobe.core.edge.adapters.harness.claude.terminal", "prepare_claude_terminal"),
+        ("mobe.core.edge.adapters.harness.agy.interface", "prepare_agy_terminal"),
     ],
 }
 
@@ -172,6 +172,13 @@ def test_golden_codex_interactive_attach_is_app_server() -> None:
     assert entry is not None
     assert entry.level is SupportLevel.NATIVE
     assert entry.mechanism == "app_server"
+
+
+def test_agy_attaches_through_its_launch_and_says_when_a_conversation_is_lost() -> None:
+    attach = support("agy", capability=Capability.INTERACTIVE_ATTACH)
+    session = support("agy", capability=Capability.SESSION_LIFECYCLE)
+    assert attach is not None and (attach.level, attach.mechanism) == (SupportLevel.NATIVE, "launch_args")
+    assert session is not None and session.level is SupportLevel.DEGRADED
 
 
 def test_golden_codex_interactive_wake_push_is_app_server() -> None:

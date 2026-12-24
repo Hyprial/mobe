@@ -152,6 +152,10 @@ class _SubscriptionMixin:
             direct = frozenset((message.sender, message.recipient)) if message.direct_user and not message.agent_direct else None
             self._subscriptions.history(document, reset=True, direct=direct)
 
+    def _notify_member_terminal(self: Any, recipient: str) -> None:
+        if (connector := getattr(self, "_member_terminal_connector", None)) is not None:
+            connector.message_arrived(recipient)
+
     def _notify_replicated_history(self: Any, path: str) -> None:
         from mobe.core.domain.messaging.interface import block_path
 

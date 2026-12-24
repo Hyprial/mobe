@@ -52,10 +52,10 @@ def test_daemon_domains_publish_real_native_home(tmp_path, harness, filename, co
         assert domains.close()
 
 
-def test_headless_pi_uses_agent_home_and_distinct_member_channels(tmp_path, monkeypatch):
+def test_pi_uses_agent_home_and_distinct_member_channels(tmp_path, monkeypatch):
     import shutil
 
-    from mobe.core.runtime.harness.runtime import launcher
+    from mobe.core.app.terminals.connector import MemberTerminalConnector
     from mobe.kernel import canonical_agent_uri, member_actor_uri
     from tests.daemon.application.composition.composition.test_final_composition_lifecycle import (
         _close_application,
@@ -77,7 +77,7 @@ def test_headless_pi_uses_agent_home_and_distinct_member_channels(tmp_path, monk
             super().__init__()
             workers[spec.member] = worker_channel
 
-    monkeypatch.setattr(launcher, "PiRpcProcess", Process)
+    monkeypatch.setattr(MemberTerminalConnector, "__call__", lambda _connector, spec, channel, *_launch: Process(spec, worker_channel=channel))
     monkeypatch.setattr(shutil, "which", lambda name: str(tmp_path / name))
     try:
         app._start_runtime()
