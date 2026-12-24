@@ -54,6 +54,7 @@ from mobe.core.app.terminals.client.rpc import HcClient
 from mobe.core.app.terminals.supervisor.naming import member_terminal_labels, member_terminal_name
 from mobe.core.app.terminals.supervisor.supervisor import PrivateCoreSupervisor
 from mobe.core.edge.adapters.harness.codex import interface as codex
+from mobe.core.engine.transfer.archive.session_files import claude_session_target_in_session_root
 from mobe.kernel import DaemonRequestError, HarnessLaunchSpec, hc_core_socket_path, write_private_file_atomic
 from tests.daemon.terminals.fake_hc.server import FakeHcServer
 from tests.daemon.terminals.supervisor.test_supervisor_lifecycle import _lock
@@ -239,6 +240,15 @@ class World:
         self.known_launches.add(launch)
         self.terminal = HcClient(self.endpoint).terminal_run(
             ["claude"], labels=labels, name=member_terminal_name(*identity)).address
+
+    def save_the_conversation(self) -> None:
+        """The file a program writes in its first turn, where the daemon looks for it before it resumes one."""
+        context = self.app._agent_session_domains.agent.prepare_runtime_context(
+            "writer", self.harness, self.row.cwd, None, legacy_reporter=self.app._report_legacy_agent_home)
+        file = claude_session_target_in_session_root(context.roots.session_root, self.row.cwd, self.session)
+        file.parent.mkdir(mode=0o700, exist_ok=True)
+        file.write_text("{}\n")
+        file.chmod(0o600)
 
     def end_program(self) -> None:
         """The program of the member ends by itself."""
