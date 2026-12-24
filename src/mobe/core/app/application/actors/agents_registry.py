@@ -116,18 +116,30 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         Both message short-name resolution and P2 admission consume this one
         projection, so a desired-state-only streaming harness cannot resolve
         successfully and then be rejected by a narrower registry-only view.
+
+        An agent's own name means the agent, however many of its members have
+        launch rows (#2481).  Which member then handles the message is decided
+        after this, by delivery.  A member's nickname keeps naming that member,
+        unless the same agent is already a candidate under this alias.
         """
 
         candidates: set[str] = set()
+        nicknamed: list[tuple[str, str]] = []
         from mobe.core.runtime.harness import is_streaming_spec
 
         state = self.desired_state.load()
         for spec in state.harnesses:
-            if is_streaming_spec(spec) and target in (spec.name, spec.nickname):
-                candidates.add(self._canonical_harness_uri(spec.name, spec))
+            if not is_streaming_spec(spec) or target not in (spec.name, spec.nickname):
+                continue
+            own = self._agent_address(spec.name, spec.pinned_owner)
+            if target == spec.name or spec.member == spec.name:
+                candidates.add(own)
+            else:
+                nicknamed.append((own, self._canonical_harness_uri(spec.name, spec)))
         agent = self.agents.get(target)
         if agent is not None:
             candidates.add(agent.uri)
+        candidates.update(member for own, member in nicknamed if own not in candidates)
         return candidates
 
     def _known_local_agent_alias(self, alias: str) -> bool:

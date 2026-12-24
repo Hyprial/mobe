@@ -1,0 +1,1 @@
+- Agent 另外声明的成员启动后，按名字给 Agent 发消息不再报 `AMBIGUOUS_TARGET`，消息会送到这个 Agent（#PRNUM）。
