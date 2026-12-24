@@ -142,22 +142,27 @@ class Member:
     def __init__(self, monkeypatch, *organizations):
         self.now, self.generation, self.role = 0.0, 1, "member"
         self.roster = {space: ["MEMBER_UNKNOWN"] for space in organizations}
-        self.answers, self.asked, self.address = [], [], "address"
+        self.answers, self.asked, self.address, self.logged = [], [], "address", []
         rows = {space: SimpleNamespace(name=space, attached=True) for space in organizations}
         monkeypatch.setattr(org_account_record, "local_organizations", lambda _: rows)
         monkeypatch.setattr(org_account_record, "organization_root", lambda *_: "root")
         table = SimpleNamespace(tailnet=lambda _: SimpleNamespace(role=self.role))
         app = SimpleNamespace(
-            stop_event=Event(), _log=lambda *_, **__: None, _dm_roster=self._roster,
+            stop_event=Event(), _log=lambda *line, **_: self.logged.append(line[2]), _dm_roster=self._roster,
             _tailnet_service=SimpleNamespace(bind=lambda scope: scope, status=lambda _: table),
         )
         admission = SimpleNamespace(
-            principal=lambda: self.generation, record_account=self._record,
+            principal=self._principal, record_account=self._record,
             org_registry_claim=lambda: SimpleNamespace(get_join_address=lambda _: self.address),
         )
         self.records = OrgAccountRecords(SimpleNamespace(
             app=app, admission=admission, enabled=True, require_current=lambda _: None,
         ))
+
+    def _principal(self):
+        if self.generation is None:
+            raise DaemonRequestError("IDENTITY_UNBOUND", "signed out")
+        return self.generation
 
     def _roster(self, root, space):
         codes = self.roster[space]
@@ -235,3 +240,18 @@ def test_a_missing_address_is_looked_up_again(monkeypatch):
     member.address = "address"
     member.run(20)
     assert member.asked == [5.0]
+
+
+@pytest.mark.parametrize("failure,event", [
+    ("signed-out", "check_failed"), ("no-roster", "waiting"), ("no-answer", "waiting"), ("refused", "refused"),
+])
+def test_a_lasting_failure_is_logged_once(monkeypatch, failure, event):
+    member = Member(monkeypatch, "root")
+    if failure == "signed-out":
+        member.generation = None
+    elif failure == "no-roster":
+        member.roster["root"] = ["AUTHORITY_UNREACHABLE"]
+    else:
+        member.answers = [("SERVICE_UNAVAILABLE" if failure == "no-answer" else "MEMBER_REVOKED", None)] * 100
+    member.run(40_000)
+    assert member.logged == [f"org.account_record.{event}"]

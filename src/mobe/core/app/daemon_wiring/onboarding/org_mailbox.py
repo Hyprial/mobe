@@ -266,7 +266,9 @@ class OrgRequestAdmission:
     def record_account(self, address, *, deadline_seconds, bound_principal):
         """Prove this member device's account to the authority of its organization."""
 
-        self._requester(deadline_seconds, bound_principal).record_account(address)
+        requester = self._requester(deadline_seconds, bound_principal)
+        requester.log = None
+        requester.record_account(address)
 
     def accept_invitation(self, link, *, deadline_seconds, declared_errors=()):
         requester = self._requester(deadline_seconds, declared_errors=declared_errors)

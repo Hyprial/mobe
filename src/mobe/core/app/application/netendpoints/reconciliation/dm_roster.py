@@ -26,7 +26,7 @@ from ..org_admission import (
     read_redemption_record,
     redemption_key,
 )
-from .seats import UNREADABLE, pinned_seat_subject, read_admission, recorded_account
+from .seats import UNREADABLE, admitted_account, pinned_seat_subject, read_admission
 
 
 def _require(condition: object) -> None:
@@ -128,7 +128,7 @@ def _with_recorded_accounts(home, grants, admissions):
         subject = None
         try:
             _, record = read_admission(home, row["spaceId"], row["inviteId"])
-            subject = record and not record.get("boundSubject") and recorded_account(home, record)
+            subject = record and not record.get("boundSubject") and admitted_account(home, record)
         except UNREADABLE as error:
             admissions.unreadable(redemption_key(row["spaceId"], row["inviteId"]), error)
         if subject:

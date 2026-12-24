@@ -19,7 +19,7 @@ from mobe.kernel import canonical_user_uri
 
 from ..org_admission import _AdmitFailure, serialized_redemption
 from . import _authority, _current_member
-from .seats import UNREADABLE, read_admission, recorded_account, verified_seat_version, write_account_record
+from .seats import UNREADABLE, admitted_account, read_admission, verified_seat_version, write_account_record
 
 _PAGES = 1024
 
@@ -53,7 +53,7 @@ def _record(app: Any, row: dict[str, Any], subject: str) -> None:
             or any(admission[key] != row[key] for key in ("tailnetId", "peer", "deviceId"))
         ):
             raise _AdmitFailure("MEMBER_CONFLICT")
-        saved = recorded_account(home, admission)
+        saved = admitted_account(home, admission)
         seat = verified_seat_version(
             app, space_id=space, tailnet_id=row["tailnetId"], owner=row["owner"], verified_sub=subject,
         )

@@ -35,9 +35,9 @@ class Rig:
         app.network_isolated = False
         self.join(self.root)
 
-    def join(self, space):
+    def join(self, space, attempt=""):
         """Join with an ordinary invitation, which carries no account."""
-        invite, generation = f"inv-{space}", f"gen-{space}"
+        invite, generation = f"inv-{space}{attempt}", f"gen-{space}{attempt}"
         self.decisions.append(_decision(
             root=self.root, space_id=space, invite_id=invite, generation=generation,
             owner="bob", device=self.device, peer=PEER, bound_subject="",
@@ -197,6 +197,29 @@ def test_a_record_of_an_earlier_membership_proves_nothing(old):
         fs.remove_member(space, "user:bob")
         fs.invite(space, "user:bob", mode)
     assert "bob-dev" not in old.roster()
+
+
+def test_a_device_that_joins_again_can_belong_to_another_account(old):
+    assert old.record() == ""
+    fs = old.app._orgfs_runtime.facade
+    for space in (old.root, old.acl):
+        fs.remove_member(space, "user:bob")
+    old.join(old.root, "-again")
+    assert "bob-dev" not in old.roster()
+    assert old.record(subject=CAROL) == ""
+    assert old.roster()["bob-dev"] == CAROL_UID
+    assert old.record(subject=BOB) == "MEMBER_CONFLICT"
+
+
+def test_the_admission_itself_wins_over_a_differing_account_record(old):
+    from mobe.core.app.application.netendpoints.reconciliation.seats import admitted_account
+
+    assert old.record() == ""
+    record, = (old.app.mobe_home / "state/org/member-admit/invites").glob("*.json")
+    admission = json.loads(record.read_text())
+    assert admitted_account(old.app.mobe_home, admission) == BOB
+    assert admitted_account(old.app.mobe_home, {**admission, "boundSubject": CAROL}) == CAROL
+    assert admitted_account(old.app.mobe_home, {**admission, "dirAddedAt": "another-time"}) is None
 
 
 @pytest.mark.parametrize("damage", ["{", "[]", '{"version": 1}'])

@@ -10,6 +10,8 @@
 #   read the roster is tried again later with a growing delay.
 # - A refusal is final until the next start or login: the authority may run an
 #   older version, or the seat may belong to somebody else.
+# - A failure is logged once per organization and login, however often it is
+#   tried again; the steps of the request itself are not logged.
 # - Nothing here is shown to the user or fails a login. Groups, files and the
 #   organization itself do not depend on it.
 """Ask the authority to record the account of this device where it has none."""
@@ -47,6 +49,7 @@ class OrgAccountRecords:
         self._scan_at = 0.0
         self._due: dict[str, tuple[float, float]] = {}
         self._done: set[str] = set()
+        self._reported: set[str] = set()
 
     def check(self, *, clock: Callable[[], float] = time.monotonic) -> None:
         """Take the next due step; never raises."""
@@ -57,12 +60,13 @@ class OrgAccountRecords:
             principal = self._lifecycle.admission.principal()
             if principal != self._principal:
                 self._principal, self._scan_at, self._due, self._done = principal, 0.0, {}, set()
+                self._reported = set()
             if clock() >= self._scan_at:
                 self._scan_at = clock() + _SCAN_SECONDS
                 attached = {key for key, item in local_organizations(self._app).items() if item.attached}
                 self._due = {key: self._due.get(key, (0.0, _FIRST_DELAY_SECONDS)) for key in attached - self._done}
         except Exception as error:  # noqa: BLE001
-            self._app._log("warn", "org", "org.account_record.check_failed", errorClass=type(error).__name__)
+            self._report("check_failed", "", type(error).__name__)
             return
         space_id = min(self._due, key=lambda key: self._due[key][0], default=None)
         if space_id is None or clock() < self._due[space_id][0]:
@@ -72,11 +76,18 @@ class OrgAccountRecords:
         except Exception as error:  # noqa: BLE001
             code = getattr(error, "code", None) or type(error).__name__
             if code not in _FINAL:
+                if code != ipc_errors.REQUEST_PENDING:
+                    self._report("waiting", space_id, code)
                 self._later(space_id, error, clock())
                 return
-            self._app._log("warn", "org", "org.account_record.refused", spaceId=space_id, code=code)
+            self._report("refused", space_id, code)
         self._done.add(space_id)
         self._due.pop(space_id, None)
+
+    def _report(self, event: str, space_id: str, code: str) -> None:
+        if space_id not in self._reported:
+            self._reported.add(space_id)
+            self._app._log("warn", "org", f"org.account_record.{event}", spaceId=space_id, code=code)
 
     def _later(self, space_id: str, error: Exception, now: float) -> None:
         delay = self._due[space_id][1]

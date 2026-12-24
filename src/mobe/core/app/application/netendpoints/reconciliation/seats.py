@@ -60,8 +60,16 @@ def _account_path(home: Path, admission: dict[str, Any]) -> Path:
     return home / "state" / "org" / "member-admit" / "accounts" / f"{name}.json"
 
 
-def recorded_account(home: Path, admission: dict[str, Any]) -> str | None:
-    """Return the account a device admitted without one proved later for this very admission."""
+def admitted_account(home: Path, admission: dict[str, Any]) -> str | None:
+    """Return the account of one admission; every reader of an account goes through here.
+
+    The redemption itself comes first. Only when it names no account does the
+    account record beside it count, and only for this very admission; a record
+    that disagrees with the redemption is ignored. Whether the admission still
+    is the current seat is the caller's check, and an account ends with its seat.
+    """
+    if admission.get("boundSubject"):
+        return admission["boundSubject"]
     path = _account_path(home, admission)
     if not path.exists():
         return None
@@ -115,15 +123,15 @@ def _redeemed_subject(home, version, owner, *, unreadable=None) -> tuple[str | N
                 path, space_id=version["spaceId"], invite_id=invite, decision=raw["version"] == 2,
             )
             subject = record.get("boundSubject")
-            account = None if subject else recorded_account(home, record)
-            if not subject and not account:
+            account = admitted_account(home, record)
+            if not account:
                 kind = kind or _UNBOUND
                 continue
             kind = _BOUND
-            if expected is not None and (subject or account) != expected:
+            if expected is not None and account != expected:
                 return _BOUND, None
-            expected = subject or account
-            if account:
+            expected = account
+            if not subject:
                 proven = account
                 continue
             saved = read_issuance_state(home, version["spaceId"], record["generation"])
