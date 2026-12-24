@@ -13,6 +13,8 @@ Decision record (hc-only, #2473, 2026-12-25):
   flags of the start exist since 0.79.0. An older Pi ends with "Unknown option" that
   only its terminal shows, so the version is judged before the start. A version that
   cannot be read stops nothing.
+- Only a Windows path has a drive, so the drive of the program's own path decides
+  between the two official installers.
 """
 
 from __future__ import annotations
@@ -20,7 +22,6 @@ from __future__ import annotations
 import os
 import shlex
 import shutil
-import sys
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -84,7 +85,7 @@ def update_command(program: Path) -> str:
         where = f' --prefix {shlex.quote(prefix[0])}' if prefix[1] else ''
         renamed = f'npm{where} uninstall -g {_OLD_PACKAGE} && ' if _OLD_PACKAGE in resolved else ''
         return f'{renamed}npm{where} install -g --ignore-scripts {_PACKAGE}'
-    if sys.platform == 'win32':
+    if program.drive:
         return 'powershell -c "irm https://pi.dev/install.ps1 | iex"'
     return 'curl -fsSL https://pi.dev/install.sh | sh'
 
