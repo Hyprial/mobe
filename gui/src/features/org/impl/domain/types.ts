@@ -461,7 +461,12 @@ export type OrgResult<T = undefined> =
       readonly earlierRequest?: true;
     }
   | { readonly kind: 'skipped'; readonly message: string }
-  | { readonly kind: 'submitted'; readonly message?: string }
+  | {
+      readonly kind: 'submitted';
+      readonly message?: string;
+      /** 移出成员停在 pending-authority：对方的成员身份还没有变动。其他阶段不带此标记。 */
+      readonly memberStays?: true;
+    }
   | { readonly kind: 'ok'; readonly value: T };
 
 export interface InviteResult {

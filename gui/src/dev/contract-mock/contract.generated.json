@@ -11544,6 +11544,9 @@
             "agents": true
           },
           {
+            "groups": true
+          },
+          {
             "conversationId": "c.conversationoneaaaaaaaaaaa"
           },
           {}
@@ -11568,6 +11571,10 @@
             "minLength": 1,
             "pattern": "^user:u\\.(?:ou_[0-9a-f]{16,64}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$",
             "type": "string"
+          },
+          "groups": {
+            "default": false,
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -11622,6 +11629,20 @@
             "phase": "serving",
             "seq": 2,
             "type": "agents"
+          }
+        },
+        {
+          "description": "Reread the conversation list",
+          "kind": "success",
+          "name": "groups",
+          "params": {
+            "groups": true
+          },
+          "result": {
+            "epoch": "example-epoch",
+            "phase": "serving",
+            "seq": 2,
+            "type": "groups"
           }
         },
         {

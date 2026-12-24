@@ -75,6 +75,33 @@ class _StatusViewsMixin:
     ) -> dict[str, object]:
         return zenoh_session_status(self, operation_id)
 
+    def _zenoh_transport_info(self) -> dict[str, object]:
+        transport = self._transport
+        if transport is not None:
+            try:
+                return transport.transport_info()
+            except Exception:
+                transport = None
+        try:
+            from mobe.core.app.application.netendpoints.endpoints import (
+                select_transport_impl,
+            )
+
+            selection = select_transport_impl()
+        except Exception:
+            return {
+                "impl": None,
+                "source": None,
+                "zenohVersion": None,
+                "runtime": None,
+            }
+        return {
+            "impl": selection.implementation,
+            "source": selection.source,
+            "zenohVersion": None,
+            "runtime": None,
+        }
+
     def _storage_health_status(self) -> dict[str, object]:
         return storage_health_status(self)
 
@@ -324,6 +351,7 @@ class _StatusViewsMixin:
                 "zenoh": {
                     "listen": list(self.zenoh_listen),
                     "connect": list(self.zenoh_connect),
+                    "transport": self._zenoh_transport_info(),
                     "session": self._zenoh_session_status(
                         params.get("refreshOperationId")
                         if isinstance(params.get("refreshOperationId"), str)

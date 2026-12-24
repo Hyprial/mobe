@@ -157,7 +157,7 @@ def test_original_device_receives_a_local_owner_reply_once_after_loss_and_restar
     assert not any(secret in data for data in bus.frames for secret in (b"ready", ASKER.encode(), AGENT.encode()))
 
 
-def test_return_failure_logs_one_reason_until_it_changes(homes, monkeypatch):
+def test_return_failure_logs_the_reason_at_growing_steps(homes, monkeypatch):
     """The mutation this kills drops reason-change deduplication or recovery clear."""
     a, b, _bus = homes
     original(a, b)
@@ -172,6 +172,7 @@ def test_return_failure_logs_one_reason_until_it_changes(homes, monkeypatch):
     a.exchange.sync()
     a.exchange.sync()
     assert [(args[1], kwargs.get("peerDevice"), kwargs["reason"]) for args, kwargs in logs] == [
+        ("group.application.route", HERE, "refused"),
         ("group.application.route", HERE, "refused"),
         ("group.application.route", HERE, "unavailable"),
         ("group.application.route", HERE, "clear"),
@@ -236,7 +237,7 @@ def test_a_local_failure_is_not_logged_as_a_refusal(homes, monkeypatch, error, r
     assert logs == [reason]
 
 
-def test_different_failures_on_one_route_are_logged_once(homes, monkeypatch):
+def test_different_failures_on_one_route_are_logged_together(homes, monkeypatch):
     a, b, _bus = homes
     original(a, b, label="one"), original(a, b, label="two")
     logs = []
@@ -248,7 +249,7 @@ def test_different_failures_on_one_route_are_logged_once(homes, monkeypatch):
     monkeypatch.setattr(a.exchange, "_send", send)
     for _ in range(4):
         a.exchange.sync()
-    assert [fields["reason"] for _args, fields in logs] == ["refused,unavailable"]
+    assert [fields["reason"] for _args, fields in logs] == ["refused,unavailable"] * 3
 
 
 def _second_organization(a, b):
@@ -353,7 +354,7 @@ def test_stuck_return_does_not_clear_route_after_good_rows(homes, monkeypatch):
     for _ in range(6):
         a.exchange.sync()
     assert all(b._inbox.has_received(reply.message_id) for reply in replies)
-    assert [fields["reason"] for _args, fields in logs] == ["refused"]
+    assert [fields["reason"] for _args, fields in logs] == ["refused"] * 3
 
 
 def test_replies_that_pass_the_hold_window_are_reported_and_left_behind(homes, monkeypatch):
@@ -423,7 +424,8 @@ def test_name_form_agent_is_rejected_by_the_id_form_check(homes):
 
 
 def test_one_organization_route_failure_does_not_skip_another(homes, monkeypatch):
-    a, _b, _bus = homes
+    a, b, _bus = homes
+    original(a, b)
     first, second = a.routes[0], replace(a.routes[0], org="second-org")
     a.routes = (first, second)
     calls = []

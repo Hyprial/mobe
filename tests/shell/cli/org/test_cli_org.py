@@ -663,9 +663,7 @@ def test_org_join_never_starts_a_device_grant(monkeypatch, tmp_path: Path) -> No
     assert "identityBinding" not in settings
 
 
-def test_org_leave_and_remove_pass_their_arguments_through(
-    monkeypatch, tmp_path: Path
-) -> None:
+def test_org_leave_and_remove_pass_their_arguments_through(monkeypatch, tmp_path: Path) -> None:
     _org_ipc_env(monkeypatch, tmp_path)
     calls: list[dict[str, object]] = []
 
@@ -684,6 +682,7 @@ def test_org_leave_and_remove_pass_their_arguments_through(
     assert left.exit_code == 0, left.output
     assert json.loads(left.stdout)["phase"] == "complete"
     assert "on this machine" in left.stderr
+    assert "permanently deletes this organization's files on this device and cannot be undone; copy the files you need elsewhere first" in left.stderr
     assert "administrator" in left.stderr
     assert "After leaving, this device currently cannot rejoin this organization." in left.stderr
     assert "global propagation" not in left.stderr

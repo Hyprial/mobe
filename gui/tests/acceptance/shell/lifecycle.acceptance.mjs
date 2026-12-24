@@ -7,15 +7,16 @@
  */
 
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
-import { stat } from 'node:fs/promises';
+import { link, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
 import { runBrowser } from '../support/browser.mjs';
 import {
+  GUI_STOP_METHOD,
+  assertPrivateHandoffPath,
   startActualGui,
   stopChild,
   terminateGuiAndCheck,
-  waitForPidGone,
 } from '../support/cli.mjs';
 import { startRealDaemon } from '../support/daemon.mjs';
 import {
@@ -27,6 +28,17 @@ import {
   waitFor,
   withRoot,
 } from '../support/home.mjs';
+
+test('launch handoff privacy rejects a second link to the private file', async () => {
+  await withRoot('mobe-gui-handoff-', async root => {
+    await prepareRoot(root);
+    const path = join(root, 'state', 'launch.url');
+    await writeFile(path, 'test-only', { flag: 'wx', mode: 0o600 });
+    await assertPrivateHandoffPath(root, path);
+    await link(path, join(root, 'state', 'second-link'));
+    await assert.rejects(assertPrivateHandoffPath(root, path), /unsafe-file/);
+  });
+});
 
 test('actual CLI ordinary App: both drivers share build, page and paths', { timeout: 420_000 }, async () => {
   const evidence = [];
@@ -54,8 +66,7 @@ test('actual CLI ordinary App: both drivers share build, page and paths', { time
         await prepareRoot(root);
         if (driver === 'daemon') daemon = await startRealDaemon(root);
         gui = await startActualGui({ root, driver, scenario });
-        const before = await stat(gui.handoffPath);
-        assert.equal(before.mode & 0o777, 0o600);
+        await assertPrivateHandoffPath(root, gui.handoffPath);
         const browser = await runBrowser(gui.handoffPath, gui.launchUrl, gui.origin, gui.secrets, driver, scenario);
         assert.ok(browser.requestCount >= 3);
         assert.ok(browser.receiptCount >= 1);
@@ -158,9 +169,9 @@ test('actual CLI no-open handoff is removed by launch expiry', { timeout: 180_00
   });
 });
 
-test('actual CLI SIGTERM reclaims owned children and private files', { timeout: 180_000 }, async () => {
+test(`actual CLI ${GUI_STOP_METHOD} reclaims owned children and private files`, { timeout: 180_000 }, async () => {
   if (!driverEnabled('contract-mock')) {
-    recordNotRun('actual-cli SIGTERM cleanup', 'filtered by MOBE_ACCEPTANCE_DRIVERS');
+    recordNotRun(`actual-cli ${GUI_STOP_METHOD} cleanup`, 'filtered by MOBE_ACCEPTANCE_DRIVERS');
     return;
   }
   await withRoot('mobe-gui-cli-sigterm-', async (root) => {
@@ -168,19 +179,8 @@ test('actual CLI SIGTERM reclaims owned children and private files', { timeout: 
     try {
       await prepareRoot(root);
       gui = await startActualGui({ root, driver: 'contract-mock', mode: 'dev' });
-      assert.equal(await exists(gui.handoffPath), true);
-      const exited = once(gui.child, 'exit');
-      gui.child.kill('SIGTERM');
-      const [code, signal] = await exited;
-      assert.equal(signal, null);
-      assert.equal(code, 143);
-      await waitForPidGone(gui.payload.frontend_pid);
-      await waitForPidGone(gui.payload.backend_pid);
-      await waitForPidGone(gui.payload.assets_pid);
-      for (const path of [...Object.values(gui.runtimeFiles), gui.handoffPath]) {
-        await waitFor(async () => !(await exists(path)), `SIGTERM cleanup of ${path}`, 10_000);
-      }
-      process.stdout.write('PASS actual-cli SIGTERM cleanup\n');
+      await terminateGuiAndCheck(gui, { handoffPending: true });
+      process.stdout.write(`PASS actual-cli ${GUI_STOP_METHOD} cleanup\n`);
     } finally {
       if (gui !== null && gui.child.exitCode === null) await stopChild(gui.child);
     }

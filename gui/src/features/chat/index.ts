@@ -27,6 +27,8 @@ export { useMainAgent } from './impl/main-agent/use-main-agent';
 export { MobeCard } from './impl/recents/MobeCard';
 export { ConnectedCollaborationGuide } from './impl/recents/CollaborationGuide';
 export { ChatNewView } from './impl/new/ChatNewView';
+export { ApplyForGroup } from './impl/admission/Admission';
+export { usePeerApplication, type PeerApplication } from './impl/admission/use-peer-application';
 export { GroupNewView } from './impl/new/GroupNewView';
 export { useChatNewController, useGroupNewController } from './impl/new/use-new-controllers';
 export { chatNewViewModel, groupNewViewModel, validateGroupTitle, validateGroupCreate, type GroupCandidateSeed }
