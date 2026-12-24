@@ -11,6 +11,9 @@ operations and key-expression patterns. A single ``*`` occupies one segment;
 ``registry`` and ``receipt_all``, are present in ``keys.jsonl`` but deliberately
 absent from the allowlist.
 
+Keys are built in KeySpace only: ``--check`` also fails for a key prefix written
+or joined by hand in any other product module.
+
 Only this generator writes the contract JSON and the Rust allowlist source.
 Before S1, ``--check`` compares only the contract and reports that the crate is
 absent. Once the crate directory exists, missing or different Rust source fails.
@@ -29,6 +32,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 KEYSPACE_PATH = "src/mobe/core/runtime/ports/transport/keys.py"
+PRODUCT_ROOT = "src/mobe"
+HAND_BUILT_KEY = re.compile(r"mobe/v1\b|\.prefix\}/|\.prefix\s*\+")
 CONTRACT_PATH = "contract/transport-wire/families.json"
 GOLDEN_PATH = "contract/transport-wire/keys.jsonl"
 CRATE_DIR = "crates/mobe-transport"
@@ -339,9 +344,21 @@ def classify(document: dict, key: str, operation: str) -> list[str]:
     ]
 
 
+def hand_built_keys(root: Path = ROOT) -> list[dict]:
+    found = []
+    for path in sorted((root / PRODUCT_ROOT).rglob("*.py")):
+        relative = path.relative_to(root).as_posix()
+        if relative == KEYSPACE_PATH:
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if HAND_BUILT_KEY.search(line):
+                found.append({"kind": "hand-built-key", "path": relative, "line": number})
+    return found
+
+
 def check(root: Path = ROOT, *, source_root: Path = ROOT) -> dict:
     document = build_families(source_root)
-    violations = []
+    violations = hand_built_keys(root)
     notices = []
     contract = root / CONTRACT_PATH
     if not contract.is_file() or contract.read_bytes() != _render_families(document).encode():

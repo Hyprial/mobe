@@ -83,3 +83,9 @@ def test_parser_reads_a_received_key(parser, key, parsed) -> None:
 )
 def test_pac_workflow_reply_key_check(key, accepted) -> None:
     assert KeySpace().is_pac_workflow_reply(key, "0f9a") is accepted
+
+
+@pytest.mark.parametrize("token", ["0f9a", A])
+def test_a_built_pac_workflow_reply_key_is_accepted_for_its_token(token) -> None:
+    keys = KeySpace()
+    assert keys.is_pac_workflow_reply(keys.pac_workflow_reply(A, B, token), token)

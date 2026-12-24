@@ -89,7 +89,7 @@ class KeySpace:
         return f"{self._pac_workflow(owner, node)}/reply/*"
 
     def is_pac_workflow_reply(self, key: str, token: str) -> bool:
-        return key.startswith(f"{self.prefix}/pac-workflow/") and key.endswith(f"/reply/{token}")
+        return key.startswith(f"{self.prefix}/pac-workflow/") and key.endswith(f"/reply/{self.encode_identity(token)}")
 
     def inbox(self, actor: str, message_id: str) -> str:
         return f"{self.prefix}/inbox/{self.encode_identity(actor)}/{self.encode_identity(message_id)}"

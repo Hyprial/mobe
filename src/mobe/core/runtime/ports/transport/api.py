@@ -248,6 +248,10 @@ class PresenceDirectory(PresenceView, Protocol):
         self, observer: Callable[[ActorOnlineTransition], object]
     ) -> Callable[[], None]: ...
 
+    def bind_actor_online(
+        self, observer: Callable[[ActorOnlineTransition], object]
+    ) -> Callable[[], None]: ...
+
     def close(self) -> None: ...
 
 
