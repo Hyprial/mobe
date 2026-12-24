@@ -8,8 +8,6 @@ Decision record (S6 slice A5, 2026-12-22):
   internals directly):
   - test_orgfs_query_handler_survives_responder_authority_rebuild: closes
     private ``responder._native._session`` directly to force automatic reopen.
-  - test_native_handoff_drop_invalidates_cached_presence_and_recovers: calls
-    ``ZenohTransport.callback_overflow_count`` on a fake ``_dispatcher``.
 - All other tests use the in-memory ``Native`` double and never open a session.
 """
 
@@ -589,13 +587,11 @@ def test_presence_admission_loss_recovers_through_transport_history(monkeypatch)
 
 def test_native_handoff_drop_invalidates_cached_presence_and_recovers():
     import time
-    from mobe.core.edge.adapters.transport.transport import LivelinessDirectory, ZenohTransport
+    from mobe.core.edge.adapters.transport.transport import LivelinessDirectory
 
     native = Native()
-    native._dispatcher = SimpleNamespace(_guard=threading.Lock(), _dropped={})
-    native.callback_overflow_count = lambda: ZenohTransport.callback_overflow_count(
-        native
-    )
+    dropped: dict[str, int] = {}
+    native.callback_overflow_count = lambda: sum(dropped.values())
     native.observe_liveliness = lambda key, callback, **kw: native.subscribe(
         key, callback
     )
@@ -607,7 +603,7 @@ def test_native_handoff_drop_invalidates_cached_presence_and_recovers():
         while "old" not in directory.online_mailboxes():
             assert time.monotonic() < deadline
             time.sleep(0.005)
-        native._dispatcher._dropped["mailbox"] = 1  # a lost native delete
+        dropped["mailbox"] = 1  # a lost native delete
         assert directory.online_mailboxes() == ()
         assert not owner.projection().callbacks_complete
         deadline = time.monotonic() + 3

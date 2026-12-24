@@ -10,6 +10,7 @@ startup path itself.
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 import socket
 import sqlite3
@@ -20,7 +21,8 @@ import pytest
 from mobe.core.domain.cells.kinds.agent.registry._core import AgentRegistry
 from mobe.kernel import DaemonStartupPhase
 from mobe.core.app.application import DaemonApplication
-from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
+from mobe.core.app.application.netendpoints import endpoints as endpoints_module
+from mobe.core.runtime.ports import TransportSettings
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 
 # The tables `store.SCHEMA` creates; asserted by name so a database that exists
@@ -28,7 +30,7 @@ from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daem
 _EXPECTED_TABLES = {"graphs", "nodes", "edges", "flag_events", "notifications"}
 
 
-def _assert_loopback_transport(config: ZenohConfig) -> None:
+def _assert_loopback_transport(config: TransportSettings) -> None:
     """Fail before native open if startup could reach an ambient peer."""
     assert not config.gossip_scouting
     assert not config.multicast_scouting
@@ -56,19 +58,30 @@ def _boot_startup_only(
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
         application.zenoh_listen = (f"tcp/127.0.0.1:{reservation.getsockname()[1]}",)
-    native_build = ZenohConfig.build
+    native_build = endpoints_module.build_native_transport
+    guarded: list[TransportSettings] = []
 
-    def guarded_build(config: ZenohConfig):
+    def guarded_build(config: TransportSettings, **options):
         _assert_loopback_transport(config)
-        return native_build(config)
+        guarded.append(config)
+        native = native_build(config, **options)
+        reconfigure = native.reconfigure_connect
 
-    monkeypatch.setattr(ZenohConfig, "build", guarded_build)
+        def guarded_reconfigure(endpoints):
+            _assert_loopback_transport(replace(config, connect=tuple(endpoints)))
+            return reconfigure(endpoints)
+
+        monkeypatch.setattr(native, "reconfigure_connect", guarded_reconfigure)
+        return native
+
+    monkeypatch.setattr(endpoints_module, "build_native_transport", guarded_build)
     monkeypatch.setattr(application, "_start_server", lambda: None)
     monkeypatch.setattr(application, "_restore_adapters", lambda: None)
     monkeypatch.setattr(application, "_write_pid_file", lambda: None)
     monkeypatch.setattr(application, "_serve", lambda: None)
     application.run()
     assert application._restore_done.wait(5.0), "restore thread never finished"
+    assert guarded, "startup opened no transport through the guarded factory"
 
 
 def _tables(database: Path) -> set[str]:

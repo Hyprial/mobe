@@ -1,10 +1,11 @@
-"""KeySpace, ZenohConfig, and live LivelinessDirectory transport contract tests.
+"""KeySpace, transport settings, and live LivelinessDirectory transport contract tests.
 
 Decision record (S6 slice A2, 2026-12-22):
-- ``KeySpaceContractTests`` keeps the 4 pure ``KeySpace`` layout tests and the
-  5 Python ``ZenohConfig`` serialization/validation tests (none of which open a
-  transport session; Rust ``TransportConfig`` validation and JSON5 generation
-  are tested in ``crates/mobe-transport``):
+- ``KeySpaceContractTests`` keeps the 4 pure ``KeySpace`` layout tests and 5
+  settings tests (none of which open a transport session; Rust
+  ``TransportConfig`` validation and JSON5 generation are tested in
+  ``crates/mobe-transport``). Four read the Python ``ZenohConfig`` JSON; the
+  unsafe-value test uses the port's ``TransportSettings``:
   - test_zenoh_config_is_isolated_and_disables_shared_memory_by_default
   - test_zenoh_config_enables_bounded_link_health_and_reconnect
   - test_zenoh_config_supports_programmatic_health_overrides
@@ -29,6 +30,7 @@ from mobe.core.edge.adapters.transport.transport import (
     LivelinessDirectory,
     ZenohConfig,
 )
+from mobe.core.runtime.ports import TransportSettings
 from tests.support.runtime.native_transport import warm_native_transport_runtime
 from tests.support.runtime.native_transport.sessions import (
     IMPLEMENTATIONS,
@@ -173,16 +175,16 @@ class KeySpaceContractTests(unittest.TestCase):
 
     def test_zenoh_config_rejects_unsafe_health_values(self) -> None:
         with self.assertRaisesRegex(ValueError, "lease_ms"):
-            ZenohConfig(lease_ms=0)
+            TransportSettings(lease_ms=0)
         with self.assertRaisesRegex(ValueError, "keep_alive"):
-            ZenohConfig(keep_alive=0)
+            TransportSettings(keep_alive=0)
         with self.assertRaisesRegex(ValueError, "connect_retry_max_ms"):
-            ZenohConfig(
+            TransportSettings(
                 connect_retry_initial_ms=2_000,
                 connect_retry_max_ms=1_000,
             )
         with self.assertRaisesRegex(ValueError, "connect_retry_multiplier"):
-            ZenohConfig(connect_retry_multiplier=0.5)
+            TransportSettings(connect_retry_multiplier=0.5)
 
 @pytest.mark.parametrize("impl", IMPLEMENTATIONS)
 def test_liveliness_directory_tracks_put_and_delete(impl: str) -> None:

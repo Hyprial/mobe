@@ -608,8 +608,6 @@ def test_non_draining_close_stops_owner_after_late_query_without_retry():
 
 
 def test_directory_native_undeclare_precedes_separate_owner_drain_budget(monkeypatch):
-    from mobe.core.edge.adapters.transport.transport.zenoh.transport import _Registration
-
     entered, release, completed = threading.Event(), threading.Event(), threading.Event()
     session = Session()
     directory = LivelinessDirectory(session, actor_host_fallback=standalone_actor_host_registry)
@@ -625,7 +623,7 @@ def test_directory_native_undeclare_precedes_separate_owner_drain_budget(monkeyp
         drain_budgets.append(timeout)
         return real_close(timeout)
 
-    directory._registrations.append(_Registration(SimpleNamespace(undeclare=native_undeclare)))
+    directory._registrations.append(SimpleNamespace(close=native_undeclare))
     monkeypatch.setattr(directory._authority, "close", owner_close)
 
     def close():
