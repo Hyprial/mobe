@@ -77,9 +77,39 @@ def test_members_with_the_same_name_in_two_cells_do_not_mix(cells: Cells, team) 
     assert cells.listed(coder) == []
 
 
+def test_the_agents_own_member_beside_another_entry_cannot_write_to_its_cell(cells: Cells) -> None:
+    """An answer would go to the Agent's address, where the entry reads it."""
+
+    agent = cells.agent("team")
+    cells.publish("team", "router", agent, "router", "coder")
+    own, router, coder = cells.start("team"), cells.start("team", "router"), cells.start("team", "coder")
+
+    for target in (router, coder, agent):
+        refused = _refused(cells, own, target)
+        assert refused.code == ipc_errors.UNSUPPORTED_TARGET
+        assert "'router' reads the answers" in str(refused) and "make this member the entry" in str(refused)
+
+    cells.publish("team", agent, agent, "router", "coder")
+    message = cells.send(own, coder)
+    assert cells.reply(coder, message)["acknowledged"] is True
+    (answer,) = cells.rows(agent)
+    assert cells.listed(own) == [answer.message_id]
+
+
+def test_the_member_list_is_read_once_for_one_send(cells: Cells, team, monkeypatch) -> None:
+    router, coder = team
+    answers = iter((next(iter(cells.snapshots.values())), None))
+    monkeypatch.setattr(cells.app._cell_actor_registry, "snapshot", lambda _cell_id: next(answers))
+
+    cells.app._refuse_non_entry_member(coder, session_sender=router)
+
+    assert next(answers) is None
+
+
 def test_a_member_that_is_not_running_is_refused_with_a_next_step(cells: Cells) -> None:
     cells.publish("team", "router", "router", "coder")
-    router, coder = cells.start("team", "router"), f"{cells.start('team', 'router')[:-6]}coder"
+    router = cells.start("team", "router")
+    coder = router.replace("@router", "@coder")
 
     refused = _refused(cells, router, coder)
 

@@ -520,22 +520,43 @@ class InboxServiceProjectionMixin:
     def _batch_keys_sql(keys: tuple[str, ...]) -> str:
         return ", ".join("?" for _ in keys)
 
-    @staticmethod
-    def _batch_since(keys: tuple[str, ...], since: int | None) -> tuple[str, tuple[object, ...]]:
-        """Rows after ``since``; a cell's entry member also gets the Agent's unread rows."""
+    def _batch_since(self, keys: tuple[str, ...], after: BatchCursor | None) -> tuple[str, tuple[object, ...]]:
+        """Rows after ``after``; an entry member also gets older Agent rows it never confirmed.
 
-        if since is None:
+        A reader confirms a batch only by sending its cursor.  An Agent row given
+        since that batch was given may be in an answer that got lost, so it comes again.
+        """
+
+        if after is None:
             return "", ()
+        since = after.bounds.capture_ordinal
         reader = parse_agent_uri(keys[0]) if len(keys) > 1 else None
         if reader is None or member_actor_parts(reader[2]) is None:
             return "AND arrival_ordinal > ?", (since,)
-        return "AND (arrival_ordinal > ? OR (recipient <> ? AND fetched_at_ms IS NULL))", (since, keys[0])
+        return (
+            "AND (arrival_ordinal > ? OR (recipient <> ? AND (fetched_at_ms IS NULL OR fetched_at_ms >= ?)))",
+            (since, keys[0], self._batch_given_at(after)),
+        )
+
+    def _batch_given_at(self, cursor: BatchCursor) -> int:
+        """When the members of ``cursor`` were given; 0 when none of them is kept."""
+
+        given = 0
+        for source, table in ((SOURCE_INBOX, "inbox"), (SOURCE_NOTICE, "system_notices")):
+            ids = tuple(m.message_id for m in cursor.members if m.source == source)
+            row = self._db.execute(
+                f"SELECT MAX(fetched_at_ms) FROM {table} "  # noqa: S608
+                f"WHERE message_id IN ({self._batch_keys_sql(ids)})",
+                ids,
+            ).fetchone()
+            given = max(given, int(row[0] or 0))
+        return given
 
     def _batch_live_inbox(
-        self, keys: tuple[str, ...], now: int, *, since: int | None = None
+        self, keys: tuple[str, ...], now: int, *, after: BatchCursor | None = None
     ) -> tuple[InboxMessage, ...]:
         placeholders = self._batch_keys_sql(keys)
-        since_sql, since_params = self._batch_since(keys, since)
+        since_sql, since_params = self._batch_since(keys, after)
         params: tuple[object, ...] = (*keys, now, *since_params)
         rows = self._db.execute(
             f"""SELECT * FROM inbox WHERE recipient IN ({placeholders})
@@ -549,10 +570,10 @@ class InboxServiceProjectionMixin:
         return tuple(self._row_message(row) for row in rows)
 
     def _batch_live_notices(
-        self, keys: tuple[str, ...], *, since: int | None = None
+        self, keys: tuple[str, ...], *, after: BatchCursor | None = None
     ) -> tuple[InboxMessage, ...]:
         placeholders = self._batch_keys_sql(keys)
-        since_sql, since_params = self._batch_since(keys, since)
+        since_sql, since_params = self._batch_since(keys, after)
         params: tuple[object, ...] = (*keys, *since_params)
         rows = self._db.execute(
             f"SELECT * FROM system_notices WHERE recipient IN ({placeholders}) "  # noqa: S608
@@ -728,7 +749,7 @@ class InboxServiceProjectionMixin:
         ``after`` successor admits the predecessor's still-deferred rows plus
         rows above its capture bound, and never repeats a predecessor member.
         A member that becomes its cell's entry gains the Agent's key, so its
-        successor also admits rows there that nobody was given (no fetched stamp).
+        successor also admits rows there that it never confirmed (``_batch_since``).
         Confirmation stamps the replay only when every prepared member matches.
         """
 
@@ -813,10 +834,10 @@ class InboxServiceProjectionMixin:
             (m.source, m.message_id, m.ordinal) for m in after.deferred
         }
         new_inbox = keep(
-            self._batch_live_inbox(keys, now, since=after.bounds.capture_ordinal)
+            self._batch_live_inbox(keys, now, after=after)
         )
         new_notices = (
-            keep(self._batch_live_notices(keys, since=after.bounds.capture_ordinal))
+            keep(self._batch_live_notices(keys, after=after))
             if include_notices
             else ()
         )
@@ -834,10 +855,13 @@ class InboxServiceProjectionMixin:
         deferred_notices = self._batch_deferred_rows(
             SOURCE_NOTICE, live_notices, notice_ordinals, deferred_keys
         )
+        confirmed = {(m.source, m.message_id, m.ordinal) for m in after.members}
         inbox_candidates = tuple(
-            {m.message_id: m for m in (*deferred_inbox, *new_inbox)}.values())
+            {m.message_id: m for m in (*deferred_inbox, *new_inbox)
+             if (SOURCE_INBOX, m.message_id, inbox_ordinals.get(m.message_id)) not in confirmed}.values())
         notice_candidates = tuple(
-            {m.message_id: m for m in (*deferred_notices, *new_notices)}.values())
+            {m.message_id: m for m in (*deferred_notices, *new_notices)
+             if (SOURCE_NOTICE, m.message_id, notice_ordinals.get(m.message_id)) not in confirmed}.values())
         return self._batch_choose(
             recipient,
             keys=keys,

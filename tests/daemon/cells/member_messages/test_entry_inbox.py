@@ -107,22 +107,59 @@ def test_a_new_entry_takes_over_at_the_next_request(cells: Cells, team) -> None:
     assert {row.sender for row in cells.rows(asker)} == {agent}
 
 
-def test_a_running_member_that_becomes_the_entry_is_shown_older_unread_mail(cells: Cells, team) -> None:
-    """Its cursor is newer than the mail, so a successor batch used to skip it."""
+@pytest.fixture
+def new_entry(cells: Cells, team) -> tuple[str, str, str, str]:
+    """``coder`` had a batch of its own, then became the entry; its cursor is newer than the mail."""
 
     agent, router, coder = team
     asker = cells.agent("asker")
     taken = cells.send(asker, agent, "taken by the old entry")
     assert batch_ids(cells.batch(router)) == [taken]
     unread = cells.send(asker, agent, "nobody read this")
-    cursor = cells.batch(coder)["cursor"]
+    own = cells.send(router, coder, "for the coder")
+    given = cells.batch(coder)
+    assert batch_ids(given) == [own]
+    return coder, given["cursor"], taken, unread
+
+
+def test_a_running_member_that_becomes_the_entry_is_shown_older_unread_mail(cells: Cells, new_entry) -> None:
+    coder, cursor, taken, unread = new_entry
     cells.publish("team", "coder", "router", "coder")
 
     after = cells.batch(coder, afterCursor=cursor)
 
     assert batch_ids(after) == [unread]
     assert batch_ids(cells.batch(coder, afterCursor=after["cursor"])) == []
-    assert batch_ids(cells.batch(coder)) == [taken, unread]
+    assert {taken, unread} < set(batch_ids(cells.batch(coder)))
+
+
+def test_older_mail_comes_again_when_the_answer_was_lost(cells: Cells, new_entry) -> None:
+    """The reader never got the first answer, so it asks again with the cursor it still has."""
+
+    coder, cursor, _, unread = new_entry
+    cells.publish("team", "coder", "router", "coder")
+    lost = cells.batch(coder, afterCursor=cursor)
+    assert batch_ids(lost) == [unread]
+    newer = cells.send(cells.agent("asker"), cells.agent("team"), "newer")
+
+    again = cells.batch(coder, afterCursor=cursor)
+
+    assert batch_ids(again) == [unread, newer]
+    assert batch_ids(cells.batch(coder, afterCursor=again["cursor"])) == []
+
+
+def test_mail_the_old_entry_took_after_the_new_ones_last_batch_is_shown_once(cells: Cells, new_entry) -> None:
+    """The daemon keeps when a row was given, not to whom, so it counts as not confirmed."""
+
+    coder, cursor, taken, unread = new_entry
+    router = coder.replace("@coder", "@router")
+    assert batch_ids(cells.batch(router)) == [taken, unread]
+    cells.publish("team", "coder", "router", "coder")
+
+    after = cells.batch(coder, afterCursor=cursor)
+
+    assert batch_ids(after) == [unread]
+    assert batch_ids(cells.batch(coder, afterCursor=after["cursor"])) == []
 
 
 def test_mail_waits_through_a_restart(cells: Cells, team) -> None:
@@ -140,7 +177,7 @@ def test_mail_waits_through_a_restart(cells: Cells, team) -> None:
 
 
 def test_a_batch_that_was_given_is_not_given_again(cells: Cells, team) -> None:
-    """Giving a batch writes the fetched stamp first; no reply or ack is needed."""
+    """Sending its cursor confirms a batch; no reply or ack is needed."""
 
     agent, router, _ = team
     asker = cells.agent("asker")

@@ -187,21 +187,40 @@ class _AgentAddressAdmissionMixin:
             )
 
     def _refuse_non_entry_member(self, target: str, *, session_sender: str | None = None) -> None:
-        """Refuse a member that is not its cell's entry, unless its own cell writes to it."""
+        """Refuse a member that is not its cell's entry, unless its own cell writes to it.
+
+        The Agent's own member shares the Agent's address, where the entry reads
+        the answers, so beside another entry it cannot write to its own cell.
+        """
+
+        from mobe.core.app.composition.cell_delivery.headless import admitted_entry_member
 
         local = self._local_address(target)
-        member = member_actor_parts(local[1]) if local is not None else None
-        agent = self.agents.get(member[0]) if member is not None else None
-        if member is None or agent is None or agent.owner != self.owner:
+        if local is None:
             return
-        entry = self._harness_entry_member(agent)
-        if entry is None or entry == member[1]:
+        member = member_actor_parts(local[1])
+        agent = self.agents.get(member[0] if member is not None else target)
+        registry = getattr(self, "_cell_actor_registry", None)
+        if agent is None or agent.owner != self.owner or agent.cell_id is None or registry is None:
+            return
+        snapshot = registry.snapshot(agent.cell_id)
+        entry = admitted_entry_member(agent.cell_id, snapshot)
+        if entry is None:
             return
         source = self._address_member(session_sender) if session_sender is not None else None
-        if source is not None and source[0].entity_token == agent.entity_token:
-            present = {item.name for item in self._cell_actor_registry.snapshot(agent.cell_id).members}
-            if {source[1], member[1]} <= present:
-                return
+        colleague = source is not None and source[0].entity_token == agent.entity_token
+        if colleague and source[1] == agent.uri != entry:
+            raise DaemonRequestError(
+                ipc_errors.UNSUPPORTED_TARGET,
+                f"you share the address of agent {agent.actor!r}, and its entry member {entry!r} reads the "
+                "answers sent there, so an answer would not reach you and the message was not sent; "
+                "make this member the entry of its cell, or let a named member send it",
+                {"target": target},
+            )
+        if member is None or entry == member[1]:
+            return
+        if colleague and {source[1], member[1]} <= {item.name for item in snapshot.members}:
+            return
         raise DaemonRequestError(
             ipc_errors.UNSUPPORTED_TARGET,
             f"{member[1]!r} is not the entry member of agent {agent.actor!r}, so "

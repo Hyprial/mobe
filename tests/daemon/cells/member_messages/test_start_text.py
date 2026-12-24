@@ -40,14 +40,15 @@ def test_without_connections_every_colleague_is_named(cells: Cells) -> None:
     assert re.findall(r"Next member: '([^']+)'", text) == ["router", "reviewer"]
 
 
-def test_the_agents_own_member_is_named_only_as_the_entry(cells: Cells) -> None:
+def test_the_agents_own_member_takes_part_only_as_the_entry(cells: Cells) -> None:
     own = cells.agent("team")
     cells.publish("team", own, own, "coder")
     assert f'to="{own}"' in _text(cells, "coder")
+    assert "Next member: 'coder'" in _text(cells, own)
 
     cells.publish("team", "coder", own, "coder")
     assert _text(cells, "coder") is None
-    assert "Next member: 'coder'" in _text(cells, own)
+    assert _text(cells, own) is None
 
 
 @pytest.mark.parametrize(("entry", "members"), [("router", ("router",)), (None, ("router", "coder"))])
