@@ -295,14 +295,15 @@ class _IpcServerMixin:
                     for state in self._ipc_client_states.values()
                 ]
             else:
-                worker = self._new_ipc_client_worker(connection)
-                self._ipc_clients.add(connection)
-                self._ipc_clients_high_water = max(
-                    self._ipc_clients_high_water, len(self._ipc_clients)
-                )
-                self._ipc_client_states[connection] = rejected_state
-                self._ipc_client_threads.add(worker)
+                worker: threading.Thread | None = None
                 try:
+                    worker = self._new_ipc_client_worker(connection)
+                    self._ipc_clients.add(connection)
+                    self._ipc_clients_high_water = max(
+                        self._ipc_clients_high_water, len(self._ipc_clients)
+                    )
+                    self._ipc_client_states[connection] = rejected_state
+                    self._ipc_client_threads.add(worker)
                     # Registration and start share the shutdown lock. Closing
                     # therefore observes either no worker or a started worker,
                     # never a registered thread that it cannot yet wake/join.
@@ -310,7 +311,8 @@ class _IpcServerMixin:
                 except BaseException:
                     self._ipc_clients.discard(connection)
                     self._ipc_client_states.pop(connection, None)
-                    self._ipc_client_threads.discard(worker)
+                    if worker is not None:
+                        self._ipc_client_threads.discard(worker)
                     self._ipc_client_slots.release()
                     connection.close()
                     raise

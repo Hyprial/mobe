@@ -8,6 +8,7 @@
 """
 
 import json
+import threading
 import time
 from contextlib import ExitStack
 
@@ -148,3 +149,24 @@ def test_unread_bytes_from_a_client_that_left_do_not_keep_its_place(app, monkeyp
             assert read_frame(stream)["result"]["reason"] == "open"
             stream.sendall(json.dumps({"unexpected": True}).encode())
         assert until(lambda: all_free(app))
+
+
+@pytest.mark.parametrize("step", ["build", "start"])
+def test_a_worker_thread_that_cannot_be_created_keeps_no_place(app, monkeypatch, step):
+    class Connection:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    def exhausted(*_args, **_options):
+        raise RuntimeError("can't start new thread")
+
+    connection = Connection()
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "__init__" if step == "build" else "start", exhausted)
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            app._start_ipc_client(connection)
+    assert connection.closed
+    assert free_connections(app) == ipc_server._IPC_MAX_CLIENTS
+    assert not (app._ipc_clients or app._ipc_client_states or app._ipc_client_threads)
