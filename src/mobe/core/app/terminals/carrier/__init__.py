@@ -1,8 +1,16 @@
+# Decision record (#2723):
+# - A Windows pipe has no Unix peer credential, so its peer reports pid None. The
+#   relay then checks the PID the pipe itself reports for the connected client
+#   (GetNamedPipeClientProcessId), under the same rules as a Unix peer PID. A PID
+#   that cannot be read stays None and is refused.
+# - On Windows the endpoint is a regular hint file, not a socket. One left by a
+#   daemon that ended without cleanup is replaced, as a stale socket is elsewhere.
 """A private local IPC listener for the reporter bound to a live member launch."""
 
 import hashlib
 import hmac
 import json
+import os
 import stat
 import threading
 import time
@@ -112,8 +120,9 @@ class MemberCarrierRelay:
         secure_private_directory(self.path.parent, create=not self.path.parent.exists())
         self._lock.acquire(0)
         try:
+            expected = stat.S_ISREG if os.name == "nt" else stat.S_ISSOCK
             if self.path.is_symlink() or (
-                self.path.exists() and not stat.S_ISSOCK(self.path.lstat().st_mode)
+                self.path.exists() and not expected(self.path.lstat().st_mode)
             ):
                 raise ValueError("Invalid member relay endpoint")
             self._server = listen_local_ipc(self.path, backlog=8)
@@ -136,7 +145,8 @@ class MemberCarrierRelay:
                 return
             with client:
                 try:
-                    response = self._response(client, peer.pid)
+                    peer_pid = peer.pipe_client_pid if peer.pid is None else peer.pid
+                    response = self._response(client, peer_pid)
                     client.settimeout(1.0)
                     client.sendall(json.dumps(response).encode() + b"\n")
                 except OSError:
