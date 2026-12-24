@@ -45,6 +45,15 @@ class _Native:
         self.callbacks[key] = callback
         return self._register()
 
+    def validate_endpoints(self, endpoints) -> None:
+        pass
+
+    def drain_queries(self) -> None:
+        pass
+
+    def resume_queries(self) -> None:
+        pass
+
     def reconfigure_connect(self, endpoints) -> None:
         self.config = SimpleNamespace(connect=tuple(endpoints))
 
