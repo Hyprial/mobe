@@ -24,7 +24,10 @@ from mobe.core.runtime.ports import HarnessResult
 from mobe.kernel import AdmissionResult
 from mobe.core.runtime.ports import BoundedCadence, CadenceCompleted
 from mobe.core.runtime.ports import (
+    EndUnfinishedHarnessStartsCommand,
+    HarnessLifecycleFailureSettled,
     LifecycleMutationFailed,
+    UnfinishedHarnessStartsEnding,
     ConfirmLifecycleReceiptCommand,
     LifecycleReceiptCompleted,
     RetireLifecycleReceiptCommand,
@@ -203,7 +206,7 @@ class HarnessPortClient:
         self, request: LifecycleMutationRequest, code: str, detail: str, timeout: float,
     ) -> LifecycleMutationCompleted | LifecycleMutationFailed:
         from mobe.core.runtime.ports import (
-            FailHarnessLifecycleCommand, HarnessLifecycleFailureSettled,
+            FailHarnessLifecycleCommand,
         )
 
         deadline = time.monotonic() + max(0.0, timeout)
@@ -228,6 +231,60 @@ class HarnessPortClient:
                     f"harness failure settlement admission is {admission.value}"
                 )
             time.sleep(min(0.002, remaining))
+
+    def end_unfinished_starts(
+        self, targets: tuple[str, ...] | None, harness: str | None, *, timeout: float
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """End starts that have not finished; return the ended and the still ending ids.
+
+        A start that finished first is in neither: it runs and is saved.
+        """
+
+        deadline = time.monotonic() + max(0.0, timeout)
+        ending = self.call(
+            EndUnfinishedHarnessStartsCommand(
+                f"harness:end-starts:{uuid.uuid4().hex}", targets, harness
+            ),
+            UnfinishedHarnessStartsEnding,
+            timeout=max(0.0, timeout),
+        ).starts
+        ended: list[str] = []
+        pending: list[str] = []
+        for harness_id, correlation in ending:
+            try:
+                result = self._events.wait(
+                    correlation,
+                    HarnessLifecycleFailureSettled,
+                    timeout=max(0.0, deadline - time.monotonic()),
+                ).result
+            except DomainCommandError:
+                pending.append(harness_id)
+                continue
+            if isinstance(result, LifecycleMutationFailed):
+                ended.append(harness_id)
+        return tuple(ended), tuple(pending)
+
+    def await_starts_ended(
+        self, targets: tuple[str, ...] | None, harness: str | None, *, timeout: float
+    ) -> tuple[str, ...]:
+        """Wait until no launcher call or late process of these Agents is left.
+
+        ``targets`` reads as in ``end_unfinished_starts``; ``None`` means every
+        one.  What is left at the deadline is returned.
+        """
+
+        deadline = time.monotonic() + max(0.0, timeout)
+        while True:
+            left = set()
+            for key, name in self.actor._projection.starts_in_flight:
+                provider = key.partition(":")[0]
+                shown = f"{provider}:{name}"
+                wanted = targets is None or not {name, shown}.isdisjoint(targets)
+                if wanted and harness in (None, provider):
+                    left.add(shown)
+            if not left or time.monotonic() >= deadline:
+                return tuple(sorted(left))
+            time.sleep(0.05)
 
     def restore(self, desired: tuple[HarnessLaunchSpec, ...]) -> object:
         return self.call(

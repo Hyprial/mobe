@@ -98,12 +98,15 @@ class _RestoreBehavior:
         )
 
     def _reject_restoring_start(self, command, key: str) -> bool:
-        if key not in self._restore_starts.values():
+        stopped_midway = key not in self._records and self._start_unfinished(key)
+        if key not in self._restore_starts.values() and not stopped_midway:
             return False
         self._reject(
             command,
             ipc_errors.HARNESS_LIFECYCLE_IN_PROGRESS,
-            f"{key} is still starting after the daemon restart",
+            (f"The last start of {key} has not finished stopping. The Agent is not broken; "
+             "try again in a few minutes" if stopped_midway
+             else f"{key} is still starting after the daemon restart"),
         )
         return True
 
