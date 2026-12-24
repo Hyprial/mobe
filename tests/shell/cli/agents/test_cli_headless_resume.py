@@ -1,4 +1,4 @@
-"""The CLI side of headless resume: ``--resume`` becomes ``sessionRef``, nothing else."""
+"""The CLI side of resume: ``--resume`` becomes ``sessionRef``, nothing else."""
 
 from __future__ import annotations
 
@@ -41,10 +41,10 @@ def calls(monkeypatch) -> list[tuple[str, dict[str, object], float | None]]:
 
 
 @pytest.mark.parametrize("harness", ["claude", "pi", "codex"])
-def test_headless_resume_sends_the_ref_and_waits_long_enough(calls, harness: str) -> None:
+def test_resume_sends_the_ref_and_waits_long_enough(calls, harness: str) -> None:
     result = CliRunner().invoke(
         _cli_root_app,
-        ["agent", "start", harness, "--name", "wk", "--headless", "--resume", " sess-1 ", "--json"],
+        ["agent", "start", harness, "--name", "wk", "--resume", " sess-1 ", "--json"],
     )
     assert result.exit_code == 0, result.output
     method, params, timeout = calls[-1]
@@ -66,7 +66,6 @@ def test_removed_switch_is_refused_even_with_resume(calls) -> None:
             "pi",
             "--name",
             "wk",
-            "--headless",
             "--resume",
             "sess-switch",
             "--replace-interactive",
@@ -79,7 +78,7 @@ def test_removed_switch_is_refused_even_with_resume(calls) -> None:
 
 
 @pytest.mark.parametrize("json_output", [True, False])
-def test_headless_start_warning_is_in_json_or_stderr(calls, monkeypatch, json_output):
+def test_start_warning_is_in_json_or_stderr(calls, monkeypatch, json_output):
     warning = "Codex skills/list reported loader errors: missing YAML frontmatter delimited by ---"
     original = _cli_support._daemon_request
 
@@ -90,7 +89,7 @@ def test_headless_start_warning_is_in_json_or_stderr(calls, monkeypatch, json_ou
         return result
 
     monkeypatch.setattr(_cli_support, "_daemon_request", daemon)
-    argv = ["agent", "start", "codex", "--name", "squire", "--headless"]
+    argv = ["agent", "start", "codex", "--name", "squire"]
     result = CliRunner().invoke(_cli_root_app, argv + (["--json"] if json_output else []))
     assert result.exit_code == 0, result.output
     if json_output:
@@ -99,8 +98,8 @@ def test_headless_start_warning_is_in_json_or_stderr(calls, monkeypatch, json_ou
         assert warning in result.stderr
 
 
-def test_a_plain_headless_start_is_unchanged(calls) -> None:
-    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "pi", "--name", "wk", "--headless", "--json"])
+def test_a_plain_start_sends_no_session(calls) -> None:
+    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "pi", "--name", "wk", "--json"])
     assert result.exit_code == 0, result.output
     method, params, timeout = calls[-1]
     assert "sessionRef" not in params
@@ -108,22 +107,22 @@ def test_a_plain_headless_start_is_unchanged(calls) -> None:
 
 
 def test_member_resume_is_a_single_request(calls, tmp_path):
-    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "pi", "--headless", "--name", "wk",
+    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "pi", "--name", "wk",
         "--member", "editor", "--resume", "sess", "--cwd", str(tmp_path), "--json", "--", "--approve"])
     assert result.exit_code == 0, result.output
     assert len(calls) == 1
     method, params, _ = calls[0]
     assert method == "agent.start"
-    assert params == {"name": "wk", "harness": "pi", "mode": "headless", "member": "editor", "sessionRef": "sess",
+    assert params == {"name": "wk", "harness": "pi", "member": "editor", "sessionRef": "sess",
                       "cwd": str(tmp_path), "args": ["--approve"]}
 
 
 @pytest.mark.parametrize(
     "argv",
     [
-        ["agent", "start", "jev", "--name", "wk", "--headless", "--resume", "s"],
-        ["agent", "start", "agy", "--name", "wk", "--headless", "--resume", "s"],
-        ["agent", "start", "claude", "--name", "wk", "--headless", "--resume", "  "],
+        ["agent", "start", "jev", "--name", "wk", "--resume", "s"],
+        ["agent", "start", "agy", "--name", "wk", "--resume", "s"],
+        ["agent", "start", "claude", "--name", "wk", "--resume", "  "],
     ],
 )
 def test_unsupported_resume_is_refused_before_contacting_the_daemon(calls, argv) -> None:
@@ -132,12 +131,12 @@ def test_unsupported_resume_is_refused_before_contacting_the_daemon(calls, argv)
     assert calls == []
 
 
-def test_agy_headless_start_routes_to_agent_start(calls, monkeypatch) -> None:
+def test_agy_start_routes_to_agent_start(calls, monkeypatch) -> None:
     monkeypatch.setattr(_cli_shutil, "which", lambda name: f"/test/bin/{name}")
     result = CliRunner().invoke(
         _cli_root_app,
-        ["agent", "start", "agy", "--name", "wk", "--headless", "--json"],
+        ["agent", "start", "agy", "--name", "wk", "--json"],
     )
     assert result.exit_code == 0, result.output
     assert calls[0][0] == "agent.start"
-    assert calls[0][1] == {"name": "wk", "harness": "agy", "mode": "headless"}
+    assert calls[0][1] == {"name": "wk", "harness": "agy"}
