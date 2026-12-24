@@ -6,7 +6,9 @@ Member side, one durable row per group:
   older than the row is stale and refused, whether it comes in a snapshot or in a notice, so nothing moves backwards.
 * The row also pins the group authority's account, organization scope and device. A frame from another account or scope
   never changes it, even for the same group id. A new authority device may create a group again under the same id. Its
-  snapshot, already checked against the current roster, replaces the row; its notices are refused until then.
+  snapshot replaces the row; its notices are refused until then. The caller checks the snapshot against the current
+  roster under the same lock as this write, so a delayed one from the earlier device cannot replace the row back.
+* When the group made again does not hold this account, the row keeps its source and an empty fact, ``NO_FACT``.
 * A device without a row cannot tell whose group it was. It acknowledges the notice and records nothing.
 * A notice dated more than a minute ahead is refused, because it would block later facts.
 * Reads take no write lock. Only a new fact opens a write transaction.
@@ -29,6 +31,7 @@ from . import seats
 from .authority import _store
 
 FUTURE_MS = 60_000
+NO_FACT = (0, None)
 
 
 def _source(route):
@@ -56,10 +59,7 @@ def _write(app, cid, source, fact):
                 cid TEXT PRIMARY KEY, authority TEXT NOT NULL, scope TEXT NOT NULL, device TEXT NOT NULL,
                 stamp INTEGER NOT NULL, entry TEXT
             )""")
-            if fact is None:
-                db.execute("DELETE FROM own_membership WHERE cid=?", (cid,))
-            else:
-                db.execute("INSERT OR REPLACE INTO own_membership VALUES (?,?,?,?,?,?)", (cid, *source, *fact))
+            db.execute("INSERT OR REPLACE INTO own_membership VALUES (?,?,?,?,?,?)", (cid, *source, *fact))
     except sqlite3.Error as error:
         raise RecordUnavailable("group-membership-store") from error
 
@@ -69,7 +69,7 @@ def _fact(app, read):
     entry_id = dict(read.state.join_ids).get(owner) or dict(read.state.departures).get(owner)
     entry = next((row for row in read.entries if row.entry_id == entry_id), None)
     if entry is None:
-        return None
+        return NO_FACT
     return entry.created_at_ms, entry.entry_id if entry.system.event == EVENT_MEMBER_REMOVED else None
 
 
@@ -81,12 +81,9 @@ def accept_snapshot(app, route, cid, read):
     if known is not None:
         if known[0][:2] != source[:2]:
             return False
-        if known[0][2] != source[2]:
-            _write(app, cid, source, fact)
-            return True
-        if fact is None or (fact != known[1] and fact[0] <= known[1][0]):
+        if known[0][2] == source[2] and fact != known[1] and fact[0] <= known[1][0]:
             return False
-    if fact is not None and (known is None or fact != known[1]):
+    if (known is None and fact != NO_FACT) or (known is not None and (source, fact) != known):
         _write(app, cid, source, fact)
     return True
 

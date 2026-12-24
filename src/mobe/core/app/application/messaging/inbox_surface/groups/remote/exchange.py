@@ -324,7 +324,7 @@ class GroupExchange:
             if old and (seats.binding(old[1]) != seats.binding(route)
                         or old[2].entries[-1].order > read.entries[-1].order):
                 return False
-            if not removal.accept_snapshot(self.app, route, cid, read):
+            if not self.channel.direct._current(route) or not removal.accept_snapshot(self.app, route, cid, read):
                 return False
             with self.lock:
                 if self.stop.is_set():
