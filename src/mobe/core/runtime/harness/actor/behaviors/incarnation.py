@@ -84,13 +84,13 @@ class _IncarnationBehavior:
         starts = [late.get(start) for start, name in names.items() if name == actor]
         return [event for event in starts if event is None or not self._has_ended(event.process)]
 
-    def left_running(self, actor: str, keys: set[str]) -> int | None:
-        """The pid of a program of an earlier daemon that is not seen ended now."""
+    def left_running(self, actor: str, keys: set[str]) -> tuple[int, bool] | None:
+        """The pid of a program of an earlier daemon not seen ended now, and whether it is that program for sure."""
 
         for row in self._left_rows:
-            key, pid = row["harnessId"], row["pid"]
-            if pid is not None and (key in keys or key.partition(":")[2] == actor) and self._may_run(pid, row["marker"]):
-                return pid
+            key, pid, marker = row["harnessId"], row["pid"], row["marker"]
+            if pid is not None and (key in keys or key.partition(":")[2] == actor) and self._may_run(pid, marker):
+                return pid, marker is not None and self._io._identity_reader(pid) == marker
         return None
 
     def _may_run(self, pid: int, marker: str | None) -> bool:
