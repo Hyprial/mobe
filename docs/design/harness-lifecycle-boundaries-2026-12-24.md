@@ -92,8 +92,7 @@ class TurnClientCreationObserverError(RuntimeError):
 M4 禁止跨具体 adapter 导入（`agent_sdk` 不可导入 `claude.runtime` 或 `claude.interface`）。将 `agent_sdk/__init__.py:75-199` 的 `_launch_runtime_context`、`_validate_runtime_context_environment`、`_validated_claude_launch_environment` 迁入同族 `claude/runtime.py`（现 559 行），由 `claude/interface.py` 导出 `prepare_agent_sdk_launch(...) -> tuple[AgentRuntimeContext | None, dict[str, str], dict[str, str]]`，内部继续调用同族 `claude/gateway.py:gateway_environment` 与 `runtime/ports` 的 `claude_provider_environment` 等公共函数。`app/composition/harness_ports.py` 组装零参闭包 `prepare_launch: Callable[[], tuple[AgentRuntimeContext | None, dict[str, str], dict[str, str]]]` 注入 `agent_sdk.interface.make_agent_sdk_binding`：构造 binding 时同步调一次（保留启动期立即拒绝），每次 `IsolatedAgentSdkClient` 构造/重连（`:389-396`）再调一次（保留重连投影校验与 drift 拒绝），彻底断开 `agent_sdk → claude`（清除第 1 行）。
 
 `gh pr view 2256` 实测该 PR 当前仍为 `OPEN`（未合入）。按总计划 A8 排在 #2256 合入后施工：
-- **#2256 合入后（主设计）**：把其 `launcher.py` 的 `StartDependency` 移至 `runtime/ports/harness/streaming.py`，app 继续以 `AgentSdkDependency.for_home(...)` 注入 launcher；`prepare_start` 在 Claude headless 启动计时前准备固定 SDK，binding 仅在 dependency ready 后执行，pending 延迟启动、`close_preparation` 与 `daemon.agent_sdk.download_*` 事件原样保留。
-- **若 #2256 未合入即施工 H4**：第 1、2 行仍按上述 `prepare_launch` 闭包与 `TurnClientBinding` 落地，但不引入 `StartDependency`、`prepare_start`、`close_preparation` 或下载行为；待 #2256 合入时仅上提该 Protocol 并重接 app。
+- H4 只在 #2256 合入后做：把其 `launcher.py` 的 `StartDependency` 移至 `runtime/ports/harness/streaming.py`，app 继续以 `AgentSdkDependency.for_home(...)` 注入 launcher；`prepare_start` 在 Claude headless 启动计时前准备固定 SDK，binding 仅在 dependency ready 后执行，pending 延迟启动、`close_preparation` 与 `daemon.agent_sdk.download_*` 事件原样保留。
 
 ## 6. Codex carrier：单一 durable 权威与 `CarrierPort` 接线（第 5、7 行）
 
@@ -132,18 +131,28 @@ pump 改由 app 组装：`create_member_carrier` 返回未挂 pump 的 carrier �
 | H4 | 1、2（−2） | `edge/adapters/harness/claude/{runtime,interface}.py`、`edge/adapters/harness/agent_sdk/{__init__,interface}.py`、`runtime/ports/harness/streaming.py`、`app/composition/harness_ports.py`、`launcher.py`、`runtime/harness/__init__.py` | 中高（`prepare_launch` 双时机校验、`on_created` 原异常、#2256 `StartDependency`）；第 7 节 2–4 及 SDK/dependency 全套 |
 | H5 | 5、7（−2） | `runtime/ports/harness/carrier.py`（及导出）、删 `runtime/harness/carrier/*`、新增 `edge/adapters/harness/codex/carrier_runtime/{__init__,store,relay,recovery,runtime}.py`、`codex/{carrier,settlement,interface/__init__}.py`、`app/terminals/connector/codex.py` | 高（durable journal 恢复与 `stop()` 冲刷次序）；第 7 节 5–6 及 carrier/interactive/member 全套 |
 
-各片串行合入、每次仅改本片 adapter 与必要公共接线，并用 `check_module_boundaries.py --write-pruned-baseline --base-ref <完整SHA>` 生成账本（连带剪除 `launcher.py` 与各 adapter 对应的 `public-face-bypass` 行，严禁手改账本或新增任何规则身份/actor turn 等待）。
+合入顺序为 H1、H2、H3、H4、H5；H4 的前提没满足时先不做，H5 仍排在最后。各片串行合入、每次仅改本片 adapter 与必要公共接线，并用 `check_module_boundaries.py --write-pruned-baseline --base-ref <完整SHA>` 生成账本（连带剪除 `launcher.py` 与各 adapter 对应的 `public-face-bypass` 行，严禁手改账本或新增任何规则身份/actor turn 等待）。
 
 潜在故障、观测信号与回退：（1）连接中 `stop()` 漏停子进程→`stop()` 超时抛 `RuntimeError`、孤儿进程回收与 `liveness` 异常；（2）重连丢会话或双 mint channel→`worker.session_ref.lost`、`STALE_SESSION` 或会话意外新建；（3）Claude `on_created` 异常被吞入退避或重连漏验 drift→启动卡满超时后报 `worker.start.failed`；（4）carrier `attach_pump`/`stop()` 次序错乱致报告或结算丢失→`worker.carrier.error`、`worker.carrier.settlement.*`、`worker.carrier.recovery_summary` 及 actor host 关闭失败；（5）触碰 1000 行 / 7 文件上限或路径门测试→本地静态门直接阻断。上线观测还沿用 `worker.turn.*` 与 #2256 的 `daemon.agent_sdk.download_*`，严禁记录环境变量、凭据或消息正文。回退一律按单 PR 原子 `git revert`，不设双写或特性开关；H1–H4 无持久状态变化，H5 不改 SQLite schema，revert 后原路径直接续读同一 `carrier.sqlite3`。
 
-## 9. 排除项与请 t1rd 裁决
+## 9. 排除项与 t1rd 裁定
 
 排除：其他 adapter 和 Python/DSH 路径、并发 turn 改造、actor host 重构、SDK/模型版本变化、provider 凭据存储、daemon/GUI 契约、carrier schema/结算规则、主动告警或自动重试、真实 staging 验收，以及地图第 4 行和其他 M4/M6。也不改 #2256 的产品语义。
 
-1. **形态**：是否批准 A？推荐 A；B 只保留作比较，不作为长期兼容层。
-2. **会话权威**：是否同意游标留在各 adapter factory？推荐同意；统一收进 runtime 会误平 Pi fallback、Claude established 和 Codex thread 的差异。
-3. **carrier 归位**：是否同意四个实现整体归 Codex，而不暴露约十七个 store 方法？推荐整体搬迁；公共命令/快照会扩大边界而非缩小它。
-4. **内部兼容面**：是否同意逐片删除四个 process wrapper 及 runtime lazy export、迁移测试调用方？推荐同意；保留具体基类转发会留下同类债务。
-5. **依赖顺序**：是否同意 H4 在 #2256 后施工，未合入则不含 deferred start？推荐同意，避免两份下载/恢复权威。
+t1rd 于 2026-12-24 裁定（不是负责人批准）：
 
-本稿是设计提案，不代表已获批准或已完成任何运行时、真实 harness、持久化重放验证。
+1. **形态**：采用 A，runtime 持有进程，适配器只交出 `TurnClientBinding`。
+2. **会话权威**：会话引用留在各适配器的 factory，不收进 runtime。
+3. **carrier 归位**：四个实现整体归 Codex 适配器，`carrier.sqlite3` 与表结构不变。
+4. **内部兼容面**：逐片删除进程包装类和 runtime 的惰性导出，不留转发。
+5. **依赖顺序**：H4 在 #2256 合入之后做。
+
+附加条件：
+
+- **H4 另有一个前提**：负责人在问能否去掉 Claude Agent SDK 这一层，可能会做试验。结论出来前不开 H4，其余照排。
+- **H1 做完先停**：报净增减行数和 `TurnClientBinding` 实际用到的字段；没有调用方用到的字段删掉，不为后面几片预留。第 4 节的字段表因此是上限，不是清单。净增明显超出估算时，先报再做 H2。
+- **H5 单独一片、最后做**，并增加两条用例：旧版本写入的 `carrier.sqlite3` 由新版本接着恢复；回退后旧版本能续读。文件由真实旧代码写出。
+- 补测试时暴露的旧失败（如 #2407 那一类）单独报告，不在边界 PR 里改行为。
+- 不挤占稳定版相关工作的 CI 和测试机。
+
+本文未做运行时、真实 harness 或持久化重放验证。
