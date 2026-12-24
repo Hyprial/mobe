@@ -10,7 +10,8 @@ terminal connector over the terminal stand-in (``_Terminals``), so boot restore 
 starts. A start that fails and a daemon killed in the window are both placed at the call that opens the terminal, and a
 launch is counted when the stand-in opens one. The stand-in outlives a daemon, as the terminal host does. The
 stand-in also writes the conversation
-file a real program writes, because a restart is refused when the file to resume is missing. The
+file a real program writes, because a restart is refused when the file to resume is missing, and reports the program
+idle, because a restart waits while nobody knows whether the program is at work. The
 ``launch_digests`` stand-in of this module is for ``real_rig``; ``terminal_rig`` puts the real reading back.
 """
 
@@ -106,6 +107,7 @@ class _Terminals:
             launch = member_launch_policy(self.app, spec)
             self.launches.append((spec, None if launch is None else dict(launch.launch_options), process))
             self._save_conversation(spec, process.session_ref)
+            self.supervisor.report(self.supervisor.rows[-1].launch_id, "idle")
         return process
 
     def _save_conversation(self, spec: Any, session_ref: str) -> None:
