@@ -1,4 +1,4 @@
-"""Process exit with diagnostics or rebuild hooks in flight (queue rules 8 to 10).
+"""Process exit with Python callbacks in flight (queue rules 8 to 10).
 
 Threads that Rust started attach to Python through the binding's exit gate.
 Each scenario runs in a child interpreter, so a failure is a timeout of that
@@ -21,6 +21,18 @@ child, never of the test process. All must exit 0 promptly:
   ordinary reconfigure and proves that the hook is registered. To make both
   opens of the second reconfigure fail, a subscriber callback holds the old
   session's close until it has taken the released listener port.
+- parked_subscriber_callback, parked_query_handler: like the released sink, for
+  a callback on a lane and a handler on a query worker. A second sample waits
+  behind the parked one and must be dropped. The query's caller has given up
+  before the exit starts, so no Python thread is inside a native call then.
+- sample_and_query_after_gate_closed: a sample and one query for each kind of
+  handler arrive before the exit, which proves the registrations, and again
+  after the gate has closed, when they must enter no Python. Those queries end
+  without a reply, well before their own time limit, and neither overflow
+  counter moves.
+
+Known limit: the release comes 0.5 seconds into the two-second grace, so a
+child that stalls for more than 1.5 seconds there can fail a release scenario.
 
 The child prints a monotonic time stamp when its exit starts, or for the hook
 scenario when its own exit callback ends, and the parent compares it with its
@@ -147,6 +159,93 @@ else:
     raise AssertionError("the taken port did not make both opens fail")
 """
 
+OPEN_FOR_CALLBACKS = """
+import atexit
+import sys
+import threading
+import time
+from contextlib import closing
+
+KEY = "mobe/v1/inbox/actor/message"
+ASKED = "mobe/v1/msg/status/node"
+HANDLED = "mobe/v1/org/fs/blob/one"
+release = threading.Event()
+entered = threading.Event()
+entries = open(sys.argv[1], "a", buffering=1)
+
+def ask(call, *request):
+    errors = []
+    started = time.monotonic()
+    try:
+        replies = call(*request, timeout=10.0, errors=errors, all_replies=True)
+        answer = f"replies {len(replies)} errors {len(errors)}"
+    except Exception as error:
+        answer = type(error).__name__
+    late = " late" if time.monotonic() - started > 5.0 else ""
+    entries.write(answer + late + "\\n")
+
+def after_the_gate():
+    if not probing:
+        return
+    transport.put(KEY, b"late")
+    ask(transport.get, ASKED)
+    ask(transport.query, HANDLED, b"late")
+    time.sleep(1.0)
+    dropped = (transport.callback_overflow_count(), transport._native.query_overflow_count())
+    entries.write(f"dropped {dropped}\\n")
+    print(time.monotonic(), flush=True)
+
+probing = False
+atexit.register(after_the_gate)
+
+from mobe.core.edge.adapters.transport.transport.native.selection import (
+    build_native_transport,
+)
+
+def park(*_):
+    entries.write("entered\\n")
+    entered.set()
+    release.wait(60)
+    entries.write("left\\n")
+
+with closing(build_native_transport(None, implementation="python")) as probe:
+    config = probe.config
+transport = build_native_transport(config, implementation="rust")
+"""
+
+PARKED_SUBSCRIBER = """
+subscriber = transport.subscribe(KEY, park, generation=1)
+transport.put(KEY, b"first")
+assert entered.wait(20), "the callback was never entered"
+transport.put(KEY, b"second")
+"""
+
+PARKED_QUERY = """
+handler = transport.declare_query_handler(
+    HANDLED, lambda *_: park() or [(HANDLED, b"reply")], generation=1
+)
+try:
+    transport.query(HANDLED, b"early", timeout=1.0)
+except Exception:
+    pass
+assert entered.wait(20), "the handler was never entered"
+"""
+
+AFTER_GATE = """
+def record(name):
+    entries.write(name + "\\n")
+    entered.set()
+
+subscriber = transport.subscribe(KEY, lambda sample: record("sample"), generation=1)
+transport.put(KEY, b"early")
+assert entered.wait(20), "the callback was never entered"
+queryable = transport.declare_queryable(ASKED, lambda _: record("queryable"), generation=1)
+handler = transport.declare_query_handler(HANDLED, lambda *_: record("handler") or (), generation=1)
+ask(transport.get, ASKED)
+ask(transport.query, HANDLED, b"early")
+probing = True
+"""
+
 SCENARIOS = {
     "normal_end": OPEN_PARKED + STAMP,
     "daemon_exit_path": OPEN_PARKED
@@ -163,6 +262,15 @@ transport.reconfigure_connect([])
     + RELEASE_AFTER_GATE
     + STAMP,
     "hook_after_gate_closed": HOOK_AFTER_GATE,
+    "parked_subscriber_callback": OPEN_FOR_CALLBACKS
+    + PARKED_SUBSCRIBER
+    + RELEASE_AFTER_GATE
+    + STAMP,
+    "parked_query_handler": OPEN_FOR_CALLBACKS
+    + PARKED_QUERY
+    + RELEASE_AFTER_GATE
+    + STAMP,
+    "sample_and_query_after_gate_closed": OPEN_FOR_CALLBACKS + AFTER_GATE,
 }
 AFTER_THE_FIRST_ENTRY = {
     "normal_end": [],
@@ -170,6 +278,17 @@ AFTER_THE_FIRST_ENTRY = {
     "wake_after_gate_closed": ["released", "left"],
     "second_event_after_gate_closed": ["released", "left"],
     "hook_after_gate_closed": ["open"],
+    "parked_subscriber_callback": ["released", "left"],
+    "parked_query_handler": ["released", "left"],
+    "sample_and_query_after_gate_closed": [
+        "queryable",
+        "replies 0 errors 0",
+        "handler",
+        "replies 0 errors 0",
+        "replies 0 errors 0",
+        "replies 0 errors 0",
+        "dropped (0, 0)",
+    ],
 }
 GATE_GRACE = 2.0
 PROMPT = 15.0
