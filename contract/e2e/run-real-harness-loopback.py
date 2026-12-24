@@ -31,6 +31,8 @@ from _terminal_agents import (
     ModelPrerequisite,
     ScriptedModel,
     agent_row,
+    connector_row,
+    desired_row,
     missing_programs,
     notices_seen,
     stage_private_hc,
@@ -42,6 +44,7 @@ from _terminal_agents import (
 
 REPLY = "LOOPBACK_REPLY"
 DRIVER = "driver"
+SESSION_TIMEOUT_SECONDS = 30.0
 
 
 def pending_messages(daemon: IsolatedDaemon, actor: str) -> Any:
@@ -78,19 +81,21 @@ def check(daemon: IsolatedDaemon, provider: FakeProvider, harness: str, workspac
         send(daemon, name, "hello")
         uri = str(agent_row(daemon, name)["uri"])
         wait_until(lambda: pending_reply(daemon, uri), f"{harness} to answer through the daemon")
-        session = agent_row(daemon, name).get("sessionId")
-        if not session:
-            raise AssertionError(f"{harness} answered without a session: {agent_row(daemon, name)!r}")
+        session = wait_until(
+            lambda: desired_row(daemon, harness, name).get("sessionRef"),
+            f"the daemon to know the session of {harness}", timeout=SESSION_TIMEOUT_SECONDS,
+        )
 
         daemon.stop()
         daemon.wait_stopped()
         daemon.start()
         wait_until(
-            lambda: agent_row(daemon, name).get("processState") == "running",
+            lambda: connector_row(daemon, harness, name).get("running") is True,
             f"{harness} to be running after the daemon restart",
         )
-        if agent_row(daemon, name).get("sessionId") != session:
-            raise AssertionError(f"{harness} changed its session over a daemon restart: {agent_row(daemon, name)!r}")
+        kept = desired_row(daemon, harness, name).get("sessionRef")
+        if kept != session:
+            raise AssertionError(f"{harness} changed its session over a daemon restart: {session!r} -> {kept!r}")
         requests, typed = len(provider.request_bodies), notices_seen(provider)
         send(daemon, name, "hello again")
         wait_until(

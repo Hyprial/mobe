@@ -23,7 +23,7 @@ _SIBLINGS = str(Path(__file__).resolve().parent)
 if _SIBLINGS not in sys.path:
     sys.path.insert(0, _SIBLINGS)
 
-from _daemon_runner import IsolatedDaemon, free_tcp_endpoint  # noqa: E402
+from _daemon_runner import IsolatedDaemon, desired_state_document, free_tcp_endpoint  # noqa: E402
 from _fake_provider import FakeProvider  # noqa: E402
 from _model_gateway_fixture import (  # noqa: E402
     MODEL,
@@ -148,6 +148,24 @@ def agent_row(daemon: IsolatedDaemon, name: str) -> dict[str, Any]:
     return rows[0]
 
 
+def connector_row(daemon: IsolatedDaemon, harness: str, name: str) -> dict[str, Any]:
+    """The Agent's program as the daemon sees it (``running``, ``pid``); empty when it has none."""
+
+    for row in daemon.ps().get("connectors", []):
+        if isinstance(row, dict) and (row.get("runtime"), row.get("name")) == (harness, name):
+            return row
+    return {}
+
+
+def desired_row(daemon: IsolatedDaemon, harness: str, name: str) -> dict[str, Any]:
+    """What the daemon would start again, with the program's own session in ``sessionRef``; empty when stopped."""
+
+    for row in desired_state_document(daemon.root).get("providers", []):
+        if isinstance(row, dict) and (row.get("provider"), row.get("name")) == (harness, name):
+            return row
+    return {}
+
+
 def wait_until(predicate: Callable[[], Any], description: str, *, timeout: float = REPLY_TIMEOUT_SECONDS) -> Any:
     started = time.monotonic()
     last: Any = None
@@ -187,6 +205,8 @@ __all__ = [
     "ModelPrerequisite",
     "ScriptedModel",
     "agent_row",
+    "connector_row",
+    "desired_row",
     "git_workspace",
     "loopback_no_proxy",
     "missing_programs",

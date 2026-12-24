@@ -15,6 +15,8 @@ from typing import Any
 
 import pytest
 
+from mobe.core.runtime.harness.runtime.ports import HarnessStatusProjection
+
 RUNNER = Path(__file__).resolve().parents[4] / "contract/e2e/run-real-harness-loopback.py"
 URI = "agent:e2e:node:worker-pi"
 
@@ -63,8 +65,14 @@ class Daemon:
         return {"messages": [reply] if self.replies and params["actor"] == "driver" else []}
 
     def ps(self) -> dict[str, Any]:
+        program = HarnessStatusProjection(
+            version=1, harness_id="pi:worker-pi", runtime="pi", name="worker-pi", running=True, pid=71
+        )
+        return {"agents": [{"actor": "worker-pi", "uri": URI}], "connectors": [program.to_payload()]}
+
+    def desired(self) -> dict[str, Any]:
         session = self.sessions[min(self.events.count("start"), 2) - 1]
-        return {"agents": [{"actor": "worker-pi", "uri": URI, "sessionId": session, "processState": "running"}]}
+        return {"providers": [{"provider": "pi", "name": "worker-pi", "sessionRef": session}]}
 
 
 @pytest.fixture
@@ -93,6 +101,7 @@ def _use(runner: Any, monkeypatch: pytest.MonkeyPatch, **behaviour: Any) -> Daem
     daemon = Daemon(provider, **behaviour)
     monkeypatch.setattr(runner, "FakeProvider", lambda **_kwargs: nullcontext(provider))
     monkeypatch.setattr(runner, "IsolatedDaemon", lambda *_args: daemon)
+    monkeypatch.setattr(sys.modules["_terminal_agents"], "desired_state_document", lambda _root: daemon.desired())
     return daemon
 
 
