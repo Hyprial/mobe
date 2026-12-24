@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -135,3 +136,7 @@ def test_without_a_key_deepseek_is_blocked_and_never_replaced(
 
 def test_the_wait_after_a_daemon_restart_outlasts_a_start(checks: Any) -> None:
     assert checks.RUNNING_TIMEOUT_SECONDS > sys.modules["_terminal_agents"].START_TIMEOUT_SECONDS
+
+
+def test_a_daemon_command_takes_a_timeout_for_slow_starts_and_stops(runner: Any) -> None:
+    assert "timeout" in inspect.signature(runner.IsolatedDaemon.command).parameters

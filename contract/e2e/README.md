@@ -210,8 +210,8 @@ either. `$CODEX_HOME` moves the same way for the codex runners.
 `~/.pi` is a symlink to `~/my-pi-setup`, so those are one location and not two
 places to check.
 
-E2E-006, E2E-012 and E2E-013 keep these files inside their test home, below
-`home/`, so they are gone when the run ends. Look at them while it runs.
+E2E-006, E2E-012 and E2E-013 keep these files inside their temporary folder,
+so they are gone when the run ends. Look at them while it runs.
 
 Nothing here is a substitute for the scenario's own report. It answers a
 different question: the report says which assertion failed, the harness log

@@ -36,7 +36,7 @@ def codex_arguments(agent: AgentUnderTest) -> str:
 def resumed_thread(agent: AgentUnderTest) -> str:
     """Codex names its session file after the session, so the file proves which conversation got the messages."""
 
-    files = [path for path in (agent.daemon.root / "home").rglob("rollout-*.jsonl") if agent.session in path.name]
+    files = [path for path in agent.daemon.root.rglob("rollout-*.jsonl") if agent.session in path.name]
     text = "\n".join(path.read_text(encoding="utf-8", errors="replace") for path in files)
     missing = [nonce for nonce in agent.nonces if nonce not in text]
     if not files or missing:

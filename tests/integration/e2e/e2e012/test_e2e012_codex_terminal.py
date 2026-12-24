@@ -45,7 +45,7 @@ def test_the_product_gives_codex_these_permissions(runner: Any) -> None:
 
 
 def _agent(root: Path, *messages: str, session: str = "thread-a") -> SimpleNamespace:
-    folder = root / "home" / "agents" / "sessions"
+    folder = root / "state" / "private" / "sessions"
     folder.mkdir(parents=True)
     (folder / "rollout-2026-12-25-thread-a.jsonl").write_text("\n".join(messages))
     return SimpleNamespace(daemon=SimpleNamespace(root=root), session=session, nonces=["N1", "N2"])
