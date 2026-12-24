@@ -24,7 +24,7 @@ def test_the_text_follows_the_connections_and_its_call_works(cells: Cells) -> No
     text = _text(cells, "router")
 
     assert "member 'router' of Agent 'team'" in text and "which is you" in text
-    assert "Next member: 'coder' (for: code)" in text and "reviewer" not in text
+    assert "Next member: 'coder'." in text and "reviewer" not in text
     (target,) = re.findall(r'harness_send\(to="([^"]+)"', text)
     assert target == coder
     message = cells.send(router, target)
