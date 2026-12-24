@@ -9,6 +9,7 @@
 # - A mailbox record saved before its directory commit names the published
 #   mailbox it replaces (optional ``replaces``), so an interrupted commit is
 #   told apart from a mailbox another device published since (2026-12-24).
+#   The field is dropped once the directory publishes the saved mailbox.
 # - All locks are bounded and release in-process refcounts on timeout.
 """Private authority-side durable state for BetterAuth org-join mailboxes."""
 
@@ -166,6 +167,15 @@ def write_private_mailbox(
     return record
 
 
+def forget_replaced_mailbox(home: Path, space_id: str, published_id: str) -> None:
+    """Drop ``replaces`` once the directory publishes the saved mailbox."""
+
+    with mailbox_space_lock(home, space_id):
+        saved = read_private_mailbox(home, space_id)
+        if saved is not None and saved["mailboxId"] == published_id and "replaces" in saved:
+            _write_json(_mailbox_path(home, space_id), {key: saved[key] for key in saved if key != "replaces"})
+
+
 def read_request_record(
     home: Path, space_id: str, mailbox_id: str, request_id: str
 ) -> dict[str, Any] | None:
@@ -316,6 +326,7 @@ __all__ = [
     "check_24h_quota",
     "deterministic_operation_id",
     "existing_seat_issuances",
+    "forget_replaced_mailbox",
     "mailbox_space_lock",
     "matches_invitation_issuance",
     "read_issuance_state",

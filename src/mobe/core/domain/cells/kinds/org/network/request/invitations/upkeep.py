@@ -37,6 +37,7 @@ from mobe.identity import MailboxClosedError, MailboxError, MailboxNotFound, org
 from mobe.kernel import FileLockBusy, ipc_errors
 from ..ports import LocalMailbox, RequestMailboxPorts, mailbox_failure_cause
 from ..store import (
+    forget_replaced_mailbox,
     MailboxStoreError, _digest, _read_json, _root, _write_json, mailbox_space_lock, read_private_mailbox,
     write_private_mailbox,
 )
@@ -515,6 +516,9 @@ def _backfill_candidates(
             if private is None:
                 continue
             if private["mailboxId"] == ref[1]:
+                if "replaces" in private:
+                    with suppress(MailboxStoreError):
+                        forget_replaced_mailbox(home_path, space_id, ref[1])
                 unfinished = private["state"] != "active"
             else:
                 unfinished = private["state"] == "active" and private.get("replaces") == ref[1]

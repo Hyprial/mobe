@@ -71,6 +71,8 @@ from .ports import (
     mailbox_failure_cause,
 )
 from .store import (
+    MailboxStoreError,
+    forget_replaced_mailbox,
     mailbox_space_lock,
     read_private_mailbox,
     write_private_mailbox,
@@ -655,6 +657,12 @@ def commit_request_policy_set(
 def notify_request_policy_enabled(service: Any, org: str, space_id: str) -> None:
     """Notify the background mailbox worker outside actor turns after enable commit."""
 
+    published = read_request_mailbox_ref(service._fs, space_id)
+    if published is not None:
+        try:
+            forget_replaced_mailbox(service._home, space_id, published[1])
+        except MailboxStoreError:
+            service._log("warn", "org", "org.mailbox.settle_failed", spaceId=space_id)
     notify = getattr(service, "_on_request_policy_changed", None)
     if callable(notify):
         notify(org, space_id, True)
