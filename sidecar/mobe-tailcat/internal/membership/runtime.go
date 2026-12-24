@@ -6,6 +6,9 @@
 // dmRoster: when the answer has a newer revision, the refresh worker loads that roster
 // at once and the same answer is checked again, so a roster change does not refuse
 // messages until the next tick. The read and the wait share one time limit.
+// A roster fetch without an answer is tried again after 2, 4 and 8 seconds, then at the
+// next tick. Until those tries are used up, a roster within its lease stays in use.
+// A failed regular fetch counts as a try; a refusal the authority sent ends the tries.
 package membership
 
 import (
@@ -17,6 +20,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"slices"
 	"sort"
 	"time"
 
@@ -185,8 +189,9 @@ func (m *Manager) WithRosterPeer(scope AdmissionFetchParams, peer, authority str
 }
 
 func (m *Manager) dmRosterAccessLocked(tn *Tailnet) error {
-	code := m.codes[tn.TailnetID]
-	if !tn.Closed && code == "" && m.valid(tn, time.Now()) {
+	code, tries := m.codes[tn.TailnetID], m.retries[tn.TailnetID].tries
+	retrying := code == "AUTHORITY_UNREACHABLE" && tries > 0 && tries <= len(rosterRetryDelays)
+	if !tn.Closed && (code == "" || retrying) && m.valid(tn, time.Now()) {
 		return nil
 	}
 	if !tn.Closed && m.activeIdentityLocked(tn) && !isAuthority(tn.Authority, m.self) {
@@ -505,8 +510,10 @@ func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request,
 	}
 	return result.Data, nil
 }
-func (m *Manager) noteFailure(id, code string) {
+func (m *Manager) noteFailure(id string, err error) {
+	code := Code(err)
 	m.mu.Lock()
+	m.retryRosterLocked(id, err)
 	m.codes[id] = code
 	// A definitive revocation or invalid snapshot cannot keep stale admission.
 	if code == "MEMBERSHIP_STORE_INVALID" || code == "MEMBER_REVOKED" || code == "MEMBER_UNKNOWN" || code == "ROSTER_ROLLBACK" || code == "AUTHORITY_PIN_MISMATCH" {
@@ -555,6 +562,11 @@ func (m *Manager) queueRosterLocked(id string, hint pendingRoster) {
 func (m *Manager) hasPendingRosters() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for _, retry := range m.retries {
+		if !retry.due.IsZero() && !time.Now().Before(retry.due) {
+			return true
+		}
+	}
 	return len(m.pendingRosters) != 0
 }
 
@@ -629,7 +641,7 @@ func (m *Manager) refreshTargets(announcedOnly bool, active map[string]bool) []s
 				ids = append(ids, id)
 			}
 		}
-		return ids
+		return m.dueRetriesLocked(ids, active)
 	}
 	for id := range m.store.Tailnets {
 		if !m.suspended[id] {
@@ -637,6 +649,21 @@ func (m *Manager) refreshTargets(announcedOnly bool, active map[string]bool) []s
 		}
 	}
 	m.pendingRosters = nil
+	return ids
+}
+
+func (m *Manager) dueRetriesLocked(ids []string, active map[string]bool) []string {
+	for id, retry := range m.retries {
+		if active[id] || retry.due.IsZero() || time.Now().Before(retry.due) {
+			continue
+		}
+		retry.due = time.Time{}
+		m.retries[id] = retry
+		tn := m.store.Tailnets[id]
+		if m.codes[id] == "AUTHORITY_UNREACHABLE" && tn != nil && !tn.Closed && !m.suspended[id] && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
 	return ids
 }
 
