@@ -32,6 +32,7 @@ from importlib.resources import files
 from uuid import uuid4
 
 from mobe.core.app.lifecycle_manager import LifecycleOperation
+from mobe.core.runtime.ports.interface import with_saved_choice
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 _RECORDED = (ipc_errors.HARNESS_BINARY_MISSING, ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
@@ -66,8 +67,8 @@ def record_refused_start(app, row, error: Exception) -> None:
     manager, agent = app._lifecycle_manager, app.agents.get(row.name)
     if manager is None or agent is None:
         return
-    if error.code == ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED and row.member in (None, row.name):
-        row = replace(row, model=agent.model, model_provider=agent.provider)
+    if error.code == ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED:
+        row = with_saved_choice(row, agent)
     try:
         target = replace(app._lifecycle_spec(row), expected_entity_token=agent.entity_token)
         operation = replace(LifecycleOperation.resume(f"start-refused:{uuid4().hex}", target),

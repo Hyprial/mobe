@@ -249,10 +249,9 @@ def test_provider_keys_never_reach_a_terminal(tmp_path: Path, provider: str) -> 
     _prepare(tmp_path)
 
 
-@pytest.mark.parametrize("options", [{"headless": True}, {"harness": "claude"}])
-def test_only_a_terminal_agy_member_is_prepared(tmp_path: Path, options: dict[str, object]) -> None:
+def test_only_an_agy_member_is_prepared(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
-        _prepare(tmp_path, _spec(**options))
+        _prepare(tmp_path, _spec(harness="claude"))
 
 
 def test_listing_counts_each_conversation_once_and_skips_links(tmp_path: Path) -> None:

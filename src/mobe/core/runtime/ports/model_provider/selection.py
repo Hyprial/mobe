@@ -31,6 +31,7 @@ import json
 import shlex
 import tomllib
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Protocol
 
@@ -74,6 +75,7 @@ __all__ = [
     "require_usable_model_choice",
     "split_effort_args",
     "validate_model_selection",
+    "with_saved_choice",
     "with_reasoning_effort",
 ]
 
@@ -389,6 +391,14 @@ def require_usable_model_choice(
             f"Claude in a terminal cannot use provider {provider!r}. Choose a Magpie model for this Agent, "
             f"then start it again without --provider and --model.{sign_in}"
         )
+
+
+def with_saved_choice(spec: HarnessLaunchSpec, saved: _SavedChoice) -> HarnessLaunchSpec:
+    """*spec* with the choice saved on the Agent, for the Agent's own member; another member keeps its own."""
+
+    if spec.member not in (None, spec.name):
+        return spec
+    return replace(spec, model=saved.model, model_provider=saved.provider)
 
 
 def _pi_auth_key(root: Path, provider: str = DEEPSEEK_PROVIDER) -> str | None:

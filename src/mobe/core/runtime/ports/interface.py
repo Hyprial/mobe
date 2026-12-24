@@ -64,7 +64,7 @@ from .model_provider import (
     codex_provider_configuration, configuration, integer, openai_base_url,
     pi_effective_model_selection, pi_model_args, pi_model_definitions,
     own_sign_in_command, pi_provider_environment, require_deepseek_key, require_usable_model_choice,
-    split_effort_args, named_member_step,
+    split_effort_args, named_member_step, with_saved_choice,
     validate_endpoint, validate_key, validate_model_selection, with_reasoning_effort,
 )
 from .cadence.bounded_cadence import (
@@ -817,7 +817,7 @@ __all__ = [
     "codex_provider_configuration", "configuration", "integer", "openai_base_url",
     "pi_effective_model_selection", "pi_model_args", "pi_model_definitions",
     "own_sign_in_command", "pi_provider_environment", "require_deepseek_key", "require_usable_model_choice",
-    "split_effort_args", "named_member_step",
+    "split_effort_args", "named_member_step", "with_saved_choice",
     "validate_endpoint", "validate_key", "validate_model_selection", "with_reasoning_effort",
     "ignore_agent_directory_notice",
     "ChatTarget", "FailureState", "OperationFailure", "PlatformMessaging", "SendReceipt", "SendRequest",

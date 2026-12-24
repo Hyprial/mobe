@@ -2,7 +2,8 @@
 
 The texts are produced by the daemon and the command line parser is never asked, so
 a wrong option order stays unseen until a user types it.  Here the real parser reads
-each command; nothing is run.  The guides and the operator skill are read the same way.  ``agent start`` passes unknown options on to the
+each command; nothing is run.  The guides and the operator skill are read the same way,
+except for synopses and for a bare ``mobe agent start pi`` that only names the command.  ``agent start`` passes unknown options on to the
 program, so a command is accepted only when nothing is left over.
 """
 
@@ -79,7 +80,7 @@ def _texts(monkeypatch, tmp_path) -> list[str]:
         _refusal(harness="claude", args=("--model", "deepseek-flash")),
         _refusal(harness="agy", args=("--provider", "google")),
         _secrets(monkeypatch), str(pi.value), *(line for hint in hints for line in hint),
-        preflight.running_in_terminal("worker"), preflight.running_in_terminal("my worker", "harness"),
+        preflight.running_in_terminal("worker"), preflight.running_in_terminal("worker", "harness"),
         switch_step("codex", "worker"),
         preflight._secret_refusal(None, None, HarnessLaunchSpec("claude", "worker", False), logical=False),
     ]
@@ -104,10 +105,11 @@ def test_the_command_line_accepts_every_command_of_a_refusal(monkeypatch, tmp_pa
 ])
 def test_the_command_line_accepts_every_start_a_page_shows(page) -> None:
     text = (Path(__file__).parents[5] / page).read_text(encoding="utf-8")
-    shown = re.findall(r"`(mobe agent (?:start|tui attach) [^`]+)`", text)
+    shown = [command.partition(" -- ")[0] for command in re.findall(r"`(mobe agent (?:start|tui attach) [^`]+)`", text)
+             if re.search("<| --", command) and "[" not in command and "..." not in command]
     assert shown
     for command in shown:
-        assert _parse(re.sub(r"<[^>]+>", "worker", command)) in {"agent start", "agent tui attach"}
+        assert _parse(re.sub(r"<[^>]+>|\|[\w|]+", lambda part: "worker" * (part[0][0] == "<"), command)) in {"agent start", "agent tui attach"}
 
 
 @pytest.mark.parametrize("command", [
@@ -122,3 +124,4 @@ def test_names_with_a_space_stay_one_word(monkeypatch) -> None:
     text = _secrets(monkeypatch, grant="old key", service="my vendor")
 
     assert "secret revoke worker 'old key'" in text and "--service 'my vendor'" in text
+    assert "attach 'my worker' --member harness" in preflight.running_in_terminal("my worker", "harness")
