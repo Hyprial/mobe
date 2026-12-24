@@ -12,7 +12,7 @@ from mobe.kernel import child_state_environment
 from tests.daemon.harnesses.interactive.claude_connector.test_launch import prepare
 
 SOURCE = Path(__file__).resolve().parents[5] / "src" / "mobe"
-BUILDERS = {"prepare_claude_terminal", "prepare_codex_terminals", "prepare_pi_terminal"}
+BUILDERS = {"prepare_claude_terminal", "prepare_codex_terminal", "prepare_pi_terminal"}
 BRIDGE = ("mcp__mobe__harness_read",)
 PROMPT = (
     "Harness Network is connected through the mobe MCP server. When a Harness channel "

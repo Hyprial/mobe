@@ -1,519 +1,233 @@
-"""Codex pair ownership through the production connector and lifecycle confirmation."""
+"""One Codex terminal through the production connector: start, session ID, adoption, end and deletion."""
 
+from contextlib import nullcontext
 from dataclasses import replace
+import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.edge.adapters.harness.codex import interface
+from mobe.core.domain.cells.ports import MemberTurnSet
 from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection
-from mobe.core.runtime.ports import TerminalEvidence
-from tests.daemon.application.actors.model_configuration.test_coordinator import setup as setup
+from mobe.core.runtime.ports import MemberTerminalKey, ObservedTerminal, TerminalEvidence
+from mobe.kernel import ProcessLivenessState
+from tests.daemon.harnesses.interactive.claude_connector.test_production import rig as rig
 from tests.daemon.inbox.authority.full_writer.support import authority as authority
 from tests.daemon.lifecycle.lifecycle.ports.support import _request
-from tests.daemon.harnesses.interactive.claude_connector.test_production import rig as rig
 
 
 @pytest.fixture
-def codex_host(monkeypatch, tmp_path):
-    ctx = SimpleNamespace(roots=SimpleNamespace(native_root=tmp_path))
-    clients = []
-    carriers = []
-    session = 'first-native-thread'
+def codex_rig(rig, tmp_path):
+    """Starts one member through the connector, as the launcher and the desired-state writer would."""
 
-    def client():
-        item = SimpleNamespace(disconnects=0, expectations=[])
-        def read(expected=None):
-            item.expectations.append(expected)
-            return session
-        def disconnect():
-            item.disconnects += 1
-        item.member_thread = read
-        item.connect = lambda: None
-        item.disconnect = disconnect
-        clients.append(item)
-        return item
+    home = tmp_path.resolve() / 'codex'
+    roots = SimpleNamespace(native_root=home / 'native', tool_home=home / 'home', workspace_root=home / 'work')
+    for folder in vars(roots).values():
+        folder.mkdir(mode=0o700, parents=True)
+    context = SimpleNamespace(harness='codex', roots=roots)
+    environment = {'HOME': str(roots.tool_home), 'CODEX_HOME': str(roots.native_root)}
 
-    def prepare(spec, **kwargs):
-        assert kwargs['context'] == ctx and kwargs['session_ref'] is None
-        return SimpleNamespace(server_argv=('codex', 'app-server'), tui_argv=('codex', '--remote'),
-                               environment={}, client=client())
+    def boot(is_main=False):
+        connector, launcher = rig.boot('codex', context)
+        connector.app.agents = SimpleNamespace(find_destroy_plan=lambda _: None,
+                                               require=lambda _: SimpleNamespace(agent_id='durable-id', is_main=is_main))
+        connector.app._agent_runtime_launch_custody = lambda _: nullcontext()
+        return connector, launcher._worker_channel_factory
 
-    def create_carrier(server, *, binding, state_path, **kwargs):
-        assert binding.session_ref == session and Path(state_path).parent.is_dir()
-        item = SimpleNamespace(started=False, stopped=False, submission_port=kwargs['submission_port'],
-                               worker_request=kwargs['worker_request'])
-        item.start = lambda: setattr(item, 'started', True)
-        def stop(*, disconnect):
-            item.stopped = True
-            disconnect()
-        item.stop = stop
-        carriers.append(item)
-        return item
+    def start(is_main=False, full_access=False, member='editor', connector=None):
+        spec = replace(rig.spec, harness='codex', member=member, cwd=str(roots.workspace_root),
+                       command=(str(tmp_path / 'codex'),))
+        request = _request(f'codex-{member}', 0, EnsureHarnessCommand('start', HarnessLaunchProjection(
+            spec.harness, spec.name, False, member=member, cwd=spec.cwd, command=spec.command)))
+        provenance, _ = rig.desired.apply_harness_lifecycle(request)
+        owner, channel = boot(is_main) if connector is None else connector
+        process = owner(spec, replace(channel(spec), full_access=full_access), None, environment)
+        row = replace(spec, session_ref=process.session_ref)
+        assert rig.desired.confirm_harness_lifecycle(request.attempt_token, provenance.resource_token, row)
+        argv, launch = rig.host.launches[-1]
+        return SimpleNamespace(process=process, argv=argv, launch=launch, connector=(owner, channel), spec=spec)
 
-    monkeypatch.setattr(interface, 'prepare_codex_terminals', prepare)
-    monkeypatch.setattr(interface, 'connect_codex_member', lambda *a, **kw: client())
-    monkeypatch.setattr(interface, 'create_member_carrier', create_carrier)
-    return ctx, clients, carriers, session
+    def adopt():
+        owner, channel = boot()
+        row, = (item for item in rig.desired.load().harnesses if item.harness == 'codex')
+        return owner(row, channel(row), None, environment)
 
+    def write_session(name, cwd=roots.workspace_root):
+        path = roots.native_root / 'sessions' / f'rollout-{name}.jsonl'
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps({'payload': {'id': name, 'cwd': str(cwd), 'source': 'cli'}}) + '\n')
 
-@pytest.fixture
-def adopted_pair(rig, codex_host, tmp_path):
-    ctx, clients, carriers, session = codex_host
-    spec = replace(rig.spec, harness='codex', command=(str(tmp_path / 'codex'),))
-    request = _request('codex-fresh', 0, EnsureHarnessCommand('start', HarnessLaunchProjection(
-        spec.harness, spec.name, False, member=spec.member, cwd=spec.cwd, command=spec.command)))
-    provenance, _ = rig.desired.apply_harness_lifecycle(request)
-    connector, launcher = rig.boot('codex', ctx)
-    connector.app._logger = SimpleNamespace(bind=lambda **fields: fields)
-    connector.app._canonical_harness_uri = lambda name, spec: 'agent:owner:node:worker'
-    connector.app._agent_liveness = SimpleNamespace(binding=lambda actor: None)
-    process = launcher.start(spec)
-    assert process.session_ref == session and clients[0].expectations == [None]
-    assert [row.key.role for row in rig.host.rows] == ['app-server', 'tui']
-    expected_parent = connector.app.state_dir / 'hc' / 'codex' / 'durable-id' / 'editor'
-    assert process.directory == expected_parent / process.binding.launch_id
-    assert (process.directory / 'session-ref').read_text() == session
-    durable = replace(spec, session_ref=session)
-    assert rig.desired.confirm_harness_lifecycle(request.attempt_token, provenance.resource_token, durable)
-    assert process.running and carriers[0].started
-    connector.close()
-    assert clients[0].disconnects == 1 and carriers[0].stopped and not rig.host.removed
-    replacement, next_launcher = rig.boot('codex', ctx)
-    adopted = next_launcher.start(durable)
-    assert clients[1].expectations == [session] and carriers[1].started and len(rig.host.launches) == 2
-    assert adopted.binding == process.binding
-    return adopted, replacement, durable
+    def store():
+        """What the daemon's session-ref pass does."""
+        rig.desired.sync_harness_session_refs({
+            (process.spec.harness, process.spec.name, process.spec.member): process.session_ref
+            for process in tuple(start.owner._processes) if process.session_ref})
+
+    def begin(**options):
+        member = start(**options)
+        start.owner = member.connector[0]
+        return member
+
+    begin.adopt, begin.write_session, begin.store, begin.boot, begin.environment = (
+        adopt, write_session, store, boot, environment)
+    begin.rows = lambda: [item for item in rig.desired.load().harnesses if item.harness == 'codex']
+    return begin
 
 
-@pytest.mark.parametrize(('harness', 'fault'), [
-    ('claude', None), ('codex', None), ('codex', 'snapshot'), ('codex', 'stop'),
-    ('codex', 'stopped-row'), ('codex', 'failed-row'),
+def test_a_member_is_one_terminal_that_is_not_kept(rig, codex_rig):
+    member = codex_rig()
+    assert [row.key.role for row in rig.host.rows] == ['tui']
+    assert member.launch['keep'] is False and member.argv[1] == '--no-daemon'
+    assert member.process.running and member.process.session_ref is None
+    signing = Path(member.launch['env']['MOBE_WORKER_SESSION_REF_FILE'])
+    assert signing.read_text() == member.process.worker_channel.session_ref == member.process.binding.session_ref
+
+
+def test_the_session_id_is_found_later_and_stored_for_the_next_start(rig, codex_rig):
+    member = codex_rig()
+    signing = member.process.worker_channel.session_ref
+    codex_rig.write_session('elsewhere', cwd='/')
+    assert member.process.running and member.process.session_ref is None
+    codex_rig.write_session('native-1')
+    assert member.process.running and member.process.session_ref == 'native-1'
+    codex_rig.store()
+    assert [row.session_ref for row in codex_rig.rows()] == ['native-1']
+    assert member.process.worker_channel.session_ref == signing != 'native-1'
+    member.process.stop()
+    assert not rig.host.rows and not member.process.directory.exists()
+    owner, channel = codex_rig.boot()
+    row, = codex_rig.rows()
+    owner(row, channel(row), None, codex_rig.environment)
+    argv, _ = rig.host.launches[-1]
+    assert argv[1] == 'resume' and argv[-1] == 'native-1'
+
+
+@pytest.mark.parametrize('found_before', [True, False])
+def test_a_restarted_daemon_adopts_the_terminal_and_keeps_its_signing_reference(rig, codex_rig, found_before):
+    member = codex_rig()
+    signing = member.process.worker_channel.session_ref
+    if found_before:
+        codex_rig.write_session('native-1')
+        assert member.process.running
+        codex_rig.store()
+    member.connector[0].close()
+    assert not rig.host.removed
+    adopted = codex_rig.adopt()
+    assert len(rig.host.launches) == 1 and adopted.binding == member.process.binding
+    assert adopted.worker_channel.session_ref == signing
+    codex_rig.write_session('native-1')
+    assert adopted.running and adopted.session_ref == 'native-1'
+
+
+def test_a_file_from_before_the_start_is_not_the_session(codex_rig):
+    codex_rig.write_session('older')
+    member = codex_rig()
+    assert member.process.running and member.process.session_ref is None and not member.process.startup_warnings
+
+
+def test_two_new_sessions_are_reported_and_not_guessed(codex_rig):
+    member = codex_rig()
+    codex_rig.write_session('native-1')
+    codex_rig.write_session('native-2')
+    assert member.process.running and member.process.session_ref is None
+    warning, = member.process.startup_warnings
+    assert 'native-1, native-2' in warning
+
+
+def test_another_member_that_still_looks_in_the_same_folder_prevents_a_guess(codex_rig):
+    first = codex_rig()
+    second = codex_rig(member='second', connector=first.connector)
+    codex_rig.write_session('native-1')
+    assert first.process.running and second.process.running
+    assert first.process.session_ref is second.process.session_ref is None
+    assert first.process.startup_warnings and second.process.startup_warnings
+
+
+def test_a_session_of_another_member_is_not_taken(codex_rig):
+    first = codex_rig()
+    codex_rig.write_session('native-1')
+    assert first.process.running and first.process.session_ref == 'native-1'
+    second = codex_rig(member='second', connector=first.connector)
+    second.process.sessions['known'].clear()
+    assert second.process.running and second.process.session_ref is None and not second.process.startup_warnings
+
+
+def test_an_ended_program_keeps_its_row_until_the_session_is_stored(rig, codex_rig):
+    member = codex_rig()
+    codex_rig.write_session('native-1')
+    rig.host.rows = (replace(rig.host.rows[0], evidence=TerminalEvidence.PROGRAM_ENDED, process_pid=None),)
+    assert member.process.liveness().state is ProcessLivenessState.UNKNOWN
+    codex_rig.store()
+    assert member.process.liveness().state is ProcessLivenessState.DEAD
+    row, = codex_rig.rows()
+    assert (row.status, row.session_ref) == ('stopped', 'native-1') and not rig.host.rows
+
+
+@pytest.mark.parametrize('status, ready, may_restart', [
+    (None, False, True), (('idle', None, 1), True, True), (('working', None, 1), True, False),
+    (('blocked', 'permission', 1), True, True),
 ])
-def test_delete_stops_detached_member_before_clearing_home(rig, codex_host, tmp_path, monkeypatch, harness, fault):
-    from mobe.core.app.actor_custody import standalone_actor_host_registry
-    from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
-    from mobe.core.app.processes.process_owner import own_process
-    from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
-    from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
-    from mobe.core.runtime.harness.actor.facade import HarnessRuntimeFacade
-    from mobe.core.runtime.harness.runtime.ports import RemoveHarnessCommand
-    from mobe.core.runtime.ports import LifecycleMutationFailed
-    from mobe.kernel import LifecycleMutationCompleted, PortAdmission
-    from tests.daemon.lifecycle.lifecycle.ports.support import _Events
+def test_only_what_hc_reports_counts(rig, codex_rig, status, ready, may_restart):
+    member = codex_rig()
+    rig.host.status[member.process.observed.launch_id] = status
+    assert member.process.dispatch_ready is ready
+    assert member.process.read_run_facts().terminal_status == (status and status[0])
+    turns = member.connector[0].open_turns('durable-id', 'editor')
+    assert isinstance(turns, MemberTurnSet) and turns.complete is may_restart
+
+
+@pytest.mark.parametrize('fault', ['run', 'ended', 'register'])
+def test_a_failed_start_leaves_nothing_behind(rig, codex_rig, monkeypatch, fault):
+    owner, channel = codex_rig.boot()
+    run = rig.host.ensure_running_and_run_terminal
+
+    def fail(*args, **kwargs):
+        raise RuntimeError('injected')
+
+    def ended(argv, **kwargs):
+        terminal = run(argv, **kwargs)
+        rig.host.rows = tuple(replace(row, evidence=TerminalEvidence.PROGRAM_ENDED) for row in rig.host.rows)
+        return terminal
+
+    if fault == 'register':
+        monkeypatch.setattr(owner, '_register', fail)
+    else:
+        monkeypatch.setattr(rig.host, 'ensure_running_and_run_terminal', fail if fault == 'run' else ended)
+    with pytest.raises(RuntimeError, match='injected|live terminal'):
+        codex_rig(connector=(owner, channel))
+    assert not rig.host.rows
+    assert not list(owner.app.state_dir.glob('codex-member-*'))
+
+
+@pytest.mark.parametrize('evidence', [TerminalEvidence.LIVE, TerminalEvidence.PROGRAM_ENDED, TerminalEvidence.UNKNOWN])
+@pytest.mark.parametrize('harness', ['claude', 'codex'])
+def test_deletion_stops_every_terminal_of_the_member_and_no_other(rig, monkeypatch, tmp_path, harness, evidence):
+    from mobe.kernel import HarnessLaunchSpec
     from tests.identity.agents.registry.entity.support import _TEST_APPLICATIONS, application
 
     app = application(tmp_path / 'daemon')
-    original_harnesses = app._harnesses
-    app.handle('agent.create', {'name': 'worker'})
-    agent = app.agents.require('worker')
-    sentinel = Path(app.agents.resolve_workspace_path('worker')) / 'keep-until-stopped'
-    sentinel.write_text('workspace contents', encoding='utf-8')
-    spec = replace(rig.spec, harness=harness, command=(str(tmp_path / harness),))
-    context = codex_host[0] if harness == 'codex' else None
-
-    def boot():
-        connector, launcher = rig.boot(harness, context)
-        connector.app.agents = app.agents
-        connector.app.desired_state = app.desired_state
-        connector.desired = app.desired_state
-        connector.app._logger = SimpleNamespace(bind=lambda **fields: fields)
-        events = _Events()
-        actor = HarnessRuntimeActor(
-            launcher, event_sink=events, desired_state=app.desired_state,
-            automatic_restore_allowed=connector.automatic_restore_allowed,
-            actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort,
-            orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process,
-        )
-        return connector, actor, HarnessRuntimeFacade(actor), events
-
-    def effect(actor, events, request):
-        assert actor.submit(request) is PortAdmission.ACCEPTED
-        result = events._wait_for((LifecycleMutationCompleted, LifecycleMutationFailed),
-                                  request.correlation_id, 4, 'lifecycle outcome')
-        assert isinstance(result, LifecycleMutationCompleted), result
-        return result.provenance
-
     try:
-        connector, actor, facade, events = boot()
-        try:
-            request = _request('start-before-restart', 0, EnsureHarnessCommand('start', HarnessLaunchProjection(
-                harness, 'worker', False, member=spec.member, cwd=spec.cwd, command=spec.command)))
-            effect(actor, events, request)
-            owned = rig.host.rows
-            assert {row.key.role for row in owned} == ({'tui', 'app-server'} if harness == 'codex' else {'tui'})
-            assert all(row.key.agent_id == agent.agent_id and row.evidence is TerminalEvidence.LIVE for row in owned)
-        finally:
-            facade.stop()
-            connector.close()
-        assert rig.host.rows == owned and not rig.host.removed
-
-        foreign = replace(owned[0], key=replace(owned[0].key, agent_id='another-agent'), ref='foreign')
-        rig.host.rows = (*owned, foreign)
-        connector, actor, facade, events = boot()
-        try:
-            assert actor.read_harness(f'{harness}:{spec.member}') is None
-            desired = app.desired_state.load().harnesses
-            assert len(desired) == 1 and desired[0].status == 'running'
-            monkeypatch.setattr(app, '_harnesses', SimpleNamespace(actor=actor))
-            monkeypatch.setattr(app, '_member_terminal_supervisor', rig.host, raising=False)
-            if fault == 'stopped-row':
-                from mobe.core.app.terminals.members import restore_member
-
-                server, tui = owned
-                owned = (server, replace(tui, evidence=TerminalEvidence.PROGRAM_ENDED))
-                rig.host.rows = (*owned, foreign)
-
-                def interrupt_stop(*args, **kwargs):
-                    raise OSError('interrupted before removing terminal roles')
-
-                with monkeypatch.context() as patch:
-                    patch.setattr(rig.host, 'stop_member_terminal', interrupt_stop)
-                    assert not restore_member(app, app.desired_state.load(), desired[0])
-                assert app.desired_state.load().harnesses[0].status == 'stopped'
-                assert server in rig.host.rows and server.evidence is TerminalEvidence.LIVE
-            elif fault == 'failed-row':
-                assert app.desired_state.mark_harness_failed(harness, agent.actor, spec.member)
-                assert app.desired_state.load().harnesses[0].status == 'failed'
-
-            def lifecycle(operation):
-                assert sentinel.is_file() and rig.host.rows == (foreign,)
-                spec = operation.target.harness
-                resource, = app.desired_state.load().lifecycle_resources
-                request = _request('remove-after-restart', 1, RemoveHarnessCommand(
-                    'remove', spec.harness, spec.name, member=spec.member), expected=resource.resource_token)
-                assert effect(actor, events, request).changed
-
-            monkeypatch.setattr(app, '_run_lifecycle_operation', lifecycle)
-            stop_terminal = rig.host.stop_member_terminal
-
-            def stop_role(row, *, ended_only=False):
-                assert not ended_only
-                return stop_terminal(row)
-
-            monkeypatch.setattr(rig.host, 'stop_member_terminal', stop_role)
-            if fault in ('snapshot', 'stop'):
-                with monkeypatch.context() as patch:
-                    if fault == 'snapshot':
-                        patch.setattr(rig.host, 'member_roles_snapshot', lambda _keys: None)
-                        expected_error = 'Cannot verify member terminal'
-                    else:
-                        def fail_stop(*args, **kwargs):
-                            raise RuntimeError('Terminal stop was refused')
-
-                        patch.setattr(rig.host, 'stop_member_terminal', fail_stop)
-                        expected_error = 'Terminal stop was refused'
-                    with pytest.raises(RuntimeError, match=expected_error):
-                        app._destroy_agent('worker')
-                plan, _ = app.agents.find_destroy_plan(agent.agent_id)
-                assert plan.step == '1' and plan.last_error == 'Deletion stopped at step 1'
-                assert sentinel.is_file() and app.desired_state.load().harnesses == desired
-                assert rig.host.rows == (*owned, foreign) and not rig.host.removed
-
+        app.handle('agent.create', {'name': 'worker'})
+        agent = app.agents.require('worker')
+        app.desired_state.upsert_harness(HarnessLaunchSpec(harness, agent.actor, False, member='editor'))
+        rows = tuple(ObservedTerminal(MemberTerminalKey(owner, 'editor', role), f'{owner}-{role}', evidence, 'digest', 'core',
+                                      'a' * 32, process_pid=os.getpid())
+                     for owner, role in ((agent.agent_id, 'tui'), (agent.agent_id, 'app-server'), ('foreign', 'tui')))
+        rig.host.rows = rows
+        monkeypatch.setattr(app, '_member_terminal_supervisor', rig.host, raising=False)
+        monkeypatch.setattr(app, '_run_lifecycle_operation', lambda operation: app.desired_state.remove_harness(
+            harness, agent.actor, 'editor'))
+        if evidence is TerminalEvidence.UNKNOWN:
+            with pytest.raises(RuntimeError, match='Cannot verify member terminal'):
+                app._destroy_agent('worker')
+            assert rig.host.rows == rows and app.agents.require('worker') is not None
+        else:
             assert app._destroy_agent('worker')['destroyed']
-            assert rig.host.rows == (foreign,)
-            assert set(rig.host.removed) == set(owned)
-            assert not sentinel.exists() and not app.desired_state.load().harnesses
-            assert app.agents.find_destroy_plan(agent.agent_id) is None
-        finally:
-            facade.stop()
-            connector.close()
+            assert rig.host.rows == rows[2:]
     finally:
-        app._harnesses = original_harnesses
         app._member_terminal_supervisor = None
         app._close()
         app._close_home_lease()
         _TEST_APPLICATIONS.remove(app)
-
-
-@pytest.mark.parametrize(('change', 'refusal'), [
-    ('same', None), ('revision', None), ('policy', 'binding differs'), ('model', 'configuration differs'),
-    ('stale', 'revision-mismatch'), ('saved-row', 'configuration differs'), ('member', 'lifecycle resource'),
-    ('both-digests', 'binding differs'), ('server-digest', 'Cannot verify'), ('tui-digest', 'Cannot verify'),
-])
-def test_logical_pair_adoption(rig, codex_host, setup, tmp_path, change, refusal):
-    from contextlib import nullcontext
-    from mobe.core.app.application.model_binding.admission import pin
-    from mobe.core.app.application.model_binding.configure.service import gateway_binding
-    from tests.daemon.application.actors.model_configuration.test_gateway import Provider
-    from mobe.core.runtime.harness.worker_channel import WorkerAuthorityPolicy, build_worker_channel
-    from mobe.core.runtime.ports import ModelExecution
-    from mobe.kernel import DaemonRequestError
-
-    context, clients, carriers, session = codex_host
-    cell_app, agent, *_ = setup
-    cell_app.desired_state = rig.desired
-    cell_app.owner = agent.owner = 'owner'
-    agent.uri = 'member'
-    agent.is_main = False
-    cell_app.model_provider = Provider()
-    spec = replace(rig.spec, harness='codex', member='member')
-    coordinator, _ = gateway_binding(cell_app, {'name': agent.actor}, supports=lambda *_: True)
-    config = {'model': 'group/work', 'harness': 'codex', 'mode': 'interactive'}
-    coordinator.configure_selection('first', 0, 1, config)
-    connector, _ = rig.boot('codex', context)
-    app = connector.app
-    app.agents = SimpleNamespace(require=lambda _: agent, get=lambda _: agent, find_destroy_plan=lambda _: None)
-    app._cell_runtime = cell_app._cell_runtime
-    app._logger = SimpleNamespace(bind=lambda **fields: fields)
-    app._agent_runtime_launch_custody = lambda _: nullcontext()
-    spec = pin(app, spec)
-    request = _request('codex-logical', 0, EnsureHarnessCommand('start', HarnessLaunchProjection(
-        spec.harness, spec.name, False, member=spec.member, cwd=spec.cwd, command=spec.command,
-        model=spec.model, model_binding=spec.model_binding)))
-    provenance, _ = rig.desired.apply_harness_lifecycle(request)
-    channel = build_worker_channel(actor='agent:owner:node:worker', session_ref=session, mobe_home=app.mobe_home,
-                                   state_dir=app.state_dir, runtime_context=context)
-    launch = SimpleNamespace(model_execution=ModelExecution(spec.model, 'http://127.0.0.1:9876'),
-                             environment=SimpleNamespace(for_exec=lambda: {'MOBE_AGENT_DIR': str(tmp_path)}))
-    process = connector(spec, channel, launch, {})
-    durable = replace(spec, session_ref=process.session_ref)
-    assert rig.desired.confirm_harness_lifecycle(request.attempt_token, provenance.resource_token, durable)
-    connector.close()
-    owner, _ = rig.boot('codex', context)
-    if change != 'same':
-        desired = config | {'model': 'group/other'} if change == 'model' else config
-        coordinator.configure_selection('second', 1, cell_app._cell_runtime.lookup(agent.cell_id).revision, desired)
-    current = durable if change == 'stale' else pin(app, replace(durable, model=None, model_binding=None))
-    if change == 'policy':
-        channel = replace(channel, authority=WorkerAuthorityPolicy({'allowedTools': ['Read']}, 2, 'changed-policy'))
-    elif change == 'saved-row':
-        rig.desired.upsert_harness(replace(durable, args=('--different',)))
-    elif change == 'member':
-        rig.desired.remove_harness('codex', spec.name, spec.member)
-        rig.desired.upsert_harness(replace(durable, member='other'))
-    elif change in ('both-digests', 'server-digest', 'tui-digest'):
-        roles = {'server-digest': {'app-server'}, 'tui-digest': {'tui'}, 'both-digests': {'app-server', 'tui'}}
-        rig.host.rows = tuple(replace(row, spec_digest='mismatched') if row.key.role in roles[change] else row
-                              for row in rig.host.rows)
-    if refusal is None:
-        adopted = owner(current, channel, launch, {})
-        assert adopted.binding == process.binding and clients[-1].expectations == [session]
-        assert carriers[-1].started
-    else:
-        with pytest.raises((DaemonRequestError, RuntimeError), match=refusal):
-            owner(current, channel, launch, {})
-        assert len(clients) == 1
-    assert len(rig.host.launches) == 2 and not rig.host.removed
-
-
-@pytest.mark.parametrize('ended', ['tui', 'app-server'])
-def test_confirm_native_thread_adopt_pair_and_retain_on_either_exit(rig, adopted_pair, ended):
-    adopted, replacement, durable = adopted_pair
-    launch = next(options for _, options in rig.host.launches if options['role'] == ended)
-    evidence = TerminalEvidence.LIVE if launch.get('keep', False) else TerminalEvidence.PROGRAM_ENDED
-    rig.host.rows = tuple(replace(r, evidence=evidence, process_pid=None) if r.key.role == ended else r
-                          for r in rig.host.rows)
-    assert not adopted.running and not replacement.automatic_restore_allowed(durable)
-    assert len(rig.host.removed) == 2 and not rig.host.rows
-    assert replace(durable, status='stopped') in rig.desired.load().harnesses
-
-
-@pytest.mark.parametrize('evidence', [TerminalEvidence.PROGRAM_ENDED, TerminalEvidence.HOST_LOST])
-def test_explicit_stop_cleans_remaining_role(rig, adopted_pair, evidence):
-    process, _, _ = adopted_pair
-    server, tui = rig.host.rows
-    rig.host.rows = (replace(server, evidence=evidence), tui)
-    process.stop()
-    assert not rig.host.rows
-    assert len(rig.host.removed) == 2
-
-
-def test_submission_port_binds_attempts_to_the_current_member(adopted_pair, monkeypatch):
-    from unittest.mock import Mock
-
-    from mobe.kernel import DaemonRequestError
-
-    process, owner, _ = adopted_pair
-    port = process.relay.carrier.submission_port
-    assert port is not None
-    binding = process.binding
-    keys = (binding.actor, 'old-inbox-key')
-    monkeypatch.setattr(owner.app, '_consumer_read_keys', lambda actor: keys if actor == binding.actor else (), raising=False)
-    inbox = Mock()
-    monkeypatch.setattr(owner, 'inbox', inbox)
-    args = (binding.actor, binding.member, binding.launch_id, 'original')
-    assert port.reserve('original', ('original', 'second'), 'signed-cursor', expected_attempt=2) is inbox.reserve_member_delivery.return_value
-    inbox.reserve_member_delivery.assert_called_once_with(*args, ('original', 'second'), batch_cursor='signed-cursor', recipient_keys=keys, expected_attempt=2)
-    assert port.confirm('original', 3, 'turn') is inbox.confirm_member_delivery.return_value
-    inbox.confirm_member_delivery.assert_called_once_with(*args, 3, 'turn')
-    own = {'seq': 11, 'member': binding.member, 'state': 'retry_authorized', 'attempt': 2}
-    inbox.member_deliveries.return_value = [own]
-    assert port.deliveries(after=10, limit=2) == [own]
-    inbox.member_deliveries.assert_called_once_with(binding.actor, binding.member, after=10, limit=2)
-    monkeypatch.setattr(process, '_current', lambda: None)
-    with pytest.raises(DaemonRequestError):
-        port.reserve('original', ('original',), 'signed-cursor')
-    with pytest.raises(DaemonRequestError):
-        port.confirm('original', 3, 'turn')
-    with pytest.raises(DaemonRequestError):
-        port.deliveries()
-    assert len(inbox.method_calls) == 3
-
-
-def test_bound_port_uses_the_real_inbox_key_and_retry_attempt(adopted_pair, monkeypatch):
-    from mobe.core.domain.messaging.inbox.batch.service import capture_batch
-    from tests.daemon.inbox.authority.full_writer.support import _message
-
-    process, owner, _ = adopted_pair
-    binding = process.binding
-    inbox = owner.inbox
-    keys = (binding.actor,)
-    port = process.relay.carrier.submission_port
-    monkeypatch.setattr(owner.app, '_consumer_read_keys', lambda actor: (actor,), raising=False)
-    actor = binding.actor
-    foreign = 'foreign-original-key'
-    assert inbox.receive(replace(_message(foreign), recipient=actor)).accepted
-    first = capture_batch(inbox, actor, keys=keys)
-    assert inbox.reserve_member_delivery(actor, 'other', 'launch-a', foreign, (foreign,), batch_cursor=first.cursor,
-                                         recipient_keys=keys)['reserved']
-    assert inbox.retry_member_delivery(actor, 'other', foreign, 1)['authorized']
-    assert inbox.receive(replace(_message('original'), recipient=actor)).accepted
-
-    def worker(method, params):
-        if method == 'message.pending.list':
-            return {'ok': True, 'messages': [{'messageId': key} for key in (foreign, 'original')]}
-        return capture_batch(inbox, actor, keys=keys, after_token=params.get('afterCursor'),
-                             cursor_token=params.get('cursor')).response
-
-    monkeypatch.setattr(process.relay, 'worker', worker)
-    assert port.deliveries() == []
-    request = process.relay.carrier.worker_request
-    assert request('message.pending.list', {})['messages'] == [{'messageId': 'original'}]
-    response = request('message.pending.batch', {})
-    assert [row['messageId'] for row in response['items']] == ['original']
-    assert foreign not in str(response) and first.cursor not in str(response)
-    assert not request('message.pending.batch', {'cursor': first.cursor}).get('items')
-    assert not port.reserve(foreign, (foreign,), first.cursor, expected_attempt=1)['reserved']
-    batch = capture_batch(inbox, actor, keys=keys, cursor_token=response['cursor'])
-    assert batch.cursor == response['cursor'] and batch.message_ids == ('original',)
-    assert port.reserve('original', ('original',), batch.cursor) == {'reserved': True, 'attempt': 1}
-    row, = port.deliveries()
-    assert (row['member'], row['state'], row['deliveryId']) == (binding.member, 'unknown', 'original')
-    assert not port.reserve('original', ('original',), batch.cursor)['reserved']
-    assert inbox.retry_member_delivery(binding.actor, binding.member, 'original', 1)['authorized']
-    assert not port.reserve('original', ('original',), batch.cursor)['reserved']
-    assert port.reserve('original', ('original',), batch.cursor, expected_attempt=1) == {'reserved': True, 'attempt': 2}
-    assert not port.confirm('original', 1, 'stale-turn')
-    assert port.confirm('original', 2, 'current-turn')
-    confirmed, = port.deliveries()
-    assert (confirmed['state'], confirmed['turnId']) == ('confirmed', 'current-turn')
-
-
-def test_stale_exit_does_not_remove_replacement_pair(rig, adopted_pair):
-    from uuid import uuid4
-
-    process, _, durable = adopted_pair
-    generation = uuid4().hex
-    new_rows = tuple(replace(r, ref='new-' + r.ref, launch_id=generation) for r in rig.host.rows)
-    old_rows = tuple(replace(r, evidence=TerminalEvidence.PROGRAM_ENDED) for r in rig.host.rows)
-    rig.host.rows = (*new_rows, *old_rows)
-    assert not process.running and not rig.host.removed
-    assert durable in rig.desired.load().harnesses
-
-
-def test_registration_failure_preserves_adopted_pair_but_cleans_new_pair(rig, adopted_pair, monkeypatch):
-    process, owner, durable = adopted_pair
-    owner.close()
-    replacement, launcher = rig.boot('codex', process.worker_channel.runtime_context)
-
-    def fail_registration(process):
-        raise RuntimeError('registration closed')
-
-    monkeypatch.setattr(replacement, '_register', fail_registration)
-    with pytest.raises(RuntimeError, match='registration closed'):
-        launcher.start(durable)
-    assert len(rig.host.rows) == 2
-    assert process.directory.exists()
-
-    rig.host.rows = ()
-    fresh = replace(durable, session_ref=None)
-    rig.desired.upsert_harness(fresh)
-    with pytest.raises(RuntimeError, match='registration closed'):
-        launcher.start(fresh)
-    assert not rig.host.rows
-    assert list(process.directory.parent.iterdir()) == [process.directory]
-
-
-def test_failed_carrier_hello_releases_observers_before_retry(adopted_pair, monkeypatch):
-    from mobe.core.app.terminals.connector.codex import _DaemonCarrier
-
-    process, _, _ = adopted_pair
-    relay = _DaemonCarrier(process, SimpleNamespace())
-    stopped = []
-
-    def unavailable():
-        raise ConnectionError('hello failed')
-
-    carrier = SimpleNamespace(start=unavailable, stop=lambda: stopped.append(True))
-    monkeypatch.setattr(interface, 'create_member_carrier', lambda *args, **kwargs: carrier)
-    with pytest.raises(ConnectionError, match='hello failed'):
-        relay.start()
-    assert stopped == [True] and relay.carrier is None
-
-
-def test_native_thread_can_appear_after_cold_catalog_read(monkeypatch):
-    from mobe.core.app.terminals.connector import codex
-
-    clock = [0.0]
-
-    def member_thread(*, expected):
-        if clock[0] < 15.5:
-            raise interface.CodexInteractiveResumePending('waiting for TUI')
-        return 'native-id'
-
-    def advance(interval):
-        clock[0] += interval
-
-    monkeypatch.setattr(codex, 'monotonic', lambda: clock[0])
-    monkeypatch.setattr(codex, 'sleep', advance)
-    assert codex._thread(SimpleNamespace(member_thread=member_thread), None) == 'native-id'
-
-
-@pytest.mark.parametrize(('change', 'code'), [
-    ('program-ended', 'SESSION_SUPERSEDED'),
-    ('absent', 'SESSION_SUPERSEDED'),
-    ('launch-replaced', 'SESSION_SUPERSEDED'),
-    ('unknown', 'STALE_SESSION'),
-    ('host-lost', 'STALE_SESSION'),
-])
-def test_carrier_verify_silences_a_launch_that_cannot_come_back(adopted_pair, monkeypatch, change, code):
-    from mobe.core.app.terminals.connector.codex import _DaemonCarrier
-    from mobe.kernel import DaemonRequestError, ipc_errors
-
-    process, _, _ = adopted_pair
-    relay = _DaemonCarrier(process, SimpleNamespace())
-    relay._verify()
-    evidence = {
-        'program-ended': TerminalEvidence.PROGRAM_ENDED,
-        'absent': TerminalEvidence.ABSENT,
-        'unknown': TerminalEvidence.UNKNOWN,
-        'host-lost': TerminalEvidence.HOST_LOST,
-    }
-    if change == 'launch-replaced':
-        monkeypatch.setattr(process, 'token', 'replacement-launch')
-    else:
-        monkeypatch.setattr(process, '_observed', lambda: evidence[change])
-    with pytest.raises(DaemonRequestError) as failure:
-        relay._verify()
-    assert failure.value.code == getattr(ipc_errors, code)
-
-
-def test_carrier_requests_reach_the_application_relay(adopted_pair, monkeypatch):
-    from mobe.core.edge.api.interface import WorkerRelayPort
-
-    process, owner, _ = adopted_pair
-    binding, forwarded, reply = process.binding, [], {'ok': True}
-
-    def relay(params):
-        forwarded.append(params)
-        return reply
-
-    monkeypatch.setattr(owner.app, WorkerRelayPort.dispatch_worker_relay.__name__, relay, raising=False)
-    assert process.relay.worker('message.pending.list', {'limit': 2}) is reply
-    envelope, = forwarded
-    assert (envelope['actor'], envelope['sessionRef'], envelope['daemonEpoch']) == (
-        binding.actor, binding.session_ref, owner.app.epoch)
-    assert (envelope['request']['method'], envelope['request']['params']) == (
-        'message.pending.list', {'limit': 2})

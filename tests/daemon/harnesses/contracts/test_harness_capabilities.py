@@ -58,7 +58,7 @@ MECHANISM_IMPLEMENTATIONS = {
     "rpc": [("mobe.core.edge.adapters.harness.pi.rpc_process", "PiRpcProcess")],
     "app_server": [
         ("mobe.core.edge.adapters.harness.codex", "CodexAppServerProcess"),
-        ("mobe.core.edge.adapters.harness.codex.interface", "prepare_codex_terminals"),
+        ("mobe.core.edge.adapters.harness.codex.interface", "prepare_codex_terminal"),
     ],
     "extension": [
         ("mobe.core.edge.adapters.harness.pi.interface", "prepare_pi_terminal"),
