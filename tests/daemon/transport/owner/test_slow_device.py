@@ -5,6 +5,8 @@ import threading
 import time
 from types import SimpleNamespace
 
+import pytest
+
 from mobe.core.app.application.messaging.direct_users import owner
 from mobe.identity import EncryptionKey
 from mobe.kernel import MachineIdentity
@@ -167,3 +169,38 @@ def test_repeated_failures_are_counted_at_growing_steps(homes):
     event = "group.application.route"
     assert logs == [(event, "no_answer_from_peer", n) for n in (1, 2, 4, 8)] + [(event, "clear", 9)]
     assert a.exchange._failures == {} and HERE in a.exchange.delivered
+
+
+@pytest.mark.parametrize("arrived", [False, True], ids=["not-arrived", "already-arrived"])
+def test_a_reply_being_sent_when_the_daemon_stops_is_delivered_once_after_restart(homes, monkeypatch, arrived):
+    a, b, bus = homes
+    reply = original(a, b)
+    real_query, sending, released, asks = bus.query, threading.Event(), threading.Event(), []
+
+    def query(key, frame, **options):
+        asks.append(key)
+        if len(asks) != 2:
+            return real_query(key, frame, **options)
+        if arrived:
+            real_query(key, frame, **options)
+        sending.set()
+        released.wait(20)
+        return []
+
+    monkeypatch.setattr(bus, "query", query)
+    stopped = a.exchange
+    try:
+        stopped.start()
+        assert sending.wait(4)
+        started = time.monotonic()
+        stopped.close()
+        assert time.monotonic() - started < 6
+        assert b._inbox.has_received(reply.message_id) is arrived
+        a.exchange = owner.OwnerExchange(a.dm)
+        a.exchange.sync()
+        a.exchange.sync()
+        assert [m.message_id for m in b._inbox.pending_messages(ASKER)] == [reply.message_id]
+    finally:
+        released.set()
+        for job in stopped._jobs.values():
+            job.join(timeout=5)
