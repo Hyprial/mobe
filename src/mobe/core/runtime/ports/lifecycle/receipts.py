@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from mobe.kernel import (
+    HarnessLaunchSpec,
     LifecycleMutationCompleted,
     LifecycleMutationRequest,
     MutationProvenance,
@@ -218,6 +219,35 @@ class FailHarnessLifecycleCommand:
 class HarnessLifecycleFailureSettled:
     correlation_id: str
     result: LifecycleMutationCompleted | LifecycleMutationFailed
+
+
+@dataclass(frozen=True, slots=True)
+class RegisterHarnessRestoreCommand:
+    """Own every restore target without starting any; nothing here waits for one."""
+
+    correlation_id: str
+    settlement_id: str
+    specs: tuple[HarnessLaunchSpec, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DecideHarnessRestoreCommand:
+    """Release one held target to start, or drop it when ``spec`` is ``None``."""
+
+    correlation_id: str
+    settlement_id: str
+    harness_id: str
+    spec: HarnessLaunchSpec | None
+
+
+@dataclass(frozen=True, slots=True)
+class HarnessRestoreRegistered:
+    """The targets this restore owns; the ones left out were already owned."""
+
+    correlation_id: str
+    generation: int
+    version: int
+    harness_ids: tuple[str, ...]
 
 
 class AtomicLifecycleMutationPort(Protocol):

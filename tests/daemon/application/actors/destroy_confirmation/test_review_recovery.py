@@ -318,7 +318,7 @@ def test_returned_restart_is_released_by_the_next_command(real_rig, monkeypatch,
         client.reconcile()
         wait_until(lambda: harness._records[key].completed_start is not None, timeout=3)
     assert len(returned) == (restart == "succeeded") and all(process.running for process in returned)
-    assert list(harness._start_inflight.values()) == ["worker"]
+    assert len(harness._start_inflight) == 1 and harness.has_inflight_start("worker")
 
     if command == "agent.stop":
         assert app.handle("agent.stop", {"name": "worker"})["ok"]

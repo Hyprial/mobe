@@ -135,7 +135,7 @@ def test_a_start_the_io_port_refuses_is_undone_at_once(rig, monkeypatch, managed
     monkeypatch.setattr(rig.harness, "_admit", admitted)
     monkeypatch.setattr(rig.harness, "_start_timeout_seconds", timeout)
     port, slots = rig.harness._io, 0
-    while port._slots.acquire(blocking=False):
+    while port._start_slots.acquire(blocking=False):
         slots += 1
     try:
         rig.refuse(rig.new, "overloaded")
@@ -143,12 +143,27 @@ def test_a_start_the_io_port_refuses_is_undone_at_once(rig, monkeypatch, managed
         record, harness = rig.record, rig.harness
         assert record.usable_process is rig.owned and record.previous_run is None
         assert record.explicit_correlation_id is None
-        assert not (harness._start_inflight or harness._start_keys or harness._lifecycle_ensure_io or harness._timers)
+        assert not (harness._start_inflight or harness._start_threads or harness._lifecycle_ensure_io or harness._timers)
         assert rig.client.streaming_generations() == rig.generations
         assert not emitted and len(handled) == len(set(handled)) == (3 if managed else 1)
     finally:
-        port._slots.release(slots)
+        port._start_slots.release(slots)
         monkeypatch.setattr(rig.harness, "_admit", admit)
+    rig.run(rig.new)
+    assert rig.running == rig.processes[1:] and len(rig.processes) == 2
+
+
+@pytest.mark.parametrize("managed", [False, True], ids=["direct", "managed"])
+def test_a_start_that_was_never_admitted_keeps_the_old_process(rig, monkeypatch, managed):
+    rig.begin(managed=managed)
+    rig.settled()
+    with monkeypatch.context() as full:
+        full.setattr(rig.harness, "_start_admission_width", 0)
+        rig.refuse(rig.new, "start admission is full")
+    rig.owns_old()
+    rig.tick()
+    rig.owns_old()
+    assert not rig.stops and rig.record.usable_process is rig.owned
     rig.run(rig.new)
     assert rig.running == rig.processes[1:] and len(rig.processes) == 2
 
