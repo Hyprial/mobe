@@ -1,0 +1,143 @@
+"""Existing daemon requests on conversation files, behind a switch only tests set (#2636)."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from mobe.core.app.composition.conversations import compose_conversation_recorder
+from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
+from mobe.core.app.application import DaemonRequestError
+from tests.daemon.conversations.conversation_support import FlakyOrgFs
+from tests.daemon.conversations.group_messages.group_message_support import handle
+from tests.daemon.conversations.group_requests.group_request_support import OWNER, GroupDaemon, group_daemon
+from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, pin_owner
+from tests.support.golden.app import golden_daemon as golden_daemon
+
+FRIEND = "user:u.0190aaaa-bbbb-7ccc-8ddd-eeeeffff0001"
+
+
+@pytest.fixture
+def booted(golden_daemon, monkeypatch) -> GroupDaemon:
+    daemon = golden_daemon(id_form=True, user_agent=True)
+    app = daemon.app
+    fs = FlakyOrgFs(LocalOrgFs(author=OWNER, actor_host=app._actor_hosts.host_for("orgfs")))
+    monkeypatch.setattr(app, "_require_orgfs_runtime", lambda: SimpleNamespace(facade=fs), raising=False)
+    compose_conversation_recorder(app, fs=fs, start=False, clock_ms=daemon.clock.ms, conversation_files=True)
+    pin_owner(app, monkeypatch)
+    from mobe.core.app.application.messaging.direct_users import peer
+
+    monkeypatch.setattr(peer, "recipient_pin", lambda *arguments, **options: "agent-dm:" + "0" * 64)
+    return GroupDaemon(daemon, fs)
+
+
+def say(booted: GroupDaemon, target: str, text: str, key: str, who: str = BOUND_TARGET, **extra):
+    booted.advance()
+    return handle(booted, "message.send", who, to=[target], message=text, summary=text,
+                  idempotencyKey=key, **extra)
+
+
+def cell(booted: GroupDaemon, sent: dict, sender: str, recipient: str) -> str:
+    from mobe.core.app.application.messaging.inbox_surface.history import _thread_key, conversation_authority
+    from mobe.core.domain.messaging.interface import conversation_cell_id, row_conversation
+
+    thread, _ = row_conversation(sender, recipient, None, _thread_key(booted.app))
+    return conversation_cell_id(conversation_authority(booted.app), thread, sent["conversationId"])
+
+
+def test_two_people_talk_through_send_and_history(booted) -> None:
+    first = say(booted, FRIEND, "hello", "k1")
+    again = say(booted, FRIEND, "hello", "k1")
+    assert first["messageId"] == again["messageId"]
+    second = say(booted, FRIEND, "more", "k2", replyTo=first["messageId"])
+    booted.app._conversation_files.conversations.send(
+        FRIEND, BOUND_TARGET, "their answer", operation="theirs", reply_to=second["messageId"])
+    document = cell(booted, first, BOUND_TARGET, FRIEND)
+    page = handle(booted, "conversations.history", BOUND_TARGET, conversationId=document)
+    assert [(entry["message"], entry["from"], entry["intent"]) for entry in page["entries"]] == [
+        ("hello", BOUND_TARGET, "request"), ("more", BOUND_TARGET, "reply"), ("their answer", FRIEND, "reply"),
+    ]
+    assert page["legacyConversationId"] == first["conversationId"]
+    tail = handle(booted, "conversations.history", BOUND_TARGET, conversationId=document, mode="tail", limit=2)
+    assert [entry["message"] for entry in tail["entries"]] == ["more", "their answer"]
+    older = handle(booted, "conversations.history", BOUND_TARGET, conversationId=document, mode="older",
+                   cursor=tail["nextOlderCursor"])
+    assert [entry["message"] for entry in older["entries"]] == ["hello"]
+    say(booted, FRIEND, "last", "k3")
+    newer = handle(booted, "conversations.history", BOUND_TARGET, conversationId=document, mode="after",
+                   cursor=tail["headCursor"])
+    assert [entry["message"] for entry in newer["entries"]] == ["last"]
+    assert booted.app._inbox.outbox_items() == ()
+
+
+def test_a_key_used_for_other_content_is_refused(booted) -> None:
+    say(booted, FRIEND, "hello", "k1")
+    with pytest.raises(DaemonRequestError) as refused:
+        say(booted, FRIEND, "other", "k1")
+    assert refused.value.code == "INVALID_ARGUMENT"
+
+
+def test_an_unreachable_store_is_an_error_the_request_declares(booted) -> None:
+    booted.fs.down = True
+    with pytest.raises(DaemonRequestError) as refused:
+        say(booted, FRIEND, "hello", "k1")
+    assert refused.value.code == "DAEMON_UNAVAILABLE"
+    booted.fs.down = False
+    assert say(booted, FRIEND, "hello", "k1")["ok"]
+
+
+def test_the_author_edits_through_the_existing_request(booted) -> None:
+    sent = say(booted, FRIEND, "helo", "k1")
+    document = cell(booted, sent, BOUND_TARGET, FRIEND)
+    answer = handle(booted, "conversations.block.edit", BOUND_TARGET, conversationId=document,
+                    blockId=sent["messageId"], message="hello")
+    assert answer["message"] == "hello"
+    page = handle(booted, "conversations.history", BOUND_TARGET, conversationId=document)
+    assert [(entry["message"], entry["editedAtMs"]) for entry in page["entries"]] == [("hello", answer["editedAtMs"])]
+
+
+def test_an_agent_lists_reads_and_settles_its_messages(booted) -> None:
+    alpha = booted.address("alpha")
+    first = say(booted, alpha, "first\nwith detail", "k1")["messageId"]
+    second = say(booted, alpha, "second", "k2")["messageId"]
+    listed = handle(booted, "message.pending.list", "alpha")["messages"]
+    assert [(row["messageId"], row["summary"]) for row in listed if row["kind"] == "message"] == [
+        (first, "first"), (second, "second")]
+    body = handle(booted, "message.read_body", "alpha", messageId=first)
+    assert (body["message"], body["pending"], body["from"]) == ("first\nwith detail", True, BOUND_TARGET)
+    early = handle(booted, "message.ack", "alpha", messageId=second)
+    assert (early["ok"], early["code"]) == (False, "MESSAGE_ACK_UNAVAILABLE")
+    assert handle(booted, "message.ack", "alpha", messageId=first)["acknowledged"]
+    listed = handle(booted, "message.pending.list", "alpha")["messages"]
+    assert [row["messageId"] for row in listed if row["kind"] == "message"] == [second]
+    assert handle(booted, "message.ack", "alpha", messageId=second)["acknowledged"]
+    assert handle(booted, "message.ack", "alpha", messageId=second)["code"] == "MESSAGE_ALREADY_SETTLED"
+    assert not [row for row in handle(booted, "message.pending.list", "alpha")["messages"] if row["kind"] == "message"]
+
+
+def test_what_the_file_cannot_say_stays_on_the_queue(booted) -> None:
+    alpha = booted.address("alpha")
+    say(booted, alpha, "explicit", "k1", conversationId="conv-explicit")
+    assert [row.conversation_id for row in booted.app._inbox.pending_messages(alpha)] == ["conv-explicit"]
+
+
+def test_closing_ends_it(booted) -> None:
+    from mobe.core.app.composition.conversations import close_conversation_recorder
+
+    say(booted, FRIEND, "hello", "k1")
+    close_conversation_recorder(booted.app)
+    assert booted.app._conversation_files is None
+
+
+def test_without_the_switch_nothing_goes_to_a_file(golden_daemon, monkeypatch) -> None:
+    plain = group_daemon(golden_daemon, monkeypatch)
+    pin_owner(plain.app, monkeypatch)
+    alpha = plain.address("alpha")
+    say(plain, alpha, "hello", "k1")
+    assert getattr(plain.app, "_conversation_files", None) is None
+    assert len(plain.app._inbox.pending_messages(alpha)) == 1
+    assert not (plain.app.state_dir / "conversation-arrivals.sqlite3").exists()
+    for space in plain.fs.spaces():
+        names = [node.name for node in plain.fs.listdir(space.space_id, "", recursive=True)]
+        assert not [name for name in names if name.endswith(".conversation")]

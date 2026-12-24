@@ -236,6 +236,7 @@ class _MessageHistoryMixin:
 
         from mobe.core.domain.messaging.conversations import merged_read, thread_filtered
 
+        from ..shared_files import history_from_file
         from .receipts import PageReceipts
         from .records import record_cell_for
 
@@ -247,6 +248,8 @@ class _MessageHistoryMixin:
         receipts = PageReceipts(self, caller)
         participant = caller.subject
         cell_id = _required_string(params.get("conversationId"), "conversationId")
+        if (filed := history_from_file(self, params, participant, cell_id)) is not None:
+            return filed
         head = next(
             (
                 head
