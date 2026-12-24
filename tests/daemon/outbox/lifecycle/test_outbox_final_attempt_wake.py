@@ -3,9 +3,11 @@
 from __future__ import annotations
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
@@ -359,6 +361,47 @@ def test_device_online_wakes_rows_pinned_to_a_device(tmp_path: Path, online: str
         stop()
         wakes.close()
         directory.close()
+        facade.close()
+
+
+@pytest.mark.parametrize(("online", "woken"), [("d.0ee3ea46a2da4e098499b05daabc553b", True), (OTHER_RECIPIENT, False)])
+def test_device_online_during_a_pinned_send_is_kept_until_it_settles(tmp_path: Path, online: str, woken: bool) -> None:
+    """A send that is already on its way and then fails must not swallow the wake."""
+    sending, release = threading.Event(), threading.Event()
+
+    class Unanswered(MemoryDeliveryTransport):
+        def deliver(self, message: InboxMessage) -> bool:
+            sending.set()
+            assert release.wait(EVENT_WAIT_SECONDS)
+            return False
+
+    transport = Unanswered()
+    transport.set_online("a" * 64, True)
+    events = CorrelatedInboxEventRouter()
+    database = tmp_path / "pinned-in-flight.sqlite3"
+    coordinator = DeliveryCustodyCoordinator(database, transport, events, actor_host=new_actor_host())
+    facade = DeliveryCustodyFacade(coordinator, database)
+    epoch = time.time_ns() // 1_000_000
+    message = replace(_message("pinned"), reply_device="a" * 64, created_at_ms=epoch, expires_at_ms=epoch + 300_000)
+    try:
+        facade.submit(message, now_ms=epoch, defer_direct=True)
+        with closing(sqlite3.connect(database)) as raw, raw:
+            raw.execute("UPDATE outbox SET attempts = 8, next_attempt_ms = ?", (epoch,))
+        sender = threading.Thread(target=lambda: facade.retry_due(now_ms=epoch))
+        sender.start()
+        assert sending.wait(EVENT_WAIT_SECONDS)
+        now = time.time_ns() // 1_000_000
+        coordinator.submit(WakeOutboxRecipientCommand(
+            correlation_id="wake", recipient=online, now_ms=now,
+        ))
+        release.set()
+        sender.join(EVENT_WAIT_SECONDS)
+        assert not sender.is_alive()
+        item = facade.outbox_item("pinned")
+        assert item.attempts == 9
+        assert (item.next_attempt_ms <= time.time_ns() // 1_000_000) is woken
+    finally:
+        release.set()
         facade.close()
 
 
