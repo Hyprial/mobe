@@ -202,3 +202,25 @@ def test_the_start_of_a_pi_member_says_what_was_not_loaded(app, ended_member, ap
     assert any(value.endswith('one.ts') for value in argv) is approved
     assert any(value.endswith('AGENTS.md') for value in argv)
     assert ('not approved' in warnings and 'extensions' in warnings and 'AGENTS.md' in warnings) is not approved
+
+
+@pytest.mark.parametrize('harness', ['claude', 'codex', 'pi', 'agy'])
+def test_a_named_conversation_that_goes_away_during_the_start_is_not_replaced(app, ended_member, monkeypatch, harness):
+    ref = ended_member.create(harness, _save)
+    check = app._require_resumable_session
+
+    def then_gone(spec, session_ref):
+        check(spec, session_ref)
+        home = ended_member.roots.agent_home.parent
+        files = [path for path in home.rglob('*') if path.is_file() and (ref in path.name or path.suffix == '.db')]
+        assert files
+        for path in files:
+            path.unlink()
+
+    with monkeypatch.context() as patched:
+        patched.setattr(app, '_require_resumable_session', then_gone)
+        with pytest.raises(DaemonRequestError, match='no longer there'):
+            app.handle('agent.start', {'name': 'worker', 'harness': harness, 'sessionRef': ref})
+
+    assert not ended_member.host.launches and 'restoreStatus' not in _listed(app)
+    assert not any(event == 'member.terminal.new_conversation' for event, _ in ended_member.logged)
