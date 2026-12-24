@@ -5,6 +5,8 @@
 // pinned is a membership store whose answers and connections the test controls. before
 // runs with the number of each question for the organization, after the answer was made
 // and before it is given, which is the last moment at which the answer can be outdated.
+// With late set its connections stay open until the test ends them: after a release or a
+// drop the closing is left to a goroutine that may run at any later time.
 package rosterexchange
 
 import (
@@ -12,6 +14,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -115,6 +118,76 @@ func TestUpdateRefusesASessionThatNoLongerFits(t *testing.T) {
 	}
 }
 
+type held struct {
+	net.Conn
+	began, end chan struct{}
+}
+
+func (h held) Close() error {
+	close(h.began)
+	<-h.end
+	return h.Conn.Close()
+}
+
+func TestNothingIsTakenUntilTheConnectionIsClosed(t *testing.T) {
+	for name, change := range map[string]func(*Exchange) error{
+		"pinned again": func(x *Exchange) error { return x.Release("root") },
+		"forgotten":    func(x *Exchange) error { return x.Drop("root", false) },
+	} {
+		for side, dialed := range map[string]bool{"accepted": false, "dialed": true} {
+			t.Run(name+" "+side, func(t *testing.T) {
+				x, peer := open(t), member("peer")
+				begin(t, x, sign(peer, signedroster.StateActive, 1, 1))
+				near, far := net.Pipe()
+				conn := held{near, make(chan struct{}), make(chan struct{})}
+				s := &session{org: "root", conn: conn}
+				if dialed {
+					s.dialed, s.peer.Device = &peer, peer.Device
+				}
+				x.store.enter(s)
+				if !dialed {
+					s.peer = proven{peer.Device, 1, peer.MasterPublic, peer.ServerPublic, key.NewNode().Public().String()}
+					if err := x.apply("root", nil, func(l *list) error { l.proven[peer.Device] = s.peer; return nil }); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, fits := x.store.view(s); !fits {
+					t.Fatal("control: the session fits")
+				}
+				done := make(chan error, 1)
+				go func() { done <- change(x) }()
+				late := time.After(5 * time.Second)
+				select {
+				case <-conn.began:
+				case <-late:
+					t.Fatal("nobody closes the connection")
+				}
+				select {
+				case err := <-done:
+					if err != nil {
+						t.Fatal(err)
+					}
+				case <-late:
+					t.Fatal("the change waits until the connection is closed")
+				}
+				news := sign(member("news"), signedroster.StateActive, 1, 1)
+				row := x.offers(s, news)
+				first := x.apply("root", s, func(l *list) error { l.adopt(public(), nil, []Row{news}, "root"); return nil })
+				l, _ := x.store.get("root")
+				_, came := l.rows.Row("news")
+				_, fits := x.store.view(s)
+				if row == nil || first == nil || came || l.signer != "" || fits || x.store.sessions[s] {
+					t.Errorf("row %v, key %v, merged %v, signer %q, page allowed %v, registered %v", row, first, came, l.signer, fits, x.store.sessions[s])
+				}
+				close(conn.end)
+				if _, err := far.Read(make([]byte, 1)); err != io.EOF {
+					t.Errorf("the connection was not closed: %v", err)
+				}
+			})
+		}
+	}
+}
+
 func TestForgottenListIsNotTheNextOne(t *testing.T) {
 	x, peer := open(t), member("peer")
 	begin(t, x, sign(peer, signedroster.StateActive, 1, 1))
@@ -144,7 +217,12 @@ type pinned struct {
 	before func(question int)
 	serve  func(net.Conn)
 	closed bool
+	late   []net.Conn
 }
+
+type unclosed struct{ net.Conn }
+
+func (unclosed) Close() error { return nil }
 
 func (p *pinned) Org(string) (Org, bool) {
 	org, open := p.org, !p.closed
@@ -157,6 +235,10 @@ func (p *pinned) Dial(context.Context, Org, Member) (net.Conn, error) {
 	p.before(0)
 	near, far := net.Pipe()
 	go p.serve(far)
+	if p.late != nil {
+		p.late = append(p.late, near)
+		return unclosed{near}, nil
+	}
 	return near, nil
 }
 
@@ -172,11 +254,15 @@ func TestNoKeyOfTheEarlierManagingDeviceAfterARelease(t *testing.T) {
 		"a key":  func(t *testing.T, x *Exchange) { begin(t, x) },
 		"no key": func(t *testing.T, x *Exchange) { _ = x.apply("root", nil, func(*list) error { return nil }) },
 	} {
-		for moment := -1; moment <= 6; moment++ {
+		for moment := -1; moment <= 13; moment++ {
+			moment, late, had := moment%7, moment >= 7, had
 			x := open(t)
 			start(t, x)
 			released := false
 			p := &pinned{org: Org{ID: "root", Self: self, Master: key.NewNode(), Server: key.NewNode(), Manager: earlier, Sole: true, Members: []Member{earlier, later}}}
+			if late {
+				p.late, had = []net.Conn{}, had+", closed late"
+			}
 			p.before = func(question int) {
 				if question == moment && !released {
 					released = true
@@ -220,6 +306,9 @@ func TestNoKeyOfTheEarlierManagingDeviceAfterARelease(t *testing.T) {
 				if next, _ := x.store.get("root"); l.signer != "" || next.signer != name || len(next.rows.Rows()) != 2 {
 					t.Errorf("%s, released at %d: key %q from the earlier device, %q from the later one", had, moment, l.signer, next.signer)
 				}
+			}
+			for _, conn := range p.late {
+				conn.Close()
 			}
 			if moment >= 0 && moment <= 2 && !released {
 				t.Errorf("control: %s: moment %d did not come", had, moment)
