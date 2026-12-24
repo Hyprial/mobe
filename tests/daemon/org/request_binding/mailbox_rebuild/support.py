@@ -30,7 +30,7 @@ from mobe.core.domain.cells.kinds.org.network.request.invitations import upkeep
 from mobe.core.domain.cells.kinds.org.network.request.worker import _poll_space_for_app
 from mobe.core.domain.cells.kinds.user.interface import MailboxClosedError, MailboxCreated, MailboxUnauthorized
 from mobe.core.domain.cells.kinds.user.onboarding.credentials.mailbox import capability
-from mobe.identity import ORG_META_DOC
+from mobe.identity import ORG_META_DOC, OrgRegistryRecord
 from tests.daemon.org.cell_actor.member_admit.test_member_admit_callback import _close_app
 from tests.daemon.org.cell_actor.test_org_cell_actor import ALICE_OWNER, ALICE_UID
 from tests.daemon.org.request_binding.test_worker_same_account import MAILBOX_ID, NONCE, _prepare
@@ -150,7 +150,31 @@ class IssuerMailboxes:
         )
 
 
-class _Proofs:
+class Registry:
+    """The organization registry: one join address for each organization."""
+
+    def __init__(self, creator: str, names: dict[str, str | None]) -> None:
+        self.creator, self.names = creator, names
+        self.reads = 0
+        self.fault: Exception | None = None
+        self.after_read: Callable[[], None] = lambda: None
+
+    def get_join_address(self, org_id: str, *, timeout: float | None = None) -> str | None:
+        self.reads += 1
+        if self.fault is not None:
+            raise self.fault
+        found = self.names.get(org_id)
+        self.after_read()
+        return found
+
+    def set_join_address(self, org_id: str, locator: str | None, *, timeout: float | None = None) -> None:
+        self.names[org_id] = locator
+
+    def get_org(self, org_id: str) -> OrgRegistryRecord:
+        return OrgRegistryRecord(org_id, "personal", self.creator, 100, self.names.get(org_id))
+
+
+class Proofs:
     def __init__(self, username: str) -> None:
         self.username = username
 
@@ -179,6 +203,7 @@ class Home:
         self.issuer = IssuerMailboxes(self.path, self.app.user_issuer, self.power)
         self.issuer.adopt(MAILBOX_ID, self.space)
         self.clock = 0.0
+        self.registry: Registry | None = None
         self._count_durable_steps(monkeypatch)
         self.restart()
 
@@ -203,7 +228,9 @@ class Home:
         close_org_cell_actors(self.app)
         self.app._org_cell_actors_closed = False
         self.app.__dict__.pop("_public_addresses", None)
-        admission = OrgRequestAdmission(self.app, lambda *_: self.issuer, _Proofs(ALICE_OWNER))
+        self.app.__dict__.pop("_replaced_due", None)
+        admission = OrgRequestAdmission(self.app, lambda *_: self.issuer, Proofs(ALICE_OWNER))
+        admission.org_registry_claim = lambda: self.registry
         ports = replace(
             admission.authority_ports, account_generation=lambda: (ALICE_OWNER, ALICE_UID, self.app.user_issuer, 1),
         )
@@ -257,15 +284,24 @@ class Home:
     def answer_to_a_new_request(self) -> dict[str, Any] | None:
         """Send one request to the published mailbox and poll once."""
 
+        request_id = self.ask(self.published())
+        self.poll()
+        return self.answer(request_id)
+
+    def ask(self, mailbox_id: str) -> str:
         number = len(self.issuer.pending) + 1
         item = MailboxRequestItem(
-            mailbox_id=self.published(), request_id=f"req-rebuild-{number}", status="pending",
+            mailbox_id=mailbox_id, request_id=f"req-rebuild-{number}", status="pending",
             request_jwt="synthetic-signed-proof", expires_at_ms=int(time.time() * 1000) + 3_600_000,
             uid=self.state["sub"], device_public_key=self.state["peer"], nonce=NONCE,
         )
         self.issuer.pending.append(item)
-        self.poll()
-        return next((row for row in self.issuer.replies if row["requestId"] == item.request_id), None)
+        return item.request_id
+
+    def answer(self, request_id: str) -> dict[str, Any] | None:
+        found = [row for row in self.issuer.replies if row["requestId"] == request_id]
+        assert len(found) < 2
+        return found[0] if found else None
 
     def assert_receives(self, *, unreachable: frozenset[str] = frozenset()) -> None:
         """A request to the published address is approved, and no other mailbox of this home is left open."""

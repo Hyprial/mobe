@@ -2,7 +2,6 @@
 
 from contextlib import contextmanager
 import json
-from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 
@@ -63,7 +62,6 @@ def test_login_takes_authority_without_requesting_the_offline_device(tmp_path):
         assert locator.org_id == org_id
         assert locator.mailbox_id == "new-mailbox"
         assert locator.authority_server_public == key("server-new")
-        assert app._org_waiting_authorities[org_id].previous_address == "old-locator"
         assert not app.space_ids()
         assert app._tailnet_service.status(app._tailnet_service.bind(
             Scope(local_scope_id=org_id)
@@ -96,7 +94,10 @@ def test_authority_merges_the_original_replica_and_preserves_members(tmp_path, m
         service = _direct_service(second)
         port = second._tailnet_service
         pending = WaitingAuthority(created["org"], OrgAddressV2(root, ISSUER, "box", key("server-second")), "session")
-        second.org_request_admission = SimpleNamespace(principal=lambda: "session")
+        second.org_request_admission = SimpleNamespace(
+            principal=lambda: "session",
+            org_registry_claim=lambda: SimpleNamespace(get_join_address=lambda org_id, *, timeout=None: None),
+        )
         second._org_waiting_authorities = {root: pending}
         sidecar = second._forwarding_supervisor
         sidecar.seed(root, members=[sidecar.local, member(first.owner, "first")])
@@ -114,126 +115,6 @@ def test_authority_merges_the_original_replica_and_preserves_members(tmp_path, m
     finally:
         second.close()
         first.close()
-
-
-OURS, THEIRS = "box", "mbx-other-device"
-
-
-@contextmanager
-def _synced_while_waiting(tmp_path, monkeypatch, *, held=False):
-    """A second authority whose directory arrives with a mailbox another device published."""
-
-    from mobe.core.domain.cells.kinds.org.network.authorities import login, sync
-    from mobe.core.domain.cells.kinds.org.network.ipc import claim_and_create_default_org
-    from mobe.core.domain.cells.kinds.org.network.request.address import OrgAddressV2, encode_address_v2
-    from mobe.core.domain.cells.kinds.org.network.request.policy import record_mailbox
-    from tests.daemon.org.cell_actor.replica_support import link_replicas
-    from tests.support.tailnet_membership import member
-    from .support import FakeOrgRegistryBackend
-    from .test_org_uuid_claim import _direct_service
-
-    first = IsolatedOrgApp(tmp_path, node_id="first", registry_claim=FakeOrgRegistryBackend())
-    second = IsolatedOrgApp(tmp_path, node_id="second", user_issuer=ISSUER)
-    try:
-        created = claim_and_create_default_org(first, "Original").created
-        root = created["spaceId"]
-        meta = json.loads(first._runtime.facade.read_text(root, "directory/org.json")[0])
-        meta["requestMailbox"] = {"issuer": ISSUER, "mailboxId": THEIRS}
-        first._runtime.facade.write_text(root, "directory/org.json", json.dumps(meta))
-        link_replicas(first, second)
-        service, port = _direct_service(second), second._tailnet_service
-        ours = OrgAddressV2(root, ISSUER, OURS, key("server-second"))
-        pending = login.WaitingAuthority(created["org"], ours, "session")
-        registered = {root: encode_address_v2(ours)}
-        registry = SimpleNamespace(
-            get_join_address=lambda org_id, *, timeout=None: registered[org_id],
-            set_join_address=lambda org_id, locator, *, timeout=None: registered.update({org_id: locator}),
-        )
-        second.org_request_admission = SimpleNamespace(
-            principal=lambda: "session", org_registry_claim=lambda: registry,
-        )
-        second._request_mailbox_ports = SimpleNamespace(mailbox=SimpleNamespace(
-            holds_mailbox=lambda mailbox_id: held,
-            local_mailboxes=lambda: (SimpleNamespace(org_id=root, mailbox_id=OURS, created_at_ms=1),),
-        ))
-        second._org_waiting_authorities = {root: pending}
-        record_mailbox(service, created["org"], root, ISSUER, OURS)
-        sidecar = second._forwarding_supervisor
-        sidecar.seed(root, members=[sidecar.local, member(first.owner, "first")])
-        monkeypatch.setattr(service, "_connect_tailnet_peers", lambda target: None)
-        yield SimpleNamespace(
-            sync=sync, root=root, home=Path(second.mobe_home), pending=pending, registered=registered, ours=ours,
-            waiting=lambda: login.waiting(second), registry=registry,
-            finish=lambda: sync._finish(second, service, pending, port.bind(Scope(local_scope_id=root))),
-            published=lambda: read_request_mailbox_ref(service._fs, root),
-        )
-    finally:
-        second.close()
-        first.close()
-
-
-@pytest.mark.parametrize("known", [True, False], ids=["previous-address", "no-previous-address"])
-def test_finishing_the_sync_keeps_a_mailbox_of_another_authority(tmp_path, monkeypatch, known):
-    from dataclasses import replace
-
-    from mobe.core.domain.cells.kinds.org.network.request.address import encode_address_v2
-    from mobe.core.domain.cells.kinds.org.network.request.invitations.upkeep import releasing
-
-    with _synced_while_waiting(tmp_path, monkeypatch) as state:
-        theirs = encode_address_v2(replace(state.ours, mailbox_id=THEIRS, authority_server_public=key("server-first")))
-        if known:
-            object.__setattr__(state.pending, "previous_address", theirs)
-        state.finish()
-        assert state.published() == (ISSUER, THEIRS)
-        assert state.registered == {state.root: theirs if known else None}
-        assert not state.waiting()
-        assert releasing(state.home, OURS)
-
-
-def test_finishing_the_sync_leaves_an_address_registered_since(tmp_path, monkeypatch):
-    with _synced_while_waiting(tmp_path, monkeypatch) as state:
-        state.registered[state.root] = "registered-by-the-other-device"
-        state.finish()
-        assert state.registered == {state.root: "registered-by-the-other-device"}
-
-
-def test_finishing_the_sync_waits_while_the_registry_is_unavailable(tmp_path, monkeypatch):
-    from mobe.core.domain.cells.kinds.org.network.request.invitations.upkeep import releasing
-
-    with _synced_while_waiting(tmp_path, monkeypatch) as state:
-        def refuse(*_args, **_options):
-            raise OrgRegistryUnavailable("server-error")
-
-        state.registry.set_join_address = refuse
-        with pytest.raises(OrgRegistryUnavailable):
-            state.finish()
-        assert state.waiting()
-        assert not releasing(state.home, OURS)
-
-
-def test_finishing_the_sync_replaces_a_mailbox_backfill_would_rebuild(tmp_path, monkeypatch):
-    with _synced_while_waiting(tmp_path, monkeypatch, held=True) as state:
-        state.finish()
-        assert state.published() == (ISSUER, OURS)
-        assert not state.waiting()
-
-
-def test_finishing_the_sync_waits_for_a_readable_directory(tmp_path, monkeypatch):
-    with _synced_while_waiting(tmp_path, monkeypatch) as state:
-        monkeypatch.setattr(state.sync, "planned_mailbox", lambda *_: (None, False), raising=False)
-        with pytest.raises(OrgNetworkError):
-            state.finish()
-        assert state.published() == (ISSUER, THEIRS)
-        assert state.waiting()
-
-
-def test_finishing_the_sync_compares_again_when_it_writes(tmp_path, monkeypatch):
-    with _synced_while_waiting(tmp_path, monkeypatch) as state:
-        monkeypatch.setattr(state.sync, "planned_mailbox", lambda *_: (None, True), raising=False)
-        with pytest.raises(OrgNetworkError):
-            state.finish()
-        assert state.published() == (ISSUER, THEIRS)
-        assert state.waiting()
 
 
 def test_holder_can_offer_only_to_the_org_owner_and_matching_server(tmp_path, monkeypatch):
