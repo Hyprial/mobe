@@ -7,6 +7,7 @@ from typing import Any
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
 from ...address_errors import AGENT_ADDRESS_RETIRED_ERROR, TARGET_UNRESOLVED_ERROR
+from ...conversations import REMOVED_REASON
 from ...daemon.declared import OUTCOME_UNKNOWN_ERROR
 from . import schemas
 
@@ -111,7 +112,13 @@ REPLY_SPEC = _spec(
         MethodError(ipc_errors.TARGET_IS_NODE, schemas.TARGET_DATA),
         TARGET_UNRESOLVED_ERROR,
         MethodError(ipc_errors.CONVERSATION_NOT_FOUND, schemas.CONVERSATION_DATA),
-        MethodError(ipc_errors.CONVERSATION_NOT_MEMBER, schemas.CONVERSATION_DATA),
+        MethodError(
+            ipc_errors.CONVERSATION_NOT_MEMBER,
+            {
+                **schemas.CONVERSATION_DATA,
+                "properties": {**schemas.CONVERSATION_DATA["properties"], "reason": REMOVED_REASON},
+            },
+        ),
         OUTCOME_UNKNOWN_ERROR,
     ),
     mutates=True,

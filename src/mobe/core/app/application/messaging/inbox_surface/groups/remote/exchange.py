@@ -11,12 +11,13 @@ import threading
 import time
 
 from mobe.core.domain.messaging.interface import (
-    ENTRY_MAX_BYTES, EVENT_CREATED, GroupEntry, GroupLog, GroupRead, MEMBER_USER, RecordOutcomeUnknown, RecordUnavailable,
-    fold_group, ordered,
+    ENTRY_MAX_BYTES, EVENT_CREATED, GroupEntry, GroupLog, GroupRead, MEMBER_USER,
+    RecordOutcomeUnknown, RecordUnavailable, fold_group, ordered,
 )
 from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, parse_agent_uri
 
 from ....subscription import notify_history
+from ..requests import EVENT_MEMBER_ADDED, EVENT_MEMBER_REMOVED
 from . import seats
 from .channel import FAILURES, GroupChannel, PostTooLarge
 
@@ -73,6 +74,21 @@ def _project(read, route):
             item = replace(item, body=body, payload_sha256=hashlib.sha256(body).hexdigest(), summary="")
         lines.append(item.to_line())
     return lines
+
+
+def _removal(read, route):
+    if read.pending or not seats.authority_matches(read, route):
+        return None
+    member = canonical_user_uri(route.peer["owner"])
+    entry_id = dict(read.state.departures).get(member)
+    entry = next((row for row in read.entries if row.entry_id == entry_id), None)
+    if entry is None or entry.system.event != EVENT_MEMBER_REMOVED:
+        return None
+    joins = [row for row in read.entries if row.system and row.system.event == EVENT_MEMBER_ADDED
+             and row.system.member_id == member]
+    if not joins or max(joins, key=lambda row: row.order).system.scope != seats.scope(route):
+        return None
+    return entry
 
 
 def _snapshot_entry(line):
@@ -137,6 +153,7 @@ class GroupExchange:
         self.lock = threading.RLock()
         self.views = {}
         self.sent = {}
+        self.removed = {}
         self.worker = threading.Thread(target=self._run, name="mobe-group-share", daemon=True)
 
     def close(self):
@@ -216,12 +233,31 @@ class GroupExchange:
         key = (cid, pin)
         data = _project(read, route)
         if not data:
+            entry = _removal(read, route)
+            if entry is not None:
+                previous = self.removed.get(key)
+                if previous is not None and previous[0] != entry.entry_id:
+                    previous = None
+                now = time.monotonic()
+                if previous is not None and previous[3]:
+                    return
+                if previous is None or now - previous[1] >= previous[2]:
+                    delay = 20 if previous is None else min(previous[2] * 2, 60)
+                    self.removed[key] = entry.entry_id, now, delay, False
+                    payload = {"entryId": entry.entry_id, "createdAtMs": entry.created_at_ms}
+                    if self.channel.send(route, cid, "removed", payload):
+                        self.removed[key] = entry.entry_id, now, delay, True
+                        self.sent.pop(key, None)
+                        return
+            else:
+                self.removed.pop(key, None)
             if key in self.sent and not read.pending:
                 if self.channel.send(route, cid, "withdraw", []):
                     del self.sent[key]
                 else:
                     self._delayed("WithdrawUnconfirmed")
             return
+        self.removed.pop(key, None)
         signature = hashlib.sha256("".join(data).encode()).digest()
         previous, stamp = self.sent.get(key, (None, 0))
         if previous == signature and time.monotonic() - stamp < 20:
@@ -244,6 +280,7 @@ class GroupExchange:
 
     def receive(self, route, cid, action, data):
         from ..delivery import deliver_written
+        from . import removal
 
         if self.stop.is_set():
             return False
@@ -255,6 +292,20 @@ class GroupExchange:
             return authority.receive(self, route, cid, data)
         if action == "post":
             return self._accept(route, cid, data)
+        if action == "removed":
+            if cid in self.local().groups():
+                return False
+            with self.lock:
+                accepted = removal.accept_removed(self.app, route, cid, data)
+                if accepted is False:
+                    return False
+                self.views.pop(cid, None)
+            if accepted is None:
+                return True
+            notify_history(self.app, cid, reset=True, membership=True)
+            if (hub := getattr(self.app, "_subscriptions", None)) is not None:
+                hub.groups_changed()
+            return True
         if action == "withdraw":
             with self.lock:
                 old = self.views.get(cid)
@@ -272,6 +323,8 @@ class GroupExchange:
             old = self.views.get(cid)
             if self.stop.is_set() or (old and (seats.binding(old[1]) != seats.binding(route)
                                               or old[2].entries[-1].order > read.entries[-1].order)):
+                return False
+            if not removal.accept_snapshot(self.app, route, cid, read):
                 return False
             self.views[cid] = time.monotonic(), route, read
         if old is None or old[2] != read:
@@ -342,6 +395,11 @@ class SharedLog(GroupLog):
 
     def groups(self):
         return tuple(sorted(set(super().groups()) | set(self.exchange.current())))
+
+    def is_removed(self, group_id):
+        from . import removal
+
+        return removal.is_removed(self.exchange.app, group_id)
 
     def read_status(self, group_id):
         read = super().read_status(group_id)

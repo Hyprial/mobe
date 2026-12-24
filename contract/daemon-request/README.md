@@ -1340,6 +1340,22 @@ at the authority immediately. Previously delivered content may remain on
 the recipient device. An unavailable view proves neither that a group
 exists nor that a member was removed.
 
+**Removal reason.** After a validated removal notice, the member device durably
+remembers the authority, organization scope, join generation and removal entry.
+Its owner receives `CONVERSATION_NOT_MEMBER` from `conversations.history`,
+`conversations.get`, `message.send` and `message.reply` with
+`{"conversationId": "g…", "reason": "removed"}`. The mark never changes the
+answer for a local Agent: `CONVERSATION_NOT_MEMBER` without `reason` while the
+group is readable, otherwise `CONVERSATION_NOT_FOUND`. A child conversation has
+no mark of its own and answers `CONVERSATION_NOT_FOUND` once the root projection
+is gone. A confirmed current snapshot clears the mark;
+a snapshot from the old join or a removal older than that join cannot restore
+it. Voluntary departure, organization departure, an offline authority, an
+expired projection and an unknown group keep their existing responses and do
+not carry `reason`. The field is optional in every `CONVERSATION_NOT_MEMBER`
+data schema and its only permitted value is `removed`; `CONVERSATION_NOT_FOUND`
+is unchanged.
+
 **Posts.** Recheck the authenticated sender, device, current join and
 mentioned members at commit. Resolve quotes against the authoritative
 log. Deduplicate retries by entry identity. A receipt confirms storage
