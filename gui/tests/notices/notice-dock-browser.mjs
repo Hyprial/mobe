@@ -94,8 +94,11 @@ test('notices that stay never cover the composer, a panel or a dialog', { timeou
       };
       const openChat = async name => {
         const row = page.locator('.recents .ui-list-row').filter({ hasText: name }).last();
-        for (let step = 0; phone && step < 3 && !(await row.isVisible()); step += 1) {
-          await button('返回').first().click();
+        const back = button('返回').first();
+        for (let step = 0; phone && step < 3; step += 1) {
+          await row.or(back).first().waitFor();
+          if (await row.isVisible()) break;
+          await back.click();
           await settled();
         }
         await row.click();

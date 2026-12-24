@@ -305,18 +305,21 @@ describe('a toast with an action', () => {
     );
   }
 
-  it('lets page clicks through the toast layer while its controls still receive clicks', async () => {
+  it('lets page clicks through a floating toast but not through a docked one, and both keep their controls', () => {
     const style = document.createElement('style');
     style.textContent = readFileSync(resolve(process.cwd(), 'src/components/notification.css'), 'utf8');
     document.head.append(style);
     try {
-      render(<ActionToast />);
-      await userEvent.click(screen.getByRole('button', { name: '触发' }));
+      render(<ToastHost dispatch={vi.fn()} notices={[
+        { id: 1, tone: 'info', text: '已复制。' },
+        { id: 2, tone: 'success', text: '已分享到动态。', action: { label: '立即查看', onSelect: vi.fn() } },
+      ]} />);
+      const pointer = (element: Element) => getComputedStyle(element).pointerEvents;
 
-      expect(getComputedStyle(screen.getByRole('status')).pointerEvents).toBe('none');
-      expect(getComputedStyle(screen.getByText('已分享到动态。')).pointerEvents).toBe('none');
-      expect(getComputedStyle(screen.getByRole('button', { name: '立即查看' })).pointerEvents).toBe('auto');
-      expect(getComputedStyle(screen.getByRole('button', { name: '关闭提示' })).pointerEvents).toBe('auto');
+      expect(pointer(screen.getByText('已复制。'))).toBe('none');
+      expect(pointer(screen.getByText('已分享到动态。'))).toBe('auto');
+      expect(pointer(screen.getByRole('button', { name: '立即查看' }))).toBe('auto');
+      expect(screen.getAllByRole('button', { name: '关闭提示' }).map(pointer)).toEqual(['auto', 'auto']);
     } finally {
       style.remove();
     }
