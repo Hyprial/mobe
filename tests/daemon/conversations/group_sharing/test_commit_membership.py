@@ -4,15 +4,21 @@ from dataclasses import replace
 
 import pytest
 
+from mobe.core.app.actor_custody import ActorHostCustody
+from mobe.core.app.composition.conversations import OwnerHomePlacement
 from mobe.core.app.composition.conversations.placement import OwnerHomeGroupPlacement
 from mobe.core.domain.messaging.conversations import RecordUnavailable
 from mobe.core.domain.messaging.conversations.groups import GroupLog
+from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.runtime.ports import StorageError
-from mobe.kernel import ORGFS_CONTENT_PENDING
+from mobe.kernel import ORGFS_CONTENT_PENDING, DaemonRequestError
 from tests.daemon.conversations.group_delivery.delivery_support import row_ids, sweep, write_unannounced
 from tests.daemon.conversations.group_messages.group_message_support import (
     OWNER, group_daemon, handle, history, messages, refused, send_params,
 )
+from tests.daemon.conversations.group_sharing.test_group_peer import _pair
+from tests.daemon.conversations.group_sharing.test_remote_members import ADD, _setup
+from tests.support.actor_hosts import module_actor_host_registry
 from tests.support.golden.app import golden_daemon as golden_daemon
 
 
@@ -250,3 +256,110 @@ def test_post_rechecks_the_original_sender_after_a_version_conflict(golden_daemo
     assert not messages(daemon, gid)
     sweep(daemon)
     assert not row_ids(daemon, "beta", gid)
+
+
+def _guest_inbox(guest):
+    guest._conversation_placement = OwnerHomePlacement(guest, fs=LocalOrgFs(
+        author="user:guest", actor_host_factory=lambda: ActorHostCustody(
+            owner="orgfs", fallback=module_actor_host_registry)))
+    return guest, "user:guest"
+
+
+@pytest.mark.parametrize("changed", ["sender", "mention"])
+@pytest.mark.parametrize("during", ["projection", "authority"])
+def test_inflight_post_cannot_move_to_a_new_join(golden_daemon, monkeypatch, changed, during):
+    from mobe.core.app.application.messaging.inbox_surface.groups import messages
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    first, second, _, _ = _pair(boot, monkeypatch)
+    guest, reader = _guest_inbox(second.app)
+    author = "org/support/" + reader
+    alpha = boot.agent_id("alpha")
+    target, member = (reader, author) if changed == "sender" else (alpha, "alpha")
+    sends, rejected, changed_join = [], [], []
+    original = messages.append_message
+    transmit = second.channel.send
+
+    def post(key):
+        params = {"conversationId": cid, "idempotencyKey": key, "message": key, "mentions": [alpha]}
+        return messages.send_to_group(guest, params, sender=reader, summary="test", block={})
+
+    def count(route, group, action, data, **kwargs):
+        if action == "post":
+            sends.append(data["join"])
+        return transmit(route, group, action, data, **kwargs)
+
+    def interleave(app, log, entry, **kwargs):
+        if not changed_join and (app is guest) == (during == "projection"):
+            before = dict(second.current()[cid][2].state.join_ids)[target]
+            boot.call("conversations.members.remove", conversationId=cid, memberId=target, idempotencyKey="out")
+            new = boot.call(ADD, conversationId=cid, member=member, idempotencyKey="back")["entryId"]
+            assert new and new != before
+            changed_join.append(new)
+            first.sync()
+            assert dict(second.current()[cid][2].state.join_ids)[target] == new
+        try:
+            return original(app, log, entry, **kwargs)
+        except DaemonRequestError as exc:
+            if app is boot.app:
+                rejected.append(exc.code)
+            raise
+
+    try:
+        boot.call(ADD, conversationId=cid, member=author, idempotencyKey="add")
+        first.sync()
+        monkeypatch.setattr(second.channel, "send", count)
+        monkeypatch.setattr(messages, "append_message", interleave)
+        with pytest.raises(DaemonRequestError) as stale:
+            post("old")
+        assert len(changed_join) == 1
+        if during == "projection":
+            assert stale.value.code == "INVALID_ARGUMENT" and not sends
+        else:
+            assert stale.value.code == "SUBMIT_OUTCOME_UNKNOWN"
+            assert rejected == ["INVALID_ARGUMENT"] and len(sends) == 1
+        assert not [row for row in first.local().read_status(cid).entries if not row.system]
+        assert post("new")["messageId"]
+        [stored] = [row for row in first.local().read_status(cid).entries if not row.system]
+        assert stored.body == b"new"
+        assert (stored.sender_join if changed == "sender" else stored.mention_joins[0]) == changed_join[0]
+    finally:
+        first.close()
+        second.close()
+
+
+def test_stale_view_after_removal_cannot_post_and_withdrawal_ends_access(golden_daemon, monkeypatch):
+    from mobe.core.app.application.messaging.inbox_surface.groups.messages import send_to_group
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    first, second, _, _ = _pair(boot, monkeypatch)
+    guest, reader = _guest_inbox(second.app)
+    accepted = []
+    accept = first._accept
+
+    def observe(*args):
+        accepted.append(accept(*args))
+        return accepted[-1]
+
+    def post(key):
+        with pytest.raises(DaemonRequestError) as raised:
+            send_to_group(guest, {"conversationId": cid, "idempotencyKey": key, "message": "draft"},
+                          sender=reader, summary="draft", block={})
+        return raised.value.code
+
+    try:
+        boot.call(ADD, conversationId=cid, member="org/support/" + reader, idempotencyKey="enter")
+        first.sync()
+        boot.call("conversations.members.remove", conversationId=cid, memberId=reader, idempotencyKey="leave")
+        assert second.current()[cid][2].state.member(reader)
+        monkeypatch.setattr(first, "_accept", observe)
+        assert post("stale") == "SUBMIT_OUTCOME_UNKNOWN"
+        assert accepted == [False]
+        first.sync()
+        assert cid not in second.current()
+        assert post("withdrawn") == "CONVERSATION_NOT_FOUND"
+        assert accepted == [False]
+        assert not [row for row in first.local().read_status(cid).entries if not row.system]
+    finally:
+        first.close()
+        second.close()
