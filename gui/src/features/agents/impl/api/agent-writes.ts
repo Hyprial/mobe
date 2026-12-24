@@ -534,6 +534,14 @@ function asNonEmptyString(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null;
 }
 
+const SAVED_MODEL_DIFFERS_TEXT =
+  '这个成员保存的模型和这次要用的模型不一致，启动未完成。请先在成员页修改保存的模型，再启动。';
+
+function savedModelDiffers(error: AgentRequestError): boolean {
+  return error.code === 'MODEL_COMBINATION_UNSUPPORTED'
+    && (error.data as { reason?: unknown } | null)?.reason === 'model-mismatch';
+}
+
 /**
  * agent.start 的失败文案：声明码专属映射 + AGENT_ALREADY_RUNNING 的运行
  * 绑定结构化透出；dispatch=unknown 一律「结果未知」，绝不自动重试。
@@ -556,7 +564,8 @@ export function startFailureMessage(error: unknown, target: StartTarget = {}): A
       : `启动失败。${seeReasonText(target)}`, dispatch: error.dispatch, runningBinding: null };
   }
   const specific =
-    (error.code === 'INTERACTIVE_KEY_CONNECTION_UNSUPPORTED' ? terminalKeyText(target)
+    (savedModelDiffers(error) ? SAVED_MODEL_DIFFERS_TEXT
+      : error.code === 'INTERACTIVE_KEY_CONNECTION_UNSUPPORTED' ? terminalKeyText(target)
       : error.code === 'INTERACTIVE_PROVIDER_UNSUPPORTED' ? terminalProviderText(target) : null) ??
     declaredErrorText(error, START_DECLARED_ERROR_TEXT, '启动') ??
     TRANSPORT_ERROR_TEXT[error.code];

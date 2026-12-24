@@ -99,3 +99,33 @@ def test_binding_survives_each_actor_projection_and_payload():
         payload = projection.to_payload()
         payload["modelBinding"]["bindingRevision"] = 9
         assert projection.to_payload()["modelBinding"] == ref
+
+
+def test_another_model_at_start_names_the_saved_one_and_the_next_step(configured):
+    with pytest.raises(DaemonRequestError) as error:
+        pin(configured[0], HarnessLaunchSpec("pi", "worker", model="other/model"))
+
+    assert error.value.code == "MODEL_COMBINATION_UNSUPPORTED"
+    assert error.value.data == {"phase": "admission", "reason": "model-mismatch"}
+    assert str(error.value) == (
+        "This member's saved model is the Magpie model group/work; it cannot be started with other/model. "
+        "To use the saved model, start it again without choosing a model. "
+        "To start it with other/model, change the saved model first, then start it again."
+    )
+
+
+@pytest.mark.parametrize(("changes", "code", "reason"), [
+    ({"model_provider": "deepseek"}, "MODEL_COMBINATION_UNSUPPORTED", "runtime-option"),
+    ({"harness": "codex"}, "MODEL_COMBINATION_UNSUPPORTED", "runtime-option"),
+    ({"model": "other/model", "model_binding": True}, "MODEL_RESUME_MISMATCH", "model-mismatch"),
+])
+def test_the_other_refusals_keep_their_text(configured, changes, code, reason):
+    app, _, pinned, _ = configured
+    if changes.get("model_binding") is True:
+        changes = {**changes, "model_binding": pinned.model_binding}
+    spec = replace(HarnessLaunchSpec("pi", "worker"), **changes)
+
+    with pytest.raises(DaemonRequestError) as error:
+        pin(app, spec)
+
+    assert (error.value.code, str(error.value)) == (code, f"{code}: admission/{reason}")

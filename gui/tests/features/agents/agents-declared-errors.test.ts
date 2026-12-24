@@ -551,3 +551,18 @@ describe('P2 method failure projection specifics', () => {
     expect(START_DECLARED_ERROR_TEXT.MODEL_CONFIGURATION_INCOMPLETE).not.toContain('去成员页签');
   });
 });
+
+it('says to change the saved model first when another model was asked for, without the daemon text', () => {
+  const failure = new AgentRequestError('MODEL_COMBINATION_UNSUPPORTED', 'daemon words group/work', 'dispatched',
+    { phase: 'admission', reason: 'model-mismatch' });
+  const { text } = startFailureMessage(failure, { harness: 'pi', name: 'worker' });
+  expect(text).toContain('请先在成员页修改保存的模型，再启动。');
+  expect(text).not.toContain('daemon words');
+  expect(text).not.toContain('--model');
+});
+
+it('keeps the words of the other refusals under the same code', () => {
+  const failure = new AgentRequestError('MODEL_COMBINATION_UNSUPPORTED', 'refused', 'dispatched',
+    { phase: 'admission', reason: 'runtime-option' });
+  expect(startFailureMessage(failure).text).toBe('当前运行程序与模型连接的组合不受支持，启动未完成。请调整配置。');
+});

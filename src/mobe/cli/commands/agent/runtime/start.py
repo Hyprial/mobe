@@ -15,7 +15,9 @@ from __future__ import annotations
 
 from mobe.cli.commands.common.services import get_services
 
+import shlex
 from typing import Any
+from uuid import uuid4
 from mobe.kernel import LIFECYCLE_IPC_MARGIN_SECONDS, LIFECYCLE_OPERATION_DEADLINE_SECONDS, LIFECYCLE_WAIT_MARGIN_SECONDS
 from pathlib import Path
 from mobe.error import codes
@@ -45,6 +47,30 @@ def _old_daemon_ignore_refusal(error: BaseException) -> bool:
     )
 
 
+def _saved_model_next_step(services: Any, params: JsonObject, tier: str | None) -> str:
+    requested, harness = params["model"], params["harness"]
+    target = {"name": params["name"], **({"member": params["member"]} if "member" in params else {})}
+    named = ["--member", params["member"]] if "member" in params else []
+    use_saved = (
+        f"Leave out --tier and name {harness} to use the saved model."
+        if tier is not None else "Leave out --model to use the saved model."
+    )
+    try:
+        status = services.runtime.request("agent.model.status", target)
+        command = [
+            "mobe", "agent", "model", "configure", params["name"],
+            "--harness", status["binding"]["configuration"]["harness"], "--model", requested,
+            "--binding-revision", str(int(status["binding"]["bindingRevision"])),
+            "--cell-revision", str(int(status["cell"]["revision"])),
+            "--operation-id", uuid4().hex, *named,
+        ]
+    except Exception:  # noqa: BLE001 - the refusal must still be shown when the saved state cannot be read
+        read = shlex.join(["mobe", "agent", "model", "status", params["name"], *named])
+        return (f"{use_saved} To change it, read the two revisions with '{read}', then run "
+                f"'mobe agent model configure' with --model {requested}.")
+    return f"{use_saved} To change it, run '{shlex.join(command)}', then run this command again."
+
+
 def _request_start(
     services: Any,
     method: str,
@@ -52,6 +78,7 @@ def _request_start(
     *,
     ignore_stored_args: bool,
     timeout: float | None = None,
+    tier: str | None = None,
 ) -> Any:
     try:
         return services.runtime.request(
@@ -67,6 +94,14 @@ def _request_start(
                 "the daemon does not support --ignore-stored-args; "
                 "upgrade the daemon and retry",
                 data if isinstance(data, dict) else None,
+            ) from error
+        data = getattr(error, "data", None)
+        if (getattr(error, "code", None) == codes.MODEL_COMBINATION_UNSUPPORTED and "model" in params
+                and isinstance(data, dict) and data.get("reason") == "model-mismatch"):
+            raise services.CliError(
+                codes.MODEL_COMBINATION_UNSUPPORTED,
+                f"{error} {_saved_model_next_step(services, params, tier)}",
+                data,
             ) from error
         raise
 
@@ -305,7 +340,7 @@ def start(
         timeout = 2 * LIFECYCLE_OPERATION_DEADLINE_SECONDS + 3 * LIFECYCLE_WAIT_MARGIN_SECONDS + LIFECYCLE_IPC_MARGIN_SECONDS
         if resume is not None:
             params["sessionRef"] = resume.strip()
-        started = _request_start(services, "agent.start", params, ignore_stored_args=ignore_stored_args, timeout=timeout)
+        started = _request_start(services, "agent.start", params, ignore_stored_args=ignore_stored_args, timeout=timeout, tier=tier)
         if isinstance(started, dict):
             for warning in started.get("warnings", ()):
                 if isinstance(warning, str):
