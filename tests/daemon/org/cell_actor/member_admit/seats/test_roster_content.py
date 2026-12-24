@@ -433,6 +433,19 @@ def test_a_removed_person_holds_no_root_seat(authority, account):
     assert _seats(_content(app, root))["node-r"] == "none"
 
 
+def test_a_person_who_rejoined_has_one_root_row_and_holds_the_seat(authority):
+    app, root, _, query = authority
+    fs = app._orgfs_runtime.facade
+    fs.remove_member(root, "user:bob")
+    query["grants"] = []
+    _answer(app, _owned(app, root, query, {"node-r": "bob"}, removed=("node-r",)))
+    assert _seats(_content(app, root))["node-r"] == "none"
+    fs.invite(root, "user:bob", "rw")
+    rows = [row for row in fs.read_space_members(root).rows if row.principal == "user:bob"]
+    assert [row.removed_at for row in rows] == [None]
+    assert _seats(_content(app, root))["node-r"] == "held"
+
+
 def test_a_damaged_root_record_does_not_hide_the_root_seats(authority):
     app, root, _, query = authority
     app._orgfs_runtime.facade.write_text(root, ORG_META_DOC, "{")
