@@ -710,8 +710,8 @@ class _LifecycleBehavior:
                 "the previous start is still replacing the running process; try again when it has settled",
             )
             return
-        if (left := self._left_by_start(key)) is not None:
-            self._reject_correlation(command.correlation_id, ipc_errors.HARNESS_LIFECYCLE_IN_PROGRESS, left)
+        if (left := self.left_by_start(key)) is not None:
+            self._reject_correlation(command.correlation_id, ipc_errors.HARNESS_LIFECYCLE_IN_PROGRESS, f"{key} was not started. {left}")
             return
         if record is None:
             record = _Record(spec=spec)

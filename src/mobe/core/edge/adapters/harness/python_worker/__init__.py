@@ -362,8 +362,6 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
         return False
 
     def stop(self) -> None:
-        if self._stopping.is_set():
-            return
         self._stopping.set()
         process = self._process
         if process is None:
@@ -379,12 +377,7 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
                     process.wait(timeout=1.0)
                 except subprocess.TimeoutExpired:
                     process.kill()
-                    try:
-                        process.wait(timeout=1.0)
-                    except subprocess.TimeoutExpired as error:
-                        self._stopping.clear()
-                        setattr(error, "unstopped_process", self)
-                        raise
+                    process.wait(timeout=1.0)
         reader = self._reader_thread
         if reader is not None:
             reader.join(timeout=1.0)

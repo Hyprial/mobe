@@ -14,7 +14,7 @@ from concurrent.futures import CancelledError, ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from typing import cast
-from mobe.kernel import AdmissionResult
+from mobe.kernel import AdmissionResult, ProcessLivenessState
 from mobe.core.runtime.ports import (
     DaemonInterruptibleHarnessProcess,
     HarnessLauncher,
@@ -69,6 +69,16 @@ def _halt_reconnect(process: object) -> None:
     halt = getattr(process, "halt_reconnect", None)
     if callable(halt):
         halt()
+
+
+def _ended(process: ManagedHarnessProcess) -> bool:
+    """After a stop that worked: whether nothing of the program was seen alive."""
+
+    if isinstance(process, OwnedHarnessProcess):
+        return process.ended()
+    liveness = getattr(process, "liveness", None)
+    state = getattr(liveness() if callable(liveness) else None, "state", None)
+    return not process.running and state is not ProcessLivenessState.ALIVE
 
 
 class ProcessIoPort:
@@ -227,7 +237,6 @@ class ProcessIoPort:
             if (refusal := refused()) is not None:
                 return refusal
             try:
-                created_identity: ProcessIdentity | None = None
                 created_process: ManagedHarnessProcess | None = None
                 watcher_thread: threading.Thread | None = None
                 watcher_state: list[ProcessIdentity] | None = None
@@ -249,18 +258,15 @@ class ProcessIoPort:
                     )
 
                 def observe_created(raw: ManagedHarnessProcess) -> None:
-                    nonlocal created_identity, created_process, custody_started, watcher_thread, watcher_state
+                    nonlocal created_process, custody_started, watcher_thread, watcher_state
                     if not validated_spec.headless:
                         return
-                    self._track_launch(correlation_id, raw)
                     created_process = raw
-                    (
-                        created_identity,
-                        watcher_thread,
-                        watcher_state,
-                    ) = self._observe_created_process(
-                        harness_id, raw, watch_done
-                    )
+                    if launch_error is not None:
+                        raise HarnessRuntimeClosed(f"{harness_id} was not started: its start has failed")
+                    self._track_launch(correlation_id, raw)
+                    watcher_state = [self._capture_identity(raw)]
+                    watcher_thread = self._observe_created_process(harness_id, raw, watch_done, watcher_state)
                     custody_started = True
 
                 try:
@@ -287,16 +293,12 @@ class ProcessIoPort:
                         raw_process if raw_process is not None else created_process
                     )
                     if observed_process is not None:
-                        identity = self._capture_identity(observed_process)
+                        known = watcher_state[0] if watcher_state is not None else identity
+                        identity = self._capture_identity(observed_process, known)
                         if validated_spec.headless:
                             if custody_started:
-                                latest_identity = (
-                                    watcher_state[0]
-                                    if watcher_state is not None
-                                    else created_identity
-                                )
                                 if (
-                                    identity != latest_identity
+                                    identity != known
                                     and identity.pid is not None
                                 ):
                                     self._orphan_processes.refresh_active_pid(
@@ -328,28 +330,28 @@ class ProcessIoPort:
                 if launch_error is not None and error is not launch_error:
                     launch_error.add_note(f"Could not reconcile launch custody: {error}")
                     error = launch_error
-                left = raw_process if raw_process is not None else getattr(error, "unstopped_process", None)
+                left = process or raw_process or created_process
                 if left is not None:
                     try:
-                        if process is None:
-                            process = own(left)
-                    except BaseException as own_error:
-                        error.add_note(f"Could not take over the worker: {own_error}")
-                    try:
-                        (left if process is None else process).stop()
-                        process = None
+                        left.stop()
+                        left = None if _ended(left) else left
                     except BaseException as stop_error:
                         error.add_note(f"Could not stop the worker after launch handoff failed: {stop_error}")
-                if process is not None:
-                    with self._lock:
-                        self._process_owners.add(process)
+                if left is not None:
+                    try:
+                        process = process or own(left)
+                        with self._lock:
+                            self._process_owners.add(process)
+                        left = process
+                    except BaseException as own_error:
+                        error.add_note(f"Could not take over the worker: {own_error}")
                 return HarnessProcessStarted(
                     correlation_id=correlation_id,
                     generation=generation,
                     version=version,
                     harness_id=harness_id,
                     pid=identity.pid,
-                    process=process,
+                    process=left,
                     identity_marker=identity.marker,
                     error=error,
                     incumbent_stopped=incumbent_stopped,
@@ -391,6 +393,8 @@ class ProcessIoPort:
             stopped, detail = self._stop_checked(
                 process, identity, harness_id=harness_id
             )
+            if stopped and not isinstance(process, OwnedHarnessProcess) and not _ended(process):
+                stopped, detail = False, "the program still runs"
             return HarnessStopIoCompleted(
                 correlation_id=correlation_id,
                 generation=generation,
@@ -613,15 +617,15 @@ class ProcessIoPort:
         harness_id: str,
         process: ManagedHarnessProcess,
         watch_done: threading.Event,
-    ) -> tuple[ProcessIdentity, threading.Thread, list[ProcessIdentity]]:
-        identity = self._capture_identity(process)
+        watcher_state: list[ProcessIdentity],
+    ) -> threading.Thread:
+        identity = watcher_state[0]
         self._orphan_processes.observe_start(
             harness_id,
             process,
             pid=identity.pid,
             marker=identity.marker,
         )
-        watcher_state = [identity]
 
         def watch_pid() -> None:
             observed_pid = identity.pid
@@ -663,7 +667,7 @@ class ProcessIoPort:
             daemon=True,
         )
         watcher.start()
-        return identity, watcher, watcher_state
+        return watcher
 
     def _capture_pid(self, process: ManagedHarnessProcess) -> int | None:
         pid = getattr(process, "pid", None)
@@ -676,8 +680,14 @@ class ProcessIoPort:
                 return candidate
         return None
 
-    def _capture_identity(self, process: ManagedHarnessProcess) -> ProcessIdentity:
+    def _capture_identity(
+        self, process: ManagedHarnessProcess, known: ProcessIdentity = ProcessIdentity(None, None)
+    ) -> ProcessIdentity:
+        """The pid and its marker, read together once: a later reading may be another program's."""
+
         pid = self._capture_pid(process)
+        if known.pid is not None and (pid is None or pid == known.pid and known.marker is not None):
+            return known
         marker = self._identity_reader(pid) if isinstance(pid, int) else None
         return ProcessIdentity(pid, marker)
 

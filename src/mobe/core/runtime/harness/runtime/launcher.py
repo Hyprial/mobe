@@ -65,18 +65,6 @@ InteractiveConnector = Callable[
     [HarnessLaunchSpec, WorkerChannel | None, ChildEnvironmentLaunch | None, Mapping[str, str]],
     ManagedHarnessProcess,
 ]
-
-
-def _stop_unready(process: ManagedHarnessProcess) -> None:
-    """Stop a worker nobody gets; a stop that fails names it, so it is not lost."""
-
-    try:
-        process.stop()
-    except BaseException as error:
-        setattr(error, "unstopped_process", process)
-        raise
-
-
 LaunchMode = Literal["headless", "interactive"]
 
 _INTERACTIVE_HARNESSES = ("claude", "pi", "codex")
@@ -474,7 +462,6 @@ class HarnessLauncher:
                 process.stop()
             except BaseException as stop_error:
                 error.add_note(f"Could not stop the worker after observation failed: {stop_error}")
-                setattr(error, "unstopped_process", process)
             raise
 
     def _start_agent_sdk(
@@ -495,10 +482,9 @@ class HarnessLauncher:
                     process.stop()
                 except BaseException as stop_error:
                     failure.add_note(f"Could not stop the SDK wrapper: {stop_error}")
-                    setattr(failure, "unstopped_process", process)
                 raise failure from None
             detail = getattr(process, "last_error", None)
-            _stop_unready(process)
+            process.stop()
             raise HarnessStartError(
                 "claude", spec.command, str(detail or "Claude SDK worker did not become ready")
             )
@@ -517,7 +503,7 @@ class HarnessLauncher:
         if not getattr(process, "p2_managed", False):
             return process
         if not callable(wait_ready) or not wait_ready(timeout=PI_RPC_STARTUP_TIMEOUT_SECONDS_DEFAULT):
-            _stop_unready(process)
+            process.stop()
             detail = getattr(process, "last_error", None)
             failure = getattr(process, "last_failure", None)
             if isinstance(failure, Exception) and getattr(failure, "permanent_start_failure", False):
@@ -534,7 +520,7 @@ class HarnessLauncher:
         self._notify_created(process, on_created)
         wait_ready = getattr(process, "wait_ready", None)
         if not callable(wait_ready) or not wait_ready(timeout=self._codex_startup_timeout_seconds):
-            _stop_unready(process)
+            process.stop()
             detail = getattr(process, "last_error", None)
             raise HarnessStartError("codex", (), str(detail or "app-server did not become ready"))
         return process
@@ -552,7 +538,7 @@ class HarnessLauncher:
             self._notify_created(process, on_created)
         wait_ready = getattr(process, "wait_ready", None)
         if not callable(wait_ready) or not wait_ready(timeout=PYTHON_WORKER_STARTUP_TIMEOUT_SECONDS_DEFAULT):
-            _stop_unready(process)
+            process.stop()
             detail = getattr(process, "last_error", None)
             raise HarnessStartError(spec.harness, spec.command, str(detail or "python worker did not become ready"))
         return process
@@ -566,7 +552,7 @@ class HarnessLauncher:
         self._notify_created(process, on_created)
         wait_ready = getattr(process, "wait_ready", None)
         if not callable(wait_ready) or not wait_ready(timeout=self._agy_request_timeout_seconds):
-            _stop_unready(process)
+            process.stop()
             detail = getattr(process, "last_error", None)
             failure = getattr(process, "last_failure", None)
             if isinstance(failure, Exception) and getattr(failure, "permanent_start_failure", False):

@@ -299,9 +299,34 @@ def test_unreadable_marker_is_retried_before_completion_and_registry_update(
         allow_marker.set()
         release.set()
         _assert_final_identity(port, registry, completions, 44005, "birth:retry")
-        assert reads >= 3
+        assert reads >= 2
     finally:
         allow_marker.set()
+        release.set()
+        assert port.close(time.monotonic() + 2.0)
+
+
+def test_the_identity_read_with_the_pid_is_never_replaced(tmp_path, actor_host) -> None:
+    process = _WatchedProcess(44006)
+    created = threading.Event()
+    release = threading.Event()
+    completions: list[object] = []
+    birth = ["birth:own"]
+    port, registry = _real_registry_port(
+        tmp_path,
+        _ObservedLauncher(process, created, release),
+        actor_host,
+        lambda _pid: birth[0],
+        completions,
+    )
+    try:
+        port.start("correlation", "harness", 0, 0, _spec())
+        assert created.wait(2.0)
+        birth[0] = "birth:another"
+        release.set()
+        _wait_for(lambda: port.in_flight == 0, timeout=2.0)
+        assert (completions[0].pid, completions[0].identity_marker) == (44006, "birth:own")
+    finally:
         release.set()
         assert port.close(time.monotonic() + 2.0)
 
@@ -328,7 +353,7 @@ def test_pid_watcher_reads_identity_and_submits_refresh_only_on_change(actor_hos
         _wait_for(lambda: port.in_flight == 0, timeout=2.0)
         counts = (len(identity_reads), custody.refreshes)
         time.sleep(0.15)
-        assert counts == (2, 1)
+        assert counts == (1, 1)
         assert (len(identity_reads), custody.refreshes) == counts
     finally:
         release.set()

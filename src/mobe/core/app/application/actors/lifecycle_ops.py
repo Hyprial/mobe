@@ -956,8 +956,11 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             )
             pending = tuple(dict.fromkeys((*pending, *left)))
         if pending:
+            left_by_start = getattr(getattr(self._harnesses, "actor", None), "left_by_start", lambda _key: None)
+            ways = [way for key in pending if (way := left_by_start(key))]
             raise DaemonRequestError(
                 ipc_errors.HARNESS_LIFECYCLE_IN_PROGRESS,
+                f"Not stopped yet: {', '.join(pending)}. {' '.join(ways)}" if len(ways) == len(pending) else
                 f"Not stopped yet: {', '.join(pending)}. Its last start is still ending and is "
                 "normally stopped once it answers. Check again later, and stop it again if "
                 "it still runs. Wait before starting it: a start is refused until then.",
