@@ -46,7 +46,7 @@ def test_no_e2e_fixture_fabricates_an_org_as_a_bare_fs_space() -> None:
 def test_direct_message_probes_do_not_provision_orgs() -> None:
     offenders = []
     for runner in (
-        "run-agy-acp-lifecycle.py", "run-codex-worker.py", "run-resident-providers.py",
+        "run-codex-worker.py", "run-resident-providers.py",
         "_two_machine/local.py", "run-hosted-start.py", "run-hosted-upgrade.py", "run-hosted-registry.py",
     ):
         tree = ast.parse((E2E / runner).read_text(encoding="utf-8"))

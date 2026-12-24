@@ -82,8 +82,8 @@ def _settle(
             succeeded=succeeded,
             reported_digest=reported,
             adopted=adopted,
-            error_code=None if succeeded else "POLICY_NOT_ACKNOWLEDGED",
-            error_detail=None if succeeded else "harness acknowledged a different policy digest",
+            error_code=None if succeeded else "MEMBER_NOT_READY",
+            error_detail=None if succeeded else "w1 did not report ready",
         )
     )
 

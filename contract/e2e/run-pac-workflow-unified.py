@@ -261,7 +261,7 @@ nodes:
         )
         daemon.command(
             "agent", "start", "codex", "--name", "borrowed", "--cwd", str(workspace),
-            "--headless", "--json",
+            "--json",
         )
         borrowed_pid = worker_pid(root, "borrowed")
         borrowed_uri = agent_uri(daemon, "borrowed")

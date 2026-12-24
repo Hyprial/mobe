@@ -330,7 +330,7 @@
       "intent": "request",
       "kind": "message",
       "summary": "轮到你:work workflow:wf-<uuid4#1>#work (event workflow-request:<uuid4#2>)",
-      "bodyBytes": 1249,
+      "bodyBytes": 1446,
       "origin": {
        "via": "operator"
       }
@@ -356,8 +356,8 @@
     "to": "agent:op:node-1:beta",
     "intent": "request",
     "summary": "轮到你:work workflow:wf-<uuid4#1>#work (event workflow-request:<uuid4#2>)",
-    "message": "work\n\nInput evidence references: []\nWorkflow roster: {\"digest\":\"9c27cec5bb0e7ff45d4fed1407c8f8b2afbfc164445f331f18b7d624630c18bc\",\"graphId\":\"wf-<uuid4#1>\",\"nodes\":[{\"location\":\"local\",\"nodeId\":\"work\",\"owner\":\"agent:op:node-1:beta\",\"ownership\":\"borrowed\",\"role\":\"review\"}]}\nInspect current work before acting: mobe workflow inspect wf-<uuid4#1> --node work --json\nGraph: wf-<uuid4#1>; node: work; role: review\nFixed deadline: 1800003600000 (epoch ms).\nComplete explicitly: mobe workflow complete wf-<uuid4#1> work --request-id workflow-request:<uuid4#2> --reason-ref <evidence-reference> [--output-text <result>]\nReport failure: mobe workflow fail wf-<uuid4#1> work --request-id workflow-request:<uuid4#2> --reason-ref <failure-reference> [--output-text <result>]\nWithout a shell, use the workflow_complete / workflow_fail tool with the same graphId, nodeId, requestId and reasonRef; outputText optionally carries the result inline.\nIf returnState is pending, the outcome is durably queued; inspect until accepted or rejected.\nA reply is not completion. Do not repeat a withdrawn request.\n",
-    "bodyBytes": 1249,
+    "message": "work\n\nInput evidence references: []\nWorkflow roster: {\"digest\":\"9c27cec5bb0e7ff45d4fed1407c8f8b2afbfc164445f331f18b7d624630c18bc\",\"graphId\":\"wf-<uuid4#1>\",\"nodes\":[{\"location\":\"local\",\"nodeId\":\"work\",\"owner\":\"agent:op:node-1:beta\",\"ownership\":\"borrowed\",\"role\":\"review\"}]}\nGraph: wf-<uuid4#1>; node: work; role: review\nFixed deadline: 1800003600000 (epoch ms).\nComplete explicitly: call the workflow_complete tool with graphId wf-<uuid4#1>, nodeId work, requestId workflow-request:<uuid4#2> and reasonRef <evidence-reference>; outputText optionally carries the result inline.\nReport failure: call the workflow_fail tool with the same graphId, nodeId and requestId, and reasonRef <failure-reference>.\nOnly without these tools: mobe workflow complete wf-<uuid4#1> work --request-id workflow-request:<uuid4#2> --reason-ref <evidence-reference> [--output-text <result>], or mobe workflow fail wf-<uuid4#1> work --request-id workflow-request:<uuid4#2> --reason-ref <failure-reference> [--output-text <result>]\nOnly when you need the current state: mobe workflow inspect wf-<uuid4#1> --node work --json\nIf returnState is pending, the outcome is durably queued; do not send it again.\nA reply is not completion. Do not repeat a withdrawn request.\n",
+    "bodyBytes": 1446,
     "origin": {
      "via": "operator"
     },
@@ -1184,7 +1184,7 @@
       "intent": "request",
       "kind": "message",
       "summary": "轮到你:work workflow:wf-<uuid4#5>#work (event workflow-request:<uuid4#6>)",
-      "bodyBytes": 1249,
+      "bodyBytes": 1446,
       "origin": {
        "via": "operator"
       }
@@ -1198,7 +1198,7 @@
       "intent": "request",
       "kind": "message",
       "summary": "轮到你:work workflow:wf-<uuid4#7>#work (event workflow-request:<uuid4#8>)",
-      "bodyBytes": 1249,
+      "bodyBytes": 1446,
       "origin": {
        "via": "operator"
       }

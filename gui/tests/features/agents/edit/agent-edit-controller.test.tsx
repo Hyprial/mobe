@@ -310,7 +310,7 @@ describe('manual model edits', () => {
     expect(cell.params['cell.entry']).toBe('harness');
     expect(drafts.creation?.launch).toBe(enabled ? '启动成功，运行中。' : '未请求启动。');
     if (enabled) {
-      expect(start).toHaveBeenCalledExactlyOnceWith('a.lead', { member: 'harness', harness: 'claude' });
+      expect(start).toHaveBeenCalledExactlyOnceWith('a.lead', { member: 'harness', harness: 'claude', agentName: 'lead' });
     } else {
       expect(start).not.toHaveBeenCalled();
     }
@@ -658,7 +658,7 @@ describe('edit controller edge cases on fake ports', () => {
       cell: { revision: 2, intentMatches: null },
     }) } });
     await act(async () => { result.current.actions.onCreate?.(); });
-    expect(start).toHaveBeenCalledExactlyOnceWith('a.builder', { member: 'lead', harness: 'claude' });
+    expect(start).toHaveBeenCalledExactlyOnceWith('a.builder', { member: 'lead', harness: 'claude', agentName: 'builder' });
     expect(drafts.creation?.problems).toContain('启动未受理。');
     expect(shell.toast).not.toHaveBeenCalledWith(expect.stringContaining('正在启动'));
   });

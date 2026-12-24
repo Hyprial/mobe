@@ -67,14 +67,18 @@ def task_message(
 ) -> str:
     """The dispatched text: the task, then how to complete it.
 
-    PAC never reads this body: the node is completed by its owner running the
-    command below, which is why the command has to travel with the task.
+    PAC never reads this body: the node is completed by its owner calling the
+    tool below, which is why its arguments have to travel with the task.  The
+    command is the fallback: it stops at a permission prompt nobody may answer.
     """
 
     return (
         f"{task_text}\n\n"
-        f"完成后执行:mobe workflow complete {graph_id} {WORK_NODE} "
-        f"--reason-ref {reason_ref}\n"
+        f"完成后调用工具 workflow_complete:graphId={graph_id},nodeId={WORK_NODE},"
+        f"requestId=当前请求的 ID,reasonRef={reason_ref};"
+        "做不了就用同样的 graphId、nodeId、requestId 调用 workflow_fail,reasonRef 写失败依据\n"
+        f"没有这两个工具时才执行:mobe workflow complete {graph_id} {WORK_NODE} "
+        f"--request-id <当前请求的 ID> --reason-ref {reason_ref}\n"
         f"截止:{deadline_ms} (epoch ms,固定截止,不顺延;到点未完成会上报给负责人)"
     )
 

@@ -441,15 +441,13 @@ def interactive_codex_runtime_args(
             )
         elif arg.startswith("-a") and not arg.startswith("--"):
             approvals.append(arg[2:])
-    if (
-        _CODEX_NO_APPROVAL in approvals
-        or _CODEX_BYPASS_FLAGS.intersection(runtime_args)
-    ):
+    refused = [flag for flag in runtime_args if flag in _CODEX_BYPASS_FLAGS]
+    if _CODEX_NO_APPROVAL in approvals:
+        refused.append("--ask-for-approval never")
+    if refused:
         raise ValueError(
-            "an interactive Codex session needs on-request approvals for its "
-            "mobe tools; '-a never', '--yolo' and "
-            "'--dangerously-bypass-approvals-and-sandbox' make Codex refuse every "
-            "MCP tool call (use them only with --headless)",
+            f"the Codex argument '{refused[0]}' switches approvals off, and Codex then refuses every "
+            "mobe tool call; Codex runs in a terminal and asks for approval with its own automatic mode",
         )
     if approvals or "--approve-for-me" in runtime_args:
         return runtime_args

@@ -1,5 +1,14 @@
-"""Review regressions through the startup, harness, and IPC paths."""
+"""Review regressions through the startup, harness, and IPC paths.
 
+The services that a deletion cannot verify fail inside the connect that hc uses
+(``kernel ... ipc/foreign``): "denied" is a server of another user, "timeout" a
+server whose queue stays full. Both faults are counted, so a connect that moves
+elsewhere makes the test fail instead of passing without a fault.
+"""
+
+import errno
+import os
+import socket
 from dataclasses import replace
 from pathlib import Path
 
@@ -578,12 +587,13 @@ def test_deletion_asks_a_restarted_service_about_leftover_sockets(real_rig, monk
 def test_deletion_refuses_a_service_it_cannot_verify(real_rig, monkeypatch, tmp_path_factory, service):
     from mobe.core.app.terminals.client import rpc
     from mobe.kernel import listen_local_ipc
+    from mobe.kernel.impl.manysys.ipc.foreign import posix as foreign_posix
     from tests.daemon.terminals.fake_hc.server import FakeHcServer
 
     home = tmp_path_factory.mktemp("hc")
     endpoint = home / "state" / "hc" / "core" / "hc.sock"
-    connect = rpc.connect_local_ipc
-    starts, servers = [], []
+    connect = socket.socket.connect
+    starts, servers, faults = [], [], []
 
     def acquire():
         if service == "no-binary":
@@ -613,18 +623,30 @@ def test_deletion_refuses_a_service_it_cannot_verify(real_rig, monkeypatch, tmp_
     else:
         _leave_dead_socket(endpoint)
 
-    def reject(path, timeout):
-        if service == "denied":
-            raise PermissionError("injected private endpoint refusal")
-        if service == "timeout":
-            raise TimeoutError("injected private endpoint timeout")
-        return connect(path, timeout)
+    def other_user(_client):
+        faults.append("denied")
+        return os.geteuid() + 1
 
+    def queue_full(client, address):
+        if address != str(endpoint):
+            return connect(client, address)
+        faults.append("timeout")
+        raise OSError(errno.EAGAIN, "backlog full")
+
+    dead = service in {"no-binary", "not-started", "unreadable-terminal"}
     try:
+        assert rpc.probe_socket_alive(endpoint) is not dead
         with monkeypatch.context() as fault:
-            fault.setattr(rpc, "connect_local_ipc", reject)
+            if service == "denied":
+                fault.setattr(foreign_posix, "read_peer_uid", other_user)
+            elif service == "timeout":
+                fault.setattr(socket.socket, "connect", queue_full)
+            if service in {"denied", "timeout"}:
+                assert not rpc.probe_socket_alive(endpoint)
+                faults.clear()
             with pytest.raises(DaemonRequestError, match="deletion did not complete"):
                 _confirm(app, "destroy", agent)
+        assert set(faults) == {service} & {"denied", "timeout"}
         _assert_paused(app, agent, spec, sentinel)
         assert len(starts) == (service not in {"wrong-generation", "no-binary"})
         for server in servers:

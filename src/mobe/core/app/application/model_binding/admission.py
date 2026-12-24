@@ -5,7 +5,7 @@ only the selected member's identity, harness and model, not unrelated members.
 """
 
 from dataclasses import replace
-from mobe.core.runtime.agent.interface import LogicalConfiguration, intent_digest as intent_digest
+from mobe.core.runtime.agent.interface import intent_digest as intent_digest
 
 from mobe.error import codes
 from mobe.kernel import DaemonRequestError
@@ -39,16 +39,6 @@ def snapshot(binding):
         "bindingRef": binding.binding_ref,
         "bindingRevision": binding.binding_revision,
     }
-
-
-def connection_provider(configuration):
-    if isinstance(configuration, LogicalConfiguration):
-        return None
-    from mobe.core.edge.adapters.harness.pi.bindings import connection_provider_id
-
-    return connection_provider_id(
-        configuration.connection_ref, configuration.config_revision
-    )
 
 
 def validate_cell(app, agent, member, binding):
@@ -98,36 +88,15 @@ def select(app, spec, *, allow_unpinned=False):
     ):
         refuse(codes.MODEL_CONFIGURATION_CONFLICT, "bind", "revision-mismatch")
     config = binding.configuration
-    if isinstance(config, LogicalConfiguration):
-        if config.harness == "agy":
-            refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "runtime-option",
-                   "agy runs with its own sign-in only, so Magpie models are not available for it. "
-                   "Remove the model binding of this Agent, or choose another program.")
-        if config.mode != ("headless" if spec.headless else "interactive"):
-            refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "mode")
-        if config.harness != spec.harness or spec.model_provider is not None:
-            refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "runtime-option")
-        if spec.model is not None and spec.model != config.model:
-            refuse(codes.MODEL_RESUME_MISMATCH if spec.model_binding else codes.MODEL_COMBINATION_UNSUPPORTED,
-                   "admission", "model-mismatch")
-        validate_cell(app, agent, member, binding)
-        return binding
-    if not spec.headless and config.auth_kind == "connection":
-        raise ModelLaunchAdmissionError(codes.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
-                                        "Interactive launches require native authentication.")
-    if (
-        config.auth_kind != "connection"
-        or config.harness != "pi"
-        or spec.harness != "pi"
-    ):
+    if config.harness == "agy":
+        refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "runtime-option",
+               "agy runs with its own sign-in only, so Magpie models are not available for it. "
+               "Remove the model binding of this Agent, or choose another program.")
+    if config.harness != spec.harness or spec.model_provider is not None:
         refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "runtime-option")
-    if config.mode != "headless" or not spec.headless:
-        refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "mode")
-    if spec.model not in (None, config.model) or spec.model_provider not in (
-        None,
-        connection_provider(config),
-    ):
-        refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "runtime-option")
+    if spec.model is not None and spec.model != config.model:
+        refuse(codes.MODEL_RESUME_MISMATCH if spec.model_binding else codes.MODEL_COMBINATION_UNSUPPORTED,
+               "admission", "model-mismatch")
     validate_cell(app, agent, member, binding)
     return binding
 
@@ -151,5 +120,5 @@ def pin(app, spec):
         spec,
         model_binding=snapshot(binding),
         model=binding.configuration.model,
-        model_provider=connection_provider(binding.configuration),
+        model_provider=None,
     )

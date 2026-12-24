@@ -91,7 +91,7 @@ def test_catalogs_and_baselines_drop_the_folded_launch_methods() -> None:
 def test_daemon_refuses_the_folded_launch_methods(tmp_path: Path, method: str) -> None:
     app = _application(tmp_path)
     params = {
-        "lifecycle.start": {"provider": "pi", "name": "worker", "headless": True},
+        "lifecycle.start": {"provider": "pi", "name": "worker", "headless": False},
         "lifecycle.resume.preflight": {"provider": "pi", "name": "worker", "sessionRef": "s"},
         "agent.start.preflight": {"name": "worker", "harness": "pi"},
         "agent.resume.restore": {"name": "worker", "expected": {}, "replacement": {}},
@@ -107,7 +107,7 @@ def test_replace_interactive_switch_is_gone(tmp_path: Path) -> None:
     assert callable(getattr(app, "_ipc_lifecycle_start"))
     with pytest.raises(DaemonRequestError) as raised:
         app.handle("agent.start", {
-            "name": "worker", "harness": "pi", "mode": "headless",
+            "name": "worker", "harness": "pi",
             "cwd": str(tmp_path), "replaceInteractive": True,
         })
     assert raised.value.code == ipc_errors.INVALID_ARGUMENT

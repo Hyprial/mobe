@@ -759,7 +759,7 @@ def start_worker(
     check: str,
     model: str = DEEPSEEK_MODEL,
 ) -> dict[str, Any] | None:
-    """`mobe agent start --headless` with E2E-006's BLOCKED/FAIL separation."""
+    """`mobe agent start` with E2E-006's BLOCKED/FAIL separation."""
     return _worker_impl.start_worker({'DEEPSEEK_PROVIDER': DEEPSEEK_PROVIDER, 'run_cli': run_cli, 'start_failure_status': start_failure_status}, daemon, report, harness=harness, name=name, nickname=nickname, cwd=cwd, args=args, check=check, model=model)
 
 

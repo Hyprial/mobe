@@ -26,8 +26,7 @@ from mobe.core.edge.adapters.harness.pi.loader import (
     PiProjectTrustReceipt,
     pi_sdk_launch_from_public_projection,
 )
-from tests.daemon.harnesses.pi.connections.support import sdk_root
-from tests.daemon.harnesses.pi.extension._pi_test_support import node_environment
+from tests.daemon.harnesses.pi.extension._pi_test_support import PI_RPC_DRIVER, node_environment, sdk_root
 
 NODE = shutil.which("node")
 PI_ROOT = sdk_root(required=False)
@@ -40,6 +39,13 @@ pytestmark = pytest.mark.skipif(
     NODE is None or PI_ROOT is None,
     reason="the real node and installed Pi SDK are required",
 )
+
+
+def _rpc_argv(launch) -> tuple[str, ...]:
+    """The same launch options, answered over stdin instead of in a terminal."""
+
+    node, loader, _command, payload = launch.argv
+    return (node, str(PI_RPC_DRIVER), loader, payload)
 
 
 def _p2_roots(tmp_path: Path) -> dict[str, Path]:
@@ -82,7 +88,6 @@ def test_p2_pi_launch_resolves_mobes_canonical_deepseek_model(
             "environment": environment,
         },
         trust=PiProjectTrustReceipt(roots["repo"], roots["repo"], True),
-        mode="rpc",
         session_id="p2-deepseek-model",
         pi_package_root=PI_ROOT or Path("/missing"),
         node=NODE or "node",
@@ -91,7 +96,7 @@ def test_p2_pi_launch_resolves_mobes_canonical_deepseek_model(
     )
 
     completed = subprocess.run(
-        launch.argv,
+        _rpc_argv(launch) if configured_model == DEEPSEEK_MODEL else launch.argv,
         input='{"id":"state","type":"get_state"}\n',
         cwd=roots["repo"],
         env=node_environment(roots["home"], {
@@ -191,7 +196,6 @@ def test_p2_pi_canonical_deepseek_model_completes_a_turn(tmp_path: Path) -> None
                 "environment": environment,
             },
             trust=PiProjectTrustReceipt(roots["repo"], roots["repo"], True),
-            mode="rpc",
             session_id="p2-deepseek-turn",
             pi_package_root=PI_ROOT or Path("/missing"),
             node=NODE or "node",
@@ -201,7 +205,7 @@ def test_p2_pi_canonical_deepseek_model_completes_a_turn(tmp_path: Path) -> None
         events: list[dict[str, object]] = []
         stderr = ""
         with subprocess.Popen(
-            launch.argv,
+            _rpc_argv(launch),
             cwd=roots["repo"],
             env=node_environment(roots["home"], {
                 **launch.environment,

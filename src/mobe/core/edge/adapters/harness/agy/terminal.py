@@ -32,7 +32,7 @@
 #   --log-file (it writes any host file) are refused. Model or effort given
 #   twice, or differently by mobe and the stored arguments, is refused. Nothing
 #   is silently dropped.
-# - Provider keys are refused although agy documents API key sign-in: a terminal
+# - Keys of a model vendor are refused although agy documents API key sign-in: a terminal
 #   member uses agy's own sign-in.
 # - The sign-in comes from the agent's own copy or, when the agent shares one
 #   through a link, from the file the caller has checked. That file may be the
@@ -42,7 +42,9 @@
 # - Before any write this module refuses the user's own home or agy directory as
 #   member home or agent sign-in folder, and a target that is the source. "User
 #   home" is the one the daemon process sees (Path.home()). Folders are compared
-#   as files on disk, never by name, so paths with . or .. are refused. The gap
+#   as files on disk, never by name, so paths with . or .. are refused. They are
+#   checked again before each file, so that a folder replaced meanwhile is
+#   refused in these words and not by a file call that differs per system. The gap
 #   between the last check and the copy can only be used by someone who already
 #   works as this user.
 # - agy chooses the conversation id and reports it nowhere. The home belongs to
@@ -79,6 +81,7 @@ from mobe.core.edge.adapters.harness.agy.native_env import (
     AGY_OAUTH_TOKEN_FILENAME,
     sync_agy_oauth_token,
 )
+from mobe.core.edge.adapters.harness.agy.projection import native_sign_in_command
 from mobe.core.runtime.ports.interface import require_usable_model_choice
 from mobe.kernel import (
     HarnessLaunchSpec,
@@ -108,7 +111,7 @@ _NEW_CONVERSATION = (
 )
 _NO_SIGN_IN = (
     "This agent has no agy sign-in of its own. If agy asks, sign in inside its terminal, "
-    "or stop the agent and run 'mobe agent provider login agy --actor {name}'."
+    "or stop the agent and run '{command}'."
 )
 
 
@@ -394,15 +397,16 @@ def prepare_agy_terminal(
     resume = () if note else ("--conversation", *opened)
     warnings = (_NEW_CONVERSATION,) if note and opened else ()
     instructions = _instructions(gemini / "GEMINI.md", start_text)
-    write_private_file_atomic(config, _tool_config(config, server))
-    write_private_file_atomic(settings, trust)
-    if instructions is not None:
-        write_private_file_atomic(gemini / "GEMINI.md", instructions)
-    if note:
-        write_private_file_atomic(noted, note)
+    for path, data in (
+        (config, _tool_config(config, server)), (settings, trust),
+        (gemini / "GEMINI.md", instructions), (noted, note or None),
+    ):
+        if data is not None:
+            _check_sign_in(home, native_root, token)
+            write_private_file_atomic(path, data)
     _check_sign_in(home, native_root, token)
     if not _copy_sign_in(gemini, native_root, token):
-        warnings = (*warnings, _NO_SIGN_IN.format(name=spec.name))
+        warnings = (*warnings, _NO_SIGN_IN.format(command=native_sign_in_command(spec.name)))
     environment = {
         **state_env, "HOME": str(home), "USERPROFILE": str(home),
         "MOBE_MANAGED_WORKER": "1", "MOBE_WORKER_ACTOR": actor,

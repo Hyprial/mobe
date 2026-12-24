@@ -6,7 +6,7 @@ import json
 import pytest
 
 from mobe.core.runtime.agent.desired_state.store import DesiredStateStore
-from mobe.core.runtime.agent.desired_state.bindings.models import Configuration
+from mobe.core.runtime.agent.desired_state.bindings.models import LogicalConfiguration
 from mobe.kernel import DesiredStateError
 from .test_transactions import prepare
 
@@ -45,7 +45,7 @@ def test_first_configuration_preserves_missing_old_model_across_restart(tmp_path
     with store.state_db.read() as db:
         encoded = json.loads(db.execute("SELECT candidate_json FROM model_binding_operations").fetchone()[0])
     with pytest.raises(DesiredStateError):
-        Configuration.from_json(encoded)
+        LogicalConfiguration.from_json(encoded)
 
 
 def test_cancel_choice_survives_restart_and_refuses_late_finalize(tmp_path):

@@ -64,18 +64,6 @@ def python_worker_delivery_gate(
     return "admit", None
 
 
-def recorded_codex_versions() -> frozenset[str]:
-    """Read recorded Codex versions from the packaged support matrix."""
-
-    from mobe.identity import load_packaged_support_matrix
-
-    return frozenset(
-        row.key.version
-        for row in load_packaged_support_matrix().rows
-        if row.key.harness == "codex"
-    )
-
-
 def wire_delivery_hooks(
     *,
     daemon_hooks: "DaemonHookService",
@@ -121,7 +109,6 @@ def wire_session_writes(app, *, daemon_hooks: "DaemonHookService", inbox: Any) -
 
 __all__ = [
     "python_worker_delivery_gate",
-    "recorded_codex_versions",
     "wire_delivery_hooks",
     "wire_session_writes",
 ]

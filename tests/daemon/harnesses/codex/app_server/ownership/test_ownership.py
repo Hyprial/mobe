@@ -6,32 +6,29 @@
 # keep their behaviour unchanged; whether they are skipped on Windows is not
 # decided here.
 from __future__ import annotations
-from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 
 import asyncio
 import contextlib
 import os
+import subprocess
+import sys
 import signal
 import threading
-import time
 from pathlib import Path
 import pytest
-from mobe.core.edge.adapters.harness.codex import _managed_process_group, _spawn_managed_codex, CodexAppServerClient, _OwnedProcessGroup, _process_birth_identity
+from mobe.core.edge.adapters.harness.codex import (
+    _spawn_managed_codex,
+    _OwnedProcessGroup,
+    _process_birth_identity,
+)
 from mobe.core.runtime.harness.streaming import StreamingTurnProcess
 from tests.support.actor_hosts import new_actor_host
 
 from ..support import (
     _FakeWindowsProcessGroup,
-    _delayed_thread_start_client,
     _fake_windows_process_group,
     assert_owned_group_gone,
-    assert_process_group_gone,
-    delivery,
-    fake_process,
-    process_is_running,
     spawn_owned_group,
-    spec,
-    wait_for_pid_file,
 )
 
 KILL = getattr(signal, "SIGKILL", signal.SIGTERM)
@@ -46,20 +43,6 @@ def _kill_group(pid: int) -> None:
             os.kill(pid, KILL)
         else:
             killpg(pid, KILL)
-
-
-def test_windows_codex_clients_select_the_job_owned_process_group(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    launch = spec()
-    _fake_windows_process_group(monkeypatch)
-
-    group = _managed_process_group()
-    client = CodexAppServerClient(launch, recorded_codex_versions=recorded_codex_versions)
-
-    assert isinstance(group, _FakeWindowsProcessGroup)
-    assert isinstance(client._process_group, _FakeWindowsProcessGroup)
-    assert client._process_group.label == "Codex app-server"
 
 
 def test_windows_codex_spawn_requires_and_uses_a_job_owned_group(
@@ -161,61 +144,6 @@ def test_interactive_app_server_spawns_and_stops_via_manysys_seams(
         server.stop()
     assert len(terminated_trees) == 1
     assert terminated_trees[0][1] == 7788
-
-
-def test_stop_drains_owned_group_when_clean_app_server_exit_leaves_child(
-    tmp_path: Path,
-) -> None:
-    child_pid_path = tmp_path / "child.pid"
-    process = fake_process("orphan-on-eof", state_path=child_pid_path)
-    child_pid: int | None = None
-    try:
-        assert process.wait_ready(timeout=5.0)
-        child_pid = wait_for_pid_file(
-            child_pid_path,
-            description="fake app-server child",
-        )
-        assert process_is_running(child_pid)
-
-        started = time.monotonic()
-        process.stop()
-        assert time.monotonic() - started < 3.0
-
-        deadline = time.monotonic() + 1.0
-        while process_is_running(child_pid) and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert not process_is_running(child_pid)
-    finally:
-        if child_pid is not None and process_is_running(child_pid):
-            os.kill(child_pid, KILL)
-
-
-def test_stop_force_closes_sigstopped_app_server_during_active_turn(
-    tmp_path: Path,
-) -> None:
-    server_pid_path = tmp_path / "server.pid"
-    process = fake_process("sigstop-turn", state_path=server_pid_path)
-    server_pid: int | None = None
-    try:
-        assert process.wait_ready(timeout=5.0)
-        assert process.enqueue(delivery("delivery-stopped", "hold this turn"))
-        server_pid = wait_for_pid_file(
-            server_pid_path,
-            description="fake app-server active turn",
-        )
-        os.kill(server_pid, signal.SIGSTOP)
-
-        started = time.monotonic()
-        process.stop()
-        assert time.monotonic() - started < 5.0
-
-        assert not process._thread.is_alive()
-        assert not process_is_running(server_pid)
-        with pytest.raises(ProcessLookupError):
-            os.killpg(server_pid, 0)
-    finally:
-        if server_pid is not None and process_is_running(server_pid):
-            _kill_group(server_pid)
 
 
 def test_force_close_refuses_reused_process_group_identity(monkeypatch) -> None:
@@ -371,103 +299,6 @@ def test_unreadable_rejected_generation_is_not_reported_stopped(
     assert not owner.stopped()
 
 
-def test_process_stop_before_spawn_rejects_late_generation_within_deadline(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    entered = threading.Event()
-    release = threading.Event()
-    spawned: list[int] = []
-    original = asyncio.create_subprocess_exec
-
-    async def delayed_spawn(*args: object, **kwargs: object):
-        entered.set()
-        assert await asyncio.to_thread(release.wait, 2.0)
-        process = await original(*args, **kwargs)
-        spawned.append(process.pid)
-        return process
-
-    monkeypatch.setattr(
-        "mobe.core.edge.adapters.harness.codex.process.asyncio.create_subprocess_exec", delayed_spawn
-    )
-    monkeypatch.setattr("mobe.core.edge.adapters.harness.codex.client.PROCESS_STOP_TIMEOUT_SECONDS", 0.1)
-    process = fake_process("complete", actor_host=new_actor_host())
-    stop_error: list[BaseException] = []
-
-    def stop() -> None:
-        try:
-            process.stop()
-        except BaseException as error:  # noqa: BLE001 - cross-thread assertion
-            stop_error.append(error)
-
-    stop_thread = threading.Thread(target=stop)
-    started = time.monotonic()
-    try:
-        assert entered.wait(2.0)
-        stop_thread.start()
-        time.sleep(0.2)
-        release.set()
-        stop_thread.join(3.0)
-
-        assert not stop_thread.is_alive()
-        assert not stop_error
-        assert time.monotonic() - started < 3.0
-        assert not process._thread.is_alive()
-        assert len(spawned) == 1
-        assert_process_group_gone(spawned[0])
-    finally:
-        release.set()
-        stop_thread.join(3.0)
-        for pid in spawned:
-            _kill_group(pid)
-
-
-def test_process_stop_during_identity_rejects_generation_within_deadline(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    entered = threading.Event()
-    release = threading.Event()
-    observed_pid: list[int] = []
-    original = _process_birth_identity
-
-    def delayed_identity(pid: int) -> str | None:
-        observed_pid.append(pid)
-        entered.set()
-        assert release.wait(2.0)
-        return original(pid)
-
-    monkeypatch.setattr("mobe.core.edge.adapters.harness.codex.process._process_birth_identity", delayed_identity)
-    monkeypatch.setattr("mobe.core.edge.adapters.harness.codex.client.PROCESS_STOP_TIMEOUT_SECONDS", 0.1)
-    process = fake_process("complete", actor_host=new_actor_host())
-    stop_error: list[BaseException] = []
-
-    def stop() -> None:
-        try:
-            process.stop()
-        except BaseException as error:  # noqa: BLE001 - cross-thread assertion
-            stop_error.append(error)
-
-    stop_thread = threading.Thread(target=stop)
-    started = time.monotonic()
-    try:
-        assert entered.wait(2.0)
-        stop_thread.start()
-        time.sleep(0.2)
-        release.set()
-        stop_thread.join(3.0)
-
-        assert not stop_thread.is_alive()
-        assert not stop_error
-        assert time.monotonic() - started < 3.0
-        assert not process._thread.is_alive()
-        assert len(observed_pid) == 1
-        assert_process_group_gone(observed_pid[0])
-    finally:
-        release.set()
-        stop_thread.join(3.0)
-        for pid in observed_pid:
-            _kill_group(pid)
-
-
 @pytest.mark.parametrize("releases", [True, False])
 def test_repeated_process_stop_finishes_an_incomplete_forced_cleanup(releases: bool) -> None:
     """The second forced stop is what frees the client; one that frees nothing still fails."""
@@ -537,15 +368,23 @@ def test_repeated_process_stop_finishes_an_incomplete_forced_cleanup(releases: b
             process._turn_runtime.drain(2.0)
 
 
-def test_thread_start_timeout_still_fails_closed_with_the_method_named(
-    tmp_path: Path,
-) -> None:
-    async def drive() -> None:
-        client = _delayed_thread_start_client(
-            tmp_path, delay=0.5, request_timeout=5.0, thread_start_timeout=0.2
-        )
-        with pytest.raises(ConnectionError, match="RPC thread/start"):
-            await client.__aenter__()
-        await client.__aexit__(None, None, None)
+def test_owned_group_force_close_reaps_a_session_leader() -> None:
+    """A session of its own is drained whole by PID group even when it never cooperates.
 
-    asyncio.run(drive())
+    The killed leader is reaped first, so no zombie is left in the group.
+    """
+    group = _OwnedProcessGroup()
+    worker = subprocess.Popen(
+        [sys.executable, "-c", "import time\nwhile True:\n    time.sleep(0.05)\n"],
+        start_new_session=True,
+    )
+    try:
+        group.register(worker.pid)
+        assert group.exists(worker.pid)
+        group.force_close()
+        worker.wait(timeout=2.0)
+        assert group.stopped()
+    finally:
+        if worker.poll() is None:
+            worker.kill()
+            worker.wait(timeout=2.0)

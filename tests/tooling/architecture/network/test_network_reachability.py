@@ -481,11 +481,6 @@ def test_workflow_and_pac_registry_handlers_remain_visible_to_network_gate() -> 
             } == expected
 
 
-def test_member_report_keeps_its_registry_edge() -> None:
-    report_entry = "mobe.core.edge.api.invoke_member_report"
-    assert REGISTRY_INVOKE in _repository_edges(report_entry)[report_entry]
-
-
 def test_registry_callback_paths_remain_auditable(tmp_path: Path, monkeypatch) -> None:
     callback = f"{WORKFLOW_CONTROL}._handle_workflow_remote_current"
     monkeypatch.setattr(GATE, "REGISTRY_HANDLERS", frozenset({callback}))
@@ -649,8 +644,8 @@ REVIEWED_CORE_LAYOUT_FINGERPRINTS = (
     "e71eecdb24730a9096de961f36a74f3510ced6371cff5c9c64867baea5181d64",
 )
 NEW_REACHABILITY_FINGERPRINTS = frozenset({
-    "83b254204f837026914bd46b60062788713c9f2d7362479030196da4fd4a578c",
-    "55956582221a5a1c9a205289305c4d8beb5407b3d782f0ae5f1a0c911afa648d",
+    "6c229e8aa0a7663ff6154fe6482adafeb4ebac1f6c1947d01ab4f11cbf7b965f",
+    "b5a27e04c2e676a9c481f48491c846d86dfe5dcc016be8828e6950786fa8ebcd",
 })
 RETIRED_TYPED_RECEIVER_ALIASES = frozenset({
     "7f03a354eb75535d33b4285af325888ad9004a51f2e6f92c09110c015dbdb424",

@@ -119,7 +119,7 @@ def test_explicit_options_override_stored_and_session_updates_preserve_map(
     result = app._ipc_lifecycle_start(  # noqa: SLF001
         "lifecycle.start",
         {
-            "provider": "pi", "name": "foo", "headless": True,
+            "provider": "pi", "name": "foo", "headless": False,
             "args": ["--model", "explicit"], "cwd": str(app.state_dir),
         },
     )

@@ -21,7 +21,7 @@ from mobe.kernel import (
 
 
 def harness_args_invalid(
-    harness: str, error: BaseException,
+    harness: str, error: BaseException, *, reason: str = "",
 ) -> DaemonRequestError:
     issues = (
         [
@@ -37,7 +37,7 @@ def harness_args_invalid(
     )
     return DaemonRequestError(
         ipc_errors.HARNESS_ARGS_INVALID,
-        f"{harness} harness args are invalid for managed launch",
+        f"{harness} harness args are invalid for managed launch" + (f": {reason}" if reason else ""),
         {"harness": harness, "issues": issues},
     )
 

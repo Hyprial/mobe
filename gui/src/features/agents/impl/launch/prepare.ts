@@ -137,7 +137,7 @@ export async function prepareLaunch(input: LaunchInput): Promise<Preparation> {
     return { reason: modelReadFailureText(error) };
   }
   if (!harness) return { reason: START_NO_MODEL };
-  const options = { ...(self ? {} : { member }), harness };
+  const options = { ...(self ? {} : { member }), harness, agentName: agent.actor };
   if (harness !== 'pi') return { options };
   if (!agent.cwd) return { reason: '未能读取 Pi 工作目录，请刷新后再启用。' };
   if (!active() || !await input.approve(self ? agent.actor : member, agent.cwd)) return { reason: '未授权 Pi 工作目录，本次没有启动。' };

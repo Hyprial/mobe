@@ -1,5 +1,5 @@
 import type { AgentDirectoryRow } from '../api';
-import { startFailureMessage, toAgentRequestError, type AgentCreateOutcome } from '../api/agent-writes';
+import { startFailureMessage, toAgentRequestError, type AgentCreateOutcome, type AgentStartOptions } from '../api/agent-writes';
 import type { AgentEditControllerInput, AgentEditPorts } from '../edit/use-agent-edit-controller';
 import type { CellDocument } from '../edit/cell-draft';
 import { prepareLaunch, type LaunchIdentity } from './prepare';
@@ -48,6 +48,7 @@ export async function startCreatedAgent(
     problems.push('当前连接无法启动 Agent。');
     return '';
   }
+  let requested: AgentStartOptions | undefined;
   try {
     const launch = await prepareLaunch({ agent, name: agent.agentId, cell,
       readMember: input.modelPorts?.readMember, readCell: ports.cellGet, approve, active });
@@ -56,11 +57,13 @@ export async function startCreatedAgent(
       problems.push('未启动。' + launch.reason);
       return '';
     }
+    requested = launch.options;
     const outcome = await ports.start(agent.agentId, launch.options);
     if (outcome.accepted) return outcome.running ? '启动成功，运行中。' : '正在启动，尚未确认运行。';
     problems.push('启动未受理。');
   } catch (error) {
-    const failure = startFailureMessage(toAgentRequestError(error));
+    const failure = startFailureMessage(toAgentRequestError(error),
+      { harness: requested?.harness, name: requested?.agentName, member: requested?.member });
     problems.push(failure.dispatch === 'unknown' ? '启动结果未知，请核对运行状态。' : '启动未完成。' + failure.text);
   }
   return '';

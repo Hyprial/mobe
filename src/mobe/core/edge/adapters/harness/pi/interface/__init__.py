@@ -73,14 +73,14 @@ def prepare_pi_terminal(
     if folder is not None:
         if typed or _trust_ahead(folder, permissions, mobe_workspace):
             approved = admitted if typed else replace(admitted, args=(*args, '--approve'))
-            trust = approved_pi_project_from_spec(context, approved, headless=False)
+            trust = approved_pi_project_from_spec(context, approved)
             if trust.cwd != folder:
                 raise ValueError('The folder of this Pi member changed while it was being started. Start it again.')
             if not typed and (trust.repository_root != folder or Path.home().resolve().is_relative_to(folder)):
                 raise ValueError("Pi folder trust is limited to the member's workspace")
     launch = pi_sdk_launch_from_spec(
         context, admitted,
-        mode='tui', session_id=pi_session_id(session_ref), require_existing_session=resume, gateway_launch=gateway_launch,
+        session_id=pi_session_id(session_ref), require_existing_session=resume, gateway_launch=gateway_launch,
         command=command, environment=environment, additional_extension_paths=(PI_TERMINAL_EXTENSION, *extensions),
         additional_skill_paths=skill_dirs, append_system_prompt=tuple(filter(None, (_CHANNEL_PROMPT, start_text))), session_name=spec.nickname or spec.name,
         trust=trust,

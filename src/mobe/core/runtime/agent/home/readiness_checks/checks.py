@@ -24,7 +24,7 @@ from mobe.core.runtime.agent.home.readiness_checks.model import (
 
 
 def _home_check(agent_home: Path | None, *, actor: str, harness: str) -> ReadinessCheck:
-    start_action = f"run `mobe agent start {quote(harness)} --name {quote(actor)} --headless`, then rerun readiness"
+    start_action = f"run `mobe agent start {quote(harness)} --name {quote(actor)}`, then rerun readiness"
     if agent_home is None:
         return ReadinessCheck(
             name="home",

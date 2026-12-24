@@ -51,35 +51,9 @@ def _generated_module(module_name: str, suffix: str) -> str:
                     and isinstance(right, ast.Constant)
                     and isinstance(right.value, str) and right.value.endswith(suffix)):
                 found.append(right.value)
-    # Several hooks may invoke the same module (claude registers it for both
-    # Stop and UserPromptSubmit); the entry point itself must be unique.
     modules = sorted(set(found))
     assert found and len(modules) == 1, found
     return modules[0]
-
-
-def test_generated_stop_hook_runs_without_cli_or_mcp_imports(tmp_path):
-    module = _generated_module(
-        "mobe.core.app.terminals.connector.prepare", "turn_pulse"
-    )
-    directory = tmp_path / "pulses"
-    code = (
-        "import runpy, sys\n"
-        "def guard(event, args):\n"
-        " if event == 'import' and (args[0].startswith('mobe.shell') "
-        "or args[0].startswith('mobe.daemon')): raise AssertionError(args[0])\n"
-        "sys.addaudithook(guard)\n"
-        "sys.argv = [sys.argv[1], '--signal-dir', sys.argv[2]]\n"
-        "runpy.run_module(sys.argv[0], run_name='__main__')\n"
-    )
-    completed = subprocess.run(
-        [sys.executable, "-c", code, module, str(directory)],
-        capture_output=True, text=True, timeout=10,
-    )
-    assert completed.returncode == 0, completed.stderr
-    pulses = list(directory.iterdir())
-    assert len(pulses) == 1
-    assert pulses[0].stat().st_mode & 0o777 == 0o600
 
 
 def test_generated_jev_worker_reaches_real_argument_parser():

@@ -9,6 +9,7 @@ import {
   grantRowsToProviderGrants,
 } from '../../../src/features/agents/impl/api';
 import { DomainError, TransportError } from '../../../src/client';
+import { startFailureMessage } from '../../../src/features/agents/impl/api/agent-writes';
 import {
   AGENTS_LIST_ROW_NO_RUNSTATE,
   AGENTS_LIST_ROWS_DATA,
@@ -908,4 +909,49 @@ it('projects a current startup refusal without inventing a stopped process', asy
   expect(row.runState.runtime).toBe('unknown');
   expect(row.startupFailure).toEqual({ operationId: 'failed-start',
     message: '启动失败：未找到所选模型，请修改模型配置后重新启动。' });
+});
+
+it.each([
+  ['HARNESS_BINARY_MISSING', '没找到 pi，请先安装'],
+  ['A_CODE_FROM_A_NEWER_DAEMON', '启动失败。在 Agent 页面打开「启用」开关'],
+  ['INTERACTIVE_KEY_CONNECTION_UNSUPPORTED', '带有服务秘钥的，还要先撤掉'],
+  ['INTERACTIVE_PROVIDER_UNSUPPORTED', '用不了指定的模型供应商'],
+])('reads the startup failure code %s', async (code, words) => {
+  const { port } = portWith([{ ...AGENTS_LIST_ROW_NO_RUNSTATE[0],
+    preferredHarness: 'pi',
+    startupFailure: { operationId: 'failed-start', code, message: 'the daemon refused the request', failedAtMs: 1 },
+  }]);
+  const [row] = await createAgentsApi(port).list();
+  expect(row.startupFailure?.message).toContain(words);
+});
+
+it('a missing runtime is named from the harness asked for, not from the replaced daemon message', () => {
+  const link = document.createElement('a');
+  link.id = 'tool-codex';
+  link.setAttribute('href', 'https://example.invalid/codex');
+  document.body.append(link);
+  const { text } = startFailureMessage(new AgentRequestError(
+    'HARNESS_BINARY_MISSING', 'the daemon refused the request', 'dispatched', null, true,
+  ), { harness: 'codex' });
+  link.remove();
+  expect(text).toContain('没找到 codex，请先安装：https://example.invalid/codex');
+});
+
+it('names the program of the refused member when the Agent has no preferred or last harness', async () => {
+  const { port } = portWith([{ ...AGENTS_LIST_ROW_NO_RUNSTATE[0], preferredHarness: null, lastHarness: null,
+    startupFailure: { operationId: 'failed-start', code: 'HARNESS_BINARY_MISSING',
+      message: 'codex was not found.', failedAtMs: 1 },
+  }]);
+  const [row] = await createAgentsApi(port).list();
+  expect(row.startupFailure?.message).toContain('没找到 codex，');
+});
+
+it.each([
+  [{ harness: 'claude', name: 'worker' }, 'mobe agent start claude --name worker，'],
+  [{ harness: 'codex', name: 'worker', member: 'review' }, 'mobe agent start codex --name worker --member review，'],
+  [{ harness: 'pi', name: "老王's bot" }, "mobe agent start pi --name '老王'\\''s bot'，"],
+  [{}, 'mobe agent start 程序 --name 名字，'],
+])('writes the command for a start by hand from %o', (target, command) => {
+  const failure = new AgentRequestError('INTERACTIVE_KEY_CONNECTION_UNSUPPORTED', 'refused', 'dispatched');
+  expect(startFailureMessage(failure, target).text).toContain(command);
 });

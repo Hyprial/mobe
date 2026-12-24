@@ -3,7 +3,7 @@
 import sqlite3
 
 from mobe.core.domain.cells.interface import owned_harness_members
-from mobe.core.runtime.agent.interface import LogicalConfiguration, inspect_directory
+from mobe.core.runtime.agent.interface import inspect_directory
 from mobe.error import codes
 from mobe.kernel import DaemonRequestError
 
@@ -13,7 +13,6 @@ def model_catalog_report(app, list_models):
         selected = {
             (binding.agent_id, binding.member_id): binding.configuration.model
             for binding in app.desired_state.load().model_bindings
-            if isinstance(binding.configuration, LogicalConfiguration)
         }
         members = [(*key, selected.get(key)) for key in owned_harness_members(
             app._cell_runtime, app.agents.list(), app.owner

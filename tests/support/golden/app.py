@@ -455,7 +455,7 @@ def _bring_online(app: DaemonApplication, name: str, root: Path) -> None:
     """
 
     work = root / "work"
-    app._ensure_agent(name, harness="claude", interactive=True, cwd=str(work))
+    app._ensure_agent(name, harness="claude", cwd=str(work))
     bring_member_online(app, name, SESSIONS[name], cwd=work, create=False, live=True)
 
 

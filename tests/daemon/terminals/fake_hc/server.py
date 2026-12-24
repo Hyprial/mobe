@@ -28,6 +28,8 @@ Endpoints:
 - ``server.stop`` ends the subscriptions before it answers, and on a pipe without
   waiting until their events are read. The supervisor asks for the stop on the
   thread that reads the events, so such a wait would hold back the answer.
+- ``server.stop`` also removes the socket file, as hc does at an orderly stop.
+  ``close`` leaves it, like a core that died.
 """
 
 from __future__ import annotations
@@ -608,6 +610,8 @@ class FakeHcServer:
                 subscription.stream.abort()
             else:
                 subscription.stream.close()
+        if not _is_pipe(self.endpoint):
+            self.endpoint.unlink(missing_ok=True)
         return {"stopped": True}
 
     def _finish(self, address: str, exit_code: int | None, signal: int | None, reason: str) -> None:

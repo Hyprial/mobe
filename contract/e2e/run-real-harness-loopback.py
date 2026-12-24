@@ -60,17 +60,9 @@ _LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 def _loopback_no_proxy(environ: dict[str, str]) -> dict[str, str]:
     """Bypass any proxy for the local provider, and only for it.
 
-    The job's own proxy is inherited on purpose.  Only the model endpoint is
-    synthetic: the real Claude worker is launched by the product as
-    ``uv run --isolated --with claude-agent-sdk==...`` inside an isolated
-    agent HOME, so its first start resolves the SDK from the package index.
-    This file used to blank every proxy name.  Once the CI runners lost direct
-    egress (after the 2026-10-29 Forgejo host move) that cold resolve hung in
-    the worker's ``sdk-ready`` stage with no output until the 60 s start
-    budget killed it (run 50549: SIGTERM, empty stderr), so every run failed
-    with "harness start did not complete within 60s" while Pi and Codex --
-    installed before the gate -- kept passing.  Loopback traffic still never
-    touches a proxy: the provider hosts are prepended to NO_PROXY.
+    The job's own proxy is inherited on purpose: only the model endpoint is
+    synthetic.  The provider hosts are prepended to NO_PROXY, so loopback
+    traffic never touches a proxy.
     """
 
     inherited = environ.get("NO_PROXY") or environ.get("no_proxy") or ""
@@ -311,8 +303,6 @@ def _start_args(
         model,
         "--json",
     ]
-    if scenario.mode == "headless":
-        argv.append("--headless")
     if scenario.harness == "pi":
         argv.append("--approve")
     return argv
@@ -342,91 +332,6 @@ def _assert_provider_turn(
         )
     if "hello" not in json.dumps(bodies, sort_keys=True).lower():
         raise AssertionError(f"{scenario.key} provider requests did not carry hello")
-
-
-_SDK_PREWARM_TIMEOUT_SECONDS = 600.0
-
-
-def _prewarm_claude_sdk(daemon: IsolatedDaemon, name: str) -> float:
-    """Resolve the Claude Agent SDK into this agent's own uv cache first.
-
-    The product starts the real Claude worker with ``uv run --isolated
-    --with claude-agent-sdk==<pin>`` under the agent's isolated XDG roots, so
-    a fresh agent downloads the SDK (80.2 MiB, it bundles the CLI) inside the
-    daemon's fixed lifecycle deadline (70 s; harness start 60 s).  Through
-    the CI proxy that download alone outlasts the deadline (run 50553:
-    pydantic-core and cryptography done, claude-agent-sdk still in flight at
-    SIGTERM).  This gate tests one turn through each harness, not cold-start
-    download speed, so the same command the product runs is executed with
-    at most one retry beforehand -- same uv, same pinned SDK, same interpreter,
-    same cache directory -- and the worker start then hits a warm cache. Paths come
-    from the product's own builders, never a copied layout.
-    """
-
-    from mobe.core.edge.adapters.harness.agent_sdk import sdk_worker_command
-    from mobe.core.domain.cells.kinds.agent.runtime.context import derive_runtime_roots
-
-    agent_home = Path(daemon.root) / "home" / "agents" / name
-    if not agent_home.is_dir():
-        raise AssertionError(f"agent home for {name} not found at {agent_home}")
-    roots = derive_runtime_roots(
-        agent_home=agent_home,
-        entity_token="prewarm",
-        harness="claude",
-        config_revision="prewarm",
-        tool_profile_id="prewarm",
-        config_source=agent_home,
-    )
-    command = list(sdk_worker_command())
-    if command[-2] != "python":
-        raise AssertionError(f"unexpected SDK worker command shape: {command!r}")
-    command[-1:] = ["-c", "import claude_agent_sdk"]
-    env = dict(daemon.env)
-    env.pop("UV_CACHE_DIR", None)
-    env["XDG_CACHE_HOME"] = str(roots.xdg_cache_home)
-    # The daemon refuses agent runtime directories that are not private
-    # (AGENT_HOME_ACCESS_FAILED "... is not private"), so every directory this
-    # pre-warm creates is 0700, and uv itself runs under umask 077.
-    for directory in (roots.xdg_cache_home.parent, roots.xdg_cache_home):
-        directory.mkdir(mode=0o700, exist_ok=True)
-        directory.chmod(0o700)
-    started = time.monotonic()
-    deadline = started + _SDK_PREWARM_TIMEOUT_SECONDS
-    failures: list[str] = []
-    rc: int | str = "timeout"
-    for attempt in range(1, 3):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            break
-        try:
-            completed = subprocess.run(
-                command,
-                env=env,
-                cwd=agent_home,
-                capture_output=True,
-                text=True,
-                timeout=min(_SDK_PREWARM_TIMEOUT_SECONDS / 2, remaining),
-                check=False,
-                preexec_fn=lambda: os.umask(0o077),
-            )
-        except subprocess.TimeoutExpired as exc:
-            rc = "timeout"
-            stderr = exc.stderr or ""
-            if isinstance(stderr, bytes):
-                stderr = stderr.decode(errors="replace")
-        else:
-            if completed.returncode == 0:
-                return round(time.monotonic() - started, 2)
-            rc = completed.returncode
-            stderr = completed.stderr
-        failures.append(f"attempt {attempt} rc={rc}: {stderr[-2000:]}")
-        if attempt < 2 and time.monotonic() < deadline:
-            print(f"NOTE claude SDK pre-warm {failures[-1]}; retrying", file=sys.stderr, flush=True)
-    seconds = round(time.monotonic() - started, 2)
-    raise AssertionError(
-        f"Claude SDK pre-warm failed rc={rc} after {seconds}s "
-        f"({len(failures)} attempts): {'; '.join(failures)}"
-    )
 
 
 def _worker_log_tail(daemon: IsolatedDaemon, name: str, limit: int = 6) -> list[Any]:
@@ -468,9 +373,6 @@ def _run_scenario(
     _git_workspace(workspace)
     daemon.command("agent", "create", "--name", driver, "--json")
     _configure_agent(daemon, scenario, name, model)
-    if scenario.harness == "claude":
-        seconds = _prewarm_claude_sdk(daemon, name)
-        print(f"NOTE claude SDK pre-warmed into the agent cache in {seconds}s", file=sys.stderr, flush=True)
     worker_actor = _actor_uri(daemon, name)
     request_start = len(provider.requests)
     interactive: InteractiveProcess | None = None

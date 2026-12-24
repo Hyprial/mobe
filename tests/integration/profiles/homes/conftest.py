@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-import mobe.core.runtime.harness.runtime.launcher as launcher_module
+from mobe.core.app.terminals.connector import MemberTerminalConnector
 
 from .config_rebind_support import (
     StubPiProcess,
@@ -18,7 +18,8 @@ from .config_rebind_support import (
 @pytest.fixture
 def application(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
     StubPiProcess.instances = []
-    monkeypatch.setattr(launcher_module, "PiRpcProcess", StubPiProcess)
+    monkeypatch.setattr(MemberTerminalConnector, "__call__", lambda connector, spec, channel, *_launch: StubPiProcess(
+        spec, worker_channel=channel, runtime_launch_custody=connector.app._agent_runtime_launch_custody))
     app = new_application(tmp_path)
     try:
         yield app

@@ -89,6 +89,7 @@ export interface AgentPanelControllerInput {
   readonly onOpenMembers?: () => void;
   readonly onOpenCredential?: () => void;
   readonly onOpenRecap?: () => void;
+  readonly onOpenTools?: () => void;
   readonly onDeleted?: () => void;
   readonly now?: () => number;
 }
@@ -245,6 +246,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
   });
   const title = model.title;
 
+  const onOpenTools = input.onOpenTools;
   const runtime = ports?.runtime;
   const toggle = useCallback(async (on: boolean) => {
     if (!runtime || togglePending.current) return;
@@ -272,7 +274,9 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
       if (current !== lifecycle.current) return;
       if (outcome.refusal) shellRef.current.notify(unavailableNotice(on ? '启动 Agent' : '停止 Agent', outcome.refusal));
       else if (outcome.text && outcome.tone === 'error') {
-        shellRef.current.notify({ tone: outcome.awaitingObservation ? 'warning' : 'error', text: outcome.text });
+        const tools = outcome.code === 'HARNESS_BINARY_MISSING' && onOpenTools
+          ? { action: { label: '第三方依赖', onSelect: onOpenTools } } : {};
+        shellRef.current.notify({ tone: outcome.awaitingObservation ? 'warning' : 'error', text: outcome.text, ...tools });
       } else if (outcome.text) shellRef.current.toast(outcome.text);
       if (outcome.dispatched) await reload();
     } finally {
@@ -281,7 +285,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
         setToggling(null);
       }
     }
-  }, [runtime, agentId, approve, loaded, ports, reload]);
+  }, [runtime, agentId, approve, loaded, ports, reload, onOpenTools]);
 
   const renamePort = ports?.rename;
   const saveRename = useCallback(async () => {

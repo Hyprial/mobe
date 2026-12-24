@@ -79,7 +79,6 @@ Each check is listed separately:
 - **Contract harness.** `contract/e2e/_daemon_runner.py`'s `IsolatedDaemon` sets it, and `start()` **refuses to continue** unless `ps` reports `zenoh.isolated: true`. 20 scenarios use this runner.
 - **Scripts that build their own environment** set it explicitly:
   - `contract/cli-blackbox/run.py`
-  - `run-codex-app-server.py`
   - `run-inprocess-autoupdate.py`
   - `run-tui-attach-manual.py`
   - `run-upgrade-continuity.py`

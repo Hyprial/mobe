@@ -62,7 +62,7 @@ def test_claude_gets_the_same_text_as_codex() -> None:
 def test_the_magpie_step_is_admitted_only_without_the_two_options(setup, gateway, harness) -> None:
     app, agent, *_ = setup
     runtime, _ = gateway_binding(app, {"name": agent.actor}, supports=lambda *_: True)
-    runtime.configure_selection("saved", 0, 1, {"harness": harness, "mode": "interactive", "model": "group/work"})
+    runtime.configure_selection("saved", 0, 1, {"harness": harness, "model": "group/work"})
 
     for options in ({"model_provider": "deepseek"}, {"model": "deepseek-flash"}):
         with pytest.raises(DaemonRequestError) as refused:

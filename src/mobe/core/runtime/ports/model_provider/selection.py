@@ -363,8 +363,6 @@ def require_usable_model_choice(
     agy has no value that means its own sign-in, so only a named provider is refused there.
     """
 
-    if spec.headless:
-        return
     provider_in_args = _extract_option_value(spec.args, "--provider")
     if spec.harness == "agy" and (spec.model_provider or provider_in_args) is not None:
         clear = _clear_saved_args_step(spec, "provider") if provider_in_args is not None else ""

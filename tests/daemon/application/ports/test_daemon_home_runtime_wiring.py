@@ -1,5 +1,4 @@
 """The actual daemon composition publishes native homes through real preparers."""
-from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 
 import time
 
@@ -53,10 +52,10 @@ def test_daemon_domains_publish_real_native_home(tmp_path, harness, filename, co
         assert domains.close()
 
 
-def test_headless_pi_uses_agent_home_and_distinct_member_channels(tmp_path, monkeypatch):
+def test_pi_uses_agent_home_and_distinct_member_channels(tmp_path, monkeypatch):
     import shutil
 
-    from mobe.core.runtime.harness.runtime import launcher
+    from mobe.core.app.terminals.connector import MemberTerminalConnector
     from mobe.kernel import canonical_agent_uri, member_actor_uri
     from tests.daemon.application.composition.composition.test_final_composition_lifecycle import (
         _close_application,
@@ -78,7 +77,7 @@ def test_headless_pi_uses_agent_home_and_distinct_member_channels(tmp_path, monk
             super().__init__()
             workers[spec.member] = worker_channel
 
-    monkeypatch.setattr(launcher, "PiRpcProcess", Process)
+    monkeypatch.setattr(MemberTerminalConnector, "__call__", lambda _connector, spec, channel, *_launch: Process(spec, worker_channel=channel))
     monkeypatch.setattr(shutil, "which", lambda name: str(tmp_path / name))
     try:
         app._start_runtime()
@@ -89,7 +88,7 @@ def test_headless_pi_uses_agent_home_and_distinct_member_channels(tmp_path, monk
         )
         cwd = tmp_path / "work"
         cwd.mkdir()
-        start = {"name": agent.actor, "harness": "pi", "mode": "headless", "cwd": str(cwd)}
+        start = {"name": agent.actor, "harness": "pi", "cwd": str(cwd)}
         refused = _wire_af_unix(app, "agent.start", {**start, "member": "harness", "approve": False})
         assert refused["error"]["code"] == "HARNESS_LAUNCH_UNTRUSTED"
         invalid = _wire_af_unix(app, "agent.start", {**start, "member": ["harness"], "approve": True})
@@ -183,100 +182,3 @@ def test_only_the_main_agent_s_codex_channel_has_full_access(worker_factory, hea
     assert full_access("mobe", "codex") is True
     assert full_access("worker", "codex") is False
     assert full_access("mobe", "pi") is False
-
-
-@pytest.mark.parametrize("minting", [True, False], ids=["stable-id", "legacy-name"])
-@pytest.mark.parametrize("member", ["worker", "editor", "copy editor"])
-def test_codex_client_uses_the_selected_worker_and_its_owning_home(
-    tmp_path, worker_factory, member, minting, monkeypatch,
-):
-    from dataclasses import replace
-
-    from mobe.core.domain.cells.kinds.agent import addressing
-    from mobe.core.edge.adapters.harness.codex.client import CodexAppServerClient
-    from mobe.core.edge.adapters.harness.codex.native_env import CodexAgentHomeError
-    from mobe.core.runtime.agent.home.environment import ChildEnvironmentLaunch, CompleteChildEnvironment
-    from mobe.core.runtime.ports import ModelExecution
-    from mobe.kernel import HarnessLaunchSpec, canonical_agent_uri, member_actor_uri
-
-    monkeypatch.setattr(addressing, "ID_FORM_MINTING", minting)
-    app, factory = worker_factory
-    source = tmp_path / "source"
-    source.mkdir()
-    config = {"sources": [{"path": str(source), "required": True}], "discovery": "explicit-only"}
-    agent = app.agents.create("worker", config=config)
-    spec = HarnessLaunchSpec(
-        "codex", "worker", True, member=member, model="test/m1",
-        model_binding={"bindingRef": "codex-test", "bindingRevision": 1},
-    )
-    channel = factory(spec)
-    context = channel.runtime_context
-    segment = agent.agent_id if minting else agent.actor
-    assert context.actor == agent.uri == canonical_agent_uri(app.owner, app.node_id, segment)
-    assert context.entity_token == agent.entity_token
-    assert context.authority_prepared and context.launch_token
-    expected = agent.uri if member == agent.actor else canonical_agent_uri(
-        app.owner, app.node_id, member_actor_uri(agent.actor, member)
-    )
-    assert channel.actor == expected
-    environ = {**context.environment(), **channel.identity_environment(),
-               "MOBE_AGENT_DIR": str(context.roots.agent_home)}
-    launch = ChildEnvironmentLaunch(
-        CompleteChildEnvironment(tuple(sorted(environ.items()))), actor=channel.actor,
-        runtime_context=context, agent_home_profile_applied=True,
-        model_execution=ModelExecution(spec.model, "http://127.0.0.1:1"),
-    )
-    client = CodexAppServerClient(spec, worker_channel=channel, complete_launch=launch, recorded_codex_versions=recorded_codex_versions)
-    assert client._runtime_context is context
-    assert client._env["MOBE_WORKER_ACTOR"] == expected
-    if member == agent.actor:
-        return
-    sibling = app.agents.create("sibling", config=config)
-    sibling_context = factory(replace(spec, name=sibling.actor)).runtime_context
-    assert sibling_context.actor == sibling.uri != agent.uri
-    assert context.home_receipt is not None
-    assert context.home_receipt.actor == spec.name
-    assert "homeReceipt" not in context.public_projection()
-    for rejected in (
-        replace(context, actor=sibling.uri),
-        sibling_context,
-        replace(context, home_receipt=sibling_context.home_receipt),
-        replace(context, entity_token=sibling.entity_token),
-        replace(context, actor=sibling.uri, projection_receipt=replace(context.projection_receipt, actor=sibling.uri)),
-        replace(context, projection_receipt=replace(context.projection_receipt, actor=sibling.uri)),
-        replace(context, authority_prepared=False),
-        replace(context, launch_token=None),
-        replace(context, harness="pi"),
-        replace(context, home_receipt=None),
-        replace(context, home_receipt=replace(context.home_receipt, actor="other")),
-        replace(context, home_receipt=replace(context.home_receipt, status="revoked")),
-        replace(context, home_resource_token="replaced"),
-        replace(context, roots=replace(context.roots, session_root=tmp_path / "other")),
-        replace(context, roots=replace(context.roots, native_root=tmp_path / "other")),
-        replace(context, actor=canonical_agent_uri("other", app.node_id, "worker")),
-        replace(context, actor=canonical_agent_uri(app.owner, "other", "worker")),
-    ):
-        with pytest.raises(CodexAgentHomeError, match="context actor does not match"):
-            CodexAppServerClient(
-                spec, worker_channel=replace(channel, runtime_context=rejected),
-                complete_launch=replace(launch, runtime_context=rejected),
-            recorded_codex_versions=recorded_codex_versions)
-    with pytest.raises(CodexAgentHomeError):
-        CodexAppServerClient(replace(spec, pinned_owner="other"), worker_channel=channel, complete_launch=launch, recorded_codex_versions=recorded_codex_versions)
-    for other in (
-        agent.uri,
-        canonical_agent_uri(app.owner, app.node_id, member_actor_uri(agent.actor, "sibling")),
-        canonical_agent_uri("other", app.node_id, member_actor_uri(agent.actor, member)),
-        canonical_agent_uri(app.owner, "other", member_actor_uri(agent.actor, member)),
-        canonical_agent_uri(app.owner, app.node_id, member_actor_uri("sibling", member)),
-    ):
-        with pytest.raises(CodexAgentHomeError):
-            CodexAppServerClient(
-                spec, worker_channel=replace(channel, actor=other), complete_launch=replace(launch, actor=other),
-            recorded_codex_versions=recorded_codex_versions)
-    with pytest.raises(CodexAgentHomeError):
-        CodexAppServerClient(spec, worker_channel=replace(channel, actor=agent.uri), complete_launch=launch, recorded_codex_versions=recorded_codex_versions)
-    with pytest.raises(CodexAgentHomeError):
-        CodexAppServerClient(spec, complete_launch=launch, recorded_codex_versions=recorded_codex_versions)
-    with pytest.raises(CodexAgentHomeError):
-        CodexAppServerClient(replace(spec, member="sibling"), worker_channel=channel, complete_launch=launch, recorded_codex_versions=recorded_codex_versions)

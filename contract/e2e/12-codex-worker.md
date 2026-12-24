@@ -4,7 +4,7 @@ Status: executable via `run-codex-worker.py` with a DeepSeek API key.
 
 E2E-006 exercises Codex as one of three residents through the shared
 capability-table branch; this scenario is the dedicated Codex gate: it pins
-the managed app-server path (`mobe agent start codex --headless`), the exact desired
+the managed app-server path (`mobe agent start codex`), the exact desired
 state it persists, the daemon-mediated roundtrip, and the recovery semantics
 after a daemon restart.  The app-server thread identity assertion reads the
 capability table: native `SESSION_LIFECYCLE` means the daemon persists the
@@ -30,7 +30,7 @@ ever degraded again, the scenario retains the older fresh-thread assertion.
 1. Preflight: verify the Codex binary and DeepSeek credential; start a real Python
    daemon in a temporary state root.
 2. `mobe agent start codex --name e2e-codex-worker --nickname e2e-codex
-   --cwd <temp> --headless --provider deepseek --model deepseek-flash
+   --cwd <temp> --provider deepseek --model deepseek-flash
    --json -- -a never -s
    workspace-write`. The managed headless default is the app-server path;
    `-a never` is deliberate because the managed worker has no WorkerChannel
@@ -49,12 +49,11 @@ ever degraded again, the scenario retains the older fresh-thread assertion.
 7. Assert the recovered app-server child is a fresh PID (a descendant of the
    new daemon PID, different from the pre-restart child).
 8. Send a second nonce roundtrip and locate its rollout.  The runner reads
-   the codex headless `SESSION_LIFECYCLE` capability instead of hard-coding
+   the codex `SESSION_LIFECYCLE` capability instead of hard-coding
    the expectation: when native, desired state must converge to the
    pre-restart thread id and the post-restart rollout must resume that exact
    thread; if support is degraded/removed and no `sessionRef` is persisted,
-   the post-restart thread must differ.  Child-level reconnect resuming the
-   *same* thread is covered separately by `run-codex-app-server.py`.
+   the post-restart thread must differ.
 
 ## Assertions
 

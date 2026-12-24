@@ -603,7 +603,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
                 else:
                     result = self._inbox.submit(message)
             if result.accepted and not queued_user:
-                self._wake_dormant_agent(target, reason="pending-work")
+                self._wake_dormant_agent(target, reason="pending-work", new_message=True)
             # A3 dispatch gate (design-dispatch-always-pac §三②,
             # narrowed by spec-dispatch-gate-classifier-2026-09-04):
             # classify an accepted coordinator→worker send — a dispatch

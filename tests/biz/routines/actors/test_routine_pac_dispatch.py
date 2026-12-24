@@ -217,7 +217,9 @@ def test_one_task_is_one_activated_graph_with_a_guarded_clock(tmp_path: Path) ->
     assert message["target"] == TARGET
     assert message["sender"] == OWNER
     assert "do it" in message["text"]
-    assert f"mobe workflow complete {graph_id} {WORK_NODE}" in message["text"]
+    command = f"mobe workflow complete {graph_id} {WORK_NODE}"
+    assert f"workflow_complete:graphId={graph_id},nodeId={WORK_NODE}," in message["text"]
+    assert 0 < message["text"].index("workflow_fail") < message["text"].index(command)
     assert str(node[DEADLINE_NODE].deadline_ms) in message["text"]
     assert result["state"] == STATE_RUNNING
 

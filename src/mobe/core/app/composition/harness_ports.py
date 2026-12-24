@@ -11,6 +11,7 @@ from __future__ import annotations
 from __future__ import annotations
 from __future__ import annotations
 import threading
+from functools import partial
 import time
 import uuid
 from mobe.core.domain.cells.actor.contracts import CellDispatchEnvelope
@@ -88,6 +89,7 @@ from mobe.core.runtime.harness.runtime.ports import (
     StopHarnessesCommand,
     WaitHarnessReadyCommand,
 )
+from mobe.core.app.lifecycle.program_check import require_program
 from mobe.kernel import DesiredStateError
 from mobe.kernel import HarnessLaunchSpec
 
@@ -294,7 +296,10 @@ class HarnessPortClient:
             HarnessRestoreCompleted,
         ).result
 
+    member_may_run = staticmethod(lambda spec: False)
+
     def start(self, spec: HarnessLaunchSpec) -> bool:
+        require_program(spec.harness, spec.command, partial(self.member_may_run, spec))
         return self.call(
             EnsureHarnessCommand(
                 f"harness:start:{uuid.uuid4().hex}", harness_launch_projection(spec)

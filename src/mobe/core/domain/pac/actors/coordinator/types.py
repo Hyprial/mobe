@@ -87,7 +87,6 @@ class RuntimeObservation:
     agent_entity_token: str | None = None
     retirement_pending: bool = False
     pinned: bool = False
-    interactive_online: bool = False
 
 
 class PacWorkerRuntime(Protocol):
@@ -295,25 +294,23 @@ def record_cleanup_reconcile_failure(
 WORKER_IN_USE = "worker_in_use"
 
 HOLD_PINNED_WORKERS = True
-HOLD_INTERACTIVE_WORKERS = True
 
 
 def worker_in_use(observation: RuntimeObservation) -> tuple[str, ...]:
-    """The one policy point for "a person is using this workflow worker".
+    """The one policy point for "this workflow worker is not ours to reclaim".
 
     R&D default pending Allen's ruling (2026-10-18): an agent pinned to an
-    adapter, or online with a registered interactive session, is never
-    stopped by terminal cleanup nor removed by PAC GC; cleanup parks it as
-    ``worker_in_use`` attention and GC skips it as ``worker-in-use``.  The
-    two switches above change that ruling in one place.  Returns the active
-    signals; empty means the worker may be reclaimed.
+    adapter is never stopped by terminal cleanup nor removed by PAC GC;
+    cleanup parks it as ``worker_in_use`` attention and GC skips it as
+    ``worker-in-use``.  The switch above changes that ruling in one place.
+    Every worker runs in a terminal (#2469), so a running terminal says
+    nothing about a person and is not a signal.  Returns the active signals;
+    empty means the worker may be reclaimed.
     """
 
     signals: list[str] = []
     if HOLD_PINNED_WORKERS and observation.pinned:
         signals.append("pinned")
-    if HOLD_INTERACTIVE_WORKERS and observation.interactive_online:
-        signals.append("interactive_online")
     return tuple(signals)
 
 

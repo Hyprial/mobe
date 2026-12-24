@@ -54,7 +54,7 @@ def test_destroy_retires_the_agents_members_only(
         directory.mkdir()
         response = _wire_af_unix(app, "agent.start", {
             "name": agent.actor, "member": member, "harness": "pi",
-            "mode": "headless", "cwd": str(directory), "approve": True,
+            "cwd": str(directory), "approve": True,
         })
         assert response.get("result", {}).get("running") is True, response
         row = next(r for r in app.desired_state.load().harnesses if r.member == member)
@@ -119,7 +119,7 @@ def test_member_stop_refusal_keeps_agent_and_requires_a_new_preview(
     for member in ("author", "editor"):
         response = _wire_af_unix(app, "agent.start", {
             "name": worker.actor, "member": member, "harness": "pi",
-            "mode": "headless", "cwd": str(tmp_path), "approve": True,
+            "cwd": str(tmp_path), "approve": True,
         })
         assert response.get("result", {}).get("running") is True, response
 

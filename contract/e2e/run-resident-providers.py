@@ -56,7 +56,7 @@ def _load_capability_module() -> Any:
 
 def _load_capability_support(provider: str) -> Any:
     module = _load_capability_module()
-    return module.declare(provider, headless=True).get(module.Capability.HEADLESS_EXEC)
+    return module.declare(provider).get(module.Capability.HEADLESS_EXEC)
 
 
 def _probe_marker(provider: str) -> str:
@@ -65,7 +65,7 @@ def _probe_marker(provider: str) -> str:
 
 def _tool_injection_native(provider: str) -> bool:
     module = _load_capability_module()
-    injection = module.declare(provider, headless=True).get(
+    injection = module.declare(provider).get(
         module.Capability.TOOL_INJECTION
     )
     return injection is not None and injection.level == "native"
@@ -585,7 +585,6 @@ def validate_provider(
         case.nickname,
         "--cwd",
         str(case.cwd),
-        "--headless",
         *selection_args(),
         "--json",
         "--",
@@ -610,7 +609,6 @@ def validate_provider(
                 baseline_name,
                 "--cwd",
                 str(case.cwd),
-                "--headless",
                 *selection_args(),
                 "--json",
             )
@@ -683,7 +681,7 @@ def validate_provider(
             "name": case.name,
             "nickname": case.nickname,
             "cwd": str(case.cwd.resolve()),
-            "headless": True,
+            "headless": False,
             "ownership": "managed",
             "args": list(case.args),
             "modelProvider": DEEPSEEK_PROVIDER,

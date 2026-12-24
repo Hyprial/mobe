@@ -4,8 +4,9 @@ from hashlib import sha256
 import json
 from threading import Lock
 
+from mobe.core.app.lifecycle.program_check import record_refused_start, restorable
 from mobe.core.runtime.harness import reconcile_snapshot
-from mobe.core.runtime.ports import MemberTerminalKey
+from mobe.core.runtime.ports import MemberTerminalKey, TerminalEvidence
 from mobe.kernel import DaemonRequestError, ipc_errors, member_actor_parts, member_actor_uri, parse_agent_uri
 
 from . import HcTransportError, PrivateCoreSupervisor, load_bundled_hc_lock, terminal_errors
@@ -102,7 +103,27 @@ def restore_member(app, state, row):
                 supervisor.stop_member_terminal(observed, ended_only=True)
             except (OSError, RuntimeError, HcTransportError):
                 app._log("warn", "daemon", "member.terminal.cleanup_deferred", member=key.member)
-    return decision.action in ("relaunch", "adopt")
+    return decision.action == "adopt" or (decision.action == "relaunch" and restorable(app, row))
+
+
+def member_may_run(app, spec):
+    """Whether this member may already have a program: then nothing new has to be launched for it."""
+    member = spec.member or spec.name
+    harnesses = app._harnesses
+    for row in harnesses.status() if harnesses is not None else ():
+        named = row.get("member") or str(row.get("id", "")).partition(":")[2] or row.get("name")
+        if (row.get("runtime") == spec.harness and row.get("name") == spec.name and named == member
+                and (row.get("running") or row.get("starting"))):
+            return True
+    agent = app.agents.get(spec.name)
+    if agent is None:
+        return False
+    try:
+        snapshot = member_supervisor(app).member_snapshot(MemberTerminalKey(agent.agent_id, member, "tui"))
+    except (OSError, ValueError, HcTransportError):
+        return False
+    ended = (TerminalEvidence.PROGRAM_ENDED, TerminalEvidence.HOST_LOST)
+    return any(item.evidence not in ended for item in snapshot or ())
 
 
 def _ended_row(app, address):
@@ -112,14 +133,16 @@ def _ended_row(app, address):
 
 
 def start_ended_member(app, address):
+    row = None
     try:
         row = _ended_row(app, address)
         if row is not None:
-            app.start_agent({"name": row.name, "member": row.member or row.name, "harness": row.harness,
-                             "mode": "interactive"})
+            app.start_agent({"name": row.name, "member": row.member or row.name, "harness": row.harness})
     except Exception as error:  # noqa: BLE001 - the message stays in the inbox and the next one tries again
         app._log("warn", "daemon", "member.terminal.message_start_failed", actor=address,
                  errorType=type(error).__name__, error=str(error)[:300])
+        if row is not None:
+            record_refused_start(app, row, error)
 
 
 def message_reader(app, address):

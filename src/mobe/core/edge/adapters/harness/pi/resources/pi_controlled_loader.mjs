@@ -26,8 +26,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { admitModelSession, guardModelSession, boundModelRuntime, modelFailure } from "./pi_model_binding.mjs";
-
 const RECEIPT_SCHEMA = "mobe-pi-loader-v1";
 const CONTEXT_NAMES = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"];
 
@@ -379,28 +377,13 @@ export async function createControlledPiResourceLoader(rawOptions) {
   return { loader, receipt, receiptForSystemPrompt, settingsManager, sdk, options };
 }
 
-async function openOrCreateSession(sdk, cwd, sessionRoot, sessionId, requireExisting, claim, requireUnique) {
+async function openOrCreateSession(sdk, cwd, sessionRoot, sessionId, requireExisting) {
   const matches = (await sdk.SessionManager.list(cwd, sessionRoot)).filter((session) => session.id === sessionId);
-  if (requireUnique && matches.length > 1) fail(`Ambiguous Pi session: ${sessionId}`);
+  if (requireExisting && matches.length > 1) fail(`Ambiguous Pi session: ${sessionId}`);
   const [existing] = matches;
-  claim?.checkExisting(existing !== undefined);
-  if (existing) return { manager: sdk.SessionManager.open(existing.path, sessionRoot), fresh: false };
+  if (existing) return sdk.SessionManager.open(existing.path, sessionRoot);
   if (requireExisting) fail(`Pi session not found: ${sessionId}`);
-  return { manager: sdk.SessionManager.create(cwd, sessionRoot, { id: sessionId }), fresh: true };
-}
-
-function persistNewRpcSession(manager, sessionRoot, sessionId) {
-  const path = manager.getSessionFile();
-  const header = manager.getHeader();
-  if (!path || realpathSync(dirname(path)) !== realpathSync(sessionRoot) || header?.id !== sessionId) {
-    fail("Unexpected new Pi session destination");
-  }
-  const records = [header, ...manager.getEntries()];
-  writeFileSync(path, records.map((entry) => JSON.stringify(entry) + "\n").join(""), {
-    flag: "wx",
-    mode: 0o600,
-  });
-  manager.setSessionFile(path);
+  return sdk.SessionManager.create(cwd, sessionRoot, { id: sessionId });
 }
 
 function atomicWriteReceipt(path, sessionRoot, receipt) {
@@ -471,7 +454,7 @@ function warnSessionProviderRebound(sessionId, recorded, configuredProvider, con
   );
 }
 
-async function createControlledRuntime(rawOptions, claim, command) {
+export async function createControlledRuntime(rawOptions) {
   const sessionRoot = canonicalDirectory(rawOptions.sessionRoot, "sessionRoot");
   const sessionId = requireString(rawOptions.sessionId, "sessionId");
   const requireExistingSession = rawOptions.requireExistingSession === true;
@@ -483,7 +466,6 @@ async function createControlledRuntime(rawOptions, claim, command) {
   }
   let initial = true;
   const createRuntime = async ({ cwd, sessionManager, sessionStartEvent }) => {
-    if (claim?.snapshot && sessionManager.getSessionId() !== sessionId) throw modelFailure("MODEL_RESUME_MISMATCH", "resume", "binding-changed");
     const controlled = await createControlledPiResourceLoader({ ...rawOptions, cwd });
     const sdk = controlled.sdk;
     const extensionErrors = controlled.loader.getExtensions().errors;
@@ -505,7 +487,6 @@ async function createControlledRuntime(rawOptions, claim, command) {
       retry: { maxRetries: 0, provider: { maxRetries: 0 } },
     });
     registerModelDefinitions(modelRuntime, rawOptions.modelDefinitions);
-    if (claim?.snapshot) boundModelRuntime(modelRuntime, modelProvider, modelId, rawOptions.modelDefinitions[modelProvider]);
     // The agent's current configuration is the launch's explicit selection,
     // else the native root's settings default.  A resumed session may record
     // a different vendor (the production case: settings deepseek, session
@@ -520,8 +501,8 @@ async function createControlledRuntime(rawOptions, claim, command) {
       configuredProvider !== undefined &&
       configuredModel !== undefined &&
       (recorded.provider !== configuredProvider || recorded.modelId !== configuredModel);
-    if (rebound && (claim?.snapshot || rawOptions.logicalModelBinding === true)) {
-      throw modelFailure("MODEL_RESUME_MISMATCH", "resume", "binding-changed");
+    if (rebound && rawOptions.logicalModelBinding === true) {
+      fail("the session was recorded with another model", "MODEL_RESUME_MISMATCH");
     }
     if (rebound) {
       warnSessionProviderRebound(sessionId, recorded, configuredProvider, configuredModel);
@@ -554,14 +535,7 @@ async function createControlledRuntime(rawOptions, claim, command) {
     });
     try {
       const receipt = controlled.receiptForSystemPrompt(created.session.systemPrompt);
-      if (initial && command === "run-rpc" && opened.fresh) {
-        persistNewRpcSession(sessionManager, sessionRoot, sessionId);
-      }
-      if (claim?.snapshot) claim.writeReceipt(receipt);
-      else {
-        atomicWriteReceipt(receiptPath, sessionRoot, receipt);
-        claim?.writeReceipt(receipt);
-      }
+      atomicWriteReceipt(receiptPath, sessionRoot, receipt);
       if (rebound) sessionManager.appendModelChange(configuredProvider, configuredModel);
       if (initial) {
         const sessionName = optionalString(rawOptions.sessionName, "sessionName");
@@ -569,62 +543,40 @@ async function createControlledRuntime(rawOptions, claim, command) {
         initial = false;
       }
     } catch (error) {
-      try {
-        await created.session.abort();
-        await created.session.dispose();
-      } catch (cleanupError) {
-        claim?.retain();
-        throw cleanupError;
-      }
+      await created.session.abort();
+      await created.session.dispose();
       throw error;
     }
     return { ...created, services, diagnostics: [] };
   };
   const options = validateOptions(rawOptions);
   const sdk = await import(pathToFileURL(join(options.piPackageRoot, "dist", "index.js")).href);
-  const opened = await openOrCreateSession(
-    sdk,
-    options.cwd,
-    sessionRoot,
-    sessionId,
-    requireExistingSession,
-    claim,
-    command === 'run-tui' && requireExistingSession,
-  );
+  const manager = await openOrCreateSession(sdk, options.cwd, sessionRoot, sessionId, requireExistingSession);
   return sdk.createAgentSessionRuntime(createRuntime, {
     cwd: options.cwd,
     agentDir: options.nativeRoot,
-    sessionManager: opened.manager,
+    sessionManager: manager,
   });
 }
 
-async function runControlledMode(command, options) {
-  const claim = admitModelSession(command, options);
-  const lifetime = guardModelSession(claim);
+async function runTerminal(options) {
   let runtime;
   try {
-    runtime = await createControlledRuntime(options, claim, command);
-    await lifetime.attach(runtime);
+    runtime = await createControlledRuntime(options);
     const sdk = await import(pathToFileURL(join(canonicalDirectory(options.piPackageRoot, "piPackageRoot"), "dist", "index.js")).href);
-    if (command === "run-rpc") await sdk.runRpcMode(runtime);
-    else {
-      const interactive = new sdk.InteractiveMode(runtime, {
-        initialMessage: optionalString(options.initialMessage, "initialMessage"),
-      });
-      await interactive.run();
-    }
+    const interactive = new sdk.InteractiveMode(runtime, {
+      initialMessage: optionalString(options.initialMessage, "initialMessage"),
+    });
+    await interactive.run();
   } finally {
-    try {
-      if (runtime) await runtime.dispose();
-      else claim?.release();
-    } finally { lifetime.close(); }
+    if (runtime) await runtime.dispose();
   }
 }
 
 async function main() {
   const [command, payload, ...rest] = process.argv.slice(2);
-  if (!new Set(["probe", "run-rpc", "run-tui"]).has(command) || payload === undefined || rest.length !== 0) {
-    fail("usage: node pi_controlled_loader.mjs <probe|run-rpc|run-tui> '<json>'");
+  if (!new Set(["probe", "run-tui"]).has(command) || payload === undefined || rest.length !== 0) {
+    fail("usage: node pi_controlled_loader.mjs <probe|run-tui> '<json>'");
   }
   let options;
   try {
@@ -637,7 +589,7 @@ async function main() {
     process.stdout.write(`${JSON.stringify(await controlled.receipt())}\n`);
     return;
   }
-  await runControlledMode(command, options);
+  await runTerminal(options);
 }
 
 function isMainModule() {
@@ -654,9 +606,8 @@ function isMainModule() {
 
 if (isMainModule()) {
   main().catch((error) => {
-    if (new Set(["MODEL_UNAVAILABLE", "MODEL_RESUME_MISMATCH", "MODEL_SESSION_BUSY", "MODEL_COMBINATION_UNSUPPORTED", "MODEL_AUTH_UNAVAILABLE"]).has(error.code)) {
+    if (new Set(["MODEL_UNAVAILABLE", "MODEL_RESUME_MISMATCH"]).has(error.code)) {
       process.stderr.write(`MOBE_PI_START_FAILURE:${error.code}\n`);
-      if (error.phase && error.reason) process.stderr.write(`${error.phase}/${error.reason}\n`);
       process.exitCode = 1;
       return;
     }

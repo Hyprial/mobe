@@ -94,31 +94,60 @@ class _WorkerSnapshotMixin:
         rows = snapshot.run_states if snapshot is not None else self._cell_run_state_rows()
         return {"runState": rows[actor]} if actor in rows else {}
 
+    def _member_start_failure(self, agent, snapshot, failures):
+        """The refused start to show on the Agent row, and the stored member it belongs to."""
+
+        entry = self._harness_entry_member(agent)
+        if entry is not None and entry not in (agent.uri, agent.actor):
+            row = failures.get(self._agent_address(f"{agent.actor}@{entry}", agent.owner))
+            if row is not None:
+                desired = snapshot.desired or self.desired_state.load()
+                stored = next((spec for spec in desired.harnesses
+                               if spec.name == agent.actor and spec.member == entry), None)
+                return row, stored
+        return failures.get(agent.uri), None
+
     def _startup_failure_field(self, agent):
+        token, refusal = getattr(self, "_refused_starts", {}).get(agent.actor, (None, None))
+        if refusal is not None and token == agent.entity_token:
+            return {"startupFailure": dict(refusal)}
         snapshot = self._current_worker_snapshot()
         if snapshot is None:
             return {}
-        row = getattr(snapshot, "start_failures", {}).get(agent.uri)
+        failures = getattr(snapshot, "start_failures", {})
+        if not failures:
+            return {}
+        row, stored = self._member_start_failure(agent, snapshot, failures)
         if row is None:
             return {}
         operation, error, failed_at = row
         target = operation.target
+        expected = (agent.cwd, agent.preferred_harness or agent.last_harness, agent.model, agent.provider)
+        if stored is not None:
+            expected = (stored.cwd, stored.harness, stored.model, stored.model_provider)
         if (operation.observed_entity_token != agent.entity_token
-                or target.harness.cwd != agent.cwd
-                or target.harness.harness != (agent.preferred_harness or agent.last_harness)
+                or (target.harness.cwd, target.harness.harness) != expected[:2]
                 or snapshot.start_models is None
                 or not snapshot.start_models.matches(self, agent, target.harness)):
             return {}
         if target.harness.model_binding is None and (
-                target.harness.model != agent.model
-                or target.harness.model_provider != agent.provider
+                (target.harness.model, target.harness.model_provider) != expected[2:]
         ):
             return {}
+        code = ipc_errors.HARNESS_START_FAILED
         message = "Harness did not become ready; check its configuration."
-        if "configured Pi model is unavailable" in error:
+        if ipc_errors.HARNESS_BINARY_MISSING in error:
+            code, message = ipc_errors.HARNESS_BINARY_MISSING, f"{target.harness.harness} was not found."
+        elif ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED in error:
+            code = ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED
+            message = "mobe does not pass keys or tokens to a terminal."
+        elif ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED in error:
+            code = ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED
+            message = "The terminal program cannot use the Agent's model provider."
+        elif "configured Pi model is unavailable" in error:
             message = "configured Pi model is unavailable; check the selected model configuration"
         return {"startupFailure": {"operationId": operation.operation_id,
-                "code": ipc_errors.HARNESS_START_FAILED, "message": message, "failedAtMs": failed_at}}
+                "code": code, "message": message, "failedAtMs": failed_at}}
 
     def _build_worker_status_snapshot(self) -> _WorkerStatusSnapshot:
         """One supervisor round trip + one desired-state load, as two tables.

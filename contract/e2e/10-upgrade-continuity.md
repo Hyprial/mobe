@@ -145,7 +145,7 @@ track and receipt rather than Git tags or `settings.json`.
     `mobe agent config rebind <session agent> --source <private copy of its config> --dry-run`
     passes the same quiescence proof a real rebind takes (KP-238). The copy has
     directories 700 and files 600, which rebind requires of every staging entry. Then
-    `mobe agent start --headless` starts it under a fresh daemon-minted session
+    `mobe agent start --json` starts it under a fresh daemon-minted session
     with the same id address.
 11. Drain both messages in FIFO order and restart to prove no replay. After
     restart, full-state reads wait at most 30 seconds on light

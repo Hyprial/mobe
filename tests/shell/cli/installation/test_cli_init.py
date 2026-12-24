@@ -844,7 +844,7 @@ def test_init_latency_independent_of_fleet_size(
                     {
                         "provider": "codex",
                         "name": f"c{index:02d}",
-                        "headless": True,
+                        "headless": False,
                         "args": [],
                         "ownership": "managed",
                     }

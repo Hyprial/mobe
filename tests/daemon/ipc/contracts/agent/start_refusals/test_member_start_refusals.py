@@ -39,7 +39,7 @@ def test_unknown_session_ref_is_refused_without_changing_the_agent(
     response = _wire_af_unix(
         app,
         "agent.start",
-        {"name": "worker", "harness": harness, "mode": "interactive", "cwd": str(work),
+        {"name": "worker", "harness": harness, "cwd": str(work),
          "sessionRef": "missing-native-session"},
     )
 
@@ -58,7 +58,7 @@ def test_resume_into_a_missing_agent_creates_nothing(app, pinned_binary, lifecyc
     response = _wire_af_unix(
         app,
         "agent.start",
-        {"name": "ghost", "harness": harness, "mode": "interactive", "cwd": str(work),
+        {"name": "ghost", "harness": harness, "cwd": str(work),
          "sessionRef": "missing-native-session"},
     )
 

@@ -102,7 +102,6 @@ _START_PARAMS = {
             **_STRING,
             "description": "The registered agent to start in the background.",
         },
-        "mode": {"type": "string", "enum": ["headless", "interactive"], "default": "headless"},
         "member": _STRING,
         "sessionRef": _STRING,
         "args": {"type": "array", "items": {"type": "string"}},
@@ -172,7 +171,6 @@ _START_RESULT = {
                 "merely accepted never claims it."
             ),
         },
-        "mode": {"const": "interactive"},
         "terminal": _STRING,
         "sessionRef": _STRING,
         "harnessHandover": _HANDOVER,
@@ -273,8 +271,8 @@ def _start_inherited_create_errors() -> tuple[MethodError, ...]:
     return tuple(
         replace(error, description=(
             "The harness member is already running or belongs to another Agent. "
-            "For a running headless member, the message names its harness and gives 'mobe agent stop <name>'. "
-            "For a running interactive member, it suggests 'mobe agent tui attach'. "
+            "For a running Jev member, the message names its harness and gives 'mobe agent stop <name>'. "
+            "For any other running member, it suggests 'mobe agent tui attach'. "
             "A harness-bound create refusal may supply the live binding. "
             "If Agent restoration also failed, data includes restoreError."
         )) if error.code == AgentAlreadyRunning.code else error
@@ -370,7 +368,7 @@ def _model_launch_errors() -> tuple[MethodError, ...]:
         "properties": {"lastError": {"type": "string"}, "phase": {"const": phase},
                        "reason": {"type": "string", "enum": list(reasons)}},
         "dependentRequired": {"phase": ["reason"], "reason": ["phase"]},
-    }, description="The Pi connection/session precondition refused this start without credential fallback.")
+    }, description="The saved model of this member refused the start; nothing started.")
         for code, (phase, reasons) in MODEL_START_FAILURES.items())
 
 
@@ -393,8 +391,8 @@ _START_ERRORS = _WRITE_ERRORS + (
     MethodError(
         ipc_errors.HARNESS_BINARY_MISSING,
         description=(
-            "The selected Claude, Codex or Pi executable was not found on the "
-            "daemon's PATH. Start was refused before Agent record or launch "
+            "The selected Claude, Codex, Pi or Agy executable, stored or on the "
+            "daemon's PATH, was not found. Start was refused before Agent record or launch "
             "intent mutation; no error data or private paths are exposed. "
             "Install the executable or fix the daemon launch environment."
         ),
@@ -411,7 +409,8 @@ _START_ERRORS = _WRITE_ERRORS + (
             "adapter start command instead."
         ),
     ),
-    MethodError(ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED, data_schema=_START_ERROR_DATA, description="Interactive launches require native authentication or a gateway without injected credentials."),
+    MethodError(ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED, data_schema=_START_ERROR_DATA, description="An Agent in a terminal cannot use a key that was entered directly; use Magpie or the program's own sign-in."),
+    MethodError(ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED, data_schema=_START_ERROR_DATA, description="The terminal program cannot use the Agent's model provider."),
     MethodError(ipc_errors.TERMINAL_STILL_FINISHING, data_schema=_START_ERROR_DATA, description="The previous member terminal is still exiting."),
     MethodError(ipc_errors.TERMINAL_HOST_UNAVAILABLE, data_schema=_START_ERROR_DATA, description="The private terminal host could not serve the launch."),
     MethodError(ipc_errors.TERMINAL_SOCKET_PATH_TOO_LONG, data_schema=_START_ERROR_DATA, description="The terminal socket path exceeds the platform limit."),

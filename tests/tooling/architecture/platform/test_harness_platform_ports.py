@@ -21,7 +21,6 @@ def test_process_fact_exports_are_the_single_native_objects():
 
 
 @pytest.mark.parametrize("source,name,label", [
-    ("agent_sdk/__init__.py", "_sdk_process_group", "Claude SDK"),
     ("codex/process.py", "_managed_process_group", "Codex app-server"),
 ])
 def test_windows_constructor_branches_use_the_canonical_port(source, name, label):
@@ -81,10 +80,3 @@ def test_codex_windows_launch_checks_the_native_ownership_predicate():
         ("job", ("codex",), {}),
         ("exec", ("codex",), {"creationflags": 512}),
     ]
-
-
-def test_sdk_windows_launch_checks_the_native_ownership_predicate():
-    tree = ast.parse((HARNESS_ADAPTERS / "agent_sdk/__init__.py").read_text())
-    checks = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "is_windows_owned_process_group"]
-    assert len(checks) == 1
-    assert ast.unparse(checks[0].args[0]) == "self._process_group"

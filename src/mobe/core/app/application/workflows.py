@@ -494,7 +494,7 @@ class _WorkflowSurfaceMixin:
                 except (TypeError, ValueError) as error:
                     raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from error
                 recipient = f"workflow-worker:{node.worker}"
-                capabilities = {"interactive": False}
+                capabilities = {"interactive": True}
             dispatch_gate(target=recipient, capabilities=capabilities, role=node.role,
                           first_output_eta=node.first_output_eta,
                           human_gates_declared=node.human_gates is not None,

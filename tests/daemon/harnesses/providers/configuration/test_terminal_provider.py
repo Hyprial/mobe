@@ -82,7 +82,7 @@ def test_a_refused_start_leaves_no_agent_and_no_launch_row(app, monkeypatch, opt
 
 def test_saved_arguments_are_refused_before_a_launch_row(app, tmp_path) -> None:
     app.agents.create("worker", harness_args={"claude": ("--model", "deepseek-flash")})
-    launch = {"provider": "claude", "name": "worker", "headless": False, "cwd": str(tmp_path)}
+    launch = {"provider": "claude", "name": "worker", "cwd": str(tmp_path)}
 
     with pytest.raises(DaemonRequestError) as refused:
         app._ipc_lifecycle_start("lifecycle.start", launch)
@@ -105,7 +105,7 @@ def test_a_start_without_a_request_handler_keeps_code_and_text(kind, code) -> No
 
 def _refusal(app, **options) -> str:
     with pytest.raises(DaemonRequestError) as refused:
-        start(app, mode="interactive", **options)
+        start(app, **options)
     raised = refused.value if refused.value.code != "DAEMON_ERROR" else refused.value.__context__
     assert isinstance(raised, TerminalProviderUnsupported)
     return str(raised)
@@ -135,9 +135,9 @@ def test_a_magpie_model_starts_an_agent_with_a_saved_deepseek(
     app.handle("agent.model.configure", {
         "name": "worker", "operationId": "choose", "expectedBindingRevision": 0,
         "expectedCellRevision": status["cell"]["revision"],
-        "configuration": {"harness": "claude", "model": "group/work", "mode": "interactive"},
+        "configuration": {"harness": "claude", "model": "group/work"},
     }, _trusted_message_origin="ipc")
-    assert start(app, harness="claude", mode="interactive")["running"] is True
+    assert start(app, harness="claude")["running"] is True
 
     (spec,) = launched
     assert (spec.model, spec.model_provider) == ("group/work", None) and spec.model_binding is not None
@@ -150,7 +150,7 @@ def test_the_named_command_goes_back_to_claudes_own_sign_in_for_good(app, pinned
     assert SIGN_IN in text and "args clear" not in text
     assert SIGN_IN in _refusal(app, harness="claude", model="sonnet")
 
-    assert start(app, harness="claude", mode="interactive", provider="anthropic", model="sonnet")["running"] is True
+    assert start(app, harness="claude", provider="anthropic", model="sonnet")["running"] is True
 
     assert [spec.model for spec in launched] == ["sonnet"]
     check_model_choice(HarnessLaunchSpec("claude", "worker", False), app.agents.get("worker"))
@@ -179,7 +179,7 @@ def test_the_way_out_is_for_the_refused_member(app, pinned_binary, harness, opti
 
         def refused(**member):
             with pytest.raises(DaemonRequestError) as error:
-                start(app, harness=harness, mode="interactive", **member)
+                start(app, harness=harness, **member)
             return str(error.value)
     else:
         def refused(**member):
@@ -209,7 +209,7 @@ def test_saved_agy_arguments_go_away_with_the_named_command(app, pinned_binary, 
     app.handle("agent.harness-args.clear", {"name": "worker", "harness": "agy", "expectedHarnessArgs": saved})
 
     assert app.agents.get("worker").args_for("agy") == ()
-    assert start(app, harness="agy", mode="interactive")["ok"] is True
+    assert start(app, harness="agy")["ok"] is True
 
 
 def test_the_provider_saved_with_a_claude_agent_counts(app) -> None:

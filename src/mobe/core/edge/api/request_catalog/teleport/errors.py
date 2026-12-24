@@ -76,7 +76,7 @@ _DESCRIPTIONS = {
     "TELEPORT_DIGEST_MISMATCH": "The target found the bundle damaged or inconsistent; the source was restored.",
     "TELEPORT_AGENT_EXISTS": "The target already has an agent with this name; the source is unchanged.",
     "TELEPORT_ROUTINE_CONFLICT": "The target already has a routine with a migrating name; the source is unchanged.",
-    "TELEPORT_RUNTIME_UNSUPPORTED": "The agent or the target cannot take part in a teleport (no home, not headless, unsupported harness, pinned adapter, cwd outside the home); nothing changed.",
+    "TELEPORT_RUNTIME_UNSUPPORTED": "The agent or the target cannot take part in a teleport (Agents in a terminal cannot move yet, no home, unsupported harness, pinned adapter, cwd outside the home); nothing changed.",
     "TELEPORT_OWNER_MISMATCH": "The target daemon belongs to another owner; the source is unchanged.",
     "TELEPORT_STRICT_RESUME_FAILED": "The target could not resume the session; the target was cleaned up and the source restored.",
     "TELEPORT_IN_FLIGHT_TIMEOUT": "A routine of the agent still had work in flight; the source was restored.",

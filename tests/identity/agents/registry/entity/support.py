@@ -285,7 +285,7 @@ def start_headless(app: DaemonApplication, harness: str, name: str) -> dict[str,
 
     return app._ipc_lifecycle_start(  # noqa: SLF001
         "lifecycle.start",
-        {"provider": harness, "name": name, "headless": True, "cwd": "/work"},
+        {"provider": harness, "name": name, "headless": False, "cwd": "/work"},
     )
 
 

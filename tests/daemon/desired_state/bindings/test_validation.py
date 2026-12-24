@@ -13,9 +13,8 @@ from .test_transactions import candidate, prepare
         {"model": " hy4-flash"},
         {"model": ""},
         {"apiKey": "never-store"},
-        {"configRevision": True},
-        {"nativeAuthRef": "extra"},
-        {"authKind": "unknown"},
+        {"schemaVersion": True},
+        {"authKind": "connection"},
         {"intentDigest": "not-digest"},
     ],
 )
@@ -88,7 +87,7 @@ def test_optional_snapshot_column_does_not_repeat_ghost_resolution(
         }
 
 
-@pytest.mark.parametrize("field", ["authKind", "harness", "mode"])
+@pytest.mark.parametrize("field", ["harness", "model"])
 def test_non_scalar_discriminator_is_a_safe_configuration_error(tmp_path, field):
     store = DesiredStateStore(tmp_path / "desired-state.json")
     with pytest.raises(DesiredStateError, match="invalid-connection"):
@@ -117,7 +116,7 @@ def test_inconsistent_operation_authority_refused_before_mutation(tmp_path, dama
             db.execute("DELETE FROM model_bindings")
         else:
             from mobe.core.runtime.agent.desired_state.bindings.models import (
-                Configuration,
+                LogicalConfiguration,
                 Operation,
                 request_digest,
             )
@@ -125,7 +124,7 @@ def test_inconsistent_operation_authority_refused_before_mutation(tmp_path, dama
                 insert_operation,
             )
 
-            config = Configuration.from_json(candidate())
+            config = LogicalConfiguration.from_json(candidate())
             insert_operation(
                 db,
                 Operation(

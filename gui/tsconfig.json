@@ -17,5 +17,5 @@
     "skipLibCheck": true,
     "types": ["node", "vite/client", "vitest/globals", "@testing-library/jest-dom/vitest"]
   },
-  "include": ["src", "tests", "contract-mock", "vite.config.ts", "vitest.config.ts"]
+  "include": ["src", "tests", "contract-mock", "vite.config.ts", "install-links.ts", "vitest.config.ts"]
 }

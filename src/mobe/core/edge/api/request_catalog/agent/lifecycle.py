@@ -38,7 +38,7 @@ Decision record (GUI v1 agents line, implBc, 2026-11-02)
 
 Decision record (implB2, 2026-11-02; codex-daemon-request REWORK of PR #2270)
 - ``agent.start`` is registered again with its real background-start handler:
-  the CLI's fresh-headless orchestration (create-on-start through the
+  the CLI's background-start orchestration (create-on-start through the
   registered ``agent.create`` authority, ``_refuse_if_running``, durable
   launch intent from desired state, the ``_ipc_lifecycle_start`` funnel with
   its registered-args merge, custody and readiness observation) moved into
@@ -235,13 +235,6 @@ _CREATE_PARAMS = {
                 "A non-empty string harness also ensures/spawns that harness "
                 "after the identity exists; anything else creates the "
                 "identity only."
-            ),
-        },
-        "runtime": {
-            **_COMPAT_VALUE,
-            "description": (
-                "The legacy interactive marker; every other value is the "
-                "headless runtime."
             ),
         },
         "cwd": {

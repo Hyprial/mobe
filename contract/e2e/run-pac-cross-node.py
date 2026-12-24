@@ -122,7 +122,7 @@ def main():
             "--cwd", str(workspace), "--json",
         )
         executor.command(
-            "agent", "start", "codex", "--name", "borrowed", "--headless", "--json"
+            "agent", "start", "codex", "--name", "borrowed", "--json"
         )
         actor = agent_uri(executor, "borrowed")
         manual_workspace = root / "manual-workspace"
@@ -135,7 +135,7 @@ def main():
         (executor.root / "complete-actors").write_text(manual + "\n")
         started_manual = executor.command(
             "agent", "start", "codex", "--name", "manual",
-            "--cwd", str(manual_workspace), "--headless", "--json",
+            "--cwd", str(manual_workspace), "--json",
         )
         assert started_manual.get("ok") is True, started_manual
         session = manual_session(executor.root, manual)

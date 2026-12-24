@@ -40,7 +40,7 @@ class Desk:
 
     def report(self, row, state, **fields):
         self.server.emit_status(row.ref, {"state": state, **fields})
-        _wait_until(lambda: self.supervisor.member_records()[KEY].status.state == state)
+        _wait_until(lambda: getattr(self.supervisor.member_records()[KEY].status, "state", None) == state)
 
     def tries(self):
         return [frame["params"] for frame in self.server.frames if frame["method"] == "terminal.send"]
@@ -254,7 +254,7 @@ def _members(tmp_path, rows, unread, start, entries=None):
 
 
 def _start_of(name, member=None):
-    return {"name": name, "member": member or name, "harness": "claude", "mode": "interactive"}
+    return {"name": name, "member": member or name, "harness": "claude"}
 
 
 def test_daemon_start_wakes_an_ended_agent_with_unread_messages(tmp_path):

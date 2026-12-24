@@ -206,11 +206,6 @@ def test_shared_renderer_belongs_to_inbox_batch_module() -> None:
     assert "inbox-batch-v1" in renderer
     assert "BEGIN UNTRUSTED MESSAGE DATA" in renderer
 
-    old_carrier = _source(
-        "src/mobe/core/runtime/harness/carrier/contract.py"
-    )
-    assert "def render_injection" not in old_carrier
-
 
 def test_wire_contract_and_managed_skill_publish_the_batch_shape() -> None:
     wire = _source("contract/wire/inbox-batch-v1.md")

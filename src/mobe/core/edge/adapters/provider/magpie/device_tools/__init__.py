@@ -75,8 +75,6 @@ def read(executable, *args):
 
 
 def compatibility(tool, version):
-    if tool == "pi":
-        return "supported" if version in ("0.85.1", "1.2.0", "1.3.0", "1.11.0") else "unsupported"
     if tool == "magpie":
         if tuple(map(int, version.split("."))) < (0, 1, 5692):
             return "unsupported"

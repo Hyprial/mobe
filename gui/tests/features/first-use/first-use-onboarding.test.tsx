@@ -447,10 +447,12 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
     const metadata = new DOMParser().parseFromString(source, 'text/html');
     const links = [...metadata.head.querySelectorAll<HTMLLinkElement>('link[rel="help"][id^="pi-"]')];
     const tools = [...metadata.head.querySelectorAll<HTMLLinkElement>('link[rel="help"][id^="tool-"]')];
-    expect(tools.map(link => [link.id, new URL(link.href).origin])).toEqual([
-      ['tool-magpie', 'https://usemagpie.ai'], ['tool-codex', 'https://github.com'],
-      ['tool-claude', 'https://code.claude.com'], ['tool-pi', 'https://pi.dev'],
-      ['tool-agy', 'https://antigravity.google'],
+    expect(tools.map(link => [link.id, new URL(link.href).origin])).toEqual([['tool-magpie', 'https://usemagpie.ai']]);
+    const pages = JSON.parse(readFileSync(
+      resolve(import.meta.dirname, '../../../../src/mobe/error/install_pages.json'), 'utf8')) as Record<string, string>;
+    expect(Object.entries(pages).map(([tool, href]) => [tool, new URL(href).origin])).toEqual([
+      ['claude', 'https://code.claude.com'], ['codex', 'https://github.com'],
+      ['pi', 'https://pi.dev'], ['agy', 'https://antigravity.google'],
     ]);
     expect(links.map(link => new URL(link.href).host)).toEqual(['pi.dev', 'docs.pi.dev']);
     document.head.append(...links);

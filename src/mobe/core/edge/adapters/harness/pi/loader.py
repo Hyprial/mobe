@@ -55,11 +55,9 @@ import subprocess
 from hashlib import sha256
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Iterator, Literal, Mapping
+from typing import TYPE_CHECKING, Any, Iterator, Mapping
 
 from mobe.core.runtime.ports.interface import pi_model_definitions
-from .bindings import PiModelBinding, validated_snapshot
-from .bindings.launch import bind_launch
 from mobe.kernel import HarnessLaunchSpec, find_npm_package_root, git_subprocess_environment, node_of_managed_package
 from mobe.kernel import ipc_errors
 from mobe.kernel import path_is_reparse
@@ -206,33 +204,6 @@ class PiSessionLoadProof:
         return cls(system_prompt_digest, tuple(digests))
 
 
-#: Highest pi package version this tree carries evidence for.
-#:
-#: Allen 2026-10-18 ruled the guard should admit a *range* instead of a
-#: single build: the P23-pi capability arms were re-run against the installed
-#: pi 1.3.0 and all thirteen pass (the only failure before the ruling was the
-#: equality pin itself, not a behaviour).  Raising this constant is the one
-#: place a future pi upgrade must be recorded -- the capability arms stay as
-#: they are, so a version beyond this value still fails loudly.
-PI_SUPPORTED_MAX_VERSION = "1.11.0"
-
-
-def _version_parts(value: str) -> tuple[int, ...]:
-    """Numeric parts of a dotted version, ignoring any non-numeric suffix."""
-
-    parts: list[int] = []
-    for chunk in value.split("."):
-        digits = "".join(char for char in chunk if char.isdigit())
-        parts.append(int(digits) if digits else 0)
-    return tuple(parts)
-
-
-def pi_version_supported(version: str) -> bool:
-    """Whether ``version`` is within the proven range (<= max supported)."""
-
-    return _version_parts(version) <= _version_parts(PI_SUPPORTED_MAX_VERSION)
-
-
 @dataclass(frozen=True, slots=True)
 class PiLoaderReceipt:
     pi_package_version: str
@@ -246,7 +217,6 @@ class PiLoaderReceipt:
     skills: tuple[PiLoadedSkill, ...]
     effective_settings: PiEffectiveSettings
     session_proof: PiSessionLoadProof
-    model_binding: Mapping[str, object] | None = None
 
     @classmethod
     def from_json(cls, value: object) -> "PiLoaderReceipt":
@@ -267,7 +237,7 @@ class PiLoaderReceipt:
                 "skills",
                 "effectiveSettings",
                 "sessionProof",
-            } | ({"modelBinding"} if "modelBinding" in value else set()),
+            },
             "pi loader receipt",
         )
         if value["schema"] != PI_LOADER_RECEIPT_SCHEMA:
@@ -299,7 +269,6 @@ class PiLoaderReceipt:
                 value["effectiveSettings"]
             ),
             session_proof=PiSessionLoadProof.from_json(value["sessionProof"]),
-            model_binding=validated_snapshot(value["modelBinding"]) if "modelBinding" in value else None,
         )
 
     @classmethod
@@ -545,16 +514,12 @@ def _pi_recovery_command(
     name: str | None,
     cwd: str,
     runtime_args: tuple[str, ...],
-    headless: bool,
     model_provider: str | None,
     model: str | None,
     session_ref: str | None,
     json_output: bool,
 ) -> str:
-    argv = ["mobe", "agent", "start", "pi", "--name", name or "<agent-name>"]
-    if headless:
-        argv.append("--headless")
-    argv.extend(("--cwd", cwd))
+    argv = ["mobe", "agent", "start", "pi", "--name", name or "<agent-name>", "--cwd", cwd]
     if model_provider is not None:
         argv.extend(("--provider", model_provider))
     if model is not None:
@@ -605,7 +570,6 @@ def resolve_approved_pi_project(
     runtime_args: tuple[str, ...],
     own_workspace: Path | None = None,
     command_name: str | None = None,
-    command_headless: bool = True,
     command_model_provider: str | None = None,
     command_model: str | None = None,
     command_session_ref: str | None = None,
@@ -628,7 +592,6 @@ def resolve_approved_pi_project(
             name=command_name,
             cwd=("/absolute/path/to/git-working-tree" if git_cwd else cwd),
             runtime_args=runtime_args,
-            headless=command_headless,
             model_provider=command_model_provider,
             model=command_model,
             session_ref=command_session_ref,
@@ -649,7 +612,7 @@ def resolve_approved_pi_project(
         )
     if not approved:
         raise PiProjectTrustError(
-            "Pi P2 headless launch requires explicit --approve trust. "
+            "Pi P2 launch requires explicit --approve trust. "
             f"Run: `{recovery_command()}`."
         )
     resolved_cwd = Path(cwd).resolve(strict=True)
@@ -703,45 +666,43 @@ def _tui_model_option(options: Mapping[str, str | None], option: str, explicit: 
 
 
 def approved_pi_project_from_spec(
-    context: AgentRuntimeContext, spec: HarnessLaunchSpec, *, headless: bool
+    context: AgentRuntimeContext, spec: HarnessLaunchSpec
 ) -> PiProjectTrustReceipt:
     """Judge the folder of *spec* by the approval *spec* itself holds."""
 
     return resolve_approved_pi_project(
         cwd=spec.cwd, runtime_args=spec.args, own_workspace=context.roots.workspace_root,
-        command_name=spec.name, command_headless=headless, command_model_provider=spec.model_provider,
+        command_name=spec.name, command_model_provider=spec.model_provider,
         command_model=spec.model, command_session_ref=spec.session_ref,
     )
 
 
 def pi_sdk_launch_from_spec(
-    context: AgentRuntimeContext, spec: HarnessLaunchSpec, *, mode: Literal["rpc", "tui"],
+    context: AgentRuntimeContext, spec: HarnessLaunchSpec, *,
     session_id: str, require_existing_session: bool, command: tuple[str, ...],
     environment: Mapping[str, str], additional_extension_paths: tuple[Path, ...],
     trust: PiProjectTrustReceipt | None = None, model_environment: Mapping[str, str] | None = None,
-    model_binding: PiModelBinding | None = None, additional_skill_paths: tuple[Path, ...] = (),
+    additional_skill_paths: tuple[Path, ...] = (),
     append_system_prompt: tuple[str, ...] = (), session_name: str | None = None, gateway_launch=None,
 ) -> PiSdkLaunch:
     """Prepare a controlled P2 launch from the admitted spec and its original approval inputs."""
-    model_provider, model = spec.model_provider, spec.model
-    if mode == "tui":
-        options = dict(_pi_runtime_options(spec.args))
-        model_provider = _tui_model_option(options, "--provider", model_provider)
-        model = _tui_model_option(options, "--model", model)
+    options = dict(_pi_runtime_options(spec.args))
+    model_provider = _tui_model_option(options, "--provider", spec.model_provider)
+    model = _tui_model_option(options, "--model", spec.model)
     if trust is None:
-        trust = approved_pi_project_from_spec(context, spec, headless=mode == "rpc")
+        trust = approved_pi_project_from_spec(context, spec)
     roots = None
     if gateway_launch is not None:
         from .interface.gateway import gateway_roots
-        if model_binding is not None or model_provider is not None or model != spec.model:
+        if model_provider is not None or model != spec.model:
             raise ValueError('Pi model options conflict with the logical binding')
         roots = gateway_roots(spec, gateway_launch)
         model_provider = 'magpie'
     package_root = find_pi_package_root(command, environment)
     return pi_sdk_launch_from_runtime_context(
-        context, gateway_roots=roots, trust=trust, mode=mode, session_id=session_id, require_existing_session=require_existing_session,
+        context, gateway_roots=roots, trust=trust, session_id=session_id, require_existing_session=require_existing_session,
         pi_package_root=package_root, node=node_of_managed_package(package_root) or "node", model_provider=model_provider, model=model,
-        model_environment=model_environment, model_binding=model_binding, additional_extension_paths=additional_extension_paths,
+        model_environment=model_environment, additional_extension_paths=additional_extension_paths,
         additional_skill_paths=additional_skill_paths, append_system_prompt=append_system_prompt,
         session_name=session_name,
     )
@@ -752,7 +713,6 @@ def pi_sdk_launch_from_runtime_context(
     *,
     gateway_roots: tuple[Path, Path] | None = None,
     trust: PiProjectTrustReceipt,
-    mode: Literal["rpc", "tui"],
     session_id: str,
     require_existing_session: bool = False,
     pi_package_root: Path,
@@ -765,7 +725,6 @@ def pi_sdk_launch_from_runtime_context(
     append_system_prompt: tuple[str, ...] = (),
     session_name: str | None = None,
     initial_message: str | None = None,
-    model_binding: PiModelBinding | None = None,
 ) -> PiSdkLaunch:
     """Use the admitted native state or the member's isolated gateway state."""
 
@@ -779,7 +738,6 @@ def pi_sdk_launch_from_runtime_context(
         session_root=sessions,
         environment=environment,
         trust=trust,
-        mode=mode,
         session_id=session_id,
         require_existing_session=require_existing_session,
         pi_package_root=pi_package_root,
@@ -792,8 +750,7 @@ def pi_sdk_launch_from_runtime_context(
         append_system_prompt=append_system_prompt,
         session_name=session_name,
         initial_message=initial_message,
-        model_binding=model_binding,
-        agent_home=context.roots.agent_home, logical_model_binding=gateway_roots is not None,
+        logical_model_binding=gateway_roots is not None,
     )
 
 
@@ -801,7 +758,6 @@ def pi_sdk_launch_from_public_projection(
     projection: Mapping[str, object],
     *,
     trust: PiProjectTrustReceipt,
-    mode: Literal["rpc", "tui"],
     session_id: str,
     require_existing_session: bool = False,
     pi_package_root: Path,
@@ -831,7 +787,6 @@ def pi_sdk_launch_from_public_projection(
         session_root=projection.get("sessionRoot"),
         environment=environment,
         trust=trust,
-        mode=mode,
         session_id=session_id,
         require_existing_session=require_existing_session,
         pi_package_root=pi_package_root,
@@ -854,7 +809,6 @@ def _pi_sdk_launch(
     session_root: object,
     environment: Mapping[str, str],
     trust: PiProjectTrustReceipt,
-    mode: Literal["rpc", "tui"],
     session_id: str,
     require_existing_session: bool,
     pi_package_root: Path,
@@ -867,15 +821,12 @@ def _pi_sdk_launch(
     append_system_prompt: tuple[str, ...],
     session_name: str | None,
     initial_message: str | None,
-    model_binding: PiModelBinding | None = None,
-    agent_home: Path | None = None,
     logical_model_binding: bool = False,
 ) -> PiSdkLaunch:
     if not session_id:
         raise ValueError("Pi session id must be non-empty")
     if (model_provider is None) != (model is None):
         raise ValueError("Pi model provider and model must be supplied together")
-    lexical_session_root = session_root
     projection_root = _runtime_root(projection_root, "Pi projection root")
     native_root = _runtime_root(native_root, "Pi native root")
     session_root = _runtime_root(session_root, "Pi session root")
@@ -928,16 +879,11 @@ def _pi_sdk_launch(
         payload["sessionName"] = session_name
     if initial_message is not None:
         payload["initialMessage"] = initial_message
-    if model_binding is not None:
-        if agent_home is None:
-            raise ValueError("model binding requires the trusted agent home")
-        bind_launch(payload, environment, binding=model_binding, agent_home=agent_home, mode=mode,
-                    session_root=lexical_session_root)
     return PiSdkLaunch(
         argv=(
             node,
             str(PI_CONTROLLED_LOADER),
-            f"run-{mode}",
+            "run-tui",
             json.dumps(payload, separators=(",", ":")),
         ),
         environment=environment,

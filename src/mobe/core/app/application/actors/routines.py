@@ -325,6 +325,7 @@ class _RoutinesMixin:
                     errorType=type(error).__name__,
                     detail=str(error),
                 )
+                self._report_routine_fault(routine, error)
                 continue
             if coordinator is not None:
                 self._log(
@@ -334,6 +335,23 @@ class _RoutinesMixin:
                     routine=routine["name"],
                     **coordinator,
                 )
+
+    def _report_routine_fault(self, routine: dict[str, object], error: Exception) -> None:
+        """Send the reason to the routine's escalation recipient, not only to the log.
+
+        The recipient may be on another device: only mobe's own refusals carry
+        their text; any other exception sends its type, the text stays in the log.
+        """
+        name = str(routine.get("name"))
+        code, detail = type(error).__name__, "the full error is in the mobe log on this machine"
+        if isinstance(error, DaemonRequestError):
+            code, detail = error.code, str(error)
+        try:
+            accepted = self._routine_service.report_fault(name=name, code=code, detail=detail)
+        except Exception as failure:  # noqa: BLE001 - a lost report must not stop the siblings
+            accepted, error = False, failure
+        if not accepted:
+            self._log("warn", "daemon", "routine.fault_report.unsent", routine=name, detail=str(error))
 
     def _ensure_added_routine_coordinator(self, routine: dict[str, object]) -> dict[str, object] | None:
         """Routine coordinator effect callback: ensure the produced actor for an added routine."""
@@ -402,14 +420,21 @@ class _RoutinesMixin:
                 raise DaemonRequestError("ROUTINE_COORDINATOR_UNAVAILABLE", str(error)) from error
             launch = {"harness": choice.harness, "model": choice.model, "provider": choice.provider}
         self._refuse_routine_launch_while_restoring()
-        launched = self._ipc_lifecycle_start("lifecycle.start", {
-            "provider": launch["harness"], "name": actor_name, "headless": True,
-            "nickname": marker, "model": launch.get("model"),
-            **({"modelProvider": launch["provider"]} if launch.get("provider") is not None else {}),
-            **({"cwd": launch["cwd"]} if launch.get("cwd") is not None else {}),
-            **({"args": launch["args"]} if launch.get("args") else {}),
-            "operationId": f"{marker}:start",
-        })
+        try:
+            launched = self._ipc_lifecycle_start("lifecycle.start", {
+                "provider": launch["harness"], "name": actor_name, "headless": False,
+                "nickname": marker, "model": launch.get("model"),
+                **({"modelProvider": launch["provider"]} if launch.get("provider") is not None else {}),
+                **({"cwd": launch["cwd"]} if launch.get("cwd") is not None else {}),
+                **({"args": launch["args"]} if launch.get("args") else {}),
+                "operationId": f"{marker}:start",
+            })
+        except DaemonRequestError as error:
+            if error.code != ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED:
+                raise
+            from .stored_agent_uris import saved_key_refusal
+
+            raise saved_key_refusal(actor_name) from error
         launched_actor = launched.get("actor") if isinstance(launched, dict) else None
         if not isinstance(launched_actor, str) or (
             self.routine_actor_key(launched_actor)
@@ -760,8 +785,7 @@ class _RoutinesMixin:
 
         Borrowed actors are resolve-or-reject.  A routine-owned ``produces``
         actor may not exist yet, so absent capabilities are observable but are
-        not guessed to be either interactive or headless, matching
-        :func:`dispatch_gate`.
+        not guessed, matching :func:`dispatch_gate`.
         """
 
         from mobe.core.domain.cells.user_agent.naming import refuse_user_agent_work

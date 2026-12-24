@@ -395,7 +395,7 @@ def test_agent_start_pins_the_harness_binary_into_the_launch(
     assert routed["accepted"] is True
     assert launched[0]["command"] == ["/fake/bin/codex"]
     assert launched[0]["provider"] == "codex"
-    assert launched[0]["headless"] is True
+    assert launched[0]["headless"] is False
 
 
 @pytest.mark.parametrize("harness", ["claude", "codex", "pi", "agy"])
@@ -413,7 +413,7 @@ def test_agent_start_refuses_a_missing_binary_before_mutating_the_agent(
     with pytest.raises(Exception) as refused:
         METHOD_REGISTRY.invoke(app, "agent.start", {"name": "w", "harness": harness})
     assert refused.value.code == "HARNESS_BINARY_MISSING"
-    assert "binary not found" in str(refused.value)
+    assert f"{harness} was not found" in str(refused.value)
     assert refused.value.data is None
     wire = _wire_af_unix(app, "agent.start", {"name": "w", "harness": harness})
     assert wire["error"]["code"] == "HARNESS_BINARY_MISSING"
@@ -624,7 +624,7 @@ def test_a_fenced_start_never_creates_a_record_early(app) -> None:
             {
                 "provider": "claude",
                 "name": "ghost",
-                "headless": True,
+                "headless": False,
                 "args": [],
                 "cwd": str(app.state_dir),
             },
@@ -677,7 +677,7 @@ def test_lifecycle_start_resolves_every_spelling_of_a_renamed_agent(app) -> None
                 {
                     "provider": "claude",
                     "name": spelling,
-                    "headless": True,
+                    "headless": False,
                     "args": [],
                     "cwd": str(app.state_dir),
                 },

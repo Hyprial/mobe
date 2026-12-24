@@ -79,7 +79,7 @@ def _provider(harness: str, name: str) -> dict[str, Any]:
     return {
         "provider": harness,
         "name": name,
-        "headless": True,
+        "headless": False,
         "args": [],
         "ownership": "managed",
     }

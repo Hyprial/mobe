@@ -11,9 +11,9 @@ from typing import ClassVar
 
 import pytest
 
-import mobe.core.runtime.harness.runtime.launcher as launcher_module
 import mobe.core.domain.cells.kinds.agent.config_rebind.service as rebind_service
 from mobe.core.app.application import DaemonApplication, DaemonRequestError
+from mobe.core.app.terminals.connector import MemberTerminalConnector
 from mobe.identity import (
     AgentConfig,
     agent_config_digest,
@@ -102,7 +102,8 @@ def _close_application(app: DaemonApplication) -> None:
 @pytest.fixture
 def application(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
     _StubPiProcess.instances = []
-    monkeypatch.setattr(launcher_module, "PiRpcProcess", _StubPiProcess)
+    monkeypatch.setattr(MemberTerminalConnector, "__call__", lambda connector, spec, channel, *_launch: _StubPiProcess(
+        spec, worker_channel=channel, runtime_launch_custody=connector.app._agent_runtime_launch_custody))
     app = _new_application(tmp_path)
     try:
         yield app
@@ -120,7 +121,7 @@ def _routine_projection(app: DaemonApplication, actor: str) -> tuple[object, ...
     )
 
 
-def test_rebind_repairs_malformed_c_real_headless_start_and_exact_rollback(
+def test_rebind_repairs_malformed_c_real_start_and_exact_rollback(
     application: DaemonApplication, tmp_path: Path
 ) -> None:
     app = application
@@ -142,7 +143,6 @@ def test_rebind_repairs_malformed_c_real_headless_start_and_exact_rollback(
     start = {
         "provider": "pi",
         "name": "manager",
-        "headless": True,
         "cwd": str(home / "workspace"),
     }
     with pytest.raises(DaemonRequestError) as failed:

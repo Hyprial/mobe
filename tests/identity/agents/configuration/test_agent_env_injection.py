@@ -8,9 +8,7 @@ for real: a child process is exec'd and observed, not mocked.
 
 from __future__ import annotations
 
-import asyncio
 import json
-import sys
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -22,7 +20,6 @@ from mobe.core.domain.cells.kinds.agent import AgentRegistry, SecretSource
 from mobe.core.runtime.agent.home.environment import (
     BASE_CHILD_ENVIRONMENT_NAMES,
     GENERATED_CHILD_ENVIRONMENT_NAMES,
-    ChildEnvironmentLaunch,
     build_complete_child_environment,
     compose_worker_child_launch,
     daemon_mobe_first,
@@ -32,7 +29,6 @@ from mobe.core.domain.cells.kinds.agent.runtime.secrets import SecretResolutionE
 from mobe.core.runtime.harness.worker_channel import WorkerChannel, build_worker_channel
 
 OLD, NEW = "old-owner", "new-owner"
-AMBIENT_SENTINEL = "P1BB1_AMBIENT_LEAK"
 
 
 def _channel(tmp_path: Path, *, actor: str = "agent:p1b:node:worker") -> WorkerChannel:
@@ -70,42 +66,6 @@ def _spec(**kwargs):
     return HarnessLaunchSpec(harness="pi", name="worker", headless=True, **kwargs)
 
 
-def _launch(channel: WorkerChannel, secrets=()) -> ChildEnvironmentLaunch:
-    environment = build_complete_child_environment(
-        base={"PATH": "/usr/bin:/bin", "HOME": "/Users/who"},
-        generated={
-            **channel.identity_environment(),
-            "MOBE_AGENT_DIR": "/opt/mobe/agents/worker",
-        },
-        secrets=secrets,
-    )
-    return ChildEnvironmentLaunch(
-        environment=environment,
-        actor=channel.actor,
-        grants=tuple(
-            (secret.grant.grant_id, secret.grant.revision) for secret in secrets
-        ),
-    )
-
-
-async def _reap(client) -> None:
-    """Close a spawned dummy client's transport so no pipe leaks the test."""
-
-    process = getattr(client, "_process", None)
-    if process is None:
-        return
-    for closer in (
-        lambda: process.transport.close(),
-        lambda: process.stdout and process.stdout.close(),
-        lambda: process.stderr and process.stderr.close(),
-        lambda: process.stdin and process.stdin.close(),
-    ):
-        try:
-            closer()
-        except Exception:
-            pass
-
-
 # ── L3: the three daemon-authority variables ──────────────────────────────────
 
 
@@ -137,160 +97,6 @@ def test_worker_pac_context_reads_daemon_machine_not_home_file(monkeypatch):
 
 
 # ── T03: complete replacement at the pi spawn seam ───────────────────────────
-
-
-def _client(tmp_path: Path, launch: ChildEnvironmentLaunch, *, actor="agent:p1b:node:worker"):
-    from mobe.core.edge.adapters.harness.pi.rpc_client import PiRpcClient
-
-    return PiRpcClient(
-        _spec(),
-        "sess-1",
-        command=(sys.executable, "-c", "pass"),
-        worker_channel=_channel(tmp_path, actor=actor),
-        complete_launch=launch,
-    )
-
-
-def test_spawn_environment_is_the_frozen_mapping_not_ambient(tmp_path, monkeypatch):
-    client = _client(tmp_path, _launch(_channel(tmp_path)))
-    monkeypatch.setenv(AMBIENT_SENTINEL, "leak")
-    monkeypatch.setenv("MOBE_OWNER", "spoofed-from-parent")
-    environment = client._spawn_environment()
-    assert AMBIENT_SENTINEL not in environment
-    assert environment["MOBE_OWNER"] == NEW  # daemon value, not the spoof
-    assert environment["MOBE_NODE_ID"] == "p1b-node"
-    assert environment["HOME"] == "/Users/who"
-    assert environment["MOBE_AGENT_DIR"] == "/opt/mobe/agents/worker"
-
-
-def test_legacy_env_without_complete_launch_still_merges_ambient(tmp_path, monkeypatch):
-    """The B2-remaining sites keep today's behaviour — pinned, not silently
-    changed by this slice."""
-
-    from mobe.core.edge.adapters.harness.pi.rpc_client import PiRpcClient
-
-    channel = _channel(tmp_path)
-    client = PiRpcClient(
-        _spec(), "sess-1", command=(sys.executable, "-c", "pass"),
-        worker_channel=channel,
-    )
-    monkeypatch.setenv(AMBIENT_SENTINEL, "leak")
-    environment = client._spawn_environment()
-    assert AMBIENT_SENTINEL in environment  # legacy mode, collected in B2
-
-
-def test_real_child_process_sees_exactly_the_complete_environment(
-    tmp_path, monkeypatch
-):
-    """The exec consumer, for real: a spawned child dumps its environment;
-    the dump equals the frozen mapping and contains no ambient sentinel."""
-
-    dump = tmp_path / "child-env.json"
-    channel = _channel(tmp_path)
-    launch = _launch(channel)
-    script = (
-        "import json,os;json.dump(dict(os.environ),open("
-        f"{str(dump)!r},'w'"
-        "))"
-    )
-    from mobe.core.edge.adapters.harness.pi.rpc_client import PiRpcClient
-
-    client = PiRpcClient(
-        _spec(), "sess-1",
-        command=(sys.executable, "-c", script),
-        worker_channel=channel,
-        complete_launch=launch,
-        startup_timeout_seconds=2.0,
-    )
-    monkeypatch.setenv(AMBIENT_SENTINEL, "leak")
-    monkeypatch.setenv("MOBE_OWNER", "spoofed-from-parent")
-
-    async def spawn():
-        try:
-            async with client:
-                await asyncio.sleep(0)
-        except Exception:
-            # The dummy command never answers the RPC handshake; the child
-            # exiting (or the probe failing) after the dump is expected.
-            pass
-        finally:
-            await _reap(client)
-
-    asyncio.run(asyncio.wait_for(spawn(), timeout=20))
-    observed = json.loads(dump.read_text(encoding="utf-8"))
-    # The frozen mapping arrives verbatim.  macOS posix_spawn additionally
-    # forces __CF_USER_TEXT_ENCODING and may set LC_CTYPE — platform facts
-    # of every spawn on this OS, not an ambient merge; they are the only
-    # keys allowed beyond the frozen set.
-    frozen = launch.environment.for_exec()
-    assert frozen.items() <= observed.items()
-    extras = set(observed) - set(frozen)
-    assert extras <= {"LC_CTYPE", "__CF_USER_TEXT_ENCODING"}
-    assert AMBIENT_SENTINEL not in observed
-    assert observed["MOBE_OWNER"] == NEW
-
-
-def test_completion_receipt_names_identity_and_revisions_only(tmp_path):
-    """§3.1.5: the receipt fires at spawn, naming actor + grant revisions;
-    secret VALUES never appear (T07)."""
-
-    from mobe.core.domain.cells.kinds.agent.runtime.secrets import SecretGrant
-
-    class _FakeSecrets:
-        def __init__(self) -> None:
-            self.grant = SecretGrant(
-                actor="worker",
-                entity_token="tok-1",
-                grant_id="deepseek",
-                source=SecretSource.USER_PROVIDER,
-                entry_id="deepseek.json",
-                field_name="key",
-                environment_names=("DEEPSEEK_API_KEY",),
-                revision=3,
-            )
-
-        def environment(self):
-            return {"DEEPSEEK_API_KEY": "SENTINEL-VALUE-X"}
-
-    launch = ChildEnvironmentLaunch(
-        environment=build_complete_child_environment(
-            base={"PATH": "/bin"},
-            generated=_channel(tmp_path).identity_environment(),
-            secrets=[_FakeSecrets()],  # type: ignore[list-item]
-        ),
-        actor="agent:p1b:node:worker",
-        grants=(("deepseek", 3),),
-    )
-    client = _client(tmp_path, launch)
-    events: list[tuple[str, dict]] = []
-    client._write_log = lambda event, **fields: events.append((event, dict(fields)))  # type: ignore[method-assign]
-
-    async def spawn():
-        try:
-            async with client:
-                await asyncio.sleep(0)
-        except Exception:
-            pass
-        finally:
-            await _reap(client)
-
-    asyncio.run(asyncio.wait_for(spawn(), timeout=20))
-    receipts = [fields for event, fields in events if event == "worker.environment.receipt"]
-    assert receipts, "receipt must fire once the process exists"
-    (receipt,) = receipts
-    assert receipt["actor"] == "agent:p1b:node:worker"
-    assert receipt["grants"] == [{"grantId": "deepseek", "revision": 3}]
-    assert "SENTINEL-VALUE-X" not in json.dumps(receipt)
-
-
-def test_resolver_success_alone_emits_no_receipt(tmp_path):
-    """The receipt is a spawn artifact: constructing the client (resolution
-    done, no process yet) emits nothing."""
-
-    client = _client(tmp_path, _launch(_channel(tmp_path)))
-    events: list[str] = []
-    client._write_log = lambda event, **fields: events.append(event)  # type: ignore[method-assign]
-    assert "worker.environment.receipt" not in events
 
 
 # ── T06 / T11: per-agent mapping and loud failures at the daemon seam ────────
@@ -476,16 +282,16 @@ def test_host_claude_executable_ignores_parent_and_logs_once(
     assert environment.get("MOBE_CLAUDE_EXECUTABLE") != "/untrusted/parent/claude"
     if discovered:
         assert environment["MOBE_CLAUDE_EXECUTABLE"] == discovered
-        expected = f"系统 claude 路径: {discovered}"
+        expected = [f"系统 claude 路径: {discovered}"]
     else:
         assert "MOBE_CLAUDE_EXECUTABLE" not in environment
-        expected = "系统 claude 未找到,回退 SDK bundled"
+        expected = []
     messages = [
         record.getMessage()
         for record in caplog.records
         if record.name == "mobe.core.runtime.agent.home.environment"
     ]
-    assert messages == [expected]
+    assert messages == expected
     assert "/untrusted/parent/claude" not in caplog.text
     assert "SENTINEL-ALPHA" not in caplog.text
 

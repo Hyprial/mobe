@@ -177,7 +177,7 @@ def deliver_entry(app: Any, entry: GroupEntry, state: GroupState, *, wake: bool,
         delivered += 1
         if wake:
             try:
-                app._wake_dormant_agent(agent.actor, reason="pending-work")
+                app._wake_dormant_agent(agent.actor, reason="pending-work", new_message=True)
             except Exception as error:  # noqa: BLE001 - restore and the scan wake it later
                 _log(app, "warn", "conversation.group_wake_failed", actor=str(agent.uri),
                      errorType=type(error).__name__)

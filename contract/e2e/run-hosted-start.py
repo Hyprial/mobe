@@ -213,7 +213,7 @@ class HostedPiScenario(base.Scenario):
                 actor = next(x for x in ps["agents"] if x["uri"] == expected)
                 assert {"hosted", "hostedBy"}.isdisjoint(actor) and actor["status"] != "offline", actor
                 base.write_json(self.root / f"identity-{turn}.json", {"row": row, "target": target, "psAgent": actor})
-            answer = self.cli("agent", "start", "pi", "--name", "worker", "--headless", "--cwd", str(workspace),
+            answer = self.cli("agent", "start", "pi", "--name", "worker", "--cwd", str(workspace),
                               "--provider", LOOPBACK_PROVIDER, "--model", LOOPBACK_MODEL, "--approve")
             assert answer.get("running") is True, answer
             started = next(row for row in self.cli("agent", "list")["agents"] if row.get("actor") == "worker")

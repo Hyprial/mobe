@@ -120,18 +120,21 @@ def test_resume_pins_incarnation_across_transcript_check(app, monkeypatch, recre
 
 
 @pytest.mark.parametrize("overrides", [False, True])
-def test_stopped_member_retains_its_own_settings_with_headless_default(
+def test_stopped_member_retains_its_own_settings(
     app, monkeypatch, overrides
 ):
     app.agents.create("worker")
-    for member in ("author", "editor"):
+    programs = {member: Path(app.state_dir) / member / "pi" for member in ("author", "editor")}
+    for member, program in programs.items():
+        program.parent.mkdir()
+        program.touch()
         app.desired_state.upsert_harness(
             HarnessLaunchSpec(
                 "pi",
                 "worker",
                 False,
                 member=member,
-                command=(f"/{member}/pi",),
+                command=(str(program),),
                 args=(member,),
                 cwd=str(app.state_dir),
                 session_ref=member,
@@ -158,10 +161,27 @@ def test_stopped_member_retains_its_own_settings_with_headless_default(
         "accepted": True,
         "sessionRef": "new" if overrides else "editor",
     }
-    assert launches[0]["headless"] is True
     assert launches[0]["args"] == ([] if overrides else ["editor"])
-    assert launches[0]["command"] == ["/editor/pi"]
+    assert launches[0]["command"] == [str(programs["editor"])]
     assert launches[0]["cwd"] == str(cwd if overrides else app.state_dir)
+
+
+@pytest.mark.parametrize("found", ["/elsewhere/pi", None])
+def test_a_saved_program_that_is_gone_is_looked_up_again(app, monkeypatch, found):
+    app.agents.create("worker")
+    app.desired_state.upsert_harness(HarnessLaunchSpec(
+        "pi", "worker", command=(str(Path(app.state_dir) / "gone" / "pi"),), cwd=str(app.state_dir), status="stopped",
+    ))
+    launches = []
+    monkeypatch.setattr(app, "_ipc_lifecycle_start", lambda _, params, **kwargs: launches.append(params) or {})
+    monkeypatch.setattr(shutil, "which", lambda name, **_kwargs: found)
+    if found is None:
+        with pytest.raises(DaemonRequestError) as refusal:
+            start(app)
+        assert refusal.value.code == ipc_errors.HARNESS_BINARY_MISSING and not launches
+    else:
+        start(app)
+        assert launches[0]["command"] == [found]
 
 
 def test_running_member_projection_is_scoped_to_member(app, monkeypatch):
@@ -225,10 +245,10 @@ def test_interactive_credentials_checked_before_mutation(app, monkeypatch, sourc
             )
     monkeypatch.setattr(app, "_ipc_lifecycle_start", lambda *args: {})
     if source in {"native", "gateway"}:
-        assert start(app, mode="interactive")["mode"] == "interactive"
+        assert start(app)["running"]
     else:
         with pytest.raises(DaemonRequestError) as refusal:
-            start(app, mode="interactive", model="changed")
+            start(app, model="changed")
         assert refusal.value.code == ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED
         assert app.agents.current("worker") == agent
         assert app.desired_state.load().harnesses == ()
@@ -244,7 +264,7 @@ def test_fresh_interactive_refuses_inherited_setup_token_before_create(app, tmp_
     monkeypatch.setattr(shutil, "which", lambda name: "/fake/claude")
     monkeypatch.setattr(app, "_ipc_lifecycle_start", lambda *args: {})
     with pytest.raises(DaemonRequestError) as refused:
-        start(app, harness="claude", mode="interactive", cwd=str(tmp_path / "work"))
+        start(app, harness="claude", cwd=str(tmp_path / "work"))
     assert refused.value.code == ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED
     assert app.agents.current("worker") is None
     assert not app.desired_state.load().harnesses
@@ -281,7 +301,7 @@ def test_terminal_finishing_blocks_until_that_member_exits(app, monkeypatch):
     assert start(app, member="editor")["running"]
 
 
-def test_headless_start_without_desired_row_waits_for_same_member_terminal_to_exit(app, monkeypatch):
+def test_start_without_desired_row_waits_for_same_member_terminal_to_exit(app, monkeypatch):
     from mobe.core.app.application.actors.agent_start import preflight
     from mobe.core.app.terminals import HcClient
     from mobe.core.app.terminals.supervisor.naming import member_terminal_labels
@@ -302,25 +322,25 @@ def test_headless_start_without_desired_row_waits_for_same_member_terminal_to_ex
         )
         assert not app.desired_state.load().harnesses
         with pytest.raises(DaemonRequestError) as denied:
-            start(app, member="editor", mode="headless", model="after")
+            start(app, member="editor", model="after")
         assert denied.value.code == ipc_errors.TERMINAL_STILL_FINISHING
         assert app.agents.current(agent.actor) == agent
         assert not app.desired_state.load().harnesses and not launches
         client.terminal_kill(draining.address)
         assert client.terminal_get(sibling.address).state == "live"
-        assert start(app, member="editor", mode="headless", model="after")["running"]
+        assert start(app, member="editor", model="after")["running"]
         assert len(launches) == 1
 
 
-@pytest.mark.parametrize("prior_headless", [None, True, False], ids=["no-row", "headless", "previous-interactive"])
-def test_headless_terminal_probe_depends_on_target_member_history(app, monkeypatch, prior_headless):
+@pytest.mark.parametrize("prior", [False, True], ids=["no-row", "ended-row"])
+def test_a_start_that_cannot_ask_the_terminal_host_is_refused(app, monkeypatch, prior):
     from mobe.core.app.application.actors.agent_start import preflight
     from mobe.core.app.terminals import HcTransportError
 
     agent = app.agents.create("worker")
-    if prior_headless is not None:
+    if prior:
         app.desired_state.upsert_harness(HarnessLaunchSpec(
-            "pi", agent.actor, prior_headless, member="editor", status="stopped",
+            "pi", agent.actor, member="editor", status="stopped",
         ))
     app.desired_state.upsert_harness(HarnessLaunchSpec(
         "pi", agent.actor, False, member="author", status="stopped",
@@ -335,29 +355,13 @@ def test_headless_terminal_probe_depends_on_target_member_history(app, monkeypat
         probes.append(path)
         raise HcTransportError()
 
-    def launch(_, params, *, retained_stopped_launch=None, exclude_stored_pi_approval=False):
-        launches.append((params, retained_stopped_launch, exclude_stored_pi_approval))
-        return {}
-
     monkeypatch.setattr(preflight, "HcClient", unavailable)
-    monkeypatch.setattr(app, "_ipc_lifecycle_start", launch)
-    if prior_headless is not False:
-        assert start(app, member="editor")["running"]
-        assert len(launches) == 1
-        params, retained, excluded = launches[0]
-        assert params["headless"] is True and params["member"] == "editor"
-        if prior_headless is None:
-            assert retained is None and excluded is False
-        else:
-            assert retained is not None and retained.status == "stopped" and retained.member == "editor"
-            assert retained.cwd is None and excluded is True
-        assert probes == []
-    else:
-        with pytest.raises(DaemonRequestError) as denied:
-            start(app, member="editor")
-        assert denied.value.code == ipc_errors.TERMINAL_HOST_UNAVAILABLE
-        assert launches == []
-        assert probes == [socket]
+    monkeypatch.setattr(app, "_ipc_lifecycle_start", lambda _, params, **kwargs: launches.append(params) or {})
+    with pytest.raises(DaemonRequestError) as denied:
+        start(app, member="editor")
+    assert denied.value.code == ipc_errors.TERMINAL_HOST_UNAVAILABLE
+    assert launches == []
+    assert probes == [socket]
 
 
 def test_socket_length_refusal_precedes_creation(app, monkeypatch):
@@ -365,7 +369,7 @@ def test_socket_length_refusal_precedes_creation(app, monkeypatch):
 
     monkeypatch.setattr(environment, "local_ipc_path_limit", lambda: 24)
     with pytest.raises(DaemonRequestError) as failure:
-        start(app, mode="interactive")
+        start(app)
     assert failure.value.code == ipc_errors.TERMINAL_SOCKET_PATH_TOO_LONG
     assert app.agents.current("worker") is None
     assert not app.desired_state.load().harnesses

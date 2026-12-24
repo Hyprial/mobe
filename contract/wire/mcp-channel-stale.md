@@ -1,5 +1,9 @@
 # MCP channel build skew (wire contract)
 
+Status (2026-12-25, #2464): the daemon no longer answers the carrier hello
+described here; see `../daemon-lifecycle/interactive-turn-refresh.md`. The
+section "Harness start failure" is still in force.
+
 A Claude interactive member keeps its stdio MCP channel process across a
 mobe daemon upgrade.  That process compiles the tool schema it advertises (for
 example whether `harness_send` has a required `summary`), so a long-lived

@@ -37,7 +37,6 @@ METHOD_REGISTRY_TYPE = "mobe.core.edge.api.request_catalog.registry.MethodRegist
 REGISTRY_INVOKE = f"{METHOD_REGISTRY_TYPE}.invoke"
 IMPORTED_RECEIVER_TYPES = {
     "mobe.core.edge.api.request_catalog.METHOD_REGISTRY": METHOD_REGISTRY_TYPE,
-    "mobe.core.edge.api.request_catalog.agent.member.REPORT_REGISTRY": METHOD_REGISTRY_TYPE,
 }
 REGISTRY_HANDLERS = frozenset(
     f"mobe.core.edge.api.request_catalog.{path}"

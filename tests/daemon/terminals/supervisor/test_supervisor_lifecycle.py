@@ -5,6 +5,7 @@ import time
 import pytest
 
 from mobe.core.app.terminals.acquisition.lock import HcLock, HcTargetSpec
+from mobe.core.app.terminals.client.protocol import HcStreamEvent
 from mobe.core.app.terminals.client.rpc import HcClient
 from mobe.core.app.terminals.supervisor.supervisor import PrivateCoreSupervisor
 from mobe.core.runtime.ports import MemberTerminalKey
@@ -182,6 +183,23 @@ def test_remove_and_new_terminal_are_serialized_across_idle_stop(tmp_path: Path)
         assert created
         assert server.stopped is False
         assert server._terminals[created[0].address].state == "live"
+    finally:
+        supervisor.close_for_daemon_shutdown()
+        server.close()
+
+
+@pytest.mark.parametrize("late", ["finished", "removed"])
+def test_a_late_event_of_a_removed_terminal_does_not_keep_an_idle_core(tmp_path: Path, late: str) -> None:
+    server = FakeHcServer(fake_hc_endpoint(tmp_path / "state" / "hc" / "core" / "hc.sock"))
+    supervisor = PrivateCoreSupervisor(tmp_path, lock=_lock(), active_launch_rows=[("a1", "m1")])
+    try:
+        terminal = supervisor.ensure_running_and_run_terminal(
+            ["claude"], agent_id="a1", member="m1", role="tui", spec_digest="d1"
+        )
+        supervisor._apply_event(HcStreamEvent(1, late, "t-gone", {}), supervisor._subscription)
+        supervisor.remove_terminal(terminal.address)
+        _wait_until(lambda: supervisor.snapshot().running is False)
+        assert server.stopped is True
     finally:
         supervisor.close_for_daemon_shutdown()
         server.close()

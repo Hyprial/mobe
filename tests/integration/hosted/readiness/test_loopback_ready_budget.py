@@ -157,9 +157,6 @@ def test_never_ready_exits_nonzero_with_diagnostics_and_cleanup(tmp_path: Path) 
         module.mobe_executable = lambda: "mobe-test"
         module._git_workspace = lambda path: None
         module._configure_agent = lambda *args: None
-        # The SDK pre-warm has its own tests (tests/integration/hosted/gate/);
-        # this budget test drives a stub daemon with no agent home.
-        module._prewarm_claude_sdk = lambda *args: 0.0
         module.FakeProvider = lambda **kwargs: nullcontext(provider)
         module.IsolatedDaemon = Daemon
         module.SCENARIOS = (module.Scenario("claude", "headless", "/v1/messages"),)

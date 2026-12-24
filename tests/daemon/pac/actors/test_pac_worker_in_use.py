@@ -1,19 +1,19 @@
-"""A workflow worker that a person is using is never reclaimed automatically.
+"""A workflow worker that is bound to a platform is never reclaimed automatically.
 
 R&D default (2026-10-18, pending Allen's ruling): an agent pinned to an
-adapter, or online with a registered interactive session, is left to a
-human.  Terminal cleanup parks it as ``worker_in_use`` attention without a
-stop, and PAC GC skips it as ``worker-in-use``.  The cleanup path drives the
-real graph authority and SQLite store; GC uses the real selector and agent
-registry.
+adapter is left to a human.  Terminal cleanup parks it as ``worker_in_use``
+attention without a stop, and PAC GC skips it as ``worker-in-use``.  The
+cleanup path drives the real graph authority and SQLite store; GC uses the
+real selector and agent registry.
+
+Decision (#2469, 2026-12-25): every worker runs in a terminal, so a running
+terminal member is no longer a sign that a person uses it.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-
-import pytest
 
 from mobe.core.domain.pac.actors.coordinator import RuntimeObservation
 from mobe.core.domain.pac.actors.daemon import DaemonActorRuntime
@@ -37,17 +37,14 @@ from tests.daemon.pac.lifecycle.test_pac_gc import (
 from tests.support.identity.cell_runtime import CellRuntimeApp
 
 
-@pytest.mark.parametrize("use", ["pinned", "interactive_online"])
-def test_cleanup_parks_an_in_use_worker_until_it_is_released(
-    tmp_path: Path, use: str
-) -> None:
+def test_cleanup_parks_an_in_use_worker_until_it_is_released(tmp_path: Path) -> None:
     authority, service, runtime, graph_id, actor = _managed(tmp_path)
     try:
         _started(authority, runtime, graph_id, actor)
         running = runtime.running[actor.actor_name]
         runtime.running[actor.actor_name] = RuntimeObservation(
             True, running.identity_marker, running.harness, None,
-            running.agent_entity_token, **{use: True},
+            running.agent_entity_token, pinned=True,
         )
         service.cancel(run_id=graph_id, actor=USER)
         assert authority.reconcile_actor(graph_id, actor.node_id).value == "accepted"
@@ -59,7 +56,7 @@ def test_cleanup_parks_an_in_use_worker_until_it_is_released(
             authority.database,
             lambda s: s.workflow_worker_cleanup_intents(graph_id),
         )[0]
-        assert use in intent["last_observation_json"]
+        assert "pinned" in intent["last_observation_json"]
 
         runtime.running[actor.actor_name] = running
         assert authority.reconcile_actor(graph_id, actor.node_id).value == "accepted"
@@ -78,7 +75,7 @@ class _Runtime:
         return self.observation
 
 
-def test_gc_skips_an_offline_worker_with_an_online_interactive_session(
+def test_gc_skips_an_offline_worker_that_became_pinned(
     tmp_path: Path,
 ) -> None:
     application = Application(tmp_path)
@@ -94,7 +91,7 @@ def test_gc_skips_an_offline_worker_with_an_online_interactive_session(
         gc = PacGc(
             state_dir=tmp_path / "state",
             application=application,
-            runtime=_Runtime(RuntimeObservation(False, interactive_online=True)),
+            runtime=_Runtime(RuntimeObservation(False, pinned=True)),
             logger=lambda *args, **kwargs: None,
             start_thread=False,
         )
@@ -117,7 +114,7 @@ class _Spec:
     harness = "pi"
 
 
-def _observe_application(*, bound: tuple[str, ...], sessions, online: bool):
+def _observe_application(*, bound: tuple[str, ...]):
     from mobe.kernel import subject_cell_id
 
     agent_id = "a." + "a" * 26
@@ -140,33 +137,14 @@ def _observe_application(*, bound: tuple[str, ...], sessions, online: bool):
         agents=SimpleNamespace(get=lambda name: agent),
         _canonical_harness_uri=lambda name, spec: f"agent:o:n:{name}",
         _managed_worker_running=lambda actor: True,
-        _interactive_member_actors=lambda: frozenset(sessions),
-        _presence=SimpleNamespace(actor_online=lambda actor: online),
         _cell_runtime=runtime,
     )
 
 
-def test_runtime_observe_reports_bindings_and_online_interactive_sessions() -> None:
-    uri = "agent:o:n:wf-a"
-    idle = DaemonActorRuntime(
-        _observe_application(bound=(), sessions=(), online=True)
-    ).observe("wf-a")
-    assert (idle.pinned, idle.interactive_online) == (False, False)
-
-    bound = DaemonActorRuntime(
-        _observe_application(bound=("lark-main",), sessions=(), online=True)
-    ).observe("wf-a")
-    assert (bound.pinned, bound.interactive_online) == (True, False)
-
-    attached = DaemonActorRuntime(
-        _observe_application(bound=(), sessions=(uri,), online=True)
-    ).observe("wf-a")
-    assert attached.interactive_online is True
-
-    stale = DaemonActorRuntime(
-        _observe_application(bound=(), sessions=(uri,), online=False)
-    ).observe("wf-a")
-    assert stale.interactive_online is False
+def test_runtime_observe_reports_adapter_bindings() -> None:
+    assert DaemonActorRuntime(_observe_application(bound=())).observe("wf-a").pinned is False
+    bound = DaemonActorRuntime(_observe_application(bound=("lark-main",))).observe("wf-a")
+    assert bound.pinned is True
 
 
 def test_a_pinned_worker_that_is_not_running_keeps_its_record(tmp_path: Path) -> None:
@@ -217,10 +195,10 @@ def test_an_in_use_hold_never_counts_an_attempt(tmp_path: Path) -> None:
 def test_runtime_observe_treats_unknown_bindings_as_pinned() -> None:
     from tests.support.identity.cell_runtime import cell_runtime_stub
 
-    unavailable = _observe_application(bound=(), sessions=(), online=True)
+    unavailable = _observe_application(bound=())
     unavailable._cell_runtime = None
     assert DaemonActorRuntime(unavailable).observe("wf-a").pinned is True
 
-    unloaded = _observe_application(bound=(), sessions=(), online=True)
+    unloaded = _observe_application(bound=())
     unloaded._cell_runtime = cell_runtime_stub(())
     assert DaemonActorRuntime(unloaded).observe("wf-a").pinned is True

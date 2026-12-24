@@ -62,12 +62,15 @@
  *   RESPONSIBILITY_TOO_LONG_TEXT 供页面在发布前校验。
  */
 
+import { missingProgramText, seeReasonText, terminalKeyText, terminalProviderText, type StartTarget } from './missing-program';
 import { ClientError, DomainError, MethodRefusedError } from '../../../../client';
 import type { DispatchState, RequestDiagnostics } from '../../../../client';
 import type { AgentDirectoryRow } from './index';
 
 export interface AgentStartOptions {
   readonly member?: string;
+  /** The Agent's name, for a command in a failure message; never sent to the daemon. */
+  readonly agentName?: string;
   readonly harness?: string | null;
   readonly provider?: string | null;
   readonly model?: string | null;
@@ -254,7 +257,8 @@ const START_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   SHARED_CREDENTIAL_CONFLICT: '共享凭据环境冲突，启动未完成。',
   PROVIDER_UNSAFE_PATH: 'provider 原生目录路径不安全，启动未完成。',
   UNSUPPORTED: '本机不支持该 provider 的原生目录形态，启动未执行。',
-  INTERACTIVE_KEY_CONNECTION_UNSUPPORTED: '这次启动需要本机登录或网关账号，启动未完成。请改用网关里已登录的模型，或先在运行它的电脑上登录。',
+  INTERACTIVE_KEY_CONNECTION_UNSUPPORTED: terminalKeyText(),
+  INTERACTIVE_PROVIDER_UNSUPPORTED: terminalProviderText(),
   TERMINAL_STILL_FINISHING: '上一个终端仍在退出，启动未完成。请稍后再试。',
   TERMINAL_HOST_UNAVAILABLE: '终端宿主未能承接本次启动，启动未完成。请稍后再试或重启 daemon。',
   TERMINAL_SOCKET_PATH_TOO_LONG: '终端连接路径过长，启动未完成。请缩短 mobe home 的路径。',
@@ -534,25 +538,30 @@ function asNonEmptyString(value: unknown): string | null {
  * agent.start 的失败文案：声明码专属映射 + AGENT_ALREADY_RUNNING 的运行
  * 绑定结构化透出；dispatch=unknown 一律「结果未知」，绝不自动重试。
  */
-export function startFailureMessage(error: unknown): AgentStartFailureMessage {
+export function startFailureMessage(error: unknown, target: StartTarget = {}): AgentStartFailureMessage {
   if (!(error instanceof AgentRequestError)) {
     return { tone: 'error', text: UNKNOWN_OUTCOME_TEXT, dispatch: 'unknown', runningBinding: null };
   }
   if (error.dispatch === 'unknown') {
     return { tone: 'error', text: UNKNOWN_OUTCOME_TEXT, dispatch: 'unknown', runningBinding: null };
   }
+  if (error.code === 'HARNESS_BINARY_MISSING') {
+    return { tone: 'error', text: missingProgramText(target.harness), dispatch: error.dispatch, runningBinding: null };
+  }
   if (error.code === 'HARNESS_START_FAILED') {
     const detail = (error.data as { lastError?: unknown } | null)?.lastError;
     const modelUnavailable = [error.message, detail].some(value => typeof value === 'string' && value.includes('configured Pi model'));
     return { tone: 'error', text: modelUnavailable
       ? '启动失败：未找到所选模型，请修改模型配置后重新启动。'
-      : '启动失败：运行程序未就绪，请检查配置后重新启动。', dispatch: error.dispatch, runningBinding: null };
+      : `启动失败。${seeReasonText(target)}`, dispatch: error.dispatch, runningBinding: null };
   }
   const specific =
+    (error.code === 'INTERACTIVE_KEY_CONNECTION_UNSUPPORTED' ? terminalKeyText(target)
+      : error.code === 'INTERACTIVE_PROVIDER_UNSUPPORTED' ? terminalProviderText(target) : null) ??
     declaredErrorText(error, START_DECLARED_ERROR_TEXT, '启动') ??
     TRANSPORT_ERROR_TEXT[error.code];
   const harness = asNonEmptyString((error.data as { harness?: unknown } | null)?.harness);
-  let text = specific ?? `启动未完成（${error.code}）。`;
+  let text = specific ?? `启动未完成（${error.code}）。${seeReasonText(target)}`;
   if (harness && error.code === 'HARNESS_CREDENTIAL_MISSING') {
     text = `${harness} 凭据缺失，启动未完成。`;
   } else if (harness && error.code === 'HARNESS_LAUNCH_UNTRUSTED') {

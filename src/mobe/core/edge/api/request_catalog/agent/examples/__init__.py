@@ -145,12 +145,12 @@ _ALREADY_RUNNING_DATA = {
     "existing": {
         "actor": _AGENT_URI,
         "harness": "pi",
-        "runtime": "headless",
+        "runtime": "interactive",
         "sessionId": None,
         "boundAtMs": 1760000000000,
     },
     "requestedHarness": _PROVIDER,
-    "requestedRuntime": "headless",
+    "requestedRuntime": "interactive",
 }
 
 _GRANT_ROW = {
@@ -589,12 +589,12 @@ _AGENT_START = MethodExampleSet(
                     "existing": {
                         "actor": "agent:example-owner:example-node:alpha",
                         "harness": _PROVIDER,
-                        "runtime": "headless",
+                        "runtime": "interactive",
                         "sessionId": None,
                         "boundAtMs": 1760000000000,
                     },
                     "requestedHarness": _PROVIDER,
-                    "requestedRuntime": "headless",
+                    "requestedRuntime": "interactive",
                 },
             ),
         ),

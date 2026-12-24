@@ -16,7 +16,6 @@ Decisions (S9, docs/design/hc-terminal-backend-plan-2026-11-27.md):
 
 from __future__ import annotations
 
-import dataclasses
 import os
 import shutil
 import subprocess
@@ -26,7 +25,6 @@ import time
 from pathlib import Path
 import anyio
 import pytest
-from mcp.client.session import ClientSession
 from mcp.shared.memory import create_client_server_memory_streams
 from mobe.core.app.application import DaemonRequestError
 from mobe.core.app.inbox_watch import Ok, Rejected, Unreachable
@@ -34,7 +32,7 @@ from mobe.core.edge.api.mcp import SESSION_SUPERSEDED_CODE, DaemonRequestRejecte
 from mobe.core.edge.api.mcp.channel import ownership as channel_module
 from mobe.core.edge.api.mcp.channel.ownership import _owner_process_alive, _read_process_identity
 from mobe.core.edge.api.mcp.channel.loops import _run_channel_heartbeat_loop, _run_channel_poll_loop, _watch_parent
-from tests.daemon.channels.member_rig import HELLO, FakeMemberReports, MemberRelayRig
+from tests.daemon.channels.member_rig import FakeMemberReports
 
 from ..support import (
     _MessageProxy,
@@ -613,66 +611,3 @@ def test_orphaned_channel_subprocess_exits_despite_inherited_stdin(
                     os.kill(pid, 9)
                 except ProcessLookupError:
                     pass
-
-
-async def test_supersede_alone_does_not_tear_down_a_live_parent_child(
-    sock_path: Path,
-) -> None:
-    rig = MemberRelayRig(sock_path.parent, actor="hq-adjutant", session_ref="mine")
-    frames: list[tuple[str, dict[str, object]]] = []
-    rig.record(frames, {})
-    proxy = _MessageProxy()
-    errors: list[BaseException] = []
-
-    def hellos() -> int:
-        return sum(1 for method, _ in frames if method == HELLO)
-
-    with rig.serve("epoch-1", inbox=None):
-        async with create_client_server_memory_streams() as (
-            client_streams,
-            server_streams,
-        ):
-            client_read, client_write = client_streams
-            server_read, server_write = server_streams
-            async with anyio.create_task_group() as tasks:
-                session_done = anyio.Event()
-
-                async def run() -> None:
-                    try:
-                        await run_channel_session(
-                            server_read,
-                            server_write,
-                            proxy,  # type: ignore[arg-type]
-                            actor="hq-adjutant",
-                            session_ref="mine",
-                            cwd="/work",
-                            command=("claude",),
-                            member_reports=rig.client,
-                            poll_interval=0.02,
-                            on_error=lambda error, _n: errors.append(error),
-                            getppid=lambda: 999_999,
-                            parent_poll_interval=100.0,
-                        )
-                    finally:
-                        session_done.set()
-
-                tasks.start_soon(run)
-                async with ClientSession(client_read, client_write) as client:
-                    await client.initialize()
-                    await _until_async(lambda: hellos() >= 1)
-
-                    rig.current = dataclasses.replace(rig.binding, launch_id="launch-2")
-
-                    await _until_async(
-                        lambda: any(
-                            isinstance(e, DaemonRequestRejected)
-                            and e.code == SESSION_SUPERSEDED_CODE
-                            for e in errors
-                        )
-                    )
-                    seen = hellos()
-                    await anyio.sleep(0.3)
-                    assert not session_done.is_set()
-                    assert hellos() == seen
-
-                tasks.cancel_scope.cancel()

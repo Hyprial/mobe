@@ -283,6 +283,20 @@ describe('Agent panel on fake ports', () => {
     expect((await readTrialEntry(ports, 'a.worker'))?.matches(agent.uri)).toBe(true);
   });
 
+  it('offers the third-party tools page when the program is not installed', async () => {
+    const onOpenTools = vi.fn();
+    const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({
+      tone: 'error', text: '没找到 claude，请先安装。', dispatched: false, code: 'HARNESS_BINARY_MISSING',
+    });
+    const { shell } = mount({ ...launchPorts(), list: async () => [row('offline')], runtime }, { onOpenTools });
+    const toggle = await screen.findByRole('switch', { name: '启用' });
+    await act(async () => { fireEvent.click(toggle); });
+
+    await waitFor(() => expect(shell.notify).toHaveBeenCalledTimes(1));
+    shell.notify.mock.calls[0]![0].action.onSelect();
+    expect(onOpenTools).toHaveBeenCalledTimes(1);
+  });
+
   it('says when the earlier conversation was not resumed', async () => {
     mount({ list: async () => [row('online', { newSession: true })], cellGet: async () => cellResult() });
 
@@ -365,7 +379,7 @@ describe('Agent panel on fake ports', () => {
     mount({ list: async () => [row('offline')], runtime, cellGet: async () => cell, readMember });
     fireEvent.click(await screen.findByRole('switch', { name: '启用' }));
     await waitFor(() => expect(runtime).toHaveBeenCalledTimes(1));
-    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'review', harness: 'codex' });
+    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'review', harness: 'codex', agentName: 'worker' });
   });
 
   it.each([
@@ -444,7 +458,7 @@ describe('Agent panel on fake ports', () => {
     await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '启用' })); });
 
     await waitFor(() => expect(screen.getByRole('switch', { name: '启用' }).getAttribute('aria-checked')).toBe('true'));
-    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'lead', harness: 'claude' });
+    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'lead', harness: 'claude', agentName: 'worker' });
     expect(shell.toast).toHaveBeenCalledWith('启动已受理，运行中。');
     expect(screen.getByText('运行中 · 本机')).toBeTruthy();
   });

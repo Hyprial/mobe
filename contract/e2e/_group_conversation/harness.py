@@ -84,7 +84,7 @@ def gc11_harness_turn(daemon: Any, provider: Any, root: Path, owner: str, nonce:
             argv = module._start_args(str(daemon.executable), scenario, name, workspace, MODEL)
             result = daemon.command(*argv[1:], timeout=90)
             if result.get("ok") is not True:
-                raise Expected(f"agent start pi --name {name} --headless", "ok:true", result)
+                raise Expected(f"agent start pi --name {name}", "ok:true", result)
             started.append(name)
             module._wait_headless_ready(daemon, name, "pi")
         created = require_ok("message group create --member P1 --member P2", run_json(
