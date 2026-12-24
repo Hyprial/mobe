@@ -434,7 +434,7 @@ def test_verified_org_join_uses_the_daemon_account_before_dispatch(
         assert method == 'org.join'
         assert calls == ['onboarding.status', 'onboarding.status', 'org.join']
         assert params == {'link': link}
-        assert kwargs['timeout'] == 120.0
+        assert kwargs['timeout'] == pytest.approx(120.0)
         sys.stderr.flush()
         assert '当前账号 Alice'.encode() in sys.stderr.buffer.getvalue()
         return {'org': 'group-acme', 'spaceId': 'space-1', 'steps': []}
