@@ -766,11 +766,18 @@ class _RegistryEvents:
         return new_text
 
     def _report_fault(self, command: ReportRoutineFaultCommand) -> None:
-        """Queue one durable alarm; an unreadable routine already shows its schema error."""
+        """Queue one durable alarm, unless an earlier one is still undelivered.
+
+        An unreadable routine is skipped: its listing already shows the schema error.
+        """
 
         snapshot = self._store.snapshot(command.name)
         active = self._active.get(command.name)
         if snapshot is None or active is None:
+            return
+        prefix = f"routine-restore-failed:{command.name}:"
+        if any(str(row.payload.get("idempotency_key", "")).startswith(prefix)
+               for row in self._store.pending_effects(limit=10_000)):
             return
         alarm = RoutineAlarmEffect(
             effect_id=f"routine-io-{uuid4().hex}",
@@ -783,7 +790,7 @@ class _RegistryEvents:
                 f"routine '{command.name}' could not be restored when mobe started: "
                 f"{command.code}: {command.detail}"
             ),
-            idempotency_key=f"routine-restore-failed:{command.name}:{command.correlation_id}",
+            idempotency_key=f"{prefix}{command.correlation_id}",
             sender=_alarm_sender(active),
         )
         self._store.apply(add_effects=(self.effect_row(alarm),))

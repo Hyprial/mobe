@@ -337,11 +337,17 @@ class _RoutinesMixin:
                 )
 
     def _report_routine_fault(self, routine: dict[str, object], error: Exception) -> None:
-        """Send the reason to the routine's escalation recipient, not only to the log."""
+        """Send the reason to the routine's escalation recipient, not only to the log.
+
+        The recipient may be on another device: only mobe's own refusals carry
+        their text; any other exception sends its type, the text stays in the log.
+        """
         name = str(routine.get("name"))
-        code = getattr(error, "code", None) or type(error).__name__
+        code, detail = type(error).__name__, "the full error is in the mobe log on this machine"
+        if isinstance(error, DaemonRequestError):
+            code, detail = error.code, str(error)
         try:
-            accepted = self._routine_service.report_fault(name=name, code=str(code), detail=str(error))
+            accepted = self._routine_service.report_fault(name=name, code=code, detail=detail)
         except Exception as failure:  # noqa: BLE001 - a lost report must not stop the siblings
             accepted, error = False, failure
         if not accepted:
