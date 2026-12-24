@@ -82,8 +82,7 @@ class MemberTerminalConnector:
         if snapshot is None:
             supervisor.ensure_running()
             snapshot = supervisor.member_snapshot(key)
-        kept = next((item for item in snapshot or () if item.kept and item.evidence is TerminalEvidence.LIVE), None)
-        decision = reconcile_snapshot(key, 'running', () if kept else snapshot)
+        decision = reconcile_snapshot(key, 'running', snapshot)
         if decision.action == 'defer':
             raise RuntimeError('Cannot verify the current member terminal')
         session_ref = spec.session_ref or (row.session_ref if row else None)
@@ -126,8 +125,6 @@ class MemberTerminalConnector:
             if 'MOBE_WORKER_SESSION_REF_FILE' in prepared.environment:
                 terminal_environment.pop('MOBE_WORKER_SESSION_REF', None)
             try:
-                if kept is not None:
-                    supervisor.stop_member_terminal(kept)
                 custody = nullcontext() if context is None else app._agent_runtime_launch_custody(context)
                 with custody:
                     terminal = supervisor.ensure_running_and_run_terminal(
