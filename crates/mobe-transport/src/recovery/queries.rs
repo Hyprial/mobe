@@ -2,6 +2,10 @@
 // drain_queries belongs to the transport: it is kept beside the session and is
 // put on every newly installed session before its declarations are replayed, so
 // neither a reconfigure nor a reopen nor a recovery lifts it.
+// A rebuild has a pause of its own, independent of that one: resume_queries never
+// lifts it, and its end never lifts the pause of drain_queries. The session a
+// rebuild takes out is paused and stays so; the new one accepts queries when its
+// declarations are replayed, unless drain_queries still holds them.
 // A session that was replaced while a handler was still running stays listed
 // until that handler ends, because a drain promises that every accepted query is
 // finished, also one of an earlier session. A native reconfigure pauses the
@@ -20,6 +24,7 @@ use crate::{Session, SessionState, TransportError, TransportResult};
 impl Inner {
     pub(super) fn retire_session(&mut self) -> Option<Arc<dyn Session>> {
         let session = self.session.take()?;
+        session.pause_query_admission();
         self.unfinished_sessions.push(Arc::clone(&session));
         Some(session)
     }
