@@ -274,7 +274,9 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
                 from mobe.core.runtime.ports.interface import adopted_directory
                 select(app, spec)
                 _verify_bound_pair(app, agent, spec, row, channel, pair)
-                native = adopted_directory(spec, launch)
+                started_in = directory / 'harness-folder'
+                native = adopted_directory(spec, launch, read_private_file(started_in, max_bytes=65536)[0].decode()
+                                           if started_in.exists() else None)
             supervisor.observe_existing_member(pair.tui)
             client = connect_codex_member(directory, cwd=cwd, native_root=native)
         else:
@@ -302,6 +304,9 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
                                              session_ref_file=directory / 'session-ref'),
                 )
                 client = prepared.client
+                if getattr(launch, 'model_execution', None) is not None:
+                    write_private_file_atomic(directory / 'harness-folder', prepared.environment['CODEX_HOME'].encode(),
+                                              exclusive=True)
 
                 def run(role):
                     argv = prepared.server_argv if role == 'app-server' else prepared.tui_argv

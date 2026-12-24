@@ -3,17 +3,22 @@
 A bound member keeps one folder per harness, ``harness/<member digest>/<harness>``.
 It does not depend on the model or the binding, so changing either, or moving the
 agent to another machine, needs no rename. The member key is a fixed value for the
-agent's own member, whose launch name is the agent's name; an address loses its
-owner and machine segments; any other member uses its name, which has no rename.
+agent's own member, whose launch name is the agent's name; any other member uses
+its full name or address. An address is not shortened: a Cell may list two that
+differ only in owner or machine, and they must not share a folder.
 
 Older versions kept the data under ``model-launch``, in a folder named after the
 member, harness, model and binding. ``binding_directory`` only looks: it answers
 that old folder until it has been moved. The move is one atomic rename, made by
 ``execution_directory`` when a program is about to start, so after the checks that
-no earlier program of the member runs. A resumable launch has been admitted against
+no earlier program of the member runs. If that is not certain the launch says so
+(``keep_folder``) and the program starts in the old folder, as older versions did.
+An empty new folder holds nothing and does not count. A resumable launch has been admitted against
 its saved row before that, with the same member, harness, model and binding, so its
 own fields name the saved row's folder. A program that is already running is adopted
-through ``adopted_directory``, which moves nothing.
+through ``adopted_directory`` in the folder recorded when it started. Without a
+record an older version started it, and older versions knew only the old folder;
+after a return to an older version both folders can exist.
 """
 
 import hashlib
@@ -22,15 +27,19 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from mobe.kernel import parse_agent_uri, secure_private_directory, write_private_file_atomic
+from mobe.kernel import secure_private_directory, write_private_file_atomic
 
 
 def execution_directory(spec, launch) -> Path:
     """The folder for a program about to start, moved from the old place if needed."""
     current, old = _directories(spec, _agent_home(spec, launch))
     if _waits_for_move(current, old):
+        if launch.model_execution.keep_folder:
+            return secure_private_directory(old)
         try:
             secure_private_directory(current.parent, create=True)
+            if current.exists():
+                current.rmdir()
             old.rename(current)
         except OSError as error:
             raise RuntimeError(f'Cannot move the harness data of {spec.name} from {old} to {current}: {error}. '
@@ -38,9 +47,14 @@ def execution_directory(spec, launch) -> Path:
     return secure_private_directory(current, create=True)
 
 
-def adopted_directory(spec, launch) -> Path:
+def adopted_directory(spec, launch, recorded: str | None) -> Path:
     """The folder a program that is already running was started with."""
-    return binding_directory(spec, _agent_home(spec, launch))
+    current, old = _directories(spec, _agent_home(spec, launch))
+    if recorded is None:
+        return old
+    if recorded not in (str(current), str(old)):
+        raise RuntimeError('The running member uses another harness folder')
+    return Path(recorded)
 
 
 def binding_directory(spec, agent_home) -> Path:
@@ -54,7 +68,9 @@ def takeover_pending(spec, agent_home) -> bool:
 
 
 def _waits_for_move(current, old):
-    return not current.exists() and old.is_dir()
+    if not old.is_dir():
+        return False
+    return not current.exists() or (current.is_dir() and not any(current.iterdir()))
 
 
 def _agent_home(spec, launch):
@@ -77,8 +93,7 @@ def _directories(spec, agent_home):
     if spec.model_binding is None:
         raise ValueError('Model execution requires a pinned binding')
     member = spec.member or spec.name
-    address = parse_agent_uri(member)
-    key = ['own'] if member == spec.name else ['member', member] if address is None else ['address', address[2]]
+    key = ['own'] if member == spec.name else ['member', member]
     current = agent_home / 'harness' / _digest(key) / spec.harness
     old = agent_home / 'model-launch' / _digest([member, spec.harness, spec.model, spec.model_binding['bindingRef']])
     if current.resolve() != current or old.resolve() != old:

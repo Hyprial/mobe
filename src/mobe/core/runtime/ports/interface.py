@@ -395,6 +395,7 @@ class TurnRoute:
 class ModelExecution:
     model_id: str
     gateway_url: str
+    keep_folder: bool = field(default=False, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)

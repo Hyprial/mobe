@@ -10,31 +10,35 @@ to start with such a link.
 This runs before every start while no program uses the folder. A path is corrected
 only when it lies outside this home and the same file exists inside it, so a start
 that was interrupted after the rename is repaired by the next one. A database
-without the expected table is left alone: Codex then reports the conversation as
-missing, and nothing is lost.
+without the expected table is left alone, and one that is damaged or locked is
+logged and skipped: it may be a leftover Codex no longer reads. In the worst case
+Codex reports the conversation as missing, and nothing is lost.
 """
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+_LOGGER = logging.getLogger(__name__)
 _FOLDERS = ("sessions", "archived_sessions")
 
 
 def correct_saved_paths(home: Path) -> None:
     for database in sorted(home.glob("state_*.sqlite")):
         try:
-            with closing(sqlite3.connect(database, timeout=5)) as connection, connection:
+            with closing(sqlite3.connect(database, timeout=2)) as connection, connection:
                 columns = {row[1] for row in connection.execute("PRAGMA table_info(threads)")}
                 if not {"id", "rollout_path"} <= columns:
                     continue
                 rows = connection.execute("SELECT id, rollout_path FROM threads").fetchall()
                 moved = [(str(path), key) for key, saved in rows if (path := _moved_file(home, saved)) is not None]
-                connection.executemany("UPDATE threads SET rollout_path = ? WHERE id = ?", moved)
+                if moved:
+                    connection.executemany("UPDATE threads SET rollout_path = ? WHERE id = ?", moved)
         except sqlite3.Error as error:
-            raise RuntimeError(f"Cannot correct the conversation paths in {database}: {error}") from error
+            _LOGGER.warning("Codex conversation paths not corrected in %s: %s", database.name, error)
 
 
 def _moved_file(home: Path, saved: object) -> Path | None:
