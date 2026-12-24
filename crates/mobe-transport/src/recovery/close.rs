@@ -1,6 +1,5 @@
 // Reconfigure reserves the current session while draining it. The owner lock
 // remains available to data operations and to close, which cancels the drain.
-use std::mem;
 use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -42,9 +41,8 @@ impl SessionOwner {
             session.close(Some(remaining(end)?))?;
         }
         remaining(end)?;
-        let _unfinished;
         let mut inner = lock_before(&self.shared.inner, end)?;
-        _unfinished = mem::take(&mut inner.unfinished_sessions);
+        inner.replaced_queries.clear();
         inner.session = None;
         inner.state = SessionState::Closed;
         inner.events.push(TransportEvent::SessionClosed);
