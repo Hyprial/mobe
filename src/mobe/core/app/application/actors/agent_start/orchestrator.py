@@ -17,6 +17,13 @@ Decision record (S4 unified start, 2026-12-02; A8 merge 2026-12-03)
   would reach the caller without ``data.harness`` exactly when the Agent
   could not be restored (merge review, 2026-12-03; locked by
   ``neutral_codes/test_start_failure_harness_rollback.py``).
+
+Decision record (#2874, 2026-12-24)
+- New messages do not wake Claude in a terminal with a Magpie model (KP-478),
+  and nothing told the user.  A successful start says so in ``warnings``.
+- The binding snapshot has no kind.  ``admission.pin`` leaves
+  ``model_provider`` empty for a Magpie binding only, so that is the test here;
+  reading the binding again could fail a start that has succeeded.
 """
 
 from dataclasses import replace
@@ -33,6 +40,11 @@ from mobe.kernel import DaemonRequestError, MemberLaunchKey, ipc_errors
 
 from .rollback import restore_agent, take_snapshots
 
+
+CLAUDE_NOT_WOKEN_NOTICE = (
+    "This Agent runs in a terminal with a Magpie model, so new messages do not wake it by themselves: "
+    "type in the terminal. To receive messages automatically, run it in the background."
+)
 
 _member_gate_lock = Lock()
 _member_gates = WeakValueDictionary()
@@ -158,6 +170,9 @@ def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained
     warnings = [
         item for item in started.get("warnings", ()) if isinstance(item, str) and item
     ]
+    if (spec.harness == "claude" and not spec.headless
+            and spec.model_binding is not None and spec.model_provider is None):
+        warnings.append(CLAUDE_NOT_WOKEN_NOTICE)
     return {
         "ok": True,
         "accepted": True,

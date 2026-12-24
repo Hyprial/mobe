@@ -3,6 +3,10 @@
 Where terminal Agents are not supported (Windows, #2772), a start without
 ``--headless`` becomes a background start with one warning, before any
 interactive plugin planning.
+
+The daemon's warnings go to stderr as text, before a terminal opens, and are
+then left out of the printed result; with ``--json`` they are only in the
+result (#2874).
 """
 
 from __future__ import annotations
@@ -317,6 +321,8 @@ def start(
             for warning in started.get("warnings", ()):
                 if isinstance(warning, str):
                     warn(warning, json_output=json_output)
+            if not json_output:
+                started = {key: value for key, value in started.items() if key != "warnings"}
         if daemon_interactive:
             from mobe.cli.commands.agent.tui import member_terminal
 
