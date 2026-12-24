@@ -2,7 +2,7 @@
 
 from collections import Counter
 from concurrent.futures import Future, ThreadPoolExecutor
-from threading import Event, Thread, Timer
+from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -11,194 +11,15 @@ import pytest
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.edge.adapters.transport.transport import session_actor as session
 from mobe.core.edge.adapters.transport.transport import session_recovery
-from mobe.kernel import AdmissionResult, EffectCompleted, GenerationScheduler
-
-
-WAIT = 5
-FULL = "transport authority closed or overloaded"
-
-
-class Timers:
-    def __init__(self):
-        self.started = []
-        self.entered = Event()
-        self.start_error = None
-
-    def new(self, delay, callback, *, args):
-        def start():
-            self.started.append((args[0], delay))
-            self.entered.set()
-            if self.start_error is not None:
-                raise self.start_error
-
-        timer = Timer(delay, callback, args=args)
-        timer.start = start
-        return timer
-
-
-class Native:
-    config = SimpleNamespace(connect=())
-
-    def __init__(self):
-        self.sent = []
-        self.queries = []
-        self.subscriptions = []
-        self.reconfigured = []
-        self.closes = 0
-
-    def put(self, key, payload, *, deadline=None):
-        self.sent.append((key, payload))
-
-    def get(self, key, **_kwargs):
-        self.queries.append(key)
-        return []
-
-    def subscribe(self, key, _callback):
-        self.subscriptions.append(key)
-        return SimpleNamespace(close=lambda: None)
-
-    def reconfigure_connect(self, endpoints):
-        self.reconfigured.append(endpoints)
-
-    def close(self):
-        self.closes += 1
-
-
-class Gate:
-    def __init__(self):
-        self.entered = Event()
-        self.release = Event()
-
-    def hold(self):
-        self.entered.set()
-        assert self.release.wait(2 * WAIT), "test did not release native operation"
-
-    def wait(self):
-        assert self.entered.wait(WAIT), "native operation did not enter"
-
-
-class Rig:
-    def __init__(self):
-        self.native = Native()
-        self.timers = Timers()
-        self.scheduler = GenerationScheduler(timer_factory=self.timers.new)
-        self.owner: session.TransportSessionAuthority | None = None
-        self.gates = []
-        self.threads = []
-        self.pairs = []
-
-    def open(self, *, timeout=WAIT, **kwargs):
-        self.owner = session.TransportSessionAuthority(
-            self.native,
-            timeout=timeout,
-            scheduler=self.scheduler,
-            actor_host_fallback=standalone_actor_host_registry,
-            **kwargs,
-        )
-        return self.owner
-
-    def gate(self):
-        gate = Gate()
-        self.gates.append(gate)
-        return gate
-
-    def call(self, fn, *args, **kwargs):
-        future = Future()
-
-        def run():
-            try:
-                future.set_result(fn(*args, **kwargs))
-            except BaseException as error:
-                future.set_exception(error)
-
-        thread = Thread(target=run)
-        self.threads.append(thread)
-        thread.start()
-        return future
-
-    def admit(self, payload, **kwargs):
-        command = session.SessionCommand(uuid4().hex, payload)
-        assert self.owner is not None
-        pair = command, self.owner._admit(command, **kwargs)
-        self.pairs.append(pair)
-        return pair
-
-    def wait(self, pair, timeout=WAIT):
-        command, reply = pair
-        assert self.owner is not None
-        return self.owner._wait(command, reply, timeout)
-
-    def fill(self, make, count=256):
-        return [self.admit(make(index)) for index in range(count)]
-
-    def wait_all(self, pairs):
-        for pair in pairs:
-            self.wait(pair)
-
-    def block_queries(self, count):
-        gates = [self.gate() for _ in range(4)]
-        original = self.native.get
-
-        def get(key, **kwargs):
-            if key.startswith("query/") and int(key[6:]) < len(gates):
-                gates[int(key[6:])].hold()
-            return original(key, **kwargs)
-
-        self.native.get = get
-        running = self.fill(query, count)
-        for gate in gates:
-            gate.wait()
-        return running, gates
-
-    def block_sends(self, count):
-        gates = [self.gate() for _ in range(4)]
-        original = self.native.put
-
-        def put(key, payload, *, deadline=None):
-            if key.startswith("send/") and int(key[5:]) < len(gates):
-                gates[int(key[5:])].hold()
-            return original(key, payload, deadline=deadline)
-
-        self.native.put = put
-        running = self.fill(publish, count)
-        for gate in gates[:count]:
-            gate.wait()
-        return running, gates
-
-
-def query(index):
-    return session.Query(f"query/{index}", None, 0.1, False)
-
-
-def publish(index):
-    return session.Publish(f"send/{index}", b"payload")
-
-
-def control(index):
-    return session.Retire(f"unused/{index}")
-
-
-def release_all(gates):
-    for gate in gates:
-        gate.release.set()
-
-
-@pytest.fixture
-def rig():
-    test = Rig()
-    try:
-        yield test
-    finally:
-        release_all(test.gates)
-        for thread in test.threads:
-            thread.join(WAIT)
-            assert not thread.is_alive()
-        if test.owner is not None:
-            for _, reply in test.pairs:
-                if test.owner.projection().pending < test.owner._capacity:
-                    break
-                assert reply.ready.wait(WAIT)
-            test.owner.close(timeout=WAIT)
+from mobe.kernel import AdmissionResult, EffectCompleted
+from tests.daemon.transport.session.support import (
+    FULL,
+    WAIT,
+    control,
+    publish,
+    query,
+    release_all,
+)
 
 
 def test_send_completes_with_four_queries_running_and_one_queued(rig):
@@ -350,13 +171,6 @@ def test_failed_retry_timer_settles_control_and_pumps_deferred_send(rig, monkeyp
         assert owner.projection().pending == 0
     finally:
         sent.release.set()
-
-
-@pytest.fixture
-def recovery_clock(monkeypatch):
-    clock = SimpleNamespace(now=100.0)
-    monkeypatch.setattr(session_recovery, "time", SimpleNamespace(monotonic=lambda: clock.now))
-    return clock
 
 
 def test_four_timer_start_failures_preserve_actor_and_settle_deferred_send(
