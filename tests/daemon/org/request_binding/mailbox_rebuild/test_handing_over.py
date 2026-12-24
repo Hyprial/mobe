@@ -264,41 +264,82 @@ def test_a_mailbox_named_again_before_it_closes_is_served_again(home: Home, name
     _assert_released(home)
 
 
-@pytest.mark.parametrize("unreadable", ["registry", "directory"])
-def test_nothing_is_closed_while_the_last_check_cannot_be_made(
+@pytest.mark.parametrize("unreadable", ["registry", "directory", "malformed"])
+def test_a_mailbox_is_served_again_when_the_last_check_cannot_be_made(
     home: Home, monkeypatch: pytest.MonkeyPatch, unreadable: str,
 ) -> None:
+    """A request that arrives meanwhile is answered before the mailbox closes."""
+
     _mark_for_release(home)
-    read = home.fs.read_text
+    read, refused = home.fs.read_text, []
 
     def read_text(space: str, node: Any) -> Any:
         if node == ORG_META_DOC:
+            refused.append(node)
             raise OSError("temporarily unreadable")
         return read(space, node)
 
     with monkeypatch.context() as patched:
         if unreadable == "registry":
             home.registry.fault = OrgRegistryUnavailable("server-error")
-        else:
+        elif unreadable == "directory":
             patched.setattr(home.fs, "read_text", read_text)
+        else:
+            home.publish_from_another_device("")
         home._upkeep()
-        assert MAILBOX_ID in home.issuer.open
-        assert upkeep.releasing(home.path, MAILBOX_ID)
+    _assert_kept(home)
+    assert refused if unreadable == "directory" else home.registry.reads == 2
+    request = home.ask(MAILBOX_ID)
 
     home.registry.fault = None
-    home.drive()
+    home.publish_from_another_device(OTHER)
+    home._upkeep()
+    home.poll()
 
+    assert home.answer(request) is not None
+    _assert_kept(home)
+    home.restart()
+    home.drive()
     _assert_released(home)
 
 
-def test_making_room_does_not_close_a_mailbox_named_again(home: Home) -> None:
+@pytest.mark.parametrize("answer", ["named", "unreadable"])
+def test_making_room_does_not_close_a_mailbox_that_may_be_named(home: Home, answer: str) -> None:
     _mark_for_release(home)
-    home.registry.names[home.space] = _address(home, MAILBOX_ID)
+    if answer == "named":
+        home.registry.names[home.space] = _address(home, MAILBOX_ID)
+    else:
+        home.registry.fault = OrgRegistryUnavailable("server-error")
 
     freed = upkeep.reclaim_one(home.path, home.app._request_mailbox_ports, home.app._log, int(time.time() * 1000))
 
     assert freed is False
+    assert home.registry.reads == 2
     _assert_kept(home)
+
+
+@pytest.mark.parametrize("step", ["scan", "publication"])
+def test_another_open_mailbox_of_ours_is_answered_before_it_is_released(home: Home, step: str) -> None:
+    second = "mbx-second"
+    home.publish_from_another_device(MAILBOX_ID)
+    home.registry.names[home.space] = _address(home, MAILBOX_ID)
+    home.issuer.adopt(second, home.space)
+    request = home.ask(second)
+
+    if step == "scan":
+        home.scan()
+    else:
+        assert home.open_mailbox() is not None
+    home._upkeep()
+    home._upkeep()
+
+    assert (home.published(), home.recorded()) == (MAILBOX_ID, MAILBOX_ID)
+    assert second in home.issuer.open
+    home.poll()
+    assert home.answer(request) is not None
+    home.drive()
+    assert second not in home.issuer.open
+    home.assert_receives()
 
 
 def test_the_mailbox_of_a_deleted_organization_closes_without_the_check(home: Home) -> None:
@@ -325,6 +366,7 @@ def test_our_own_replaced_mailbox_is_released_once_the_new_address_is_registered
     assert home.issuer.credential(MAILBOX_ID).exists()
 
     home.registry.names[home.space] = _address(home, current)
+    home.restart()
     home.drive()
 
     assert not home.issuer.credential(MAILBOX_ID).exists()
@@ -335,7 +377,10 @@ def test_an_organization_deleted_during_the_last_check_still_closes_its_mailbox(
     _mark_for_release(home)
     home.registry.names[home.space] = _address(home, MAILBOX_ID)
 
+    deletions = []
+
     def deleted() -> None:
+        deletions.append(home.space)
         home.fs.write_text(home.space, ORG_META_DOC, json.dumps({**home.meta(), "state": "deleted"}))
         upkeep.mark_deleted_org(home.path, home.space)
 
@@ -343,5 +388,6 @@ def test_an_organization_deleted_during_the_last_check_still_closes_its_mailbox(
 
     home._upkeep()
 
+    assert deletions == [home.space]
     assert MAILBOX_ID not in home.issuer.open
     assert not upkeep.releasing(home.path, MAILBOX_ID)
