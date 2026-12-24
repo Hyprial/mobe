@@ -110,7 +110,7 @@ async def choose_sdk_cache(
     if not choices:
         return command
     if download is not None:
-        await asyncio.to_thread(download.sweep, command)
+        await asyncio.to_thread(download.sweep, command, logger)
     began = time.monotonic()
     source = "network"
     loop = asyncio.get_running_loop()

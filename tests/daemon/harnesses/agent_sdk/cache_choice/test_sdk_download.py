@@ -245,7 +245,7 @@ def test_the_next_daemon_deletes_what_an_interrupted_download_left(
     )
     try:
         _until(lambda: rig.index.downloads == 2)
-        SdkDownload().sweep(_check(rig))
+        SdkDownload().sweep(_check(rig), None)
         assert set(left) <= set(_left(rig))
 
         rig.index.released.set()
@@ -254,7 +254,7 @@ def test_the_next_daemon_deletes_what_an_interrupted_download_left(
         other.kill()
         other.wait()
 
-    SdkDownload().sweep(_check(rig))
+    SdkDownload().sweep(_check(rig), None)
     assert _left(rig) == []
 
 
@@ -278,12 +278,40 @@ def test_a_sweep_leaves_running_agents_and_finished_packages_alone(
     (rig.shared / ".tmpleft").mkdir()
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(sdk_download, "ProcessFileLock", Free)
-        SdkDownload().sweep(_check(rig))
+        SdkDownload().sweep(_check(rig), None)
 
     assert seen == [rig.shared / ".lock"]
     assert _left(rig) == []
     assert all(path.exists() or path.is_symlink() for path in kept)
     assert _rows(daemon)["a1"]["running"]
+
+
+@pytest.mark.anyio
+async def test_a_file_that_cannot_be_deleted_is_logged_and_does_not_stop_the_start(
+    rig: Rig, download: SdkDownload, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.fill(shared=True)
+    left = rig.shared / ".tmpleft"
+    left.mkdir()
+    (left / "in-use").touch()
+    unlink, refused = os.unlink, []
+
+    def in_use(path: object, *args: object, **options: object) -> None:
+        if os.path.basename(os.fsdecode(path)) == "in-use":
+            refused.append(path)
+            raise PermissionError(13, "the file is used by another process")
+        unlink(path, *args, **options)
+
+    monkeypatch.setattr(os, "unlink", in_use)
+    client = rig.client()
+    client.sdk_download = download
+
+    async with client:
+        assert client.last_ready is not None
+
+    assert refused
+    assert ("worker.sdk_sweep", {"notDeleted": [".tmpleft"]}) in rig.log.events
+    assert rig.log.sources == ["shared"]
 
 
 def test_a_slower_start_shares_the_outcome_of_the_download_it_missed(rig: Rig, download: SdkDownload) -> None:

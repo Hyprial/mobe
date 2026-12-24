@@ -105,8 +105,11 @@ class SdkDownload:
         self._run: _Run | None = None
         self._closed = self._swept = False
 
-    def sweep(self, command: tuple[str, ...]) -> None:
-        """Delete what interrupted downloads left, once and before the first Agent starts."""
+    def sweep(self, command: tuple[str, ...], logger: Logger | None) -> None:
+        """Delete what interrupted downloads left, once and before the first Agent starts.
+
+        What cannot be deleted, such as a file in use on Windows, is only logged.
+        """
 
         cache = Path(command[command.index("--cache-dir") + 1])
         with self._lock:
@@ -118,13 +121,17 @@ class SdkDownload:
                 return
             try:
                 lock.acquire(0.0)
-            except OSError:
+            except (OSError, NotImplementedError):
                 return
             try:
                 for path in left:
                     shutil.rmtree(path, ignore_errors=True)
             finally:
                 lock.release()
+            kept = [path.name for path in left if path.exists()]
+            if kept and logger is not None:
+                with suppress(OSError):
+                    logger.info("worker.sdk_sweep", notDeleted=kept)
 
     def refusal(
         self, command: tuple[str, ...], *, env: Mapping[str, str], logger: Logger | None, began: float,
