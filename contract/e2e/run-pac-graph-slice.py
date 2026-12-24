@@ -26,7 +26,7 @@ immutable document before ``workflow run`` publishes it.
 The old managed-graph count of seven reactor ``withdraw`` notifications also
 has no workflow-v2 surface. Workflow v2 records invalidated work as
 ``workflow_changed(state=withdrawn)`` and fences the stale request ID. The
-runner retains all seven reset facts (one explicit, six from the back edge) and proves that withdrawal
+runner retains all seven reset facts (six explicit, one from the back edge) and proves that withdrawal
 transition, but does not invent the retired notification count.
 """
 
@@ -100,16 +100,16 @@ FLOW = [
     ("demo", "dev", "set"),
     ("pm-reject", "pm", "set"),
     ("pm-helper", "pm", "reset"),
-    ("pm-confirm-1", "pm", "reset"),
-    ("dev-help", "pm", "reset"),
-    ("dev-confirm", "pm", "reset"),
-    ("implement", "pm", "reset"),
-    ("demo", "pm", "reset"),
     ("pm-helper", "pm-helper", "set"),
+    ("pm-confirm-1", "pm", "reset"),
     ("pm-confirm-1", "pm", "set"),
+    ("dev-help", "dev-help", "reset"),
     ("dev-help", "dev-help", "set"),
+    ("dev-confirm", "dev", "reset"),
     ("dev-confirm", "dev", "set"),
+    ("implement", "dev", "reset"),
     ("implement", "dev", "set"),
+    ("demo", "dev", "reset"),
     ("demo", "dev", "set"),
     ("pm-confirm-2", "pm", "set"),
     ("deploy-help", "deploy-help", "set"),
@@ -806,6 +806,7 @@ def main() -> int:
                 ("pm-confirm-1", "pm"), ("dev-help", "dev-help"),
                 ("dev-confirm", "dev"), ("implement", "dev"), ("demo", "dev"),
             ):
+                flag(node, actor, "reset")
                 flag(node, actor, "set")
 
             def projection_settled(item: dict[str, Any]) -> bool:

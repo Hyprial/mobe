@@ -1,14 +1,4 @@
-"""Transaction-local PAC flag publication helpers.
-
-A back edge that fires in a workflow sends finished work back.  The daemon then
-clears the target's flag and every finished flag downstream of it, because each
-of those results was built on the work that is now redone.  Every cleared node
-gets a new request once its inputs are ready again; its old request ID is
-refused as stale.  Nobody has to reset by hand, so an Agent in a terminal needs
-no shell command for rework.  Only finished work has a flag, so nothing in
-progress is interrupted.  An explicit reset by an owner still clears only that
-owner's node.
-"""
+"""Transaction-local PAC flag publication helpers."""
 
 from __future__ import annotations
 
@@ -135,35 +125,4 @@ def write_flag_in_transaction(
     }
 
 
-def reset_for_rework_in_transaction(
-    store, *, graph: dict[str, Any], source: str, actor: str, at: int, event_id: str
-) -> None:
-    """Clear what the back edges of *source* send back, and all that followed from it."""
-
-    graph_id = graph["graph_id"]
-    edges = store.edges(graph_id)
-    fixed = {row[0] for row in store._db.execute(
-        "SELECT node_id FROM workflow_nodes WHERE graph_id=? AND node_kind='expansion' "
-        "UNION SELECT planner_node_id FROM workflow_expansions WHERE parent_graph_id=?",
-        (graph_id, graph_id),
-    )}
-    pending = [edge.to_node for edge in edges if edge.from_node == source and edge.kind == "back"]
-    seen: set[str] = set()
-    while pending:
-        node_id = pending.pop(0)
-        if node_id in seen or node_id in fixed:
-            continue
-        seen.add(node_id)
-        node = store.node(graph_id, node_id)
-        if node.kind == "actor":
-            continue
-        if node.flag:
-            write_flag_in_transaction(
-                store, graph=graph, node_id=node_id, action="reset", actor=actor, at=at,
-                reason_ref=f"pac:rework:{event_id}",
-            )
-        pending.extend(edge.to_node for edge in edges
-                       if edge.from_node == node_id and edge.kind == "forward")
-
-
-__all__ = ["reset_for_rework_in_transaction", "write_flag_in_transaction"]
+__all__ = ["write_flag_in_transaction"]

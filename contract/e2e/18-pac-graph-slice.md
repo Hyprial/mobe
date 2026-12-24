@@ -34,13 +34,13 @@
    10 秒内须连续两次查询没有匹配通知，未确认或一直待处理均失败。确认收件不发回复，也不代替节点完成。
 6. `demo` 完成后 `pm-confirm-2`（pm 的第二个确认节点）为第 1 round 的 current request，
    且 `deploy-help` 尚未收到 request。
-7. `pm-reject` back edge 后，daemon 清掉 pm-helper 和它下游 5 个已完成节点的 flag，没有人手动 reset；随后
+7. `pm-reject` back edge 后，daemon 清掉 pm-helper 的 flag，pm-helper 不用自己 reset；隔离 cadence tick 随后
    产生新的 workflow request。审计这两个不同 delivery 的 event id、edge、text head、sender；
    节点仍为 13 个，flag facts 数出 pm-helper 第 2 次 set。同一 `(event_id, edge)` 不重复。
 8. 中途 `mobe workflow inspect <graph> --node pm-confirm-2 --context --json` 显示
    `completedCount=0`、`currentActivation.round=1`、前驱为 demo，读取前后数据库逻辑行不变。
 9. `mobe workflow events <graph> --after 0 --json` 精确匹配 26 个 flag facts、
-   18 个非控制根的逻辑 workflow requests 和 7 个 resets（1 个显式，6 个来自 back edge）；纯 flag fold / 全字段 drift
+   18 个非控制根的逻辑 workflow requests 和 7 个 resets（6 个显式，1 个来自 back edge）；纯 flag fold / 全字段 drift
    继续由 `tests/daemon/pac/projection/test_pac_restate.py` 等单测把关。
 10. 向 pm-helper inbox 写入毒回复正文，断言 flags / notifications / snapshot / 数据库字节均不变。
 
@@ -50,7 +50,7 @@
    分别以实测 v2 code 拒绝，且无坏图落库。
 2. owner/session/current-request 三重 fence 生效；dispatch 带 brief reference、request event id
    和 `pac-<graph>` conversation。
-3. reset 产生公开 withdrawn transition，旧 request 变 stale；显式 reset 不自动改变后置 flag，back edge 会清掉目标及其下游。
+3. reset 产生公开 withdrawn transition，旧 request 变 stale，后置 flag 不自动改变（back edge 只清它的目标节点）。
 4. demo 只触发 pm-confirm-2 的第 1 round，deploy-help 不提前执行。
 5. pm-reject 产生 explicit rework + 新 workflow request 两个独立 delivery；节点数不变，
    pm-helper set #2 可数，且 `(event_id, edge)` 幂等。

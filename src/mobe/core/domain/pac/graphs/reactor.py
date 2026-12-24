@@ -15,7 +15,8 @@ Concept §3, slice-1 spec ②③④ + the two headline acceptances:
 - ``reset(node)``: for every out-edge that had already delivered a turn
   because of this node, the downstream owner gets 「已撤回」.  The
   downstream flag is never flipped automatically — that owner decides.
-  Only a fired back edge of a workflow clears flags (``graphs/flags``).
+  The one exception is the target of a fired workflow back edge: the reactor
+  resets that node itself, exactly as its owner's reset would, and no other.
 - Idempotency is a database constraint, not diligence: the
   ``(event_id, edge)`` primary key on ``notifications`` makes a replay of
   the same event against the same edge a no-op.
@@ -282,8 +283,8 @@ class PacReactor:
         from mobe.core.domain.pac.workflows.graphs  import managed_graph
 
         if managed_graph(self._store, graph_id):
-            # Forward joins have one workflow request. A back edge tells the
-            # owner about the rework; the flags it clears are in graphs/flags.
+            # Forward joins have one workflow request. A back edge tells its
+            # target's owner, whose flag _send_back resets.
             nodes = {node.node_id: node for node in self._store.nodes(graph_id)}
             return [self._turn(event_id, source, nodes[target],
                                self._store.set_event_count(graph_id, target) + 1, actor)
@@ -340,6 +341,17 @@ class PacReactor:
                     sender=actor,
                 )
             )
+        return planned
+
+    def _send_back(self, graph: dict[str, Any], node_id: str, actor: str, at: int, event_id: str):
+        """Reset only the finished targets of this node's back edges."""
+        from mobe.core.domain.pac.graphs.flags import write_flag_in_transaction
+        planned: list[PlannedNotification] = []
+        for _source, target in self._out_edges(graph["graph_id"], node_id, BACK):
+            if self._store.node(graph["graph_id"], target).flag:
+                reset = write_flag_in_transaction(self._store, graph=graph, node_id=target, action="reset",
+                                                  actor=actor, at=at, reason_ref=f"pac:rework:{event_id}")
+                planned += self._plan_reset(graph["graph_id"], target, reset["eventId"], actor)
         return planned
 
     # -- durable writes ---------------------------------------------------------
@@ -701,7 +713,6 @@ class PacReactor:
                 raise ValueError(f"unknown flag action: {action}")
             at = int(self._clock())
             from mobe.core.domain.pac.graphs.flags import (
-                reset_for_rework_in_transaction,
                 write_flag_in_transaction,
             )
 
@@ -774,11 +785,8 @@ class PacReactor:
                 if action == "set"
                 else self._plan_reset(graph_id, node_id, event_id, actor)
             )
-            if action == "set" and planned and managed_graph(self._store, graph_id):
-                why = (output_text or reason_ref or "no reason given")[:4096]
-                planned = [replace(item, text=f"{item.text}\nSent back by {node_id}: {why}") for item in planned]
-                reset_for_rework_in_transaction(
-                    self._store, graph=graph, source=node_id, actor=actor, at=at, event_id=event_id)
+            if action == "set" and managed_graph(self._store, graph_id):
+                planned += self._send_back(graph, node_id, actor, at, event_id)
             if action == "set" and output_text is not None:
                 planned.append(
                     PlannedNotification(
