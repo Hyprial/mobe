@@ -31,6 +31,7 @@ from mobe.kernel import atomic_json_write
 
 from ..support import Peer, Peers, eventually, text
 from .writes import assert_joined, assert_not_joined, slow_join_round
+from tests.daemon.orgfs.create_retry.test_kept_join import lose_meta
 
 OWNER = "user:owner@example"
 MEMBER = "user:member@example"
@@ -207,3 +208,122 @@ def test_two_joins_during_the_tail_both_report_the_joined_space(peers: Peers) ->
     facade.complete_join = complete_join
 
     assert _join_twice(member, space_id) == ["joined", "joined"]
+
+
+class JoinPanic(BaseException):
+    """A native-engine panic crossing the Python callback boundary."""
+
+
+def _completed_join_fault(member: Peer, fault: str, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    runtime = member.runtime
+    assert runtime is not None
+    hits: list[str] = []
+
+    def raising(name: str, error: BaseException) -> Any:
+        def call(*_args: Any, **_kwargs: Any) -> None:
+            hits.append(name)
+            raise error
+        return call
+
+    def disk_full(_level: str, event: str, **_fields: Any) -> None:
+        if event in {"orgfs.blob.reclaim-deferred", "orgfs.join.temporary-close-failed"}:
+            hits.append(event)
+            raise OSError(28, "No space left on device")
+
+    if fault == "callback":
+        monkeypatch.setattr(runtime.facade, "_on_space_ready", raising("callback", RuntimeError("later step failed")))
+    elif fault == "callback-panic":
+        monkeypatch.setattr(runtime.facade, "_on_space_ready", raising("callback", JoinPanic("borrow")))
+    elif fault.startswith("reclaim"):
+        runtime.blobs.queue_reclaims(None, ("a" * 64,))
+        if fault == "reclaim-list-io-and-log":
+            monkeypatch.setattr(runtime.blobs, "request_reclaim_page", raising("list", OSError(5, "I/O error")))
+        elif fault == "reclaim-deferred-and-log":
+            runtime.facade.refuse_space("00000000-0000-4000-8000-000000000001", "unavailable", {"spaceId": "x"})
+        elif fault == "reclaim-memory-error":
+            monkeypatch.setattr(runtime.blobs, "request_reclaim_page", raising("memory", MemoryError()))
+        elif fault == "reclaim-native-panic":
+            monkeypatch.setattr(runtime.blobs, "request_reclaim_page", raising("panic", JoinPanic("borrow")))
+    elif fault == "spaces-full":
+        monkeypatch.setattr(runtime, "_mesh", raising("spaces-full", OrgFsError("spaces-full", {
+            "message": "the space is joined but its sync has no registration room; join again to finish",
+        })))
+    elif fault.startswith("close"):
+        error = {
+            "close-network-and-log": OSError(101, "Network is unreachable"),
+            "close-timeout": TimeoutError("orgfs sync workers did not drain"),
+            "close-native-panic": JoinPanic("borrow"),
+        }[fault]
+        real = runtime._new_sync
+
+        def new_sync(*args: Any, **kwargs: Any) -> Any:
+            sync = real(*args, **kwargs)
+            if kwargs.get("node_level") is False:
+                close = sync.close
+
+                def failing_close(*close_args: Any, **close_kwargs: Any) -> None:
+                    close(*close_args, **close_kwargs)
+                    hits.append("close")
+                    raise error
+                sync.close = failing_close
+            return sync
+        monkeypatch.setattr(runtime, "_new_sync", new_sync)
+    if fault in {"callback", "reclaim-list-io-and-log", "reclaim-deferred-and-log", "close-network-and-log", "close-timeout"}:
+        monkeypatch.setattr(runtime, "logger", disk_full)
+    return hits
+
+
+@pytest.mark.parametrize("again", ["restart", "join-again-then-restart"])
+@pytest.mark.parametrize("kept", [False, True], ids=["new", "kept"])
+@pytest.mark.parametrize("fault", [
+    "control", "callback", "callback-panic", "reclaim-list-io-and-log", "reclaim-deferred-and-log",
+    "reclaim-memory-error", "reclaim-native-panic", "spaces-full", "close-network-and-log", "close-timeout", "close-native-panic",
+])
+def test_completed_join_is_never_rolled_back(
+    peers: Peers, monkeypatch: pytest.MonkeyPatch, fault: str, kept: bool, again: str,
+) -> None:
+    owner, member, space_id = _pair(peers)
+    if kept:
+        member.fs.join(space_id)
+        member.fs.write_text(space_id, "kept.md", "before the kept join")
+        lose_meta(member, space_id)
+        member.open()
+    with monkeypatch.context() as faults:
+        hits = _completed_join_fault(member, fault, faults)
+        runtime = member.runtime
+        assert runtime is not None
+        runtime._registration_room = lambda: (1000, 1000)
+        try:
+            runtime._join_sync(space_id)
+            failure = None
+        except (OrgFsError, JoinPanic) as error:
+            failure = error
+    if fault in {"callback-panic", "reclaim-native-panic", "close-native-panic"}:
+        assert isinstance(failure, JoinPanic)
+    elif fault == "spaces-full":
+        assert isinstance(failure, OrgFsError) and failure.code == "spaces-full"
+    elif fault == "callback":
+        assert isinstance(failure, OrgFsError)
+        assert "space is joined" in failure.message
+        assert "join again to finish" in failure.message
+        assert "later step failed" in failure.message
+    else:
+        assert failure is None
+    assert hits or fault == "control"
+    assert space_id in {info.space_id for info in member.fs.spaces()}
+    assert not (member.spaces_root / space_id / JOIN_MARKER).exists()
+    assert not member.fs.has_refused_space(space_id)
+    if failure is None:
+        assert space_id not in runtime._room_reserved
+    else:
+        assert space_id in runtime._room_reserved or space_id in runtime._meshes
+    if again == "join-again-then-restart":
+        member.fs.join(space_id)
+        assert space_id not in runtime._room_reserved
+    member.fs.write_text(space_id, "only-here.md", "only copy")
+    member.reopen()
+    assert member.fs.read_text(space_id, "only-here.md")[0] == "only copy"
+    def synced():
+        owner.sync(space_id).sync_from(member.node_id)
+        assert owner.fs.read_text(space_id, "only-here.md")[0] == "only copy"
+    eventually(synced)
