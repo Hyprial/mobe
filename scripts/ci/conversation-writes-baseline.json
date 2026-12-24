@@ -18,6 +18,7 @@
     {"path":"src/mobe/core/app/application/messaging/direct_users/peer.py","function":"Route.seat_pin","rule":"ENTRY","count":1},
     {"path":"src/mobe/core/app/application/messaging/direct_users/peer.py","function":"agent_author","rule":"ENTRY","count":1},
     {"path":"src/mobe/core/app/application/messaging/direct_users/peer.py","function":"body_bytes","rule":"ENTRY","count":1},
+    {"path":"src/mobe/core/app/application/messaging/direct_users/peer.py","function":"local_rosters","rule":"ENTRY","count":1},
     {"path":"src/mobe/core/app/application/messaging/direct_users/peer.py","function":"recipient_pin","rule":"ENTRY","count":1},
     {"path":"src/mobe/core/app/application/messaging/direct_users/peer.py","function":"reply_pin","rule":"ENTRY","count":1},
     {"path":"src/mobe/core/app/application/messaging/direct_users/peer.py","function":"routes_for","rule":"ENTRY","count":1},
