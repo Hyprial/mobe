@@ -7,8 +7,19 @@ Every test posts through ``message.send`` on the golden daemon and reads the
 real custody inbox (or the real group document).
 
 Receipts of an older build are reproduced by editing the rows such a build
-would have left: a digest taken without the summary, a random conversation,
-no sender copy, a reply body without ``replyTo``, a released body.
+would have left: a digest taken without the summary, no sender copy, a reply
+body without ``replyTo``, a released body.
+
+``OLD_RECEIPTS`` are fixed literals, so a change of today's payload, id or
+digest code cannot move them along.  The message id and the payload are copied
+from the recorded golden snapshots
+(``agent-roundtrip.json`` step 1 for the send, ``interaction-after-drop.json``
+for the payload form of an agent send without topic).  The digests are SHA-256
+over the command as compact JSON with sorted keys, computed by a separate
+script that imports no product code and reproduces the pinned digest of
+``tests/daemon/inbox/summary/test_summary_digest.py``.  The second sample was
+stored from an older address of the sender, in the default conversation of
+that address, before summaries were digested.
 """
 
 from __future__ import annotations
@@ -28,7 +39,7 @@ from mobe.core.domain.messaging.inbox.actor.custody.submit import DeliveryCustod
 from mobe.core.domain.messaging.inbox.envelope import stored_message
 from mobe.core.edge.api.mcp import StatelessDaemonProxy
 from mobe.core.edge.api.mcp.api import DaemonDisconnected
-from mobe.kernel import DaemonRequestError
+from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.acceptance.acceptance_support import session
 from tests.daemon.channels.mcp.contracts.test_mcp_daemon_alignment import (
     DaemonWireBridgeConnection,
@@ -59,6 +70,18 @@ from tests.support.golden.app import (
 )
 
 KEY = "one-key"
+OLD_MESSAGE_ID = "899f56f1-d74a-5e5a-bf3d-c9f5f1346519"
+OLD_PAYLOAD = b'{"message":"body request","topic":null,"origin":{"via":"session"}}'
+OLD_RECEIPTS = {
+    "named": (
+        "agent:op:node-1:alpha", "conv-request",
+        "sha256:43c40fb9f65d98124af35cab80031a77bfeae312255dcf812db364167074e61a",
+    ),
+    "default-of-an-older-address": (
+        "agent:op:older-node:alpha", "dc.hsbfkjb7oxmuaivn4q24heg7ee",
+        "sha256:3e3b97e9804c2f300a5cc313e116eacdbe552453bf3ce6d1c6208208e30da009",
+    ),
+}
 OTHER_CONTENT = {
     "text": {"message": "second text"},
     "summary": {"summary": "second summary"},
@@ -224,16 +247,53 @@ def test_a_receipt_without_a_summary_digest_is_still_a_repeat(booted: Booted) ->
     _refuse(app, message="second text")
 
 
-def test_an_older_random_conversation_is_still_a_repeat(booted: Booted) -> None:
+@pytest.mark.parametrize("sample", sorted(OLD_RECEIPTS))
+def test_a_fixed_old_receipt_is_still_a_repeat(booted: Booted, sample: str) -> None:
     app = booted.app
-    content = {**session(ALPHA), "to": [BETA], "summary": "first summary", "message": "first text",
-               "idempotencyKey": KEY}
-    first = app.handle("message.send", dict(content))
-    _edit(app, "UPDATE sender_copies SET conversation_id = 'old-random' WHERE message_id = ?",
-          (first["messageId"],))
-    _digest_without_summary(app, first["messageId"])
+    sender, conversation, digest = OLD_RECEIPTS[sample]
+    _edit(app, """INSERT INTO sender_copies (message_id, conversation_id, sender, recipient, payload,
+                    intent, lifecycle, idempotency_key, created_at_ms)
+                  VALUES (?, ?, ?, 'agent:op:node-1:beta', ?, 'request', 'durable_service',
+                          'key-request:agent:op:node-1:beta:0', 1700000000000)""",
+          (OLD_MESSAGE_ID, conversation, sender, OLD_PAYLOAD))
+    _edit(app, """INSERT INTO actor_submission_receipts
+                    (correlation_id, command_digest, message_id, accepted, queued, recorded_at_ms)
+                  VALUES ('old-correlation', ?, ?, 1, 0, 1700000000000)""", (digest, OLD_MESSAGE_ID))
+    content = {**session(ALPHA), "to": [BETA], "summary": "summary request", "message": "body request",
+               "idempotencyKey": "key-request"}
+    if sample == "named":
+        content["conversationId"] = conversation
+    before = _rows(app)
 
-    assert app.handle("message.send", dict(content))["messageId"] == first["messageId"]
+    again = app.handle("message.send", dict(content))
+
+    assert again["messageId"] == OLD_MESSAGE_ID
+    assert again["conversationId"] == again["deliveries"][0]["conversationId"] == conversation
+    assert _rows(app) == before
+    changes = [{"message": "other text"}] + ([{"summary": "other summary"}] if sample == "named" else [])
+    for change in changes:
+        with pytest.raises(DaemonRequestError) as raised:
+            app.handle("message.send", {**content, **change})
+        assert raised.value.code == "INVALID_ARGUMENT", change
+    assert _rows(app) == before
+
+
+@pytest.mark.parametrize("target", [BETA, BOUND_TARGET])
+def test_leaving_out_the_named_conversation_is_other_content(booted: Booted, target: str) -> None:
+    first = _post(booted.app, (target,))
+    assert first["conversationId"] == "conv-first"
+
+    _refuse(booted.app, (target,), conversationId=None)
+
+
+@pytest.mark.parametrize("target", [BETA, BOUND_TARGET])
+def test_naming_the_default_conversation_is_the_same_content(booted: Booted, target: str) -> None:
+    first = _post(booted.app, (target,), conversationId=None)
+
+    again = _post(booted.app, (target,), conversationId=first["conversationId"])
+
+    assert again["messageId"] == first["messageId"]
+    assert again["conversationId"] == first["conversationId"]
 
 
 def test_an_older_reply_without_its_target_is_still_a_repeat(booted: Booted) -> None:
@@ -271,21 +331,62 @@ def test_a_released_body_is_compared_by_its_text_digest(booted: Booted) -> None:
     _refuse(app, message="second text")
 
 
-@pytest.mark.parametrize("reader", ["send_conflicts", "submission_result_for_message"])
-def test_a_failing_read_does_not_block_a_send(booted: Booted, monkeypatch, reader: str) -> None:
+def test_a_failing_receipt_read_does_not_block_a_send(booted: Booted, monkeypatch) -> None:
     app = booted.app
     first = _post(app)
     calls: list[str] = []
 
-    def broken(message_id: str, **_content: Any) -> Any:
+    def broken(message_id: str) -> Any:
         calls.append(message_id)
         raise sqlite3.OperationalError("disk I/O error")
 
-    monkeypatch.setattr(app._inbox, reader, broken)
+    monkeypatch.setattr(app._inbox, "submission_result_for_message", broken)
 
     assert _post(app)["messageId"] == first["messageId"]
     assert calls == [first["messageId"]]
-    assert _post(app, idempotencyKey="fresh-key")["deliveries"][0]["accepted"] is True
+
+
+@pytest.mark.parametrize("change", [{}, {"message": "second text"}])
+def test_an_unreadable_stored_copy_is_a_retryable_error(booted: Booted, monkeypatch, change) -> None:
+    """GAMMA has no earlier send and comes first: it must not receive anything."""
+
+    app = booted.app
+    first = _post(app, (BETA, BOUND_TARGET))
+    before = _rows(app)
+    connect = sqlite3.connect
+    refused: list[str] = []
+
+    class Unreadable(sqlite3.Connection):
+        def execute(self, statement: str, *args: Any) -> Any:
+            if statement.startswith("SELECT * FROM sender_copies"):
+                refused.append(statement)
+                raise sqlite3.OperationalError("disk I/O error")
+            return super().execute(statement, *args)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(sqlite3, "connect", lambda *args, **options: connect(
+            *args, **{**options, "factory": Unreadable}))
+        with pytest.raises(ipc_errors.DaemonUnavailableError) as raised:
+            _post(app, (GAMMA, BOUND_TARGET), **change)
+
+    assert len(refused) == 1
+    assert "unknown whether this content was sent before" in str(raised.value)
+    assert "repeat the same call" in str(raised.value)
+    assert _rows(app) == before
+    assert _post(app, (BETA, BOUND_TARGET))["messageId"] == first["messageId"]
+
+
+def test_a_program_error_in_the_comparison_is_not_hidden(booted: Booted, monkeypatch) -> None:
+    app = booted.app
+    _post(app)
+
+    def broken(message_id: str, **_content: Any) -> Any:
+        raise KeyError(message_id)
+
+    monkeypatch.setattr(app._inbox, "compare_send", broken)
+
+    with pytest.raises(KeyError):
+        _post(app)
 
 
 def test_a_repeat_after_a_daemon_restart(tmp_path, monkeypatch) -> None:
@@ -343,7 +444,7 @@ def test_the_mcp_resend_after_a_lost_answer_is_a_repeat(booted: Booted, monkeypa
 def test_a_group_key_names_one_content(golden_daemon, monkeypatch) -> None:
     booted = group_daemon(golden_daemon, monkeypatch)
     group = make_group(booted)
-    mention = [booted.agent_id("alpha")]
+    mention = [booted.agent_id("alpha"), booted.agent_id("beta")]
     root = group_send(booted, group, "root", key="root")["messageId"]
     content = {"conversationId": group, "message": "first text", "summary": "first summary",
                "replyTo": root, "mentions": mention, "idempotencyKey": KEY}
@@ -356,9 +457,33 @@ def test_a_group_key_names_one_content(golden_daemon, monkeypatch) -> None:
     assert again["deliveries"] == [{**first["deliveries"][0], "duplicate": True}]
     for change in (
         {"message": "second text"}, {"summary": "second summary"}, {"replyTo": None},
-        {"mentions": []}, {"kind": "recap", "tags": ["release"]},
+        {"mentions": []}, {"mentions": mention[::-1]}, {"kind": "recap", "tags": ["release"]},
     ):
         error = group_refused(booted, "message.send", **{**content, **change})
         assert error.code == "INVALID_ARGUMENT", change
         assert "the new content was not sent" in str(error), change
     assert [entry["messageId"] for entry in messages(booted, group)] == written
+
+
+def test_a_group_entry_without_its_body_is_compared_by_digest(golden_daemon, monkeypatch) -> None:
+    from mobe.core.app.application.messaging.inbox_surface.groups import messages as group_messages
+
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    first = group_send(booted, group, "first text", key=KEY)
+    read = group_messages._existing_read
+
+    def without_bodies(*args: Any, **options: Any) -> Any:
+        found, state = read(*args, **options)
+        entries = tuple(
+            replace(entry, body=b"", body_omitted="retention") if entry.system is None else entry
+            for entry in found.entries
+        )
+        return replace(found, entries=entries), state
+
+    monkeypatch.setattr(group_messages, "_existing_read", without_bodies)
+
+    assert group_send(booted, group, "first text", key=KEY)["messageId"] == first["messageId"]
+    error = group_refused(booted, "message.send", conversationId=group, message="second text",
+                          summary="first text", idempotencyKey=KEY)
+    assert error.code == "INVALID_ARGUMENT"
