@@ -108,3 +108,44 @@ def test_an_undeclared_error_and_an_undeclared_result_stay_inside() -> None:
     assert (caught.value.code, caught.value.data) == ("DAEMON_ERROR", None) and "secret" not in str(caught.value)
     window.answers["onboarding.status"] = {"unexpected": True}
     assert window.refused("onboarding.status", {}) == "DAEMON_ERROR"
+
+
+def test_messages_do_not_push_out_a_sign_in_or_a_preview() -> None:
+    answers = {"auth.login.begin": _example("auth.login.begin", "result"),
+               "auth.operation.get": _example("auth.operation.get", "result"),
+               "agent.reset.preview": _example("agent.reset.preview", "result"),
+               "message.send": _example("message.send", "result")}
+    window = Window(PageSessions(), "a", answers)
+    login = window.call("auth.login.begin", _example("auth.login.begin", "params"), owner=None)["operationId"]
+    preview = window.call("agent.reset.preview", _example("agent.reset.preview", "params"))["operationId"]
+    message = _example("message.send", "params")
+    message.pop("from", None)
+    for number in range(200):
+        answers["message.send"] = {**answers["message.send"], "operationId": f"message-{number}"}
+        window.call("message.send", message)
+    assert window.table.owns(window.session, login) and window.table.owns(window.session, preview)
+
+
+def test_many_previews_do_not_push_out_a_sign_in() -> None:
+    answers = {"auth.login.begin": _example("auth.login.begin", "result")}
+    window = Window(PageSessions(), "a", answers)
+    login = window.call("auth.login.begin", _example("auth.login.begin", "params"), owner=None)["operationId"]
+    for number in range(200):
+        answers["agent.reset.preview"] = {**_example("agent.reset.preview", "result"), "operationId": f"preview-{number}"}
+        window.call("agent.reset.preview", _example("agent.reset.preview", "params"))
+    assert window.table.owns(window.session, login)
+    assert window.table.owns(window.session, "preview-199") and not window.table.owns(window.session, "preview-0")
+
+
+@pytest.mark.parametrize("name", ["auth.operation.get", "auth.operation.cancel"])
+def test_a_sign_in_nobody_remembers_is_unknown_and_not_refused(name: str) -> None:
+    window = Window(PageSessions(), "a", {})
+    assert window.refused(name, {"operationId": "from-before-the-restart"}) == "PAGE_OPERATION_UNKNOWN"
+    assert window.sent == []
+
+
+def test_a_preview_nobody_remembers_is_refused() -> None:
+    window = Window(PageSessions(), "a", {})
+    params = {**_example("agent.reset", "params"), "operationId": "from-before-the-restart"}
+    assert window.refused("agent.reset", params) == "INVALID_ARGUMENT"
+    assert window.sent == []

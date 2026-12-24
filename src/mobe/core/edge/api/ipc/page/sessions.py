@@ -6,8 +6,12 @@ window that comes back after a sign-in still owns the operations it started, whi
 that carries the old session is refused before anything runs.
 
 The table is in memory.  The first sign-in replaces the ownerless server by the full
-daemon in the same process, and both use one table; after a process restart a window
-learns from the handshake answer whether somebody is signed in.
+daemon in the same process, and both use one table.  After a process restart the table is
+empty: a sign-in nobody remembers has an unknown outcome, never a refused or failed one,
+and the window learns from ``owner`` in the handshake answer whether it succeeded.
+
+A closed window keeps its operations while it is among the last ``MAX_KNOWN_WINDOWS``.  Of
+one window the last ``MAX_OPERATIONS_PER_WINDOW`` are kept; a sign-in goes last.
 
 A session separates windows.  It is no barrier against other programs of the same user,
 which may use the local socket directly.
@@ -49,7 +53,7 @@ class PageSessions:
         self._new_id = new_id
         self._changed = threading.Condition()
         self._sessions: dict[str, PageSession] = {}
-        self._operations: OrderedDict[str, OrderedDict[str, None]] = OrderedDict()
+        self._operations: OrderedDict[str, OrderedDict[str, bool]] = OrderedDict()
 
     def __len__(self) -> int:
         with self._changed:
@@ -115,17 +119,23 @@ class PageSessions:
         with self._changed:
             return self._changed.wait_for(lambda: session.active == 0, max(0.0, deadline - time.monotonic()))
 
-    def started(self, session: PageSession, operation: str) -> None:
+    def started(self, session: PageSession, operation: str, *, sign_in: bool = False) -> None:
+        """Remember who started this; call it before the window learns the id."""
+
         with self._changed:
             owned = self._operations.setdefault(session.window, OrderedDict())
-            owned[operation] = None
+            owned[operation] = sign_in
             owned.move_to_end(operation)
             while len(owned) > MAX_OPERATIONS_PER_WINDOW:
-                owned.popitem(last=False)
+                del owned[next((item for item, kept in owned.items() if not kept), next(iter(owned)))]
 
     def owns(self, session: PageSession, operation: object) -> bool:
         with self._changed:
             return isinstance(operation, str) and operation in self._operations.get(session.window, ())
+
+    def remembered(self, operation: object) -> bool:
+        with self._changed:
+            return any(operation in owned for owned in self._operations.values())
 
     def _end(self, session: PageSession) -> None:
         self._sessions.pop(session.id, None)
