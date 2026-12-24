@@ -104,13 +104,13 @@ def test_startup_sends_the_reason_through_the_production_port(
 
 def test_restarts_do_not_pile_up_undelivered_reports(tmp_path: Path) -> None:
     clock = Clock()
-    service, calls = _service(tmp_path, clock, ["failed"])
+    service, _calls = _service(tmp_path, clock, ["failed"] * 50)
     try:
         service.report_fault(name="nightly", code="X", detail="first start")
         wait_for(lambda: _attempts(tmp_path) == [1])
     finally:
         service.close()
-    service, calls = _service(tmp_path, clock, [], add=False)
+    service, _calls = _service(tmp_path, clock, ["failed"] * 50, add=False)
     try:
         service.report_fault(name="nightly", code="X", detail="second start")
         assert service.status(name="nightly")["enabled"] is True
