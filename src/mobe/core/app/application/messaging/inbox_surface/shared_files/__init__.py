@@ -225,11 +225,9 @@ def edit_in_file(app: Any, author: str, document: str, message_id: str, text: st
         return None
     with _answers():
         try:
-            switch.conversations.find(author, message_id)
+            switch.conversations.edit(author, message_id, text, operation=str(uuid4()))
         except NotFound:
             return None
-        try:
-            switch.conversations.edit(author, message_id, text, operation=str(uuid4()))
         except NotAllowed as error:
             raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, str(error)) from error
         message = switch.conversations.find(author, message_id).message

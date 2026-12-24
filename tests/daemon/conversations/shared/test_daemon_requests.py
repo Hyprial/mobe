@@ -9,6 +9,7 @@ import pytest
 from mobe.core.app.composition.conversations import compose_conversation_recorder
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.app.application import DaemonRequestError
+from mobe.core.app.application.messaging.inbox_surface.shared_files import edit_in_file
 from tests.daemon.conversations.conversation_support import FlakyOrgFs
 from tests.daemon.conversations.group_messages.group_message_support import handle
 from tests.daemon.conversations.group_requests.group_request_support import OWNER, GroupDaemon, group_daemon
@@ -95,6 +96,17 @@ def test_the_author_edits_through_the_existing_request(booted) -> None:
     assert answer["message"] == "hello"
     page = handle(booted, "conversations.history", BOUND_TARGET, conversationId=document)
     assert [(entry["message"], entry["editedAtMs"]) for entry in page["entries"]] == [("hello", answer["editedAtMs"])]
+
+
+def test_only_the_author_edits_through_the_existing_request(booted) -> None:
+    alpha = booted.address("alpha")
+    message = say(booted, alpha, "mine", "k1")["messageId"]
+    outsider = "u." + "z" * 26
+    for person in (alpha, outsider):
+        with pytest.raises(DaemonRequestError) as refused:
+            edit_in_file(booted.app, person, "c.any", message, "changed")
+        assert refused.value.code == "CALLER_NOT_AUTHORIZED"
+    assert handle(booted, "message.read_body", "alpha", messageId=message)["message"] == "mine"
 
 
 def test_an_agent_lists_reads_and_settles_its_messages(booted) -> None:
