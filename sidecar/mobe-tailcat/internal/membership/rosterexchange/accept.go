@@ -31,7 +31,6 @@ package rosterexchange
 import (
 	"crypto/rand"
 	"net"
-	"slices"
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/connproof"
