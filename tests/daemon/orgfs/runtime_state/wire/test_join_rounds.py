@@ -164,17 +164,26 @@ def test_a_new_silent_device_does_not_take_the_next_question(monkeypatch: pytest
     assert asked == ["node-b", "node-b", "node-c", "node-b"]
 
 
-def test_a_refusal_in_a_busy_round_does_not_take_the_next_holder(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("node_c", "later"),
+    [(_busy, ["node-b"]), (_not_ready, ["node-b", "node-c"])],
+    ids=["only-busy-stops-at-once", "not-ready-finishes-the-round"],
+)
+def test_a_refusal_for_good_ends_a_later_round_by_its_kind(
+    monkeypatch: pytest.MonkeyPatch, node_c: Callable[[], OrgFsError], later: list[str],
+) -> None:
     _now, pause = _frozen_clock(monkeypatch)
-    asking = holders.HolderRounds(["node-b", "node-c"], pause)
+    asking = holders.HolderRounds(["node-b", "node-c"], pause, candidates=_listing("node-b", "node-c"))
     asked: list[str] = []
     for name, _until in asking:
         asked.append(name)
-        if len(asked) <= 2:
+        if name == "node-c":
+            asking.failed(name, node_c())
+        elif len(asked) == 1:
             asking.failed(name, _busy())
-        elif name == "node-b":
+        else:
             asking.failed(name, OrgFsError("not-a-member", {"reason": "supplier-not-member"}))
-    assert asked == ["node-b", "node-c", "node-b", "node-c"]
+    assert asked == ["node-b", "node-c", *later]
 
 
 def test_a_silent_not_ready_device_does_not_take_the_turn_of_another(monkeypatch: pytest.MonkeyPatch) -> None:

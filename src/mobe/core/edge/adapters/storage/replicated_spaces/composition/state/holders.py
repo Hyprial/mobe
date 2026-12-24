@@ -19,9 +19,10 @@
 #   starts when asking again starts.  No holder is asked once no caller (the
 #   first or one that joined it) waits any more, or once the runtime closes;
 #   each question gets the time that is left as its deadline, the callers' own
-#   deadlines included.  A refusal for good ends the join after its round: the
-#   devices left in the round are still asked, as in the first round, so that
-#   one device does not take away another's question.  The join runs on one of
+#   deadlines included.  A refusal for good ends the join: in a round after a
+#   not-ready answer once the devices left in it are asked, as in the first
+#   round, so that one device does not take away another's question; in a round
+#   after only busy answers at once, as before #2588.  The join runs on one of
 #   the four workers of the directory lifecycle, as before.
 # - While a holder of the last round was not ready, the next round reads the
 #   candidates again: after the pause, only if a caller still waits and time is
@@ -351,6 +352,8 @@ class HolderRounds:
             limited = unready and len(turns) > 1
             most, short = short, 2 * short if limited else short
             for holder in turns:
+                if self._final and not unready:
+                    return
                 yield from self._ask(holder, most if limited and holder not in busy else None)
                 if self._stopped:
                     return
