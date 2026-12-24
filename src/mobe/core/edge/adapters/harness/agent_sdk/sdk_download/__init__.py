@@ -35,10 +35,15 @@ _DISK_FULL = re.compile(r"No space left on device|os error (?:28|112)\b")
 _NETWORK = re.compile(r"Failed to (?:fetch|download)|error sending request|Could not connect|response body|timed out")
 
 
+def _cache_of(command: tuple[str, ...]) -> str:
+    return command[command.index("--cache-dir") + 1]
+
+
 class _Run:
     """One download, from its thread's start to its outcome."""
 
     def __init__(self, command: tuple[str, ...], env: Mapping[str, str], logger: Logger | None) -> None:
+        self.cache = _cache_of(command)
         self.failure: str | None = None
         self.ended: float | None = None
         self._group = create_owned_process_group(label="Claude SDK download")
@@ -149,7 +154,8 @@ class SdkDownload:
         download by a start that was only slower. An Agent that ``reconnects``
         never repeats a failed one. ``None`` means that this daemon has
         downloaded the SDK, so something else is wrong: the start goes on and
-        shows it.
+        shows it. All this holds for one cache directory: a download into
+        another one, which replaces a damaged cache, is a new download.
         """
 
         with self._lock:
@@ -157,9 +163,10 @@ class SdkDownload:
             if self._closed:
                 return ConnectionError("Claude SDK download is stopping")
             if run is not None and run.ended is not None:
-                if run.failure is None:
+                same = run.cache == _cache_of(command)
+                if same and run.failure is None:
                     return SdkDownloadPending(run) if run.ended > began else None
-                if run.ended > began or reconnects:
+                if same and (run.ended > began or reconnects):
                     return SdkNotDownloadedError(run.failure)
                 self._run = None
             if self._run is None:

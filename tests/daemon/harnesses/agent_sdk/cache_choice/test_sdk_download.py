@@ -473,12 +473,52 @@ async def test_only_a_shared_cache_that_is_known_to_lack_the_sdk_is_filled(
     assert checked == list(codes)
 
 
-def test_a_damaged_shared_cache_is_replaced_by_the_download(rig: Rig, daemon: ManagedHarnessRuntime) -> None:
-    rig.fill(shared=True)
+def _damage(rig: Rig) -> list[Path]:
     damaged = list(rig.shared.glob("archive-v*/*/claude_agent_sdk/_bundled/claude"))
     assert damaged
     for path in damaged:
         path.write_bytes(b"")
+    return damaged
+
+
+def test_a_cache_damaged_after_the_download_is_replaced_by_another_download(
+    rig: Rig, daemon: ManagedHarnessRuntime
+) -> None:
+    assert daemon.start(_spec(rig, "a1"))
+    _until(_reconciled(daemon, "a1", key="running", value=True))
+    _damage(rig)
+    rig.index.hold.set()
+
+    assert daemon.start(_spec(rig, "a2"))
+    _until(lambda: rig.index.downloads == 2)
+    time.sleep(_LIMIT + 1)
+    daemon.reconcile()
+    assert str(_rows(daemon)["a2"]["error"]).startswith(SdkDownloadPending.MARK)
+
+    rig.index.released.set()
+    _until(_reconciled(daemon, "a2", key="running", value=True))
+    assert rig.log.sources == ["shared"]
+    assert rig.index.downloads == 2
+
+
+def test_a_failed_download_says_nothing_about_another_cache(rig: Rig, download: SdkDownload) -> None:
+    rig.index.gone.set()
+    first = _ended(_refusal(download, rig))
+    assert first.failure is not None
+    rig.index.gone.clear()
+    command = tuple(str(rig.shared.with_name("uv-2")) if part == str(rig.shared) else part for part in _check(rig))
+
+    second = download.refusal(
+        command, env=rig.environment("a1"), logger=None, began=time.monotonic(), reconnects=True
+    )
+
+    assert _ended(second) is not first
+    assert second.sdk_download.failure is None
+
+
+def test_a_damaged_shared_cache_is_replaced_by_the_download(rig: Rig, daemon: ManagedHarnessRuntime) -> None:
+    rig.fill(shared=True)
+    damaged = _damage(rig)
 
     assert daemon.start(_spec(rig, "a1"))
     _until(_reconciled(daemon, "a1", key="running", value=True))
