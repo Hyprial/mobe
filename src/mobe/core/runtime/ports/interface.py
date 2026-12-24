@@ -48,7 +48,7 @@ from .harness import (
     RunScope, RunState, SessionFileAmbiguous, SessionFileError, SessionFileNotFound,
     SessionFileOutsideCwd, SteerRejected, SteerUnknown, TurnClient, TurnClientFactory,
     TurnCompletedObserver, TurnFailureSpecObserver, TurnStartedObserver,
-    WorkerAuthorityPolicy, WorkerChannel, claude_project_dir_name, concurrency,
+    MOBE_MESSAGE_TOOLS, WorkerAuthorityPolicy, WorkerChannel, claude_project_dir_name, concurrency,
     resolve_turn_timeout_seconds, summarize_stderr, worker_mcp_server_config,
     is_user_named_session, mark_user_named_session,
 )
@@ -804,7 +804,7 @@ __all__ = [
     "RunScope", "RunState", "SessionFileAmbiguous", "SessionFileError", "SessionFileNotFound",
     "SessionFileOutsideCwd", "SteerRejected", "SteerUnknown", "TurnClient", "TurnClientFactory",
     "TurnCompletedObserver", "TurnFailureSpecObserver", "TurnStartedObserver",
-    "WorkerAuthorityPolicy", "WorkerChannel", "claude_project_dir_name", "concurrency",
+    "MOBE_MESSAGE_TOOLS", "WorkerAuthorityPolicy", "WorkerChannel", "claude_project_dir_name", "concurrency",
     "is_user_named_session", "mark_user_named_session",
     "resolve_turn_timeout_seconds", "summarize_stderr", "worker_mcp_server_config",
     "AGY_EFFORTS", "ANTHROPIC_BASE_URL_ENV", "CLAUDE_AUTO_COMPACT_WINDOW_ENV",
