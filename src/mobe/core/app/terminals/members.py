@@ -14,6 +14,8 @@ from .supervisor.pair import observe_pair
 
 _supervisor_lock = Lock()
 
+_NOT_STOPPED = "Not stopped: the terminal service cannot be checked. Make sure it works, then stop it again."
+
 
 def _active_members(app):
     state = app.desired_state.load()
@@ -42,6 +44,25 @@ def member_supervisor(app):
             )
             app._member_terminal_supervisor = supervisor
         return supervisor
+
+
+def revive_terminal_service(app, spec, refusal=DaemonRequestError, text=_NOT_STOPPED) -> None:
+    """Before a stop, start the terminal service once; refuse, keeping the record, if still unreadable."""
+    supervisor = getattr(app, "_member_terminal_supervisor", None)
+    actor, member = getattr(app._harnesses, "actor", None), spec.member or spec.name
+    terminal = supervisor is not None and not spec.headless and spec.harness in {"claude", "pi", "codex"}
+    status = actor.read_harness(f"{spec.harness}:{member}") if terminal and actor is not None else None
+    if status is None or not status.running or (agent := app.agents.get(spec.name)) is None:
+        return
+    key = MemberTerminalKey(agent.agent_id, member, "tui")
+    try:
+        if observe_pair(supervisor, key).action == "defer":
+            supervisor.ensure_running()
+        if observe_pair(supervisor, key).action == "defer":
+            raise RuntimeError("Cannot verify member terminal")
+    except Exception as error:
+        app._log("warn", "daemon", "member.terminal.restart_failed", member=member, error=str(error))
+        raise refusal(ipc_errors.HARNESS_IO_FAILED, text) from error
 
 
 def launch_resource_token(state, row):

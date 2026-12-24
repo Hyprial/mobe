@@ -421,6 +421,9 @@ class _AgentDestroyMixin:
                             raise _DestroyRefusal(ipc_errors.DAEMON_ERROR, _TERMINAL)
                     for role in filter(None, (pair.tui, pair.server)):
                         supervisor.stop_member_terminal(role)
+                else:
+                    from mobe.core.app.terminals.members import revive_terminal_service
+                    revive_terminal_service(self, spec, _DestroyRefusal, _TERMINAL)
             target = self._lifecycle_spec(spec)
             if destroying is not None and (deleting or target.actor != actor):
                 target = replace(target, expected_entity_token=destroying.entity_token)

@@ -875,6 +875,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         A member the cell reconciler started without a saved row is not found.
         """
 
+        from mobe.core.app.terminals.members import revive_terminal_service
         deadline = time.monotonic() + LIFECYCLE_WAIT_MARGIN_SECONDS
         state = self.desired_state.load()
         removed: list[str] = []
@@ -905,6 +906,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                     self._lark_client.stop(adapter.name)
                     removed.append(f"{adapter.provider}:{adapter.name}")
             for spec in state.harnesses_to_stop():
+                revive_terminal_service(self, spec)
                 operation_id = f"lifecycle-down:{uuid4().hex}"
                 self._run_lifecycle_operation(
                     LifecycleOperation.deactivate(operation_id, self._lifecycle_spec(spec))
@@ -935,6 +937,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                     harness is None
                     and (named or target == f"{spec.harness}:{spec.name}")
                 ) or (harness == spec.harness and named):
+                    revive_terminal_service(self, spec)
                     operation_id = f"lifecycle-down:{uuid4().hex}"
                     target_spec = replace(self._lifecycle_spec(spec), keep_intent=keep_intent)
                     self._run_lifecycle_operation(
