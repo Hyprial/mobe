@@ -59,7 +59,7 @@ PUBLISHING = re.compile(
 DECLARED = {
     "windows-smoke.yml": "candidate",
     "pypi-publish.yml": "placeholder",
-    "wheel-release.yml": "publish",
+    "wheel-build.yml": "publish",
     "package-clients.yml": "publish",
     "staging-acceptance.yml": "acceptance",
 }
