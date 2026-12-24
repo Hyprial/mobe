@@ -215,7 +215,7 @@ fn link_confirmation_methods(
 }
 
 fn valid_preview_declaration(method: &MethodDescriptor) -> bool {
-    if method.mutates || method.preview_of.is_some() {
+    if method.mutates || !method.is_unary() || method.preview_of.is_some() {
         return false;
     }
     let Some(preview) = method.preview.as_ref().and_then(Value::as_object) else {
@@ -259,7 +259,8 @@ fn valid_preview_declaration(method: &MethodDescriptor) -> bool {
                     .collect::<BTreeSet<_>>()
                     == BTreeSet::from(["caller", "method", "paramsDigest", "expiry"])
         });
-    preview.get("operationField").and_then(Value::as_str) == Some("operationId")
+    preview.len() == 5
+        && preview.get("operationField").and_then(Value::as_str) == Some("operationId")
         && preview
             .get("ttlSeconds")
             .and_then(Value::as_u64)
@@ -412,9 +413,8 @@ impl ValidatedDescriptor {
         let mut invalid_confirmations = BTreeSet::new();
         for m in methods.values() {
             if let Some(preview) = m.preview_of.as_deref().and_then(|name| methods.get(name)) {
-                let linked = m.confirmation.as_deref() == Some("preview")
-                    || (preview.confirmation.as_deref() == Some("preview")
-                        && (m.confirmation.as_deref() == Some("execute") || m.mutates));
+                let linked = preview.confirmation.as_deref() == Some("preview")
+                    && (m.confirmation.as_deref() == Some("execute") || m.mutates);
                 if linked {
                     link_confirmation_methods(&mut preview_pairs, &m.name, &preview.name);
                 }

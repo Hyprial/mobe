@@ -10,6 +10,7 @@ use mobe_client_core::{
     compute_catalog_digest, compute_method_revision, ClientError, HelloOk, InMemoryStore,
     LedgerKey, LedgerState, MethodDescriptor, MobileSession, SessionTimeouts, TransportError,
     ValidatedDescriptor, WriteLedger, WriteOutcome, CAPABILITY_METHOD_METADATA,
+    CAPABILITY_SERVER_STREAM,
 };
 use serde_json::json;
 use support::{
@@ -428,6 +429,14 @@ fn malformed_preview_metadata_disables_the_group_before_dispatch() {
         json!(7),
         json!("preview"),
         json!({"operationField": "operationId"}),
+        json!({
+            "operationField": "operationId",
+            "expiresField": "expiresAt",
+            "summaryField": "summary",
+            "ttlSeconds": 300,
+            "binds": ["caller", "method", "paramsDigest", "expiry"],
+            "futureConfirmation": true
+        }),
     ] {
         let mut methods = confirmation_group();
         let preview = methods
@@ -455,6 +464,30 @@ fn unknown_confirmation_disables_writes_but_preserves_an_unpaired_read() {
     read.confirmation = Some("future-confirmation".into());
     read.revision = compute_method_revision(&read).unwrap().0;
     assert!(validated(vec![read]).is_readable("daemon.status"));
+}
+
+#[test]
+fn a_streaming_preview_disables_its_executes() {
+    let mut methods = confirmation_group();
+    methods[0].mode = Some("server-stream".into());
+    methods[0].revision = compute_method_revision(&methods[0]).unwrap().0;
+    let (id, mut hello) = metadata_hello(methods);
+    hello.capabilities = vec![
+        CAPABILITY_SERVER_STREAM.into(),
+        CAPABILITY_METHOD_METADATA.into(),
+    ];
+    let descriptor = ValidatedDescriptor::validate(hello, &id).unwrap();
+    assert!(!descriptor.is_writable("agent.destroy"));
+    assert!(!descriptor.is_writable("agent.cleanup"));
+    assert!(descriptor.is_readable("daemon.status"));
+}
+
+#[test]
+fn a_preview_that_names_a_read_does_not_disable_that_read() {
+    let mut methods = confirmation_group();
+    methods[0].preview_of = Some("daemon.status".into());
+    methods[0].revision = compute_method_revision(&methods[0]).unwrap().0;
+    assert_group_disabled(&validated(methods));
 }
 
 #[test]
