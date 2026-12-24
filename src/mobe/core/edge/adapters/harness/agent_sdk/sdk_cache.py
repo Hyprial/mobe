@@ -17,6 +17,7 @@ import subprocess
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
+from pathlib import Path
 
 from mobe.core.runtime.ports.interface import SdkNotDownloadedError
 from mobe.kernel import Logger, OwnedProcessGroup, hidden_subprocess_kwargs
@@ -24,6 +25,7 @@ from mobe.kernel import Logger, OwnedProcessGroup, hidden_subprocess_kwargs
 OFFLINE_CHECK_SECONDS = 20.0
 _REAP_SECONDS = 1.0
 MISSING_CHECK_SECONDS = 2.0
+_POSIX_UV_CONFIG_FILES = (Path("/etc/xdg/uv/uv.toml"), Path("/etc/uv/uv.toml"))
 _ENDED_FROM_OUTSIDE = frozenset({-15, -9, 128 + 15, 128 + 9})
 _VERIFY_SDK = """\
 import csv
@@ -225,6 +227,26 @@ def sdk_is_missing(command: tuple[str, ...], env: Mapping[str, str]) -> bool:
         return False
 
 
+def _download_config_args(command: tuple[str, ...], *, windows: bool) -> tuple[str, ...]:
+    """Pin the system configuration visible to the worker, not to the terminal.
+
+    The worker does not inherit XDG_CONFIG_DIRS, so uv searches its POSIX
+    defaults. On Windows uv looks below SYSTEMDRIVE, which the worker also
+    does not inherit. The shell's user or project config may choose another index.
+    """
+    if any(
+        value in ("--config-file", "--no-config") or value.startswith("--config-file=")
+        for value in command[1:-1]
+    ):
+        return ()
+    if not windows:
+        for path in _POSIX_UV_CONFIG_FILES:
+            with suppress(OSError):
+                if path.is_file():
+                    return ("--config-file", str(path))
+    return ("--no-config",)
+
+
 def sdk_not_downloaded_text(command: tuple[str, ...], *, windows: bool) -> str:
     """What failed and what to do, with ``--version`` in place of the worker of the real command.
 
@@ -232,7 +254,7 @@ def sdk_not_downloaded_text(command: tuple[str, ...], *, windows: bool) -> str:
     end its single-quoted strings.
     """
 
-    argv = (*command[:-1], "--version")
+    argv = (command[0], *_download_config_args(command, windows=windows), *command[1:-1], "--version")
     line = shlex.join(argv)
     if windows:
         line = "& " + " ".join("'" + re.sub("(['‘’‚‛])", r"\1\1", item) + "'" for item in argv)
