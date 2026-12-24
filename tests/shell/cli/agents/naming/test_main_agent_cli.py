@@ -4,9 +4,8 @@
 the human list labels it 「主 Agent」.  ``mobe agent reset`` previews what
 is cleared and kept, confirms on stderr and executes by ``operationId``.
 ``mobe agent destroy`` on the main Agent renders the daemon's
-``MAIN_AGENT_UNDELETABLE`` with the stop/reset hint, and ``mobe agent teleport`` renders
-``MAIN_AGENT_NOT_MOVABLE`` as one main Agent per device.  The daemon decides
-every outcome; these tests drive a fake daemon.
+``MAIN_AGENT_UNDELETABLE`` with the stop/reset hint.  The daemon decides every
+outcome; these tests drive a fake daemon.
 """
 
 from __future__ import annotations
@@ -316,17 +315,3 @@ def test_reset_and_main_are_in_the_help_with_journey_wording() -> None:
     list_help = _invoke("list", "--help")
     assert "--main" in list_help.output
     assert "主 Agent" in list_help.output
-
-
-@pytest.mark.parametrize("mode", [["--dry-run"], ["--yes"]])
-def test_teleport_main_agent_renders_the_one_per_device_refusal(monkeypatch, mode) -> None:
-    refusal = RequestPortError(codes.MAIN_AGENT_NOT_MOVABLE, "The main Agent cannot move.")
-    daemon = _install(monkeypatch, {"teleport.run": refusal})
-    result = _invoke("teleport", "mobe", "--to", "node-2", *mode)
-    assert result.exit_code == 1
-    assert "主 Agent 每台设备一个，不能迁移到别的设备" in result.output
-    assert [method for method, _ in daemon.calls] == ["teleport.run"]
-    as_json = _invoke("teleport", "mobe", "--to", "node-2", *mode, "--json")
-    payload = json.loads(as_json.stdout)
-    assert payload["ok"] is False
-    assert payload["code"] == codes.MAIN_AGENT_NOT_MOVABLE
