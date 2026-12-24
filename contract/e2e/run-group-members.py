@@ -12,6 +12,7 @@ Decisions:
   it before they reach the artifact directory. Plain videos need ``--plain-video`` and are refused on a hosted runner.
 * Whether a first private message shows in the recent list by itself, and whether the removed member is told so, are
   recorded and do not decide the verdict.
+* A failure's traceback goes to standard error only with ``--plain-video``, so a hosted log never holds it.
 * The report names steps, counts and video seconds. It never holds a name, an address, a message or a model answer.
 """
 
@@ -30,6 +31,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import traceback
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
@@ -283,9 +285,9 @@ def main(argv: Any = ()) -> int:
     evidence: dict[str, Any] = {"step": "preflight", "status": "BLOCKED"}
     output = Path(os.environ["MOBE_E2E_ARTIFACTS"])
     output.mkdir(mode=0o700, parents=True, exist_ok=True)
+    plain = "--plain-video" in argv
     try:
         key, encoded = take_settings()
-        plain = "--plain-video" in argv
         if plain and os.environ.get("GITHUB_ACTIONS") == "true":
             raise PrerequisiteUnavailable("plain video on a hosted runner", item="PLAIN_VIDEO_REFUSED")
         key, certificate = check_settings(key, encoded)
@@ -294,11 +296,14 @@ def main(argv: Any = ()) -> int:
         evidence.update(status="PASS", step="complete")
     except PrerequisiteUnavailable as error:
         evidence["code"] = error.item or "SETUP_INVALID"
+        print(f"BLOCKED {error}", file=sys.stderr)
     except Exception as error:
         evidence["status"] = "FAIL"
         code = getattr(error, "code", None)
         evidence["code"] = code if isinstance(code, str) and re.fullmatch(r"[A-Z][A-Z0-9_]{2,63}", code) else "FAILED"
         evidence["error"] = type(error).__name__
+        if plain:
+            traceback.print_exc()
     text = json.dumps(evidence, sort_keys=True, ensure_ascii=False)
     (output / "result.json").write_text(text + "\n", encoding="utf-8")
     print(text)
