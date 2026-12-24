@@ -38,6 +38,12 @@
 #   reference (devblogs.microsoft.com/oldnewthing/20210730-00/?p=105501). The WDK
 #   asks drivers in general to cancel on IRP_MJ_CLEANUP, but its page for file
 #   systems does not. This costs one handle, only after a cancel has failed.
+# - An operation counts as running from before its start call until the system
+#   reports an error or a result, and its buffer exists before that call. A
+#   KeyboardInterrupt around the start or in the waits of the clean-up therefore
+#   does not release memory the system may still use. If it lands before the system took
+#   the request, the event is never signalled: the clean-up then waits
+#   _SETTLE_SECONDS and keeps the operation, because the cases look the same here.
 # - close() leaves the handle to the last operation that returns if that takes
 #   longer than _SETTLE_SECONDS. A failed CloseHandle is logged, not raised: it
 #   must not hide a result or the reason of a refusal.
@@ -135,7 +141,9 @@ class Win32ForeignPipeApi(Protocol):
 
     def close_overlapped(self, operation: Any) -> None: ...
 
-    def start_read(self, handle: Any, size: int, operation: Any) -> Any: ...
+    def create_read_buffer(self, size: int) -> Any: ...
+
+    def start_read(self, handle: Any, buffer: Any, operation: Any) -> None: ...
 
     def start_write(self, handle: Any, data: bytes, operation: Any) -> None: ...
 
@@ -359,18 +367,22 @@ class ForeignPipeStream:
         self,
         handle: Any,
         verb: str,
-        start: Callable[[Any], Any],
+        start: Callable[[Any, Any, Any], None],
+        buffer: Any,
         deadline: float | None,
-    ) -> tuple[int, Any]:
-        """Run one overlapped operation to its end and return its count and buffer."""
+    ) -> int:
+        """Run one overlapped operation on ``buffer`` to its end and return its count."""
         operation = self._api.create_overlapped()
-        buffer = None
         pending = False
         timed_out = False
         unsettled = False
         try:
-            buffer = start(operation)
             pending = True
+            try:
+                start(handle, buffer, operation)
+            except Win32CallError:
+                pending = False
+                raise
             if not self._wait(operation, deadline):
                 timed_out = True
                 unsettled = not self._settle(handle, operation)
@@ -381,7 +393,7 @@ class ForeignPipeStream:
             try:
                 count = self._api.finish_overlapped(handle, operation, _SETTLE_SECONDS)
                 pending = False
-                return count, buffer
+                return count
             except Win32CallError as error:
                 pending = unsettled = error.winerror == _ERROR_IO_INCOMPLETE
                 if error.winerror != _ERROR_OPERATION_ABORTED:
@@ -392,16 +404,19 @@ class ForeignPipeStream:
                     raise TimeoutError(f"named pipe {verb} timed out") from error
                 raise
         finally:
-            if pending and (
-                unsettled
-                or not self._settle(handle, operation)
-                or not self._has_result(handle, operation)
-            ):
-                with self._cond:
-                    self._shutdown = self._handle_abandoned = True
-                _ABANDONED.append((handle, operation, buffer))
-            else:
-                _close_quietly("event", self._api.close_overlapped, operation)
+            ended = not pending
+            try:
+                if pending and not unsettled:
+                    ended = self._settle(handle, operation) and self._has_result(
+                        handle, operation
+                    )
+            finally:
+                if ended:
+                    _close_quietly("event", self._api.close_overlapped, operation)
+                else:
+                    _ABANDONED.append((handle, operation, buffer))
+                    with self._cond:
+                        self._shutdown = self._handle_abandoned = True
 
     def peer_disconnected(self) -> bool:
         try:
@@ -416,11 +431,9 @@ class ForeignPipeStream:
         deadline = self._deadline()
         try:
             with self._own_io("read", deadline) as handle:
-                count, buffer = self._transfer(
-                    handle,
-                    "read",
-                    lambda operation: self._api.start_read(handle, size, operation),
-                    deadline,
+                buffer = self._api.create_read_buffer(size)
+                count = self._transfer(
+                    handle, "read", self._api.start_read, buffer, deadline
                 )
                 return bytes(memoryview(buffer)[:count])
         except _PipeStopped:
@@ -433,12 +446,10 @@ class ForeignPipeStream:
             ) from error
 
     def _write_once(self, handle: Any, payload: bytes, deadline: float | None) -> int:
-        def start(operation: Any) -> bytes:
-            self._api.start_write(handle, payload, operation)
-            return payload
-
         try:
-            count, _ = self._transfer(handle, "write", start, deadline)
+            count = self._transfer(
+                handle, "write", self._api.start_write, payload, deadline
+            )
         except Win32CallError as error:
             raise OSError(
                 error.winerror, f"named pipe write failed: {error.message}"

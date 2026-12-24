@@ -79,7 +79,6 @@ export type {
   AgentModelConfiguration,
   AgentModelConfigureRequest,
   AgentModelHarness,
-  AgentModelMode,
   AgentModelStatus,
   HarnessModelPorts,
 } from './impl/api/model-binding';

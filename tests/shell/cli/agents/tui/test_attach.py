@@ -56,7 +56,6 @@ def test_interactive_start_without_terminal_returns_reconnect(requests, tmp_path
     assert calls[0][1] == {
         "name": "worker",
         "member": "reviewer",
-        "mode": "interactive",
         "harness": harness,
         "cwd": str(tmp_path),
         "sessionRef": "session",
@@ -76,22 +75,55 @@ def test_redirected_codex_start_prints_reconnect_without_opening_viewer(requests
     assert 'mobe agent tui attach worker --member reviewer' in result.stdout
 
 
-def test_headless_codex_does_not_apply_interactive_approval_policy(requests):
-    calls = requests([{'ok': True}])
-    result = CliRunner().invoke(app, ['agent', 'start', 'codex', '--headless', '--name', 'worker', '--json', '--', '-a', 'never'])
+@pytest.mark.parametrize('extra', [['--detach'], ['--json']])
+def test_start_can_stay_out_of_the_screen(requests, extra, monkeypatch):
+    from mobe.cli.commands.agent import tui
+
+    calls = requests([{'launchId': 'x'}])
+    monkeypatch.setattr(tui, 'operator_tty', lambda quiet: nullcontext(None if quiet else 7))
+    monkeypatch.setattr(tui, 'follow_terminal', lambda *args, **kwargs: pytest.fail('the screen was entered'))
+    result = CliRunner().invoke(app, ['agent', 'start', 'codex', '--name', 'worker', *extra])
     assert result.exit_code == 0, result.output
-    assert [(m, p['mode'], p['args']) for m, p, _ in calls] == [('agent.start', 'headless', ['-a', 'never'])]
+    assert [method for method, _, _ in calls] == ['agent.start'] and 'detach' not in calls[0][1]
+    assert 'mobe agent tui attach worker' in result.output
+
+
+@pytest.mark.parametrize('harness', ['jev', 'agy'])
+def test_harness_without_a_screen_is_left_to_the_daemon(requests, harness):
+    calls = requests([{'ok': True}])
+    result = CliRunner().invoke(app, ['agent', 'start', harness, '--name', 'worker', '--json'])
+    assert result.exit_code == 0, result.output
+    assert [(method, params) for method, params, _ in calls] == [('agent.start', {'name': 'worker', 'harness': harness})]
     assert 'attachCommand' not in json.loads(result.stdout)
 
 
-def test_interactive_start_requires_declared_attach_capability(requests, monkeypatch):
-    import mobe.daemon
-
-    calls = requests([{"ok": True}])
-    monkeypatch.setattr(mobe.daemon, "declare", lambda *args, **kwargs: {})
-    result = CliRunner().invoke(app, ["agent", "start", "claude", "--name", "worker", "--json"])
-    assert result.exit_code == 1 and json.loads(result.stdout)["code"] == "UNSUPPORTED_CAPABILITY"
+@pytest.mark.parametrize('option', ['--headless', '--replace-interactive'])
+@pytest.mark.parametrize('argv', [['codex', '{gone}'], ['codex', '--', '{gone}'], ['--tier', 'fast', '{gone}'], ['{gone}']])
+def test_removed_option_is_unknown_and_says_what_to_do(requests, argv, option):
+    calls = requests([])
+    given = [option if item == '{gone}' else item for item in argv]
+    result = CliRunner().invoke(app, ['agent', 'start', '--name', 'worker', '--json', *given])
+    body = json.loads(result.stdout)
+    assert result.exit_code == 1 and body['code'] == 'INVALID_ARGUMENT'
+    assert f'Unknown option {option}' in result.stdout and '--detach' in result.stdout
     assert not calls
+
+
+def test_a_screen_that_cannot_open_still_says_the_agent_started(requests, monkeypatch):
+    from mobe.cli.commands.agent import tui
+
+    calls = requests([{'launchId': 'x'}])
+    monkeypatch.setattr(tui, 'operator_tty', lambda quiet: nullcontext(None if quiet else 7))
+
+    def broken(*args, **kwargs):
+        raise OSError('viewer refused.')
+
+    monkeypatch.setattr(tui, 'follow_terminal', broken)
+    result = CliRunner().invoke(app, ['agent', 'start', 'codex', '--name', 'worker'])
+    assert result.exit_code == 0, result.output
+    assert [method for method, _, _ in calls] == ['agent.start']
+    assert 'The Agent has started' in result.stderr and 'viewer refused.' in result.stderr
+    assert 'mobe agent tui attach worker' in result.stdout
 
 
 @pytest.mark.parametrize("args", [["--effort", "high"], ["--permission-mode", "plan"]])
@@ -108,7 +140,7 @@ def test_pi_resume_forwards_approval_and_session_ref_to_daemon(requests):
                                       '--provider', 'openai', '--model', 'gpt-4o-mini', '--json', '--', '--approve'])
     assert result.exit_code == 0, result.output
     assert [(method, params) for method, params, _ in calls] == [('agent.start', {
-        'name': 'worker', 'harness': 'pi', 'mode': 'interactive', 'sessionRef': 'retained',
+        'name': 'worker', 'harness': 'pi', 'sessionRef': 'retained',
         'provider': 'openai', 'model': 'gpt-4o-mini', 'args': ['--approve'],
     })]
 
@@ -122,7 +154,7 @@ def test_codex_start_sends_explicit_selection_and_merge_policy_once(requests):
     ])
     assert result.exit_code == 0, result.output
     assert [(method, params) for method, params, _ in calls] == [("agent.start", {
-        "name": "worker", "member": "reviewer", "nickname": "Review", "harness": "codex", "mode": "interactive",
+        "name": "worker", "member": "reviewer", "nickname": "Review", "harness": "codex",
         "provider": "openai", "model": "gpt-4o", "effort": "high", "ignoreStoredHarnessArgs": True,
         "args": ["-a", "on-request", "--sandbox", "read-only"],
     })]

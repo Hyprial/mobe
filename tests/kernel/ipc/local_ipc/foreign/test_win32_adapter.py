@@ -123,7 +123,8 @@ class _Windows:
             "win32file": {
                 "FILE_FLAG_OVERLAPPED": _OVERLAPPED,
                 "CreateFile": returning("CreateFile", lambda *_args: self.pipe),
-                "ReadFile": returning("ReadFile", lambda _h, size, _o: (997, bytearray(size))),
+                "AllocateReadBuffer": returning("AllocateReadBuffer", bytearray),
+                "ReadFile": returning("ReadFile", lambda _h, buffer, _o: (997, buffer)),
                 "WriteFile": returning("WriteFile", lambda *_args: (997, 0)),
                 "GetOverlappedResult": returning("GetOverlappedResult", lambda *_args: 2),
             },
@@ -233,7 +234,10 @@ def test_a_refused_server_lookup_closes_what_it_opened(windows: _Windows, api: A
 def test_read_and_write_keep_pending_apart_from_failure(windows: _Windows, api: Any) -> None:
     operation = api.create_overlapped()
     assert windows.named("CreateEvent") == [(None, True, False, None)]
-    assert len(api.start_read(windows.pipe, 8, operation)) == 8
+    buffer = api.create_read_buffer(8)
+    assert len(buffer) == 8
+    api.start_read(windows.pipe, buffer, operation)
+    assert windows.named("ReadFile")[0][1] is buffer
     api.start_write(windows.pipe, b"request", operation)
     assert windows.named("WriteFile") == [(windows.pipe, b"request", operation)]
     windows.failures["WriteFile"] = [997, 232]
@@ -254,6 +258,16 @@ def test_wait_maps_time_limits_and_states(windows: _Windows, api: Any) -> None:
     windows.wait_state = 0x80
     with pytest.raises(OSError):
         api.wait_overlapped(operation, 0.0)
+
+
+@pytest.mark.parametrize(
+    ("seconds", "milliseconds"), [(0.0, 0), (0.0004, 1), (0.0015, 2), (5.0, 5000)]
+)
+def test_a_wait_is_never_shorter_than_asked(
+    windows: _Windows, api: Any, seconds: float, milliseconds: int
+) -> None:
+    api.wait_overlapped(api.create_overlapped(), seconds)
+    assert [call[1] for call in windows.named("WaitForSingleObject")] == [milliseconds]
 
 
 def test_result_is_read_without_waiting_and_with_a_limit(windows: _Windows, api: Any) -> None:
@@ -302,7 +316,8 @@ def test_peek_reports_a_broken_pipe_as_disconnected(windows: _Windows, api: Any)
         ("OpenProcess", lambda api, pipe: api.pipe_server_user_sid(pipe)),
         ("GetSecurityInfo", lambda api, pipe: api.pipe_security(pipe)),
         ("CreateEvent", lambda api, pipe: api.create_overlapped()),
-        ("ReadFile", lambda api, pipe: api.start_read(pipe, 8, None)),
+        ("AllocateReadBuffer", lambda api, pipe: api.create_read_buffer(8)),
+        ("ReadFile", lambda api, pipe: api.start_read(pipe, bytearray(8), None)),
         (
             "WaitForSingleObject",
             lambda api, pipe: api.wait_overlapped(types.SimpleNamespace(hEvent=None), 0.0),

@@ -73,7 +73,7 @@ def test_tier_start_resolves_static_choice_without_probing(wired, monkeypatch, t
         return ProbeRun(0, "hello\n")
 
     monkeypatch.setattr(probe_module, "_subprocess_runner", runner)
-    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "--tier", tier, "--name", "foo", "--headless", "--json"])
+    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "--tier", tier, "--name", "foo", "--json"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["ok"] is True
     selected = TIERS[tier][0]
@@ -113,7 +113,7 @@ def test_tier_start_does_not_route_around_a_probed_dead_candidate(wired, monkeyp
     import mobe.core.runtime.harness.probe as probe_module
     app, calls, log = wired
     monkeypatch.setattr(probe_module, "_subprocess_runner", lambda *_: pytest.fail("selection probed a harness"))
-    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "--tier", "strong", "--name", "foo", "--headless", "--json"])
+    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "--tier", "strong", "--name", "foo", "--json"])
     assert result.exit_code == 0, result.output
     selected = TIERS["strong"][0]
     launch = next(params for method, params, _ in calls if method == "agent.start")
@@ -128,7 +128,7 @@ def test_start_without_cwd_uses_and_creates_agent_workspace(wired):
 
     result = CliRunner().invoke(
         _cli_root_app,
-        ["agent", "start", "codex", "--name", "foo", "--headless", "--json"],
+        ["agent", "start", "codex", "--name", "foo", "--json"],
     )
 
     assert result.exit_code == 0, result.output
@@ -157,7 +157,7 @@ def test_tier_with_an_explicit_selection_is_refused_without_side_effects(wired, 
     app, calls, log = wired
     monkeypatch.setattr(probe_module, "_subprocess_runner", lambda *_: pytest.fail("a refused start probed"))
     # mobe options precede the native passthrough separator.
-    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "--tier", "super", "--name", "foo", "--headless", "--json", *selection])
+    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "--tier", "super", "--name", "foo", "--json", *selection])
     assert result.exit_code == 1, result.output
     body = json.loads(result.output)
     assert body["code"] == ipc_errors.INVALID_ARGUMENT
@@ -174,7 +174,7 @@ def test_explicit_selection_without_tier_still_starts(wired):
     app, calls, log = wired
     result = CliRunner().invoke(_cli_root_app, [
         "agent", "start", "pi", "--provider", "kimi-coding", "--model", "k3",
-        "--name", "foo", "--headless", "--json",
+        "--name", "foo", "--json",
     ])
     assert result.exit_code == 0, result.output
     assert "dispatch.matrix.resolve" not in [method for method, _, _ in calls]
@@ -187,7 +187,7 @@ def test_partial_explicit_selection_without_harness_is_not_guessed(wired, monkey
     import mobe.core.runtime.harness.probe as probe_module
     app, calls, _ = wired
     monkeypatch.setattr(probe_module, "_subprocess_runner", lambda *_: pytest.fail("partial explicit selection was probed"))
-    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "--tier", "fast", "--name", "foo", "--headless", "--json", *selection])
+    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "--tier", "fast", "--name", "foo", "--json", *selection])
     assert result.exit_code == 1
     assert json.loads(result.output)["code"] == ipc_errors.INVALID_ARGUMENT
     assert calls == []
@@ -205,7 +205,7 @@ def test_dead_probe_readings_do_not_block_start(wired, monkeypatch):
     import mobe.core.runtime.harness.probe as probe_module
     app, calls, log = wired
     monkeypatch.setattr(probe_module, "_subprocess_runner", lambda *_: pytest.fail("selection probed a harness"))
-    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "--tier", "super", "--name", "foo", "--headless", "--json"])
+    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "--tier", "super", "--name", "foo", "--json"])
     assert result.exit_code == 0, result.output
     selected = TIERS["super"][0]
     launch = next(params for method, params, _ in calls if method == "agent.start")
@@ -251,7 +251,7 @@ def test_tier_view_and_tier_start_share_one_resolution_source(wired, monkeypatch
 
     seen.clear()
     started = CliRunner().invoke(
-        _cli_root_app, ["agent", "start", "--tier", "fast", "--name", "foo", "--headless", "--json"]
+        _cli_root_app, ["agent", "start", "--tier", "fast", "--name", "foo", "--json"]
     )
     assert started.exit_code == 0, started.output
     assert seen == ["fast"]
