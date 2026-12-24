@@ -87,6 +87,10 @@ def test_authority_merges_the_original_replica_and_preserves_members(tmp_path, m
         assert any(row.user == "user:member" for row in service._fs.members(root))
         assert read_policy(source, acl)[0].authorities == ("first", "second")
         assert port.status(port.bind(Scope(local_scope_id=root))).tailnet(root).authority_device_ids == ("first", "second")
+        from mobe.core.domain.cells.kinds.org.network.request import read_accept_requests, read_request_mailbox_ref
+
+        assert read_accept_requests(service._fs, root) is False
+        assert read_request_mailbox_ref(service._fs, root) == (ISSUER, "box")
     finally:
         second.close()
         first.close()

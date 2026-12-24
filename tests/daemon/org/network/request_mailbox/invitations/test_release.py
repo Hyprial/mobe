@@ -357,7 +357,6 @@ def test_polling_reports_a_closed_public_mailbox_and_forgets_a_closed_private_on
     home.issuer.open.clear()
     from mobe.core.domain.cells.kinds.org.network.request.invitations import polling
 
-    monkeypatch.setattr(polling, "read_accept_requests", lambda fs, sid: True)
     monkeypatch.setattr(polling, "read_request_mailbox_ref", lambda fs, sid: (ISSUER, "mbx-1"))
     monkeypatch.setattr(polling, "accepts_invitations", lambda fs, sid: True)
     counts = process_org_mailbox_once(
