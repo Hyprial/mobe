@@ -13,12 +13,14 @@ This paragraph is about published projections and the native files of harnesses
 that compare them. A Codex home is not compared; see
 [Codex home files](#codex-home-files).
 
-The controlled Pi loader must not pass its frozen projection as the storage
-location of a file-backed SettingsManager. It uses Pi's storage interface with
-memory-only writes and read-only inputs from the frozen projection and trusted
-project. Settings setters are effective for the current session. Resource reload
-and session replacement read those same approved inputs again; memory-only Pi
-preferences do not become a new config source. Pi's session transcript
+Pi itself never gets its frozen projection as a settings folder, because a
+change made inside Pi would alter it. Before every start mobe writes
+`settings.json` in the private Pi folder of the Agent (`PI_CODING_AGENT_DIR`)
+from the projected one, with Pi's automatic retries switched off. Everything else
+of the projection (instruction file, skills, extensions, prompts, themes, system
+prompt) is named in the start arguments. A change made inside Pi therefore lasts
+until the next start and does not become a new config source. The settings of an
+approved folder are read by Pi itself and win over these. Pi's session transcript
 persistence is unaffected.
 
 The readiness `config` check verifies an existing current-revision projection
@@ -138,8 +140,12 @@ does not make a credential-bearing or otherwise forbidden item acceptable.
   `test_t03_rejects_unmapped_or_credential_bearing_c_items`)
 - `tests/identity/agents/home/migration/p2/test_projection_modes.py`
 - `tests/daemon/harnesses/codex/native_home/own_files/test_own_files.py`
-- `tests/daemon/harnesses/pi/configuration/test_pi_controlled_loader.py`
+- `tests/daemon/harnesses/pi/configuration/launch_trust/test_terminal_launch.py`
+- `tests/daemon/harnesses/pi/configuration/launch_trust/test_project_resources.py`
+- `tests/daemon/harnesses/pi/configuration/test_pi_real_start.py`
+- `tests/daemon/harnesses/pi/configuration/test_pi_runtime_roots.py`
 
-The real-SDK cases cover both absent and seeded settings, a session setter,
-reload, re-resolution, and explicit rebind after an actual legacy SDK write.
-They use isolated homes and do not need a model call or production credentials.
+The cases with the installed Pi cover two starts of one conversation, a folder's
+extension with and without approval, one request at a rate limit, and explicit
+rebind after an actual legacy SDK write.
+They use isolated homes and a local model endpoint, no production credentials.

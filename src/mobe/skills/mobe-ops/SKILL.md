@@ -482,18 +482,20 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   (daemon 解析并审计)。⛔ 不要再同时写 harness 名或厂商/模型参数:`agent start pi --tier super` 以前会
   **静默丢掉 --tier**,起一个没有模型的 pi(落到全局默认);现在直接 `INVALID_ARGUMENT`,什么都不创建。
   要指定模型就用显式写法:`mobe agent start pi` 加厂商与模型两个选项(见 `mobe agent start --help`)。
-- Pi 的 agent-home P2 启动前置：每次启动都必须在 `--` 后显式传
-  `--approve`，且 `--cwd` 必须是 Git working tree 内的目录。未显式 `--cwd` 时，agent 自有的默认
-  `workspace/` 会初始化为独立 Git 仓库；绝不自动修改用户指定的 cwd。完整示例：
-  `mobe agent start pi --name worker --cwd /absolute/path/to/git-working-tree -- --approve`。
+- Pi 由 mobe 直接启动本机装好的 `pi`，最低 0.99.0；更旧的会在打开终端之前拒绝，并给出对应安装方式的更新命令。
+  读不出版本时照常启动，只记一行日志 `member.terminal.pi_version_unknown`。目录在不在 Git 里都能启动。
+  手动启动默认信任工作目录（相当于在 `--` 后写 `--approve`）。写 `-- --no-approve` 时不加载该目录 `.pi` 与
+  `.agents/skills` 里的设置、扩展、skill、提示词、主题和系统提示；AGENTS.md、CLAUDE.md 与 Pi 自己的规则一致，仍会读取。
+  两者都写在启动结果的 `warnings` 里。守护进程自己启动（重启后恢复、来了新消息）保留 `--no-approve`；用户再次手动启动
+  且不带参数时重新信任。例：`mobe agent start pi --name worker --cwd /absolute/path -- --no-approve`。
+- Pi 固定离线启动，不会自己下载 `fd` 和 `ripgrep`；要用 `@` 补全文件名或它的 `grep`/`find` 工具，请自行安装这两个程序。
 - `mobe agent start claude|pi|codex --resume <session-id> --name ... --cwd ...` —— 恢复一个既有会话。
   不加 `--resume` 时，若同一 harness/name 已有 desired-state 行，会接续其已学 sessionRef（708）；
-  Claude 例外（#2542）：接续时 Claude 回答没有这个会话，且该 Agent 配置目录的 `projects/` 能读、里面确实
-  没有这个会话文件，才用新会话号新开；`agent list` 显示「没有找到之前的会话，已新开」（`restoreStatus: new-session`，
-  后台再重启后不再显示）。旧编号记在 `agents/<name>/state/replaced-claude-sessions.jsonl`；把会话文件放回后可先
-  `mobe agent stop <name>`，再 `--resume <旧编号>` 续上。
-  后台在新编号存下之前就退出时，下次恢复沿这份记录接回最后一个有会话文件的编号，不另开，也不显示上面那句。
-  显式 `--resume` 从不新开；用过 `--resume` 的编号在后台重启之前一直只报错不新开。
+  接续时如果会话文件不在了（#2542，Claude、Codex、Pi、agy 相同），就新开会话：启动结果与 `agent list` 显示
+  「没有找到之前的会话，已新开」（`restoreStatus: new-session`，下次启动或后台重启后不再显示），日志
+  `member.terminal.new_conversation` 记下旧编号。Pi 的会话属于另一个目录时也算没有找到。会话目录读不了，或同一编号有
+  两个文件时，不新开也不接续，启动失败并说明原因。agy 不报会话编号，只能比对它自己目录里的记录。
+  显式 `--resume` 从不新开。
   要显式新会话请先 stop 掉旧规格再 start。id 取自 start/transfer 返回的 `sessionRef`,或 transcript 文件名
   (claude `~/.claude/projects/<编码cwd>/<id>.jsonl`)。要么续上那个会话,要么拒绝,⛔ 不会悄悄换新会话:
   找不到 transcript ⇒ `RESUME_SESSION_NOT_FOUND`(什么都不起);起了却没续上 ⇒ `STRICT_RESUME_FAILED`(worker 已停)。
