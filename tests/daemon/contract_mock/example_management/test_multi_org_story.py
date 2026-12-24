@@ -193,7 +193,10 @@ def test_the_sub_org_network_example_is_the_real_projection(tmp_path) -> None:
     devices = {'group-33345678-1234-4234-8234-123456789abc': [alice, carol], SUB_ORG: [alice, bob], ROOT: [alice, bob]}
     fs = SimpleNamespace(
         spaces=lambda: tuple(SimpleNamespace(name=name, space_id=space) for name, space in spaces.items()),
-        read_text=lambda space_id, path: json.dumps({"acceptRequests": space_id == spaces[ROOT]}),
+        read_text=lambda space_id, path: json.dumps({
+            "acceptRequests": space_id == spaces[ROOT],
+            "requestMailbox": {"issuer": "https://issuer.example.invalid", "mailboxId": "mbx-example"},
+        }),
     )
     store = SimpleNamespace(
         org_state=lambda name: "active",

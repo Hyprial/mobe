@@ -480,3 +480,48 @@ it('shows the authority devices and sends one owner policy change', async () => 
   ]));
   expect(await screen.findByRole('button', { name: '改为手动授权' })).toBeInTheDocument();
 });
+
+describe('org request mailbox: invitation-required notice', () => {
+  const org = 'group-mobe-dev';
+  const notice = '这个组织暂时需要邀请才能加入';
+
+  async function manageWith(network: () => unknown) {
+    const port = fakePort((method, params) => {
+      if (method === 'org.list') return LIST_OWNER_AND_MEMBER;
+      if (method === 'org.network') return network();
+      if (method === 'org.request_policy.set') return { org: params.org, accept: params.accept };
+      return {};
+    });
+    const rendered = await renderLive(port);
+    openManage();
+    await screen.findByRole('heading', { name: '接受申请' });
+    await waitFor(() => expect(callsFor(port, 'org.network').length).toBeGreaterThan(0));
+    return rendered;
+  }
+
+  it('shows a plain notice when requestMailboxOpen is false and clears it once requests are enabled', async () => {
+    const { user } = await manageWith(() => networkResult({ [org]: false }, { [org]: false }));
+    expect(await screen.findByText(notice)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await user.click(screen.getByRole('switch', { name: /接受申请/ }));
+    await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
+  });
+
+  it.each([
+    ['the mailbox is open', { [org]: true }],
+    ['the key is missing', {}],
+    ['the daemon does not report it', undefined],
+  ])('shows no notice when %s', async (_case, open) => {
+    await manageWith(() => networkResult({ [org]: false }, open));
+    expect(await screen.findByText('已关闭')).toBeInTheDocument();
+    expect(screen.queryByText(notice)).toBeNull();
+  });
+
+  it('shows no notice when org.network cannot be read', async () => {
+    await manageWith(() => {
+      throw new TransportError('timeout', 'REQUEST_TIMEOUT', 'timed out', diagnostics('unknown', 'org.network'));
+    });
+    expect(await screen.findByText('状态未知')).toBeInTheDocument();
+    expect(screen.queryByText(notice)).toBeNull();
+  });
+});

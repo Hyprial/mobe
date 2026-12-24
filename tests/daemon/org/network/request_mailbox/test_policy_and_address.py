@@ -398,6 +398,7 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         assert read_accept_requests(owner_rt.facade, space_id) is False
         assert org_accept_requests(owner_rt.facade, ORG) is False
         assert owner_svc.network(ORG)["acceptRequests"] == {ORG: False}
+        assert owner_svc.network(ORG)["requestMailboxOpen"] == {ORG: False}
         with pytest.raises(OrgNetworkError) as before_err:
             owner_svc.address(ORG)
         assert before_err.value.code == "ORG_REQUESTS_CLOSED"
@@ -472,6 +473,7 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         assert notify_in_turn and all(not active for active in notify_in_turn)
         assert policy_events[-1] == (ORG, space_id, True)
         assert owner_svc.network(ORG)["acceptRequests"] == {ORG: True}
+        assert owner_svc.network(ORG)["requestMailboxOpen"] == {ORG: True}
 
         public_meta = json.loads(owner_rt.facade.read_text(space_id, ORG_META_DOC)[0])
         assert public_meta["acceptRequests"] is True
@@ -539,6 +541,7 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         assert all(not active for active in store_lock_in_turn)
         assert all(not active for active in notify_in_turn)
         assert owner_svc.network(ORG)["acceptRequests"] == {ORG: False}
+        assert owner_svc.network(ORG)["requestMailboxOpen"] == {ORG: True}
         kept_priv = read_private_mailbox(owner_home, space_id)
         assert kept_priv is not None and kept_priv["state"] == "active"
         kept_meta = json.loads(owner_rt.facade.read_text(space_id, ORG_META_DOC)[0])
