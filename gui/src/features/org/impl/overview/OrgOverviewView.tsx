@@ -7,6 +7,8 @@
  *   A route organisation that is not in the list says so instead of showing another one.
  * - The title shows the organisation's square avatar and display name. The page keeps 邀请成员 for pinned
  *   organisations and when the toolbar shortcut is unavailable.
+ * - Optional `notice` slot (#2671, 2026-12-24) lets `OrgOverviewRoute` compose a route-level notice (such as
+ *   `LoginExpiredNotice`) at the top of `.org-overview__body` without coupling `features/org` to `features/account`.
  */
 import type { ReactNode } from 'react';
 import { Avatar } from '../../../../components/avatar';
@@ -137,9 +139,10 @@ function Body({ controller }: { readonly controller: OrgOverviewController }): R
 
 export interface OrgOverviewViewProps {
   readonly controller: OrgOverviewController;
+  readonly notice?: ReactNode;
 }
 
-export function OrgOverviewView({ controller }: OrgOverviewViewProps) {
+export function OrgOverviewView({ controller, notice }: OrgOverviewViewProps) {
   const { model } = controller;
   const org = model.org;
   return (
@@ -149,6 +152,7 @@ export function OrgOverviewView({ controller }: OrgOverviewViewProps) {
       className="org-overview"
     >
       <div className="org-overview__body" data-page="org">
+        {notice}
         <Body controller={controller} />
       </div>
     </ShellPage>
@@ -160,8 +164,9 @@ export interface OrgOverviewScreenProps {
   readonly route: OrgOverviewRoute;
   readonly access: OrgPageAccess;
   readonly avatarPorts?: AvatarPorts;
+  readonly notice?: ReactNode;
 }
 
-export function OrgOverviewScreen({ shell, route, access, avatarPorts }: OrgOverviewScreenProps) {
-  return <OrgOverviewView controller={useOrgOverview(shell, route, access, avatarPorts)} />;
+export function OrgOverviewScreen({ shell, route, access, avatarPorts, notice }: OrgOverviewScreenProps) {
+  return <OrgOverviewView controller={useOrgOverview(shell, route, access, avatarPorts)} notice={notice} />;
 }

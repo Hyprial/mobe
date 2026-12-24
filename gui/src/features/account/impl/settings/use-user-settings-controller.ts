@@ -17,11 +17,17 @@
  *   the dialog silently (critic-509 m2, 2026-12-09).
  * - useDisplayName is the sidebar's read of the same profile; it reads once per port set and does not follow
  *   a save made on the settings page until the next mount.
+ * - Login expiry & silent page-open refresh (#2671, 2026-12-24): when `account.status === 'authenticated'` and
+ *   `account.loginExpired === true`, `signInOf` returns the existing sign-in block with the two-line expiry copy
+ *   instead of `null`, and `onSignIn` dispatches `session.run('login')` (which drives `auth.relogin`) because
+ *   `session.retry()` is a no-op for authenticated accounts. Opening 用户设置 also triggers `session.refresh()`
+ *   once on mount (skipped while a login is running, with no loading flash).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ClientError, methodRefusal } from '../../../../client';
 import type { MobeLook } from '../../../../components/avatar';
 import { useNotify, useNotifyUnavailable } from '../../../../components/notifications';
+import { LOGIN_EXPIRED_COPY } from '../LoginExpiredNotice';
 import type { AccountActions } from '../account-types';
 import { useAccountSettings } from '../useAccountSettings';
 import { ProfileConflict, type UserProfile, type UserProfileApis } from './profile-apis';
@@ -70,11 +76,13 @@ export function accountStateOf(session: AccountSession, connected: boolean): Acc
 
 export function signInOf(session: AccountSession, canRead: boolean): SignInModel | null {
   const account = session.snapshot.account;
-  if (account.status === 'authenticated' || (!session.hasLogin && !canRead)) return null;
+  const expired = account.status === 'authenticated' && account.loginExpired === true;
+  if ((account.status === 'authenticated' && !expired) || (!session.hasLogin && !canRead)) return null;
   const loading = !session.statusLoaded && session.busy === 'read';
   const restored = account.status === 'unknown' && session.snapshot.pendingLogin && session.busy === null
     ? account.pendingAuthorization : undefined;
   const status: SignInModel['status'] = loading ? null
+    : expired ? { tone: 'status', text: LOGIN_EXPIRED_COPY.title, detail: LOGIN_EXPIRED_COPY.detail }
     : account.status === 'unauthenticated' ? { tone: 'status', text: '未登录' }
       : account.status === 'failed' ? { tone: 'error', text: account.message }
         : account.status === 'unavailable' ? (account.message ? { tone: 'error', text: account.message } : null)
@@ -233,10 +241,16 @@ export function useUserSettingsController(
   input: UserSettingsControllerInput,
 ): { readonly model: UserSettingsViewModel; readonly actions: UserSettingsActions } {
   const session = useAccountSettings(input.accountActions);
+  const refreshAccount = session.refresh;
+  useEffect(() => {
+    void refreshAccount();
+  }, [refreshAccount]);
   const profile = useProfile(input.profile);
   const canEditName = Boolean((input.profile?.get || input.profile?.refusals?.get)
     && (input.profile?.set || input.profile?.refusals?.set));
   const canLogout = Boolean(input.onAskLogout) && session.hasLogout;
+  const account = session.snapshot.account;
+  const loginExpired = account.status === 'authenticated' && account.loginExpired === true;
   const model = toUserSettingsViewModel({
     section: input.section,
     account: accountStateOf(session, input.connected),
@@ -261,7 +275,19 @@ export function useUserSettingsController(
     onChooseTheme: input.onChooseTheme,
     onRefreshAccount: () => void session.run('read', '刷新账号状态'),
     ...(canLogout && input.onAskLogout ? { onAskLogout: input.onAskLogout } : {}),
-    onSignIn: () => void session.retry(),
+    onSignIn: () => {
+      if (!loginExpired) {
+        void session.retry();
+        return;
+      }
+      if (session.busy === 'login') {
+        void session.cancel().then((confirmed) => {
+          if (confirmed) void session.run('login');
+        });
+        return;
+      }
+      void session.run('login');
+    },
     onCancelSignIn: () => void session.cancel(),
     ...(input.accountActions.openAuthorization ? { onOpenAuthorization: input.accountActions.openAuthorization } : {}),
   };
