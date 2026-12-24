@@ -463,11 +463,29 @@ def test_a_config_file_that_became_unreadable_gives_no_answer(tmp_path, own, mon
     assert prepare(tmp_path, permissions="ask", **own).trust_question_expected is None
 
 
-def test_auto_trusts_the_folder_chosen_for_the_member(tmp_path, member):
-    (member["cwd"] / ".claude").mkdir()
-    launch = prepare(tmp_path, permissions="auto", **member)
-    assert launch.trust_question_expected is False and launch.cwd == member["cwd"].resolve()
-    assert trusted(member) == {member["cwd"].resolve().as_posix()}
+def test_auto_leaves_a_folder_the_user_named_to_the_user(tmp_path, own):
+    named = own | {"cwd": tmp_path / "named"}
+    named["cwd"].mkdir()
+    launch = prepare(tmp_path, permissions="auto", **named)
+    assert launch.trust_question_expected is True and launch.cwd == named["cwd"].resolve()
+    assert trusted(own) == set()
+
+
+def test_auto_trusts_only_the_empty_folder_mobe_made(tmp_path, own):
+    options = {name: value for name, value in own.items() if name != "mobe_workspace"}
+    assert prepare(tmp_path, permissions="auto", **options).trust_question_expected is False
+    assert trusted(own) == {own["cwd"].resolve().as_posix()}
+    (own["cwd"] / ".claude").mkdir()
+    assert prepare(tmp_path, permissions="auto", **options).trust_question_expected is True
+    assert trusted(own) == set()
+
+
+def test_auto_keeps_a_trust_the_user_gave(tmp_path, own):
+    named, key = own | {"cwd": tmp_path / "named"}, (tmp_path / "named").resolve().as_posix()
+    named["cwd"].mkdir()
+    (own["config_dir"] / ".claude.json").write_text(json.dumps({"projects": {key: {"hasTrustDialogAccepted": True}}}))
+    assert prepare(tmp_path, permissions="auto", **named).trust_question_expected is False
+    assert trusted(own) == {key}
 
 
 @pytest.mark.parametrize("change", ["no-config", "outside", "home"])
@@ -475,7 +493,7 @@ def test_auto_lets_claude_ask_where_mobe_may_not_answer(tmp_path, member, change
     options = member | {"no-config": {"config_dir": None}, "outside": {"config_dir": member["cwd"]},
                         "home": {"cwd": member["agent_home"].parent.parent}}[change]
     launch = prepare(tmp_path, permissions="auto", **options)
-    assert launch.trust_question_expected is None and "auto" in launch.argv
+    assert launch.trust_question_expected is (True if change == "home" else None) and "auto" in launch.argv
     assert not list(member["config_dir"].iterdir()) and not (member["cwd"] / ".claude.json").exists()
 
 
