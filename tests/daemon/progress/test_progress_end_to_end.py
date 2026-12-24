@@ -135,7 +135,7 @@ def test_worker_progress_reaches_sender_without_becoming_a_prompt(
     )
     accepted = inbox.receive(original)
     assert accepted.accepted
-    spec = HarnessLaunchSpec(harness="pi", name="worker", headless=True)
+    spec = HarnessLaunchSpec(harness="jev", name="worker", headless=True)
     runtime.desired_state.upsert_harness(spec)
     harnesses.restore((spec,))
 
