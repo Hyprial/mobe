@@ -182,14 +182,23 @@ def steps(workflow: str, job: str) -> list[dict]:
     return entry["steps"]
 
 
+CACHE_STEPS = [
+    "Remove our own crates before saving free-threaded Rust dependencies",
+    "Save free-threaded Rust dependencies",
+    "Remove our own crates before saving conformance Rust dependencies",
+    "Save conformance Rust dependencies",
+]
+
+
 @pytest.mark.parametrize(
-    ("workflow", "job", "condition"),
+    ("workflow", "job", "condition", "after_verify"),
     [
-        ("gate.yml", "native-conformance", "steps.scope.outputs.selected == 'true'"),
-        ("nightly-full.yml", "nightly-conformance", None),
+        ("gate.yml", "native-conformance", "steps.scope.outputs.selected == 'true'", CACHE_STEPS),
+        ("nightly-full.yml", "nightly-conformance", None, []),
     ],
 )
-def test_both_workflows_run_the_suite_and_always_verify(workflow, job, condition):
+def test_both_workflows_run_the_suite_and_always_verify(workflow, job, condition, after_verify):
+    """Only the named cache steps may follow the verify step, which has no condition."""
     entries = steps(workflow, job)
     named = {step["name"]: step for step in entries if "name" in step}
     work = [step for step in entries if "scripts/build" in step.get("run", "") or " pytest " in step.get("run", "")]
@@ -200,6 +209,10 @@ def test_both_workflows_run_the_suite_and_always_verify(workflow, job, condition
         "--free-threaded --conformance", "--conformance",
     ]
     assert "--actor-backend=native" in named["Run the conformance suite on native"]["run"]
-    last = entries[-1]
-    assert "if" not in last and "native_conformance.py verify" in last["run"]
-    assert ("--selected true" in last["run"]) == (condition is None)
+    (verify,) = [step for step in entries if "native_conformance.py verify" in step.get("run", "")]
+    position = entries.index(verify)
+    assert "if" not in verify
+    assert all(entries.index(step) < position for step in work)
+    assert [step.get("name") for step in entries[position + 1 :]] == after_verify
+    assert not any("continue-on-error" in step for step in entries)
+    assert ("--selected true" in verify["run"]) == (condition is None)
