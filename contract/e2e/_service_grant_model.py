@@ -127,6 +127,7 @@ class ModelBranch:
             magpie = self.magpies[role] = IsolatedMagpie(self.binary, daemon.env, daemon.root / "magpie-serve.log")
             started[role] = magpie.start()
         alice = self.magpies["a"]
+        self.magpies["b"].behind = alice
         add_local_provider(alice, upstream.url, upstream.key)
         local = f"{UPSTREAM}/{MODEL}"
         if local not in alice.models():
@@ -145,6 +146,19 @@ class ModelBranch:
             "aliceLocalTurn": True,
             "proxyV2AnswerFromAliceMagpie": proxy_v2_answer(alice.port),
         }
+
+    def _follow_mapping(self, port: int) -> dict[str, Any]:
+        """Expect the mapping's new port and wait until Bob's provider points there."""
+
+        bob = self.magpies["b"]
+        self.mapping_port = port
+        bob.expect(self.ident, port)
+        return self.wait(
+            "Bob's provider follows the mapping",
+            lambda: bob.providers(self.token).get(self.ident),
+            lambda value: isinstance(value, dict) and value.get("chat") == f"http://127.0.0.1:{port}/v1",
+            timeout=WAIT_SECONDS,
+        )
 
     def _require_no_other_host(self) -> None:
         asked = sorted({host for magpie in self.magpies.values() for host in magpie.unexpected_hosts()})
@@ -212,6 +226,7 @@ class ModelBranch:
         ledger = self.s.b.root / LEDGER
         recorded = [ORG, grantor, self.grant_id] in json.loads(ledger.read_text(encoding="utf-8")).get("owned", [])
         mode = stat.S_IMODE(ledger.stat().st_mode)
+        bob.expect(self.ident, self.mapping_port)
         candidates = [model for model in models if model.startswith(self.ident + "/")]
         data = {
             "receivedKind": "model-gateway",
@@ -240,7 +255,7 @@ class ModelBranch:
         call = self.last_upstream_call()
         if status != 200 or content != f"e2e-033:{nonce}" or call.get("model") != MODEL or not call.get("authorized"):
             raise ScenarioFailure("Bob's model turn did not come back from the synthetic upstream")
-        stream = StreamWatch(bob.port, self.model, "fast")
+        stream = StreamWatch(bob, self.model, "fast")
         stream.join(30)
         renewed = self.s.a.command(
             "org", "service", "grant", str(self.model_port), "--org", ORG, "--device", self.s._device_target("b"),
@@ -248,6 +263,9 @@ class ModelBranch:
         )
         if renewed.get("updated") is not True or renewed.get("grant", {}).get("grantId") != self.grant_id:
             raise ScenarioFailure("renewing the model grant did not keep its id")
+        row = self.s._service_row(self.s.b, "model-bob")
+        if row is not None and row["localPort"] != self.mapping_port:
+            self._follow_mapping(row["localPort"])
         after = token_hex(8)
         renewed_status, renewed_content = bob.chat(self.model, after)
         providers = [ident for ident in bob.providers(self.token) if ident.startswith("mobe-grant-")]
@@ -296,13 +314,7 @@ class ModelBranch:
         except AssertionError:
             restored = False
             port = self.s._connect(self.s.b, "model-bob")
-        self.mapping_port = port
-        provider = self.wait(
-            "Bob's provider follows the mapping after restart",
-            lambda: bob.providers(self.token).get(self.ident),
-            lambda value: isinstance(value, dict) and value.get("chat") == f"http://127.0.0.1:{port}/v1",
-            timeout=WAIT_SECONDS,
-        )
+        provider = self._follow_mapping(port)
         managed = [ident for ident in bob.providers(self.token) if ident.startswith("mobe-grant-")]
         nonce = token_hex(8)
         status, content = bob.chat(self.model, nonce)
@@ -324,7 +336,7 @@ class ModelBranch:
         assert self.upstream is not None
         bob = self.magpies["b"]
         grantor = self.s.devices["a"].owner
-        held = StreamWatch(bob.port, self.model, f"slow:{token_hex(4)}")
+        held = StreamWatch(bob, self.model, f"slow:{token_hex(4)}")
         self.wait("held model stream started", lambda: held.chunks, lambda count: count >= 2, timeout=30)
         echo_row = self.s._service_row(self.s.b, "echo-restart")
         started = time.monotonic()
@@ -386,7 +398,7 @@ class ModelBranch:
             lambda value: isinstance(value, dict) and value.get("effective") is True,
             timeout=WAIT_SECONDS,
         )
-        self.s._connect(self.s.b, "model-expiry")
+        bob.expect(ident, self.s._connect(self.s.b, "model-expiry"))
         model = self.wait(
             "Bob's Magpie lists the expiring grant's model",
             lambda: next((m for m in bob.models() if m.startswith(ident + "/")), None),
@@ -407,6 +419,7 @@ class ModelBranch:
         withdrawn_after = round(time.time() - expires / 1000, 3)
         refused = bob.chat(model, "after-expiry", timeout=15)[0]
         states = gateway_states(self.s.b, ORG, grantor, grant_id)
+        self._require_no_other_host()
         data = {
             "grantId": grant_id,
             "turnBeforeExpiry": True,

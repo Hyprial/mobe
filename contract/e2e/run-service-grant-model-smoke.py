@@ -41,6 +41,7 @@ from _model_gateway_fixture import (  # noqa: E402
     SyntheticUpstream,
     add_local_provider,
     admin_token,
+    close_all,
     files_containing,
     guard_role,
     magpie_binary,
@@ -164,8 +165,10 @@ def smoke(root: Path, binary: str, checks: dict[str, Any], protected: set[str]) 
         checks["aliceLocalTurn"] = alice.chat(f"{UPSTREAM}/{MODEL}", nonce) == (200, f"e2e-033:{nonce}")
         checks["proxyV2AnswerFromAliceMagpie"] = proxy_v2_answer(alice.port)
         forwarder = Forwarder(alice.port)
+        bob.behind = alice
         grant_id = "sg." + "a" * 26
         ident = provider_id(ORG, GRANTOR, grant_id)
+        bob.expect(ident, forwarder.port)
         applied = reconcile(envs["b"], root / "b", grant_id, forwarder.port)
         checks["applyStates"] = [row[3] for row in applied["states"]]
         token = admin_token(root / "b")
@@ -186,7 +189,7 @@ def smoke(root: Path, binary: str, checks: dict[str, Any], protected: set[str]) 
             status == 200 and content == f"e2e-033:{nonce}" and bool(posts)
             and posts[-1]["model"] == MODEL and posts[-1]["authorized"] is True
         )
-        fast = StreamWatch(bob.port, model, "fast")
+        fast = StreamWatch(bob, model, "fast")
         fast.join(30)
         checks["bobStreamOutcome"] = fast.outcome
         ledger = root / "b" / "state" / "service-grants" / "gateway-ledger.json"
@@ -198,7 +201,7 @@ def smoke(root: Path, binary: str, checks: dict[str, Any], protected: set[str]) 
             "a-outside-magpie-config": files_containing(root / "a", upstream.key, exclude=(root / "a" / "config" / "magpie",)),
             "b-anywhere": files_containing(root / "b", upstream.key),
         }
-        held = StreamWatch(bob.port, model, f"slow:{token_hex(4)}")
+        held = StreamWatch(bob, model, f"slow:{token_hex(4)}")
         withdrawn = reconcile(envs["b"], root / "b", grant_id, None)
         checks["withdrawStates"] = [row[3] for row in withdrawn["states"]]
         checks["providerGone"] = ident not in bob.providers(token)
@@ -210,11 +213,11 @@ def smoke(root: Path, binary: str, checks: dict[str, Any], protected: set[str]) 
         checks["unexpectedHosts"] = sorted({host for item in magpies.values() for host in item.unexpected_hosts()})
         checks["adapterModule"] = "this checkout"
     finally:
-        for magpie in magpies.values():
-            magpie.stop()
+        closers = {f"magpie-{role}": magpie.stop for role, magpie in magpies.items()}
         if forwarder is not None:
-            forwarder.close()
-        upstream.close()
+            closers["forwarder"] = forwarder.close
+        closers["upstream"] = upstream.close
+        checks["cleanupFailed"] = close_all(closers)
 
 
 def verdict(checks: dict[str, Any]) -> str:
@@ -235,6 +238,7 @@ def verdict(checks: dict[str, Any]) -> str:
         and checks.get("freshTurnAfterWithdrawStatus") != 200
         and checks.get("ledgerReleased") is True
         and checks.get("unexpectedHosts") == []
+        and checks.get("cleanupFailed") == []
     )
     return "PASS" if passed else "FAIL"
 

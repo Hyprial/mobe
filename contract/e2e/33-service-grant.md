@@ -100,12 +100,14 @@ key is protected in the evidence.
 Each role's Magpie runs under that role's own `HOME` and `XDG_CONFIG_HOME`,
 which is the daemon's home. It has a pinned loopback `MAGPIE_ADDR`, and
 statistics, account discovery and handover are off before its first start.
-The upstream's provider name must not be in `magpie presets`, and every stored
-address must be loopback; otherwise step 11 fails before any prompt is sent.
-The runner's Magpie processes get a refusing loopback proxy, and a host other
-than `models.dev` or `usemagpie.ai` fails the run.
-The name and address checks are the protection; the proxy is an extra that
-covers only those Magpie processes.
+The upstream's provider name must not be in `magpie presets`. Before each prompt
+the runner sends, it reads the sending Magpie's stored providers, and for Bob
+also Alice's: only the expected ids, once each, no preset, no redirect field, and
+loopback addresses on this run's ports. After one refusal that gateway sends
+nothing more. The fixture's header lists what this check does not cover.
+The runner's Magpie processes also get a refusing loopback proxy, and a send is
+refused once it has noted a host other than `models.dev` or `usemagpie.ai`. The
+proxy is an extra that covers only those processes.
 Before any daemon starts, a guard named `magpie` is placed first on every role's
 `PATH`. It passes only `gateway-key` and refuses everything else with exit 97,
 so a recipient daemon that finds its gateway offline cannot install or start a
