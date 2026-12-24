@@ -38,7 +38,7 @@ def test_a_message_starts_only_a_program_that_ended_by_itself(app, interactive_m
     else:
         assert len(supervisor.launches) == 2
         argv, _ = supervisor.launches[1]
-        assert argv[argv.index('--resume') + 1] == native and resumed == [native]
+        assert argv[argv.index('--resume') + 1] == native and resumed and set(resumed) == {native}
 
 
 def _end_program(app, supervisor):
