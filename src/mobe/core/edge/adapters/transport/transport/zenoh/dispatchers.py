@@ -201,7 +201,7 @@ class _QueryDispatcher:
         self._cleanup_retry_lock = threading.Lock()
         self._outstanding = 0
         self._cleanup_pending: dict[int, _QueryCleanup] = {}
-        self._paused = False
+        self._paused = self._held = False
         self._stopped = False
         self._sentinels_sent = False
 
@@ -324,12 +324,15 @@ class _QueryDispatcher:
             finally:
                 self._finish(job)
 
-    def quiesce(self, timeout: float) -> bool:
+    def quiesce(self, timeout: float, *, hold: bool = False) -> bool:
+        """Pause admission and wait for accepted queries; ``hold`` outlives a plain resume."""
+
         deadline = time.monotonic() + max(0.0, timeout)
         with self._guard:
             if self._stopped:
                 return False
             self._paused = True
+            self._held = self._held or hold
             while self._outstanding:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -337,9 +340,11 @@ class _QueryDispatcher:
                 self._guard.wait(remaining)
             return True
 
-    def resume(self) -> None:
+    def resume(self, *, release: bool = False) -> None:
         with self._guard:
-            if not self._stopped:
+            if release:
+                self._held = False
+            if not self._stopped and not self._held:
                 self._paused = False
                 self._guard.notify_all()
 
