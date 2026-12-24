@@ -134,7 +134,10 @@ def _free_place(home: Path, name: str) -> Path:
         raise MoveError(f"{name!r} does not lie in the agent home")
     if os.path.lexists(path):
         raise MoveError(f"{name} exists already")
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for folder in reversed(path.relative_to(home).parents):
+        if not (home / folder).exists():
+            (home / folder).mkdir(mode=0o700)
+            harden_private_path(home / folder, mode=0o700)
     return path
 
 
