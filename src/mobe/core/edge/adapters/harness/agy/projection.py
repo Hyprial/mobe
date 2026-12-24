@@ -300,6 +300,12 @@ def available_model_ids(session_result: Mapping[str, object]) -> set[str]:
     return ids
 
 
+def uses_native_sign_in(spec: HarnessLaunchSpec) -> bool:
+    """Whether agy signs in with its own account instead of a model vendor's key."""
+
+    return spec.model_provider is None
+
+
 def validate_agy_provider_environment(
     spec: HarnessLaunchSpec,
     environment: Mapping[str, str],
