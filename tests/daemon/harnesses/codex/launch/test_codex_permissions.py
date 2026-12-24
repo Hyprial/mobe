@@ -3,17 +3,24 @@
 The exact argv of a launch without a permission policy is pinned in ``test_full_access.py``.
 """
 
+import itertools
 import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.domain.cells.kinds.agent.registry.ask_choice.launch_scope import (
+    MemberLaunch,
+    launch_permissions,
+    wider_permission,
+)
 from mobe.core.edge.adapters.harness.codex import CodexAgentHomeError
+from mobe.core.edge.adapters.harness.codex.app_server import _thread_execution_params
 from mobe.core.edge.adapters.harness.codex.interface import prepare_codex_terminals
 from mobe.core.edge.adapters.harness.codex.launch import _validate_codex_native_load, build_codex_launch_inputs
 from mobe.core.edge.adapters.harness.codex.launch.inputs import trust_ahead, trust_question_expected
-from mobe.kernel import HarnessLaunchSpec
+from mobe.kernel import HarnessLaunchSpec, validate_harness_launch_args
 from tests.daemon.harnesses.codex.launch.test_launch_inputs import _responses_for
 from tests.daemon.harnesses.codex.launch.test_member_terminals import prepare
 
@@ -88,6 +95,57 @@ def test_an_approval_choice_typed_by_the_user_wins(root, args):
 def test_a_typed_no_ask_flag_stays_refused_under_the_policy(root):
     with pytest.raises(ValueError, match="approvals"):
         member(root, permissions="no-ask-any", args=("-a", "never"))
+
+
+APPROVALS = ("untrusted", "on-request", "never", "approve-for-me")
+SANDBOXES = ("read-only", "workspace-write", "danger-full-access")
+
+
+def every_accepted_combination():
+    sandboxes = [(), *(("--sandbox", value) for value in SANDBOXES)]
+    approvals = [(), *(("-a", value) for value in APPROVALS[:3])]
+    flags = [(), ("--approve-for-me",), ("--approve-for-me",) * 2, ("--dangerously-bypass-approvals-and-sandbox",)]
+    for parts in itertools.product(sandboxes, approvals, flags):
+        args = tuple(word for part in parts for word in part)
+        try:
+            validate_harness_launch_args("codex", args)
+        except ValueError:
+            continue
+        for full_access in (False, True):
+            yield args, full_access
+
+
+def in_force(execution, approval="approvalPolicy", reviewer="approvalsReviewer", sandbox="sandbox"):
+    mode = "approve-for-me" if execution.get(reviewer) == "auto_review" else execution[approval]
+    return APPROVALS.index(mode), SANDBOXES.index(execution[sandbox])
+
+
+def test_the_user_agrees_to_the_sandbox_and_approval_the_launch_really_uses(root):
+    known = {}
+    for args, full_access in every_accepted_combination():
+        launch = MemberLaunch(root, args, full_access)
+        options = dict(args=args, full_access=full_access, permissions="no-ask-any")
+        try:
+            fresh, resumed = member(root, **options), member(root, resume="thread-1", **options)
+        except ValueError:
+            with pytest.raises(ValueError):
+                launch_permissions("codex", launch)
+            continue
+        if "--approve-for-me" in args and "--sandbox" in args:
+            with pytest.raises(ValueError, match="brings its own sandbox"):
+                launch_permissions("codex", launch)
+            continue
+        agreed = launch_permissions("codex", launch)["options"]
+        stored = APPROVALS.index(agreed["--ask-for-approval"][0]), SANDBOXES.index(agreed["--sandbox"][0])
+        typed = fresh.tui_argv[1:fresh.tui_argv.index("-c")]
+        assert in_force(_thread_execution_params(typed)) == stored, (args, full_access)
+        server = config(resumed.server_argv)
+        assert in_force(server, "approval_policy", "approvals_reviewer", "sandbox_mode") == stored, (args, full_access)
+        known[args, full_access] = agreed, stored
+    assert len(known) == 28
+    for (agreed, before), (now, after) in itertools.product(known.values(), repeat=2):
+        wider = after[0] > before[0] or after[1] > before[1]
+        assert (wider_permission("codex", agreed, now) is not None) is wider
 
 
 def test_a_narrowing_policy_is_refused(root):

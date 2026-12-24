@@ -1,6 +1,7 @@
 """The user agreed to this folder and these permissions; what is wider makes the member ask again."""
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -67,7 +68,7 @@ def test_every_accepted_option_is_on_exactly_one_list(harness):
 def test_the_ranked_values_are_the_values_the_validator_accepts():
     ranked = PERMISSION_OPTIONS["codex"]
     assert set(ranked["--sandbox"]) == validators._CODEX_SANDBOXES
-    assert set(ranked["--ask-for-approval"]) == validators._CODEX_APPROVAL_POLICIES
+    assert set(ranked["--ask-for-approval"]) == validators._CODEX_APPROVAL_POLICIES | {"approve-for-me"}
 
 
 def test_an_option_on_neither_list_makes_the_member_ask(store, monkeypatch):
@@ -94,8 +95,10 @@ def test_an_option_on_neither_list_makes_the_member_ask(store, monkeypatch):
     ("codex", ("-s", "read-only"), ("--sandbox=workspace-write",), "--sandbox"),
     ("codex", ("-a", "untrusted"), ("-a", "on-request"), "--ask-for-approval"),
     ("codex", ("-a", "on-request"), (), "--ask-for-approval"),
-    ("codex", (), ("--approve-for-me",), "--approve-for-me"),
-    ("codex", (), ("--dangerously-bypass-approvals-and-sandbox",), "--dangerously-bypass-approvals-and-sandbox"),
+    ("codex", (), ("--approve-for-me",), "--ask-for-approval"),
+    ("codex", ("-a", "on-request"), ("--approve-for-me",), "--ask-for-approval"),
+    ("pi", (), ("--skill", "/skills/ops"), "--skill"),
+    ("pi", ("--skill", "/skills/ops"), ("--skill", "/skills/ops", "--skill", "/skills/other"), "--skill"),
     ("pi", (), ("--approve",), "--approve"),
 ])
 def test_a_wider_start_option_asks_and_is_named(store, harness, agreed, now, option):
@@ -117,10 +120,14 @@ def test_a_wider_start_option_asks_and_is_named(store, harness, agreed, now, opt
     ("codex", (), ("--sandbox", "workspace-write")),
     ("codex", ("-s", "danger-full-access"), ("-s", "read-only")),
     ("codex", (), ("-a", "untrusted")),
+    ("codex", ("--approve-for-me",), ("-a", "on-request")),
+    ("codex", ("--approve-for-me",), ()),
+    ("pi", ("--skill", "ops", "--skill", "other"), ("--skill", "./other", "--skill", "other")),
+    ("codex", ("--approve-for-me",), ("--approve-for-me", "--approve-for-me")),
     ("codex", (), ("-m", "b", "-c", "model_reasoning_effort=high")),
     ("codex", (), ("-cmodel_reasoning_effort=high",)),
     ("pi", ("--approve",), ()),
-    ("pi", (), ("--provider", "openai", "--model=b", "--offline", "--skill", "x")),
+    ("pi", (), ("--provider", "openai", "--model=b", "--offline")),
 ])
 def test_something_narrower_equal_or_without_permission_asks_nothing(store, harness, agreed, now):
     store.agree(harness, *agreed)
@@ -133,6 +140,41 @@ def test_leaving_the_codex_sandbox_through_full_access_is_wider(store):
     assert store.why("codex", "-s", "workspace-write", full_access=True) is None
     store.agree("codex", full_access=True)
     assert store.why("codex", full_access=True) is store.why("codex") is None
+
+
+def test_leaving_the_sandbox_approve_for_me_brought_is_wider(store):
+    store.agree("codex", "--approve-for-me", full_access=True)
+    assert store.why("codex", "--approve-for-me", full_access=True) is None
+    typed = ("--approve-for-me", "--sandbox", "danger-full-access")
+    assert store.why("codex", *typed, full_access=True) == UNCONFIRMABLE_LAUNCH
+    with pytest.raises(ValueError, match="brings its own sandbox"):
+        store.agree("codex", *typed)
+    assert store.why("codex", full_access=True) == "--sandbox"
+
+
+@pytest.mark.parametrize("args", [("-a", "never"), ("--dangerously-bypass-approvals-and-sandbox",)])
+def test_what_the_codex_launch_refuses_cannot_be_agreed_to(store, args):
+    with pytest.raises(ValueError, match="approvals"):
+        store.agree("codex", *args)
+    store.agree("codex")
+    assert store.why("codex", *args) == UNCONFIRMABLE_LAUNCH
+
+
+@pytest.mark.parametrize("error", [OSError, RuntimeError])
+@pytest.mark.parametrize("harness,option", [("claude", "--add-dir"), ("pi", "--skill")])
+def test_an_added_folder_that_cannot_be_read_asks(store, monkeypatch, harness, option, error):
+    store.agree(harness)
+    resolve = Path.resolve
+
+    def broken(path, strict=False):
+        if path.name == "loop":
+            raise error("too many links")
+        return resolve(path, strict)
+
+    monkeypatch.setattr(Path, "resolve", broken)
+    assert store.why(harness, option, "loop") == UNCONFIRMABLE_LAUNCH
+    with pytest.raises(ValueError, match=f"{option} cannot be read"):
+        store.agree(harness, option, "loop")
 
 
 def test_another_folder_asks_and_a_link_to_the_same_one_does_not(store, tmp_path):
