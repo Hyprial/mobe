@@ -1,0 +1,39 @@
+# 桌面页面的本机连接
+
+桌面 app 的每个窗口在本机入口（与命令行同一个 socket 或 named pipe）上声明自己是页面。页面只能调用页面目录里的方法，不能自报身份。
+
+## 握手
+
+窗口打开一条连接，发一行，并一直保持它；连接断开，会话就结束。
+
+```json
+{"version": 1, "id": "1", "method": "page.open", "params": {"compat": 1, "appVersion": "0.5.7", "window": "w-1"}}
+```
+
+答复的 `result`：`session`（之后每次调用都带上）、`compat`、`daemonVersion`、`phase`（`bootstrap` 为尚未登录，`serving` 为已登录）、`owner`（没有登录时为 null）。
+
+- `compat` 两边必须相同，否则整页停用并提示更新哪一边，不执行任何操作。只有会让旧页面出错的改动才加一。
+- 同一个 `window` 重连后仍能使用自己的预览和登录操作，别的窗口不能。
+- 最多同时 32 个窗口，不占命令行的连接名额。
+- 登录、登出或 daemon 停止时会话作废。已经接受的调用先答复，再关闭握手连接。
+
+## 调用
+
+每次调用用一条新连接，`version` 为 2，并带 `page`：
+
+```json
+{"version": 2, "id": "2", "method": "agent.list", "params": {}, "page": "<session>"}
+```
+
+不认识页面的 daemon 只接受 `version` 1，因此会答 `VERSION_MISMATCH`，不会执行。
+
+## 错误码
+
+| 错误码 | 含义 | 页面怎么做 |
+|---|---|---|
+| `PAGE_INCOMPATIBLE` | 页面和 daemon 的兼容号不同 | 整页提示更新哪一边 |
+| `PAGE_SESSION_ENDED` | 会话已作废，这次调用没有执行 | 重新握手 |
+| `PAGE_SESSION_LIMIT` | 已有 32 个窗口 | 提示「请先关掉一个窗口」 |
+| `PAGE_OPERATION_UNKNOWN` | daemon 重启后不再记得这次登录，结果未知 | 看握手答复的 `owner` |
+
+答复丢失或 `IPC_TIMEOUT` 表示结果未知；写操作不自动重发。

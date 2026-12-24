@@ -223,3 +223,38 @@ def test_stopping_does_not_wait_long_for_idle_windows(daemon: Daemon) -> None:
     daemon._close_ipc_clients()
     print(f"closed 32 windows in {time.monotonic() - started:.2f}s")
     assert time.monotonic() - started < 3
+
+
+@pytest.fixture
+def real_catalog(daemon: Daemon, monkeypatch: pytest.MonkeyPatch) -> Daemon:
+    from mobe.core.edge.api.request_catalog.daemon import catalog
+
+    monkeypatch.setattr(catalog, "READINESS_PROBES", {name: lambda _app: True for name in catalog.READINESS_PROBES})
+    monkeypatch.setattr(Daemon, "_page_catalog", server_module.PageServingMixin._page_catalog)
+    monkeypatch.setattr(Daemon, "epoch", "e1", raising=False)
+    monkeypatch.setattr(Daemon, "has_onboarding_host", True, raising=False)
+    monkeypatch.setattr(Daemon, "restored", True, raising=False)
+    monkeypatch.setattr(Daemon, "is_restore_complete", lambda self: self.restored, raising=False)
+    return daemon
+
+
+def test_the_page_follows_the_state_of_the_daemon(real_catalog: Daemon) -> None:
+    daemon = real_catalog
+    session = daemon.window()[1]["result"]["session"]
+    assert "result" in daemon.ask(reading(session))
+    first = daemon._page_catalog()
+    assert daemon._page_catalog() is first
+    daemon.restored = False
+    assert daemon.ask(reading(session))["error"]["code"] == "DAEMON_NOT_READY"
+    daemon.restored = True
+    assert "result" in daemon.ask(reading(session))
+    assert daemon.calls == [READ, READ]
+
+
+def test_the_page_reaches_the_exposed_methods_and_no_other(real_catalog: Daemon) -> None:
+    exposed = {entry["name"] for entry in daemon_request_declarations() if entry["httpExposed"]}
+    names = set(real_catalog._page_catalog())
+    assert names and names <= exposed
+    assert exposed - names == set(), sorted(exposed - names)
+    for name in ("onboarding.initialize", "onboarding.device.ensure"):
+        assert not real_catalog._page_catalog()[name].ready
