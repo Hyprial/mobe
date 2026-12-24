@@ -443,6 +443,7 @@ def outbound_daemon_environment(home: Path, state: Path) -> dict[str, str]:
             "MOBE_HOME": str(home),
             "HARNESS_STATE_DIR": str(state),
             "MOBE_NODE_ID": "e2e004-outbound-file",
+            "MOBE_ROUTE_SEND": "1",
             "MOBE_NETWORK_ISOLATED": "1",
             "MOBE_SERVICE_AUTOINSTALL": "0",
         }

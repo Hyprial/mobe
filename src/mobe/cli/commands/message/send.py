@@ -418,23 +418,25 @@ def send(
     to: list[str] | None = typer.Option(
         None,
         "--to",
-        help="Target; repeat for fan-out; omit when --conversation is a group (g.…) or --route is set.",
+        help="Target; repeat for fan-out; omit when --conversation is a group (g.…).",
         callback=_require_targets,
     ),
     route: str | None = typer.Option(
         None,
         "--route",
+        hidden=True,
         help="Configured adapter route name to post text and/or files to.",
     ),
     adapter: str | None = typer.Option(
         None,
         "--adapter",
+        hidden=True,
         help="Adapter name to disambiguate --route when multiple adapters share the route name.",
     ),
     summary: str | None = typer.Option(
         None,
         "--summary",
-        help="Short summary the peer reads first; required except with --route (ignored with --route), at most 512 UTF-8 bytes.",
+        help="Short summary the peer reads first; required, at most 512 UTF-8 bytes.",
     ),
     topic: str | None = typer.Option(None, "--topic"),
     conversation: str | None = typer.Option(

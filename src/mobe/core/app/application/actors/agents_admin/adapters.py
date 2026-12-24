@@ -1,6 +1,7 @@
 """Adapter administration IPC family: start/stop/list/status/reload."""
 
 from __future__ import annotations
+import os
 import sqlite3
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
@@ -34,6 +35,21 @@ _ROUTE_SEND_REFUSALS = {
     "provider-refused": (ipc_errors.USER_DELIVERY_FAILED, "the platform refused the post"),
     "outcome-unknown": (ipc_errors.SUBMIT_OUTCOME_UNKNOWN, "the post may have arrived; check the chat before retrying"),
 }
+
+
+ROUTE_SEND_ENV = "MOBE_ROUTE_SEND"
+
+
+def _require_route_send_enabled(params: Any) -> None:
+    """Refuse everything but the authorization notice until ``MOBE_ROUTE_SEND=1``."""
+
+    notice = params.get("onBehalfOf") is not None and not (params.get("adapter") or params.get("resourcePaths"))
+    if notice or os.environ.get(ROUTE_SEND_ENV, "").strip() == "1":
+        return
+    message = "sending to a named route is turned off; nothing was sent"
+    raise DaemonRequestError(ipc_errors.ADAPTER_OPERATION_FAILED, message, {
+        "operation": "send", "kind": "unsupported", "reason": message, "retryable": False,
+    })
 
 
 class _AdapterAdminMixin:
@@ -260,6 +276,7 @@ class _AdapterAdminMixin:
         )
         if caller.via not in ("session", "operator"):
             raise self._sender_not_authenticated(caller.sender)
+        _require_route_send_enabled(params)
         if caller.via == "operator" and caller.on_behalf_of is not None:
             sender = self._route_send_sender(params["onBehalfOf"])
         else:

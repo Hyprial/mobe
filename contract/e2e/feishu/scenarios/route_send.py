@@ -297,7 +297,7 @@ def run_route_send_steps(
     sleep: Callable[[float], None] = time.sleep,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> list[dict[str, Any]]:
-    """Execute steps 1-8 of real-feishu.md using the real CLI and read-back verification."""
+    """Run the authorization-notice request (step 0), then steps 1-8, with read-back verification."""
 
     workspace = root / "outbound-workspace"
     cn_file = workspace / f"季度报告-{nonce}.txt"
@@ -314,6 +314,19 @@ def run_route_send_steps(
 
     actor = environment["MOBE_WORKER_ACTOR"]
     steps: list[dict[str, Any]] = []
+
+    operator_env = {
+        key: value for key, value in environment.items()
+        if key not in ("MOBE_WORKER_ACTOR", "MOBE_WORKER_SESSION_REF")
+    }
+    step0 = mobe_cli(
+        executable, operator_env, "message", "send", "--route", group_route,
+        "--from", environment["E2E_OUTBOUND_USER_TARGET"], "--on-behalf-of", actor,
+        "--json", f"ROUTE_STEP0_{nonce}",
+    )
+    _collect_ids(step0, cleanup_message_ids)
+    v0 = _verify_text_message(get_message, step0["posts"][0]["nativeMessageId"], expected_chat=group_chat_id, prefix=f"转述自 {actor}", contains=f"ROUTE_STEP0_{nonce}")
+    steps.append({"step": 0, "status": "PASS", "count": 1, "messages": [v0]})
 
     step1 = mobe_cli(executable, environment, "message", "send", "--route", group_route, "--json", f"ROUTE_STEP1_{nonce}")
     _collect_ids(step1, cleanup_message_ids)
@@ -419,12 +432,8 @@ def run_route_send_steps(
     )
     if spoof.get("code") != "PAC_PRINCIPAL_UNVERIFIED":
         raise ContractFailure(f"step 7 bound-session spoof expected PAC_PRINCIPAL_UNVERIFIED, got {spoof}")
-    unauth_env = {
-        key: value for key, value in environment.items()
-        if key not in ("MOBE_WORKER_ACTOR", "MOBE_WORKER_SESSION_REF")
-    }
     daemon_spoof = _run_expect_failure(
-        executable, unauth_env, "message", "send", "--route", group_route,
+        executable, operator_env, "message", "send", "--route", group_route,
         "--from", actor, "--json", unauth_marker,
     )
     if daemon_spoof.get("code") != "SENDER_NOT_AUTHENTICATED":

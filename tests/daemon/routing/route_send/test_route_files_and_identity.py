@@ -414,3 +414,34 @@ def test_reserve_crash_same_key_never_reposts_and_interoperates_with_old_records
         "pushed", "via", "resourceDeliveries", "openRequestsFrom",
     }
     assert "items" not in ok_first["deliveries"][0]
+
+
+@pytest.mark.parametrize("value", [None, "", "0"])
+def test_route_send_is_off_by_default_except_the_authorization_notice(
+    golden_daemon: Any, monkeypatch: pytest.MonkeyPatch, value: str | None
+) -> None:
+    if value is None:
+        monkeypatch.delenv("MOBE_ROUTE_SEND")
+    else:
+        monkeypatch.setenv("MOBE_ROUTE_SEND", value)
+    booted = boot(golden_daemon, monkeypatch)
+    app = booted.daemon.app
+    gateway = booted.daemon.gateway
+    notice = {"from": OWNER_USER, "onBehalfOf": ALPHA, "route": "group", "message": "notice"}
+    resource = _file_spec(_work(booted), "a.txt", b"aaa")
+
+    for payload in (
+        {**session(ALPHA), "route": "group", "message": "hello"},
+        {"from": OWNER_USER, "route": "group", "message": "hello"},
+        {**notice, "adapter": ADAPTER},
+        {**notice, "resourcePaths": [resource]},
+    ):
+        with pytest.raises(DaemonRequestError) as raised:
+            app.handle("adapter.routes.send", payload, _trusted_message_origin="ipc")
+        assert raised.value.code == ipc_errors.ADAPTER_OPERATION_FAILED
+        assert raised.value.data["kind"] == "unsupported"
+        assert raised.value.data["retryable"] is False
+    assert gateway.calls == [] and gateway.files == [] and gateway.images == []
+
+    assert app.handle("adapter.routes.send", notice, _trusted_message_origin="ipc")["ok"] is True
+    assert [(chat, text) for chat, text, _ in gateway.calls] == [(GROUP, f"转述自 {ALPHA}：\n\nnotice")]

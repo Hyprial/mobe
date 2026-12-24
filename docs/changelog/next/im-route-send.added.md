@@ -1,1 +1,0 @@
-- 支持通过 `mobe message send --route NAME [--adapter NAME]` 向已配置的外部平台路由（如飞书群/单聊）发送文字、文件与图片（支持仅发文件）；受管 Agent 会话可直接按自身身份发送授权工作区文件并查询 `adapter.routes.list`，部分失败返回逐项结果，平台不支持时返回 `ADAPTER_OPERATION_FAILED`（#PENDING）。

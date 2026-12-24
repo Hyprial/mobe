@@ -105,9 +105,9 @@ def test_e2e004_route_send_steps_1_to_8_against_fake_lark(
                     positive_control_timeout_seconds=0.1,
                 )
 
-        assert [s["step"] for s in steps] == [1, 2, 3, 4, 5, 6, 7, 8]
+        assert [s["step"] for s in steps] == [0, 1, 2, 3, 4, 5, 6, 7, 8]
         assert all(s["status"] == "PASS" for s in steps)
-        step7 = steps[6]
+        step7 = steps[7]
         assert step7["spoofRefused"] == "PAC_PRINCIPAL_UNVERIFIED"
         assert step7["daemonSpoofRefused"] == "SENDER_NOT_AUTHENTICATED"
         assert step7["zeroOutboundPolls"] >= 2
