@@ -883,29 +883,6 @@ class OrgNetworkService(TailnetLifecycle):
         self._store.put_device(org, device)
         return True
 
-    def _add_directory_peer(
-        self,
-        rows: dict[tuple[str, str], str],
-        device: DirectoryDevice,
-    ) -> None:
-        identity = (device.owner.removeprefix("user:"), device.device_id)
-        if identity == (self._owner, self._node_id) or not device.address:
-            return
-        rows.setdefault(identity, device.address)
-
-    @staticmethod
-    def _render_directory_peers(
-        rows: Mapping[tuple[str, str], str],
-    ) -> dict[str, str]:
-        return {
-            OrgNetworkService._peer_label(owner, device_id): address
-            for (owner, device_id), address in sorted(rows.items())
-        }
-
-    @staticmethod
-    def _peer_label(owner: str, device_id: str) -> str:
-        return f"{owner.removeprefix('user:')}/{device_id}"
-
     def _require_allows(self, *, org: str, action: str, resource: str) -> None:
         if not self._policy.allows(
             org=org, subject=self._owner, action=action, resource=resource
