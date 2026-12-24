@@ -12,6 +12,7 @@ from mobe.core.domain.cells.kinds.org.network.request import read_private_mailbo
 from mobe.core.domain.cells.kinds.org.network.request.address import OrgAddressV2, encode_address_v2
 from mobe.core.domain.cells.kinds.org.network.request.invitations import upkeep
 from mobe.core.domain.cells.kinds.org.network.request.scheduling.targets import scheduled_mailboxes
+from mobe.core.domain.cells.kinds.org.network.request.store import MailboxStoreError
 from mobe.core.domain.cells.kinds.user.interface import MailboxUnavailable
 from mobe.identity import ORG_META_DOC, MailboxNotFound, OrgRegistryUnavailable
 from tests.daemon.org.request_binding.test_worker_same_account import MAILBOX_ID
@@ -524,23 +525,148 @@ def test_other_markers_outlive_a_failed_close_and_a_restart(
     assert not upkeep.releasing(home.path, box)
 
 
-def test_a_marker_does_not_close_the_mailbox_of_an_organization_that_cannot_be_loaded(
+def test_a_mailbox_of_an_organization_that_is_not_listed_is_served_again(
     home: Home, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A damaged organization is missing from the loaded ones, but it was neither deleted nor left."""
+    """The list also leaves out organizations that are damaged or still being joined."""
 
     _mark_for_release(home)
     request = home.ask(MAILBOX_ID)
-    asked = []
-
-    def refused(space_id: str | None = None) -> bool:
-        asked.append(space_id)
-        return space_id == home.space
-
     with monkeypatch.context() as patched:
         patched.setattr(home.fs, "spaces", lambda: ())
-        patched.setattr(home.fs, "has_refused_space", refused, raising=False)
         home._upkeep()
-    assert asked == [home.space]
 
     _answered_then_released(home, request)
+
+
+def test_a_deletion_marker_of_an_earlier_version_still_closes_the_mailbox(
+    home: Home, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It has no flag, and by now the organization is no longer listed."""
+
+    marker = {"version": 1, "spaceId": home.space, "mailboxId": MAILBOX_ID}
+    upkeep._write_json(upkeep._marker_path(home.path, MAILBOX_ID), marker)
+    monkeypatch.setattr(home.fs, "spaces", lambda: ())
+
+    home._upkeep()
+
+    assert MAILBOX_ID not in home.issuer.open
+    assert not upkeep.releasing(home.path, MAILBOX_ID)
+
+
+def test_making_room_does_not_mark_a_mailbox_that_was_just_taken_back(
+    home: Home, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The background took the marker back after the reclaim had listed the marked mailboxes."""
+
+    _mark_for_release(home)
+    request = home.ask(MAILBOX_ID)
+    listed, taken = home.issuer.local_mailboxes, []
+
+    def local_mailboxes() -> Any:
+        if not taken:
+            taken.append(MAILBOX_ID)
+            upkeep._marker_path(home.path, MAILBOX_ID).unlink()
+        return listed()
+
+    with monkeypatch.context() as patched:
+        patched.setattr(home.issuer, "local_mailboxes", local_mailboxes)
+        ports = home.app._request_mailbox_ports
+        in_two_hours = int(time.time() * 1000) + 7_200_000
+        assert upkeep.reclaim_one(home.path, ports, home.app._log, in_two_hours) is False
+    assert taken == [MAILBOX_ID]
+
+    _answered_then_released(home, request)
+
+
+def test_a_mailbox_marked_long_after_it_was_found_empty_is_served_again(
+    home: Home, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The computer slept between the empty listing and the marker."""
+
+    awake, asleep = time.time, []
+
+    def sleep() -> None:
+        if not asleep:
+            asleep.append(3 * 3_600)
+            patched.setattr(time, "time", lambda: awake() + asleep[0])
+
+    with monkeypatch.context() as patched:
+        home.registry.after_read = sleep
+        home.poll()
+        assert asleep
+        assert upkeep.releasing(home.path, MAILBOX_ID)
+        home._upkeep()
+    _assert_kept(home)
+
+    _answered_then_released(home, home.ask(MAILBOX_ID))
+
+
+def test_a_directory_that_names_no_mailbox_does_not_close_the_replaced_one(home: Home) -> None:
+    _mark_for_release(home)
+    request = home.ask(MAILBOX_ID)
+    meta = {name: value for name, value in home.meta().items() if name != "requestMailbox"}
+    home.fs.write_text(home.space, ORG_META_DOC, json.dumps(meta))
+
+    home._upkeep()
+
+    _assert_kept(home)
+    home.publish_from_another_device(OTHER)
+    _answered_then_released(home, request)
+
+
+def test_a_deletion_marker_that_cannot_be_read_now_is_not_taken_back(
+    home: Home, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _mark_for_release(home)
+    home.registry.names[home.space] = _address(home, MAILBOX_ID)
+    read, refused = upkeep._read_json, []
+
+    def unreadable(path: Path) -> Any:
+        if path == upkeep._marker_path(home.path, MAILBOX_ID):
+            refused.append(path)
+            raise MailboxStoreError("temporarily unreadable")
+        return read(path)
+
+    def deleted() -> None:
+        home.fs.write_text(home.space, ORG_META_DOC, json.dumps({**home.meta(), "state": "deleted"}))
+        upkeep.mark_deleted_org(home.path, home.space)
+        patched.setattr(upkeep, "_read_json", unreadable)
+
+    with monkeypatch.context() as patched:
+        home.registry.after_read = deleted
+        home._upkeep()
+    assert refused
+    assert upkeep.releasing(home.path, MAILBOX_ID)
+
+    home.restart()
+    home._upkeep()
+
+    assert MAILBOX_ID not in home.issuer.open
+    assert not upkeep.releasing(home.path, MAILBOX_ID)
+
+
+@pytest.mark.parametrize("failing", ["records", "credential"])
+def test_the_cleanup_of_a_closed_replaced_mailbox_is_finished_by_a_later_poll(
+    home: Home, monkeypatch: pytest.MonkeyPatch, failing: str,
+) -> None:
+    home.issuer.open.discard(MAILBOX_ID)
+    failed = []
+
+    def fails(*_args: Any, **_options: Any) -> Any:
+        failed.append(failing)
+        raise MailboxStoreError("temporarily unwritable")
+
+    with monkeypatch.context() as patched:
+        if failing == "records":
+            patched.setattr(upkeep, "_settle", fails)
+        else:
+            patched.setattr(home.issuer, "forget_mailbox_capability", fails)
+        home.poll()
+    assert failed == [failing]
+
+    home.poll()
+
+    _assert_released(home)
+    record = read_private_mailbox(home.path, home.space)
+    assert record is not None and record["state"] == "closed"
