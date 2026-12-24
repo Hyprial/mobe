@@ -10,6 +10,7 @@ from mobe.core.edge.adapters.transport.transport.native import python_impl
 from mobe.core.edge.adapters.transport.transport.native.selection import (
     build_native_transport,
 )
+from mobe.core.runtime.ports import TransportConfigInvalid, TransportTimeout
 
 
 @dataclass
@@ -97,6 +98,19 @@ class RustBinding:
 
     def reconfigure_connect(self, endpoints):
         self.connect = tuple(endpoints)
+
+    def validate_endpoints(self, endpoints):
+        if "refused" in endpoints:
+            raise RustModule.TransportConfigInvalid("not a zenoh endpoint")
+        self.query_control = [("validate", endpoints)]
+
+    def drain_queries(self):
+        self.query_control.append("drain")
+        if len(self.query_control) > 3:
+            raise RustModule.TransportTimeout("native query effects did not drain before rebuild")
+
+    def resume_queries(self):
+        self.query_control.append("resume")
 
 
 class RustModule:
@@ -188,3 +202,19 @@ def test_rust_put_hands_the_end_time_to_the_binding_only_when_given(native):
 
     native.put("demo/key", b"bounded", deadline=12.5)
     assert native._native.sent == ("demo/key", b"bounded", {"deadline": 12.5})
+
+
+def test_rust_query_control_reaches_the_binding_and_maps_its_errors(native):
+    if native.implementation != "rust":
+        pytest.skip("the Python transport has no binding")
+
+    native.validate_endpoints(("tcp/127.0.0.1:3",))
+    native.drain_queries()
+    native.resume_queries()
+    assert native._native.query_control == [("validate", ["tcp/127.0.0.1:3"]), "drain", "resume"]
+    assert native.config.connect == ("tcp/127.0.0.1:2",)
+
+    with pytest.raises(TransportConfigInvalid, match="not a zenoh endpoint"):
+        native.validate_endpoints(("refused",))
+    with pytest.raises(TransportTimeout, match="did not drain before rebuild"):
+        native.drain_queries()

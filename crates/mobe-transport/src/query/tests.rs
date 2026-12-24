@@ -6,7 +6,10 @@ use zenoh::sample::Locality;
 use zenoh::Wait;
 
 use super::*;
-use crate::{TransportConfig, TransportEvent};
+use crate::recovery::SessionOwner;
+use crate::{SessionFactory, SessionState, TransportConfig, TransportEvent};
+
+mod control;
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -98,6 +101,169 @@ fn hold_workers(session: &ZenohSession, count: usize) -> HeldQueries {
         replies,
         _registration: registration,
     }
+}
+
+struct FirstSession(Mutex<Option<Arc<ZenohSession>>>);
+
+impl SessionFactory for FirstSession {
+    fn open(&self, _: &TransportConfig) -> TransportResult<Arc<dyn Session>> {
+        let initial = self.0.lock().unwrap().take();
+        Ok(initial.unwrap_or_else(|| Arc::new(open_session())))
+    }
+
+    fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()> {
+        session.close(deadline)
+    }
+}
+
+fn live_owner() -> (SessionOwner, Arc<ZenohSession>) {
+    let native = Arc::new(open_session());
+    let factory = Arc::new(FirstSession(Mutex::new(Some(native.clone()))));
+    let owner = SessionOwner::with_factory(TransportConfig::default(), factory).unwrap();
+    (owner, native)
+}
+
+fn wait_for_query_pause(session: &ZenohSession) {
+    let admission = &session.query_pool.admission;
+    let state = admission.state.lock().unwrap();
+    let (state, _) = admission
+        .changed
+        .wait_timeout_while(state, Duration::from_secs(2), |state| {
+            state.mode == Admission::Open
+        })
+        .unwrap();
+    assert!(state.mode == Admission::Paused);
+}
+
+#[test]
+fn rebuild_keeps_the_old_session_open_for_running_and_queued_queries() {
+    let (owner, native) = live_owner();
+    let held = hold_workers(&native, 4);
+    let publishing = owner.clone();
+    let _queued = native
+        .declare_queryable(
+            "queued",
+            Box::new(move |_| {
+                publishing.put("query/side-effect", b"old session still open")?;
+                Ok(Some(b"ok".to_vec()))
+            }),
+            0,
+        )
+        .unwrap();
+    let queued = submit(&native.session, "queued");
+    let rebuilding = owner.clone();
+    let (done, outcome) = channel();
+    let worker = thread::spawn(move || {
+        let _ = done.send(rebuilding.reconfigure(TransportConfig::default()));
+    });
+    wait_for_query_pause(&native);
+    let status = owner.health();
+
+    assert_eq!(status.state, SessionState::Open);
+    assert_eq!(status.rebuilding_since_ms, None);
+    assert_eq!(status.generation, 0);
+    assert_eq!(
+        outcome.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    );
+    expect_drop(submit(&native.session, "queued"));
+    assert_eq!(native.callback_overflow_count(), 1);
+    assert_eq!(native.event_count(TransportEvent::QueryableOverflow), 1);
+    held.release();
+    expect_reply(queued);
+    worker.join().unwrap();
+    outcome.recv_timeout(WAIT).unwrap().unwrap();
+    assert_eq!(owner.health().generation, 1);
+}
+
+#[test]
+fn rebuild_drain_timeout_preserves_session_and_resumes_query_admission() {
+    let (owner, native) = live_owner();
+    let held = hold_workers(&native, 1);
+    let _ready = native
+        .declare_queryable("ready", Box::new(|_| Ok(Some(b"ok".to_vec()))), 0)
+        .unwrap();
+    let before = owner.config();
+    let requested = TransportConfig {
+        lease_ms: before.lease_ms + 1000,
+        ..before.clone()
+    };
+    let error = owner.reconfigure(requested).unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        "native query effects did not drain before rebuild"
+    );
+    assert_eq!(owner.health().state, SessionState::Open);
+    assert_eq!(owner.health().generation, 0);
+    assert_eq!(owner.config(), before);
+    assert!(!native.session.is_closed());
+    expect_reply(submit(&native.session, "ready"));
+    held.release();
+}
+
+#[test]
+fn close_cancels_a_rebuild_drain_and_leaves_the_configuration_unchanged() {
+    let (owner, native) = live_owner();
+    let held = hold_workers(&native, 1);
+    let rebuilding = owner.clone();
+    let (done, outcome) = channel();
+    let worker = thread::spawn(move || {
+        let _ = done.send(rebuilding.reconfigure(TransportConfig::default()));
+    });
+    wait_for_query_pause(&native);
+    assert_eq!(
+        outcome.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    );
+    let close = owner.close(Some(Duration::from_millis(50)));
+    let rebuild = outcome.recv_timeout(Duration::from_secs(1));
+
+    assert_eq!(close, Err(TransportError::Timeout));
+    assert_eq!(rebuild, Ok(Err(TransportError::Closed)));
+    assert_eq!(owner.health().state, SessionState::Closing);
+    drop(held);
+    worker.join().unwrap();
+    owner.close(Some(WAIT)).unwrap();
+    assert!(native.session.is_closed());
+    assert_eq!(owner.health().generation, 0);
+}
+
+#[test]
+fn concurrent_reconfigures_install_in_order_while_recovery_respects_the_drain() {
+    let (owner, native) = live_owner();
+    let held = hold_workers(&native, 1);
+    let before = owner.config();
+    let first_config = TransportConfig {
+        lease_ms: before.lease_ms + 1000,
+        ..before.clone()
+    };
+    let second_config = TransportConfig {
+        lease_ms: before.lease_ms + 2000,
+        ..before
+    };
+    let installing = owner.clone();
+    let first = thread::spawn(move || installing.reconfigure(first_config));
+    wait_for_query_pause(&native);
+
+    assert!(owner.recover().is_err());
+    assert_eq!(owner.health().generation, 0);
+    assert!(!native.session.is_closed());
+
+    let installing = owner.clone();
+    let requested = second_config.clone();
+    let (ready, started) = channel();
+    let second = thread::spawn(move || {
+        ready.send(()).unwrap();
+        installing.reconfigure(requested)
+    });
+    started.recv_timeout(WAIT).unwrap();
+    held.release();
+
+    first.join().unwrap().unwrap();
+    second.join().unwrap().unwrap();
+    assert_eq!(owner.health().generation, 2);
+    assert_eq!(owner.config(), second_config);
 }
 
 #[test]

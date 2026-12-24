@@ -99,3 +99,62 @@ impl mobe_transport::SessionFactory for UnusedFactory {
         panic!("factory must not be used for invalid config");
     }
 }
+
+struct CountedOpens(std::sync::atomic::AtomicUsize);
+
+struct IdleSession;
+
+impl mobe_transport::Session for IdleSession {
+    fn close(&self, _deadline: Option<std::time::Duration>) -> Result<(), TransportError> {
+        Ok(())
+    }
+}
+
+impl mobe_transport::SessionFactory for CountedOpens {
+    fn open(
+        &self,
+        _config: &TransportConfig,
+    ) -> Result<std::sync::Arc<dyn mobe_transport::Session>, TransportError> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        Ok(std::sync::Arc::new(IdleSession))
+    }
+
+    fn close(
+        &self,
+        session: std::sync::Arc<dyn mobe_transport::Session>,
+        deadline: Option<std::time::Duration>,
+    ) -> Result<(), TransportError> {
+        session.close(deadline)
+    }
+}
+
+#[test]
+fn validating_a_connect_set_changes_nothing() {
+    let opens = std::sync::Arc::new(CountedOpens(Default::default()));
+    let config = TransportConfig {
+        connect: vec!["tcp/127.0.0.1:7447".to_owned()],
+        ..TransportConfig::default()
+    };
+    let transport = mobe_transport::Transport::with_factory(config.clone(), opens.clone()).unwrap();
+
+    transport
+        .validate_endpoints(vec!["tcp/127.0.0.1:7448".to_owned()])
+        .unwrap();
+    transport.validate_endpoints(Vec::new()).unwrap();
+    let refused = transport.validate_endpoints(vec![
+        "tcp/127.0.0.1:7448".to_owned(),
+        "tcp/127.0.0.1".to_owned(),
+    ]);
+    assert_eq!(
+        refused,
+        Err(TransportError::ConfigInvalid(
+            "not a zenoh endpoint: \"tcp/127.0.0.1\"".to_owned()
+        ))
+    );
+    assert_eq!(transport.config(), config);
+    assert_eq!(transport.health().generation, 0);
+    assert_eq!(opens.0.load(std::sync::atomic::Ordering::Acquire), 1);
+
+    transport.close(None).unwrap();
+    transport.validate_endpoints(Vec::new()).unwrap();
+}
