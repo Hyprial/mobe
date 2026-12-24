@@ -5,6 +5,8 @@ lifecycle request's expected incarnation with the identity projection.  A
 launcher timeout does not finish its I/O: the start correlation stays tracked
 until the process is owned by the runtime or its late cleanup positively
 completes, and that tracking is the start admission width's accounting.
+A returned automatic restart waits for the reconcile tick; a command that comes
+first redelivers it, to adopt it or, once its generation is over, to stop it.
 """
 
 from mobe.kernel import ipc_errors
@@ -44,8 +46,17 @@ class _IncarnationBehavior:
         except Exception:
             return None
 
+    def has_inflight_start(self, actor: str) -> bool:
+        return actor in self._start_inflight.copy().values()
+
     def _finish_start(self, correlation: str) -> None:
         self._start_inflight.pop(correlation, None)
+
+    def _redeliver_completed_start(self, record) -> None:
+        if record is not None and (done := record.completed_start) is not None:
+            record.completed_start, record.attempt_kind = None, "explicit"
+            self._on_start_completed(done)
+            self._start_completed(done)
 
     def _start_completed(self, event) -> None:
         if event.correlation_id in self._start_stops.values():

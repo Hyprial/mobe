@@ -19,7 +19,7 @@ import pytest
 from typer.testing import CliRunner
 
 from mobe.core.app.operations.service import ServiceConfig, ServiceManager
-from mobe.kernel import DaemonLaunchResult, ipc_errors
+from mobe.kernel import DaemonLaunchResult, ipc_errors, secure_private_directory
 from mobe.cli.commands.common import daemon_stop
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
@@ -126,6 +126,47 @@ def test_start_with_installed_service_asks_the_supervisor(
     assert launched.running and launched.pid == 77
     assert waited[0]["timeout"] == 3.0
     assert "process" not in waited[0]
+
+
+def test_init_recreates_private_log_directory_before_starting_retained_systemd_unit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, services
+) -> None:
+    home = tmp_path / "rebuilt"
+    state = home / "state"
+    monkeypatch.delenv("MOBE_OWNER", raising=False)
+    monkeypatch.delenv("MOBE_USER_ID", raising=False)
+    monkeypatch.setenv("MOBE_HOME", str(home))
+    monkeypatch.setenv("HARNESS_STATE_DIR", str(state))
+    monkeypatch.setenv("MOBE_DAEMON_AUTOSTART", "1")
+    monkeypatch.setattr(services, "_mobe_home", lambda: home)
+    monkeypatch.setattr(services, "_state_dir", lambda: state)
+    _no_spawn(monkeypatch)
+    started: list[tuple[str, ...]] = []
+
+    def runner(command: tuple[str, ...], *, timeout: float) -> subprocess.CompletedProcess[str]:
+        started.append(tuple(command))
+        secure_private_directory(state)
+        with (state / "daemon-service.stdout.log").open("ab"):
+            pass
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    manager = SimpleNamespace(platform="systemd", runner=runner)
+    status = SimpleNamespace(platform="systemd", unit="mobe.service", installed=True, loaded=True)
+    monkeypatch.setattr(service_module, "installed_supervisor", lambda: (manager, status))
+    monkeypatch.setattr(service_module, "_service_platform", lambda: "systemd")
+    monkeypatch.setattr(service_module, "_run_service", lambda operation: {"ok": True})
+    monkeypatch.setattr(
+        services,
+        "_daemon_probe",
+        lambda **_k: (_ for _ in ()).throw(ipc_errors.DaemonUnavailableError("down")),
+    )
+    monkeypatch.setattr(services, "_wait_for_daemon", lambda **_k: {"running": True, "pid": 77})
+
+    assert not home.exists()
+    result = CliRunner().invoke(_cli_root_app, ["init", "--json"])
+    assert result.exit_code == 0, result.output
+    assert started == [("systemctl", "--user", "start", "mobe.service")]
+    assert (state / "daemon-service.stdout.log").is_file()
 
 
 def test_start_without_installed_service_keeps_the_cli_spawn(

@@ -548,13 +548,7 @@ class _CompletionSink:
         self.done.set()
 
 
-def test_invalid_member_name_never_reaches_harness_start() -> None:
-    worker = _worker()
-    port = _RecordingHarnessPort()
-    app = SimpleNamespace(_harnesses=port, agents=_AgentDirectory(worker), state_db=None)
-    effects = AppMemberEffectPort(app, facts_port=DictLocalMemberFacts({}))
-    sink = _CompletionSink()
-    effects.bind_coordinator(sink)  # type: ignore[arg-type]
+def _ensure_intent(worker: Agent) -> MemberEffectIntent:
     spec = DesiredMemberSpec(
         key=ReconcileMemberKey(worker.agent_id, worker.uri),
         role="harness",
@@ -568,19 +562,111 @@ def test_invalid_member_name_never_reaches_harness_start() -> None:
         env_ref=None,
         config_digest="d",
     )
+    return MemberEffectIntent(
+        fence=ReconcileFence(worker.cell_id, "e1", 1, worker.uri),
+        attempt_id="a1",
+        agent_id=worker.agent_id,
+        action=MemberEffectAction.ENSURE,
+        spec=spec,
+    )
+
+
+def test_invalid_member_name_never_reaches_harness_start() -> None:
+    worker = _worker()
+    port = _RecordingHarnessPort()
+    app = SimpleNamespace(_harnesses=port, agents=_AgentDirectory(worker), state_db=None)
+    effects = AppMemberEffectPort(app, facts_port=DictLocalMemberFacts({}))
+    sink = _CompletionSink()
+    effects.bind_coordinator(sink)  # type: ignore[arg-type]
     try:
-        effects.submit(
-            MemberEffectIntent(
-                fence=ReconcileFence(worker.cell_id, "e1", 1, worker.uri),
-                attempt_id="a1",
-                agent_id=worker.agent_id,
-                action=MemberEffectAction.ENSURE,
-                spec=spec,
-            )
-        )
+        effects.submit(_ensure_intent(worker))
         assert sink.done.wait(5.0)
     finally:
         effects.close()
     assert port.starts == []
     assert sink.completions[0].succeeded is False
     assert sink.completions[0].error_code == "HARNESS_START_FAILED"
+
+
+def test_failed_deletion_lookup_completes_the_launch_intent() -> None:
+    worker = _worker()
+    port = _RecordingHarnessPort()
+    agents = _AgentDirectory(worker)
+
+    def unreadable(_key: str) -> None:
+        raise OSError("injected registry read failure")
+
+    agents.find_destroy_plan = unreadable  # type: ignore[attr-defined]
+    app = SimpleNamespace(_harnesses=port, agents=agents, state_db=None)
+    effects = AppMemberEffectPort(app, facts_port=DictLocalMemberFacts({}))
+    sink = _CompletionSink()
+    effects.bind_coordinator(sink)  # type: ignore[arg-type]
+    try:
+        effects.submit(_ensure_intent(worker))
+        assert sink.done.wait(5.0)
+        assert not effects.launching_agent(worker.agent_id)
+    finally:
+        effects.close()
+    completion, = sink.completions
+    assert port.starts == [] and completion.succeeded is False
+    assert (completion.attempt_id, completion.error_code) == ("a1", "OSError")
+    assert completion.error_detail == "injected registry read failure"
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["returns", "raises"])
+def test_a_member_launch_is_visible_to_a_deletion_until_it_ends(fails: bool) -> None:
+    worker = _worker()
+    agents = _AgentDirectory(worker)
+    agents.find_destroy_plan = lambda _key: None  # type: ignore[attr-defined]
+    app = SimpleNamespace(_harnesses=_RecordingHarnessPort(), agents=agents, state_db=None)
+    effects = AppMemberEffectPort(app, facts_port=DictLocalMemberFacts({}))
+    sink = _CompletionSink()
+    effects.bind_coordinator(sink)  # type: ignore[arg-type]
+    entered, release = threading.Event(), threading.Event()
+
+    def held(intent: MemberEffectIntent) -> MemberEffectCompletion:
+        entered.set()
+        assert release.wait(5.0)
+        if fails:
+            raise OSError("injected launch failure")
+        return MemberEffectCompletion(
+            fence=intent.fence, attempt_id=intent.attempt_id, action=intent.action, succeeded=True
+        )
+
+    effects._execute_intent = held  # type: ignore[method-assign]
+    try:
+        effects.submit(_ensure_intent(worker))
+        assert entered.wait(5.0)
+        assert effects.launching_agent(worker.agent_id)
+        assert not effects.launching_agent("another-agent")
+        release.set()
+        assert sink.done.wait(5.0)
+        assert not effects.launching_agent(worker.agent_id)
+    finally:
+        release.set()
+        effects.close()
+    completion, = sink.completions
+    assert completion.succeeded is not fails
+
+
+def test_a_member_of_an_agent_with_a_deletion_plan_is_not_launched() -> None:
+    worker = _worker()
+    agents = _AgentDirectory(worker)
+    agents.find_destroy_plan = lambda _key: (object(), worker)  # type: ignore[attr-defined]
+    app = SimpleNamespace(_harnesses=_RecordingHarnessPort(), agents=agents, state_db=None)
+    effects = AppMemberEffectPort(app, facts_port=DictLocalMemberFacts({}))
+    sink = _CompletionSink()
+    effects.bind_coordinator(sink)  # type: ignore[arg-type]
+    executed: list[MemberEffectIntent] = []
+    effects._execute_intent = executed.append  # type: ignore[method-assign,assignment]
+    try:
+        effects.submit(_ensure_intent(worker))
+        assert sink.done.wait(5.0)
+        assert not effects.launching_agent(worker.agent_id)
+    finally:
+        effects.close()
+    completion, = sink.completions
+    assert executed == [] and completion.succeeded is False
+    assert (completion.error_code, completion.error_detail) == (
+        "HARNESS_START_FAILED", "Agent deletion is in progress",
+    )

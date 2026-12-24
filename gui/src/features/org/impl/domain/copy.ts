@@ -48,6 +48,7 @@ export const ORG_COPY = {
     configuration: '请求配置有误。',
   },
   submitted: '已提交，等待处理',
+  removalUnfinished: '移除还没有完成，对方暂时仍在组织里',
   currentOrg: '当前组织',
   setCurrent: '设为当前组织',
   switching: '切换中…',

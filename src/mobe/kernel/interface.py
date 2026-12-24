@@ -335,7 +335,7 @@ from mobe.kernel.impl.manysys.interface import (
     windows_process_identity,
     write_private_file_atomic,
 )
-from mobe.kernel.impl.manysys.process.ports import find_npm_package_root
+from mobe.kernel.impl.manysys.process.ports import find_npm_package_root, node_of_managed_package
 from mobe.kernel.impl.primitives import (
     uri,
 )
@@ -649,6 +649,7 @@ __all__ = [
     "mint_thread_id",
     "native_profile_environment",
     "find_npm_package_root",
+    "node_of_managed_package",
     "node_owner_or_none",
     "resolve_node_owner",
     "subject_cell_id",

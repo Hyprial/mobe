@@ -391,6 +391,7 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
         )
         self._lock = threading.Lock()
         self._closed = False
+        self._launching: set[tuple[str, int]] = set()
         self._coordinator: CellReconcileCoordinator | None = None
         self._started_specs: dict[tuple[str, str], DesiredMemberSpec] = {}
         self._own_specs: dict[tuple[str, str], Any] = {}
@@ -418,6 +419,10 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
                 return
             self._closed = True
         self._executor.shutdown(wait=True, cancel_futures=False)
+
+    def launching_agent(self, agent_id: str) -> bool:
+        with self._lock:
+            return any(key == agent_id for key, _ in self._launching)
 
     def _run_intent(self, intent: MemberEffectIntent, ordinal: int) -> None:
         correlation_id = f"cell-reconcile:{intent.attempt_id}:{uuid.uuid4().hex[:8]}"
@@ -448,7 +453,7 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
                 return
 
         try:
-            completion = self._execute_intent(intent)
+            completion = self._execute_unless_deleting(intent, ordinal)
         except Exception as error:  # noqa: BLE001 - harness errors map to failed completion
             code = getattr(error, "code", None)
             error_code = str(code) if isinstance(code, str) and code else type(error).__name__
@@ -480,6 +485,23 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
                 pass
 
         self._deliver_completion(completion)
+
+    def _execute_unless_deleting(self, intent: MemberEffectIntent, ordinal: int) -> MemberEffectCompletion:
+        if intent.action is MemberEffectAction.STOP:
+            return self._execute_intent(intent)
+        key = (intent.agent_id, ordinal)
+        with self._lock:
+            plans = getattr(getattr(self._app, "agents", None), "find_destroy_plan", None)
+            if plans is not None and (
+                plans(intent.agent_id) is not None or _agent_for_id(self._app, intent.agent_id) is None
+            ):
+                return self._completion(intent, None, HARNESS_START_FAILED, "Agent deletion is in progress")
+            self._launching.add(key)
+        try:
+            return self._execute_intent(intent)
+        finally:
+            with self._lock:
+                self._launching.discard(key)
 
     def _execute_intent(self, intent: MemberEffectIntent) -> MemberEffectCompletion:
         harnesses = getattr(self._app, "_harnesses", None)

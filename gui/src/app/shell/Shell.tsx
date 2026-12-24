@@ -460,7 +460,7 @@ function ShellBody({
                 orgLine: accountOrgLine,
                 onSettings: go({ page: 'settings' }),
                 onContacts: can('contacts') ? go({ page: 'contacts' }) : undefined,
-                onLogout: authenticated && hasPopover('logout-confirm') ? () => openPopover('logout-confirm') : undefined,
+                onLogout: authenticated && account.hasLogout && hasPopover('logout-confirm') ? () => openPopover('logout-confirm') : undefined,
               }}
               feed={{ shown: can('feed'), current: route.page === 'feed', unread: feedUnread, onOpen: go({ page: 'feed' }) }}
               services={can('device') && authenticated && canOpenServices(canCall) ? {

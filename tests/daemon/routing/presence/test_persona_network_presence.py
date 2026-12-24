@@ -195,8 +195,11 @@ def test_persona_endpoint_takes_delivery_into_the_durable_inbox(
 def test_agent_destroy_withdraws_the_presence(tmp_path: Path) -> None:
     """The promise leaves when the registry row leaves."""
 
+    from tests.identity.agents.registry.entity.support import enable_routines
+
     app, transport, inbox = _application(tmp_path)
     try:
+        enable_routines(app, tmp_path)
         app.handle("agent.create", {"name": "persona"})
         declared = list(transport.registrations)
 

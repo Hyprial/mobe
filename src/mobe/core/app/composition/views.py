@@ -664,15 +664,13 @@ class AgentDirectoryFacade:
     def list_destroy_plans(self) -> tuple[tuple[DestroyPlan, Agent], ...]:
         return tuple((plan, deepcopy(agent)) for plan, agent in self._domains.agent.read_destroy_plans())
 
-    def record_destroy_step(self, plan: DestroyPlan, *, step: str, last_error: str | None) -> None:
+    def record_destroy_step(self, plan: DestroyPlan, *, step: str | None, last_error: str | None) -> None:
         self._domains.call_agent_settled(ReplaceAgentDestroyPlanCommand(
             f"agent-command:record-destroy-step:{uuid.uuid4().hex}", plan, step, last_error,
         ), AgentMutationCompleted)
 
     def remove_destroy_plan(self, plan: DestroyPlan) -> None:
-        self._domains.call_agent_settled(ReplaceAgentDestroyPlanCommand(
-            f"agent-command:remove-destroy-plan:{uuid.uuid4().hex}", plan, None, None,
-        ), AgentMutationCompleted)
+        self.record_destroy_step(plan, step=None, last_error=None)
 
     def retire_session_refs(
         self,

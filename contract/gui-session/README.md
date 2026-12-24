@@ -165,7 +165,8 @@ stream to release its slot. This wait opens no upstream connection. The host ret
 It rechecks the session before forwarding each event and closes
 on disconnect, logout, eviction or authority change. Only errors before the first validated
 frame use JSON. Stream responses carry no content length and use `Cache-Control: no-store`.
-A browser may send `agents: true` to receive `agents` notices. The host relays them like any
+A browser may send `agents: true` to receive `agents` notices and `groups: true` to receive
+`groups` notices. The host relays them like any
 other notice and never adds the parameter. The host's own internal stream, which is outside
 the per-generation and per-host limits above, does not ask for them.
 See the [subscription contract](../daemon-request/README.md).
