@@ -73,6 +73,7 @@ def test_agy_refuses_logical_selection_before_catalog_or_cell_write(setup, gatew
         runtime.configure_selection("create", 0, before[0].revision, selection)
     assert exc.value.code == "MODEL_COMBINATION_UNSUPPORTED"
     assert exc.value.data == {"phase": "admission", "reason": "runtime-option"}
+    assert "Magpie models are not available" in str(exc.value)
     assert app.model_provider.lookups == 0
     assert not runtime.status().operations
     assert runtime.cell.read() == before
@@ -97,6 +98,7 @@ def test_saved_agy_logical_binding_refused_before_worker_start_or_restore(setup,
             check(app, launch)
         assert exc.value.code == "MODEL_COMBINATION_UNSUPPORTED"
         assert exc.value.data == {"phase": "admission", "reason": "runtime-option"}
+        assert "Magpie models are not available" in str(exc.value)
     assert app.model_provider.lookups == 0
 
 

@@ -16,9 +16,9 @@ class ModelLaunchAdmissionError(DaemonRequestError):
     start_precondition_failure = True
 
 
-def refuse(code, phase, reason):
+def refuse(code, phase, reason, message=None):
     raise ModelLaunchAdmissionError(
-        code, f"{code}: {phase}/{reason}", data={"phase": phase, "reason": reason}
+        code, message or f"{code}: {phase}/{reason}", data={"phase": phase, "reason": reason}
     )
 
 
@@ -100,7 +100,9 @@ def select(app, spec, *, allow_unpinned=False):
     config = binding.configuration
     if isinstance(config, LogicalConfiguration):
         if config.harness == "agy":
-            refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "runtime-option")
+            refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "runtime-option",
+                   "agy runs with its own sign-in only, so Magpie models are not available for it. "
+                   "Remove the model binding of this Agent, or choose another program.")
         if config.mode != ("headless" if spec.headless else "interactive"):
             refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "mode")
         if config.harness != spec.harness or spec.model_provider is not None:
