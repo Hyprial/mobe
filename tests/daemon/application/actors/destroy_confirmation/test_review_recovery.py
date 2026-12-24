@@ -104,7 +104,7 @@ def test_destroy_stops_a_real_runtime_member_without_a_desired_row(real_rig, mon
     assert app.desired_state.load().harnesses == ()
 
     assert destroy_agent(app, agent.actor)["destroyed"] is True
-    wait_until(lambda: app._harnesses.actor.read_harness("pi:helper") is None, timeout=3)
+    assert app._harnesses.actor.read_harness("pi:helper") is None
     assert not process.running
     assert app.agents.find_destroy_plan(agent.agent_id) is None
 
@@ -164,7 +164,7 @@ def test_deletion_keeps_runtime_only_process_custody(real_rig, monkeypatch, inte
 
     assert destroy_agent(app, "worker")["destroyed"]
     assert not process.running and not sentinel.exists()
-    wait_until(lambda: harness.read_harness(key) is None, timeout=3.0)
+    assert harness.read_harness(key) is None
     now += 11.0
     launches = len(launcher.launches)
     assert app._harnesses.reconcile() == 0
@@ -248,7 +248,7 @@ def test_destroy_waits_for_inflight_start(real_rig, monkeypatch, phase, desired)
         if phase == "other-agent":
             assert harness.read_harness("claude:helper").running
             assert destroy_agent(app, "worker")["destroyed"]
-            wait_until(lambda: harness.read_harness("claude:helper") is None, timeout=3)
+            assert harness.read_harness("claude:helper") is None
             assert not sentinel.exists() and child.poll() is None
             assert client.remove("pi", "neighbor", "helper")
             release.set()
@@ -429,7 +429,7 @@ def test_failed_deletion_stop_keeps_the_record_of_a_desired_launch(real_rig, mon
         client.reconcile()
         assert not harness.read_harness(key).starting and not harness._start_inflight
     assert destroy_agent(app, "worker")["destroyed"]
-    wait_until(lambda: harness.read_harness(key) is None, timeout=3)
+    assert harness.read_harness(key) is None
     assert not process.running and not sentinel.exists()
     assert len(launcher.launches) == launches
     assert app.agents.find_destroy_plan("worker") is None
