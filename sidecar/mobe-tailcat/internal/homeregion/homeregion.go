@@ -17,6 +17,18 @@
 // answer from another region. Both run at once because the daemon allows ten
 // seconds for the whole start: a dead region costs no more than the measurement
 // every start used to wait for, and a live one no longer waits for it.
+//
+// Previous returns those relays as "host:port", or nil on a first start. When
+// organizations recorded different regions, the last used one wins if it is among
+// them, otherwise the one with the most active members. An unreadable file counts
+// as absent: membership.Open reports a damaged store itself.
+//
+// Choose returns the region to listen on and why. A nil region means the previous
+// one left the list and the caller selects as on a first start. The two probes are
+// fields so tests can observe them. The connection probe uses a throwaway key: the
+// device's own key would displace a live connection of the same identity.
+//
+// The Reason texts are complete log messages and never carry an address.
 package homeregion
 
 import (
@@ -45,7 +57,6 @@ const (
 	ConnectTimeout  = 2 * time.Second
 )
 
-// Reasons are complete log messages; they never carry an address.
 const (
 	ReasonKept     = "relay region kept: same as before"
 	ReasonKeptDown = "relay region kept: it does not answer, and no other region does either"
@@ -90,11 +101,6 @@ func overlap(a, b []string) bool {
 	return slices.ContainsFunc(a, func(relay string) bool { return slices.Contains(b, relay) })
 }
 
-// Previous returns the relays ("host:port") of the region this device should stay on,
-// or nil on a first start. When organizations recorded different regions, the
-// last used one wins if it is among them, otherwise the one with the most
-// active members. An unreadable file counts as absent: membership.Open reports
-// a damaged store itself.
 func Previous(storePath, addressFile, serverPublic string) []string {
 	var last []string
 	if data, err := os.ReadFile(addressFile); err == nil {
@@ -139,17 +145,13 @@ func Previous(storePath, addressFile, serverPublic string) []string {
 	return best
 }
 
-// Chooser holds the two network probes so tests can observe them.
 type Chooser struct {
 	Connect func(context.Context, *tailcfg.DERPRegion) error
 	Fastest func(context.Context, *tailcfg.DERPMap) (tailcfg.DERPRegionID, error)
 }
 
-// Default probes the real network.
 var Default = Chooser{Connect: connect, Fastest: tailcat.PickBestRegion}
 
-// Choose returns the region to listen on and why. A nil region means the
-// previous one left the list and the caller should select as on a first start.
 func (c Chooser) Choose(ctx context.Context, dm *tailcfg.DERPMap, previous []string) (*tailcfg.DERPRegion, string) {
 	var home *tailcfg.DERPRegion
 	for _, region := range dm.Regions {
@@ -187,8 +189,6 @@ func (c Chooser) Choose(ctx context.Context, dm *tailcfg.DERPMap, previous []str
 	return home, ReasonKeptDown
 }
 
-// connect uses a throwaway key: the device's own key would displace a live
-// connection of the same identity.
 func connect(ctx context.Context, region *tailcfg.DERPRegion) error {
 	netns.SetEnabled(false)
 	client := derphttp.NewRegionClient(key.NewNode(), logger.Discard, netmon.NewStatic(), func() *tailcfg.DERPRegion { return region })

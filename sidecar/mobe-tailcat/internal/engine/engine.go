@@ -11,6 +11,11 @@
 // Down drains Tailcat clients and the server concurrently under one deadline
 // so queued FINs can leave the in-process netstacks. Wait for Down to return
 // before calling Up again on the same Engine.
+//
+// keepRegion pins the server to the relay region peers already know (package
+// homeregion). It runs before Start, which overwrites the address file. Without a
+// previous region, or when the default relay list cannot be fetched, Start selects
+// and reports errors as before.
 package engine
 
 import (
@@ -213,10 +218,6 @@ func regionFromOverride(d *DERPOverride) *tailcfg.DERPRegion {
 	}
 }
 
-// keepRegion pins server to the region peers already know (see homeregion). It
-// must run before Start, which overwrites the address file. Without a previous
-// region, or when the default relay list cannot be fetched, Start selects and
-// reports errors as before.
 func (e *Engine) keepRegion(ctx context.Context, cfg UpConfig, server *tailcat.Server, dm *tailcfg.DERPMap) {
 	previous := homeregion.Previous(cfg.MembershipStore, cfg.AddressFile, server.Key.Public().String())
 	if len(previous) == 0 {

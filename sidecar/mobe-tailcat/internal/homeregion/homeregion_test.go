@@ -1,3 +1,6 @@
+// In the engine restart test the old relay answers no latency probe, so an engine
+// that measures again always lands on the other one.
+
 package homeregion_test
 
 import (
@@ -181,8 +184,6 @@ func TestDefaultProbesRealRelays(t *testing.T) {
 	}
 }
 
-// The old relay answers no latency probe, so an engine that measures again
-// after the restart always lands on the other one.
 func TestEngineKeepsItsRelayAcrossARestart(t *testing.T) {
 	pinned := func(id tailcfg.DERPRegionID, stun bool) *tailcfg.DERPRegion {
 		config, r := labrelay.Start(t).Config(), region(id, "127.0.0.1")
