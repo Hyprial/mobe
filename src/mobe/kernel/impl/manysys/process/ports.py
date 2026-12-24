@@ -238,6 +238,13 @@ def posix_runtime_dir_environment(source: Mapping[str, str]) -> dict[str, str]:
     return {}
 
 
+def hc_core_local_endpoint(core_root: Path, session_name: str) -> Path:
+    """Return the private hc core local IPC endpoint for ``core_root`` and ``session_name``."""
+    if sys.platform == "win32":
+        return Path(f"\\\\.\\pipe\\hc-{session_name}.sock")
+    return core_root / "hc.sock"
+
+
 def cleanup_private_hc_runtime_dirs(
     hc_session: str,
     runtime_dir: Path | None = None,

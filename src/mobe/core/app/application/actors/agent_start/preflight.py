@@ -9,6 +9,13 @@
 #   so it never eats into the budget of the operations that follow. A
 #   member that is still running, a missed deadline, or any confirmation
 #   failure is refused with AGENT_ALREADY_RUNNING exactly as before.
+# - Windows named pipes (2026-12-24): ``Path.exists()`` calls ``os.stat()`` ->
+#   Win32 ``CreateFileW`` on ``\\.\pipe\<name>``, which opens and immediately
+#   closes a client connection (consuming a waiting server pipe instance) and
+#   raises uncaught ``OSError(winerror=231)`` on ``ERROR_PIPE_BUSY``. Named
+#   pipes vanish when the server closes its last handle, so pipe endpoints skip
+#   ``socket.exists()`` and treat a ``FileNotFoundError`` connect cause as an
+#   absent private core while preserving POSIX ``socket.exists()`` unchanged.
 """Read member launch evidence before changing the Agent or its launch intent."""
 
 import time
@@ -22,7 +29,12 @@ from mobe.kernel import (
     hc_core_socket_path,
     ipc_errors,
 )
-from mobe.core.app.terminals import HcClient, probe_socket_alive, terminal_errors
+from mobe.core.app.terminals import (
+    HcClient,
+    HcTransportError,
+    probe_socket_alive,
+    terminal_errors,
+)
 from mobe.core.app.terminals.supervisor.environment import (
     validate_hc_socket_paths,
 )
@@ -186,12 +198,18 @@ def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_dead
     if agent is None:
         return
     socket = hc_core_socket_path(app.mobe_home)
-    if not socket.exists():
+    is_named_pipe = str(socket).lower().startswith("\\\\.\\pipe\\")
+    if not is_named_pipe and not socket.exists():
         return
     if spec.headless and all(row.headless for row in previous_rows) and not probe_socket_alive(socket):
         return
     with terminal_errors():
-        terminals = HcClient(socket).terminal_list(all=False)
+        try:
+            terminals = HcClient(socket).terminal_list(all=False)
+        except HcTransportError as error:
+            if is_named_pipe and isinstance(error.__cause__, FileNotFoundError):
+                return
+            raise
     for terminal in terminals:
         identity = parse_member_terminal_labels(terminal.labels)
         if (

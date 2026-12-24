@@ -85,14 +85,17 @@ def _safe_passthrough_value(key: str, value: str) -> bool:
 
 def validate_hc_socket_paths(home: Path, path_limit: int | None = None) -> None:
     """Validate the core socket and the longer holder socket before launch."""
+    socket = hc_core_socket_path(Path(home).resolve())
     limit = local_ipc_path_limit() if path_limit is None else path_limit
+    if limit is None and str(socket).lower().startswith("\\\\.\\pipe\\"):
+        limit = 256
     if limit is None:
         return
-    socket = hc_core_socket_path(Path(home).resolve())
-    holder = socket.with_name("hc.holder.deadbeef.sock")
-    if len(os.fsencode(holder)) > limit:
+    holder = socket.with_suffix(".holder.deadbeef.sock")
+    longest = max(len(os.fsencode(socket)), len(os.fsencode(holder)))
+    if longest > limit:
         raise HcSocketPathTooLongError(
-            f"hc holder socket path is {len(os.fsencode(holder))} bytes, limit is {limit}"
+            f"hc holder socket path is {longest} bytes, limit is {limit}"
         )
 
 
