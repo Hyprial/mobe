@@ -80,7 +80,10 @@ def test_one_row_per_device(authority):
     app, root, acl, query = authority
     fs = app._orgfs_runtime.facade
     before = [fs.read_space_members(space) for space in (root, acl)]
-    calls = _answer(app, _evidence(app, root, query, extra=("node-z",), removed=("node-r",)))
+    evidence = _evidence(
+        app, root, query, extra=("node-z",), removed=("node-r",), signing=("node-b", "node-z"),
+    )
+    calls = _answer(app, evidence)
     entries = roster_content.org_roster_devices(app, root)
 
     def row(node, owner, **fields):
@@ -96,7 +99,7 @@ def test_one_row_per_device(authority):
         (row("node-b", "bob", uid=BOB_UID, spaces=(root,), deviceUid="du-node-b",
              signingPublic=_signing("node-b")["publicKey"]), "i-node-b" + root),
         (row("node-r", "carol", state="removed"), None),
-        (row("node-z", "carol"), None),
+        (row("node-z", "carol", deviceUid="du-node-z", signingPublic=_signing("node-z")["publicKey"]), None),
     ]
     assert calls == [("org-roster-evidence", {"tailnetId": root, "spaceId": root})] * 2
     assert before == [fs.read_space_members(space) for space in (root, acl)]
@@ -144,12 +147,19 @@ def test_spaces_match_the_old_roster_across_the_network(authority):
     assert (after.row.uid, after.row.spaces, after.admission) == (None, (), None)
 
 
-def test_one_device_cannot_belong_to_two_accounts(authority):
+def test_spaces_that_prove_different_accounts_for_a_device_refuse(authority, monkeypatch):
     app, root, _, query = authority
     child, _ = _child(app, root)
-    other = deepcopy(query["grants"][0])
-    other["decision"].update(spaceId=child, inviteId="i-other", boundSubject="someone-else")
-    query["grants"].append(other)
+    _join_child(app, root, query, child)
+    publish = roster_content.published_seats
+
+    def disagreeing(app, home, tailnet_id, space_id, *args):
+        publication = publish(app, home, tailnet_id, space_id, *args)
+        if space_id == child:
+            publication["seats"] = [seat | {"uid": "u.other"} for seat in publication["seats"]]
+        return publication
+
+    monkeypatch.setattr(roster_content, "published_seats", disagreeing)
     _answer(app, _evidence(app, root, query))
     with pytest.raises(_AdmitFailure):
         _devices(app, root)

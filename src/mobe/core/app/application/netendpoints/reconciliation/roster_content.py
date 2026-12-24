@@ -97,8 +97,6 @@ def _devices(root: str, evidence: dict, published: dict, grants: list) -> tuple[
             _require(seat["deviceId"] in active)
             accounts.setdefault(seat["deviceId"], set()).add(seat["uid"])
             spaces.setdefault(seat["deviceId"], []).append(space_id)
-    for grant in grants:
-        accounts.setdefault(grant["deviceId"], set()).add("u." + grant["boundSubject"])
     _require(all(len(found) == 1 for found in accounts.values()))
     root_grants = [grant for grant in grants if grant["spaceId"] == root]
     admissions = {grant["deviceId"]: grant["inviteId"] for grant in root_grants}
