@@ -322,3 +322,24 @@ def test_a_login_that_ended_is_reported_once_per_reason_until_it_works_again(mon
     ]
     assert [fields.get("reason") for _, fields in events[:3]] == ["no-credential", "relogin-required", "timeout"]
     assert len({fields["incident"] for _, fields in events}) == 1
+
+
+def test_the_same_refusal_with_a_new_text_each_time_is_reported_once(monkeypatch):
+    from mobe.identity import OrgRegistryNotLoggedIn
+
+    calls = []
+
+    def poll(space, clock, worker):
+        calls.append(space)
+
+        def lookup():
+            raise OrgRegistryNotLoggedIn(f"request {len(calls)} refused at {clock.now}").at(f"step-{len(calls)}")
+
+        worker.polls.query("registry", lookup)
+        return True
+
+    events = _drive(monkeypatch, poll, cycles=60)
+    assert len(calls) > 3
+    assert [(name, fields["code"], fields["step"], fields["reason"]) for name, fields in events] == [
+        ("worker_poll_failed", "NOT_LOGGED_IN", "worker", "unknown")
+    ]
