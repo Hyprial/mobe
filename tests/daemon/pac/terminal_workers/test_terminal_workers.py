@@ -130,7 +130,7 @@ def test_a_workflow_worker_does_its_task_in_a_terminal_and_is_then_reclaimed(wor
         service._tick()
         coordinator.reconcile_all()
 
-        assert service.status(run_id=graph_id)["nodes"][0]["state"] == "completed"
+        assert service.status(run_id=graph_id)["nodes"][0]["state"] == "done"
         [intent] = store.workflow_worker_cleanup_intents(graph_id)
         assert intent["state"] == "complete"
         [process] = world.processes
@@ -166,7 +166,7 @@ def test_an_existing_terminal_agent_executes_a_task_and_keeps_running(world, tmp
     finally:
         store.close()
 
-    assert service.status(run_id=graph_id)["nodes"][0]["state"] == "completed"
+    assert service.status(run_id=graph_id)["nodes"][0]["state"] == "done"
     [process] = world.processes
     assert process.running is True
 
@@ -231,7 +231,7 @@ def test_a_routine_hands_its_task_to_its_own_terminal_agent_and_gets_the_result(
     assert _complete(app, agent, message)["ok"] is True
     graph_id = message["text"].split("Graph: ")[1].split(";")[0]
     world.service._tick()
-    assert world.service.status(run_id=graph_id)["nodes"][0]["state"] == "completed"
+    assert world.service.status(run_id=graph_id)["nodes"][0]["state"] == "done"
     again = app._ensure_routine_coordinator(
         routine.service.status(name="coordinate"), recovering=True)
     assert again == {"actor": agent.uri, "restored": True, "changed": False}
