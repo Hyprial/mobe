@@ -367,6 +367,8 @@ export interface OrgDetail {
   readonly network?: OrgNetworkView | null;
   /** 来自 org.network 的 acceptRequests[org]；键缺失或未读到时为 null（状态未知）。 */
   readonly acceptRequests?: boolean | null;
+  /** 来自 org.network 的 requestMailboxOpen[org]；键缺失或未读到时为 null。 */
+  readonly requestMailboxOpen?: boolean | null;
   readonly spaces: readonly OrgSpace[] | null;
   readonly files: Readonly<Record<string, readonly OrgFileEntry[]>>;
   readonly trash: Readonly<Record<string, readonly TrashEntry[]>>;
