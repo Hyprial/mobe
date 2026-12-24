@@ -26,6 +26,7 @@ from mobe.core.runtime.harness import reconcile_snapshot
 from mobe.core.runtime.ports import TerminalEvidence
 from mobe.kernel import read_private_file, secure_private_directory, write_private_file_atomic
 
+from mobe.core.app.lifecycle.program_check import with_program
 from ..members import member_launch_binding, shelve_member_launch
 from ..supervisor import terminal_user_folders
 from .process import MemberProcess
@@ -87,7 +88,7 @@ def _launch(owner, supervisor, key, spec, channel, launch, gateway, agent, sessi
     write_private_file_atomic(signing, channel.session_ref.encode(), exclusive=True)
     with app._agent_runtime_launch_custody(context) if launch is not None else nullcontext():
         command = prepare_codex_terminal(
-            spec, context=context, command=spec.command or spec.resolved_command(('codex',)),
+            spec, context=context, command=with_program(spec).command or spec.resolved_command(('codex',)),
             cwd=Path(spec.cwd or app._agent_session_domains.agent.resolve_workspace_path(spec.name)),
             environment=environment, session_ref=session, config_args=plan.config_args, full_access=channel.full_access,
             instructions=member_start_text(app, agent, launch_member_name(agent, spec)),

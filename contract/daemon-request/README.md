@@ -275,7 +275,8 @@ for that request.
 ### Missing Agent runtime executable
 
 `agent.start` returns `HARNESS_BINARY_MISSING` when a Claude, Codex, Pi or Agy
-launch cannot resolve its executable: the saved command, or the name on the daemon's `PATH`.
+launch cannot resolve its executable: the saved command, or the name on the daemon's `PATH`. A saved path that is gone
+is replaced by the program on `PATH` only when its file name is the program's own; any other saved program is refused.
 The message gives the install address and never a saved path. This replaces
 `INVALID_ARGUMENT` for that specific refusal; malformed parameters keep their
 existing codes. The check runs before Agent record or durable launch intent
@@ -294,8 +295,8 @@ A missing HTTP reply remains an unknown outcome and is never automatically retri
 `agent.start` returns `INTERACTIVE_KEY_CONNECTION_UNSUPPORTED` when keys or tokens would have to be passed to a
 terminal, and `INTERACTIVE_PROVIDER_UNSUPPORTED` when the terminal program cannot use the Agent's model vendor.
 A start a message asked for and a restore keep the same code, and `startupFailure.code` in the Agent rows carries
-it. For `HARNESS_BINARY_MISSING`, the GUI takes the program name from the harness it asked for or from the row, not
-from the error text. Any other startup failure keeps `HARNESS_START_FAILED`.
+it. For `HARNESS_BINARY_MISSING`, the GUI takes the program name from the harness it asked for or from the row's
+recorded message, which also tells a saved program that is gone from a program that is not installed. Any other startup failure keeps `HARNESS_START_FAILED`.
 
 ### Agent directory and home census
 

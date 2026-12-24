@@ -7,8 +7,8 @@ restore at daemon start and by a lifecycle ensure.
 from __future__ import annotations
 
 import shutil
+import time
 from dataclasses import replace
-from types import SimpleNamespace
 
 import pytest
 
@@ -35,45 +35,21 @@ def only_on_path(monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None if name.startswith("/") else f"/bin/{name}")
 
 
-def _stale(spec=None):
-    return HarnessLaunchSpec("claude", "worker", False, member="review", command=GONE)
+def _stale(command=GONE):
+    return HarnessLaunchSpec("claude", "worker", False, member="review", command=command)
 
 
-def test_the_restore_hands_the_runtime_the_program_on_path(only_on_path):
-    from mobe.core.app.composition.harness_ports import HarnessPortClient
-
-    client = object.__new__(HarnessPortClient)
-    sent = []
-    client.call = lambda command, *_: sent.append(command) or SimpleNamespace(result=None)
-    client.restore((_stale(),))
-    assert [spec.command for spec in sent[0].specs] == [("/bin/claude",)]
+@pytest.mark.parametrize("stored", ["/gone/claude", "C:\\gone\\claude.cmd", "C:\\gone\\Claude.exe"])
+def test_only_the_program_under_its_own_name_is_replaced_and_its_arguments_stay(only_on_path, stored):
+    assert program_check.with_program(_stale((stored, "--flag"))).command == ("/bin/claude", "--flag")
 
 
-def test_a_port_start_hands_the_runtime_the_program_on_path(only_on_path):
-    from mobe.core.app.composition.harness_ports import HarnessPortClient
-
-    client = object.__new__(HarnessPortClient)
-    sent = []
-    client.call = lambda command, *_: sent.append(command) or SimpleNamespace(changed=True)
-    assert client.start(_stale()) is True
-    assert sent[0].spec.command == ("/bin/claude",)
-
-
-def test_a_lifecycle_ensure_hands_the_runtime_the_program_on_path(only_on_path):
-    from mobe.core.app.composition.views import harness_launch_projection
-    from mobe.core.app.lifecycle.atomic_lifecycle_ports import HarnessLifecycleDomainPort
-    from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand
-    from mobe.kernel import LifecycleMutationRequest, PortAdmission
-
-    port = object.__new__(HarnessLifecycleDomainPort)
-    port.domain = "harness"
-    port._generation = port._version = lambda: 1
-    port._router = SimpleNamespace(publish=lambda *a, **k: None)
-    sent = []
-    port._submit_domain = lambda request: sent.append(request) or PortAdmission.CLOSING
-    payload = EnsureHarnessCommand("c", harness_launch_projection(_stale()))
-    port._perform(LifecycleMutationRequest("c", "a", "operation", None, payload))
-    assert sent[0].payload.spec.command == ("/bin/claude",)
+def test_a_wrapper_of_the_users_that_is_gone_is_refused_and_never_replaced(only_on_path):
+    wrapper = _stale(("/private/bin/my-claude", "--flag"))
+    assert program_check.with_program(wrapper) is wrapper
+    text = program_check.missing_program("claude", wrapper.command, wrapper)
+    assert text.startswith("The saved claude program is gone.") and "/private" not in text and "http" not in text
+    assert "mobe agent start claude --name worker --member review" in text
 
 
 def test_a_claude_variable_that_names_nothing_is_passed_over(only_on_path, monkeypatch):
@@ -110,4 +86,45 @@ def test_a_stored_path_that_is_gone_does_not_refuse_a_start(app, interactive_mem
         else:
             app.handle("agent.start", {"name": "worker", "harness": "claude"})
         assert supervisor.launches[-1][0][0] == "/bin/claude"
+        saved, = app.desired_state.load().harnesses
+        assert saved.command == (("/bin/claude",) if way == "by-hand" else GONE)
     assert "startupFailure" not in _listed(app)
+
+
+def _journal_commands(app):
+    with app._lifecycle_manager._store._state_db.read() as db:
+        rows = db.execute("SELECT json_extract(request_json, '$.target.harness.command') "
+                          "FROM lifecycle_operations ORDER BY rowid").fetchall()
+    return [row[0] for row in rows]
+
+
+def test_a_message_start_saves_the_replaced_path_nowhere(app, interactive_member, monkeypatch, request):
+    supervisor, _, _ = interactive_member
+    monkeypatch.setattr(app, "_require_resumable_session", lambda spec, session_ref: None)
+    _end_program(app, supervisor)
+    request.getfixturevalue("only_on_path")
+    row, = app.desired_state.load().harnesses
+    app.desired_state.upsert_harness(replace(row, command=GONE))
+    start_ended_member(app, app.agents.require("worker").uri)
+    assert supervisor.launches[-1][0][0] == "/bin/claude"
+    saved, = app.desired_state.load().harnesses
+    assert saved.command == GONE
+    assert "/bin/claude" not in str(_journal_commands(app)[-1])
+
+
+def test_a_restore_saves_the_replaced_path_nowhere(app, interactive_member, monkeypatch, request):
+    supervisor, _, _ = interactive_member
+    supervisor.rows = ()
+    monkeypatch.setattr(app._harnesses, "status", lambda: ())
+    request.getfixturevalue("only_on_path")
+    row, = app.desired_state.load().harnesses
+    app.desired_state.upsert_harness(replace(row, command=GONE))
+    stale, = app.desired_state.load().harnesses
+    assert restore_member(app, app.desired_state.load(), stale) is True
+    app._harnesses.restore((stale,))
+    deadline = time.monotonic() + 10
+    while supervisor.launches[-1][0][0] != "/bin/claude" and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert supervisor.launches[-1][0][0] == "/bin/claude"
+    saved, = app.desired_state.load().harnesses
+    assert saved.command == GONE

@@ -27,11 +27,11 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+import shutil
 
 import pytest
 
 from mobe.core.app.application import DaemonApplication
-from mobe.core.app.application.actors import agent_start
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.core.edge.api.request_catalog.address_errors import (
     RETIRED_ADDRESS_DATA,
@@ -251,7 +251,7 @@ def test_starting_a_destroyed_name_passes_the_name_check(
     flipped, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        agent_start.shutil, "which", lambda name: f"/usr/local/bin/{name}"
+        shutil, "which", lambda name, *a, **k: f"/usr/local/bin/{name}"
     )
     flipped.handle("agent.create", {"name": "temp"})
     assert flipped.agents.destroy("temp")

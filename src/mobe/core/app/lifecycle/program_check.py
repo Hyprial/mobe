@@ -3,9 +3,11 @@
 One check, called by `agent.start` and `lifecycle.start` before they write, by every lifecycle ensure (which covers
 resume and the dormant wake) and by the harness port's `start` (other cell members start there, not through
 lifecycle). The install addresses live only in `mobe/error/install_pages.json`; the GUI build reads the same file.
-The text never names a stored path. The check and the start share one rule, ``program_to_run``: a stored command that
-is gone is replaced by the program found on PATH, and only a program found nowhere is refused. Nothing retries after
-an install, so the next step says to start by hand.
+The text never names a stored path. The check and the start share one rule, ``program_to_run``. A stored program that
+is gone is replaced by the one on PATH only when it has the program's own name (an update moved it); a wrapper of the
+user's is refused with its own text. ``MOBE_CLAUDE_EXECUTABLE`` is used only when ``claude`` is not on PATH. The
+terminal gets the replaced path; a message start and a restore save nothing new, and a start by hand stores it, as
+before. Nothing retries after an install, so the next step says to start by hand.
 
 A start in a terminal is also refused when keys would have to be passed to it. These refusals carry their own codes,
 and a message start and a restore record them like a missing program. Such a record is not added when the member has had
@@ -27,6 +29,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shlex
 import shutil
 from collections.abc import Callable
 from contextvars import ContextVar
@@ -55,12 +59,25 @@ def row_stands(app, generation: str) -> bool:
     return any(desired_generation(row) == generation for row in app.desired_state.load().harnesses)
 
 
+def _own_name(harness: str, stored: str) -> bool:
+    """Whether *stored* is the program under its own name, as an update leaves it, and not a wrapper of the user's."""
+
+    return re.split(r"[\\/]", stored)[-1].lower() in (harness, f"{harness}.exe", f"{harness}.cmd")
+
+
 def program_to_run(harness: str, command: object) -> str | None:
-    """The program a start runs: the stored one while it is there, else the one on PATH, else Claude's variable."""
+    """The program a start runs, or None.
+
+    The stored one while it is there. A stored program that is gone is replaced only when it has the program's own name;
+    then, and without a stored command, the one on PATH is used, else Claude's variable.
+    """
 
     stored = command[0] if command else None
-    if stored and Path(stored).exists():
-        return stored
+    if stored:
+        if Path(stored).exists() or (os.path.basename(stored) == stored and shutil.which(stored) is not None):
+            return stored
+        if not _own_name(harness, stored):
+            return None
     found = shutil.which(harness)
     if found is None and harness == "claude":
         found = shutil.which(os.environ.get("MOBE_CLAUDE_EXECUTABLE") or harness)
@@ -68,36 +85,51 @@ def program_to_run(harness: str, command: object) -> str | None:
 
 
 def with_program(spec):
-    """*spec* as it is handed to the runtime, which runs the stored command without looking again.
+    """*spec* as the terminal runs it; the saved row and the journal keep the command they have.
 
-    A stored program that is gone is replaced by the one ``program_to_run`` finds. A Claude member without a stored
-    command is pinned too while ``MOBE_CLAUDE_EXECUTABLE`` names nothing, because the launcher reads that first.
+    Only the first element changes, and only as ``program_to_run`` says. A Claude member without a stored command is
+    pinned too while ``MOBE_CLAUDE_EXECUTABLE`` names nothing, because the launcher reads that first.
     """
 
     if spec.harness not in INSTALL_PAGES:
         return spec
-    if spec.command:
-        if Path(spec.command[0]).exists():
-            return spec
-    else:
+    if not spec.command:
         variable = os.environ.get("MOBE_CLAUDE_EXECUTABLE") if spec.harness == "claude" else None
         if not variable or shutil.which(variable) is not None:
             return spec
-    found = program_to_run(spec.harness, None)
-    return spec if found is None else replace(spec, command=(found,))
+    found = program_to_run(spec.harness, spec.command)
+    if found is None or (spec.command and found == spec.command[0]):
+        return spec
+    return replace(spec, command=(found, *(spec.command or ())[1:]))
 
 
-def missing_program(harness: str, command: object) -> str | None:
+def saved_program_gone_text(harness: str, name: str, member: str | None) -> str:
+    """The refusal of a wrapper of the user's that is gone. It names no path, and no command replaces the program."""
+
+    start = ["mobe", "agent", "start", harness, "--name", name]
+    if member not in (None, name):
+        start += ["--member", member]
+    return (
+        f"The saved {harness} program is gone. Put it back where it was, then start the Agent again yourself. "
+        "If you no longer use it, note first that this stops every member of this Agent, clears their saved start "
+        f"settings, and the next start begins a new conversation: run '{shlex.join(['mobe', 'agent', 'stop', name])}', "
+        f"then '{shlex.join(start)}'."
+    )
+
+
+def missing_program(harness: str, command: object, spec=None) -> str | None:
     if harness not in INSTALL_PAGES or program_to_run(harness, command) is not None:
         return None
+    if command and spec is not None and not _own_name(harness, command[0]):
+        return saved_program_gone_text(harness, spec.name, spec.member)
     return (
         f"{harness} was not found. Install it first: {INSTALL_PAGES[harness]} . Then start the Agent again yourself. "
         "If it is installed, make sure the daemon's PATH contains it and restart the daemon."
     )
 
 
-def require_program(harness: str, command: object, running: Callable[[], bool] = lambda: False) -> None:
-    text = missing_program(harness, command)
+def require_program(harness: str, command: object, running: Callable[[], bool] = lambda: False, spec=None) -> None:
+    text = missing_program(harness, command, spec)
     if text is not None and not running():
         raise DaemonRequestError(ipc_errors.HARNESS_BINARY_MISSING, text)
 
@@ -161,7 +193,7 @@ def _secret_refusal(app, row) -> DaemonRequestError | None:
 
 def restorable(app, row) -> bool:
     since = start_mark(app)
-    text = missing_program(row.harness, row.command)
+    text = missing_program(row.harness, row.command, row)
     refusal = (DaemonRequestError(ipc_errors.HARNESS_BINARY_MISSING, text) if text is not None
                else _secret_refusal(app, row))
     if refusal is None:

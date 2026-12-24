@@ -7,12 +7,36 @@
  * A command is written only where the member is known, because `mobe agent start` without `--member` starts the
  * Agent's own member, not the entry of its cell.
  */
-export function missingProgramText(harness: unknown): string {
-  const name = typeof harness === 'string' && ['claude', 'codex', 'pi', 'agy'].includes(harness) ? harness : null;
+function installStep(name: string | null): string {
   const href = name ? document.getElementById(`tool-${name}`)?.getAttribute('href') : null;
-  return `没找到 ${name ?? '所选运行程序'}，请先安装${href ? `：${href} ` : '。'}`
-    + '（安装指引在当前设备页的「第三方依赖」）。装好后请手动启动这个 Agent；'
+  return `请先安装${href ? `：${href} ` : '。'}（安装指引在当前设备页的「第三方依赖」）。装好后请手动启动这个 Agent；`
     + '如果已经装了，让 daemon 的 PATH 能找到它，然后重启 daemon。';
+}
+
+function programName(harness: unknown): string | null {
+  return typeof harness === 'string' && ['claude', 'codex', 'pi', 'agy'].includes(harness) ? harness : null;
+}
+
+export function missingProgramText(harness: unknown): string {
+  const name = programName(harness);
+  return `没找到 ${name ?? '所选运行程序'}，${installStep(name)}`;
+}
+
+/** For a start by hand, where a saved program that is gone and a program not installed cannot be told apart. */
+export function startMissingProgramText(harness: unknown): string {
+  const name = programName(harness);
+  return `没找到要启动的 ${name ?? '所选运行程序'}。这个成员如果保存了自己的启动程序，请把它放回原处再启动；否则${installStep(name)}`;
+}
+
+/** A row's recorded message about a saved program that is gone, with the two commands it names; else null. */
+export function savedProgramGoneText(message: unknown): string | null {
+  const found = /^The saved (\S+) program is gone\..*run '(mobe agent stop [^']+)', then '(mobe agent start [^']+)'\.$/
+    .exec(String(message ?? ''));
+  if (!found) return null;
+  const [, program, stop, start] = found;
+  return `保存的 ${program} 启动程序已经不在原处，启动未完成。请把它放回原处，再自己启动一次。`
+    + '如果不再用它：下面的做法会停掉这个 Agent 的全部成员，清掉它们保存的启动设置，下次启动是新的会话。'
+    + `在命令行先运行 ${stop}，再运行 ${start}。`;
 }
 
 /** What a start by hand knows about itself. A row of the directory does not know which member was refused. */

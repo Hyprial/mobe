@@ -25,6 +25,8 @@ from ..members import (
     start_ended_member,
 )
 from ..notices import AgentNotices
+from mobe.core.app.lifecycle.program_check import with_program
+
 from ..supervisor import terminal_user_folders
 from .prepare import prepare_launch
 from .process import MemberProcess
@@ -138,7 +140,7 @@ class MemberTerminalConnector:
             digest = _launch_digest(app, agent, spec, channel)
             context = getattr(launch, 'runtime_context', None)
             prepared = prepare_launch(
-                spec, key=key, channel=channel, context=context or channel.runtime_context, environment=environment,
+                with_program(spec), key=key, channel=channel, context=context or channel.runtime_context, environment=environment,
                 cwd=cwd, session_ref=native_ref, mode='resume' if session_ref else 'fresh', digest=digest,
                 launch_id=launch_id, directory=directory,
                 gateway_launch=launch if getattr(launch, 'model_execution', None) is not None else None,
