@@ -14,7 +14,7 @@
 // word of the managing device. It replaces the rows in the same edit, and update then
 // compares: a device with the same join and keys as before keeps its proved connection.
 //
-// release is for an operator who pinned the managing device again.
+// release is for an operator who pins the managing device again; see store.go.
 //
 // An organization with several managing devices has no single signer yet. Such a device
 // submits no key and a member adopts none; Org.Sole says so.
@@ -87,7 +87,7 @@ func (l *list) prune() {
 	}
 }
 
-func (x *Exchange) submit(p PutParams, org Org) ([]error, error) {
+func (x *Exchange) submit(p PutParams, org Org, gen uint64) ([]error, error) {
 	if p.Signer == "" {
 		if len(p.Rows)+len(p.Changes) > 0 {
 			return nil, errRequest
@@ -106,6 +106,9 @@ func (x *Exchange) submit(p PutParams, org Org) ([]error, error) {
 	}
 	var refused []error
 	err = x.apply(org.ID, nil, func(l *list) error {
+		if gen != 0 && l.gen != gen {
+			return errOrg
+		}
 		if l.signer == "" {
 			refused = l.adopt(p.Signer, p.Changes, p.Rows, org.ID)
 			return nil
@@ -121,17 +124,6 @@ func (x *Exchange) submit(p PutParams, org Org) ([]error, error) {
 		return nil
 	})
 	return refused, err
-}
-
-func (x *Exchange) Repinned(org string) error {
-	if _, known := x.store.get(org); !known {
-		return nil
-	}
-	if _, err := x.store.update(org, nil, func(l *list) error { l.release(); return nil }); err != nil {
-		return err
-	}
-	x.hasten(org)
-	return nil
 }
 
 func (o Org) word(l list) *string {

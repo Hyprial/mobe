@@ -112,16 +112,21 @@ func (n *node) put(t *testing.T, rows ...row) {
 
 func found(t *testing.T, a *node, others ...*node) {
 	t.Helper()
+	foundAs(t, org, a, others...)
+}
+
+func foundAs(t *testing.T, id string, a *node, others ...*node) {
+	t.Helper()
 	members := []membership.Member{a.member()}
 	for _, n := range others {
 		members = append(members, n.member())
 	}
-	p := membership.InitParams{OperationID: "init", TailnetID: org, Authority: a.pin(), Migration: membership.Migration{Source: "new", Completed: true}, Members: members}
+	p := membership.InitParams{OperationID: "init-" + id, TailnetID: id, Authority: a.pin(), Migration: membership.Migration{Source: "new", Completed: true}, Members: members}
 	a.call(t, "membership-init", p)
 	p.Members = []membership.Member{}
 	for _, n := range others {
 		n.call(t, "membership-init", p)
-		n.call(t, "roster-fetch", membership.FetchParams{TailnetID: org})
+		n.call(t, "roster-fetch", membership.FetchParams{TailnetID: id})
 	}
 }
 
@@ -216,6 +221,37 @@ func TestStreamEndsWhenTheRowChangesOverTailcat(t *testing.T) {
 	if conn, err := b.stream(a); err == nil {
 		conn.Close()
 		t.Fatal("a removed device without a reported key was admitted")
+	}
+}
+
+func TestStreamAfterForgettingOverTailcat(t *testing.T) {
+	const other = "other"
+	for name, stays := range map[string]bool{"no other organization": false, "another organization admits it": true} {
+		t.Run(name, func(t *testing.T) {
+			derp := relay(t)
+			a, b := start(t, "a", derp), start(t, "b", derp)
+			found(t, a, b)
+			a.put(t, active(a.device), active(b.device))
+			b.put(t)
+			stream := a.reach(t, b, time.Now().Add(10*time.Second))
+			if stays {
+				foundAs(t, other, a, b)
+				a.call(t, "member-announce", membership.AnnounceParams{OperationID: "a", TailnetID: other, Address: a.address, ClientPublicByServer: map[string]string{}})
+				b.call(t, "roster-fetch", membership.FetchParams{TailnetID: other})
+			}
+			b.call(t, "tailnet-forget", membership.ForgetParams{OperationID: "f", TailnetID: org, Left: true})
+			stream.SetDeadline(time.Now().Add(3 * time.Second))
+			_, err := stream.Write([]byte("hello"))
+			if err == nil {
+				_, err = io.ReadFull(stream, make([]byte, 5))
+			}
+			if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
+				t.Fatalf("neither an answer nor an end: %v", err)
+			}
+			if (err == nil) != stays {
+				t.Errorf("the stream after forgetting: %v, want it open: %v", err, stays)
+			}
+		})
 	}
 }
 

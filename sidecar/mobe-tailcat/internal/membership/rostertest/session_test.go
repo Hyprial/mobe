@@ -199,6 +199,35 @@ func TestForgettingFailsWhenTheListCannotBeDeleted(t *testing.T) {
 	}
 }
 
+func TestFailedForgettingIsReportedToTheEngine(t *testing.T) {
+	for name, suffix := range map[string]string{"the member list": "", "the signed list": ".signed-roster"} {
+		t.Run(name, func(t *testing.T) {
+			n := newMesh(t)
+			a, b := newDevice("a"), newDevice("b")
+			n.network(a, b)
+			n.give(b, active(a), active(b))
+			n.prove(a, b, nil)
+			if !b.admits(a) {
+				t.Fatal("control: a is recognized")
+			}
+			path := b.path + suffix
+			if os.Remove(path) != nil || os.Mkdir(path, 0700) != nil || os.WriteFile(filepath.Join(path, "x"), nil, 0600) != nil {
+				t.Fatal("no obstacle")
+			}
+			told := func() int {
+				b.mu.Lock()
+				defer b.mu.Unlock()
+				return len(b.told)
+			}
+			before := told()
+			_, err := n.call(b, "tailnet-forget", membership.ForgetParams{OperationID: "f", TailnetID: org, Left: true})
+			if membership.Code(err) != "MEMBERSHIP_STORE_INVALID" || told() != before+1 || b.admits(a) {
+				t.Errorf("%v, told %d times, still recognized %v", err, told()-before, b.admits(a))
+			}
+		})
+	}
+}
+
 func TestStartDeletesListsOfUnknownOrganizations(t *testing.T) {
 	n := newMesh(t)
 	a, b := newDevice("a"), newDevice("b")
@@ -338,6 +367,29 @@ func TestOnlyAValidRemovalOfThisDeviceCounts(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestAnActiveRowIsNoRemoval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, a, b, c := trio(t)
+		n.give(b, active(a), owner.sign(b, "device-removed", 1, 2), active(c))
+		var asked atomic.Int64
+		n.set(func() {
+			n.taps["c"] = func(conn net.Conn, _ *device) {
+				defer conn.Close()
+				tap := newTalk(t, conn)
+				if request, ok := tap.challenge(); ok {
+					asked.Add(1)
+					_ = tap.reply(request, "roster-removed", map[string]any{"row": active(b)})
+				}
+			}
+		})
+		n.run(b)
+		time.Sleep(32 * time.Second)
+		if got := asked.Load(); got < 7 {
+			t.Errorf("asked %d times in 32 seconds, as if the answer counted", got)
+		}
+	})
 }
 
 func TestOneConnectionHasALimit(t *testing.T) {

@@ -12,7 +12,7 @@
 // rows follow, as in invite-decisions. A page leaves room for a full chain of changes. It
 // always holds at least one row, and the largest row fits. A row larger than that is
 // invalid and never in a list. One connection carries at most mostFrames frames and
-// mostBytes bytes, both ways together. That is more than twice a list of 1024 rows of the
+// mostBytes bytes, both ways together and with the first frame. That is more than twice a list of 1024 rows of the
 // largest size.
 package rosterexchange
 
@@ -97,16 +97,17 @@ func (x *Exchange) Local(op string, params []byte) (json.RawMessage, error) {
 	if strictjson.Exact(params, &p) != nil {
 		return nil, errRequest
 	}
+	before, _ := x.store.get(p.TailnetID)
 	org, open := x.host.Org(p.TailnetID)
 	if !open {
 		return nil, errOrg
 	}
-	refused, err := x.submit(p, org)
+	refused, err := x.submit(p, org, before.gen)
 	if err != nil {
 		return nil, err
 	}
 	if _, open = x.host.Org(p.TailnetID); !open {
-		return nil, cmp.Or(x.Keep(func(org string) bool { return org != p.TailnetID }), error(errOrg))
+		return nil, cmp.Or(x.Clean(func(org string) bool { return org != p.TailnetID }), error(errOrg))
 	}
 	l, _ := x.store.get(p.TailnetID)
 	out := PutResult{TailnetID: p.TailnetID, Digest: l.digest(), Refused: []Refusal{}}
@@ -240,8 +241,12 @@ type link struct {
 	bytes  int
 }
 
-func newLink(conn net.Conn, id string) *link {
-	return &link{conn: conn, reader: bufio.NewReader(conn), id: id}
+func newLink(conn net.Conn, id string, first []byte) *link {
+	l := &link{conn: conn, reader: bufio.NewReader(conn), id: id}
+	if first != nil {
+		l.frames, l.bytes = 1, len(first)+1
+	}
+	return l
 }
 
 func (l *link) count(size int) error {

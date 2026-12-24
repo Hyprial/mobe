@@ -4,6 +4,10 @@
 // The network is the usual one: device a is the managing device. submit is a put with
 // any key; every row of a new key is numbered like the row it replaces, plus one.
 // digestFrom answers for a device with a digest frame that the test wrote.
+//
+// Pinning again ends the control connections after the key is gone and before the new pin
+// is stored. watched uses that as a stopping point: it starts the exchange there and
+// waits for a key to arrive. None may arrive, so the wait only gives a fault time to show.
 package rostertest
 
 import (
@@ -11,8 +15,10 @@ import (
 	"encoding/json"
 	"net"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -46,7 +52,7 @@ func (n *mesh) repin(d, to *device) {
 	}
 	pin := membership.Authority{Owner: "owner-" + to.id, DeviceID: to.id, MasterPublic: to.masterPublic(), ServerPublic: to.serverPublic(), Address: to.address, ControlPort: 7448}
 	n.must(d, "authority-repin", membership.RepinParams{OperationID: "repin", TailnetID: org, Authority: pin, ExpectedRevision: status.Tailnets[0].Revision, Confirmed: true})
-	if got := n.list(d); got.Signer != nil || got.Offered != nil {
+	if got := n.saved(d); string(got["signer"]) != "null" || string(got["offered"]) != "null" {
 		n.t.Fatalf("%s kept a key after the managing device was pinned again", d.id)
 	}
 }
@@ -264,12 +270,12 @@ func TestPinnedAgainKeepsUnchangedConnections(t *testing.T) {
 			d.stop()
 		}
 		n.repin(a, a)
-		if !n.has(a, active(gone)) || !a.admits(b) || !a.admits(c) {
-			t.Error("the rows went with the key")
-		}
 		n.restart(a)
-		if n.list(a).Signer != nil || !a.admits(b) {
-			t.Error("after a restart the key is back or a connection is lost")
+		if n.list(a).Signer != nil {
+			t.Error("after a restart the key is back")
+		}
+		if !n.has(a, active(gone)) || !a.admits(b) || !a.admits(c) {
+			t.Error("the rows or the connections went with the key")
 		}
 		replaced := third.sign(c, "active", 2, 1)
 		if err := n.submit(a, third, nil, third.sign(a, "active", 1, 1), third.sign(b, "active", 1, 1), replaced); err != nil {
@@ -308,6 +314,98 @@ func TestPinnedAgainKeepsUnchangedConnections(t *testing.T) {
 			t.Errorf("b closed %d connections, want only that of the device that joined again", len(got))
 		}
 	})
+}
+
+type watched struct {
+	net.Conn
+	once    sync.Once
+	closing func()
+}
+
+func (w *watched) Close() error {
+	w.once.Do(w.closing)
+	return w.Conn.Close()
+}
+
+func TestNoKeyArrivesBeforeTheNewPinIsStored(t *testing.T) {
+	for name, had := range map[string]bool{"had a key": true, "had none": false} {
+		t.Run(name, func(t *testing.T) {
+			n, a, b, c := trio(t)
+			n.put(a, active(a), active(b), active(c))
+			if had {
+				n.give(c, active(a), active(b), active(c))
+			} else {
+				n.put(c)
+			}
+			signer := func() string { return string(n.saved(c)["signer"]) }
+			near, far := net.Pipe()
+			t.Cleanup(func() { near.Close() })
+			paused := false
+			go c.m.ServeControl(&watched{Conn: far, closing: func() {
+				paused = true
+				if got := signer(); got != "null" {
+					t.Errorf("connections end before the key is gone: %s", got)
+				}
+				n.run(c)
+				for end := time.Now().Add(2 * time.Second); signer() == "null" && time.Now().Before(end); {
+					time.Sleep(20 * time.Millisecond)
+				}
+			}}, b.keyTo(c.serverPublic()))
+			waiting := newTalk(t, near)
+			waiting.send("roster-exchange", hello("b", nil))
+			nonceOf(t, waiting.read())
+			n.repin(c, b)
+			if !paused {
+				t.Fatal("control: no pause between the key and the pin")
+			}
+			c.stop()
+			if got := signer(); got != "null" {
+				t.Errorf("the earlier device's key came back: %s", got)
+			}
+		})
+	}
+}
+
+func TestPinStaysWhenTheKeyCannotBeCleared(t *testing.T) {
+	n := newMesh(t)
+	a, b := newDevice("a"), newDevice("b")
+	n.network(a, b)
+	n.give(b, active(a), active(b))
+	path := b.path + ".signed-roster"
+	good, err := os.ReadFile(path)
+	if err != nil || os.Remove(path) != nil || os.Mkdir(path, 0700) != nil || os.WriteFile(filepath.Join(path, "x"), nil, 0600) != nil {
+		t.Fatal("no obstacle")
+	}
+	pins := func() string {
+		data, err := os.ReadFile(b.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	before := pins()
+	p := membership.RepinParams{OperationID: "repin", TailnetID: org, ExpectedRevision: 1, Confirmed: true,
+		Authority: membership.Authority{Owner: "owner-b", DeviceID: "b", MasterPublic: b.masterPublic(), ServerPublic: b.serverPublic(), Address: b.address, ControlPort: 7448}}
+	for range 2 {
+		if _, err := n.call(b, "authority-repin", p); membership.Code(err) != "MEMBERSHIP_STORE_INVALID" {
+			t.Errorf("the key stayed and pinning again reported %v", err)
+		}
+	}
+	if pins() != before {
+		t.Error("the new pin is stored although the key stayed")
+	}
+	if os.RemoveAll(path) != nil || os.WriteFile(path, good, 0600) != nil {
+		t.Fatal("control: the file is whole again")
+	}
+	n.restart(b)
+	if !n.believes(b, owner) {
+		t.Error("control: the earlier pin and its key still belong together")
+	}
+	n.must(b, "authority-repin", p)
+	n.restart(b)
+	if got := n.list(b); got.Signer != nil || len(got.Rows) != 2 {
+		t.Errorf("after a restart: key %v, %d rows", got.Signer, len(got.Rows))
+	}
 }
 
 func TestSubmittedKeyIsRefusedWhole(t *testing.T) {

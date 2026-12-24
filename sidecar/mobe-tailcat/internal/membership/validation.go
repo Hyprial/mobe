@@ -204,11 +204,13 @@ func (h rosterHost) Org(id string) (rosterexchange.Org, bool) {
 		return rosterexchange.Member{Owner: s.Owner, Device: s.DeviceID, MasterPublic: s.MasterPublic, ServerPublic: s.ServerPublic, Address: s.Address}
 	}
 	out := rosterexchange.Org{ID: id, Port: tn.Authority.ControlPort, Self: member(m.self),
-		Master: m.proofKeys.master, Server: m.proofKeys.server, Keys: map[string]string{},
+		Master: m.proofKeys.master, Server: m.proofKeys.server, Keys: map[string]string{}, Gone: map[string]bool{},
 		Manager: member(Sender{tn.Authority.Owner, tn.Authority.DeviceID, tn.Authority.MasterPublic, tn.Authority.ServerPublic, tn.Authority.Address}),
 		Sole:    len(tn.pins()) == 1}
 	for _, row := range tn.Members {
-		if row.State == "active" && row.DeviceID != m.self.DeviceID {
+		if row.State != "active" {
+			out.Gone[row.DeviceID] = true
+		} else if row.DeviceID != m.self.DeviceID {
 			out.Members = append(out.Members, member(Sender{row.Owner, row.DeviceID, row.MasterPublic, row.ServerPublic, row.Address}))
 		}
 	}

@@ -8,7 +8,8 @@
 // would have authenticated. The first device is the managing device. put is what the
 // daemon of a device does; give puts rows into the list of a member, by writing its file
 // before it has a signing key and over a control connection later. answerNaming computes
-// an answer for a connection key that the test chooses.
+// an answer for a connection key that the test chooses. told holds what the engine would
+// be told, dropped the connection keys that it would be asked to close.
 package rostertest
 
 import (
@@ -80,6 +81,7 @@ type device struct {
 	stop           func()
 	mu             sync.Mutex
 	dropped        []string
+	told           []string
 }
 
 func newDevice(id string) *device {
@@ -232,7 +234,11 @@ func (n *mesh) open(d *device) {
 		n.t.Fatalf("open %s: %v", d.id, err)
 	}
 	m.SetRedemptionKeys(d.master, d.server)
-	m.SetHooks(func(string, uint64, string) {}, func() bool { return true })
+	m.SetHooks(func(_ string, _ uint64, code string) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.told = append(d.told, code)
+	}, func() bool { return true })
 	m.SetDisconnect(func(public []string) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
