@@ -5,6 +5,7 @@
  *   rows and labels.
  * - `agent.list` is this daemon's own registry, so a running row reads 「运行中 · 本机」; a stopped one 「已停止」; a row
  *   whose run state the daemon does not report reads 「状态未知」.
+ * - A row the daemon reports with `restoreStatus: new-session` says that the earlier conversation was not resumed.
  * - While a start or stop is in flight the switch shows the requested state and is disabled; when it settles the switch
  *   follows the reread row, so a failure bounces it back.
  * - Rows: 成员 counts the cell's harness and adapter members; 工作目录 is the row's `cwd`, read-only (decision #12);
@@ -183,6 +184,10 @@ function statusLineOf(running: boolean | null): string {
   return '状态未知';
 }
 
+function sessionNoteOf(row: AgentDirectoryRow | null): string {
+  return row?.newSession ? ' · 没有接上之前的对话，已新开' : '';
+}
+
 function libraryOf(library: LibraryState | null, now: number): AgentPanelViewModel['library'] {
   if (!library || library.status === 'refused') return null;
   const items = library.items.map((item) => ({
@@ -223,7 +228,7 @@ export function buildAgentPanelViewModel(source: AgentPanelSource): AgentPanelVi
     avatar: { kind: 'agent', name: title, look: source.avatar.look, image: source.avatar.image },
     activity: running === false ? 'stopped' : 'idle',
     statusLine: deleting ? AGENT_STATUS_LABELS.deleting
-      : source.onlineEntry ? `入口成员 ${source.onlineEntry} 在线` : statusLineOf(running),
+      : (source.onlineEntry ? `入口成员 ${source.onlineEntry} 在线` : statusLineOf(running)) + sessionNoteOf(source.row),
     tab,
     tabs,
     enabled: enabledOf(source, running, title),

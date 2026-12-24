@@ -9,13 +9,18 @@
 #   first instance is therefore retried for a short time.
 # - Microsoft documents only FlushFileBuffers as a way to be sure that the client
 #   has read everything before the server end goes. It waits for the client, so
-#   it runs in its own thread, which also closes the handle: close() waits for it
-#   a short time and cannot hang on a client that does not read. ctypes releases
+#   it runs in its own thread. A client that has not read everything after
+#   _FLUSH_SECONDS is disconnected: DisconnectNamedPipe is documented to discard
+#   unread data, which leaves the flush nothing to wait for. That this ends a
+#   flush already in progress is inferred, so its end is checked. ctypes releases
 #   the interpreter lock during the call; the client may live in this process.
+# - A handle, event or buffer is released only after its operation has ended. If
+#   that cannot be confirmed they stay in _UNFINISHED and the caller gets an error.
 """Raw Windows named-pipe listener for the fake hc server."""
 
 from __future__ import annotations
 
+from contextlib import suppress
 import ctypes
 from ctypes import wintypes
 import threading
@@ -42,6 +47,7 @@ _WRITE_MILLISECONDS = 5000
 _FLUSH_SECONDS = 2.0
 
 _open_listeners: dict[str, RawPipeListener] = {}
+_UNFINISHED: list[tuple[Any, ...]] = []
 
 
 def close_listener(name: str) -> None:
@@ -74,14 +80,20 @@ def _operation() -> Any:
     return operation
 
 
-def _flush_and_close(handle: Any) -> None:
+def _ended_after_cancel(handle: Any, operation: Any) -> bool:
+    cancel = ctypes.WinDLL("kernel32", use_last_error=True).CancelIoEx
+    cancel.argtypes = [wintypes.HANDLE, wintypes.LPVOID]
+    cancel.restype = wintypes.BOOL
+    cancel(int(handle), None)
+    state = win32event.WaitForSingleObject(operation.hEvent, _WRITE_MILLISECONDS)
+    return state == win32event.WAIT_OBJECT_0
+
+
+def _flush(handle: Any) -> None:
     flush = ctypes.WinDLL("kernel32", use_last_error=True).FlushFileBuffers
     flush.argtypes = [wintypes.HANDLE]
     flush.restype = wintypes.BOOL
-    try:
-        flush(int(handle))
-    finally:
-        handle.Close()
+    flush(int(handle))
 
 
 class RawPipeStream:
@@ -129,25 +141,43 @@ class RawPipeStream:
         with self._lock:
             handle = self._live_handle()
             operation = _operation()
+            ended = True
             try:
                 win32file.WriteFile(handle, data, operation)
+                ended = False
                 waited = win32event.WaitForSingleObject(operation.hEvent, _WRITE_MILLISECONDS)
-                if waited != win32event.WAIT_OBJECT_0:
-                    win32file.CancelIo(handle)
+                ended = waited == win32event.WAIT_OBJECT_0 or _ended_after_cancel(
+                    handle, operation
+                )
+                if not ended:
+                    raise OSError("fake hc pipe write did not end after cancellation")
                 if win32file.GetOverlappedResult(handle, operation, True) != len(data):
                     raise OSError("fake hc pipe write was cut short")
             except pywintypes.error as error:
                 raise OSError(error.winerror, "fake hc pipe write failed") from error
             finally:
-                operation.hEvent.Close()
+                if ended:
+                    operation.hEvent.Close()
+                else:
+                    self._handle = None
+                    _UNFINISHED.append((handle, operation, data))
 
     def close(self) -> None:
         with self._lock:
             handle, self._handle = self._handle, None
-        if handle is not None:
-            closer = threading.Thread(target=_flush_and_close, args=(handle,), daemon=True)
-            closer.start()
-            closer.join(_FLUSH_SECONDS)
+        if handle is None:
+            return
+        flusher = threading.Thread(target=_flush, args=(handle,), daemon=True)
+        flusher.start()
+        flusher.join(_FLUSH_SECONDS)
+        if flusher.is_alive():
+            with suppress(pywintypes.error):
+                win32pipe.DisconnectNamedPipe(handle)
+            flusher.join(_FLUSH_SECONDS)
+        if flusher.is_alive():
+            _UNFINISHED.append((handle,))
+            raise OSError("fake hc pipe flush did not end after disconnecting")
+        handle.Close()
 
 
 class RawPipeListener:
@@ -226,15 +256,9 @@ class RawPipeListener:
             if _open_listeners.get(self._name.lower()) is self:
                 del _open_listeners[self._name.lower()]
             handle, operation = waiting
-            if win32event.WaitForSingleObject(operation.hEvent, 0) != win32event.WAIT_OBJECT_0:
-                self._cancel_connect(handle, operation)
+            state = win32event.WaitForSingleObject(operation.hEvent, 0)
+            if state != win32event.WAIT_OBJECT_0 and not _ended_after_cancel(handle, operation):
+                _UNFINISHED.append((handle, operation))
+                raise OSError("fake hc pipe connect did not end after cancellation")
             operation.hEvent.Close()
             handle.Close()
-
-    @staticmethod
-    def _cancel_connect(handle: Any, operation: Any) -> None:
-        cancel = ctypes.WinDLL("kernel32", use_last_error=True).CancelIoEx
-        cancel.argtypes = [wintypes.HANDLE, wintypes.LPVOID]
-        cancel.restype = wintypes.BOOL
-        cancel(int(handle), None)
-        win32event.WaitForSingleObject(operation.hEvent, _WRITE_MILLISECONDS)

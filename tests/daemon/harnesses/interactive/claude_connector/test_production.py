@@ -112,7 +112,7 @@ def test_fresh_adopt_then_fenced_exit(rig):
     connector, launcher = rig.boot()
     process = launcher.start(rig.spec)
     argv, kwargs = rig.host.launches[0]
-    assert kwargs['agent_id'] == 'durable-id' and kwargs['member'] == 'editor' and kwargs['keep']
+    assert kwargs['agent_id'] == 'durable-id' and kwargs['member'] == 'editor' and kwargs['keep'] is False
     assert argv[argv.index('--session-id') + 1] == process.session_ref
     assert kwargs['env']['MOBE_WORKER_ACTOR'] == 'agent:owner:node:worker'
     cfg = Path(argv[argv.index('--mcp-config') + 1])

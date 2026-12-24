@@ -1,4 +1,5 @@
 from pathlib import Path
+import sys
 import threading
 
 import pytest
@@ -6,6 +7,7 @@ import pytest
 from mobe.core.app.terminals.client.events import HcEventSubscription
 from mobe.core.app.terminals.client.protocol import HcRpcError
 from mobe.core.app.terminals.client.rpc import HcClient
+from mobe.kernel import connect_foreign_local_ipc
 from tests.daemon.terminals.fake_hc.server import FakeHcServer, fake_hc_endpoint
 
 
@@ -105,3 +107,22 @@ def test_fake_server_rejects_terminal_keys_as_a_string(tmp_path: Path) -> None:
 
         assert error.value.kind == "invalid_params"
         assert server.frames[-1]["params"]["keys"] == "enter"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires a Windows named pipe")
+def test_closing_a_pipe_does_not_wait_for_a_client_that_never_reads(tmp_path: Path) -> None:
+    from tests.daemon.terminals.fake_hc.raw_pipe import RawPipeListener
+
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
+    listener = RawPipeListener(str(endpoint))
+    try:
+        listener.settimeout(5.0)
+        with connect_foreign_local_ipc(endpoint, 5.0) as client:
+            served, _peer = listener.accept()
+            served.sendall(b"never read")
+            assert client.peer_disconnected() is False
+            served.close()
+            assert client.peer_disconnected() is True
+    finally:
+        listener.close()
+    RawPipeListener(str(endpoint)).close()

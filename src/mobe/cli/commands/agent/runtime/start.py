@@ -1,4 +1,15 @@
-"""Launch a member through the daemon or the interactive CLI connector."""
+"""Launch a member through the daemon, which runs it in a background terminal.
+
+The command names no run mode: there is one. A real terminal enters the member's
+screen after the start; `--detach` and `--json` do not. Whether a harness has a
+screen at all comes from its declared capability, and whether it can be started is
+the daemon's answer. `--headless` and `--replace-interactive` are unknown options;
+they are refused here because unknown options otherwise reach the harness, or
+fill the optional harness argument, so this is checked before anything else.
+
+Once the daemon has accepted a start, a failure to open the screen is a warning:
+whatever it is, the answer must say the Agent has started, or it gets started twice.
+"""
 
 from __future__ import annotations
 
@@ -71,14 +82,13 @@ def start(
     tier: str | None = typer.Option(None, "--tier", help="Select fast, strong, or super; it chooses harness/provider/model, so it cannot be combined with any of them."),
     nickname: str | None = typer.Option(None, "--nickname"),
     cwd: Path | None = typer.Option(None, "--cwd"),
-    headless: bool = typer.Option(False, "--headless"),
+    detach: bool = typer.Option(False, "--detach", help="Start without entering the screen."),
     member: str | None = typer.Option(None, "--member", help="Select the harness member to start."),
     resume: str | None = typer.Option(
         None,
         "--resume",
         help=(
-            "Resume an existing session by id: interactive claude, pi, and "
-            "codex, or headless claude, pi, and codex. Interactive Codex "
+            "Resume an existing session by id: claude, pi, and codex. Codex "
             "requires an existing Agent. "
             "jev has no persistent session. "
             "A missing session is refused, never replaced with a fresh one."
@@ -106,15 +116,21 @@ def start(
 
     def operation() -> Any:
         services = get_services()
-        nonlocal harness_kind, model_provider, model, headless
+        nonlocal harness_kind, model_provider, model
 
         from mobe.daemon import ModelProviderError, validate_model_selection
 
         from mobe.kernel import TIERS
 
         runtime_args = tuple(ctx.args)
-        if any(arg.split("=", 1)[0] == "--replace-interactive" for arg in runtime_args):
-            raise services.CliError(codes.INVALID_ARGUMENT, "Unknown option --replace-interactive")
+        given_args = (harness_kind or "", *runtime_args)
+        gone = {arg.split("=", 1)[0] for arg in given_args} & {"--replace-interactive", "--headless"}
+        if gone:
+            raise services.CliError(
+                codes.INVALID_ARGUMENT,
+                f"Unknown option {min(gone)}: every Agent runs in a background terminal. "
+                "Run the command again without it; add --detach to stay out of the screen.",
+            )
         if tier is not None and tier not in TIERS:
             raise services.CliError(codes.INVALID_ARGUMENT, "tier must be fast, strong, or super")
         explicit_selection = (
@@ -186,7 +202,6 @@ def start(
                     codes.INVALID_ARGUMENT,
                     "jev has no persistent session; start with its saved binding",
                 )
-            headless = True
         if harness_kind == "claude":
             from mobe.cli.commands.agent.runtime.rules.permission_rules import (
                 inert_path_rules,
@@ -223,15 +238,14 @@ def start(
             )
         except ModelProviderError as error:
             raise services.CliError(codes.INVALID_ARGUMENT, str(error)) from error
-        attach_mechanism = None
-        if not headless:
-            from mobe.daemon import declare
-            from mobe.kernel import Capability, SupportLevel
+        from mobe.daemon import declare
+        from mobe.kernel import Capability, SupportLevel
 
-            attach = declare(harness_kind, headless=False).get(Capability.INTERACTIVE_ATTACH)
-            if attach is not None and attach.level is SupportLevel.NATIVE:
-                attach_mechanism = attach.mechanism
-        daemon_interactive = attach_mechanism in {"channel", "extension", "app_server"}
+        attach_mechanism = None
+        attach = declare(harness_kind, headless=False).get(Capability.INTERACTIVE_ATTACH)
+        if attach is not None and attach.level is SupportLevel.NATIVE:
+            attach_mechanism = attach.mechanism
+        has_screen = attach_mechanism in {"channel", "extension", "app_server"}
         plugin_warnings = []
         if attach_mechanism == "channel":
             from mobe.cli.commands.agent.runtime.claude import (
@@ -269,9 +283,7 @@ def start(
             if harness_kind not in {"claude", "pi", "codex"}:
                 raise services.CliError(
                     codes.INVALID_ARGUMENT,
-                    f"interactive {harness_kind} has no resumable native runtime"
-                    if not headless
-                    else f"headless {harness_kind} has no resumable native runtime",
+                    f"{harness_kind} has no session to resume; run the command again without --resume",
                 )
             if not resume.strip():
                 raise services.CliError(
@@ -279,17 +291,7 @@ def start(
                 )
             if attach_mechanism == "app_server" and cwd is not None:
                 resolved_cwd = _resolved_interactive_resume_cwd(name, cwd)
-        if not headless and not daemon_interactive:
-            raise services.CliError(
-                codes.UNSUPPORTED_CAPABILITY,
-                f"{harness_kind} does not support interactive_attach; "
-                "use --headless or start an interactive claude session instead",
-            )
-        params: JsonObject = {
-            "name": name,
-            "harness": harness_kind,
-            "mode": "interactive" if daemon_interactive else "headless",
-        }
+        params: JsonObject = {"name": name, "harness": harness_kind}
         for key, value in (("member", member), ("nickname", nickname), ("provider", model_provider),
                            ("model", model), ("effort", effort)):
             if value is not None:
@@ -308,7 +310,7 @@ def start(
             for warning in started.get("warnings", ()):
                 if isinstance(warning, str):
                     warn(warning, json_output=json_output)
-        if daemon_interactive:
+        if has_screen:
             from mobe.cli.commands.agent.tui import member_terminal
 
             if not isinstance(started, dict):
@@ -317,7 +319,12 @@ def start(
                 from mobe.cli.commands.agent.runtime.interactive import _with_plugin_warnings
 
                 started = _with_plugin_warnings(dict(started), plugin_warnings)
-            return member_terminal(name, member, json_output=json_output, started=started)
+            try:
+                return member_terminal(name, member, json_output=json_output, started=started, detach=detach)
+            except Exception as error:
+                warn(f"The Agent has started, but its screen could not be opened: {error} "
+                     "Do not start it again; open it with the attach command in this answer.", json_output=json_output)
+                return member_terminal(name, member, json_output=json_output, started=started, detach=True)
         return started
 
     services.runtime.execute(operation, json_output=json_output)

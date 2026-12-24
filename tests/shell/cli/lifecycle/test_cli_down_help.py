@@ -1,12 +1,9 @@
 """Tests for ``mobe agent stop --help`` accurately describing ``--all``'s blast radius.
 
 Defect: the old help text ("Stop one or all harness connectors") let a reader
-believe ``--all`` stops every mobe connector, including interactive
-Claude sessions. In practice ``--all`` only stops and deregisters
-daemon-managed harness connectors (``mobe agent start --headless``);
-interactive sessions registered via ``mobe agent start claude --name ...``
-(no ``--headless``) are tracked separately in desired state and are never
-touched. Adapters are not agents at all and are managed by ``adapter stop``.
+believe ``--all`` stops every mobe connector, including a Claude session
+the user opened by hand. In practice ``--all`` only stops and deregisters
+the members the daemon started. Adapters are not agents at all and are managed by ``adapter stop``.
 These tests pin the corrected wording so the help text cannot silently regress
 back to the misleading claim.
 """
@@ -20,12 +17,13 @@ from mobe.cli.commands.common.root import app
 runner = CliRunner()
 
 
-def test_stop_help_warns_all_does_not_stop_interactive_sessions() -> None:
+def test_stop_help_warns_all_does_not_stop_your_own_sessions() -> None:
     result = runner.invoke(app, ["agent", "stop", "--help"])
     assert result.exit_code == 0
     output = " ".join(result.output.split())
-    assert "interactive claude sessions" in output.lower()
-    assert "does not touch" in output.lower() or "does not reach" in output.lower()
+    assert "claude session you opened yourself" in output.lower()
+    assert "does not reach" in output.lower()
+    assert "--headless" not in output
 
 
 def test_stop_help_documents_permanent_deregistration() -> None:

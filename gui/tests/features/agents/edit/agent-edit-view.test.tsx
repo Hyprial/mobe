@@ -291,7 +291,7 @@ describe('AgentEditView', () => {
     const onPublish = vi.fn();
     inShell(<AgentEditView model={model({
       tab: 'members', editor: { kind: 'member', ref: 'lead' },
-      modelEditor: { selection: { harness: 'codex', mode: 'interactive', model: '' }, active: null, saveBlocked: null },
+      modelEditor: { selection: { harness: 'codex', model: '' }, active: null, saveBlocked: null },
     })} actions={actions({ onSetModel, onPublish, readModelChoices, providerTools: { inspect } })} />);
     const dialog = within(screen.getByRole('dialog'));
     const open = () => fireEvent.click(dialog.getByRole('button', { name: '选择模型' }));
@@ -323,7 +323,7 @@ describe('AgentEditView', () => {
     const onPublish = vi.fn();
     inShell(<AgentEditView model={model({
       tab: 'members', editor: { kind: 'member', ref: 'lead' },
-      modelEditor: { selection: { harness: 'codex', mode: 'interactive', model: '' }, active: null, saveBlocked: null },
+      modelEditor: { selection: { harness: 'codex', model: '' }, active: null, saveBlocked: null },
     })} actions={actions({ onSetModel, onPublish, readModelChoices, providerTools: { inspect } })} />);
     const dialog = within(screen.getByRole('dialog'));
     const open = () => fireEvent.click(dialog.getByRole('button', { name: '选择模型' }));
@@ -363,7 +363,7 @@ describe('AgentEditView', () => {
       <ShellLayoutContext.Provider value={{ compact: false, back: () => undefined, backLabel: '返回对话' }}>
         <AgentEditView model={model({
           tab: 'members', editor: { kind: 'member', ref: 'lead' },
-          modelEditor: { selection: { harness, mode: 'headless', model: '' }, active: null, saveBlocked: null },
+          modelEditor: { selection: { harness, model: '' }, active: null, saveBlocked: null },
         })} actions={controls} />
       </ShellLayoutContext.Provider>;
     const { rerender } = render(mount('codex'));
@@ -392,7 +392,7 @@ describe('AgentEditView', () => {
   it('keeps stale models out of the chooser when the new connection needs permission', async () => {
     const view = model({
       tab: 'members', editor: { kind: 'member', ref: 'lead' },
-      modelEditor: { selection: { harness: 'codex', mode: 'interactive', model: '' }, active: null, saveBlocked: null },
+      modelEditor: { selection: { harness: 'codex', model: '' }, active: null, saveBlocked: null },
     });
     const read = vi.fn().mockResolvedValue({ models: [{ kind: 'group', id: 'group/old', name: 'Old' }] });
     const nextRead = vi.fn().mockResolvedValue({ models: [] });
@@ -414,16 +414,15 @@ describe('AgentEditView', () => {
 
   it('chooses a listed decision model and keeps the current binding visible while editing Jev', async () => {
     const onSetModel = vi.fn();
-    const onSetModelMode = vi.fn();
     inShell(<AgentEditView model={model({
       tab: 'members',
       editor: { kind: 'member', ref: 'lead' },
       modelEditor: {
-        selection: { harness: 'jev', mode: 'headless', model: '' },
-        active: { harness: 'pi', mode: 'interactive', model: 'group/previous' },
+        selection: { harness: 'jev', model: '' },
+        active: { harness: 'pi', model: 'group/previous' },
         saveBlocked: null,
       },
-    })} actions={actions({ onSetHarnessKind: vi.fn(), onSetModel, onSetModelMode,
+    })} actions={actions({ onSetHarnessKind: vi.fn(), onSetModel,
       readModelChoices: vi.fn(async () => ({ models: [{ kind: 'model' as const, id: 'typesafe/jev-latest', name: 'Jev', provider: 'typesafe', label: 'TypeSafe' }] })),
     })} />);
     const dialog = within(screen.getByRole('dialog', { name: 'lead · harness' }));
@@ -431,10 +430,9 @@ describe('AgentEditView', () => {
     fireEvent.click(dialog.getByRole('button', { name: '选择模型' }));
     fireEvent.click(await dialog.findByRole('button', { name: /typesafe\/jev-latest/ }));
     expect(onSetModel).toHaveBeenCalledWith('lead', 'typesafe/jev-latest');
-    expect(dialog.getByText('当前绑定 · Pi · interactive · group/previous')).toBeInTheDocument();
-    fireEvent.keyDown(dialog.getByRole('combobox', { name: '运行方式' }), { key: 'Enter' });
-    expect(screen.getByRole('option', { name: 'headless' })).toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: 'interactive' })).toBeNull();
+    expect(dialog.getByText('当前绑定 · Pi · group/previous')).toBeInTheDocument();
+    expect(dialog.queryByRole('combobox', { name: '运行方式' })).toBeNull();
+    expect(dialog.queryByText('在终端打开')).toBeNull();
   });
 
   it('filters by complete model ID and selects a group without editing a service or publishing', async () => {
@@ -448,7 +446,7 @@ describe('AgentEditView', () => {
     ] }));
     inShell(<AgentEditView model={model({
       tab: 'members', editor: { kind: 'member', ref: 'lead' },
-      modelEditor: { selection: { harness: 'pi', mode: 'headless', model: '' }, active: null, saveBlocked: null },
+      modelEditor: { selection: { harness: 'pi', model: '' }, active: null, saveBlocked: null },
     })} actions={actions({ onSetModel, readModelChoices, onOpenDevice, onPublish })} />);
     const dialog = within(screen.getByRole('dialog'));
     expect(readModelChoices).not.toHaveBeenCalled();
@@ -472,7 +470,7 @@ describe('AgentEditView', () => {
       .mockResolvedValueOnce({ models: [{ kind: 'group', id: 'group/new', name: 'New' }] });
     inShell(<AgentEditView model={model({
       tab: 'members', editor: { kind: 'member', ref: 'lead' },
-      modelEditor: { selection: { harness: 'pi', mode: 'headless', model: 'group/old' }, active: null, saveBlocked: null },
+      modelEditor: { selection: { harness: 'pi', model: 'group/old' }, active: null, saveBlocked: null },
     })} actions={actions({ onSetModel, readModelChoices })} />);
     const dialog = within(screen.getByRole('dialog'));
     fireEvent.click(dialog.getByRole('button', { name: /切换模型/ }));
@@ -503,7 +501,7 @@ describe('AgentEditView', () => {
       .mockResolvedValueOnce({ models: [{ kind: 'group', id: 'group/new', name: 'New' }], partial: true });
     inShell(<AgentEditView model={model({
       tab: 'members', editor: { kind: 'member', ref: 'lead' },
-      modelEditor: { selection: { harness: 'codex', mode: 'interactive', model: '' }, active: null, saveBlocked: null },
+      modelEditor: { selection: { harness: 'codex', model: '' }, active: null, saveBlocked: null },
     })} actions={actions({ onSetModel: vi.fn(), readModelChoices })} />);
     const dialog = within(screen.getByRole('dialog'));
     fireEvent.click(dialog.getByRole('button', { name: '选择模型' }));
@@ -526,7 +524,7 @@ describe('AgentEditView', () => {
       .mockResolvedValueOnce({ models: [{ kind: 'model', id: 'no-provider', name: 'Bad' }] });
     inShell(<AgentEditView model={model({
       tab: 'members', editor: { kind: 'member', ref: 'lead' },
-      modelEditor: { selection: { harness: 'pi', mode: 'headless', model: '' }, active: null, saveBlocked: null },
+      modelEditor: { selection: { harness: 'pi', model: '' }, active: null, saveBlocked: null },
     })} actions={actions({ onSetModel: vi.fn(), readModelChoices })} />);
     const dialog = within(screen.getByRole('dialog'));
     fireEvent.click(dialog.getByRole('button', { name: '选择模型' }));
@@ -541,7 +539,7 @@ describe('AgentEditView', () => {
     const onPublish = vi.fn();
     inShell(<AgentEditView model={model({
       review: true,
-      modelEdits: { lead: { harness: 'pi', mode: 'headless', model: 'group/work' } },
+      modelEdits: { lead: { harness: 'pi', model: 'group/work' } },
       modelSaveBlocked: 'Cell 尚未就绪',
     })} actions={actions({ onPublish })} />);
     expect(screen.getByRole('status')).toHaveTextContent('Cell 尚未就绪');
@@ -577,7 +575,7 @@ describe('AgentEditView', () => {
     const onAbandonModel = vi.fn();
     inShell(<AgentEditView model={model({
       review: true, publish: { state: 'unknown', message: '未查到原请求，可以用同一请求重试。', modelRetry: true },
-      modelEdits: { lead: { harness: 'pi', mode: 'headless', model: 'group/work' } },
+      modelEdits: { lead: { harness: 'pi', model: 'group/work' } },
     })} actions={actions({ onRetryModel, onAbandonModel, onPublish: vi.fn() })} />);
     expect(screen.getByRole('alert').textContent).toContain('未查到原请求');
     expect(screen.queryByRole('button', { name: '发布' })).toBeNull();
@@ -587,18 +585,49 @@ describe('AgentEditView', () => {
     expect(onAbandonModel).toHaveBeenCalledTimes(1);
   });
 
+  it('shows the command that opens a member terminal and offers no run mode', () => {
+    inShell(<AgentEditView model={model({
+      tab: 'members', editor: { kind: 'member', ref: 'lead' },
+      agentDirectory: [{
+        actor: 'research', uri: 'agent:team:node:research', agentId: 'a.research', displayName: 'Research', owner: 'team',
+        host: 'node', provider: null, model: null, harness: null, preferredHarness: null, capabilities: [],
+        runState: { runtime: 'offline' }, cwd: null, homeMtimeMs: null, createdAtMs: null,
+        hasLastSessionId: null, lastActiveAtMs: null, main: false,
+      }],
+    })} actions={actions({ onSetModel: vi.fn() })} />);
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByText('mobe agent tui attach research --member lead')).toBeInTheDocument();
+    expect(dialog.queryByRole('combobox', { name: '运行方式' })).toBeNull();
+  });
+
+  it('tells the user what a blocked member waits for and which command opens it', () => {
+    const terminal = { status: 'blocked', statusKind: 'permission', statusSinceMs: null, waitingForTurnEnd: false };
+    inShell(<AgentEditView model={model({
+      tab: 'members', editor: { kind: 'member', ref: 'lead' },
+      snapshot: { members: [{ name: 'lead', role: 'harness', phase: 'ready', running: true, lastError: null, terminal }] } as never,
+      agentDirectory: [{
+        actor: 'research', uri: 'agent:team:node:research', agentId: 'a.research', displayName: 'Research', owner: 'team',
+        host: 'node', provider: null, model: null, harness: null, preferredHarness: null, capabilities: [],
+        runState: { runtime: 'online' }, cwd: null, homeMtimeMs: null, createdAtMs: null,
+        hasLastSessionId: null, lastActiveAtMs: null, main: false,
+      }],
+    })} actions={actions({ onSetModel: vi.fn() })} />);
+    const notice = within(screen.getByRole('dialog')).getByRole('status');
+    expect(notice.textContent).toBe('等你确认权限。请在运行它的电脑上执行 mobe agent tui attach research --member lead');
+  });
+
   it('lists the draft model selection before publish without altering the current binding', () => {
     inShell(<AgentEditView model={model({
       tab: 'members', editor: { kind: 'member', ref: 'lead' },
-      modelEdits: { lead: { harness: 'pi', mode: 'headless', model: 'group/work' } },
+      modelEdits: { lead: { harness: 'pi', model: 'group/work' } },
       modelEditor: {
-        selection: { harness: 'pi', mode: 'headless', model: 'group/work' },
-        active: { harness: 'claude', mode: 'headless', model: 'opus' },
+        selection: { harness: 'pi', model: 'group/work' },
+        active: { harness: 'claude', model: 'opus' },
         saveBlocked: null,
       },
-    })} actions={actions({ onSetModel: vi.fn(), onSetModelMode: vi.fn() })} />);
+    })} actions={actions({ onSetModel: vi.fn() })} />);
     expect(screen.getByText('Pi · group/work')).toBeInTheDocument();
-    expect(within(screen.getByRole('dialog')).getByText('当前绑定 · Claude Code · headless · opus')).toBeInTheDocument();
+    expect(within(screen.getByRole('dialog')).getByText('当前绑定 · Claude Code · opus')).toBeInTheDocument();
   });
 
   it('waits for a name before 创建 and shows create-only run fields', () => {

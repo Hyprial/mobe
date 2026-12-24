@@ -68,7 +68,6 @@ import type { AgentDirectoryRow } from './index';
 
 export interface AgentStartOptions {
   readonly member?: string;
-  readonly mode?: 'headless' | 'interactive';
   readonly harness?: string | null;
   readonly provider?: string | null;
   readonly model?: string | null;
@@ -241,7 +240,7 @@ export const STOP_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {
 const START_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   MODEL_SESSION_BUSY: '该会话正在使用或保留占用，启动未完成。请确认运行状态，或新建会话。',
   MODEL_RESUME_MISMATCH: '会话保存的模型配置与当前配置不一致，或无法核验来源，启动未完成。请恢复原配置或新建会话。',
-  MODEL_COMBINATION_UNSUPPORTED: '当前运行程序、运行方式与模型连接的组合不受支持，启动未完成。请调整配置。',
+  MODEL_COMBINATION_UNSUPPORTED: '当前运行程序与模型连接的组合不受支持，启动未完成。请调整配置。',
   MODEL_AUTH_UNAVAILABLE: '无法取得所选模型连接的凭据，启动未完成。请检查凭据和授权。',
   HARNESS_BINARY_MISSING: '当前设备未找到所选运行程序，启动未执行。请确认已安装，并检查 daemon 启动时的 PATH。',
   SUBMIT_OUTCOME_UNKNOWN: '启动受理结果未知；请核对运行状态。',
@@ -255,7 +254,7 @@ const START_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   SHARED_CREDENTIAL_CONFLICT: '共享凭据环境冲突，启动未完成。',
   PROVIDER_UNSAFE_PATH: 'provider 原生目录路径不安全，启动未完成。',
   UNSUPPORTED: '本机不支持该 provider 的原生目录形态，启动未执行。',
-  INTERACTIVE_KEY_CONNECTION_UNSUPPORTED: '交互式运行需要本机登录或网关账号，启动未完成。',
+  INTERACTIVE_KEY_CONNECTION_UNSUPPORTED: '这次启动需要本机登录或网关账号，启动未完成。请改用网关里已登录的模型，或先在运行它的电脑上登录。',
   TERMINAL_STILL_FINISHING: '上一个终端仍在退出，启动未完成。请稍后再试。',
   TERMINAL_HOST_UNAVAILABLE: '终端宿主未能承接本次启动，启动未完成。请稍后再试或重启 daemon。',
   TERMINAL_SOCKET_PATH_TOO_LONG: '终端连接路径过长，启动未完成。请缩短 mobe home 的路径。',
