@@ -15,7 +15,7 @@ from tests.daemon.org.request_binding.test_worker_same_account import MAILBOX_ID
 
 from .support import Home, PowerLoss
 
-LAST_STEP = 10
+LAST_STEP = 12
 
 
 @pytest.fixture
@@ -142,7 +142,7 @@ def test_an_unreadable_credential_is_not_treated_as_a_missing_one(home: Home, mo
 
 @pytest.mark.parametrize("fault", [
     MailboxUnauthorized("authority-unauthenticated"),
-    MailboxUnauthorized("authority-unauthenticated", remote_error="unauthorized"),
+    MailboxUnauthorized("authority-unauthenticated", remote_error="invalid_token"),
     MailboxUnauthorized("authority-forbidden", remote_error="invalid_capability"),
     MailboxNotLoggedIn("relogin-required"),
     MailboxUnavailable("timeout"),

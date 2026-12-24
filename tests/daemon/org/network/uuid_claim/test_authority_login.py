@@ -63,6 +63,7 @@ def test_login_takes_authority_without_requesting_the_offline_device(tmp_path):
         assert locator.org_id == org_id
         assert locator.mailbox_id == "new-mailbox"
         assert locator.authority_server_public == key("server-new")
+        assert app._org_waiting_authorities[org_id].previous_address == "old-locator"
         assert not app.space_ids()
         assert app._tailnet_service.status(app._tailnet_service.bind(
             Scope(local_scope_id=org_id)
