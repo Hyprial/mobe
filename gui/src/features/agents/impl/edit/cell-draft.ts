@@ -172,12 +172,12 @@ export function effectiveEntry(draft: CellDraft): string | null {
   return harness.length === 1 ? harness[0]! : null;
 }
 
-/** A member ref not used yet, from a preferred stem. */
 /** The daemon keys a member start by program and member name on the whole device, so default names must differ. */
 export function harnessStem(): string {
   return `harness-${Math.random().toString(36).slice(2, 6).padEnd(4, '0')}`;
 }
 
+/** A member ref not used yet, from a preferred stem. */
 export function uniqueRef(draft: CellDraft, stem: string): string {
   const base = stem.trim() || 'member';
   const taken = new Set(draft.members.map((member) => member.ref));
