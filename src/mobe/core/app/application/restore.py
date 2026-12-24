@@ -292,12 +292,14 @@ class _RestoreMixin(_RestoreRoundMixin):
         return True
 
     def _classify_restore_specs(
-        self, specs: tuple[HarnessLaunchSpec, ...]
+        self, specs: tuple[HarnessLaunchSpec, ...], *, wanted: str | None = None
     ) -> tuple[HarnessLaunchSpec, ...]:
+        """The launches to start; *wanted* says a "message" or a start "by-hand" asked for them."""
         specs = self._merge_stored_harness_args(specs)
         from mobe.core.app.application.model_binding.facts import pin_saved_session
 
-        return tuple(pin_saved_session(self, spec) for spec in self._classify_activity_restore_specs(specs))
+        asked = {"wanted": wanted} if wanted else {}
+        return tuple(pin_saved_session(self, spec) for spec in self._classify_activity_restore_specs(specs, **asked))
 
     def _merge_stored_harness_args(
         self, specs: tuple[HarnessLaunchSpec, ...]
@@ -324,7 +326,7 @@ class _RestoreMixin(_RestoreRoundMixin):
             merged.append(spec if args == spec.args else replace(spec, args=args))
         return tuple(merged)
 
-    def _classify_activity_restore_specs(self, specs):
+    def _classify_activity_restore_specs(self, specs, *, wanted=None):
         self._restore_policy_or_degraded()
         policy_projection = self._restore_policy.projection()
         if policy_projection.degraded is not None or self._restore_policy_degraded is not None:
@@ -370,7 +372,7 @@ class _RestoreMixin(_RestoreRoundMixin):
                     suppressed=False,
                 )
                 continue
-            if bool(getattr(pac, "terminal", False)):
+            if wanted != "by-hand" and bool(getattr(pac, "terminal", False)):
                 self.agents.clear_restore_disposition(
                     agent.actor,
                     expected_entity_token=agent.entity_token,
@@ -382,7 +384,7 @@ class _RestoreMixin(_RestoreRoundMixin):
                 )
                 continue
             agent_policy = policy.policy_for(agent.actor)
-            pending = self._pending_restore_work(agent) or bool(
+            pending = wanted is not None or self._pending_restore_work(agent) or bool(
                 getattr(pac, "pending_work", False)
             )
             blocked = projection.block is not None

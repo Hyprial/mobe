@@ -256,7 +256,7 @@ class PrivateCoreSupervisor:
                     self._client = None
             else:
                 if hello.version != self.lock.version:
-                    self._connect_old_core(client, hello)
+                    self._connect_old_core(client, hello, wanted)
                 else:
                     self._adopt_connected(client, hello)
                 if self._generation_incompatible:
@@ -265,10 +265,7 @@ class PrivateCoreSupervisor:
                     )
                 return client
         executable = self._acquire().result(timeout=self._acquire_timeout)
-        with self._state_lock:
-            closed = self._closed
-        if closed or not wanted():
-            raise RuntimeError("private hc core is no longer wanted")
+        self._require_wanted(wanted)
         try:
             started = self._launcher((str(executable), "server", "start"), self._environment)
         except OSError as error:
@@ -279,6 +276,13 @@ class PrivateCoreSupervisor:
             raise HcStartFailedError("started private hc core does not match the pinned lock")
         self._adopt_connected(client, hello)
         return client
+
+    def _require_wanted(self, wanted: Callable[[], bool]) -> None:
+        """The copy may have taken long; a daemon that stops meanwhile starts or restarts nothing."""
+        with self._state_lock:
+            closed = self._closed
+        if closed or not wanted():
+            raise RuntimeError("private hc core is no longer wanted")
 
     def ensure_running_and_run_terminal(
         self,
@@ -423,7 +427,7 @@ class PrivateCoreSupervisor:
         if acquiring is not None:
             acquiring.cancel()
 
-    def _connect_old_core(self, client: HcClient, hello: Any) -> None:
+    def _connect_old_core(self, client: HcClient, hello: Any, wanted: Callable[[], bool]) -> None:
         try:
             executable = self._acquire().result(timeout=self._acquire_timeout)
         except BaseException:
@@ -438,6 +442,7 @@ class PrivateCoreSupervisor:
                 self._generation_incompatible = True
                 self._start_subscription(client)
                 return
+        self._require_wanted(wanted)
         self._restart_runner(
             (str(executable), "server", "restart"),
             self._environment,

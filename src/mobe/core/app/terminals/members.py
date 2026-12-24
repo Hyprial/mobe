@@ -14,17 +14,25 @@ only takes long is waited for.
 An Agent that could not be restored keeps its row, so the next daemon restart or
 the next message to it tries again; ``_not_restored`` holds the reason for the
 Agent list.  It counts only for the launch it was written for and while that
-member does not run.  It goes away when the host gives a clear state or the member
-runs, so later messages do not ask the host.  Readers take the entry once and pass
-it along, because a try may remove it meanwhile.  A try restores only that launch.
-A message that is already there when a restore gives up counts like a new one:
-each expired round and each arrival gives one try, and a try gives none.
+member does not run.  It goes away when a try really started the member or decided
+that it is not to run, so later messages do not ask the host.  Readers take the
+entry once and pass it along, because a try may remove it meanwhile.  A try
+restores only that launch.  A message that is already there when a restore gives up
+counts like a new one: each expired round and each arrival gives one try, and a try
+gives none.  While the round still holds the Agent, the runtime refuses a try.  The
+try then asks once more, and the round asks for one after it let the Agent go.
+The runtime forgets an Agent the round let go, and with it a named member would lose
+the claim to its address, so that messages to it are refused.  The entry keeps that
+claim, whatever a try brings, until the member runs, is stopped or is deleted.
 
-A start by hand is the same try, or waits for the one under way, so the Agent
-keeps its conversation and is not started twice.  The stored row still says
-"running" then, and the launch path would refuse it as running already.  While
-the host is silent nobody knows whether the program still runs: the start fails
-with that reason and changes nothing.
+A start by hand is the same try, after the one under way if there is one, so the
+Agent keeps its conversation and is not started twice.  The stored row still says
+"running" then, and the launch path would refuse it as running already.  The rules
+that leave idle Agents alone after a restart do not count for a message or a start
+by hand.  A start by hand that names another conversation starts nothing, and
+neither does one whose Agent the user stops or deletes meanwhile.  While the host is
+silent nobody knows whether the program still runs: the start fails with that reason
+and changes nothing.
 """
 
 from dataclasses import dataclass, field
@@ -37,6 +45,7 @@ from uuid import uuid4
 
 from mobe.core.runtime.harness import reconcile_snapshot
 from mobe.core.runtime.ports import MemberTerminalKey
+from mobe.identity import AgentAlreadyRunning
 from mobe.kernel import DaemonRequestError, ipc_errors, terminal_agents_supported
 
 from . import (
@@ -53,6 +62,7 @@ _HOST_POLL_SECONDS = 0.5
 _RELAUNCH_RESERVE_SECONDS = 5.0
 _MESSAGE_TRY_SECONDS = 60.0
 _BY_HAND_SECONDS = 30.0
+_START_RESULT_SECONDS = 120.0
 
 
 def _active_members(app):
@@ -119,6 +129,16 @@ def shelve_member_launch(app, row, token, *, launch_binding=None):
     if launch_binding is not None:
         app._agent_liveness.release(launch_binding.actor, expected_revision=launch_binding.revision)
     return True
+
+
+@dataclass(slots=True, eq=False)
+class _Try:
+    """One try to bring an Agent back: is a start under way, is it over, and is one more wanted after it."""
+
+    by_hand: bool
+    again: bool = False
+    starting: bool = False
+    over: bool = False
 
 
 @dataclass(slots=True)
@@ -227,9 +247,19 @@ def _row_of_launch(state, token):
                  and launch_resource_token(state, row) == token), None)
 
 
+def waits_for_a_message(app, address):
+    """Whether a refused restore stands for *address*; the runtime has no record of that member then."""
+    entry = app.__dict__.get("_not_restored", {}).get(address)
+    return entry is not None and _row_of_launch(app.desired_state.load(), entry[1]) is not None
+
+
 def not_restored_failure(app, name, state, running):
     """Why a member of *name* did not come back; *running* tells by address which members run."""
+    tries = app.__dict__.get("_restoring_on_message", {})
     for address, (owner, token, failure, _reason) in tuple(app.__dict__.get("_not_restored", {}).items()):
+        under_way = tries.get(address)
+        if under_way is not None and under_way.starting:
+            continue
         if owner == name and not running.get(address) and _row_of_launch(state, token) is not None:
             return failure
     return None
@@ -238,48 +268,83 @@ def not_restored_failure(app, name, state, running):
 def restore_on_message(app, address):
     """A message arrived; an Agent the restore could not bring back is tried once more, off this thread."""
     if address in app.__dict__.get("_not_restored", {}) and not app.stop_event.is_set():
-        _begin_try(app, address, again=True)
+        _begin_try(app, address, by_hand=False)
 
 
-def _begin_try(app, address, *, again):
-    """One try at a time; *again* asks for one more after the try that is under way."""
+def _begin_try(app, address, *, by_hand):
+    """One try at a time; None when one is under way, and a message then asks for one more after it."""
     with _host_round_lock:
-        under_way = app.__dict__.setdefault("_restoring_on_message", {})
-        if address in under_way:
-            under_way[address] = under_way[address] or again
-            return
-        under_way[address] = False
-    Thread(target=_restore_again, args=(app, address), name="mobe-restore-on-message", daemon=True).start()
+        tries = app.__dict__.setdefault("_restoring_on_message", {})
+        under_way = tries.get(address)
+        if under_way is not None:
+            under_way.again = under_way.again or not by_hand
+            return None
+        begun = tries[address] = _Try(by_hand)
+    Thread(target=_restore_again, args=(app, address, begun), name="mobe-restore-on-message", daemon=True).start()
+    return begun
 
 
-def restore_by_hand(app, name, harness, member):
-    """The row a start by hand brought back, or None when no refused restore stands for that member.
+def _refused_restore(app, name, harness, member):
+    """The refused restore of that member whose launch is still wanted: address, row, token and reason."""
+    state = app.desired_state.load()
+    for address, (owner, token, _failure, reason) in tuple(app.__dict__.get("_not_restored", {}).items()):
+        row = _row_of_launch(state, token) if owner == name else None
+        if row is not None and harness in (None, row.harness) and (row.member or row.name) == member:
+            return address, row, token, reason
+    return None
 
-    Raises the reason when the host still gives no clear answer.
+
+def _try_by_hand(app, address):
+    """Wait until a start is under way or this start's own try is over, within a bound; says if one is."""
+    until = monotonic() + _BY_HAND_SECONDS
+    mine = None
+    while monotonic() < until and not app.stop_event.is_set():
+        mine = mine or _begin_try(app, address, by_hand=True)
+        seen = mine or app._restoring_on_message.get(address)
+        if seen is not None and seen.starting:
+            return True
+        if mine is not None and mine.over:
+            return False
+        app.stop_event.wait(_HOST_POLL_SECONDS / 10)
+    return False
+
+
+def restore_by_hand(app, name, harness, member, session_ref=None):
+    """The row a start by hand brought back, or None when the ordinary launch is to do it.
+
+    That is so when no refused restore stands for that member, and when its program
+    turned out to have ended by itself.  A stop by the user removes the row instead.
+    Raises the reason when nothing was started.
     """
-    def refused():
-        state = app.desired_state.load()
-        for address, (owner, token, _failure, reason) in tuple(app.__dict__.get("_not_restored", {}).items()):
-            row = _row_of_launch(state, token) if owner == name else None
-            if row is not None and harness in (None, row.harness) and (row.member or row.name) == member:
-                return address, row, reason
-        return None
-
-    found = refused()
+    found = _refused_restore(app, name, harness, member)
     if found is None or _runs(app, found[1]):
         return None
-    address, row, _reason = found
-    _begin_try(app, address, again=False)
-    until = monotonic() + _BY_HAND_SECONDS
-    while address in app._restoring_on_message and monotonic() < until and not app.stop_event.is_set():
-        app.stop_event.wait(_HOST_POLL_SECONDS / 10)
-    still = refused()
-    if still is not None and not _runs(app, row):
+    address, row, token, _reason = found
+    if session_ref not in (None, row.session_ref):
         raise DaemonRequestError(
-            ipc_errors.TERMINAL_HOST_UNAVAILABLE,
-            f"The Agent was not started: the terminal host {still[2]}. Nothing changed; it keeps its conversation.",
+            AgentAlreadyRunning.code,
+            f"This Agent is saved with another conversation ({row.session_ref}). Nothing was started. "
+            f"Run `mobe agent stop {quote(name)}` first, then start it with the conversation you want.",
         )
-    return row
+    starting = _try_by_hand(app, address)
+    state = app.desired_state.load()
+    if _row_of_launch(state, token) is None:
+        now = next((item for item in state.harnesses
+                    if (item.harness, item.name, item.member) == (row.harness, row.name, row.member)), None)
+        if now is None:
+            raise DaemonRequestError(
+                ipc_errors.HARNESS_START_FAILED,
+                "The Agent was stopped or deleted while it was being started. It was not started again.",
+            )
+        return row if now.status == "failed" else None
+    if starting or _runs(app, row):
+        return row
+    still = _refused_restore(app, name, harness, member)
+    raise DaemonRequestError(
+        ipc_errors.TERMINAL_HOST_UNAVAILABLE,
+        f"The Agent was not started: the terminal host {still[3] if still else 'gave no result in time'}. "
+        "Nothing changed; it keeps its conversation.",
+    )
 
 
 def _runs(app, row):
@@ -288,10 +353,12 @@ def _runs(app, row):
 
 
 def retry_for_waiting_message(app, row):
-    """A restore gave up on *row*; try once more if a message already waits, unless this was such a try."""
+    """The round gave up on *row* and let it go; try once if a message waits or came while it was held."""
     address = app._canonical_harness_uri(row.name, row)
-    if (address not in app.__dict__.get("_not_restored", {})
-            or address in app.__dict__.get("_restoring_on_message", {})):
+    if address not in app.__dict__.get("_not_restored", {}):
+        return
+    if address in app.__dict__.get("_restoring_on_message", {}):
+        restore_on_message(app, address)
         return
     agent = app.agents.get(row.name)
     has_work = getattr(app._inbox, "has_pending_work", None)
@@ -300,19 +367,20 @@ def retry_for_waiting_message(app, row):
         restore_on_message(app, address)
 
 
-def _restore_again(app, address):
+def _restore_again(app, address, begun):
     try:
-        _restore_once_more(app, address)
+        _restore_once_more(app, address, begun)
     except Exception as error:  # noqa: BLE001 - the message stays; the next one tries again
         app._log("warn", "daemon", "member.terminal.message_start_failed", actor=address,
                  errorType=type(error).__name__, error=str(error)[:300])
     with _host_round_lock:
-        arrived_meanwhile = app._restoring_on_message.pop(address)
-    if arrived_meanwhile:
+        app._restoring_on_message.pop(address)
+        begun.over = True
+    if begun.again:
         restore_on_message(app, address)
 
 
-def _restore_once_more(app, address):
+def _restore_once_more(app, address, begun):
     entry = app._not_restored.get(address)
     if entry is None:
         return
@@ -327,7 +395,20 @@ def _restore_once_more(app, address):
     concluded.over.set()
     with _host_round_lock:
         app._host_round = concluded
-    app._restore_after_the_round(row, entry[1])
+    settlement_id = f"harness:restore:{uuid4().hex}"
+    wanted = "by-hand" if begun.by_hand else "message"
+    started = app._restore_after_the_round(row, entry[1], settlement_id, wanted)
+    if started is None and not app.stop_event.wait(_HOST_POLL_SECONDS):
+        started = app._restore_after_the_round(row, entry[1], settlement_id, wanted)
+    if started is None:
+        return
+    begun.starting = started
+    until = monotonic() + _START_RESULT_SECONDS
+    while (started and app._harnesses.restore_result(settlement_id) is None
+           and monotonic() < until and not app.stop_event.wait(_HOST_POLL_SECONDS / 10)):
+        continue
+    if app._not_restored.get(address) is entry:
+        app._not_restored.pop(address, None)
 
 
 def _read_member(app, row, token, read, unknown):
@@ -343,7 +424,6 @@ def _read_member(app, row, token, read, unknown):
         if unknown(result):
             result = read(supervisor)
         if not unknown(result):
-            app.__dict__.get("_not_restored", {}).pop(app._canonical_harness_uri(row.name, row), None)
             return result
     except (OSError, ValueError, HcTransportError):
         result = None

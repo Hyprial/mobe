@@ -124,19 +124,15 @@ class _AgentStartMixin:
         """Answer for a member the restore after a daemon restart gave up on; None leaves it to the launch."""
         from mobe.core.app.terminals.members import restore_by_hand, started_member_refs
 
-        row = restore_by_hand(self, name, harness, member)
-        if row is None or params.get("sessionRef") not in (None, row.session_ref):
-            return None
-        current = next((item for item in self.desired_state.load().harnesses if item.status == "running"
-                        and (item.harness, item.name, item.member) == (row.harness, row.name, row.member)), None)
-        if current is None:
+        row = restore_by_hand(self, name, harness, member, params.get("sessionRef"))
+        if row is None:
             return None
         ready = self._observe_start_readiness(row.harness, name, member=row.member)
         options = sorted(set(params) - {"name", "harness", "mode", "member", "sessionRef"})
         warnings = [f"Started again with its saved options; not used: {', '.join(options)}. "
                     "Stop the Agent and start it to use them."] if options else []
         return {"ok": True, "accepted": True, "running": ready, "mode": "interactive",
-                **({"warnings": warnings} if warnings else {}), **started_member_refs(self, current)}
+                **({"warnings": warnings} if warnings else {}), **started_member_refs(self, row)}
 
     def _start_agent_member(self, params, name, requested_member, *, confirm_deadline=None):
         agent = self.agents.get(name)

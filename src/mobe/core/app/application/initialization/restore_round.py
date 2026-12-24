@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import threading
 import time
-import uuid
 from collections import deque
 from collections.abc import Callable
 from typing import Any
@@ -69,35 +68,40 @@ class _RestoreRoundMixin:
             ]
         )
 
-    def _restore_after_the_round(self, spec: HarnessLaunchSpec, launch: str) -> None:
-        """Restore one Agent by itself; the actor refuses one that already runs or starts.
+    def _restore_after_the_round(
+        self, spec: HarnessLaunchSpec, launch: str, settlement_id: str, wanted: str
+    ) -> bool | None:
+        """Restore one Agent by itself: True when its start is under way, None when the actor refused.
 
-        Only the *launch* with that token is restored.  A registration that did
-        not answer in time may still have been accepted.  It is decided as usual,
-        or the Agent would stay held and every later try would be refused.
+        The actor refuses one that already runs or starts, or that the round
+        still holds.  Only the *launch* with that token is restored.  *wanted*
+        says that a "message" or a start "by-hand" asked for it.  A registration
+        that did not answer in time may still have been accepted.  It is decided
+        as usual, or the Agent would stay held and every later try be refused.
         """
 
-        settlement_id = f"harness:restore:{uuid.uuid4().hex}"
         try:
             if not self._harnesses.register_restore(settlement_id, (spec,)):
-                return
+                return None
         except (DomainCommandError, TimeoutError) as error:
             if not isinstance(error, TimeoutError) and error.code != ipc_errors.DOMAIN_COMMAND_TIMEOUT:
                 raise
-        self._decide_restores((spec,), settlement_id, launch)
+        return self._decide_restores((spec,), settlement_id, launch, wanted)
 
     def _decide_restores(
         self, specs: tuple[HarnessLaunchSpec, ...], settlement_id: str | None = None,
-        launch: str | None = None,
-    ) -> None:
+        launch: str | None = None, wanted: str | None = None,
+    ) -> bool | None:
         """Decide and deliver; one that cannot be delivered yet goes to the back.
 
-        It is never given up: an undelivered decision would hold its Agent
+        Says if the actor accepted a start, or None when it accepted nothing.
+        A decision is never given up: an undelivered decision would hold its Agent
         forever.  The actor ignores a repeat, and a decision about a target
         somebody else took over.  A daemon that began to stop meanwhile
         delivers none: the next one restores the Agent as before.
         """
 
+        started = None
         delayed: set[str] = set()
         decisions: dict[str, tuple[HarnessLaunchSpec | None, str | None]] = {}
         waiting = deque(specs)
@@ -105,12 +109,12 @@ class _RestoreRoundMixin:
             spec = waiting.popleft()
             key = _restore_key(spec)
             if key not in decisions:
-                decisions[key] = self._restore_decision_or_error(spec, launch)
+                decisions[key] = self._restore_decision_or_error(spec, launch, wanted)
             decided, failure = decisions[key]
             if self.stop_event.is_set():
-                return
+                return None
             try:
-                self._harnesses.decide_restore(
+                delivered = self._harnesses.decide_restore(
                     settlement_id or self._restore_settlement_id, key, decided, error=failure
                 )
             except (DomainCommandError, RuntimeError, TimeoutError) as error:
@@ -126,8 +130,11 @@ class _RestoreRoundMixin:
                     )
                 self.stop_event.wait(_RESTORE_POLL_SECONDS)
             else:
-                if decided is None and failure is None and not spec.headless:
+                if delivered:
+                    started = bool(started) or decided is not None
+                if decided is None and failure is None and not spec.headless and settlement_id is None:
                     self._retry_for_waiting_message(spec)
+        return started
 
     def _retry_for_waiting_message(self, spec: HarnessLaunchSpec) -> None:
         from mobe.core.app.terminals.members import retry_for_waiting_message
@@ -141,10 +148,10 @@ class _RestoreRoundMixin:
             )
 
     def _restore_decision_or_error(
-        self, spec: HarnessLaunchSpec, launch: str | None = None
+        self, spec: HarnessLaunchSpec, launch: str | None = None, wanted: str | None = None
     ) -> tuple[HarnessLaunchSpec | None, str | None]:
         try:
-            decided = self._restore_decision(spec, launch)
+            decided = self._restore_decision(spec, launch, wanted)
         except Exception as error:  # noqa: BLE001 - one Agent never holds up the rest
             self._log(
                 "error",
@@ -161,13 +168,14 @@ class _RestoreRoundMixin:
         return decided, None
 
     def _restore_decision(
-        self, spec: HarnessLaunchSpec, launch: str | None = None
+        self, spec: HarnessLaunchSpec, launch: str | None = None, wanted: str | None = None
     ) -> HarnessLaunchSpec | None:
         """The launch to start now, or None.
 
         The row is read again after the terminal host answered: the user may
         have stopped or changed the Agent meanwhile.  With *launch*, a row that
-        belongs to another launch by then is left alone.
+        belongs to another launch by then is left alone.  One that is *wanted*
+        is not left alone for being idle.
         """
 
         from mobe.core.app.terminals.members import launch_resource_token, restore_member
@@ -187,8 +195,9 @@ class _RestoreRoundMixin:
             if row is None:
                 return None
             self._restore_classifying = True
+            asked = {"wanted": wanted} if wanted else {}
             try:
-                return next(iter(self._classify_restore_specs((row,))), None)
+                return next(iter(self._classify_restore_specs((row,), **asked)), None)
             finally:
                 self._restore_classifying = False
 
