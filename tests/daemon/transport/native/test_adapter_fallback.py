@@ -50,6 +50,8 @@ class RustBinding:
         self.callback_generation = None
         self.closed = 0
         self.event_sink = None
+        self.query_control = []
+        self.handler_running = False
 
     def set_event_sink(self, event_sink):
         self.event_sink = event_sink
@@ -102,11 +104,11 @@ class RustBinding:
     def validate_endpoints(self, endpoints):
         if "refused" in endpoints:
             raise RustModule.TransportConfigInvalid("not a zenoh endpoint")
-        self.query_control = [("validate", endpoints)]
+        self.query_control.append(("validate", endpoints))
 
     def drain_queries(self):
         self.query_control.append("drain")
-        if len(self.query_control) > 3:
+        if self.handler_running:
             raise RustModule.TransportTimeout("native query effects did not drain before rebuild")
 
     def resume_queries(self):
@@ -216,5 +218,6 @@ def test_rust_query_control_reaches_the_binding_and_maps_its_errors(native):
 
     with pytest.raises(TransportConfigInvalid, match="not a zenoh endpoint"):
         native.validate_endpoints(("refused",))
+    native._native.handler_running = True
     with pytest.raises(TransportTimeout, match="did not drain before rebuild"):
         native.drain_queries()

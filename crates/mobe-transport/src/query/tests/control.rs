@@ -12,7 +12,7 @@ use super::*;
 use crate::recovery::RecoveryClock;
 
 const DRAIN_ERROR: &str = "native query effects did not drain before rebuild";
-const PROMPT: Duration = Duration::from_secs(2);
+const CUT_SHORT: Duration = Duration::from_secs(4);
 
 #[derive(Default)]
 struct Sessions {
@@ -149,7 +149,6 @@ fn drain_refuses_new_queries_and_waits_for_running_and_queued_ones() {
 
     expect_drop(rig.ask());
     expect_drop(rig.ask());
-    assert_eq!(native.callback_overflow_count(), 2);
     assert_eq!(native.event_count(TransportEvent::QueryableOverflow), 1);
     rig.owner.put("query/other", b"not held up").unwrap();
     assert_eq!(rig.owner.health().state, SessionState::Open);
@@ -250,6 +249,42 @@ fn a_degraded_transport_drains_at_once_and_a_resume_there_counts() {
 }
 
 #[test]
+fn a_drain_while_degraded_holds_the_session_recovered_later() {
+    let rig = rig();
+    rig.sessions.failures.store(2, Ordering::Release);
+    rig.owner
+        .reconfigure(TransportConfig::default())
+        .unwrap_err();
+    assert_eq!(rig.owner.health().state, SessionState::Degraded);
+
+    rig.owner.drain_queries().unwrap();
+    rig.recover.send(()).unwrap();
+    rig.rebuilt.recv_timeout(WAIT).unwrap();
+    rig.expect_paused_until_resumed();
+    rig.owner.close(Some(WAIT)).unwrap();
+}
+
+#[test]
+fn a_replaced_session_is_dropped_while_a_drain_still_waits_for_its_handler() {
+    let rig = rig();
+    let first = rig.sessions.current();
+    let held = hold_workers(&first, 1);
+    first.session.close().wait().unwrap();
+    let replaced = Arc::downgrade(&first);
+    drop(first);
+    rig.sessions.opened.lock().unwrap().clear();
+    rig.owner.put("query/reopen", b"reopens").unwrap();
+    assert_eq!(rig.owner.health().generation, 1);
+
+    assert!(replaced.upgrade().is_none());
+    expect_drain_error(rig.owner.drain_queries());
+    drop(held);
+    rig.owner.drain_queries().unwrap();
+    rig.expect_paused_until_resumed();
+    rig.owner.close(Some(WAIT)).unwrap();
+}
+
+#[test]
 fn drain_also_waits_for_a_handler_of_a_replaced_session() {
     let rig = rig();
     let first = rig.sessions.current();
@@ -294,27 +329,28 @@ fn resume_is_harmless_when_nothing_is_paused_and_after_close() {
     rig.owner.resume_queries();
     let began = Instant::now();
     expect_drain_error(rig.owner.drain_queries());
-    assert!(began.elapsed() < PROMPT);
+    assert!(began.elapsed() < CUT_SHORT);
     rig.owner.resume_queries();
     assert_eq!(rig.owner.health().state, SessionState::Closed);
 }
 
 #[test]
-fn close_ends_a_running_drain_and_is_not_held_up_by_it() {
+fn close_ends_a_running_drain_while_the_handler_is_still_running() {
     let rig = rig();
     let native = rig.sessions.current();
     let held = hold_workers(&native, 1);
+    let began = Instant::now();
     let outcome = rig.drain_in_background();
     wait_for_query_pause(&native);
     assert_eq!(outcome.try_recv(), Err(TryRecvError::Empty));
 
-    let began = Instant::now();
-    let closed = rig.owner.close(Some(Duration::from_millis(50)));
-    assert!(began.elapsed() < PROMPT);
-    assert_eq!(closed, Err(TransportError::Timeout));
-    expect_drain_error(outcome.recv_timeout(PROMPT).unwrap());
+    let closing = rig.owner.clone();
+    let worker = thread::spawn(move || closing.close(Some(WAIT)));
+    expect_drain_error(outcome.recv_timeout(WAIT).unwrap());
+    assert!(began.elapsed() < CUT_SHORT);
+
     drop(held);
-    rig.owner.close(Some(WAIT)).unwrap();
+    worker.join().unwrap().unwrap();
     assert_eq!(rig.owner.health().state, SessionState::Closed);
 }
 

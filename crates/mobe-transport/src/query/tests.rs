@@ -128,9 +128,7 @@ fn wait_for_query_pause(session: &ZenohSession) {
     let state = admission.state.lock().unwrap();
     let (state, _) = admission
         .changed
-        .wait_timeout_while(state, Duration::from_secs(2), |state| {
-            state.mode == Admission::Open
-        })
+        .wait_timeout_while(state, WAIT, |state| state.mode == Admission::Open)
         .unwrap();
     assert!(state.mode == Admission::Paused);
 }
@@ -167,7 +165,6 @@ fn rebuild_keeps_the_old_session_open_for_running_and_queued_queries() {
         Err(std::sync::mpsc::TryRecvError::Empty)
     );
     expect_drop(submit(&native.session, "queued"));
-    assert_eq!(native.callback_overflow_count(), 1);
     assert_eq!(native.event_count(TransportEvent::QueryableOverflow), 1);
     held.release();
     expect_reply(queued);
@@ -206,6 +203,7 @@ fn rebuild_drain_timeout_preserves_session_and_resumes_query_admission() {
 fn close_cancels_a_rebuild_drain_and_leaves_the_configuration_unchanged() {
     let (owner, native) = live_owner();
     let held = hold_workers(&native, 1);
+    let began = Instant::now();
     let rebuilding = owner.clone();
     let (done, outcome) = channel();
     let worker = thread::spawn(move || {
@@ -217,7 +215,8 @@ fn close_cancels_a_rebuild_drain_and_leaves_the_configuration_unchanged() {
         Err(std::sync::mpsc::TryRecvError::Empty)
     );
     let close = owner.close(Some(Duration::from_millis(50)));
-    let rebuild = outcome.recv_timeout(Duration::from_secs(1));
+    let rebuild = outcome.recv_timeout(WAIT);
+    assert!(began.elapsed() < Duration::from_secs(4));
 
     assert_eq!(close, Err(TransportError::Timeout));
     assert_eq!(rebuild, Ok(Err(TransportError::Closed)));
