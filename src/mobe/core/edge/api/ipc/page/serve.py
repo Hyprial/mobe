@@ -7,7 +7,6 @@ of running it as an ordinary local request.
 
 from __future__ import annotations
 
-import json
 import time
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol
@@ -30,19 +29,10 @@ class _Stream(Protocol):
     def recv(self, size: int) -> bytes: ...
 
 
-def page_request(line: bytes) -> dict[str, Any] | None:
-    """The request when it belongs to the page entry, else ``None``.
+def page_request(request: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The decoded request when it belongs to the page entry, else ``None``."""
 
-    JSON may spell a letter as an escape, so only a line without both is surely not a page's.
-    """
-
-    if b'"page' not in line and b"\\u" not in line:
-        return None
-    try:
-        request = json.loads(line)
-    except (RecursionError, ValueError):
-        return None
-    if not isinstance(request, dict):
+    if request is None:
         return None
     return request if request.get("method") == OPEN_METHOD or "page" in request else None
 

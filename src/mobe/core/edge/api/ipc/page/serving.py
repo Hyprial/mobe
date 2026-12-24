@@ -85,15 +85,19 @@ class PageServingMixin:
         self._ipc_client_slots.release()
 
     def _restore_problem(self) -> str | None:
-        """Why the restore will not finish by itself; the limit is the one the CLI waits."""
+        """Why the restore will not finish by itself; the limit is the one the CLI waits.
 
-        if self.is_restore_complete():
-            return None
-        thread = self._restore_thread
+        The restore may finish while this looks, and its thread ends right after: whether it
+        is complete is therefore asked last.
+        """
+
+        thread, started = self._restore_thread, self._restore_started_at
+        problem = None
         if self._restore_error is not None or self.stop_event.is_set() or (thread is not None and not thread.is_alive()):
-            return "RESTORE_FAILED"
-        started = self._restore_started_at
-        return "RESTORE_STALLED" if started is not None and time.monotonic() - started > RESTORE_STALL_SECONDS else None
+            problem = "RESTORE_FAILED"
+        elif started is not None and time.monotonic() - started > RESTORE_STALL_SECONDS:
+            problem = "RESTORE_STALLED"
+        return None if self.is_restore_complete() else problem
 
     def _page_catalog(self) -> Mapping[str, PageMethod]:
         """The page's methods now; projected again only when a method changed state."""

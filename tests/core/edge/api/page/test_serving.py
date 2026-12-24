@@ -296,7 +296,7 @@ def test_methods_that_never_become_ready_do_not_make_the_window_ask_again(
     monkeypatch.setattr(catalog, "READINESS_PROBES", {name: lambda _app: False for name in catalog.READINESS_PROBES})
     listed = _listed(real_catalog, real_catalog.window()[1]["result"]["session"])
     waiting = {item["reason"] for item in listed["methods"] if not item["callable"]}
-    assert waiting == {"BOOTSTRAP_ONLY", "SERVICE_NOT_READY"}
+    assert waiting == {"BOOTSTRAP_ONLY", "SERVICE_NOT_READY", "PAGE_STREAM_UNAVAILABLE"}
     assert listed["settling"] is False
     assert not {item["name"] for item in listed["methods"]} & declared_only_names()
 
@@ -308,7 +308,8 @@ def test_the_list_is_what_the_page_needs_to_start(real_catalog: Daemon) -> None:
     for item in listed["methods"]:
         assert type(item["callable"]) is bool and type(item["mutates"]) is bool and item["state"].strip()
         assert item.get("mode", "server-stream") == "server-stream"
-    assert any("mode" in item for item in listed["methods"])
+    streams = [item for item in listed["methods"] if "mode" in item]
+    assert streams and not any(item["callable"] for item in streams)
     refused = real_catalog.ask({"version": 2, "id": "m", "method": "page.methods", "params": {"x": 1},
                                 "page": real_catalog.window("b")[1]["result"]["session"]})
     assert refused["error"]["code"] == "INVALID_ARGUMENT"
@@ -373,3 +374,28 @@ def test_a_failure_outside_the_method_says_nothing_about_the_inside(
     monkeypatch.setattr(daemon, "_page_catalog", broken)
     assert daemon.ask(reading(session))["error"] == {
         "code": "DAEMON_ERROR", "message": "the daemon did not return a usable result"}
+
+
+def test_every_method_listed_as_callable_can_be_called(real_catalog: Daemon) -> None:
+    session = real_catalog.window()[1]["result"]["session"]
+    names = [item["name"] for item in _listed(real_catalog, session)["methods"] if item["callable"]]
+    assert names
+    for name in names:
+        reply = real_catalog.ask({"version": 2, "id": "c", "method": name, "params": {}, "page": session})
+        assert reply.get("error", {}).get("code") not in {"METHOD_NOT_FOUND", "DAEMON_NOT_READY"}, name
+
+
+def test_a_restore_that_finishes_while_it_is_looked_at_is_no_failure(daemon: Daemon) -> None:
+    class Finishing:
+        def is_alive(self) -> bool:
+            daemon.restored = True
+            return False
+
+    daemon.restored = False
+    daemon._restore_thread = Finishing()  # type: ignore[assignment]
+    assert daemon._restore_problem() is None
+
+
+def test_a_subscription_with_the_page_field_does_not_reach_the_ordinary_stream(daemon: Daemon) -> None:
+    reply = daemon.ask({"version": 1, "id": "s", "method": "daemon.subscribe", "params": {}, "page": "nobody"})
+    assert reply["error"]["code"] == "VERSION_MISMATCH"
