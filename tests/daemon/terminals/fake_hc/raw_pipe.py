@@ -7,10 +7,17 @@
 #   left pending, so a waiting reader never delays or cancels a broadcast.
 # - A closed name can stay visible until the last client handle is gone; the
 #   first instance is therefore retried for a short time.
+# - Microsoft documents only FlushFileBuffers as a way to be sure that the client
+#   has read everything before the server end goes. It waits for the client, so
+#   it runs in its own thread, which also closes the handle: close() waits for it
+#   a short time and cannot hang on a client that does not read. ctypes releases
+#   the interpreter lock during the call; the client may live in this process.
 """Raw Windows named-pipe listener for the fake hc server."""
 
 from __future__ import annotations
 
+import ctypes
+from ctypes import wintypes
 import threading
 import time
 from typing import Any
@@ -32,6 +39,7 @@ _REJECT_REMOTE = 0x8
 _STEP_SECONDS = 0.001
 _NAME_REUSE_SECONDS = 2.0
 _WRITE_MILLISECONDS = 5000
+_FLUSH_SECONDS = 2.0
 
 _open_listeners: dict[str, RawPipeListener] = {}
 
@@ -64,6 +72,16 @@ def _operation() -> Any:
     operation = pywintypes.OVERLAPPED()
     operation.hEvent = win32event.CreateEvent(None, True, False, None)
     return operation
+
+
+def _flush_and_close(handle: Any) -> None:
+    flush = ctypes.WinDLL("kernel32", use_last_error=True).FlushFileBuffers
+    flush.argtypes = [wintypes.HANDLE]
+    flush.restype = wintypes.BOOL
+    try:
+        flush(int(handle))
+    finally:
+        handle.Close()
 
 
 class RawPipeStream:
@@ -127,7 +145,9 @@ class RawPipeStream:
         with self._lock:
             handle, self._handle = self._handle, None
         if handle is not None:
-            handle.Close()
+            closer = threading.Thread(target=_flush_and_close, args=(handle,), daemon=True)
+            closer.start()
+            closer.join(_FLUSH_SECONDS)
 
 
 class RawPipeListener:
@@ -213,9 +233,6 @@ class RawPipeListener:
 
     @staticmethod
     def _cancel_connect(handle: Any, operation: Any) -> None:
-        import ctypes
-        from ctypes import wintypes
-
         cancel = ctypes.WinDLL("kernel32", use_last_error=True).CancelIoEx
         cancel.argtypes = [wintypes.HANDLE, wintypes.LPVOID]
         cancel.restype = wintypes.BOOL

@@ -2,6 +2,9 @@
 # - Connects to a foreign AF_UNIX SOCK_STREAM endpoint with deadline-bounded
 #   EAGAIN/EWOULDBLOCK backlog retries and verifies on the connected socket
 #   descriptor that the listening peer's effective UID equals os.geteuid().
+# - A connection that used up its whole budget is still returned, with a very
+#   short time limit: a limit of 0 would make the socket non-blocking, and its
+#   next read would raise BlockingIOError instead of TimeoutError.
 """POSIX AF_UNIX connector for foreign current-user byte-stream endpoints."""
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ __all__ = ["connect_posix_foreign_socket"]
 
 _CONNECT_BACKLOG_ERRNOS = frozenset({errno.EAGAIN, errno.EWOULDBLOCK})
 _CONNECT_BACKLOG_RETRY_INTERVAL = 0.01
+_SHORTEST_STREAM_TIMEOUT = 0.001
 
 
 def _validate_unix_endpoint(endpoint: Path | str) -> str:
@@ -90,7 +94,8 @@ def connect_posix_foreign_socket(
                     ) from error
                 raise
         _verify_posix_server_uid(client)
-        client.settimeout(max(0.0, deadline - active.monotonic()))
+        shortest = _SHORTEST_STREAM_TIMEOUT if budget > 0 else 0.0
+        client.settimeout(max(shortest, deadline - active.monotonic()))
         return LocalIpcStream(client)
     except BaseException:
         client.close()

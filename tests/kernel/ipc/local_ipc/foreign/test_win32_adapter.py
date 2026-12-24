@@ -44,12 +44,15 @@ class _Closable:
         self.label = label
         self.sid = sid
         self._closed = closed
+        self.close_error: int | None = None
 
     def __int__(self) -> int:
         return 77
 
     def Close(self) -> None:
         self._closed.append(self.label)
+        if self.close_error is not None:
+            raise _PyWinError(self.close_error)
 
 
 class _Windows:
@@ -253,18 +256,23 @@ def test_wait_maps_time_limits_and_states(windows: _Windows, api: Any) -> None:
         api.wait_overlapped(operation, 0.0)
 
 
-def test_result_waits_out_incomplete_and_reports_an_abort(windows: _Windows, api: Any) -> None:
+def test_result_is_read_without_waiting_and_with_a_limit(windows: _Windows, api: Any) -> None:
     operation = api.create_overlapped()
     windows.failures["GetOverlappedResult"] = [996, 996]
-    assert api.finish_overlapped(windows.pipe, operation) == 2
-    assert windows.named("GetOverlappedResult") == [(windows.pipe, operation, True)] * 3
+    assert api.finish_overlapped(windows.pipe, operation, 5.0) == 2
+    assert windows.named("GetOverlappedResult") == [(windows.pipe, operation, False)] * 3
     windows.failures["GetOverlappedResult"] = [995]
     with pytest.raises(Win32CallError) as aborted:
-        api.finish_overlapped(windows.pipe, operation)
+        api.finish_overlapped(windows.pipe, operation, 5.0)
     assert aborted.value.winerror == 995
+    windows.failures["GetOverlappedResult"] = [996] * 1000
+    with pytest.raises(Win32CallError) as unfinished:
+        api.finish_overlapped(windows.pipe, operation, 0.01)
+    assert unfinished.value.winerror == 996
+    assert windows.failures["GetOverlappedResult"]
 
 
-@pytest.mark.parametrize(("last_error", "fails"), [(1168, False), (6, False), (5, True)])
+@pytest.mark.parametrize(("last_error", "fails"), [(1168, False), (6, True), (5, True)])
 def test_cancel_ignores_only_nothing_to_cancel(
     windows: _Windows, api: Any, last_error: int, fails: bool
 ) -> None:
@@ -308,3 +316,21 @@ def test_no_pywin32_error_crosses_the_seam(
     with pytest.raises(Win32CallError) as failure:
         call(api, windows.pipe)
     assert failure.value.winerror == 5
+
+
+@pytest.mark.parametrize("closing", ["pipe", "event", "server"])
+def test_no_pywin32_error_crosses_the_seam_on_close(
+    windows: _Windows, api: Any, monkeypatch: pytest.MonkeyPatch, closing: str
+) -> None:
+    broken = _Closable(closing, windows.closed, OTHER_USER_SID)
+    broken.close_error = 6
+    calls: dict[str, Callable[[], Any]] = {
+        "pipe": lambda: api.close_handle(broken),
+        "event": lambda: api.close_overlapped(types.SimpleNamespace(hEvent=broken)),
+        "server": lambda: api.pipe_server_user_sid(windows.pipe),
+    }
+    monkeypatch.setattr(sys.modules["win32api"], "OpenProcess", lambda *_args: broken)
+    with pytest.raises(Win32CallError) as failure:
+        calls[closing]()
+    assert failure.value.winerror == 6
+    assert closing in windows.closed

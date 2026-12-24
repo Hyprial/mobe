@@ -10,8 +10,14 @@
 #   call on the open handle (supporting both pywin32 312 nested ACE tuples and
 #   flat 4-tuples).
 # - Microsoft documents GetNamedPipeServerProcessId for handles made by
-#   CreateNamedPipe; here it gets a CreateFile handle, which only a run on
-#   Windows can prove. If it fails, every connection is refused.
+#   CreateNamedPipe; here it gets a CreateFile handle. That worked on a hosted
+#   Windows runner (run 51504273402). If it fails, every connection is refused.
+# - A pipe is a kernel object, so the object type is SE_KERNEL_OBJECT: Microsoft
+#   lists "Pipe" under Kernel Objects (win32/sysinfo/kernel-objects) and says of
+#   SE_KERNEL_OBJECT that GetSecurityInfo supports all kernel objects.
+#   SE_FILE_OBJECT is described only as "a file or directory".
+# - A result is read without waiting. "Incomplete" is retried up to the caller's
+#   limit and then reported, so the caller never releases a running operation.
 # - Every pywintypes.error crosses the seam as Win32CallError: it is not an
 #   OSError, so callers above the seam would not catch it.
 """Lazy Win32 bindings implementing ``Win32ForeignPipeApi``."""
@@ -36,7 +42,6 @@ __all__ = ["load_win32_pipe_api"]
 
 _SECURITY_SQOS_ANONYMOUS = 0x00100000
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-_ERROR_INVALID_HANDLE = 6
 _ERROR_IO_INCOMPLETE = 996
 _ERROR_IO_PENDING = 997
 _ERROR_NOT_FOUND = 1168
@@ -104,7 +109,8 @@ class _RealWin32ForeignPipeApi:
             )
 
     def close_handle(self, handle: Any) -> None:
-        handle.Close()
+        with self._translated():
+            handle.Close()
 
     @contextmanager
     def _process_token(self, process_handle: Any) -> Iterator[Any]:
@@ -157,7 +163,8 @@ class _RealWin32ForeignPipeApi:
             with self._process_token(process_handle) as token:
                 return self._token_user_sid(token)
         finally:
-            process_handle.Close()
+            with self._translated():
+                process_handle.Close()
 
     def pipe_security(
         self, handle: Any
@@ -191,7 +198,8 @@ class _RealWin32ForeignPipeApi:
 
     def close_overlapped(self, operation: Any) -> None:
         if getattr(operation, "hEvent", None) is not None:
-            operation.hEvent.Close()
+            with self._translated():
+                operation.hEvent.Close()
 
     def start_read(self, handle: Any, size: int, operation: Any) -> Any:
         with self._translated():
@@ -221,15 +229,16 @@ class _RealWin32ForeignPipeApi:
             return False
         raise OSError("named pipe overlapped wait failed")
 
-    def finish_overlapped(self, handle: Any, operation: Any) -> int:
+    def finish_overlapped(self, handle: Any, operation: Any, timeout: float) -> int:
+        deadline = time.monotonic() + timeout
         while True:
             try:
                 return int(
-                    self._win32file.GetOverlappedResult(handle, operation, True)
+                    self._win32file.GetOverlappedResult(handle, operation, False)
                 )
             except self._pywintypes.error as error:
                 code = int(error.winerror)
-                if code == _ERROR_IO_INCOMPLETE:
+                if code == _ERROR_IO_INCOMPLETE and time.monotonic() < deadline:
                     time.sleep(0.001)
                     continue
                 raise Win32CallError(code, str(error)) from error
@@ -237,7 +246,7 @@ class _RealWin32ForeignPipeApi:
     def cancel_io(self, handle: Any) -> None:
         if not self._kernel32.CancelIoEx(int(handle), None):
             error = int(ctypes.get_last_error())
-            if error not in {_ERROR_NOT_FOUND, _ERROR_INVALID_HANDLE}:
+            if error != _ERROR_NOT_FOUND:
                 raise Win32CallError(error, "CancelIoEx failed")
 
     def peek_connected(self, handle: Any) -> bool:

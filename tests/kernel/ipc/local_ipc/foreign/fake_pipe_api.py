@@ -2,7 +2,8 @@
 # - In-memory Win32ForeignPipeApi shared by the foreign-pipe test modules. It
 #   records misuse (I/O on a closed handle, an event closed while its operation
 #   is pending) in ``violations``. Like CancelIoEx with no OVERLAPPED, its
-#   ``cancel_io`` cancels every pending operation of the handle.
+#   ``cancel_io`` cancels every pending operation of the handle, and a wait
+#   without a time limit has no end.
 """Fake Win32 seam, clock and SIDs for foreign named-pipe tests."""
 
 from __future__ import annotations
@@ -72,6 +73,9 @@ class FakeWin32ForeignPipeApi:
         self.block_reads = False
         self.block_writes = False
         self.cancel_error: int | None = None
+        self.close_error: int | None = None
+        self.result_incomplete = False
+        self.waits: list[float | None] = []
         self.write_started = threading.Event()
         self.read_started = threading.Event()
         self.cancel_called = threading.Event()
@@ -104,6 +108,8 @@ class FakeWin32ForeignPipeApi:
             if handle.closed:
                 self.violations.append("handle closed more than once")
             handle.closed = True
+        if self.close_error is not None:
+            raise Win32CallError(self.close_error, "close failed")
 
     def client_identity(self) -> PipeClientIdentity:
         return self.identity
@@ -135,6 +141,8 @@ class FakeWin32ForeignPipeApi:
         if operation.closed:
             self.violations.append("overlapped closed more than once")
         operation.closed = True
+        if self.close_error is not None:
+            raise Win32CallError(self.close_error, "close failed")
 
     def start_read(
         self, handle: FakeHandle, size: int, operation: FakeOperation
@@ -184,17 +192,19 @@ class FakeWin32ForeignPipeApi:
     ) -> bool:
         if operation.closed:
             self.violations.append("wait_overlapped on closed operation")
-        wait_seconds = 5.0 if timeout is None else max(0.0, timeout)
-        return operation.event.wait(wait_seconds)
+        self.waits.append(timeout)
+        return operation.event.wait(None if timeout is None else max(0.0, timeout))
 
     def finish_overlapped(
-        self, handle: FakeHandle, operation: FakeOperation
+        self, handle: FakeHandle, operation: FakeOperation, timeout: float
     ) -> int:
         if handle.closed:
             self.violations.append("finish_overlapped on closed handle")
         if operation.closed:
             self.violations.append("finish_overlapped on closed operation")
         self.in_settlement.set()
+        if self.result_incomplete:
+            raise Win32CallError(996, "incomplete")
         if self.release_settlement is not None:
             assert self.release_settlement.wait(2.0)
             if handle.closed:

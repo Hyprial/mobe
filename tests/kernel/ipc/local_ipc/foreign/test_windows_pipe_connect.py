@@ -203,6 +203,15 @@ def test_windows_rejects_untrusted_server_or_unsafe_dacl_and_closes_handle(
     assert api.violations == []
 
 
+def test_windows_failed_close_does_not_hide_why_a_server_was_refused() -> None:
+    api = FakeWin32ForeignPipeApi()
+    api.server_sid = OTHER_USER_SID
+    api.close_error = 6
+    with pytest.raises(ForeignLocalIpcOwnerError):
+        foreign_windows.connect_windows_foreign_pipe(PIPE, 1.0, api=api)
+    assert api.handles[0].close_count == 1
+
+
 def test_windows_accepts_current_user_only_dacl_with_generic_rights() -> None:
     api = FakeWin32ForeignPipeApi()
     api.dacl_aces = ((0, 0, _GENERIC_READ | _GENERIC_WRITE, CURRENT_SID),)

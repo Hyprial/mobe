@@ -21,6 +21,11 @@
 #   core is away. A headless start without an earlier interactive row also
 #   passes when the core pipe is proven to belong to another account (our core
 #   cannot hold that name) and no holder pipe exists. Everything else refuses.
+# - A refusal on a pipe names its case and the way out. Windows answers "access
+#   denied" both for hc running with administrator rights and for a pipe that
+#   another account closed to us, so that message names both. None advises
+#   ``hc server stop``: without this home's HC_SESSION it would stop the user's
+#   own hc instead.
 """Read member launch evidence before changing the Agent or its launch intent."""
 
 import time
@@ -179,6 +184,31 @@ def _confirmed_status(harnesses, spec, confirm_deadline):
     return harnesses.status()
 
 
+def _pipe_refusal(cause, socket):
+    if isinstance(cause, FileNotFoundError):
+        return (
+            "The main process of the private terminal host has ended, but one of its terminals is still running. "
+            "Wait a few seconds and start the agent again. If this message stays, restart Windows."
+        )
+    if isinstance(cause, ForeignLocalIpcOwnerError):
+        return (
+            f"Another account on this computer holds the pipe name of the private terminal host ({socket}). "
+            "Ask an administrator to end the program that holds it, then start the agent again."
+        )
+    if isinstance(cause, PermissionError):
+        return (
+            f"The private terminal host does not accept this daemon ({socket}). "
+            "Most likely it runs with administrator rights: restart Windows, then start the daemon without them. "
+            "If this message stays, another account holds the pipe name; ask an administrator to end that program."
+        )
+    if isinstance(cause, TimeoutError):
+        return (
+            f"The private terminal host does not answer in time ({socket}). It hangs, or another account keeps its pipe busy. "
+            "Start the agent again. If this message stays, restart Windows."
+        )
+    return None
+
+
 def _pipe_terminals(socket, *, without_interactive_row):
     try:
         return HcClient(socket).terminal_list(all=False)
@@ -186,7 +216,10 @@ def _pipe_terminals(socket, *, without_interactive_row):
         absent = (FileNotFoundError, ForeignLocalIpcOwnerError) if without_interactive_row else FileNotFoundError
         if isinstance(error.__cause__, absent) and not hc_holder_pipe_present(socket):
             return ()
-        raise
+        message = _pipe_refusal(error.__cause__, socket)
+        if message is None:
+            raise
+        raise DaemonRequestError(ipc_errors.TERMINAL_HOST_UNAVAILABLE, message) from error
 
 
 def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_deadline=None):

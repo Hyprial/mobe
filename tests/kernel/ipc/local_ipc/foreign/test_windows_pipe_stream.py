@@ -221,12 +221,18 @@ def test_shutdown_between_the_check_and_the_start_of_a_read_still_ends_it(
     assert api.violations == []
 
 
-def test_failed_cancel_keeps_the_buffer_and_ends_within_the_settle_limit(
+def _abandoning(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, Any, Any]]:
+    abandoned: list[tuple[Any, Any, Any]] = []
+    monkeypatch.setattr(foreign_windows, "_SETTLE_SECONDS", 0.05)
+    monkeypatch.setattr(foreign_windows, "_WAIT_SLICE_SECONDS", 0.01)
+    monkeypatch.setattr(foreign_windows, "_ABANDONED", abandoned)
+    return abandoned
+
+
+def test_failed_cancel_keeps_handle_and_buffer_and_ends_within_the_settle_limit(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    abandoned: list[tuple[Any, Any]] = []
-    monkeypatch.setattr(foreign_windows, "_SETTLE_SECONDS", 0.05)
-    monkeypatch.setattr(foreign_windows, "_ABANDONED", abandoned)
+    abandoned = _abandoning(monkeypatch)
     api = FakeWin32ForeignPipeApi()
     api.block_reads = True
     api.cancel_error = 5
@@ -235,36 +241,117 @@ def test_failed_cancel_keeps_the_buffer_and_ends_within_the_settle_limit(
         stream.recv(16)
     assert not isinstance(failure.value, TimeoutError)
     operation = api.operations[0]
-    assert [item[0] for item in abandoned] == [operation]
-    assert len(abandoned[0][1]) == 16
+    assert [item[:2] for item in abandoned] == [(api.handles[0], operation)]
+    assert len(abandoned[0][2]) == 16
     assert operation.closed is False
     assert "cannot cancel named pipe I/O" in caplog.text
     assert stream.recv(16) == b"" and len(api.operations) == 1
     stream.close()
-    assert api.handles[0].close_count == 1
+    stream.close()
+    assert api.handles[0].close_count == 0
+    assert api.violations == []
 
 
-def test_close_leaves_the_handle_to_an_operation_that_does_not_end(
+@pytest.mark.parametrize("timeout", [None, 30.0], ids=["no-limit", "long-limit"])
+@pytest.mark.parametrize("stop", ["close", "shutdown"])
+def test_a_stop_ends_a_read_although_nothing_can_be_cancelled(
+    monkeypatch: pytest.MonkeyPatch, stop: str, timeout: float | None
+) -> None:
+    abandoned = _abandoning(monkeypatch)
+    api = FakeWin32ForeignPipeApi()
+    api.block_reads = True
+    api.cancel_error = 5
+    stream = _open(api, timeout)
+
+    def let_go() -> None:
+        api.operations[0].event.set()
+
+    with _in_thread(lambda: stream.recv(16), let_go) as result:
+        assert api.read_started.wait(2.0)
+        began = time.monotonic()
+        if stop == "close":
+            stream.close()
+        else:
+            stream.shutdown(socket.SHUT_RDWR)
+        assert isinstance(result(), OSError)
+        assert time.monotonic() - began < 2.0
+        assert not api.operations[0].event.is_set()
+    stream.close()
+    assert None not in api.waits
+    assert [item[:2] for item in abandoned] == [(api.handles[0], api.operations[0])]
+    assert api.handles[0].close_count == 0
+    assert api.violations == []
+
+
+def test_the_last_user_closes_a_handle_that_close_could_not_wait_for(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(foreign_windows, "_SETTLE_SECONDS", 0.05)
     api = FakeWin32ForeignPipeApi()
     api.block_reads = True
-    api.cancel_error = 5
+    release = api.release_settlement = threading.Event()
     stream = _open(api, None)
-
-    def let_go() -> None:
-        api.cancel_error = None
-        if api.operations[0].pending:
-            api.cancel_io(api.handles[0])
-
-    with _in_thread(lambda: stream.recv(16), let_go) as result:
+    with _in_thread(lambda: stream.recv(16), release.set) as result:
         assert api.read_started.wait(2.0)
         stream.close()
         assert api.handles[0].closed is False
-        let_go()
+        release.set()
         assert result() == b""
     assert api.handles[0].close_count == 1
+    assert api.violations == []
+
+
+def test_a_signalled_operation_without_a_result_is_never_released(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    abandoned = _abandoning(monkeypatch)
+    api = FakeWin32ForeignPipeApi()
+    api.inbound.extend(b"late")
+    api.result_incomplete = True
+    stream = _open(api, 1.0)
+    with pytest.raises(OSError):
+        stream.recv(16)
+    assert [item[:2] for item in abandoned] == [(api.handles[0], api.operations[0])]
+    assert api.operations[0].closed is False
+    stream.close()
+    assert api.handles[0].close_count == 0
+    assert api.violations == []
+
+
+def test_an_interrupted_result_read_is_not_taken_for_an_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    abandoned = _abandoning(monkeypatch)
+    api = FakeWin32ForeignPipeApi()
+    api.inbound.extend(b"late")
+    stream = _open(api, 1.0)
+
+    def interrupted(*_args: Any) -> int:
+        monkeypatch.undo()
+        monkeypatch.setattr(foreign_windows, "_ABANDONED", abandoned)
+        api.result_incomplete = True
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(api, "finish_overlapped", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        stream.recv(16)
+    assert len(abandoned) == 1 and api.operations[0].closed is False
+    stream.close()
+    assert api.handles[0].close_count == 0
+    assert api.violations == []
+
+
+def test_a_failed_close_is_logged_and_hides_neither_data_nor_errors(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    api = FakeWin32ForeignPipeApi()
+    api.inbound.extend(b"reply")
+    stream = _open(api, 1.0)
+    api.close_error = 6
+    assert stream.recv(16) == b"reply"
+    stream.close()
+    assert api.handles[0].close_count == 1
+    assert "cannot close" in caplog.text
     assert api.violations == []
 
 

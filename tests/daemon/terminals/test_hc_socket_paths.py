@@ -6,7 +6,8 @@
 #   hc_session_name, hc holder pipe length budget (<= 256), and keeping the
 #   member carrier relay file under hc_core_root on all platforms.
 # - Covers the preflight on a named pipe: no Path.exists(), no liveness probe,
-#   and "no member" only when neither the core nor a holder has a pipe.
+#   and "no member" only when neither the core nor a holder has a pipe. Each
+#   refusal names its case; on POSIX the text stays the general one.
 """POSIX parity and Windows named-pipe tests for private ``hc`` endpoints."""
 
 from __future__ import annotations
@@ -424,15 +425,25 @@ def test_windows_missing_core_pipe_means_no_member_only_without_a_holder(
     with pytest.raises(DaemonRequestError) as crashed:
         preflight.check_member(app, _AGENT, spec, previous)
     assert crashed.value.code == ipc_errors.TERMINAL_HOST_UNAVAILABLE
+    assert "main process" in str(crashed.value) and "still running" in str(crashed.value)
     assert searched == [named_pipe]
 
     _answer(monkeypatch, _MISSING, holder=OSError("directory unreadable"))
     with pytest.raises(DaemonRequestError) as unknown:
         preflight.check_member(app, _AGENT, spec, previous)
     assert unknown.value.code == ipc_errors.TERMINAL_HOST_UNAVAILABLE
+    assert str(unknown.value) == "The private terminal host is unavailable."
 
 
-@pytest.mark.parametrize("cause", [_BUSY, _DENIED], ids=["busy", "denied"])
+@pytest.mark.parametrize(
+    ("cause", "told"),
+    [
+        (_BUSY, ("does not answer in time",)),
+        (_DENIED, ("administrator rights", "another account")),
+        (ConnectionResetError("reset"), ("The private terminal host is unavailable.",)),
+    ],
+    ids=["busy", "denied", "other"],
+)
 @pytest.mark.parametrize(
     ("spec", "previous"),
     [(_INTERACTIVE, ()), (_HEADLESS, ()), (_HEADLESS, (_INTERACTIVE,))],
@@ -445,11 +456,13 @@ def test_windows_busy_or_denied_core_pipe_refuses_every_start(
     spec: HarnessLaunchSpec,
     previous: tuple[HarnessLaunchSpec, ...],
     cause: OSError,
+    told: tuple[str, ...],
 ) -> None:
     searched = _answer(monkeypatch, cause)
     with pytest.raises(DaemonRequestError) as unavailable:
         preflight.check_member(_preflight_app(short_home), _AGENT, spec, previous)
     assert unavailable.value.code == ipc_errors.TERMINAL_HOST_UNAVAILABLE
+    assert all(part in str(unavailable.value) for part in told)
     assert searched == []
 
 
@@ -464,10 +477,13 @@ def test_windows_core_pipe_of_another_user_passes_only_headless_without_a_holder
         with pytest.raises(DaemonRequestError) as refused:
             preflight.check_member(app, _AGENT, spec, previous)
         assert refused.value.code == ipc_errors.TERMINAL_HOST_UNAVAILABLE
+        assert str(refused.value).startswith("Another account on this computer")
+        assert str(named_pipe) in str(refused.value)
     _answer(monkeypatch, _FOREIGN, holder=True)
     with pytest.raises(DaemonRequestError) as held:
         preflight.check_member(app, _AGENT, _HEADLESS, ())
     assert held.value.code == ipc_errors.TERMINAL_HOST_UNAVAILABLE
+    assert str(held.value).startswith("Another account on this computer")
 
 
 @pytest.mark.parametrize("spec", [_INTERACTIVE, _HEADLESS], ids=["interactive", "headless"])
@@ -550,6 +566,7 @@ def test_posix_stale_socket_file_keeps_its_two_answers(
         with pytest.raises(DaemonRequestError) as refused:
             preflight.check_member(app, _AGENT, spec, previous)
         assert refused.value.code == ipc_errors.TERMINAL_HOST_UNAVAILABLE
+        assert str(refused.value) == "The private terminal host is unavailable."
 
 
 def test_windows_member_connector_relay_endpoint_stays_under_core_root(

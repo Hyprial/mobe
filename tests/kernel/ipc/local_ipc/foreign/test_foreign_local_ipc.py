@@ -236,3 +236,36 @@ def test_rejects_invalid_timeout_values(bad_timeout: Any) -> None:
             Path(r"\\.\pipe\herdr-core-user-mobe-0123456789ab.sock"),
             bad_timeout,
         )
+
+
+@pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="POSIX AF_UNIX test")
+@pytest.mark.parametrize(("budget", "blocking"), [(1.0, True), (0.0, False)])
+def test_posix_stream_blocks_even_when_connecting_used_the_whole_budget(
+    monkeypatch: pytest.MonkeyPatch, budget: float, blocking: bool
+) -> None:
+    clock = FakeClock()
+    timeouts: list[float] = []
+
+    class _SlowSocket:
+        def __init__(self, *_args: object) -> None:
+            self.settimeout = timeouts.append
+
+        def connect(self, _address: str) -> None:
+            clock.now += 1.0
+
+        def close(self) -> None:
+            raise AssertionError("an accepted connection must stay open")
+
+    monkeypatch.setattr(
+        foreign_posix,
+        "socket",
+        types.SimpleNamespace(
+            socket=_SlowSocket,
+            AF_UNIX=socket.AF_UNIX,
+            SOCK_STREAM=socket.SOCK_STREAM,
+        ),
+    )
+    monkeypatch.setattr(foreign_posix, "_verify_posix_server_uid", lambda _client: None)
+    foreign_posix.connect_posix_foreign_socket(Path("slow.sock"), budget, clock=clock)
+    assert timeouts[0] == budget
+    assert (0 < timeouts[-1] < 0.1) if blocking else timeouts[-1] == 0.0

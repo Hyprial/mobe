@@ -1,5 +1,6 @@
 import hashlib
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -56,7 +57,10 @@ def test_hc_paths_and_version_validation(tmp_path: Path) -> None:
     assert hc_bin_root(tmp_path) == tmp_path.resolve() / "state" / "hc" / "bin"
     assert hc_version_root("0.1.22", tmp_path) == hc_bin_root(tmp_path) / "0.1.22"
     assert hc_core_root(tmp_path) == tmp_path.resolve() / "state" / "hc" / "core"
-    assert hc_core_socket_path(tmp_path) == hc_core_root(tmp_path) / "hc.sock"
+    if sys.platform == "win32":
+        assert str(hc_core_socket_path(tmp_path)) == f"\\\\.\\pipe\\hc-{hc_session_name(tmp_path)}.sock"
+    else:
+        assert hc_core_socket_path(tmp_path) == hc_core_root(tmp_path) / "hc.sock"
     with pytest.raises(ValueError):
         hc_version_root("../escape", tmp_path)
     with pytest.raises(ValueError):
