@@ -22,6 +22,225 @@ def quota_at(value: str, error_time: datetime = ERROR_TIME):
     )
 
 
+def codex_at(
+    value: str,
+    error_time: datetime = ERROR_TIME,
+    lead: str = "You’ve hit your usage limit. Try again at",
+):
+    return classify_reason(
+        "codex",
+        {"state": "error"},
+        error_time,
+        codex_error={
+            "message": f"{lead} {value}.",
+            "codex_error_info": "usage_limit_exceeded",
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "error_time", "expected"),
+    [
+        (
+            "20:00 UTC",
+            datetime(2026, 12, 24, 1, 0, tzinfo=ZONE),
+            datetime(2026, 12, 23, 20, 0, tzinfo=timezone.utc),
+        ),
+        (
+            "03:00 UTC+8",
+            datetime(2026, 12, 23, 20, 0, tzinfo=timezone.utc),
+            datetime(2026, 12, 25, 3, 0, tzinfo=ZONE),
+        ),
+    ],
+)
+def test_time_only_takes_error_day_in_the_text_zone(value, error_time, expected) -> None:
+    result = quota_at(value, error_time)
+
+    assert result.reason_class == "quota_until"
+    assert result.resume_at == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "error_time", "expected"),
+    [
+        (
+            "Dec 31 20:00 UTC",
+            datetime(2027, 1, 1, 1, 0, tzinfo=ZONE),
+            datetime(2026, 12, 31, 20, 0, tzinfo=timezone.utc),
+        ),
+        (
+            "Jan 1 08:00 UTC+8",
+            datetime(2026, 12, 31, 23, 0, tzinfo=timezone.utc),
+            datetime(2027, 1, 1, 8, 0, tzinfo=ZONE),
+        ),
+    ],
+)
+def test_date_without_year_takes_error_year_in_the_text_zone(value, error_time, expected) -> None:
+    result = quota_at(value, error_time)
+
+    assert result.reason_class == "quota_until"
+    assert result.resume_at == expected
+
+
+def test_codex_same_day_12_hour_form() -> None:
+    """Source: openai/codex codex-rs/protocol/src/error.rs, format_retry_timestamp lines 1054-1059."""
+
+    result = codex_at("3:05 PM")
+
+    assert result.reason_class == "quota_until"
+    assert result.resume_at == datetime(2026, 12, 24, 15, 5, tzinfo=ZONE)
+
+
+def test_codex_ordinal_date_12_hour_form() -> None:
+    """Source: openai/codex codex-rs/protocol/src/error.rs lines 1060-1075, including day_suffix."""
+
+    result = codex_at("Dec 27th, 2026 3:05 PM")
+
+    assert result.reason_class == "quota_until"
+    assert result.resume_at == datetime(2026, 12, 27, 15, 5, tzinfo=ZONE)
+
+
+@pytest.mark.parametrize(
+    ("value", "day"),
+    [("Dec 21st, 2026 3:05 PM", 21), ("Dec 22nd, 2026 3:05 PM", 22),
+     ("Dec 23rd, 2026 3:05 PM", 23), ("Dec 24th, 2026 3:05 PM", 24)],
+)
+def test_codex_every_ordinal_suffix(value, day) -> None:
+    """Source: openai/codex codex-rs/protocol/src/error.rs, day_suffix lines 1067-1075."""
+
+    result = codex_at(value, datetime(2026, 12, 20, 0, 0, tzinfo=ZONE))
+
+    assert result.reason_class == "quota_until"
+    assert result.resume_at == datetime(2026, 12, day, 15, 5, tzinfo=ZONE)
+
+
+def test_codex_or_try_again_wording() -> None:
+    """Source: openai/codex codex-rs/protocol/src/error.rs, retry_suffix_after_or."""
+
+    result = codex_at("3:05 PM", lead="Switch to another model now, or try again at")
+
+    assert result.reason_class == "quota_until"
+    assert result.resume_at == datetime(2026, 12, 24, 15, 5, tzinfo=ZONE)
+
+
+def claude_resets(value: str, error_time: datetime = ERROR_TIME):
+    return classify_reason(
+        "claude",
+        {"state": "error", "msg": f"You've hit your session limit · resets {value}"},
+        error_time,
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("3pm", datetime(2026, 12, 24, 15, 0, tzinfo=ZONE)),
+        ("12pm", datetime(2026, 12, 24, 12, 0, tzinfo=ZONE)),
+        ("12am", datetime(2026, 12, 25, 0, 0, tzinfo=ZONE)),
+        ("3pm (Asia/Shanghai)", datetime(2026, 12, 24, 15, 0, tzinfo=ZONE)),
+        (
+            "1:20pm (Asia/Calcutta)",
+            datetime(2026, 12, 24, 7, 50, tzinfo=timezone.utc),
+        ),
+        ("Dec 27 at 4:30am (Asia/Shanghai)", datetime(2026, 12, 27, 4, 30, tzinfo=ZONE)),
+        ("Dec 27, 1pm (Asia/Shanghai)", datetime(2026, 12, 27, 13, 0, tzinfo=ZONE)),
+        ("3:45pm. Run /usage-credits", datetime(2026, 12, 24, 15, 45, tzinfo=ZONE)),
+        ("3pm (Asia/Shanghai) · progress saved", datetime(2026, 12, 24, 15, 0, tzinfo=ZONE)),
+    ],
+)
+def test_claude_forms_from_public_reports(value, expected) -> None:
+    """Source: titles of anthropics/claude-code issues 85682, 80903, 81561 and others."""
+
+    result = claude_resets(value)
+
+    assert result.reason_class == "quota_until"
+    assert result.resume_at == expected
+
+
+def test_named_zone_decides_the_day() -> None:
+    result = claude_resets("8pm (UTC)", datetime(2026, 12, 24, 1, 0, tzinfo=ZONE))
+
+    assert result.resume_at == datetime(2026, 12, 23, 20, 0, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("spend limit reached · resets Dec 27", datetime(2026, 12, 27, tzinfo=timezone.utc)),
+        (
+            "spend limit reached (daily; resets 2026-12-25 00:00 UTC)",
+            datetime(2026, 12, 25, tzinfo=timezone.utc),
+        ),
+    ],
+)
+def test_claude_gateway_spend_cap_forms(message, expected) -> None:
+    """Source: Claude Code public docs, /docs/en/errors, spend limit reached."""
+
+    result = classify_reason("claude", {"state": "error", "msg": message}, ERROR_TIME)
+
+    assert result.reason_class == "quota_until"
+    assert result.resume_at == expected
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "You've hit your session limit",
+        "You've hit your weekly limit · resets soon",
+        "spend limit reached",
+    ],
+)
+def test_claude_limit_without_a_time_is_quota_unknown(message) -> None:
+    result = classify_reason("claude", {"state": "error", "msg": message}, ERROR_TIME)
+
+    assert result.reason_class == "quota_unknown"
+    assert result.resume_at is None
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["3", "0pm", "13pm", "Mon", "3pm (Nowhere/City)", "3pm (Asia/../x)"],
+)
+def test_claude_unreadable_forms(value) -> None:
+    result = claude_resets(value)
+
+    assert result.reason_class == "quota_unknown"
+    assert result.resume_at is None
+
+
+def test_naive_error_time_with_a_named_zone_reads_no_host_zone() -> None:
+    result = claude_resets("3pm (Asia/Shanghai)", datetime(2026, 12, 24, 8, 0))
+
+    assert result.reason_class == "quota_unknown"
+    assert result.resume_at is None
+
+
+def test_claude_lowercase_12_hour_form() -> None:
+    """Source: Claude Code public docs, /docs/en/errors, session-limit example."""
+
+    result = classify_reason(
+        "claude",
+        {"state": "error", "msg": "You've hit your session limit · resets 3:45pm"},
+        ERROR_TIME,
+    )
+
+    assert result.reason_class == "quota_until"
+    assert result.resume_at == datetime(2026, 12, 24, 15, 45, tzinfo=ZONE)
+
+
+def test_claude_weekday_12_hour_form() -> None:
+    """Source: Claude Code public docs, /docs/en/errors, weekly-limit example."""
+
+    result = classify_reason(
+        "claude",
+        {"state": "error", "msg": "You've hit your weekly limit · resets Mon 12:00am"},
+        ERROR_TIME,
+    )
+
+    assert result.reason_class == "quota_until"
+    assert result.resume_at == datetime(2026, 12, 28, 0, 0, tzinfo=ZONE)
+
+
 @pytest.mark.parametrize(
     ("value", "expected"),
     [

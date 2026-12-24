@@ -4,8 +4,8 @@
  {"class": "login", "text": "sign-in has expired|Please run /login|Not logged in|OAuth token"},
  {"class": "trust", "kind": "^permission$", "text": "trust this folder"},
  {"class": "permission", "kind": "^permission$"},
- {"class": "quota_until", "text": "not asked again before (?P<until>[^)]+)\\)|resets? (?:at )?(?P<until2>(?:\\d|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) )[^·)]*)"},
- {"class": "quota_unknown", "text": "usage limit|usage cap|usage unread|\\b429\\b|account's rate limit"},
+ {"class": "quota_until", "text": "not asked again before (?P<until>[^)]+)\\)|resets? (?:at )?(?P<until2>(?:\\d|(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* )(?:[^·()\\n.;]|\\.(?!\\s|$))*(?:\\([^()\\s]+\\))?)"},
+ {"class": "quota_unknown", "text": "usage limit|usage cap|usage unread|\\b429\\b|account's rate limit|hit your [^·\\n]{0,40}?limit|spend limit reached"},
  {"class": "too_long", "text": "Prompt is too long"},
  {"class": "model", "text": "issue with the selected model"},
  {"class": "transient", "text": "\\b5\\d\\d\\b|Overloaded|Connection (?:refused|error)|ECONN|timed? ?out"}]}

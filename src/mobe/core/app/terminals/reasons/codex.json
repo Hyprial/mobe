@@ -1,7 +1,7 @@
 {"harness": "codex", "seen_on": "0.177.3", "rules": [
  {"class": "login", "code": "\"http_status_code\": (?:401|403)"},
  {"class": "login", "text": "sign-in has expired|token has expired"},
- {"class": "quota_until", "code": "usage_limit_exceeded", "text": "try again at (?P<until>[^.]+)\\."},
+ {"class": "quota_until", "code": "usage_limit_exceeded", "text": "(?i:try again at) (?P<until>[^.]+)\\."},
  {"class": "quota_unknown", "code": "usage_limit_exceeded|\"http_status_code\": 429"},
  {"class": "too_long", "code": "context_window_exceeded"},
  {"class": "model", "code": "model_not_found"},
