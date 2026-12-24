@@ -16,7 +16,7 @@ The daemon sends exactly one field to
 | `purpose` | Used for | Expiry at the issuer |
 | --- | --- | --- |
 | `invite` | account-verified invitations of one organization | after 7 days without activity |
-| `public` | the shareable address of an organization that accepts requests | never |
+| `public` | the request mailbox of an active organization (kept open regardless of `acceptRequests`; non-members are gated by `acceptRequests`) | never |
 
 The client must send `purpose`. For older clients the issuer treats an empty
 body, or a body without the field, as `public`. An unknown value or any other
@@ -33,9 +33,9 @@ it again answers 200. The daemon therefore:
 - lists a saved mailbox once before it reuses it, and creates another when the
   answer is `mailbox_closed` or `mailbox_not_found`. It issues no invitation
   when the question is not answered.
-- replaces a public mailbox found closed while requests are still accepted, and
-  publishes the new organization address. It retries at most hourly. Addresses
-  shared earlier stop working.
+- replaces a public mailbox found closed on an active organization without
+  changing `acceptRequests`, and publishes the new organization address. It
+  retries at most hourly. Addresses shared earlier stop working.
 - compares the address in the organization registry with the current one after
   the first successful list of each daemon run, and writes it when they differ.
   A failed write, including one that follows a replacement, is retried at most
@@ -49,6 +49,8 @@ it again answers 200. The daemon therefore:
   sweep runs when the daemon starts and then at most hourly.
 - When the account has no free mailbox, one that has been idle for an hour is
   closed first and the create is repeated once.
+- Setting `acceptRequests` to false does not close the organization's public
+  mailbox; it only rejects non-member requests and hides `org.address`.
 - Deleting an organization closes its public and invitation mailboxes. If the
   issuer is offline the deletion still completes and the sweep retries.
 

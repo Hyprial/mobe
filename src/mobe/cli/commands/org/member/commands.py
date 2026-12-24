@@ -576,16 +576,16 @@ def org_request_policy_set(
     accept: bool = typer.Option(
         False,
         "--accept",
-        help="Accept one-step join requests sent to this organization's address.",
+        help="Accept join requests from non-members sent to this organization's address.",
     ),
     closed: bool = typer.Option(
         False,
         "--closed",
-        help="Close join requests so only explicit invite links can join.",
+        help="Refuse join requests from non-members (existing members' new devices can still join).",
     ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
-    """Open or close one-step join requests for an organization (owner/admin)."""
+    """Open or close non-member join requests for an organization (owner/admin)."""
     services = get_services()
 
     def operation() -> JsonObject:

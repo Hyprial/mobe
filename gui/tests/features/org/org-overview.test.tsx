@@ -721,7 +721,7 @@ describe('organisation overview page', () => {
 
   it.each([
     ['MEMBERSHIP_NOT_INITIALIZED', 'dispatched', 500, '组织网络尚未就绪', '请检查本机网络连接，确认管理设备在线'],
-    ['ORG_MAILBOX_LIMIT_REACHED', 'dispatched', 409, '账号的邀请和申请信箱已达上限', '关闭「接受申请」'],
+    ['ORG_MAILBOX_LIMIT_REACHED', 'dispatched', 409, '账号的邀请和申请信箱已达上限', '删除不再使用的组织'],
     ['RATE_LIMITED', 'dispatched', 429, '已达到数量限制', '请等待一段时间'],
     ['ORG_ACTION_NOT_AUTHORIZED', 'dispatched', 403, '只有组织所有者', '请换到管理设备'],
     ['IDENTITY_UNBOUND', 'dispatched', 401, '邀请链接未生成', '请先登录'],
@@ -744,7 +744,6 @@ describe('organisation overview page', () => {
     expect(alert).toHaveTextContent(check);
     expect(alert).toHaveTextContent('再点「生成邀请链接」');
     if (code === 'ORG_MAILBOX_LIMIT_REACHED') {
-      expect(alert).toHaveTextContent('不会撤销邀请链接');
       expect(alert).toHaveTextContent('释放名额后');
       expect(port.calls.filter(call => call.method === 'org.request_policy.set')).toHaveLength(0);
     }

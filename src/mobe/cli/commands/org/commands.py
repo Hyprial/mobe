@@ -333,7 +333,7 @@ def org_repair(
 # -- member subcommands (bodies in ``org/member``) ---------------------------
 
 request_policy_app = group(
-    help="Manage whether an organization accepts one-step join requests."
+    help="Manage whether an organization accepts join requests from non-members."
 )
 request_policy_app.command("set")(member_commands.org_request_policy_set)
 
