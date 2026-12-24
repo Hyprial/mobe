@@ -80,9 +80,11 @@ accepts received rows only with the new key; the old key serves only to read the
 already keeps, and is dropped when none of them needs it.
 
 The first key comes from the pinned managing device over a checked connection, not from a
-declaration. When the old private key is lost there is no declaration; the managing device is
+declaration. For now this needs an organization with one valid managing device: with more than one
+no first key is taken, and a key already taken stays in use. When the old private key is lost there is no declaration; the managing device is
 pinned again and the key is taken from it like the first one. Rows of the earlier key are then
-dropped. How a key is received is in
+dropped in the same step that adds the new ones, so a device whose number, join and node keys did
+not change keeps its connections. How a key is received is in
 [signed-roster-v1](../sidecar-tailcat/signed-roster-v1.md).
 
 ## Place in the organization
