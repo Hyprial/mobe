@@ -22,7 +22,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from mobe.kernel import IdempotencySpec, MethodSpec, ipc_errors
+from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
 from ....ports import ConversationsPort
 from ...daemon.declared import (
@@ -34,7 +34,7 @@ from ...daemon.declared import (
     obj,
     text,
 )
-from .. import _HTTP, _IDENTITY, CALLER_ERRORS
+from .. import _HTTP, _IDENTITY, CALLER_ERRORS, REMOVED_REASON
 from ..group_schema import CONVERSATION_ID, TAG, TAGS
 
 OWNER = "daemon.conversations"
@@ -51,9 +51,9 @@ def _params(*optional: str, **properties: object) -> dict:
 NOT_FOUND = domain_error(
     ipc_errors.CONVERSATION_NOT_FOUND, "no readable conversation has this id", conversationId=STRING,
 )
-NOT_MEMBER = domain_error(
-    ipc_errors.CONVERSATION_NOT_MEMBER, "the caller is not a current member of this conversation",
-    conversationId=STRING,
+NOT_MEMBER = MethodError(
+    ipc_errors.CONVERSATION_NOT_MEMBER, obj("reason", conversationId=STRING, reason=REMOVED_REASON),
+    description="the caller is not a current member of this conversation",
 )
 BLOCK_NOT_FOUND_ERROR = domain_error(
     ipc_errors.BLOCK_NOT_FOUND, "this conversation has no block with this id",
