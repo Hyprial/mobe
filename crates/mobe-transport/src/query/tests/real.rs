@@ -85,6 +85,10 @@ impl SessionFactory for RealFactory {
         self.real.close_candidate(session, deadline)
     }
 
+    fn shutdown_workers(&self, deadline: Duration) -> bool {
+        self.real.shutdown_workers(deadline)
+    }
+
     fn share_drops(&self, drops: Arc<CallbackDrops>) {
         self.real.share_drops(drops);
     }
@@ -132,4 +136,41 @@ fn reconfigure_starts_its_close_budget_after_background_recovery() {
     assert!(!factory.real(2).session.is_closed());
     assert_eq!(owner.health().generation, 2);
     owner.close(Some(WAIT)).unwrap();
+}
+
+#[test]
+fn close_without_a_session_stops_shared_workers() {
+    let factory = RealFactory::new();
+    let owner = SessionOwner::with_factory(TransportConfig::default(), factory.clone()).unwrap();
+    factory.fail_next(2);
+    owner.reconfigure(TransportConfig::default()).unwrap_err();
+
+    owner.close(Some(WAIT)).unwrap();
+
+    assert_eq!(factory.real(0).query_pool.status(), [(0, 512)]);
+    assert!(factory.real(0).query_pool.is_shutdown());
+    assert!(factory.real(0).callback_lanes.is_shutdown());
+    assert_eq!(owner.health().state, SessionState::Closed);
+}
+
+#[test]
+fn close_without_a_session_times_out_while_an_old_query_runs() {
+    let factory = RealFactory::new();
+    let owner = SessionOwner::with_factory(TransportConfig::default(), factory.clone()).unwrap();
+    let native = factory.real(0);
+    let held = hold_workers(&native, 1);
+    native.session.close().wait().unwrap();
+    factory.fail_next(2);
+    owner.reconfigure(TransportConfig::default()).unwrap_err();
+
+    assert_eq!(
+        owner.close(Some(Duration::from_millis(50))),
+        Err(TransportError::Timeout)
+    );
+    assert_eq!(owner.health().state, SessionState::Closing);
+
+    held.release_without_reply();
+    owner.close(Some(WAIT)).unwrap();
+    assert_eq!(native.query_pool.status(), [(0, 512)]);
+    assert_eq!(owner.health().state, SessionState::Closed);
 }

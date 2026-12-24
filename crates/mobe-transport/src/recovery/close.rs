@@ -10,7 +10,7 @@ use super::{
     ensure_accepting, ensure_not_closing, lock_poison, rebuild_close_deadline, Inner, SessionOwner,
 };
 use crate::deadline::{lock_before, remaining, TrackedGuard};
-use crate::{SessionState, TransportEvent, TransportResult};
+use crate::{SessionState, TransportError, TransportEvent, TransportResult};
 
 pub(super) const REBUILD_QUERY_DRAIN_BUDGET: Duration = Duration::from_secs(5);
 
@@ -57,6 +57,13 @@ impl SessionOwner {
             *lock_poison(&self.shared.callback_workers_still_running) =
                 opened.session.callback_workers_still_running();
             opened.emit_closed(&self.shared.diagnostics, "transport-close");
+        }
+        if !self
+            .shared
+            .factory
+            .shutdown_workers(end.saturating_duration_since(Instant::now()))
+        {
+            return Err(TransportError::Timeout);
         }
         let mut inner = self.shared.inner.lock_poison();
         inner.replaced_queries.clear();

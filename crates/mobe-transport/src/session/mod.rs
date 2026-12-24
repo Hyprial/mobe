@@ -247,6 +247,10 @@ pub trait SessionFactory: Send + Sync {
         self.close(session, deadline)
     }
 
+    fn shutdown_workers(&self, _deadline: Duration) -> bool {
+        true
+    }
+
     /// Hand every session this factory opens from now on the record of what
     /// the transport dropped. Called once by the transport that owns the
     /// factory, before the first session is opened. A factory that does not
@@ -414,6 +418,25 @@ impl SessionFactory for ZenohSessionFactory {
         deadline: Option<Duration>,
     ) -> TransportResult<()> {
         session.close_for_rebuild(deadline, false)
+    }
+
+    fn shutdown_workers(&self, deadline: Duration) -> bool {
+        let queries_stopped = self
+            .query_pool
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_none_or(|pool| pool.shutdown(deadline));
+        let callbacks_stopped = self
+            .callback_lanes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_none_or(|lanes| {
+                let _ = lanes.shutdown(deadline);
+                true
+            });
+        queries_stopped && callbacks_stopped
     }
 }
 
