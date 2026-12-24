@@ -114,16 +114,14 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         """Return the exact local transport identities claimed by an alias.
 
         Both message short-name resolution and P2 admission consume this one
-        projection, so a desired-state-only streaming harness cannot resolve
+        projection, so an Agent known only by its saved launch cannot resolve
         successfully and then be rejected by a narrower registry-only view.
         """
 
         candidates: set[str] = set()
-        from mobe.core.runtime.harness import is_streaming_spec
-
         state = self.desired_state.load()
         for spec in state.harnesses:
-            if is_streaming_spec(spec) and target in (spec.name, spec.nickname):
+            if target in (spec.name, spec.nickname):
                 candidates.add(self._canonical_harness_uri(spec.name, spec))
         agent = self.agents.get(target)
         if agent is not None:
