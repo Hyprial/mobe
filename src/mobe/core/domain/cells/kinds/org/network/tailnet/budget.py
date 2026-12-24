@@ -2,8 +2,9 @@
 
 Inside it, waiting for a missing seat (``not-a-member`` / ``not-invited``) has
 its own shorter limit, ``SEAT_WAIT_SECONDS``.  One limit covers every space of
-the join and starts at the first such refusal; twice the latest seat measured
-in real rejoins (7.9 s), so a person who has no seat is told soon.
+the join and starts at the first such refusal.  A seat came within 7.9 s in ten
+real rejoins on one machine; real networks are slower, and a refusal that comes
+too early costs the user a new invitation and a new data directory.
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ from typing import Any, Protocol, TypeVar
 
 from mobe.kernel import MEMBERSHIP_BUDGETS, ipc_errors
 
-SEAT_WAIT_SECONDS = 16.0
+SEAT_WAIT_SECONDS = 30.0
 
 
 class Refusal(Protocol):

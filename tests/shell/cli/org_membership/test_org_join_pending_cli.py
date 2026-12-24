@@ -623,7 +623,7 @@ def test_verified_join_retries_daemon_restoring_on_join_and_refused_join_counts_
     assert json.loads(result.stdout) == {"ok": True, **JOINED}
     assert seen.sleeps == [0.25, 0.25]
     assert len(seen.joins) == 3
-    expected_first = f"正在加入组织；可能要等组织所有者确认，最多约 {MEMBERSHIP_BUDGETS['join-cli'].seconds:g} 秒。"
+    expected_first = f"正在加入组织；正在等组织所有者的设备确认，最多约 {MEMBERSHIP_BUDGETS['join-cli'].seconds:g} 秒。"
     assert result.stderr.count(expected_first) == 1
     assert expected_first not in result.stdout
 

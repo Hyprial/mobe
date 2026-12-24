@@ -207,7 +207,7 @@ def test_rejoin_truly_no_seat_times_out_at_limit_and_leaves_home_unusable(
         assert caught.value.code == "not-a-member"
         assert caught.value.data["reason"] == "not-invited"
         assert caught.value.data["spaceId"] == directory
-        assert sum(waits) == pytest.approx(16.0)
+        assert sum(waits) == pytest.approx(30.0)
         assert invitee.runtime.facade.spaces() == ()
         assert invitee.service.list()["orgs"] == []
 
@@ -418,7 +418,7 @@ def test_rejoin_acl_timeout_resumes_and_succeeds_with_same_link_and_home(
         assert caught.value.code == "not-a-member"
         assert caught.value.data["reason"] == "not-invited"
         assert caught.value.data["spaceId"] == acl
-        assert sum(waits) == pytest.approx(16.0)
+        assert sum(waits) == pytest.approx(30.0)
 
         parsed = decode_invite(owner_org.link)
         token_id = hashlib.sha256(parsed.token.encode("utf-8")).hexdigest()

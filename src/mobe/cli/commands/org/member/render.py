@@ -125,7 +125,7 @@ def _announce_join(seconds: float, *, json_output: bool) -> None:
 def _announce_verified_join(
     _seconds: float, *, json_output: bool, limit_seconds: float
 ) -> None:
-    message = f"正在加入组织；可能要等组织所有者确认，最多约 {limit_seconds:g} 秒。"
+    message = f"正在加入组织；正在等组织所有者的设备确认，最多约 {limit_seconds:g} 秒。"
     progress("org-join", message, json_output=json_output, detail=message)
 
 

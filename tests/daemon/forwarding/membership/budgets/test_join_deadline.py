@@ -272,8 +272,7 @@ def test_join_reconciliation_waits_for_missing_seat(monkeypatch, details):
     error = OrgFsError("not-a-member", details)
     service, calls, waits = _retry_service(monkeypatch, [error, error, None])
     service._join_with_retry("directory", await_reconciliation=True)
-    after = 15.5 if details == {"reason": "not-invited"} else 29.5
-    assert calls == [("directory", 30), ("directory", after), ("directory", after - 0.5)]
+    assert calls == [("directory", 30), ("directory", 29.5), ("directory", 29)]
     assert waits == [0.5, 0.5]
 
 
@@ -344,22 +343,24 @@ def _join_incomplete(*, cleanup):
 
 def test_seat_that_arrives_after_eight_seconds_is_joined(monkeypatch):
     service, calls, waits = _retry_service(monkeypatch, [_not_invited()] * 16 + [None])
+    service._join_timeout_seconds = 45
     service._join_with_retry("directory", await_reconciliation=True)
     assert sum(waits) == 8.0
-    assert calls[:2] == [("directory", 30), ("directory", 15.5)]
+    assert calls[:2] == [("directory", 45), ("directory", 29.5)]
 
 
-def test_missing_seat_is_refused_after_sixteen_seconds_with_the_real_reason(monkeypatch):
+def test_missing_seat_is_refused_after_thirty_seconds_with_the_real_reason(monkeypatch):
     error = _not_invited()
     service, calls, waits = _retry_service(monkeypatch, [error] * 100)
+    service._join_timeout_seconds = 45
     with pytest.raises(OrgFsError) as caught:
         service._join_with_retry("directory", await_reconciliation=True)
     assert caught.value is error
-    assert sum(waits) == 16.0
-    assert len(calls) == 32
+    assert sum(waits) == 30.0
+    assert len(calls) == 60
 
 
-@pytest.mark.parametrize("directory_refusals", [12, 31])
+@pytest.mark.parametrize("directory_refusals", [40, 59])
 def test_both_spaces_share_one_seat_limit(monkeypatch, directory_refusals):
     error = _not_invited("acl")
     outcomes = [_not_invited()] * directory_refusals + [None] + [error] * 100
@@ -368,7 +369,7 @@ def test_both_spaces_share_one_seat_limit(monkeypatch, directory_refusals):
     with pytest.raises(OrgFsError) as caught:
         service._join_with_retry("acl", await_reconciliation=True)
     assert caught.value is error
-    assert sum(waits) == 16.0
+    assert sum(waits) == 30.0
     assert calls[directory_refusals + 1] == ("acl", 30)
 
 
@@ -376,10 +377,11 @@ def test_both_spaces_share_one_seat_limit(monkeypatch, directory_refusals):
 def test_first_join_keeps_the_space_limit(monkeypatch, details):
     error = OrgFsError("not-a-member", details)
     service, _calls, waits = _retry_service(monkeypatch, [error] * 100)
+    service._join_timeout_seconds = 45
     with pytest.raises(OrgFsError) as caught:
         service._join_with_retry("directory", await_reconciliation=True)
     assert caught.value is error
-    assert sum(waits) == 30.0
+    assert sum(waits) == 45.0
 
 
 def test_cleanup_of_the_refused_attempt_is_waited_out(monkeypatch):
@@ -393,10 +395,11 @@ def test_cleanup_of_the_refused_attempt_is_waited_out(monkeypatch):
 def test_cleanup_that_outlasts_the_limit_reports_not_invited(monkeypatch):
     error = _not_invited()
     service, _calls, waits = _retry_service(monkeypatch, [error] + [_join_incomplete(cleanup=True)] * 100)
+    service._join_timeout_seconds = 45
     with pytest.raises(OrgFsError) as caught:
         service._join_with_retry("directory", await_reconciliation=True)
     assert caught.value is error
-    assert sum(waits) == 16.0
+    assert sum(waits) == 30.0
 
 
 @pytest.mark.parametrize(
