@@ -94,7 +94,7 @@ def test_p2_sdk_claude_refuses_legacy_home_deepseek_auth(tmp_path: Path) -> None
             json.dumps({"deepseek": {"type": "api_key", "key": "legacy-bait"}}),
             encoding="utf-8",
         )
-        with pytest.raises(ModelProviderError, match="agent-owned DEEPSEEK_API_KEY"):
+        with pytest.raises(ModelProviderError, match="Choose a Magpie model"):
             IsolatedAgentSdkClient(
                 HarnessLaunchSpec(
                     harness="claude",

@@ -48,8 +48,8 @@ def test_pi_skill_uses_a_bounded_approved_project(tmp_path):
 def test_missing_agent_owned_key_is_blocked():
     runner = load_runner()
     assert runner.start_failure_status(
-        "provider 'deepseek' requires an agent-owned DEEPSEEK_API_KEY; "
-        "agent-home P2 never falls back to Pi auth under HOME"
+        "provider 'deepseek' needs an API key, and mobe does not pass keys to an "
+        "Agent in a terminal."
     ) == "BLOCKED"
 
 

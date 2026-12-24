@@ -201,7 +201,7 @@ def test_pi_provider_environment_refuses_a_secretless_config_default_launch(
         environment = complete.environment.for_exec()
         assert "DEEPSEEK_API_KEY" not in environment
         with pytest.raises(
-            AgentProviderCredentialMissing, match="agent-owned DEEPSEEK_API_KEY"
+            AgentProviderCredentialMissing, match="Choose a Magpie model"
         ):
             pi_provider_environment(
                 replace(_deepseek_spec(cwd), model_provider=None, model=None),
@@ -376,7 +376,7 @@ def test_pi_provider_environment_allows_the_legacy_home_fallback_only_on_legacy(
     )
     assert legacy == {"DEEPSEEK_API_KEY": SENTINEL_KEY}
     # The same operator key must NOT be reachable for a P2 launch.
-    with pytest.raises(Exception, match="agent-owned DEEPSEEK_API_KEY"):
+    with pytest.raises(Exception, match="Choose a Magpie model"):
         pi_provider_environment(
             spec,
             {"HOME": str(operator_home)},

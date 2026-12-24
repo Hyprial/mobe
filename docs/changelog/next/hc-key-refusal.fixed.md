@@ -1,1 +1,2 @@
 - 带有模型 Key 或服务秘钥的 Agent 不能在终端里启动。拒绝的提示现在写明原因和下一步：要撤掉哪几项，以及改用 Magpie 模型还是程序自己的登录（#PRNUM）。
+- 选了 DeepSeek 却没有 Key 时，提示不再让人去给 Agent 配 Key（配了也会被终端启动拒绝），改为选 Magpie 模型，并去掉 `--provider` 和 `--model` 再启动；Pi 还可以用自己的登录（#PRNUM）。

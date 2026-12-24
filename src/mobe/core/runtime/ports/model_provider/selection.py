@@ -6,6 +6,12 @@
 # - Preserves all retired model refusals, DeepSeek context window defaults
 #   (1,048,576 / 200,000), endpoint env overrides, and Codex/Claude/Pi/Agy
 #   provider translations byte-for-byte.
+# - DeepSeek without a key (2026-12-24): the refusals no longer ask for a key,
+#   because a terminal start with a key is refused too.  They name a Magpie model
+#   and say to drop --provider and --model, since a start with a Magpie model
+#   refuses those.  Codex and Claude have no DeepSeek sign-in of their own; Pi
+#   has one, so only its text names it.  "API key" stays in the text: the
+#   end-to-end runners read it as a missing prerequisite, not as a failure.
 """Harness-local model-provider selection without persisting credentials."""
 
 from __future__ import annotations
@@ -265,6 +271,13 @@ def validate_model_selection(
     return encoded_args
 
 
+_DEEPSEEK_WITHOUT_KEY = (
+    "provider 'deepseek' needs an API key, and mobe does not pass keys to an "
+    "Agent in a terminal. Choose a Magpie model for this Agent, then start it "
+    "again without --provider and --model."
+)
+
+
 def _pi_auth_key(root: Path, provider: str = DEEPSEEK_PROVIDER) -> str | None:
     """The API key for ``provider`` in one Pi native root, or None."""
 
@@ -286,19 +299,13 @@ def require_deepseek_key(
     if key:
         return key
     if not allow_legacy_home_fallback:
-        raise AgentProviderCredentialMissing(
-            "provider 'deepseek' requires an agent-owned DEEPSEEK_API_KEY; "
-            "agent-home P2 never falls back to Pi auth under HOME"
-        )
+        raise AgentProviderCredentialMissing(_DEEPSEEK_WITHOUT_KEY)
     home = Path(environment.get("HOME") or Path.home())
     for root in (home / ".pi" / "agent", home / "my-pi-setup" / "agent"):
         stored = _pi_auth_key(root)
         if stored:
             return stored
-    raise ModelProviderError(
-        "provider 'deepseek' requires DEEPSEEK_API_KEY or a deepseek API-key "
-        "entry in Pi's auth.json"
-    )
+    raise ModelProviderError(_DEEPSEEK_WITHOUT_KEY)
 
 
 def _pi_settings_defaults(root: Path) -> dict[str, str]:
@@ -378,10 +385,9 @@ def pi_provider_environment(
             key = ""
     if not key:
         raise AgentProviderCredentialMissing(
-            "provider 'deepseek' requires an agent-owned DEEPSEEK_API_KEY; "
-            "grant one with 'mobe agent secret grant <agent> ... "
-            "--environment-name DEEPSEEK_API_KEY' before starting pi, then "
-            "restart and unblock the agent"
+            f"{_DEEPSEEK_WITHOUT_KEY} Or use Pi's own sign-in: sign in to "
+            "DeepSeek in Pi on this computer, run 'mobe agent provider login pi "
+            f"--actor {spec.name}', and start the Agent again."
         )
     result = {DEEPSEEK_API_KEY_ENV: key}
     base_url = environment.get(OPENAI_BASE_URL_ENV, "").strip()

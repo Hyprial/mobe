@@ -112,7 +112,7 @@ def test_p2_codex_never_falls_back_to_pi_auth_in_the_tool_home(
         encoding="utf-8",
     )
 
-    with pytest.raises(ModelProviderError, match="agent-owned DEEPSEEK_API_KEY"):
+    with pytest.raises(ModelProviderError, match="Choose a Magpie model"):
         codex_provider_configuration(
             spec("codex"),
             {"HOME": str(tmp_path), "CODEX_HOME": str(tmp_path / "codex")},
@@ -130,7 +130,7 @@ def test_p2_claude_never_falls_back_to_pi_auth_in_the_tool_home(
         encoding="utf-8",
     )
 
-    with pytest.raises(ModelProviderError, match="agent-owned DEEPSEEK_API_KEY"):
+    with pytest.raises(ModelProviderError, match="Choose a Magpie model"):
         claude_provider_environment(
             spec("claude"),
             {"HOME": str(tmp_path), "CLAUDE_CONFIG_DIR": str(tmp_path / "claude")},
@@ -139,7 +139,7 @@ def test_p2_claude_never_falls_back_to_pi_auth_in_the_tool_home(
 
 
 def test_deepseek_key_missing_error_never_contains_a_secret(tmp_path: Path) -> None:
-    with pytest.raises(ModelProviderError, match="requires DEEPSEEK_API_KEY") as raised:
+    with pytest.raises(ModelProviderError, match="Choose a Magpie model") as raised:
         require_deepseek_key({"HOME": str(tmp_path)})
     assert KEY not in str(raised.value)
 
