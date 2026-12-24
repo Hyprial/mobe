@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 import time
 from typing import Any, Callable
+import uuid
 
 from mobe.core.app.daemon_wiring.onboarding.org_mailbox import OrgRequestAdmission
 from mobe.core.domain.cells.kinds.org.cell_actor.registry import close_org_cell_actors
@@ -227,6 +228,7 @@ class Home:
 
     def restart(self) -> None:
         self.power.armed = None
+        upkeep._RUN = uuid.uuid4().hex
         close_org_cell_actors(self.app)
         self.app._org_cell_actors_closed = False
         self.app.__dict__.pop("_public_addresses", None)

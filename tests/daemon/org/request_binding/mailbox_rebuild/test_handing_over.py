@@ -8,11 +8,12 @@ from typing import Any
 import pytest
 
 from mobe.core.domain.cells.kinds.org.network.authorities import install_policy, update_policy
+from mobe.core.domain.cells.kinds.org.network.request import read_private_mailbox
 from mobe.core.domain.cells.kinds.org.network.request.address import OrgAddressV2, encode_address_v2
 from mobe.core.domain.cells.kinds.org.network.request.invitations import upkeep
 from mobe.core.domain.cells.kinds.org.network.request.scheduling.targets import scheduled_mailboxes
 from mobe.core.domain.cells.kinds.user.interface import MailboxUnavailable
-from mobe.identity import ORG_META_DOC, OrgRegistryUnavailable
+from mobe.identity import ORG_META_DOC, MailboxNotFound, OrgRegistryUnavailable
 from tests.daemon.org.request_binding.test_worker_same_account import MAILBOX_ID
 from tests.support.tailnet_membership import key
 
@@ -357,7 +358,7 @@ def test_the_mailbox_of_a_deleted_organization_closes_without_the_check(home: Ho
 def test_our_own_replaced_mailbox_is_released_once_the_new_address_is_registered(home: Home) -> None:
     home.publish_from_another_device(MAILBOX_ID)
     home.registry.names[home.space] = _address(home, MAILBOX_ID)
-    home.issuer.open.discard(MAILBOX_ID)
+    home.issuer.damage_credential(MAILBOX_ID)
 
     home.drive()
 
@@ -370,7 +371,7 @@ def test_our_own_replaced_mailbox_is_released_once_the_new_address_is_registered
     home.drive()
 
     assert not home.issuer.credential(MAILBOX_ID).exists()
-    home.assert_receives()
+    home.assert_receives(unreachable=frozenset({MAILBOX_ID}))
 
 
 def test_an_organization_deleted_during_the_last_check_still_closes_its_mailbox(home: Home) -> None:
@@ -391,3 +392,133 @@ def test_an_organization_deleted_during_the_last_check_still_closes_its_mailbox(
     assert deletions == [home.space]
     assert MAILBOX_ID not in home.issuer.open
     assert not upkeep.releasing(home.path, MAILBOX_ID)
+
+
+def _answered_then_released(home: Home, request: str) -> None:
+    home._upkeep()
+    _assert_kept(home)
+    home.poll()
+    assert home.answer(request) is not None
+    home.restart()
+    home.drive()
+    _assert_released(home)
+
+
+def _close_fails(home: Home, patched: pytest.MonkeyPatch, *, closed: bool = False) -> list[str]:
+    """Let every close time out, after the issuer did close the mailbox with ``closed``; return the attempts."""
+
+    asked = []
+
+    def close_mailbox(mailbox_id: str, **_: Any) -> None:
+        asked.append(mailbox_id)
+        if closed:
+            home.issuer.open.discard(mailbox_id)
+        raise MailboxUnavailable("timeout")
+
+    patched.setattr(home.issuer, "close_mailbox", close_mailbox)
+    return asked
+
+
+@pytest.mark.parametrize("closing", ["background", "making-room"])
+def test_a_mailbox_whose_close_failed_is_served_again(
+    home: Home, monkeypatch: pytest.MonkeyPatch, closing: str,
+) -> None:
+    _mark_for_release(home)
+    with monkeypatch.context() as patched:
+        asked = _close_fails(home, patched)
+        if closing == "background":
+            home._upkeep()
+        else:
+            ports = home.app._request_mailbox_ports
+            assert upkeep.reclaim_one(home.path, ports, home.app._log, int(time.time() * 1000)) is False
+    assert asked == [MAILBOX_ID]
+    assert [event for _, event, _ in home.app.events].count("org.org.mailbox.release_failed") == 1
+    _assert_kept(home)
+
+    _answered_then_released(home, home.ask(MAILBOX_ID))
+
+
+@pytest.mark.parametrize("registry", ["names-another", "names-it", "unreadable"])
+@pytest.mark.parametrize("answer", [410, 404])
+def test_a_close_that_timed_out_after_it_worked_settles_with_the_next_poll(
+    home: Home, monkeypatch: pytest.MonkeyPatch, answer: int, registry: str,
+) -> None:
+    _mark_for_release(home)
+    with monkeypatch.context() as patched:
+        asked = _close_fails(home, patched, closed=True)
+        home._upkeep()
+    assert asked == [MAILBOX_ID]
+    assert not upkeep.releasing(home.path, MAILBOX_ID)
+    if registry == "names-it":
+        home.registry.names[home.space] = _address(home, MAILBOX_ID)
+    elif registry == "unreadable":
+        home.registry.fault = OrgRegistryUnavailable("server-error")
+    calls, listing, close = [], home.issuer.list_requests, home.issuer.close_mailbox
+
+    def list_requests(mailbox_id: str, **options: Any) -> Any:
+        calls.append(("list", mailbox_id))
+        if answer == 404 and mailbox_id not in home.issuer.open:
+            raise MailboxNotFound("mailbox-not-found", remote_error="mailbox_not_found")
+        return listing(mailbox_id, **options)
+
+    def close_mailbox(mailbox_id: str, **options: Any) -> None:
+        calls.append(("close", mailbox_id))
+        close(mailbox_id, **options)
+
+    monkeypatch.setattr(home.issuer, "list_requests", list_requests)
+    monkeypatch.setattr(home.issuer, "close_mailbox", close_mailbox)
+
+    home.poll()
+
+    assert calls == [("list", MAILBOX_ID)]
+    _assert_released(home)
+    record = read_private_mailbox(home.path, home.space)
+    assert record is not None and record["state"] == "closed"
+    home.drive()
+    home.restart()
+    home.drive()
+    assert calls == [("list", MAILBOX_ID)]
+    _assert_released(home)
+
+
+@pytest.mark.parametrize("left", ["by-an-earlier-run", "long-ago", "in-the-future", "without-a-time"])
+def test_a_marker_left_from_before_does_not_close_the_mailbox(home: Home, left: str) -> None:
+    _mark_for_release(home)
+    request = home.ask(MAILBOX_ID)
+    if left == "by-an-earlier-run":
+        home.restart()
+    else:
+        path = upkeep._marker_path(home.path, MAILBOX_ID)
+        row = json.loads(path.read_text(encoding="utf-8"))
+        row.pop("markedAtMs", None)
+        if left != "without-a-time":
+            hours = -1 if left == "long-ago" else 1
+            row["markedAtMs"] = int(time.time() * 1000) + hours * 3_600_000
+        path.write_text(json.dumps(row), encoding="utf-8")
+
+    _answered_then_released(home, request)
+
+
+@pytest.mark.parametrize("kind", ["deleted-organization", "invitations"])
+def test_other_markers_outlive_a_failed_close_and_a_restart(
+    home: Home, monkeypatch: pytest.MonkeyPatch, kind: str,
+) -> None:
+    if kind == "invitations":
+        box = "mbx-invitations"
+        home.issuer.adopt(box, upkeep.INVITE_PREFIX + home.space)
+        upkeep._mark(home.path, home.space, box)
+    else:
+        box = MAILBOX_ID
+        home.fs.write_text(home.space, ORG_META_DOC, json.dumps({**home.meta(), "state": "deleted"}))
+        upkeep.mark_deleted_org(home.path, home.space)
+    with monkeypatch.context() as patched:
+        asked = _close_fails(home, patched)
+        home._upkeep()
+    assert asked == [box]
+    assert upkeep.releasing(home.path, box)
+
+    home.restart()
+    home._upkeep()
+
+    assert box not in home.issuer.open
+    assert not upkeep.releasing(home.path, box)
