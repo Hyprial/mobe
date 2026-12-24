@@ -30,6 +30,8 @@ ANSWER_POLL_SECONDS = 0.1
 class PairedCallExpired(ipc_errors.IpcTimeoutError):
     """The declared time is over; the call may still be carried out."""
 
+    CODE = ipc_errors.IPC_TIMEOUT
+
 
 class PairedPeerGone(ConnectionAbortedError):
     """The app closed its connection before the answer; the call goes on."""
