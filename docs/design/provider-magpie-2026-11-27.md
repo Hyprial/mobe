@@ -1,6 +1,6 @@
 # Provider 登录与密钥管理交给 Magpie（设计已定稿，待前置 PR 合入）
 
-当前状态：部分实现（#165 的网关连接、#233 的账号管理。第 4、19 条中 GUI 自动读取时的注册和启动由[后续设计](../reference/decisions.md#d-magpie-service-consent)局部取代。#1865 已实现该例外。第 6、7、13、20 条由 [2026-12-25 的修订](#own-sign-in)局部取代，未实现，由 #2712 跟踪。第 22 条由 [teleport 改造](../reference/decisions.md#d-teleport-cell-move)局部取代。）
+当前状态：部分实现（#165 的网关连接、#233 的账号管理。第 4、19 条中 GUI 自动读取时的注册和启动由[后续设计](../reference/decisions.md#d-magpie-service-consent)局部取代。#1865 已实现该例外。第 6、7、13、18、20 条由 [2026-12-25 的修订](#own-sign-in)局部取代（[决策索引](../reference/decisions.md#d-agent-own-sign-in)），未实现，由 #2712 跟踪。第 22 条由 [teleport 改造](../reference/decisions.md#d-teleport-cell-move)局部取代。）
 
 以下保留 2026-11-27 负责人确认的二十二条原始设计及当时的前置条件。
 
@@ -29,7 +29,7 @@
 15. PR #84、#85、#86 不在原分支上改，第 10 条留下的选择定为另开 PR 取代。前六个 PR 合入后，本线从 `dev` 另开新 PR，按 daemon、CLI、GUI 的顺序切片，三个旧 PR 里能用的部分摘过来。新 PR 合入后关闭这三个旧 PR，并在 PR #71 里记下取代它们的提交。
 16. daemon 级 provider 登录设计（PR #68）不合入，由本文取代。该 PR 已于 2026-11-27 关闭，分支保留。
 17. 本线只交付 macOS 和 Linux。Windows 上 daemon 检测不到可用的 Magpie 时返回明确的错误，mobe 不替 Magpie 做后台服务或文件权限的替代实现。这一缺口随实现一起登记为已知问题，等 Magpie 在 Windows 上有后台服务形态并能保护自己的文件后再做。在此之前，Windows 上的 agent 调不了模型。
-18. 启动 harness 时 daemon 不调用 `magpie <harness>`。daemon 在每个 agent 自己的私有目录和启动环境里写入网关地址、绑定的模型 ID 和占位符，harness 直接连本机网关。用户自己的全局 harness 配置不被改动。各 harness 的网关配置写法由 mobe 维护。这不意味着 mobe 另起一个 Magpie：网关仍是第 4 条所说的用户自己的那一个。
+18. （[已局部取代](#own-sign-in)）启动 harness 时 daemon 不调用 `magpie <harness>`。daemon 在每个 agent 自己的私有目录和启动环境里写入网关地址、绑定的模型 ID 和占位符，harness 直接连本机网关。用户自己的全局 harness 配置不被改动。各 harness 的网关配置写法由 mobe 维护。这不意味着 mobe 另起一个 Magpie：网关仍是第 4 条所说的用户自己的那一个。
 19. Magpie 已安装但网关没有运行时，daemon 用 Magpie 自己的后台服务启动它：已有服务就启动，没有就先安装服务再启动。这个进程属于用户的 Magpie，mobe 退出后继续运行。mobe 不监督它，也不把网关作为自己的子进程。
 20. （[已局部取代](#own-sign-in)）原有各 harness 的登录方式、原生凭据读取、原生凭据与显式认证的互斥检查以及按 agent 保存原生登录材料，全部随本线实现删除。新的启动路径统一只把 agent 指向 Magpie 网关，不保留按 harness 的旧登录兼容分支。旧凭据如何重新录入 Magpie 只写迁移文档；daemon 不自动读取、复制或删除旧文件，也不把旧文件交给 harness 使用。
 21. 删除 mobe 对 harness 子进程的上游代理管理能力：`workerProxy.*` 配置项及启动时的上游代理注入一并删除，访问上游模型的代理由 Magpie 自己的运行环境负责。启动 harness 时，daemon 只在子进程的 `NO_PROXY` 和 `no_proxy` 中确保包含本机 Magpie 网关地址与回环主机名（`127.0.0.1`、`localhost`、`::1`），防止子进程继承外部代理时把发往本机网关的请求误送到外部代理。
@@ -39,21 +39,46 @@
 
 ## 1a. <a id="own-sign-in"></a>修订（2026-12-25，#2810）
 
-负责人原话「同意」，问题是：「你同意指定了模型的 Agent 走 Magpie，没指定的由程序自己登录，mobe 不再保存登录文件吗？」（t1rd 转达）
+### 负责人定的
 
-| Agent | 登录在哪里 |
+原话「同意」，问题是：「你同意指定了模型的 Agent 走 Magpie，没指定的由程序自己登录，mobe 不再保存登录文件吗？」（t1rd 转达）
+
+| Agent | 登录走哪里 |
 |---|---|
 | 指定了模型 | Magpie。只拿网关地址、模型 ID 和占位符，和原设计一样 |
-| 没指定模型 | 程序自己登录，写进该 Agent 自己的目录。mobe 只在启动时把目录告诉程序 |
+| 没指定模型 | 程序自己登录 |
 
-- 取代第 6、13、20 条里「订阅登录一律经 Magpie」「启动时只指向网关」两点。`mobe provider login` 仍管 Magpie 里的账号。
-- 第 7 条的「没有 Magpie 就无法调用模型」只适用于指定了模型的 Agent。mobe 不保存模型 Key 不变。
-- 不变的：`agent.provider.login`、`agent.provider.logout`、`agent.provider.default` 移除；mobe 不读取、复制、保存或删除登录文件。
+### 由此推出的做法
+
+以下是推论，不是负责人原话。
+
+- 没指定模型的 Agent，登录写进它自己的目录。mobe 只在启动时把目录告诉程序。
+- 没指定模型的 Agent 不写网关地址、模型 ID 和占位符，否则会盖掉程序自己的登录。
 - 启动前不再因为没有登录文件而拒绝启动，否则用户没有机会在程序里登录。
-- 以前存在 Agent 目录里的登录文件留在原处。那就是程序自己的目录，程序还会用到它。
+- 以前存在 Agent 目录里的登录文件留在原处，程序会继续用。
+- mobe 不读取、复制、保存或删除登录文件。唯一的例外是 [teleport](agent-teleport-rebuild-2026-12-24.md)：迁移成功后删除源设备上的整个副本，登录文件也在其中。
 
-已实测：Linux 上 `codex login --with-api-key`（codex-cli 0.177.3，假 key）只写 `CODEX_HOME/auth.json`，权限 0600，用户主目录没有新文件。
-未实测：Codex 的浏览器登录，Claude 和 Pi 在终端里的 `/login`，以及 macOS（Claude 可能用钥匙串）。实现 #2712 前先测。
+### 取代了原来的哪几条
+
+| 条 | 取代的部分 |
+|---|---|
+| 6、13 | 「订阅登录一律经 Magpie」。`mobe provider login` 仍管 Magpie 里的账号 |
+| 7 | 「没有 Magpie 就无法调用模型」只适用于指定了模型的 Agent。mobe 不保存模型 Key 不变 |
+| 18 | 「给每个 agent 写入网关配置」只适用于指定了模型的 Agent |
+| 20 | 「启动路径统一只指向网关」只适用于指定了模型的 Agent；「不把旧文件交给 harness 使用」不再成立 |
+
+第 6 条里移除 `agent.provider.login`、`agent.provider.logout`、`agent.provider.default` 不变。
+
+### 验证情况
+
+| 程序 | 是否写进 Agent 自己的目录 |
+|---|---|
+| Codex，`codex login --with-api-key` | 已实测（Linux，codex-cli 0.177.3，假 key）：只写 `CODEX_HOME/auth.json`，权限 0600，用户主目录没有新文件 |
+| Codex，浏览器登录 | 待验证 |
+| Claude、Pi，终端里的 `/login` | 待验证 |
+| macOS，全部程序 | 待验证。如果登录存进系统钥匙串，还要确认不同 Agent 会不会共用同一份 |
+
+实现 #2712 前先测完。
 
 ## 2. 实现前待核实项
 
