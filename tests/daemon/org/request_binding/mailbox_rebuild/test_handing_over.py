@@ -329,3 +329,19 @@ def test_our_own_replaced_mailbox_is_released_once_the_new_address_is_registered
 
     assert not home.issuer.credential(MAILBOX_ID).exists()
     home.assert_receives()
+
+
+def test_an_organization_deleted_during_the_last_check_still_closes_its_mailbox(home: Home) -> None:
+    _mark_for_release(home)
+    home.registry.names[home.space] = _address(home, MAILBOX_ID)
+
+    def deleted() -> None:
+        home.fs.write_text(home.space, ORG_META_DOC, json.dumps({**home.meta(), "state": "deleted"}))
+        upkeep.mark_deleted_org(home.path, home.space)
+
+    home.registry.after_read = deleted
+
+    home._upkeep()
+
+    assert MAILBOX_ID not in home.issuer.open
+    assert not upkeep.releasing(home.path, MAILBOX_ID)
