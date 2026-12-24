@@ -14,7 +14,8 @@
 # - Shutdown and logout invalidate queued and in-flight calls immediately via
 #   ``cancel_event`` and account-generation checks.
 # - The switch and an existing seat are checked again immediately before every
-#   approval is sent (2026-12-24, ``invitations/delivery.py``).
+#   approval is sent, and so is the expiry of its credential; an expired one is
+#   issued again (2026-12-24, ``invitations/delivery.py``).
 # - Missing ``ports.precheck`` always fails closed (deferred, zero issuance).
 # - BetterAuth v1.1 enforces uniqueness over live (pending+replied) requests
 #   and ends delivered replies in ``completed``.  Authority keeps only
@@ -60,7 +61,7 @@ from .invitations.upkeep import (
     mailbox_upkeep,
     maintain_public_address,
 )
-from .invitations.delivery import DEFER, delivery_refusal
+from .invitations.delivery import DEFER, delivery_refusal, renewed_attempt
 from .policy import read_accept_requests
 from .scheduling import DEFAULT_GAP_SECONDS, MailboxKey, MailboxWork
 from .scheduling.loop import run_worker, same_account_relogin
@@ -178,7 +179,7 @@ def _request_record(
     operation_id: str = "", sub: str = "", preferred_username: str = "", device_public_key: str = "",
     reply_ciphertext: str | None = None, grant_expires_at_ms: int | None = None,
     error_code: str | None = None, retry_after_ms: int | None = None,
-    existing_member: bool = False,
+    existing_member: bool = False, attempt: int = 0,
 ) -> dict[str, Any]:
     record: dict[str, Any] = {
         "spaceId": space_id, "mailboxId": mailbox_id, "requestId": request_id,
@@ -191,6 +192,8 @@ def _request_record(
     }
     if existing_member:
         record["existingMember"] = True
+    if attempt:
+        record["attempt"] = attempt
     return record
 
 
@@ -212,19 +215,22 @@ def _process_one_item(
             generation_reader=generation_reader, cancel_event=cancel_event,
         )
 
-    def send_checked(record: dict[str, Any]) -> str:
+    def held_back(record: dict[str, Any]) -> str | None:
         refusal = delivery_refusal(
             record, home=home, fs=fs, space_id=space_id, tailnet_id=tailnet_id,
             invitation_only=target.invitation_only, ports=ports, log=log,
         )
-        if refusal == DEFER:
-            return "deferred"
-        if refusal:
-            return reject(
-                refusal, sub=str(record.get("sub", "")),
-                preferred_username=str(record.get("preferredUsername", "")),
-                device_public_key=str(record.get("devicePublicKey", "")),
-            )
+        if refusal is None or refusal == DEFER:
+            return refusal
+        return reject(
+            refusal, sub=str(record.get("sub", "")),
+            preferred_username=str(record.get("preferredUsername", "")),
+            device_public_key=str(record.get("devicePublicKey", "")),
+        )
+
+    def send_checked(record: dict[str, Any]) -> str:
+        if outcome := held_back(record):
+            return outcome
         if not send_reply(record):
             return "deferred"
         return "approved" if record["decision"] in {"approve", "approved"} else "rejected"
@@ -263,6 +269,7 @@ def _process_one_item(
         if not target.active(home, space_id, now_ms):
             return "deferred"
         existing = read_request_record(home, space_id, mailbox_id, item.request_id)
+        renewal = None if existing is None else renewed_attempt(home, space_id, existing, now_ms)
     if existing is not None:
         if existing["state"] == "replied":
             return "skipped"
@@ -270,8 +277,10 @@ def _process_one_item(
             return reject(ipc_errors.REQUEST_EXPIRED)
         if existing["state"] == "issued" and not _has_valid_device_binding(existing):
             return reject(ipc_errors.INVALID_REQUEST)
-        if existing["state"] in {"issued", "rejected"}:
+        if existing["state"] in {"issued", "rejected"} and renewal is None:
             return send_checked(existing)
+        if renewal is not None and (outcome := held_back(existing)):
+            return outcome
     if not isinstance(item.request_jwt, str) or not item.request_jwt.strip():
         return "deferred"
 
@@ -335,14 +344,18 @@ def _process_one_item(
             return reject(proof)
         invitation = InvitationProof(item.nonce, proof)
 
-    operation_id = deterministic_operation_id(space_id, mailbox_id, item.request_id)
     with mailbox_space_lock(home, space_id):
         if not target.active(home, space_id, now_ms):
             return "deferred"
         existing = read_request_record(home, space_id, mailbox_id, item.request_id)
-        if existing is not None and existing["state"] == "issuing":
-            operation_id = str(existing["operationId"])
-    if existing is not None and existing["state"] == "issuing" and (
+        renewal = None if existing is None else renewed_attempt(home, space_id, existing, now_ms)
+    resuming = existing is not None and existing["state"] == "issuing" and renewal is None
+    attempt = int(existing.get("attempt", 0)) if resuming else renewal or 0
+    operation_id = (
+        str(existing["operationId"]) if resuming
+        else deterministic_operation_id(space_id, mailbox_id, item.request_id, attempt)
+    )
+    if existing is not None and (resuming or renewal is not None) and (
         existing.get("sub") != verified.sub
         or existing.get("preferredUsername") != verified.preferred_username
         or existing.get("devicePublicKey") != verified.device_public_key
@@ -356,10 +369,8 @@ def _process_one_item(
         log("warn", "org", "org.request.precheck_unconfigured", org=org, spaceId=space_id)
         return "deferred"
 
-    existing_member = bool(
-        existing is not None and existing["state"] == "issuing" and existing.get("existingMember") is True
-    )
-    if existing is None or existing["state"] != "issuing":
+    existing_member = resuming and existing.get("existingMember") is True
+    if not resuming:
         if cancelled():
             return "deferred"
         try:
@@ -426,7 +437,7 @@ def _process_one_item(
                 allowed, retry_after_ms = True, None
             else:
                 allowed, retry_after_ms = check_24h_quota(
-                    home, space_id, now_ms=now_ms, limit=ports.max_approvals_per_24h
+                    home, space_id, now_ms=now_ms, limit=ports.max_approvals_per_24h, request_id=item.request_id
                 )
             refusal = None
             if allowed and target.invitation_only:
@@ -454,7 +465,7 @@ def _process_one_item(
                         operation_id=operation_id, sub=verified.sub,
                         preferred_username=verified.preferred_username,
                         device_public_key=verified.device_public_key,
-                        existing_member=existing_member,
+                        existing_member=existing_member, attempt=attempt,
                     ),
                 )
         if quota_rec is not None:
@@ -507,10 +518,10 @@ def _process_one_item(
                 device_public_key=verified.device_public_key,
                 reply_ciphertext=issued.reply_ciphertext,
                 grant_expires_at_ms=issued.expires_at_ms,
-                existing_member=existing_member or is_seat_issuance,
+                existing_member=existing_member or is_seat_issuance, attempt=attempt,
             ),
         )
-        if not still_active:
+        if not still_active or issued.expires_at_ms <= now_ms:
             return "deferred"
         if not (is_seat_issuance or existing_member):
             record_24h_approval(home, space_id, request_id=item.request_id, now_ms=now_ms)

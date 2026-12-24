@@ -5,6 +5,9 @@
 # - A non-member is refused once applications are closed. A credential for an
 #   existing seat is sent only while that exact seat is still proven and its
 #   issuance was not withdrawn; invitation mailboxes follow the same rule.
+# - A credential about to expire is not sent. It is issued again under the next
+#   attempt number, through every check of a first issuance. That also covers a
+#   record left in ``issuing`` whose saved issuance expired.
 # - An unanswered seat question defers the delivery. The seat is asked without
 #   the mailbox space lock, since the answer may wait on the network.
 """Decide whether an issued approval may still be delivered."""
@@ -20,6 +23,24 @@ from ..ports import RequestMailboxPorts
 from ..store import mailbox_space_lock, read_issuance_state
 
 DEFER = "deferred"
+_EXPIRY_MARGIN_MS = 30_000
+
+
+def renewed_attempt(home: Path, space_id: str, record: Mapping[str, Any], now_ms: int) -> int | None:
+    """The next attempt number when the credential of this record ran out, else None. Hold the space lock."""
+
+    if record["decision"] not in {"approve", "approved"}:
+        return None
+    if record["state"] == "issued":
+        expiry = record.get("grantExpiresAtMs")
+    elif record["state"] == "issuing":
+        issuance = read_issuance_state(home, space_id, str(record["operationId"]))
+        expiry = None if issuance is None else issuance["expiresAtMs"]
+    else:
+        return None
+    if type(expiry) is not int or expiry >= now_ms + _EXPIRY_MARGIN_MS:
+        return None
+    return int(record.get("attempt", 0)) + 1
 
 
 def delivery_refusal(

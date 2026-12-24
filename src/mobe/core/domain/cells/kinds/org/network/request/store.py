@@ -43,8 +43,11 @@ def _digest(*parts: str) -> str:
     return hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()
 
 
-def deterministic_operation_id(space_id: str, mailbox_id: str, request_id: str) -> str:
-    return "mbxop-" + _digest(space_id, mailbox_id, request_id)[:40]
+def deterministic_operation_id(space_id: str, mailbox_id: str, request_id: str, attempt: int = 0) -> str:
+    """One id per issuance; ``attempt`` counts credentials that expired before they were sent."""
+
+    parts = (space_id, mailbox_id, request_id) + ((str(attempt),) if attempt else ())
+    return "mbxop-" + _digest(*parts)[:40]
 
 
 @contextmanager
@@ -175,6 +178,7 @@ def read_request_record(
         or data.get("mailboxId") != mailbox_id
         or data.get("requestId") != request_id
         or data.get("state") not in {"issuing", "issued", "rejected", "replied"}
+        or type(data.get("attempt", 0)) is not int or data.get("attempt", 0) < 0
     ):
         raise MailboxStoreError("private request ledger record invalid")
     return data
@@ -209,15 +213,20 @@ def _prune_quota_entries(entries: list[dict[str, Any]], now_ms: int) -> list[dic
 
 
 def check_24h_quota(
-    home: Path, space_id: str, *, now_ms: int, limit: int
+    home: Path, space_id: str, *, now_ms: int, limit: int, request_id: str | None = None
 ) -> tuple[bool, int | None]:
-    """Return ``(allowed, retry_after_ms)`` for the rolling 24h approval window."""
+    """Return ``(allowed, retry_after_ms)`` for the rolling 24h approval window.
+
+    A request already counted in the window is allowed again without using more.
+    """
 
     data = _read_json(_quota_path(home, space_id))
     raw_entries = data.get("entries") if isinstance(data, dict) else []
     if not isinstance(raw_entries, list):
         raise MailboxStoreError("private quota ledger invalid")
     active = _prune_quota_entries(raw_entries, now_ms)
+    if request_id is not None and any(row["requestId"] == request_id for row in active):
+        return True, None
     if limit <= 0:
         return False, _WINDOW_24H_MS
     if len(active) < limit:
