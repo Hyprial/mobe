@@ -59,6 +59,7 @@ from tests.daemon.conversations.user_target.user_target_support import (
     boot_with_bound_owner,
 )
 from tests.support.golden.app import (
+    ADAPTER,
     ALPHA,
     BETA,
     GAMMA,
@@ -68,6 +69,7 @@ from tests.support.golden.app import (
     golden_daemon as golden_daemon,
     release_determinism,
 )
+from tests.support.identity.cell_push import edit_gateway, install_cell, push_cell
 
 KEY = "one-key"
 OLD_MESSAGE_ID = "899f56f1-d74a-5e5a-bf3d-c9f5f1346519"
@@ -399,6 +401,69 @@ def test_a_send_without_a_key_goes_out_despite_a_failing_receipt_read(booted: Bo
     assert failed == [sent["messageId"]]
     assert sent["deliveries"][0]["accepted"] is True
     assert sent["messageId"] in queue_rows(app, "sender_copies")
+
+
+def _custody(app: Any, message_id: str) -> dict[str, list[tuple[Any, ...]]]:
+    """Every row of one send, with the arrival id that a second delivery would change."""
+
+    columns = {"inbox": "arrival_id, consumed, created_at_ms, payload", "outbox": "rowid",
+               "sender_copies": "rowid, created_at_ms, payload", "dlq": "rowid"}
+    with closing(sqlite3.connect(app.state_dir / "inbox.sqlite3")) as db:
+        return {
+            table: db.execute(f"SELECT {names} FROM {table} WHERE message_id = ?", (message_id,)).fetchall()
+            for table, names in columns.items()
+        }
+
+
+def _receipts(app: Any, message_id: str) -> int:
+    with closing(sqlite3.connect(app.state_dir / "inbox.sqlite3")) as db:
+        return db.execute("SELECT COUNT(*) FROM actor_submission_receipts WHERE message_id = ?",
+                          (message_id,)).fetchone()[0]
+
+
+@pytest.mark.parametrize(("target", "acknowledged"), [(BETA, False), (BETA, True), (BOUND_TARGET, False)])
+def test_a_resent_request_without_a_key_arrives_once_when_its_receipt_is_unreadable(
+    booted: Booted, monkeypatch, target: str, acknowledged: bool,
+) -> None:
+    """The answer is lost and the same request comes again; the receipt read then fails once.
+
+    The second submit does run, which its own receipt row proves.  The inbox
+    below drops it by message id and idempotency key, and the copy to the
+    user's chat is reserved by message id.
+    """
+
+    app, posts = booted.app, booted.daemon.gateway.calls
+    if target == BOUND_TARGET:
+        alpha = app.agents.require("alpha")
+        edit_gateway(app, defaultRoute="dm")
+        install_cell(app, push_cell(alpha, {alpha.uri: ("harness", None), "im": ("adapter", ADAPTER)}))
+    already_posted = len(posts)
+    known = {table: set(rows) for table, rows in _rows(app).items()}
+    frame = json.dumps({"version": 1, "id": "request-sent-twice", "method": "message.send", "params": {
+        **session(ALPHA), "to": [target], "summary": "first summary", "message": "first text",
+    }}).encode()
+
+    message_id = app._response(frame)["result"]["messageId"]
+    if acknowledged:
+        app.handle("message.read_body", {**session(BETA), "messageId": message_id})
+        app.handle("message.ack", {**session(BETA), "messageId": message_id})
+    delivered = _custody(app, message_id)
+    assert [len(delivered[table]) for table in ("inbox", "sender_copies", "outbox", "dlq")] == [1, 1, 0, 0]
+    assert delivered["inbox"][0][1] == int(acknowledged)
+    assert _receipts(app, message_id) == 1
+    booted.daemon.clock.advance(1_000)
+
+    with monkeypatch.context() as fault:
+        failed = _break_receipt_read(app, fault)
+        again = app._response(frame)["result"]
+
+    assert failed == [message_id]
+    assert again["messageId"] == message_id and again["deliveries"][0]["accepted"] is True
+    assert _receipts(app, message_id) == 2
+    assert _custody(app, message_id) == delivered
+    added = {table: set(rows) - known[table] for table, rows in _rows(app).items()}
+    assert added == {"inbox": {message_id}, "outbox": set(), "sender_copies": {message_id}}
+    assert len(posts) - already_posted == int(target == BOUND_TARGET)
 
 
 def test_a_program_error_in_a_keyed_receipt_read_is_not_hidden(booted: Booted, monkeypatch) -> None:
