@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Collection, Mapping
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -126,6 +126,7 @@ class HarnessLauncher:
 
     A connector receives the spec, its worker channel, a projected launch,
     and a gateway-only environment when there is no resolved launch.
+    ``start_guard`` wraps every start of any harness and may refuse it.
     """
 
     def __init__(
@@ -158,6 +159,7 @@ class HarnessLauncher:
         turn_completed_observer: TurnCompletedObserver | None = None,
         process_observer: Callable[[HarnessLaunchSpec, ManagedHarnessProcess], None]
         | None = None,
+        start_guard: Callable[[HarnessLaunchSpec], AbstractContextManager[None]] = nullcontext,
         actor_host: ActorHost | None = None,
         actor_host_fallback: Callable[[], object] | None = None,
         interactive_connectors: Mapping[str, InteractiveConnector] | None = None,
@@ -192,6 +194,7 @@ class HarnessLauncher:
         self._turn_failure_observer = turn_failure_observer
         self._turn_completed_observer = turn_completed_observer
         self._process_observer = process_observer
+        self._start_guard = start_guard
         self._agent_sdk_uses_observer = agent_sdk_factory is None
         self._agent_sdk_factory = agent_sdk_factory or self._make_agent_sdk_process
         self._pi_rpc_factory = pi_rpc_factory or self._make_pi_process
@@ -385,10 +388,11 @@ class HarnessLauncher:
         spec: HarnessLaunchSpec,
         on_created: Callable[[ManagedHarnessProcess], None] | None,
     ) -> ManagedHarnessProcess:
-        process = self._start_process(spec, on_created)
-        if self._process_observer is not None:
-            self._notify_created(process, partial(self._process_observer, spec))
-        return process
+        with self._start_guard(spec):
+            process = self._start_process(spec, on_created)
+            if self._process_observer is not None:
+                self._notify_created(process, partial(self._process_observer, spec))
+            return process
 
     def _start_process(
         self,

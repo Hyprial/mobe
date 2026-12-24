@@ -732,8 +732,8 @@ class _WiringTransportMixin:
                 turn_failure_observer=provider_auth.handle_turn_failure if provider_auth is not None else None,
                 turn_completed_observer=turn_observer,
                 process_observer=self._cell_member_policies.record_launch_process,
-                python_delivery_gate=python_worker_delivery_gate,
-                recorded_codex_versions=recorded_codex_versions,
+                python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions,
+                start_guard=self._guard_harness_start,
                 actor_host=self._agent_session_domains.actor_hosts.host_for("daemon-runtime"),
             ),
             # A dead child is first exposed as stopped/error and its actor

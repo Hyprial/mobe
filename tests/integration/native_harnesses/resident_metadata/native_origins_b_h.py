@@ -413,6 +413,7 @@ NATIVE_ORIGINS_PART = {
     "core/runtime/ports/member_terminal.py": ("resident", ("new-module: member terminal observation types (ae3c6851ac)",)),
     "core/domain/messaging/inbox/actor/internal/member_turns.py": ("resident", ("new-module: inbox writer for member completion receipts (37610facc0)",)),
     "core/app/terminals/carrier/__init__.py": ("resident", ("new-module: private member carrier relay (ce78649a3a)",)),
+    "core/app/terminals/move_fence.py": ("resident", ("new-module: start fence of a moving agent; no credentials",)),
     "core/app/terminals/members.py": ("resident", ("new-module: member terminal recovery and attach resolution (ce78649a3a)",)),
     "core/edge/api/mcp/channel/member.py": ("resident", ("new-module: MCP member report client (ce78649a3a)",)),
     "core/edge/api/request_catalog/agent/member/__init__.py": ("resident", ("new-module: member report request handlers (ce78649a3a)",)),

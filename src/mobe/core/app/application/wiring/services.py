@@ -723,6 +723,14 @@ class _WiringServicesMixin:
 
         return put_back_stopped_launch(self, spec)
 
+    def _teleport_fence(self):
+        from mobe.core.app.terminals.move_fence import move_fence
+
+        return move_fence(self)
+
+    def _guard_harness_start(self, spec):
+        return self._teleport_fence().starting(self, spec)
+
     def _start_teleport_target(self, transport: Any) -> None:
         """Purge teleport staging and register the target query handler.
 

@@ -316,6 +316,9 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 ipc_errors.LIFECYCLE_MANAGER_UNAVAILABLE,
                 "lifecycle manager is not running",
             )
+        fence = getattr(self, "_move_fence", None)
+        if fence is not None:
+            fence.refuse_operation(self, operation)
         # Instrumentation for a failure that is otherwise unobservable.  The
         # caller's error carries an operation id but no elapsed and no budget,
         # so an operator reading logs/daemon.jsonl after the fact cannot tell a
