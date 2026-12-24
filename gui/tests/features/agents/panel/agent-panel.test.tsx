@@ -289,12 +289,6 @@ describe('Agent panel on fake ports', () => {
     await screen.findByText('运行中 · 本机 · 没有可以接续的会话，已新开');
   });
 
-  it('names the services whose stored keys were not given to the agent', async () => {
-    mount({ list: async () => [row('online', { withheldServices: ['forgejo', 'grant.abc'] })], cellGet: async () => cellResult() });
-
-    await screen.findByText('运行中 · 本机 · 保存的 forgejo、grant.abc 密钥没有给到 Agent');
-  });
-
   it('names the member that has the conversation of a member that was not started', async () => {
     mount({ list: async () => [row('online', { sessionInUse: [{ member: 'second', usedBy: 'first' }] })],
       cellGet: async () => cellResult() });

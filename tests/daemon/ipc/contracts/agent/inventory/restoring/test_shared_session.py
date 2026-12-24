@@ -155,6 +155,37 @@ def test_the_conversation_is_free_once_the_first_program_is_gone(app, ended_memb
     else:
         process.stop()
 
+    assert 'sessionInUse' not in _listed(app)
     launch(second)
     argv, _ = ended_member.host.launches[-1]
     assert argv[argv.index('--session-id') + 1] == ref and 'sessionInUse' not in _listed(app)
+
+
+def test_the_list_forgets_the_refusal_when_the_first_member_stops_and_a_manual_start_continues(app, ended_member, pair):
+    ref, first, second = pair()
+    process = ended_member.launch(first)
+    with pytest.raises(Exception, match=BUSY):
+        ended_member.launch(second)
+    assert _listed(app)['sessionInUse'] == [{'member': 'second', 'usedBy': 'first'}]
+
+    process.stop()
+    row = _listed(app)
+    assert 'sessionInUse' not in row and '使用' not in str(render_agent_list({'agents': [row]}))
+    app.desired_state.upsert_harness(replace(second, status='stopped'))
+    result = app.handle('agent.start', {'name': 'worker', 'member': 'second', 'harness': 'pi'})
+
+    argv, _ = ended_member.host.launches[-1]
+    assert result['running'] and argv[argv.index('--session-id') + 1] == ref
+
+
+@pytest.mark.parametrize('gone', ['first', 'second'])
+def test_a_deleted_member_is_not_named(app, ended_member, pair, gone):
+    _, first, second = pair()
+    process = ended_member.launch(first)
+    with pytest.raises(Exception, match=BUSY):
+        ended_member.launch(second)
+    if gone == 'first':
+        process.stop()
+    app.desired_state.remove_harness('pi', 'worker', member=gone)
+
+    assert 'sessionInUse' not in _listed(app)
