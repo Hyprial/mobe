@@ -35,7 +35,7 @@ from pathlib import Path
 
 import pytest
 
-from mobe.identity import DeviceRecord, write_device_record
+from mobe.identity import DeviceRecord, read_device_record, write_device_record
 from mobe.kernel import secure_private_directory
 from tests.daemon.channels.mcp.lifecycle.test_mcp_channel_owner_migration_e2e import (
     IsolatedHarness,
@@ -51,16 +51,18 @@ _AGENT = "probe"
 _SECRET_STORE = {f"home/agents/{_AGENT}/secrets.sqlite{suffix}" for suffix in ("", "-wal", "-shm")}
 
 _BOOTSTRAP = """
-import json, os, runpy, sys, threading, time
+import json, os, runpy, sys, threading, time, traceback
 from pathlib import Path
 
-from mobe.core.app.application import DaemonApplication
-
 side = Path(os.environ["PROBE_SIDE"])
-original = DaemonApplication.__init__
 
 
-def answer(app):
+def publish(name, value):
+    (side / (name + ".tmp")).write_text(json.dumps(value))
+    os.replace(side / (name + ".tmp"), side / name)
+
+
+def call(app):
     from mobe.core.edge.adapters.provider.provider_key_management import context
 
     while not (side / "request.json").exists():
@@ -85,16 +87,28 @@ def answer(app):
     except Exception as error:
         result.update(stored=False, stage=stage, error=type(error).__name__,
                       code=getattr(error, "code", None))
-    (side / "result.tmp").write_text(json.dumps(result))
-    os.replace(side / "result.tmp", side / "result.json")
+    publish("result.json", result)
 
 
-def remember(self, *args, **kwargs):
-    original(self, *args, **kwargs)
-    threading.Thread(target=answer, args=(self,), daemon=True).start()
+def answer(app):
+    try:
+        call(app)
+    except Exception:
+        publish("result.json", {"error": traceback.format_exc()[-3000:]})
 
 
-DaemonApplication.__init__ = remember
+try:
+    from mobe.core.app.application import DaemonApplication
+
+    original = DaemonApplication.__init__
+
+    def remember(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        threading.Thread(target=answer, args=(self,), daemon=True).start()
+
+    DaemonApplication.__init__ = remember
+except Exception:
+    publish("bootstrap-error.json", {"error": traceback.format_exc()[-3000:]})
 sys.argv = ["mobe", "daemon", "run"]
 runpy.run_module("mobe.cli", run_name="__main__", alter_sys=True)
 """
@@ -133,7 +147,8 @@ def _key_store_files(root: Path) -> list[str]:
     return sorted(
         path.relative_to(root).as_posix()
         for path in root.rglob("*")
-        if not path.is_dir() and "provider-keys" in path.relative_to(root).parts
+        if not path.is_dir()
+        and any("provider-key" in part or "provider-grant" in part for part in path.relative_to(root).parts)
     )
 
 
@@ -188,6 +203,7 @@ def test_no_normal_command_stores_a_key(authority: str, directories: tuple[Path,
     records: list[dict] = []
     keys: dict[str, str] = {}
     direct: dict = {}
+    device_record = "not reached"
 
     def fake(label: str) -> str:
         keys[label] = f"sk-probe-{authority}-{label}-0123456789abcdef"
@@ -210,8 +226,13 @@ def test_no_normal_command_stores_a_key(authority: str, directories: tuple[Path,
 
     try:
         harness.start_daemon(command=[sys.executable, str(side / "bootstrap.py")])
-        write_device_record(harness.home, DeviceRecord(
-            "test", _OWNER, "nodekey:testserver", "nodekey:testclient", device_uid=_DEVICE_UID, name="test"))
+        existing = read_device_record(harness.home)
+        if existing is None or existing.device_uid is None:
+            write_device_record(harness.home, DeviceRecord(
+                "test", _OWNER, "nodekey:testserver", "nodekey:testclient", device_uid=_DEVICE_UID, name="test"))
+            device_record = "written by the test"
+        else:
+            device_record = "written by the daemon"
         work = root / "work"
         work.mkdir()
         harness.ipc("agent.create", {"name": _AGENT, "cwd": str(work)})
@@ -263,12 +284,19 @@ def test_no_normal_command_stores_a_key(authority: str, directories: tuple[Path,
         key = fake("direct-login")
         (side / "request.tmp").write_text(json.dumps({"secret": key}), encoding="utf-8")
         os.replace(side / "request.tmp", side / "request.json")
-        _blocking_wait_until(lambda: (side / "result.json").exists(), timeout=45.0)
-        direct.update(json.loads((side / "result.json").read_text()))
+        try:
+            _blocking_wait_until(lambda: (side / "result.json").exists(), timeout=45.0)
+            direct.update(json.loads((side / "result.json").read_text()))
+        except AssertionError as error:
+            direct["error"] = f"no answer from the daemon: {error}"
     finally:
-        if harness.daemon is not None:
-            harness.stop_daemon()
+        try:
+            if harness.daemon is not None:
+                harness.stop_daemon()
+        except Exception as error:
+            print(f"stop_daemon failed: {error!r}")
         unused.close()
+        bootstrap_error = side / "bootstrap-error.json"
         final = {label: _hits(root, value) for label, value in keys.items()}
         audit = []
         for path in sorted(root.rglob("*")):
@@ -281,18 +309,34 @@ def test_no_normal_command_stores_a_key(authority: str, directories: tuple[Path,
             "isolation": {"MAGPIE_ADDR": gateway_address, "magpie": str(stub), "stubCalls": stub_calls,
                           "HOME": harness.environment["HOME"], "gatewayReceiptExists": gateway_receipt.exists()},
             "settings": json.loads(settings_path.read_text()),
+            "deviceRecord": device_record,
+            "bootstrapError": bootstrap_error.read_text() if bootstrap_error.exists() else None,
         }, indent=2))
         for record in records:
             print(json.dumps(record, indent=2))
         print(json.dumps({"directLogin": direct, "providerKeySigningAudit": audit,
                           "finalKeyLocations": final, "finalKeyStoreFiles": _key_store_files(root)}, indent=2))
+        exits = {record["label"]: record.get("exit") for record in records}
+        print(json.dumps({"verdict": {
+            "authority": authority,
+            "keysFoundInKeyStore": sorted(label for label, locations in final.items() if any(
+                "provider-key" in name or "provider-grant" in name for name in locations)),
+            "keyStoreFilesExceptLocks": [
+                name for name in _key_store_files(root) if not name.endswith(".lock")],
+            "directCallStored": direct.get("stored"),
+            "directCallStageAndCode": [direct.get("stage"), direct.get("code")],
+            "secretSetListRotateExits": [exits.get(name) for name in ("secret-set", "secret-list", "secret-rotate")],
+            "secretSetFoundIn": final.get("secret-set"),
+            "secretRotateFoundIn": final.get("secret-rotate"),
+        }}, indent=2))
 
     assert not gateway_receipt.exists()
     for record in records:
         assert not [name for name in record["keyStoreFiles"] if not name.endswith(".lock")], record["label"]
     assert not [name for name in _key_store_files(root) if not name.endswith(".lock")]
     for label, locations in final.items():
-        assert not [name for name in locations if "provider-keys" in name.split("/")], (label, locations)
+        assert not [name for name in locations if "provider-key" in name or "provider-grant" in name], (
+            label, locations)
 
     assert written["exit"] == 0, written
     assert listed["exit"] == 0 and "PROBE_API_KEY" in listed["stdout"], listed
@@ -303,8 +347,8 @@ def test_no_normal_command_stores_a_key(authority: str, directories: tuple[Path,
     assert set(final["secret-set"]) <= _SECRET_STORE, final["secret-set"]
     assert final["secret-rotate"] and set(final["secret-rotate"]) <= _SECRET_STORE, final["secret-rotate"]
 
-    assert direct["applicationClass"] == "DaemonApplication"
-    assert direct["stored"] is False, direct
+    assert direct.get("applicationClass") == "DaemonApplication", direct
+    assert direct.get("stored") is False, direct
     if authority == "owner-keys":
         assert direct["signer"] == {"enabled": False, "hasSubject": True, "hasDeviceUid": True}, direct
         assert (direct["stage"], direct["code"]) == ("login", "USER_KEY_UNBOUND"), direct
