@@ -22,6 +22,7 @@ PAGE_VERSION = 2
 OPEN_METHOD = "page.open"
 WINDOW_POLL_SECONDS = 1.0
 REPLY_DRAIN_SECONDS = 5.0
+UNUSABLE = "the daemon did not return a usable result"
 
 
 class _Stream(Protocol):
@@ -30,9 +31,12 @@ class _Stream(Protocol):
 
 
 def page_request(line: bytes) -> dict[str, Any] | None:
-    """The request when it belongs to the page entry, else ``None``."""
+    """The request when it belongs to the page entry, else ``None``.
 
-    if b'"page' not in line:
+    JSON may spell a letter as an escape, so only a line without both is surely not a page's.
+    """
+
+    if b'"page' not in line and b"\\u" not in line:
         return None
     try:
         request = json.loads(line)
@@ -58,7 +62,11 @@ def page_params(
 
 
 def page_failure(request: Mapping[str, Any], version: int, error: Exception) -> dict[str, Any]:
-    failure = {"code": str(getattr(error, "code", ipc_errors.DAEMON_ERROR)), "message": str(error)}
+    """Only a refusal of the page entry speaks for itself; any other failure stays inside."""
+
+    if not isinstance(error, DaemonRequestError):
+        error = DaemonRequestError(ipc_errors.DAEMON_ERROR, UNUSABLE)
+    failure = {"code": str(error.code), "message": str(error)}
     data = getattr(error, "data", None)
     return {
         "version": version, "id": request.get("id"),

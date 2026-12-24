@@ -83,13 +83,6 @@ class PageSessions:
         with self._changed:
             self._end(session)
 
-    def end_all(self) -> None:
-        """The account or the daemon changed: every window must shake hands again."""
-
-        with self._changed:
-            for session in tuple(self._sessions.values()):
-                self._end(session)
-
     @contextmanager
     def call(self, session_id: object) -> Iterator[PageSession]:
         """Admit one call.  Only a refusal here proves that nothing ran.
@@ -120,10 +113,17 @@ class PageSessions:
             return self._changed.wait_for(lambda: session.active == 0, max(0.0, deadline - time.monotonic()))
 
     def started(self, session: PageSession, operation: str, *, sign_in: bool = False) -> None:
-        """Remember who started this; call it before the window learns the id."""
+        """Remember who started this; call it before the window learns the id.
+
+        The daemon answers a repeated operation key with the same sign-in, so an id that
+        another window already has is refused instead of being shared.
+        """
 
         with self._changed:
+            if any(operation in owned for window, owned in self._operations.items() if window != session.window):
+                raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "this window did not start that operation")
             owned = self._operations.setdefault(session.window, OrderedDict())
+            self._forget_windows(keep=session.window)
             owned[operation] = sign_in
             owned.move_to_end(operation)
             while len(owned) > MAX_OPERATIONS_PER_WINDOW:
@@ -141,8 +141,8 @@ class PageSessions:
         self._sessions.pop(session.id, None)
         session.ended.set()
 
-    def _forget_windows(self) -> None:
-        live = {session.window for session in self._sessions.values()}
+    def _forget_windows(self, *, keep: str | None = None) -> None:
+        live = {keep, *(session.window for session in self._sessions.values())}
         for window in tuple(self._operations):
             if len(self._operations) <= MAX_KNOWN_WINDOWS:
                 return
@@ -165,4 +165,4 @@ def _check_open(params: Mapping[str, Any], daemon_version: str) -> str:
     return params["window"]
 
 
-__all__ = ["MAX_PAGE_SESSIONS", "PageSession", "PageSessions"]
+__all__ = ["PageSession", "PageSessions"]

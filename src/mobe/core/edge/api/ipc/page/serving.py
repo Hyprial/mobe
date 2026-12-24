@@ -21,6 +21,14 @@ from .sessions import PageSessions
 RESTORE_STALL_SECONDS = 120.0
 
 
+def with_send_key(request_id: Any, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    """A message without a key takes the id of its request, for the page and for the CLI."""
+
+    if method == "message.send" and isinstance(request_id, str) and request_id and "idempotencyKey" not in params:
+        return {**params, "idempotencyKey": DirectSendKey.implicit(request_id, request_id)}
+    return params
+
+
 class PageServingMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
@@ -104,10 +112,8 @@ class PageServingMixin:
         return cached[1]
 
     def _page_handle(self, request: Mapping[str, Any], method: str, params: dict[str, Any]) -> Any:
-        request_id = request.get("id")
-        if method == "message.send" and isinstance(request_id, str) and request_id and "idempotencyKey" not in params:
-            params = {**params, "idempotencyKey": DirectSendKey.implicit(request_id, request_id)}
-        return self._timed_handle(method, params, _trusted_message_origin="ipc")
+        return self._timed_handle(
+            method, with_send_key(request.get("id"), method, params), _trusted_message_origin="ipc")
 
 
 __all__ = ["PageServingMixin"]

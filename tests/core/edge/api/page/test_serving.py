@@ -212,7 +212,8 @@ def test_an_admitted_call_answers_before_its_window_is_closed(daemon: Daemon) ->
     caller = daemon.connect()
     caller.sendall(json.dumps(reading(reply["result"]["session"])).encode() + b"\n")
     assert daemon.entered.wait(5)
-    daemon._page_table().end_all()
+    table = daemon._page_table()
+    table.end(table._sessions[reply["result"]["session"]])
     client.settimeout(1.5)
     with pytest.raises(TimeoutError):
         client.recv(1)
@@ -350,3 +351,25 @@ def test_the_stall_limit_is_the_wait_of_the_command_line() -> None:
     from mobe.kernel.impl.ipc import client
 
     assert RESTORE_STALL_SECONDS == client._RESTORE_WAIT_DEFAULT_SECONDS
+
+
+@pytest.mark.parametrize("key", [b'"page"', b'"\\u0070age"', b'"p\\u0061ge"'])
+@pytest.mark.parametrize("version", [1, 2])
+def test_no_spelling_of_the_page_field_reaches_the_ordinary_entry(daemon: Daemon, key: bytes, version: int) -> None:
+    client = daemon.connect()
+    client.sendall(b'{"version":%d,"id":"x","method":"agent.create","params":{},%s:"nobody"}\n' % (version, key))
+    assert read(client)["error"]["code"] == ("VERSION_MISMATCH" if version == 1 else "PAGE_SESSION_ENDED")
+    assert daemon.calls == []
+
+
+def test_a_failure_outside_the_method_says_nothing_about_the_inside(
+    daemon: Daemon, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = daemon.window()[1]["result"]["session"]
+
+    def broken() -> None:
+        raise RuntimeError("secret /path")
+
+    monkeypatch.setattr(daemon, "_page_catalog", broken)
+    assert daemon.ask(reading(session))["error"] == {
+        "code": "DAEMON_ERROR", "message": "the daemon did not return a usable result"}

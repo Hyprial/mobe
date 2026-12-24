@@ -5,6 +5,7 @@ belongs to a window.  ``handle`` runs the method and is never reached by a refus
 
 An operation belongs to the window that started it: confirming a preview, joining with a
 checked invitation, and reading or cancelling a sign-in are refused to every other window.
+``onboarding.status`` lists only the sign-ins of the asking window.
 A sign-in nobody remembers, as after a restart of the daemon, is reported as unknown.
 Other ``operationId`` parameters are chosen by the caller and stay as they are.
 """
@@ -18,6 +19,7 @@ from typing import Any
 
 from mobe.kernel import DaemonRequestError, PageAccessError, PageMethod, ipc_errors
 
+from .serve import UNUSABLE
 from .sessions import PageSession, PageSessions
 
 _OWNED_OPERATIONS = {
@@ -71,12 +73,18 @@ def run_page_call(
         raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "no verified remote user target")
     try:
         result = handle(name, bound)
-    except DaemonRequestError as error:
+    except (NameError, ImportError):
+        raise
+    except Exception as error:  # noqa: BLE001 - only declared codes and details reach a page
         raise _published_error(method, error) from error
     operation = result.get("operationId") if isinstance(result, Mapping) else None
     sign_in = name in _SIGN_IN_STARTS
     if isinstance(operation, str) and (sign_in or method.confirmation == "preview" or name == "org.join.preview"):
         sessions.started(session, operation, sign_in=sign_in)
+    if name == "onboarding.status" and isinstance(result, Mapping) and isinstance(result.get("operations"), list):
+        result = {**result, "operations": [
+            item for item in result["operations"] if sessions.owns(session, item.get("operationId"))
+        ]}
     try:
         return method.publish(result)
     except PageAccessError as refused:
@@ -120,12 +128,12 @@ def _known_user(targets: PageMethod | None, target: str, handle: Callable[[str, 
         return False
 
 
-def _published_error(method: PageMethod, error: DaemonRequestError) -> DaemonRequestError:
+def _published_error(method: PageMethod, error: Exception) -> DaemonRequestError:
     """Only a declared code and declared details reach a page."""
 
-    code = str(error.code)
+    code = str(getattr(error, "code", ipc_errors.DAEMON_ERROR))
     if not any(item.get("code") == code for item in method.errors):
-        return DaemonRequestError(ipc_errors.DAEMON_ERROR, "the daemon did not return a usable result")
+        return DaemonRequestError(ipc_errors.DAEMON_ERROR, UNUSABLE)
     return DaemonRequestError(
         code, "the daemon refused the request", method.error_data(code, getattr(error, "data", None)),
     )

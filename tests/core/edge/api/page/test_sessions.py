@@ -68,7 +68,7 @@ def test_an_ended_session_refuses_new_calls_and_lets_an_admitted_one_finish() ->
     table = PageSessions()
     session = _open(table)
     with table.call(session.id):
-        table.end_all()
+        table.end(session)
         assert session.ended.is_set()
         assert _refused(lambda: table.call(session.id).__enter__()).code == "PAGE_SESSION_ENDED"
         assert table.drain(session, 0.01) is False
@@ -82,7 +82,7 @@ def test_the_drain_ends_when_the_last_reply_was_written() -> None:
     session = _open(table)
     call = table.call(session.id)
     call.__enter__()
-    table.end_all()
+    table.end(session)
     drained: list[bool] = []
     waiter = threading.Thread(target=lambda: drained.append(table.drain(session, 10)))
     waiter.start()
@@ -95,7 +95,8 @@ def test_a_window_keeps_what_it_started_across_handshakes_and_shares_it_with_nob
     table = PageSessions()
     first, other = _open(table, "a"), _open(table, "b")
     table.started(first, "login-1")
-    table.end_all()
+    table.end(first)
+    table.end(other)
     again, other = _open(table, "a"), _open(table, "b")
     assert table.owns(again, "login-1") and not table.owns(other, "login-1")
     assert not table.owns(again, None) and not table.owns(again, "login-2")
@@ -108,3 +109,13 @@ def test_closed_windows_are_forgotten_and_open_ones_are_not() -> None:
     for number in range(MAX_KNOWN_WINDOWS + 5):
         table.end(_open(table, f"w{number}"))
     assert table.owns(kept, "op") and len(table._operations) <= MAX_KNOWN_WINDOWS
+
+
+def test_a_late_answer_does_not_grow_the_list_of_known_windows() -> None:
+    table = PageSessions()
+    late = _open(table, "late")
+    table.end(late)
+    for number in range(MAX_KNOWN_WINDOWS):
+        table.end(_open(table, f"w{number}"))
+    table.started(late, "op")
+    assert table.owns(late, "op") and len(table._operations) == MAX_KNOWN_WINDOWS
