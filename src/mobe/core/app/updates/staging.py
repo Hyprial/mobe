@@ -1,12 +1,29 @@
+# Stage placement choice (#2413):
+# - Option (a), keeping a valid-named folder inside UV_TOOL_DIR, lets
+#   `uv tool list` exit 0 with a warning, but makes `uv tool upgrade --all`
+#   exit 1 and lets `uv tool uninstall --all` delete active/preserved stages.
+# - Option (b), placing stages in a scoped sibling container under
+#   `tool_dir.parent` on the same volume (`st_dev` checked for atomic rename /
+#   directory exchange), keeps UV_TOOL_DIR completely clean for every uv
+#   command. When `tool_dir.parent` is the same path, a different volume, a
+#   link, or unwritable (for example a custom UV_TOOL_DIR under a read-only
+#   parent), creation falls back to a PEP-508-valid name (`mobe-upgrade-*0`)
+#   inside `tool_dir` so `uv tool list` still exits 0.
+# - Deletion removes payload entries first without following links/reparse
+#   points, and unlinks the lock and ownership markers last so a partial
+#   Windows cleanup (busy python.exe) stays recognizable on retry.
 """Publish a checked uv tool at the stable path used by launchers and the daemon."""
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import json
+import logging
 import os
 import shutil
 import stat
+import sys
 import tempfile
 import threading
 import tomllib
@@ -14,20 +31,55 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from mobe.kernel import ProcessFileLock, file_modes_are_significant, is_directory_link, manysys, path_is_reparse
+from mobe.kernel import (
+    ProcessFileLock,
+    file_modes_are_significant,
+    is_directory_link,
+    manysys,
+    path_is_reparse,
+    unlink_directory_link,
+)
 
 
 _STAGE_PREFIX = ".mobe-upgrade-"
+_FALLBACK_STAGE_PREFIX = "mobe-upgrade-"
+_CONTAINER_PREFIX = ".mobe-stage-"
 _OWNER = ".mobe-stage-owned"
 _LOCK = ".mobe-stage.lock"
 _PRESERVE = ".preserve"
 _INSTALLING = ".mobe-stage-installing"
+_KEEP_UNTIL_EMPTY = frozenset({_OWNER, _LOCK})
+_KNOWN_PREVIOUS_CHILDREN = frozenset({
+    "scripts",
+    "lib",
+    "lib64",
+    "include",
+    "bin",
+    "pyvenv.cfg",
+    "uv-receipt.toml",
+    ".gitignore",
+    "cachedir.tag",
+    ".lock",
+})
 _ACTIVE_LOCKS: dict[Path, ProcessFileLock] = {}
 _ACTIVE_LOCKS_GUARD = threading.Lock()
+_LOGGER = logging.getLogger(__name__)
 
 
 class RollbackError(OSError):
     """Keep the original installation available for recovery if rollback fails."""
+
+
+def _is_link_or_reparse(info: os.stat_result) -> bool:
+    return bool(stat.S_ISLNK(info.st_mode) or path_is_reparse(info))
+
+
+def _is_real_dir(path: Path) -> bool:
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISDIR(info.st_mode) and not _is_link_or_reparse(info)
 
 
 def _regular_file(path: Path) -> bool:
@@ -62,28 +114,266 @@ def _eligible(stage: Path) -> bool:
     )
 
 
-def prune_staging(root: Path) -> None:
-    """Remove only abandoned stages. Each owner creates a fresh directory.
+def _staging_container(root: Path) -> Path:
+    try:
+        normalized = os.path.normcase(str(root.resolve()))
+    except OSError:
+        normalized = os.path.normcase(str(root.absolute()))
+    tag = hashlib.sha256(os.fsencode(normalized)).hexdigest()[:8]
+    return root.parent / f"{_CONTAINER_PREFIX}{tag}"
+
+
+def _can_use_sibling_container(root: Path) -> bool:
+    parent = root.parent
+    if parent == root or is_directory_link(parent):
+        return False
+    try:
+        root_stat = root.stat()
+        parent_stat = parent.stat()
+    except OSError:
+        return False
+    if root_stat.st_dev != parent_stat.st_dev:
+        return False
+    container = _staging_container(root)
+    try:
+        info = container.lstat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return stat.S_ISDIR(info.st_mode) and not _is_link_or_reparse(info)
+
+
+def _create_stage_dir(root: Path) -> Path:
+    if _can_use_sibling_container(root):
+        container = _staging_container(root)
+        try:
+            container.mkdir(mode=0o700, exist_ok=True)
+            if _is_real_dir(container):
+                return Path(tempfile.mkdtemp(prefix=_STAGE_PREFIX, dir=container))
+        except OSError:
+            pass
+    return Path(tempfile.mkdtemp(prefix=_FALLBACK_STAGE_PREFIX, suffix="0", dir=root))
+
+
+def _try_remove_empty_container(container: Path) -> None:
+    if not container.name.startswith(_CONTAINER_PREFIX) or not _is_real_dir(container):
+        return
+    try:
+        os.rmdir(container)
+    except OSError:
+        pass
+
+
+def _remove_entry_no_follow(path: Path) -> bool:
+    """Remove a file, link, or directory subtree without following links."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    if _is_link_or_reparse(info):
+        try:
+            if stat.S_ISDIR(info.st_mode) or path_is_reparse(info):
+                unlink_directory_link(path)
+            else:
+                os.unlink(path)
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError:
+            try:
+                os.unlink(path)
+                return True
+            except FileNotFoundError:
+                return True
+            except OSError:
+                return False
+    if not stat.S_ISDIR(info.st_mode):
+        try:
+            os.unlink(path)
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+    cleared = True
+    try:
+        with os.scandir(path) as iterator:
+            children = [Path(entry.path) for entry in iterator]
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    for child in children:
+        if not _remove_entry_no_follow(child):
+            cleared = False
+    if not cleared:
+        return False
+    try:
+        os.rmdir(path)
+        return True
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+
+
+def _remove_stage(stage: Path) -> bool:
+    """Delete stage contents first, removing lock and ownership markers last."""
+    if not _is_real_dir(stage):
+        return not stage.exists()
+    try:
+        with os.scandir(stage) as iterator:
+            entries = list(iterator)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    payload_cleared = True
+    for entry in entries:
+        if entry.name in _KEEP_UNTIL_EMPTY:
+            continue
+        if not _remove_entry_no_follow(Path(entry.path)):
+            payload_cleared = False
+    if not payload_cleared:
+        return False
+    for marker in (_LOCK, _OWNER):
+        marker_path = stage / marker
+        try:
+            marker_info = marker_path.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return False
+        if _is_link_or_reparse(marker_info):
+            return False
+        try:
+            os.unlink(marker_path)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return False
+    try:
+        os.rmdir(stage)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return False
+    _try_remove_empty_container(stage.parent)
+    return True
+
+
+def _is_legacy_unmarked_leftover(stage: Path) -> bool:
+    """Match unmarked `.mobe-upgrade-*` leftovers containing only a safe `previous/` tree."""
+    if not _is_real_dir(stage):
+        return False
+    try:
+        with os.scandir(stage) as iterator:
+            top_entries = list(iterator)
+    except OSError:
+        return False
+    if len(top_entries) != 1 or top_entries[0].name != "previous":
+        return False
+    previous = stage / "previous"
+    if not _is_real_dir(previous):
+        return False
+    try:
+        with os.scandir(previous) as iterator:
+            prev_children = list(iterator)
+    except OSError:
+        return False
+    if not prev_children:
+        return False
+    if any(entry.name.lower() not in _KNOWN_PREVIOUS_CHILDREN for entry in prev_children):
+        return False
+    stack = [Path(entry.path) for entry in prev_children]
+    while stack:
+        current = stack.pop()
+        try:
+            info = current.lstat()
+        except OSError:
+            return False
+        if _is_link_or_reparse(info):
+            return False
+        if stat.S_ISDIR(info.st_mode):
+            try:
+                with os.scandir(current) as iterator:
+                    stack.extend(Path(entry.path) for entry in iterator)
+            except OSError:
+                return False
+        elif not stat.S_ISREG(info.st_mode):
+            return False
+    return True
+
+
+def _prune_owned_stage(stage: Path) -> bool:
+    try:
+        if not _eligible(stage):
+            return True
+        with ProcessFileLock(stage / _LOCK) as lock:
+            lock.acquire(timeout=0)
+            removable = _eligible(stage)
+        if removable and not _remove_stage(stage):
+            _LOGGER.warning(
+                "could not fully remove upgrade staging directory %s; will retry later",
+                stage.name,
+            )
+            return False
+    except OSError:
+        return True
+    return True
+
+
+def prune_staging(root: Path) -> int:
+    """Remove abandoned owned stages and strictly matched legacy leftovers.
 
     Release the directory's lock before removal so Windows can unlink the
     lock file. Once the owner releases it, only cleanup can acquire it again.
+    Returns the number of eligible stages that could not be fully removed yet.
     """
+    remaining = 0
+    if root.parent != root:
+        container = _staging_container(root)
+        if _is_real_dir(container):
+            for stage in container.glob(f"{_STAGE_PREFIX}*"):
+                if not _prune_owned_stage(stage):
+                    remaining += 1
+            _try_remove_empty_container(container)
+    if not _is_real_dir(root):
+        return remaining
+    for stage in root.glob(f"{_FALLBACK_STAGE_PREFIX}*"):
+        if not _prune_owned_stage(stage):
+            remaining += 1
     for stage in root.glob(f"{_STAGE_PREFIX}*"):
         try:
-            if not _eligible(stage):
+            if _eligible(stage):
+                if not _prune_owned_stage(stage):
+                    remaining += 1
                 continue
-            with ProcessFileLock(stage / _LOCK) as lock:
-                lock.acquire(timeout=0)
-                removable = _eligible(stage)
-            if removable:
-                shutil.rmtree(stage, ignore_errors=True)
         except OSError:
-            continue
+            pass
+        if _is_legacy_unmarked_leftover(stage) and not _remove_entry_no_follow(stage):
+            _LOGGER.warning(
+                "could not fully remove legacy upgrade staging directory %s; will retry later",
+                stage.name,
+            )
+            remaining += 1
+    return remaining
+
+
+def prune_current_installation_staging() -> int:
+    """Best-effort cleanup for the active uv tool installation, if any."""
+    prefix = Path(sys.prefix)
+    if prefix.name == "mobe":
+        return prune_staging(prefix.parent)
+    return 0
 
 
 @contextmanager
 def staging_directory(root: Path) -> Iterator[Path]:
-    stage = Path(tempfile.mkdtemp(prefix=_STAGE_PREFIX, dir=root))
+    stage = _create_stage_dir(root)
     try:
         with ProcessFileLock(stage / _LOCK) as lock:
             lock.acquire(timeout=0)
@@ -97,7 +387,11 @@ def staging_directory(root: Path) -> Iterator[Path]:
                     _ACTIVE_LOCKS.pop(stage, None)
     finally:
         if not _preserved(stage) and not _installing(stage):
-            shutil.rmtree(stage, ignore_errors=True)
+            if not _remove_stage(stage):
+                _LOGGER.warning(
+                    "could not fully remove upgrade staging directory %s; will retry later",
+                    stage.name,
+                )
 
 
 @contextmanager
@@ -176,7 +470,7 @@ def _original_still_live(live: Path, backup: Path, original: os.stat_result) -> 
         try:
             backup.lstat()
         except FileNotFoundError:
-            return os.path.samestat(original, live.lstat())
+            return os.stat(live).st_ino == original.st_ino and os.path.samestat(original, live.lstat())
     except OSError:
         pass
     return False
