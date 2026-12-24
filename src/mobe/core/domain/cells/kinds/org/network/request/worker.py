@@ -58,6 +58,7 @@ from .invitations.upkeep import (
     mailbox_upkeep,
     maintain_public_address,
 )
+from .invitations.delivery import DEFER, delivery_refusal
 from .policy import read_accept_requests
 from .scheduling import DEFAULT_GAP_SECONDS, MailboxKey, MailboxWork
 from .scheduling.loop import run_worker, same_account_relogin
@@ -209,6 +210,23 @@ def _process_one_item(
             generation_reader=generation_reader, cancel_event=cancel_event,
         )
 
+    def send_checked(record: dict[str, Any]) -> str:
+        refusal = delivery_refusal(
+            record, home=home, fs=fs, space_id=space_id, tailnet_id=tailnet_id,
+            invitation_only=target.invitation_only, ports=ports, log=log,
+        )
+        if refusal == DEFER:
+            return "deferred"
+        if refusal:
+            return reject(
+                refusal, sub=str(record.get("sub", "")),
+                preferred_username=str(record.get("preferredUsername", "")),
+                device_public_key=str(record.get("devicePublicKey", "")),
+            )
+        if not send_reply(record):
+            return "deferred"
+        return "approved" if record["decision"] in {"approve", "approved"} else "rejected"
+
     def reject(
         error_code: str, *, sub: str = "", preferred_username: str = "", device_public_key: str = "",
     ) -> str:
@@ -251,26 +269,7 @@ def _process_one_item(
         if existing["state"] == "issued" and not _has_valid_device_binding(existing):
             return reject(ipc_errors.INVALID_REQUEST)
         if existing["state"] in {"issued", "rejected"}:
-            if (
-                existing["state"] == "issued"
-                and existing["decision"] in {"approve", "approved"}
-                and not target.invitation_only
-                and not existing.get("existingMember")
-                and not read_accept_requests(fs, space_id)
-            ):
-                op_id = str(existing.get("operationId", ""))
-                with mailbox_space_lock(home, space_id):
-                    issuance = read_issuance_state(home, space_id, op_id) if op_id else None
-                if issuance is None or issuance.get("seatVersion") is None:
-                    return reject(
-                        ipc_errors.ORG_REQUESTS_CLOSED,
-                        sub=str(existing.get("sub", "")),
-                        preferred_username=str(existing.get("preferredUsername", "")),
-                        device_public_key=str(existing.get("devicePublicKey", "")),
-                    )
-            if not send_reply(existing):
-                return "deferred"
-            return "approved" if existing["decision"] in {"approve", "approved"} else "rejected"
+            return send_checked(existing)
     if not isinstance(item.request_jwt, str) or not item.request_jwt.strip():
         return "deferred"
 
@@ -514,10 +513,10 @@ def _process_one_item(
         if not (is_seat_issuance or existing_member):
             record_24h_approval(home, space_id, request_id=item.request_id, now_ms=now_ms)
 
-    if send_reply(issued_record):
+    outcome = send_checked(issued_record)
+    if outcome == "approved":
         log("info", "org", "org.request.approved", org=org, spaceId=space_id)
-        return "approved"
-    return "deferred"
+    return outcome
 
 
 def process_org_mailbox_once(
