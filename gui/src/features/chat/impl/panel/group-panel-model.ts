@@ -7,6 +7,8 @@
  * - DEV-UI-04 (2026-12-12): adds search query, search-independent selected summary, explicit cancel, factual
  *   owner/device/addedBy attribution, cross-owner refusal marker, role-separated application/approval entries,
  *   and missing title/avatar edit notification handlers.
+ * - #2433 (2026-12-24): `manage` lists the members with their removal action and leads to `add`. `confirm` is the one
+ *   open confirmation; nothing is submitted before it is accepted.
  */
 import type { AvatarSubject } from '../../../../components/avatar';
 import type { ObjectPanelSubject } from '../../../../state/routes';
@@ -19,6 +21,8 @@ export interface PanelMember {
   readonly ownerLabel?: string | null;
   readonly deviceLabel?: string | null;
   readonly addedByLabel?: string | null;
+  readonly accountLabel?: string;
+  readonly removable?: boolean;
   readonly canPublish?: boolean;
   readonly publishBusy?: boolean;
   readonly publishError?: string | null;
@@ -26,9 +30,22 @@ export interface PanelMember {
   readonly subject: ObjectPanelSubject | null;
 }
 
+export type GroupPanelConfirm =
+  | { readonly kind: 'add'; readonly targets: readonly PanelMember[] }
+  | { readonly kind: 'remove'; readonly target: PanelMember };
+
 export interface GroupPanelModel {
   readonly id: string;
-  readonly view: 'members' | 'edit' | 'add';
+  readonly view: 'members' | 'edit' | 'manage' | 'add';
+  readonly confirm: GroupPanelConfirm | null;
+  readonly operationOpen: boolean;
+  readonly unconfirmedAdd: string | null;
+  readonly removal: {
+    readonly id: string;
+    readonly name: string;
+    readonly status: 'pending' | 'rejected' | 'unknown' | 'absent';
+    readonly notice: string;
+  } | null;
   readonly title: string;
   readonly titleDraft: string;
   readonly avatar: AvatarSubject;
@@ -68,11 +85,17 @@ export interface GroupPanelActions {
   readonly onTitleDraft: (title: string) => void;
   readonly onSaveTitle?: () => void;
   readonly onConfirmTitle?: () => void;
+  readonly onManage?: () => void;
   readonly onAdd?: () => void;
+  readonly onRemove?: (memberId: string) => void;
+  readonly onConfirm: () => void;
+  readonly onCancelConfirm: () => void;
+  readonly onRetryRemove?: () => void;
+  readonly onDismissRemove?: () => void;
   readonly onApplyAgent?: () => void;
   readonly onSearchCandidates?: (query: string) => void;
   readonly onToggle: (id: string, checked: boolean) => void;
-  readonly onAddSelected: () => void;
+  readonly onReviewSelected: () => void;
   readonly onCancelAdd?: () => void;
   readonly onRetryCandidates?: () => void;
   readonly onRefreshRoster?: () => void;

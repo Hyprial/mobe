@@ -372,11 +372,13 @@ test('real-daemon UI group creation, member addition and real AGENT_NOT_FOUND re
         await checkPanel(action === 'add');
       }
 
+      await page.getByRole('button', { name: '管理成员', exact: true }).click();
       await page.getByRole('button', { name: /添加成员/ }).click();
       const candidateList = page.getByRole('list', { name: '待添加成员', exact: true });
-      await candidateList.getByRole('switch', { name: names.c, exact: true }).click();
+      await candidateList.getByRole('checkbox', { name: names.c, exact: true }).click();
       const addIdx = net.posts.length;
-      await page.getByRole('button', { name: '添加', exact: true }).click();
+      await page.getByRole('button', { name: '下一步', exact: true }).click();
+      await page.getByRole('button', { name: '确认添加', exact: true }).click();
       await members.getByText(names.c, { exact: true }).waitFor();
       const addPosts = net.posts.slice(addIdx).filter(entry => entry.method === 'conversations.members.add');
       assert.equal(addPosts.length, 1);
@@ -390,12 +392,13 @@ test('real-daemon UI group creation, member addition and real AGENT_NOT_FOUND re
         [rows.a.agentId, rows.b.agentId, rows.c.agentId, `user:${OWNER}`].sort());
 
       await page.getByRole('button', { name: /添加成员/ }).click();
-      await candidateList.getByRole('switch', { name: names.d, exact: true }).click();
+      await candidateList.getByRole('checkbox', { name: names.d, exact: true }).click();
       const preview = await ipcCall(daemon.socketPath, 'agent.destroy.preview', { name: names.d });
       const destroyed = await ipcCall(daemon.socketPath, 'agent.destroy', { operationId: preview.operationId });
       assert.equal(destroyed?.destroyed, true);
       const rejectReceiptIdx = net.receipts.length;
-      await page.getByRole('button', { name: '添加', exact: true }).click();
+      await page.getByRole('button', { name: '下一步', exact: true }).click();
+      await page.getByRole('button', { name: '确认添加', exact: true }).click();
       const rejectReceipt = await waitForReceipt(net, rejectReceiptIdx, 'conversations.members.add',
         () => true, 'AGENT_NOT_FOUND rejection receipt');
       assert.equal(rejectReceipt.body?.error?.code ?? rejectReceipt.body?.code, 'AGENT_NOT_FOUND');
