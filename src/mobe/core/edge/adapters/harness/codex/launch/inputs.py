@@ -233,7 +233,6 @@ def build_codex_launch_inputs(
     *,
     tool_profile: bool = False,
     member_terminal: bool = False,
-    provider_session_flags: bool = False,
     interactive_channel: Mapping[str, object] | None = None,
     allow_legacy_home_fallback: bool = True,
     trusted_workspace: Path | None = None,
@@ -244,7 +243,7 @@ def build_codex_launch_inputs(
     Provider selection, the managed tool profile, and the attended
     mobe mount all pass through this one function. Interactive
     app-server provider flags follow the subcommand so Codex reports them in
-    sessionFlags. The headless CLI opts into the same provider session flags.
+    sessionFlags.
     The validator receives ``expected_session_flags`` verbatim; it never has
     to reconstruct launch intent from whichever keys Codex happened to show.
     """
@@ -255,12 +254,6 @@ def build_codex_launch_inputs(
         raise ValueError('Codex permission policy requires a member terminal')
     if interactive_channel is not None and spec.headless:
         raise ValueError("interactive Codex channel requires an attended launch")
-    if interactive_channel is not None and provider_session_flags:
-        raise ValueError(
-            "interactive Codex provider session flags are selected automatically"
-        )
-    if provider_session_flags and not spec.headless:
-        raise ValueError("Codex provider session flags require a headless launch")
 
     provider_argv, provider_environment = codex_provider_configuration(
         spec,
@@ -273,7 +266,7 @@ def build_codex_launch_inputs(
     provider_flags = parse_session_flags(provider_argv)
     flags: dict[str, object] = (
         dict(provider_flags)
-        if member_terminal or provider_session_flags or interactive_channel is not None
+        if member_terminal or interactive_channel is not None
         else {}
     )
     if interactive_channel is not None and provider_flags:
