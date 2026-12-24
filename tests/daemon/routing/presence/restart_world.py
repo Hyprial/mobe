@@ -327,7 +327,7 @@ class World:
         try:
             answer = self.app.handle(method, params, _trusted_message_origin="ipc")
         except DaemonRequestError as error:
-            answer = {"ok": False, "code": error.code, "error": str(error)}
+            answer = {"ok": False, "code": error.code, "error": str(error), "cause": repr(error.__cause__)}
         self.answers.append({"method": method, "answer": answer})
         return answer
 

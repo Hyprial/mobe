@@ -106,12 +106,14 @@ def test_a_confirmed_end_stays(tmp_path, actor_host):
 
 
 def test_a_new_start_ends_the_mark(tmp_path):
+    """The row says "running" only once the start is confirmed."""
     store = _ended(tmp_path / "desired.json")
     old = _token(store)
     store.upsert_harness(ROW)
     assert not store.confirm_terminal_end(old)
     assert not store.confirm_terminal_end(_token(store))
-    assert _status(store) == "running"
+    store.expire_interrupted_lifecycle_receipts()
+    assert _status(store) == "stopped"
 
 
 def test_a_removed_agent_is_not_brought_back(tmp_path):
