@@ -31,7 +31,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Upgrade a launchd-supervised old install
-        timeout-minutes: 22
+        timeout-minutes: 21
         env:
           RUNNER_KIND: ${{ runner.environment }}
           CASE: ${{ matrix.case }}
@@ -44,10 +44,27 @@ jobs:
           sw_vers; uname -m
           launchctl print "gui/$(id -u)" > /dev/null || { echo "no user launchd session"; exit 1; }
           python3 -I scripts/verify/launchd_upgrade_probe.py --case "$CASE" --recovery "$RECOVERY" --out "$RUNNER_TEMP/probe-out"
-      - name: Clear launchd variables
+      - name: Print verdicts and clean up
         if: always()
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
         shell: bash
-        run: for name in MOBE_NETWORK_ISOLATED MOBE_USAGE_DISABLE MOBE_OWNER TZ; do launchctl unsetenv "$name" || true; done
+        run: |
+          test "$RUNNER_KIND" = github-hosted || exit 0
+          out="$RUNNER_TEMP/probe-out"
+          if [ -f "$out/summary.md" ]; then
+            cat "$out/summary.md"
+          elif [ -f "$out/results.json" ]; then
+            echo "probe was stopped before its summary" | tee -a "$GITHUB_STEP_SUMMARY"
+            jq -c '{case, recovery, target, verdicts, notes}' "$out/results.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "no probe result" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          unit="$HOME/Library/LaunchAgents/com.hyprial.mobe.daemon.plist"
+          job="gui/$(id -u)/com.hyprial.mobe.daemon"
+          if launchctl print "$job" > /dev/null 2>&1; then launchctl bootout "$job" || true; fi
+          rm -f "$unit"
+          for name in MOBE_NETWORK_ISOLATED MOBE_USAGE_DISABLE MOBE_OWNER TZ; do launchctl unsetenv "$name" || true; done
       - name: Upload the probe result
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

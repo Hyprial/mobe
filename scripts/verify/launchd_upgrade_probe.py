@@ -32,7 +32,6 @@ import sys
 import tempfile
 import threading
 import time
-import urllib.request
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -217,10 +216,17 @@ class Probe:
         self.save()
         return not seen["failed"]
 
+    def download(self, url: str, path: Path) -> None:
+        code, _, err = self.run(["/usr/bin/curl", "--disable", "--fail", "--silent", "--show-error", "--location",
+                                 "--user-agent", "launchd-probe", "--max-time", "300", "--retry", "2",
+                                 "--output", str(path), url], timeout=960.0)
+        if code != 0:
+            raise Abort(f"download failed ({code}): {err[-300:]}")
+
     def internal_target(self) -> tuple:
-        request = urllib.request.Request(f"{PUBLIC}/wheel/internal/SHA256SUMS", headers={"User-Agent": "launchd-probe"})
-        with urllib.request.urlopen(request, timeout=60) as response:
-            text = response.read().decode("utf-8")
+        manifest = self.out / "internal-SHA256SUMS"
+        self.download(f"{PUBLIC}/wheel/internal/SHA256SUMS", manifest)
+        text = manifest.read_text(encoding="utf-8")
         rows = [line.split() for line in text.splitlines()]
         matches = [r for r in rows if len(r) == 2 and re.fullmatch(
             r"\*?mobe-[0-9][A-Za-z0-9.!+_]*-(py3-none|cp312-abi3)-macosx_[0-9]+_[0-9]+_arm64\.whl", r[1])]
@@ -233,11 +239,9 @@ class Probe:
         _, name, digest, url = BASELINES[self.case]
         directory = stage / "wheel" / "stable"
         directory.mkdir(parents=True)
-        request = urllib.request.Request(url, headers={"User-Agent": "launchd-probe"})
-        with urllib.request.urlopen(request, timeout=300) as response:
-            blob = response.read()
-        self.check(hashlib.sha256(blob).hexdigest() == digest, f"old wheel digest verified: {name}")
-        (directory / name).write_bytes(blob)
+        self.download(url, directory / name)
+        actual = hashlib.sha256((directory / name).read_bytes()).hexdigest()
+        self.check(actual == digest, f"old wheel digest verified: {name}")
         (directory / "SHA256SUMS").write_text(f"{digest}  {name}\n", encoding="utf-8")
 
     def install_old(self) -> None:
@@ -425,16 +429,26 @@ class Probe:
             return
         passed = self.upgraded("upgrade-alone", version, first, 180)
         self.keep_plist("after-upgrade")
-        self.mobe(["version", "--json"], record="version after upgrade")
+        _, installed = self.mobe(["version", "--json"], record="version after upgrade")
+        installed_version = (installed or {}).get("packageVersion")
+        self.data["installedAfterUpgrade"] = installed_version
         end = self.internal_target()
         self.data["targetAtEnd"] = {"version": end[0], "sha256": end[1]}
         if passed:
             self.verdict("upgrade alone", "PASS")
         elif end != (version, digest):
             self.verdict("upgrade alone", "VOID (the internal target moved during the run)")
-        else:
-            self.verdict("upgrade alone", "FAIL")
+        elif installed_version == version:
+            self.verdict("upgrade alone", "FAIL (wheel installed, daemon check failed)")
             self.recover(version, first)
+        else:
+            last = self.data.get("autoupdateLast") or {}
+            _, seen = self.mobe(["daemon", "upgrade", "status", "--json"], record="upgrade status, no new wheel")
+            code = last.get("code") or f"upgrade exit {self.data.get('upgradeExit')}"
+            self.verdict("upgrade alone", f"FAIL (wheel not installed: {code}; installed {installed_version}, "
+                                          f"track offered {last.get('resolvedVersion')})")
+            for line in ("after daemon restart", "after doctor --fix"):
+                self.verdict(line, "NOT-APPLICABLE (the new version is not installed)")
 
     def collect_logs(self) -> None:
         for name in ("autoupdate-apply.log", "autoupdate.log", "autoupdate-last.json", "daemon-service.stderr.log"):
@@ -460,7 +474,12 @@ class Probe:
     def summary(self) -> None:
         lines = [f"## case {self.case}, {self.recovery}",
                  f"- target: {self.data.get('target')}", f"- unit is -m mobe.cli form: {self.data.get('moduleForm')}",
-                 f"- mobe on PATH: {self.data.get('mobeOnPath')}"]
+                 f"- mobe on PATH: {self.data.get('mobeOnPath')}",
+                 f"- installed after upgrade: {self.data.get('installedAfterUpgrade')}"]
+        for name in ("serviceStatusInstallPath", "serviceStatusUserPath"):
+            seen = self.data.get(name) or {}
+            lines.append(f"- old version, {name} before upgrade: attributed={seen.get('attributed')} "
+                         f"supervision={seen.get('supervision')} templateMatches={seen.get('templateMatches')}")
         lines += [f"- {name}: {value}" for name, value in self.data["verdicts"].items()] or ["- no verdict reached"]
         lines += [f"- {status}: {name}" for status, name in self.data["notes"] if status in ("FAIL", "VOID")]
         text = "\n".join(lines)
