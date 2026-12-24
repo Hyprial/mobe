@@ -44,9 +44,9 @@
  *   same per-provider list as Settings → 本机 and the device page. It carries no harness choice; which harness to use
  *   stays on the Agent's own form.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmDialog, Dialog } from '../../components/primitives';
-import { LocalModelAccounts, createProviderAccountsApi, type ProviderAccountsApi } from '../../features/model';
+import { DeviceTools, LocalModelAccounts, createProviderAccountsApi, type ProviderAccountsApi } from '../../features/model';
 import { useNotifyUnavailable } from '../../components/notifications';
 import {
   AgentEditView,
@@ -319,6 +319,9 @@ function AgentPanel({ ctx, agentId }: { readonly ctx: Ctx; readonly agentId: str
   };
   const route = ctx.shell.route;
   const conversationId = route.page === 'chat' ? route.conversationId : undefined;
+  const [showTools, setShowTools] = useState(false);
+  const openTools = useCallback(() => setShowTools(true), []);
+  const toolPorts = ctx.authenticated && ctx.ports?.agentProviders?.tools ? ctx.ports.agentProviders : null;
   const { model, actions, deleteDialog, resetDialog, directoryDialog } = useAgentPanelController({
     agentId,
     ports: ctx.ports?.agents.panel,
@@ -332,6 +335,7 @@ function AgentPanel({ ctx, agentId }: { readonly ctx: Ctx; readonly agentId: str
     ...(conversationId && feedShown ? {
       onOpenRecap: leave({ page: 'feed', filter: { kind: 'conversation', conversationId } }),
     } : {}),
+    ...(toolPorts ? { onOpenTools: openTools } : {}),
     onDeleted: () => {
       const current = ref.current.route;
       if (current.page === 'agent-edit' && current.agentId === agentId) ref.current.navigate({ page: 'chat' });
@@ -350,6 +354,10 @@ function AgentPanel({ ctx, agentId }: { readonly ctx: Ctx; readonly agentId: str
         ) : null}
       />
       {directoryDialog ? <ConfirmDialog {...directoryDialog} /> : null}
+      {toolPorts && showTools ? <Dialog open title="第三方依赖" className="device-tools-dialog" onClose={() => setShowTools(false)}
+        actions={[{ label: '返回 Agent', onClick: () => setShowTools(false) }]}>
+        <DeviceTools api={toolPorts} />
+      </Dialog> : null}
     </>
   );
 }

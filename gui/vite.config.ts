@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import tailwindcss from '@tailwindcss/vite';
+import { installLinks } from './install-links';
 
 /*
  * WP2 decisions (gui-dev-product-parity-2026-11-09, third integration round):
@@ -134,6 +135,7 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [
       tailwindcss(),
+      installLinks(),
       guiHealthPlugin(mode, dataMode),
       ...(parityBuild ? [] : [swaggerUiAssetsPlugin()]),
     ],

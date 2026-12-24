@@ -42,6 +42,7 @@
  *   新创建页只传名字与工作目录（空 cell），省略的键不发送；旧调用方照旧传入。
  */
 
+import { missingProgramText } from './missing-program';
 import { secretProviderActions } from './secret-keys';
 import { callAgentMethod, withPresentHandlers, type AgentsClient } from './client';
 import type {
@@ -450,9 +451,7 @@ function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
       && typeof (row.startupFailure as { operationId?: unknown }).operationId === 'string'
       ? { startupFailure: {
         operationId: (row.startupFailure as { operationId: string }).operationId,
-        message: String((row.startupFailure as { message?: unknown }).message ?? '').includes('configured Pi model')
-          ? '启动失败：未找到所选模型，请修改模型配置后重新启动。'
-          : '启动失败：运行程序未就绪，请检查配置后重新启动。',
+        message: startupFailureText(row.startupFailure as { code?: unknown; message?: unknown }),
       } } : {}),
     cwd: asNullableString(row.cwd),
     homeMtimeMs: activityHintNumber(row.activityHints, 'agentHomeMtimeMs'),
@@ -460,6 +459,14 @@ function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
     hasLastSessionId: activityHintBoolean(row.activityHints, 'hasLastSessionId'),
     lastActiveAtMs: asNullableNumber(row.lastActiveAtMs),
   };
+}
+
+function startupFailureText(failure: { code?: unknown; message?: unknown }): string {
+  const message = String(failure.message ?? '');
+  if (failure.code === 'HARNESS_BINARY_MISSING') return missingProgramText(message);
+  return message.includes('configured Pi model')
+    ? '启动失败：未找到所选模型，请修改模型配置后重新启动。'
+    : '启动失败：运行程序未就绪，请检查配置后重新启动。';
 }
 
 function activityHintNumber(hints: unknown, key: string): number | null {
