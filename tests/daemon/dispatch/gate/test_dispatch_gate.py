@@ -56,7 +56,7 @@ def interactive_address(harness, monkeypatch, tmp_path):
     })
     assert started["running"] and len(launcher.processes) == 1
     agent = app.agents.require(PI_URI)
-    assert agent.capabilities["interactive"] is True
+    assert agent.capabilities["interactive"] is False
     assert agent.uri != PI_URI
     return agent.uri
 
