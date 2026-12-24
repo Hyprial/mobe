@@ -278,7 +278,7 @@ def test_actor_takes_persistent_custody_before_real_process_stop_fails(
         orphan_state_path=tmp_path / "orphan-processes.json",
     )
     try:
-        assert supervisor.start(HarnessLaunchSpec("test", "worker", True))
+        assert supervisor.start(HarnessLaunchSpec("jev", "worker", True))
         registered = json.loads(
             (tmp_path / "orphan-processes.json").read_text(encoding="utf-8")
         )

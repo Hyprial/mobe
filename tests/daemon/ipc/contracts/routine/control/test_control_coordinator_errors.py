@@ -170,7 +170,7 @@ def test_reservation_unknown_keeps_only_the_produced_data(
         (
             "model-receipt",
             ipc_errors.MODEL_AUTH_UNAVAILABLE,
-            {"phase": "authorize", "reason": "revoked"},
+            {"phase": "authorize", "reason": "unreadable"},
         ),
         (
             "model-admission",
@@ -203,7 +203,7 @@ def test_routine_add_preserves_real_launch_failure_translation(
             raise TimeoutError()
         detail = "harness refused launch"
         if mode == "model-receipt":
-            detail = f"harness.ensure failed: {code}: {code}: authorize/revoked"
+            detail = f"harness.ensure failed: {code}: {code}: authorize/unreadable"
         return LifecycleResult(
             operation_id, LifecycleState.FAILED, (), (), detail, code
         )

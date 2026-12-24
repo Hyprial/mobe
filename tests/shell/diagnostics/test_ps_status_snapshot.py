@@ -170,7 +170,7 @@ class _InlineLifecycleManager:
             self._app._bind_agent(
                 operation.target.actor,
                 harness=spec.harness,
-                runtime="headless",
+                runtime="interactive",
                 session_id=spec.session_ref,
                 cwd=spec.cwd,
                 args=spec.args,
@@ -397,7 +397,7 @@ def test_ps_agent_rows_frozen_across_the_snapshot_refactor(tmp_path: Path) -> No
             "lastSessionId": None,
             "status": "offline",
             "harness": "codex",
-            "runtime": "headless",
+            "runtime": "interactive",
             "sessionId": None,
             "heartbeatAgeSeconds": 0.0,
         },
@@ -418,7 +418,7 @@ def test_ps_agent_rows_frozen_across_the_snapshot_refactor(tmp_path: Path) -> No
             "lastSessionId": None,
             "status": "online",
             "harness": "pi",
-            "runtime": "headless",
+            "runtime": "interactive",
             "sessionId": None,
             "heartbeatAgeSeconds": 0.0,
         },
@@ -453,7 +453,7 @@ def test_ps_agent_rows_frozen_across_the_snapshot_refactor(tmp_path: Path) -> No
             "config": None,
             "provider": None,
             "model": None,
-            "capabilities": capabilities("claude", True),
+            "capabilities": capabilities("claude", False),
             "harnessArgs": {},
             "preferredHarness": "claude",
             "lastHarness": "claude",
@@ -474,7 +474,7 @@ def test_ps_agent_rows_frozen_across_the_snapshot_refactor(tmp_path: Path) -> No
             "config": None,
             "provider": None,
             "model": None,
-            "capabilities": capabilities("claude", True),
+            "capabilities": capabilities("claude", False),
             "harnessArgs": {},
             "preferredHarness": "claude",
             "lastHarness": "claude",
@@ -751,7 +751,7 @@ def test_member_worker_restore_seeds_owner_and_only_binds_running_member(
     if status == "running":
         assert binding is not None
         assert (binding.actor, binding.harness, binding.runtime, binding.session_id) == (
-            actor, "codex", "headless", "member-session",
+            actor, "codex", "interactive", "member-session",
         )
     else:
         assert binding is None
@@ -781,7 +781,7 @@ def test_restore_keeps_running_members_binding_when_sibling_is_stopped(tmp_path:
     assert app._agent_liveness.binding(app._canonical_harness_uri(stopped.name, stopped)) is None
     binding = app._agent_liveness.binding(app._canonical_harness_uri(active.name, active))
     assert binding is not None
-    assert (binding.runtime, binding.session_id) == ("headless", active.session_ref)
+    assert (binding.runtime, binding.session_id) == ("interactive", active.session_ref)
 
 
 def test_member_worker_pac_remote_admission_uses_registry_codec(

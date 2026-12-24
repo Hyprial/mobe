@@ -234,6 +234,7 @@ def test_windows_validate_hc_socket_paths_enforces_pipe_holder_budget(
 _AGENT = SimpleNamespace(agent_id="agent-1", actor="worker", entity_token="tok")
 _INTERACTIVE = HarnessLaunchSpec("pi", "worker", False, member="editor")
 _HEADLESS = HarnessLaunchSpec("pi", "worker", True, member="editor")
+_WORKER = HarnessLaunchSpec("jev", "worker", True, member="editor")
 _MISSING = FileNotFoundError(2, "named pipe not found")
 _FOREIGN = ForeignLocalIpcOwnerError(13, "named pipe server belongs to another user")
 _DENIED = PermissionError(13, "named pipe access denied")
@@ -350,9 +351,9 @@ def test_windows_core_pipe_of_another_user_passes_only_headless_without_a_holder
 ) -> None:
     app = _preflight_app(short_home)
     _answer(monkeypatch, _FOREIGN)
-    preflight.check_member(app, _AGENT, _HEADLESS, ())
-    preflight.check_member(app, _AGENT, _HEADLESS, (_HEADLESS,))
-    for spec, previous in ((_INTERACTIVE, ()), (_HEADLESS, (_INTERACTIVE,))):
+    preflight.check_member(app, _AGENT, _WORKER, ())
+    preflight.check_member(app, _AGENT, _WORKER, (_WORKER,))
+    for spec, previous in ((_INTERACTIVE, ()), (_WORKER, (_INTERACTIVE,))):
         with pytest.raises(DaemonRequestError) as refused:
             preflight.check_member(app, _AGENT, spec, previous)
         assert refused.value.code == ipc_errors.TERMINAL_HOST_UNAVAILABLE
@@ -360,7 +361,7 @@ def test_windows_core_pipe_of_another_user_passes_only_headless_without_a_holder
         assert str(named_pipe) in str(refused.value)
     _answer(monkeypatch, _FOREIGN, holder=True)
     with pytest.raises(DaemonRequestError) as held:
-        preflight.check_member(app, _AGENT, _HEADLESS, ())
+        preflight.check_member(app, _AGENT, _WORKER, ())
     assert held.value.code == ipc_errors.TERMINAL_HOST_UNAVAILABLE
     assert str(held.value).startswith("Another account on this computer")
 
@@ -440,8 +441,8 @@ def test_posix_stale_socket_file_keeps_its_two_answers(
         crashed_core.bind(str(endpoint))
     assert endpoint.exists()
     app = _preflight_app(short_home)
-    preflight.check_member(app, _AGENT, _HEADLESS, ())
-    for spec, previous in ((_INTERACTIVE, ()), (_HEADLESS, (_INTERACTIVE,))):
+    preflight.check_member(app, _AGENT, _WORKER, ())
+    for spec, previous in ((_INTERACTIVE, ()), (_WORKER, (_INTERACTIVE,))):
         with pytest.raises(DaemonRequestError) as refused:
             preflight.check_member(app, _AGENT, spec, previous)
         assert refused.value.code == ipc_errors.TERMINAL_HOST_UNAVAILABLE
