@@ -10,7 +10,8 @@
  *   `{ page: 'avatar' }` with its `subject` missing while the type claimed it was there. Where only such a page
  *   name is known, `landingRoute` lands on the chat page instead; the list of pages that need parameters is one
  *   constant, checked against the route type by the compiler.
- * - Shell popovers split into anchored popovers and modal hosts (`org-dialog`, `logout-confirm`); the shell
+ * - Shell popovers split into anchored popovers and modal hosts (`org-dialog`, `logout-confirm`,
+ *   `mobile-pairing`); the shell
  *   renders the frame, the owning route module supplies the content.
  * - The shell remembers the last chat route in memory only so 「返回对话」 can go back to it.
  * - The organisation being viewed (owner item 15) is GUI-local shell state: P3's switcher writes it, every slice
@@ -113,10 +114,10 @@ export const GUI_PAGES: readonly GuiPage[] = [
 export const DEFAULT_ROUTE: GuiRoute = { page: 'chat' };
 
 export type ShellAnchoredPopover = 'plus' | 'account' | 'notifications' | 'devices' | 'org-switcher' | 'search';
-export type ShellModal = 'org-dialog' | 'org-join-dialog' | 'org-request-dialog' | 'logout-confirm';
+export type ShellModal = 'org-dialog' | 'org-join-dialog' | 'org-request-dialog' | 'logout-confirm' | 'mobile-pairing';
 export type ShellPopover = ShellAnchoredPopover | ShellModal;
 
-export const SHELL_MODALS: readonly ShellModal[] = ['org-dialog', 'org-join-dialog', 'org-request-dialog', 'logout-confirm'];
+export const SHELL_MODALS: readonly ShellModal[] = ['org-dialog', 'org-join-dialog', 'org-request-dialog', 'logout-confirm', 'mobile-pairing'];
 
 export function isShellModal(popover: ShellPopover): popover is ShellModal {
   return (SHELL_MODALS as readonly string[]).includes(popover);

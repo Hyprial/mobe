@@ -62,7 +62,7 @@ Script installs follow a track (stable, nightly or internal) and upgrade automat
 
 ## Pair a phone
 
-Pairing lets the user's phone read and send through this computer; the phone cannot work without a paired, running computer. The user installs the phone app first (TestFlight on iPhone, the release APK on Android). The main path is the desktop app: Settings → Device → 连接手机 → 配对手机 shows a QR code, the phone scans it with 扫码配对, and the user allows the phone in the same window. The CLI follows the same steps:
+Pairing lets the user's phone read and send through this computer; the phone cannot work without a paired, running computer. The user installs the phone app first (TestFlight on iPhone, the release APK on Android). The main path is the desktop app: the device icon at the bottom left → 连接手机 → 配对手机 shows a QR code, the phone scans it with 扫码配对, and the user allows the phone in the same window. The CLI follows the same steps:
 
 ```text
 mobe mobile pair
