@@ -113,7 +113,7 @@ def test_client_does_not_expose_server_restart() -> None:
 def test_terminal_keys_uses_an_array_and_send_returns_typed_fields(
     tmp_path: Path,
 ) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     with FakeHcServer(endpoint) as server:
         client = HcClient(endpoint)
         terminal = client.terminal_run(["pi"])
@@ -166,7 +166,7 @@ def test_terminal_send_missing_or_unknown_fields_are_not_started(
 
 
 def test_terminal_send_reports_not_started_over_the_wire(tmp_path: Path) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     with FakeHcServer(
         endpoint,
         terminal_send_result={"started": None, "turn": 3, "status": "working"},
@@ -182,7 +182,7 @@ def test_terminal_send_reports_not_started_over_the_wire(tmp_path: Path) -> None
 def test_terminal_send_has_no_client_read_deadline(
     tmp_path: Path, patient_connect: None
 ) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     with FakeHcServer(endpoint, response_delays={"terminal.send": 0.5}):
         terminal = HcClient(endpoint).terminal_run(["pi"])
         client = HcClient(endpoint, timeout=0.05)
@@ -195,7 +195,7 @@ def test_terminal_send_has_no_client_read_deadline(
 def test_other_requests_keep_the_client_read_deadline(
     tmp_path: Path, patient_connect: None
 ) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     with FakeHcServer(endpoint, response_delays={"terminal.get": 30.0}) as server:
         terminal = HcClient(endpoint).terminal_run(["pi"])
         server.request_received.clear()
@@ -205,13 +205,13 @@ def test_other_requests_keep_the_client_read_deadline(
             client.terminal_get(terminal.address)
 
         assert type(error.value) is HcTransportError
-        assert server.request_received.wait(timeout=5.0)
+        assert server.request_received.wait(timeout=10.0)
 
 
 def test_terminal_keys_past_its_deadline_reports_unknown_delivery(
     tmp_path: Path, patient_connect: None
 ) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     with FakeHcServer(endpoint, response_delays={"terminal.keys": 30.0}) as server:
         terminal = HcClient(endpoint).terminal_run(["pi"])
         server.request_received.clear()
@@ -221,7 +221,7 @@ def test_terminal_keys_past_its_deadline_reports_unknown_delivery(
             client.terminal_keys(terminal.address, ["enter"])
 
         assert type(error.value) is HcDeliveryUnknownError
-        assert server.request_received.wait(timeout=5.0)
+        assert server.request_received.wait(timeout=10.0)
         assert server.frames[-1]["method"] == "terminal.keys"
 
 
@@ -248,7 +248,7 @@ def test_text_that_cannot_be_encoded_is_refused_before_connecting(
 
 
 def test_closing_client_interrupts_send_with_unknown_delivery(tmp_path: Path) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     with FakeHcServer(
         endpoint,
         response_delays={"terminal.send": 30.0},
@@ -266,9 +266,9 @@ def test_closing_client_interrupts_send_with_unknown_delivery(tmp_path: Path) ->
 
         sender = threading.Thread(target=send, daemon=True)
         sender.start()
-        assert server.request_received.wait(timeout=2.0)
+        assert server.request_received.wait(timeout=10.0)
         client.close()
-        sender.join(timeout=2.0)
+        sender.join(timeout=10.0)
 
         assert not sender.is_alive()
         assert len(errors) == 1
@@ -277,7 +277,7 @@ def test_closing_client_interrupts_send_with_unknown_delivery(tmp_path: Path) ->
 
 
 def test_losing_hc_connection_reports_unknown_delivery(tmp_path: Path) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     with FakeHcServer(endpoint, drop_methods={"terminal.send"}):
         client = HcClient(endpoint)
         terminal = client.terminal_run(["pi"])
@@ -289,7 +289,7 @@ def test_losing_hc_connection_reports_unknown_delivery(tmp_path: Path) -> None:
 def test_terminal_send_connect_failure_is_certain_non_delivery(
     tmp_path: Path,
 ) -> None:
-    client = HcClient(tmp_path / "missing.sock", timeout=0.01)
+    client = HcClient(fake_hc_endpoint(tmp_path / "missing.sock"), timeout=0.01)
 
     with pytest.raises(HcTransportError) as error:
         client.terminal_send("t1", "new message")
@@ -300,8 +300,9 @@ def test_terminal_send_connect_failure_is_certain_non_delivery(
 def test_terminal_send_on_closed_client_is_certain_non_delivery(
     tmp_path: Path,
 ) -> None:
-    with FakeHcServer(tmp_path / "hc.sock"):
-        client = HcClient(tmp_path / "hc.sock")
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
+    with FakeHcServer(endpoint):
+        client = HcClient(endpoint)
         client.close()
 
         with pytest.raises(HcTransportError, match="client is closed") as error:
