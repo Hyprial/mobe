@@ -125,17 +125,21 @@ def test_a_new_daemon_adopts_the_live_terminal(agy):
     assert not next_connector.automatic_restore_allowed(replace(durable, member='absent'))
 
 
-def test_the_start_text_of_the_member_reaches_its_instructions(agy, monkeypatch):
-    import mobe.core.app.terminals.connector as module
+def test_members_named_by_the_gui_are_told_about_each_other(agy):
+    connector, launcher = agy.boot()
+    app = connector.app
+    agent = SimpleNamespace(agent_id='durable-id', actor='worker', uri=ACTOR, owner='owner', cell_id='cell', is_main=False)
+    names = ('harness', 'harness-2')
+    app.agents.require = lambda _: agent
+    app._cell_actor_registry = SimpleNamespace(snapshot=lambda _: SimpleNamespace(
+        entry_member='harness', connections=(), members=[SimpleNamespace(name=name, role='harness') for name in names]))
 
-    asked = []
-    monkeypatch.setattr(module, 'member_start_text', lambda app, agent, member: asked.append(member) or 'Next member: x')
-    _, launcher = agy.boot()
+    for name in names:
+        launcher.start(agy.member(name))
 
-    launcher.start(agy.member('editor'))
-
-    assert asked == ['editor']
-    assert 'Next member: x' in (agy.home('editor') / '.gemini' / 'GEMINI.md').read_text()
+    first, second = ((agy.home(name) / '.gemini' / 'GEMINI.md').read_text() for name in names)
+    assert "You are member 'harness' of Agent 'worker'" in first and "Next member: 'harness-2'" in first
+    assert "You are member 'harness-2' of Agent 'worker'" in second and "Next member: 'harness'" in second
 
 
 def test_two_members_of_one_agent_have_separate_homes(agy):
