@@ -34,6 +34,11 @@ Decision record (KP-370, 2026-12-11):
   own limit, no longer borrowed from the membership-status sidecar budget; the
   value is unchanged because the reconcile the join waits on no longer queues
   behind the join's own org actor.
+
+Decision record (#2625, a service per operation, 2026-12-25):
+- Every org actor builds a service per operation, also an actor that the
+  maintenance created: a running join keeps its budget in its service, and a
+  shared one would hand that budget to the operations beside it.
 """
 
 from __future__ import annotations
@@ -783,7 +788,7 @@ def publish_self_for_app(app: Any) -> dict:
     try:
         with _encryption_key_cache(app).single_read_pass():
             service = _build_service(app)
-            actors = ensure_org_cell_actors(app, service_factory=lambda: service)
+            actors = ensure_org_cell_actors(app, service_factory=lambda: _build_service(app))
             orgs = service._orgs()
             if (
                 isinstance(service, OrgNetworkService)
@@ -848,7 +853,7 @@ def process_leave_requests_for_app(app: Any) -> dict:
 
     try:
         service = _build_service(app)
-        actors = ensure_org_cell_actors(app, service_factory=lambda: service)
+        actors = ensure_org_cell_actors(app, service_factory=lambda: _build_service(app))
         actors.reconcile()
         service.reconcile_authorities()
         processed: list[dict[str, Any]] = []
