@@ -68,6 +68,11 @@ def native_app_uses_applications_folder() -> bool:
     return sys.platform == "darwin"
 
 
+def terminal_agents_supported() -> bool:
+    """Whether an Agent can run in a terminal here; Windows has no working terminal host yet (#2772)."""
+    return sys.platform != "win32"
+
+
 def executable_filename(stem: str) -> str:
     """Return ``stem`` with ``.exe`` on Windows and unchanged elsewhere."""
     return f"{stem}.exe" if sys.platform == "win32" else stem
