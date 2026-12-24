@@ -51,8 +51,7 @@ from mobe.core.app.application.netendpoints.reconcile_requests import (
     ReconcileWaiter,
 )
 from mobe.core.app.application.netendpoints.endpoints import (
-    prepare_withdrawal_zenoh_connect,
-    validate_runtime_zenoh_endpoints,
+    prepare_withdrawal_zenoh_connect, validate_runtime_zenoh_endpoints,
 )
 from mobe.core.app.bootstrap.discovery  import (
     ForwardingEndpoints,
