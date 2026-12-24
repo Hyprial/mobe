@@ -2,7 +2,8 @@
 
 A saved conversation that is missing is replaced by a new one, never silently (#2542): the name goes into
 ``app._new_conversations``, which ``agent.list`` shows as ``restoreStatus: new-session``, and the log names the old
-reference. Claude, Pi and agy keep the reference; Codex names its new session itself.
+reference. Claude, Pi and agy keep the reference; Codex names its new session itself. A session that the start request
+names is never replaced: ``app._promised_sessions`` holds it from the request until its program is live.
 """
 
 from contextlib import nullcontext
@@ -31,7 +32,7 @@ from ..members import (
 )
 from ..notices import AgentNotices
 from ..supervisor import terminal_user_folders
-from .prepare import has_saved_session, prepare_launch
+from .prepare import SavedSessionUnusable, has_saved_session, prepare_launch
 from .process import MemberProcess
 
 
@@ -159,6 +160,7 @@ class MemberTerminalConnector:
             if 'MOBE_WORKER_SESSION_REF_FILE' in prepared.environment:
                 terminal_environment.pop('MOBE_WORKER_SESSION_REF', None)
             try:
+                self.require_promised(spec, session_ref, continues and getattr(prepared, 'continues', True))
                 custody = nullcontext() if context is None else app._agent_runtime_launch_custody(context)
                 with custody:
                     terminal = supervisor.ensure_running_and_run_terminal(
@@ -193,8 +195,16 @@ class MemberTerminalConnector:
                 prepared.cleanup()
             raise
 
+    def require_promised(self, spec, session_ref, continues):
+        """A session that the running start request names is continued or refused, never replaced."""
+        promised = getattr(self.app, '_promised_sessions', {}).get((spec.name, spec.member or spec.name))
+        if promised is not None and promised == session_ref and not continues:
+            raise SavedSessionUnusable(
+                f'The conversation {session_ref} is no longer there, and no new one was started.')
+
     def note_conversation(self, spec, session_ref, continued):
         """Remember whether this start had to leave the saved conversation behind."""
+        getattr(self.app, '_promised_sessions', {}).pop((spec.name, spec.member or spec.name), None)
         names = self.app.__dict__.setdefault('_new_conversations', set())
         if session_ref is None or continued:
             names.discard(spec.name)

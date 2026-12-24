@@ -90,6 +90,7 @@ def _launch(owner, supervisor, key, spec, channel, launch, gateway, agent, sessi
     cwd = Path(spec.cwd or app._agent_session_domains.agent.resolve_workspace_path(spec.name))
     continues = session is not None and has_saved_session(
         spec, session, context=context, environment=environment, cwd=cwd, bound=model_launch is not None)
+    owner.require_promised(spec, session, continues)
     resumed = session if continues else None
     plan = codex_plan(load_manifest(channel.mobe_home), operator_skill=selects_operator_skill(agent))
     digest = _launch_digest(app, agent, spec, channel)

@@ -730,6 +730,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         if resume_ref is not None and not spec.headless:
             self._supersede_earlier_member_refs(self._canonical_harness_uri(spec.name, spec), resume_ref)
         self.__dict__.setdefault("_new_conversations", set()).discard(spec.name)
+        self.__dict__.setdefault("_promised_sessions", {})[(spec.name, spec.member or spec.name)] = resume_ref
         try:
             target = replace(
                 self._lifecycle_spec(spec), expected_entity_token=expected_entity_token,
