@@ -197,12 +197,11 @@
       "executable": true,
       "real_environment_required": true,
       "assertions": [
-        "Pi model, skill, and approval passthrough",
-        "provider process visible as running",
-        "schema-v1 desired state exact",
-        "Harness message and correlated reply",
-        "daemon restart restores all desired providers",
-        "Claude restart generates a fresh session ID"
+        "Pi, Codex and Claude each run in a terminal and report a live process",
+        "nickname, folder, arguments and model connection are saved exactly",
+        "each message gets exactly one reply that the program itself gave with harness_reply",
+        "after a daemon restart each program runs in the same session and answers again",
+        "Pi loads the skill of its project"
       ],
       "covers": [
         "src/mobe/core/runtime/harness/**",
@@ -211,7 +210,7 @@
         "src/mobe/cli/commands/agent/**",
         "contract/workers/**",
         "contract/e2e/_resident_evidence.py",
-        "contract/e2e/_deepseek.py"
+        "src/mobe/core/app/terminals/**"
       ]
     },
     {
@@ -376,20 +375,18 @@
     },
     {
       "id": "E2E-012",
-      "title": "codex app-server worker launch, roundtrip, and recover",
+      "title": "Codex in a terminal: launch, roundtrip, and recover",
       "document": "12-codex-worker.md",
       "runner": "run-codex-worker.py",
       "executable": true,
       "real_environment_required": true,
       "assertions": [
-        "Codex model, approval, and sandbox passthrough",
-        "app-server worker process visible as running",
-        "schema-v1 desired state exact",
-        "Harness message and correlated reply",
-        "daemon restart restores the desired Codex worker",
-        "restart relaunches the app-server child with a fresh PID",
-        "post-restart roundtrip completes",
-        "Codex restart resumes the same app-server thread (persisted threadId; #147)"
+        "Codex runs with approval on request, its own reviewer and a sandbox that writes in the workspace",
+        "Codex runs in a terminal and reports a live process",
+        "nickname, folder, arguments and model connection are saved exactly",
+        "each message gets exactly one reply that Codex itself gave with harness_reply",
+        "after a daemon restart Codex runs in the same session and answers again",
+        "one Codex session file holds the messages from before and after the restart"
       ],
       "covers": [
         "src/mobe/core/edge/adapters/harness/codex/**",

@@ -12,13 +12,13 @@ from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from uuid import NAMESPACE_URL, uuid5
 
 import pytest
 
 from mobe.core.runtime.harness.runtime.ports import HarnessStatusProjection
 
 RUNNER = Path(__file__).resolve().parents[4] / "contract/e2e/run-real-harness-loopback.py"
-URI = "agent:e2e:node:worker-pi"
 
 
 class Clock:
@@ -32,10 +32,12 @@ class Clock:
 
 
 class Daemon:
-    """Answers like a daemon whose one Agent replies to the first message, unless told otherwise."""
+    """Answers like a daemon whose one Agent replies to every message, unless told otherwise."""
 
     def __init__(self, provider: Any, *, replies: bool = True, session_after: str = "s1", reads_again: bool = True):
-        self.provider, self.replies, self.reads_again = provider, replies, reads_again
+        self.provider, self.answers = provider, 0 if not replies else 2 if reads_again else 1
+        self.inbox: list[dict[str, Any]] = []
+        self.sent = 0
         self.sessions = ["s1", session_after]
         self.events: list[Any] = []
         self.env: dict[str, str] = {}
@@ -53,22 +55,30 @@ class Daemon:
     def command(self, *args: str, **_kwargs: Any) -> dict[str, Any]:
         self.events.append(args)
         if args[:2] == ("message", "send"):
-            lines = sum(event[:2] == ("message", "send") for event in self.events)
-            if lines == 1 or self.reads_again:
-                self.provider.request_bodies.append(lines)
+            self.sent += 1
+            request = f"request-{self.sent}"
+            if self.sent <= self.answers:
+                self.inbox.append({
+                    "messageId": str(uuid5(NAMESPACE_URL, f"mobe:reply:{request}")),
+                    "conversationId": args[args.index("--conversation") + 1],
+                    "summary": args[-2].rsplit(" ", 1)[-1],
+                })
+            return {"ok": True, "messageId": request}
+        if args[:2] == ("message", "ack"):
+            self.inbox = [row for row in self.inbox if row["messageId"] not in args]
+            return {"acknowledged": True}
         return {"ok": True, "running": True}
 
     def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         if method == "agent.model.status":
             return {"cell": {"revision": 3}}
-        reply = {"from": URI, "intent": "reply", "summary": "LOOPBACK_REPLY"}
-        return {"messages": [reply] if self.replies and params["actor"] == "driver" else []}
+        return {"messages": list(self.inbox) if params["actor"] == "driver" else []}
 
     def ps(self) -> dict[str, Any]:
         program = HarnessStatusProjection(
             version=1, harness_id="pi:worker-pi", runtime="pi", name="worker-pi", running=True, pid=71
         )
-        return {"agents": [{"actor": "worker-pi", "uri": URI}], "connectors": [program.to_payload()]}
+        return {"connectors": [program.to_payload()]}
 
     def desired(self) -> dict[str, Any]:
         session = self.sessions[min(self.events.count("start"), 2) - 1]
@@ -89,17 +99,14 @@ def runner(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(module, "mobe_executable", lambda: Path("mobe-test"))
     monkeypatch.setattr(module, "stage_private_hc", lambda _daemon: True)
     monkeypatch.setattr(module, "stop_agents", lambda daemon: daemon.events.append("stop-agents"))
-    monkeypatch.setattr(module, "ScriptedModel", lambda *_args: nullcontext())
-    monkeypatch.setattr(
-        module, "notices_seen", lambda provider, since=0: max(provider.request_bodies[since:], default=0)
-    )
     return module
 
 
 def _use(runner: Any, monkeypatch: pytest.MonkeyPatch, **behaviour: Any) -> Daemon:
     provider = SimpleNamespace(requests=[], request_bodies=[])
     daemon = Daemon(provider, **behaviour)
-    monkeypatch.setattr(runner, "FakeProvider", lambda **_kwargs: nullcontext(provider))
+    model = SimpleNamespace(provider=provider)
+    monkeypatch.setattr(runner, "model_under_test", lambda _daemon, scripted: nullcontext(model))
     monkeypatch.setattr(runner, "IsolatedDaemon", lambda *_args: daemon)
     monkeypatch.setattr(sys.modules["_terminal_agents"], "desired_state_document", lambda _root: daemon.desired())
     return daemon
@@ -122,9 +129,9 @@ def test_a_reply_and_a_kept_session_over_a_restart_pass(
 @pytest.mark.parametrize(
     ("behaviour", "message"),
     [
-        ({"replies": False}, r"budget 180\.00s\): pi to answer through the daemon"),
+        ({"replies": False}, r"budget 180\.00s\): worker-pi to answer loopback-worker-pi-FIRST"),
         ({"session_after": "s2"}, "changed its session over a daemon restart"),
-        ({"reads_again": False}, "to take the message sent after the restart"),
+        ({"reads_again": False}, "worker-pi to answer loopback-worker-pi-SECOND"),
     ],
     ids=["no-reply", "new-session", "silent-after-restart"],
 )
@@ -145,11 +152,11 @@ def test_a_missing_program_or_magpie_is_blocked_and_not_a_pass(
     assert runner.main([]) == 2
     assert "RESULT BLOCKED loopback programs missing from PATH: pi, codex, claude" in capsys.readouterr().err
 
-    def refuse(*_args: Any) -> None:
+    def refuse(*_args: Any, **_kwargs: Any) -> None:
         raise runner.ModelPrerequisite("missing executable: MOBE_E2E_MAGPIE")
 
     monkeypatch.setattr(runner, "missing_programs", lambda _names: [])
     _use(runner, monkeypatch)
-    monkeypatch.setattr(runner, "ScriptedModel", refuse)
+    monkeypatch.setattr(runner, "model_under_test", refuse)
     assert runner.main(["--harness", "pi"]) == 2
     assert "RESULT BLOCKED loopback-pi missing executable: MOBE_E2E_MAGPIE" in capsys.readouterr().err

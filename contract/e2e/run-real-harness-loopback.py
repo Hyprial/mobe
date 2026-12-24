@@ -2,10 +2,8 @@
 # Decisions (#2464, 2026-12-25):
 # - One scenario per program, because every Agent runs in a terminal and there is no second way to start one.
 # - A reply counts only when the program itself called harness_reply: the scripted model asks for the tool, and the
-#   text arrives as a reply from that Agent.
-# - The daemon restart is part of every scenario. The program must keep its session and must see the next message.
-#   The scripted model answers a conversation once, so the second message is proved by one more typed line in the
-#   conversation the model gets.
+#   text arrives as the reply to that message.
+# - The daemon restart is part of every scenario. The program must keep its session and must answer once more.
 # - Exit code 2 (BLOCKED) means that a program or the Magpie under test is missing. It is never a pass.
 """Real Pi, Codex and Claude programs in terminals answer messages through a scripted model.
 
@@ -29,20 +27,18 @@ from _fake_provider import FakeProvider
 from _terminal_agents import (
     HARNESSES,
     ModelPrerequisite,
-    ScriptedModel,
-    agent_row,
     connector_row,
     desired_row,
     missing_programs,
-    notices_seen,
+    model_under_test,
     stage_private_hc,
     start_agent,
     stop_agents,
     wait_until,
     worker_log_tail,
 )
+from _terminal_checks import pending, roundtrip
 
-REPLY = "LOOPBACK_REPLY"
 DRIVER = "driver"
 SESSION_TIMEOUT_SECONDS = 30.0
 
@@ -51,25 +47,15 @@ def pending_messages(daemon: IsolatedDaemon, actor: str) -> Any:
     """What waits for *actor*, or why the daemon did not say; used while another failure is reported."""
 
     try:
-        return daemon.request("message.pending.list", {"actor": actor})
+        return pending(daemon, actor)
     except Exception as error:
         return repr(error)
 
 
-def pending_reply(daemon: IsolatedDaemon, worker: str) -> dict[str, Any] | None:
-    for message in daemon.request("message.pending.list", {"actor": DRIVER}).get("messages", []):
-        if (
-            isinstance(message, dict)
-            and message.get("from") == worker
-            and message.get("intent") == "reply"
-            and message.get("summary") == REPLY
-        ):
-            return message
-    return None
-
-
-def send(daemon: IsolatedDaemon, name: str, text: str) -> None:
-    daemon.command("message", "send", "--from", DRIVER, "--to", name, "--summary", text, text, "--json")
+def ask(daemon: IsolatedDaemon, name: str, word: str) -> None:
+    text = roundtrip(daemon, DRIVER, name, f"Reply with exactly {word}", f"loopback-{name}-{word}")
+    if text != word:
+        raise AssertionError(f"{name} answered {text!r} instead of {word!r}")
 
 
 def check(daemon: IsolatedDaemon, provider: FakeProvider, harness: str, workspace: Path) -> dict[str, Any]:
@@ -78,9 +64,7 @@ def check(daemon: IsolatedDaemon, provider: FakeProvider, harness: str, workspac
     daemon.command("agent", "create", "--name", DRIVER, "--json")
     try:
         start_agent(daemon, harness, name, workspace)
-        send(daemon, name, "hello")
-        uri = str(agent_row(daemon, name)["uri"])
-        wait_until(lambda: pending_reply(daemon, uri), f"{harness} to answer through the daemon")
+        ask(daemon, name, "FIRST")
         session = wait_until(
             lambda: desired_row(daemon, harness, name).get("sessionRef"),
             f"the daemon to know the session of {harness}", timeout=SESSION_TIMEOUT_SECONDS,
@@ -93,14 +77,10 @@ def check(daemon: IsolatedDaemon, provider: FakeProvider, harness: str, workspac
             lambda: connector_row(daemon, harness, name).get("running") is True,
             f"{harness} to be running after the daemon restart",
         )
+        ask(daemon, name, "SECOND")
         kept = desired_row(daemon, harness, name).get("sessionRef")
         if kept != session:
             raise AssertionError(f"{harness} changed its session over a daemon restart: {session!r} -> {kept!r}")
-        requests, typed = len(provider.request_bodies), notices_seen(provider)
-        send(daemon, name, "hello again")
-        wait_until(
-            lambda: notices_seen(provider, requests) > typed, f"{harness} to take the message sent after the restart"
-        )
     except Exception as error:
         diagnostics = {
             "providerPaths": provider.requests[-12:],
@@ -110,18 +90,17 @@ def check(daemon: IsolatedDaemon, provider: FakeProvider, harness: str, workspac
         }
         error.add_note("loopback diagnostics:\n" + json.dumps(diagnostics, default=str)[-8000:])
         raise
-    return {"harness": harness, "reply": REPLY, "restart": "same-session", "seconds": round(time.monotonic() - started, 2)}
+    return {"harness": harness, "replies": 2, "restart": "same-session", "seconds": round(time.monotonic() - started, 2)}
 
 
 def run(harness: str, executable: Path, root: Path) -> dict[str, Any]:
-    with FakeProvider(reply=REPLY, reply_to_harness_requests=True) as provider:
-        daemon = IsolatedDaemon(executable, root / harness, f"e2e-loopback-{harness}")
-        with ScriptedModel(daemon, provider), teardown_guard(
-            lambda: stop_agents(daemon), daemon.stop, daemon.wait_stopped
-        ):
-            stage_private_hc(daemon)
-            daemon.start()
-            return check(daemon, provider, harness, root / harness / "workspace")
+    daemon = IsolatedDaemon(executable, root / harness, f"e2e-loopback-{harness}")
+    with model_under_test(daemon, scripted=True) as model, teardown_guard(
+        lambda: stop_agents(daemon), daemon.stop, daemon.wait_stopped
+    ):
+        stage_private_hc(daemon)
+        daemon.start()
+        return check(daemon, model.provider, harness, root / harness / "workspace")
 
 
 def main(argv: list[str] | None = None) -> int:
