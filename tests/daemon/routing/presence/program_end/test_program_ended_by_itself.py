@@ -33,7 +33,9 @@ def make_world(tmp_path_factory, monkeypatch):
 
     def make(harness: str = "claude", *, final_after: float = NEVER) -> World:
         monkeypatch.setattr(members, "END_IS_FINAL_SECONDS", final_after, raising=False)
+        older = set(threading.enumerate())
         world = World(tmp_path_factory.mktemp("hc"), "editor", harness)
+        world.older_threads = older
         built.append(world)
         stand_in_for_the_codex_pair(monkeypatch, world)
         world.start_host()
@@ -62,9 +64,9 @@ def _settled(world: World, moment: str, *, back: bool = True, records: int | Non
     return world.measure(moment, records=None if records is None else world.records())
 
 
-def _clocks_over() -> bool:
-    """No thread is left that waits to call an end final."""
-    return not any(thread.name == "mobe-terminal-end" for thread in threading.enumerate())
+def _clocks_over(world: World) -> bool:
+    """No thread of this case is left that waits to call an end final; another test's thread may still wait."""
+    return not any(thread.name == "mobe-terminal-end" for thread in set(threading.enumerate()) - world.older_threads)
 
 
 def _ended(world: World) -> None:
@@ -106,7 +108,7 @@ def test_a_program_that_ended_while_no_daemon_ran_comes_back(make_world, harness
 def test_an_end_the_daemon_outlived_is_final(make_world) -> None:
     world = make_world(final_after=SOON)
     _ended(world)
-    assert world.wait(_clocks_over), world.measure("the end did not become final")
+    assert world.wait(lambda: _clocks_over(world)), world.measure("the end did not become final")
     seen = _next_daemon(world, back=False)
     assert not seen["running"] and seen["stored"] == "stopped" and seen["starts"] == 0, seen
 
@@ -125,7 +127,7 @@ def test_the_clock_also_runs_when_the_binding_cannot_be_released(make_world, mon
     with monkeypatch.context() as patch:
         patch.setattr(world.app._agent_liveness, "release", refuse)
         _ended(world)
-        assert world.wait(lambda: refused and clocks and _clocks_over()), world.measure("the clock", clocks=len(clocks))
+        assert world.wait(lambda: refused and clocks and _clocks_over(world)), world.measure("the clock", clocks=len(clocks))
     seen = _next_daemon(world, back=False)
     assert not seen["running"] and seen["stored"] == "stopped", seen
 
@@ -143,7 +145,7 @@ def test_an_end_that_cannot_be_stored_as_final_is_tried_again(make_world, monkey
 
     monkeypatch.setattr(type(desired), "confirm_terminal_end", lambda _self, token: fails_twice(token))
     _ended(world)
-    assert world.wait(lambda: len(tries) == 3 and _clocks_over()), world.measure("the clock", tried=len(tries))
+    assert world.wait(lambda: len(tries) == 3 and _clocks_over(world)), world.measure("the clock", tried=len(tries))
     told = [event for event, _ in world.events if event == "member.terminal.end_not_confirmed"]
     assert len(told) == 1, world.events
     seen = _next_daemon(world, back=False)
@@ -154,7 +156,7 @@ def test_a_daemon_that_was_told_to_stop_no_longer_makes_an_end_final(make_world)
     world = make_world()
     _ended(world)
     world.app.stop_event.set()
-    assert world.wait(_clocks_over), world.measure("the clock did not end with the daemon")
+    assert world.wait(lambda: _clocks_over(world)), world.measure("the clock did not end with the daemon")
     seen = _next_daemon(world)
     assert seen["running"] and seen["starts"] == 1, seen
 
