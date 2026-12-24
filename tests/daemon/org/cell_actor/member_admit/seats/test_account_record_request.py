@@ -7,10 +7,12 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.app.daemon_wiring.onboarding.org_mailbox import OrgRequestAdmission
+from mobe.core.app.application.messaging import direct_users
 from mobe.core.domain.cells.kinds.org.network.authorities.sync import nonce
 from mobe.core.domain.cells.kinds.org.network.request import MailboxRequestItem, process_org_mailbox_once
 from mobe.core.domain.cells.kinds.org.network.request.address import OrgAddressV2, encode_address_v2
 from mobe.core.domain.cells.kinds.org.network.request.requester import MailboxRequester
+from mobe.core.edge.services.forwarding import ForwardingSidecarError
 from mobe.kernel import DaemonRequestError
 from tests.daemon.org.request_binding.test_worker_same_account import (
     MAILBOX_ID, NOW_MS, _enable_requests, _Mailbox, _verified, _Verifier,
@@ -147,9 +149,11 @@ class Member:
         rows = {space: SimpleNamespace(name=space, attached=True) for space in organizations}
         monkeypatch.setattr(org_account_record, "local_organizations", lambda _: rows)
         monkeypatch.setattr(org_account_record, "organization_root", lambda *_: "root")
+        monkeypatch.setattr(direct_users, "verified_roster", self._roster)
         table = SimpleNamespace(tailnet=lambda _: SimpleNamespace(role=self.role))
         app = SimpleNamespace(
-            stop_event=Event(), _log=lambda *line, **_: self.logged.append(line[2]), _dm_roster=self._roster,
+            stop_event=Event(), _log=lambda *line, **_: self.logged.append(line[2]), 
+            _require_orgfs_runtime=lambda: SimpleNamespace(facade=None),
             _tailnet_service=SimpleNamespace(bind=lambda scope: scope, status=lambda _: table),
         )
         admission = SimpleNamespace(
@@ -165,11 +169,13 @@ class Member:
             raise DaemonRequestError("IDENTITY_UNBOUND", "signed out")
         return self.generation
 
-    def _roster(self, root, space):
+    def _roster(self, _app, _fs, space, *, errors):
         codes = self.roster[space]
         code = codes.pop(0) if len(codes) > 1 else codes[0]
         if code:
-            raise DaemonRequestError(code, "no roster")
+            errors.add(code)
+            return None
+        return {}
 
     def _record(self, address, *, deadline_seconds, bound_principal):
         self.asked.append(self.now)
@@ -188,6 +194,29 @@ class Member:
                 self.records._running.join(5)
                 assert not self.records._running.is_alive()
             self.now += 5
+
+
+def test_only_a_roster_that_leaves_the_device_out_asks_for_a_proof(old):
+    listed = importlib.import_module("mobe.core.app.daemon_wiring.onboarding.org_account_record")._listed
+    answers = ["MEMBER_UNKNOWN", "AUTHORITY_UNREACHABLE", {
+        "spaceId": old.root, "tailnetId": old.root, "revision": "0" * 64, "tailnetRevision": 1, "members": [],
+    }]
+    asked = []
+
+    def read(network, space):
+        asked.append((network, space))
+        answer = answers.pop(0)
+        if isinstance(answer, str):
+            raise ForwardingSidecarError("no roster", code=answer)
+        return answer
+
+    old.app._dm_roster = read
+    assert listed(old.app, old.root) is False
+    with pytest.raises(DaemonRequestError) as unknown:
+        listed(old.app, old.root)
+    assert unknown.value.code == "AUTHORITY_UNREACHABLE"
+    assert listed(old.app, old.root) is True
+    assert asked == [(old.root, old.root)] * 3
 
 
 def test_a_device_outside_the_roster_asks_once(monkeypatch):

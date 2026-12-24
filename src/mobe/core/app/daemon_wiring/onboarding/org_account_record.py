@@ -7,6 +7,8 @@
 #   as well as authorities. The worker also answers requests to this device, so
 #   it only starts a step; the step runs on a thread of its own. There is at
 #   most one step at a time, for one organization, and it ends by its deadline.
+# - The roster is read through the one verified reader that direct messages use,
+#   so a later change of the roster source covers this check too.
 # - Only MEMBER_UNKNOWN from the roster asks for a proof. Any other failure to
 #   read the roster is tried again later with a growing delay of at most an
 #   hour. A longer wait that the issuer asks for is kept.
@@ -33,7 +35,7 @@ from mobe.core.domain.cells.kinds.org.network.request.operations import (
     organization_root,
 )
 from mobe.core.runtime.ports import Scope
-from mobe.kernel import ipc_errors
+from mobe.kernel import DaemonRequestError, ipc_errors
 
 _DEADLINE_SECONDS = 30
 _SCAN_SECONDS = 600.0
@@ -43,6 +45,21 @@ _FINAL = frozenset({
     "MEMBER_CONFLICT", "MEMBER_REVOKED", "MEMBER_UNKNOWN", "ORG_ACTION_NOT_AUTHORIZED",
     ipc_errors.ORG_REQUEST_AUTHORITY_CHANGED, ipc_errors.ORG_REQUEST_OWNER_UNSUPPORTED,
 })
+
+
+def _listed(app: Any, space_id: str) -> bool:
+    """Whether the roster of this organization has this device; raises when that is not known."""
+
+    from mobe.core.app.application.messaging.direct_users import verified_roster
+
+    errors: set[str] = set()
+    view = verified_roster(app, app._require_orgfs_runtime().facade, space_id, errors=errors)
+    if view is not None:
+        return True
+    code = min(errors, default="AUTHORITY_UNREACHABLE")
+    if code == "MEMBER_UNKNOWN":
+        return False
+    raise DaemonRequestError(code, "the organization roster is not available")
 
 
 class OrgAccountRecords:
@@ -121,18 +138,15 @@ class OrgAccountRecords:
         table = service.status(service.bind(Scope(local_scope_id=root))).tailnet(root)
         if table is not None and table.role == "authority":
             return
-        try:
-            app._dm_roster(root, space_id)
+        if _listed(app, space_id):
             return
-        except Exception as error:
-            if getattr(error, "code", None) != "MEMBER_UNKNOWN":
-                raise
         self._lifecycle.require_current(principal)
         address = admission.org_registry_claim().get_join_address(root)
         if address is None:
             raise LookupError("the organization has no published address")
         admission.record_account(address, deadline_seconds=_DEADLINE_SECONDS, bound_principal=principal)
-        app._dm_roster(root, space_id)
+        if not _listed(app, space_id):
+            raise DaemonRequestError("MEMBER_UNKNOWN", "the organization does not list this device")
         app._log("info", "org", "org.account_record.recorded", spaceId=space_id)
 
 
