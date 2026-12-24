@@ -173,7 +173,7 @@ describe('agent.start declared error codes have honest UI wording (implS2)', () 
     const { text } = startFailureMessage(new AgentRequestError(
       'HARNESS_BINARY_MISSING', 'private-path-and-key-sentinel', 'dispatched', null, true,
     ));
-    expect(text).toContain('没找到 所选运行程序');
+    expect(text).toContain('没找到要启动的 所选运行程序');
     expect(text).toContain('安装');
     expect(text).toContain('PATH');
     expect(text).not.toMatch(/参数未通过|private-path-and-key-sentinel|结果未知/);

@@ -42,7 +42,7 @@
  *   新创建页只传名字与工作目录（空 cell），省略的键不发送；旧调用方照旧传入。
  */
 
-import { missingProgramText, seeReasonText, terminalKeyText, terminalProviderText } from './missing-program';
+import { missingProgramText, savedProgramGoneText, seeReasonText, terminalKeyText, terminalProviderText } from './missing-program';
 import { secretProviderActions } from './secret-keys';
 import { callAgentMethod, withPresentHandlers, type AgentsClient } from './client';
 import type {
@@ -464,7 +464,8 @@ function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
 
 function startupFailureText(failure: { code?: unknown; message?: unknown }, harness: unknown): string {
   if (failure.code === 'HARNESS_BINARY_MISSING') {
-    return missingProgramText(/^(\S+) was not found\.$/.exec(String(failure.message ?? ''))?.[1] ?? harness);
+    return savedProgramGoneText(failure.message)
+      ?? missingProgramText(/^(\S+) was not found\.$/.exec(String(failure.message ?? ''))?.[1] ?? harness);
   }
   if (failure.code === 'INTERACTIVE_KEY_CONNECTION_UNSUPPORTED') return terminalKeyText();
   if (failure.code === 'INTERACTIVE_PROVIDER_UNSUPPORTED') return terminalProviderText();

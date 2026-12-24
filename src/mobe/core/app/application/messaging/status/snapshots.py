@@ -7,6 +7,7 @@ import contextlib
 import time
 from mobe.core.edge.adapters.platform.spec import is_adapter_provider
 from mobe.core.runtime.ports.interface import same_model_choice
+from mobe.core.app.lifecycle.program_check import saved_program_gone_text
 from collections import defaultdict
 from collections.abc import Iterator
 from mobe.core.runtime.harness.capabilities import worker_spec
@@ -140,7 +141,10 @@ class _WorkerSnapshotMixin:
         code = ipc_errors.HARNESS_START_FAILED
         message = "Harness did not become ready; check its configuration."
         if ipc_errors.HARNESS_BINARY_MISSING in error:
-            code, message = ipc_errors.HARNESS_BINARY_MISSING, f"{target.harness.harness} was not found."
+            program = target.harness
+            code, message = ipc_errors.HARNESS_BINARY_MISSING, f"{program.harness} was not found."
+            if "program is gone." in error:
+                message = saved_program_gone_text(program.harness, program.name, program.member)
         elif ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED in error:
             code = ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED
             message = "mobe does not pass keys or tokens to a terminal."

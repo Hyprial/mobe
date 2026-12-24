@@ -934,7 +934,8 @@ it('a missing runtime is named from the harness asked for, not from the replaced
     'HARNESS_BINARY_MISSING', 'the daemon refused the request', 'dispatched', null, true,
   ), { harness: 'codex' });
   link.remove();
-  expect(text).toContain('没找到 codex，请先安装：https://example.invalid/codex');
+  expect(text).toContain('没找到要启动的 codex。');
+  expect(text).toContain('把它放回原处再启动；否则请先安装：https://example.invalid/codex');
 });
 
 it('names the program of the refused member when the Agent has no preferred or last harness', async () => {
@@ -966,4 +967,21 @@ it.each([
   const { text } = startFailureMessage(failure, { harness, name: 'worker' });
   for (const words of said) expect(text).toContain(words);
   for (const words of unsaid) expect(text).not.toContain(words);
+});
+
+it('says on the row that the saved program is gone, with its cost and both commands, and nothing to install', async () => {
+  const { port } = portWith([{ ...AGENTS_LIST_ROW_NO_RUNSTATE[0], preferredHarness: 'claude',
+    startupFailure: { operationId: 'failed-start', code: 'HARNESS_BINARY_MISSING', failedAtMs: 1,
+      message: "The saved codex program is gone. Put it back where it was, then start the Agent again yourself. If you "
+        + "no longer use it, note first that this stops every member of this Agent, clears their saved start settings, "
+        + "and the next start begins a new conversation: run 'mobe agent stop worker', then "
+        + "'mobe agent start codex --name worker --member review'." },
+  }]);
+  const [row] = await createAgentsApi(port).list();
+  const text = row.startupFailure?.message ?? '';
+  expect(text).toContain('把它放回原处');
+  expect(text).toContain('在命令行先运行 mobe agent stop worker，再运行 mobe agent start codex --name worker --member review。');
+  expect(text.indexOf('停掉这个 Agent 的全部成员')).toBeLessThan(text.indexOf('mobe agent stop'));
+  expect(text).toContain('下次启动是新的会话');
+  expect(text).not.toContain('安装');
 });

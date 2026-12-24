@@ -268,7 +268,7 @@ class SetServiceRegistry:
 class ReserveLifecycle:
     correlation_id: str
     operation: LifecycleOperation
-    refusal: tuple[str, str, int | None] | None = None
+    refusal: tuple[str, str, int] | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -100,7 +100,7 @@ from mobe.core.edge.api.ipc.params import (
     _required_string,
 )
 from mobe.core.app.application.actors.agent_start import _AgentStartMixin
-from mobe.core.app.application.actors.agent_start.preflight import matches_member
+from mobe.core.app.application.actors.agent_start.preflight import forget_cached_refusal, matches_member
 from mobe.core.app.application.actors.harness_args import _HarnessArgsLifecycleMixin
 
 #: How long lifecycle.start observes the harness actor after the operation
@@ -330,6 +330,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         # wrote anything at all).
         operation_id = operation.operation_id
         kind = operation.kind.value
+        forget_cached_refusal(self, operation)
         budget_ms = int(timeout * 1000)
         started = time.monotonic()
         self._log_lifecycle_operation(
@@ -705,7 +706,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         from .agent_start.preflight import check_model_choice
 
         check_model_choice(spec, registered_agent)
-        require_program(spec.harness, spec.command, partial(member_may_run, self, spec))
+        require_program(spec.harness, spec.command, partial(member_may_run, self, spec), spec)
         home_receipt = self._prepare_managed_agent_home(registered_agent)
         if not spec.headless and spec.harness == "codex":
             from .agent_start.preflight import check_codex_launch
@@ -744,7 +745,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             target = replace(
                 self._lifecycle_spec(spec), expected_entity_token=expected_entity_token,
                 retained_stopped=retained_stopped_launch, defer_handover=bool(handover_sources),
-                expected_row=EXPECTED_ROW.get(),
+                expected_row=EXPECTED_ROW.get(None),
             )
             if expected_entity_token is None:
                 operation = LifecycleOperation.create(operation_id, target)

@@ -193,13 +193,14 @@ def test_only_a_new_message_starts_a_wake_that_missed_its_program_again(app, lif
 
 
 def test_the_row_never_names_the_program_of_another_member(app, interactive_member):
-    from mobe.core.app.lifecycle.program_check import record_refused_start
+    from mobe.core.app.lifecycle.program_check import record_refused_start, start_mark
 
     stored, = app.desired_state.load().harnesses
     other = HarnessLaunchSpec(harness="codex", name="worker", headless=False, member="review", cwd=stored.cwd)
     app.desired_state.upsert_harness(other)
     before = _journal_rows(app)
-    record_refused_start(app, other, DaemonRequestError(ipc_errors.HARNESS_BINARY_MISSING, "codex was not found."))
+    refusal = DaemonRequestError(ipc_errors.HARNESS_BINARY_MISSING, "codex was not found.")
+    record_refused_start(app, other, refusal, start_mark(app))
     assert _journal_rows(app) == before + 1
     assert "startupFailure" not in _listed(app)
 

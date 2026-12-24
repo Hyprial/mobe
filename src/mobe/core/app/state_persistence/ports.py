@@ -793,7 +793,7 @@ class _JournalPort:
         )
 
     def record_refusal(
-        self, operation: LifecycleOperation, cause: str, error_code: str, since: int | None,
+        self, operation: LifecycleOperation, cause: str, error_code: str, since: int,
     ) -> object:
         return self._owner._call(ReserveLifecycle(
             f"state-refusal-{uuid4().hex}", operation, (cause, error_code, since)

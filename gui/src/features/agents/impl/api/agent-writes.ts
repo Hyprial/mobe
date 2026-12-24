@@ -62,7 +62,7 @@
  *   RESPONSIBILITY_TOO_LONG_TEXT 供页面在发布前校验。
  */
 
-import { missingProgramText, seeReasonText, terminalKeyText, terminalProviderText, type StartTarget } from './missing-program';
+import { startMissingProgramText, seeReasonText, terminalKeyText, terminalProviderText, type StartTarget } from './missing-program';
 import { ClientError, DomainError, MethodRefusedError } from '../../../../client';
 import type { DispatchState, RequestDiagnostics } from '../../../../client';
 import type { AgentDirectoryRow } from './index';
@@ -546,7 +546,7 @@ export function startFailureMessage(error: unknown, target: StartTarget = {}): A
     return { tone: 'error', text: UNKNOWN_OUTCOME_TEXT, dispatch: 'unknown', runningBinding: null };
   }
   if (error.code === 'HARNESS_BINARY_MISSING') {
-    return { tone: 'error', text: missingProgramText(target.harness), dispatch: error.dispatch, runningBinding: null };
+    return { tone: 'error', text: startMissingProgramText(target.harness), dispatch: error.dispatch, runningBinding: null };
   }
   if (error.code === 'HARNESS_START_FAILED') {
     const detail = (error.data as { lastError?: unknown } | null)?.lastError;

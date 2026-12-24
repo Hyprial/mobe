@@ -80,7 +80,7 @@ from mobe.core.edge.api.ipc.params import (
     _required_string,
 )
 from .preflight import check_member
-from mobe.core.app.lifecycle.program_check import program_to_run, require_program
+from mobe.core.app.lifecycle.program_check import EXPECTED_ROW, program_to_run, require_program
 from mobe.core.app.terminals.members import member_may_run
 
 from .orchestrator import member_start_gate, start_member
@@ -208,9 +208,9 @@ class _AgentStartMixin:
         prior = next((item for item in members if item.harness == harness), None)
         pinned_binary: str | None = None
         stored = prior.command if prior is not None else None
-        require_program(harness, stored, partial(member_may_run, self, selected))
-        if harness in {"claude", "pi", "codex", "agy"} and not (stored and Path(stored[0]).exists()):
-            pinned_binary = program_to_run(harness, None)
+        require_program(harness, stored, partial(member_may_run, self, selected), selected)
+        if harness in {"claude", "pi", "codex", "agy"} and not (stored and EXPECTED_ROW.get(None) is not None):
+            pinned_binary = program_to_run(harness, stored)
         if prior is not None:
             cwd = prior.cwd
             command = list(prior.command) if prior.command else None
@@ -226,8 +226,8 @@ class _AgentStartMixin:
                 ]
             else:
                 command = None
-        if pinned_binary is not None:
-            command = [os.path.abspath(pinned_binary)]
+        if pinned_binary is not None and pinned_binary != (command or [None])[0]:
+            command = [pinned_binary, *(command or [])[1:]]
         if requested_cwd is not None:
             if not Path(requested_cwd).is_absolute():
                 raise DaemonRequestError(

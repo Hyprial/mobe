@@ -634,7 +634,7 @@ class LifecycleCoordinator:
         return self._store.start_mark()
 
     def record_refusal(
-        self, operation: LifecycleOperation, cause: str, error_code: str, since: int | None = None,
+        self, operation: LifecycleOperation, cause: str, error_code: str, since: int,
     ) -> None:
         """Keep a start refused before any step ran, so the Agent's row can show it.
 
