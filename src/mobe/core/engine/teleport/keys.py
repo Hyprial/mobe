@@ -1,8 +1,6 @@
 """Parse teleport request keys back into their parts.
 
-Building keys is ``KeySpace.agent_teleport``; this module is the inverse.  A
-``?...`` suffix is dropped for direct callers; the transport hands handlers the
-key alone.
+Building keys is ``KeySpace.agent_teleport``; this module is the inverse.
 Wildcard keys are rejected: a request always names one concrete operation.
 """
 
@@ -20,12 +18,8 @@ class TeleportKey:
     operation_id: str
 
 
-def strip_selector(key: str) -> str:
-    return key.split("?", 1)[0]
-
-
 def parse_teleport_key(key: str) -> TeleportKey:
-    segments = KeySpace().parse_agent_teleport(strip_selector(key))
+    segments = KeySpace().parse_agent_teleport(key)
     if segments is None:
         raise ValueError(f"not a teleport key: {key!r}")
     node, op, operation_id = segments
