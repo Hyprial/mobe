@@ -217,7 +217,7 @@ func (b *Book) Step(ctx context.Context, start func(func())) {
 		return
 	}
 	b.mu.Lock()
-	quiet := !b.stored && b.write(b.saved) != nil || len(b.saved.Pending) == 0
+	quiet := b.stored && len(b.saved.Pending) == 0
 	b.mu.Unlock()
 	if quiet {
 		return
@@ -225,6 +225,9 @@ func (b *Book) Step(ctx context.Context, start func(func())) {
 	peers := b.host.Peers()
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if !b.stored && b.begin(peers) != nil {
+		return
+	}
 	now, own := time.Now(), b.saved.Own
 	for _, p := range peers {
 		server := p.Member.ServerPublic

@@ -265,6 +265,47 @@ func TestNobodyIsToldBeforeTheChangeIsStored(t *testing.T) {
 	}
 }
 
+func TestAFileThatCannotBeReadForAWhileIsKept(t *testing.T) {
+	t.Parallel()
+	n, d := network(t, "a", "b")
+	a, b := d[0], d[1]
+	n.move(a, 2)
+	n.eventually("b learns", n.knows(b, a))
+	n.eventually("confirmed", n.settled(a))
+	before := n.learned(b, a)
+	n.down(b)
+	path := b.path + ".addresses"
+	if err := os.Rename(path, path+".kept"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path, path); err != nil {
+		t.Fatal(err)
+	}
+	n.set(func() {
+		n.route = func(from *device, pin membership.Authority) *device {
+			if from == b && pin.Address == a.at(3) {
+				return a
+			}
+			return nil
+		}
+	})
+	n.up(b)
+	if event, _ := n.tell(b, claim{device: "a", address: a.at(3), number: before.Number + 1, as: a, keys: a}); event != "error" {
+		t.Fatalf("a notice was taken: %s", event)
+	}
+	time.Sleep(3 * time.Second)
+	if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("the file was replaced: %v", err)
+	}
+	if err := os.Rename(path+".kept", path); err != nil {
+		t.Fatal(err)
+	}
+	n.eventually("b connects at the learned address", func() bool { return n.fetch(b) == nil })
+	if n.learned(b, a) != before {
+		t.Fatal("the learned address is another one")
+	}
+}
+
 func TestAnEntryThatNamesAnotherKeyIsDropped(t *testing.T) {
 	t.Parallel()
 	n, d := network(t, "a", "b", "c")

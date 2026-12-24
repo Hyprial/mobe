@@ -12,11 +12,14 @@
 // themselves, each under its server key. The address file of the engine cannot serve for
 // the first part: it is written before the store is open, so a stop in between would lose
 // the change. A change is any difference from the last start, also a return to the
-// address in the membership store. So nobody is told about a change before the file has it:
-// if it cannot be written at the start, Step tries again every second and tells nobody.
+// address in the membership store. So nobody is told about a change before the file has it.
+//
+// A file that is there but cannot be read now, or cannot be written, may still hold good
+// addresses. Step then starts again from reading it, every second. Until that succeeds the
+// file stays as it is, nobody is told and no notice is taken; their senders try again.
 //
 // Without the file, the address in the membership store tells which organizations missed a
-// change. A file that cannot be read counts as a change for everybody. Entries of devices
+// change. A file with damaged contents counts as a change for everybody. Entries of devices
 // that are no longer active, or whose address names another key, go away at the next start.
 //
 // Try dials the learned address and the recorded one, the one that worked last first. They
@@ -82,6 +85,7 @@ type contents struct {
 
 type Book struct {
 	path  string
+	own   string
 	host  Host
 	names func(address, serverPublic string) bool
 
@@ -93,27 +97,38 @@ type Book struct {
 	running int
 }
 
-var errOutdated = errors.New("a newer address is known")
+var (
+	errOutdated = errors.New("a newer address is known")
+	errNotReady = errors.New("the address file is not stored yet")
+)
 
 func Open(path string, host Host, own string, names func(address, serverPublic string) bool) *Book {
 	if !Enabled() || own == "" {
 		return nil
 	}
-	b := &Book{path: path, host: host, names: names, worked: map[string]string{}, due: map[string]time.Time{}}
-	peers, active := host.Peers(), map[string]bool{}
+	b := &Book{path: path, own: own, host: host, names: names, worked: map[string]string{}, due: map[string]time.Time{}}
+	_ = b.begin(host.Peers())
+	return b
+}
+
+func (b *Book) begin(peers []Peer) error {
+	read, exists, err := load(b.path)
+	if err != nil {
+		return err
+	}
+	active := map[string]bool{}
 	for _, p := range peers {
 		active[p.Member.ServerPublic] = true
 	}
-	read, exists := load(path)
 	next := contents{SchemaVersion: 1, Own: read.Own, Pending: []string{}, Learned: map[string]stated{}}
 	for server, s := range read.Learned {
-		if active[server] && names(s.Address, server) {
+		if active[server] && b.names(s.Address, server) {
 			next.Learned[server] = s
 		}
 	}
-	changed := read.Own.Address != own
+	changed := read.Own.Address != b.own
 	if changed {
-		next.Own = stated{own, max(read.Own.Number+1, time.Now().UnixMilli())}
+		next.Own = stated{b.own, max(read.Own.Number+1, time.Now().UnixMilli())}
 	}
 	for _, p := range peers {
 		server := p.Member.ServerPublic
@@ -123,20 +138,22 @@ func Open(path string, host Host, own string, names func(address, serverPublic s
 		}
 	}
 	b.saved = next
-	_ = b.write(next)
-	return b
+	return b.write(next)
 }
 
-func load(path string) (contents, bool) {
+func load(path string) (contents, bool, error) {
 	var read contents
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return read, false
+		return read, false, nil
 	}
-	if err != nil || privatefs.File(path) != nil || strictjson.Exact(data, &read) != nil || read.SchemaVersion != 1 {
-		return contents{}, true
+	if err != nil {
+		return read, true, err
 	}
-	return read, true
+	if privatefs.File(path) != nil || strictjson.Exact(data, &read) != nil || read.SchemaVersion != 1 {
+		return contents{}, true, nil
+	}
+	return read, true, nil
 }
 
 func (b *Book) write(next contents) error {
@@ -153,6 +170,9 @@ func (b *Book) write(next contents) error {
 func (b *Book) learn(server string, s stated) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if !b.stored {
+		return errNotReady
+	}
 	old, known := b.saved.Learned[server]
 	if known && old == s {
 		return nil
