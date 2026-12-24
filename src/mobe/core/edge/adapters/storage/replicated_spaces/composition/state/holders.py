@@ -58,6 +58,7 @@ JOIN_ROUND_TIMEOUT_SECONDS = 10.0
 BUSY_WAIT_SECONDS = 0.2
 BUSY_WAIT_LIMIT_SECONDS = 1.0
 
+CANDIDATE_QUERY_SECONDS = 1.0
 SYNC_INTERRUPTED = "sync-interrupted"
 
 _NO_HOLDER = frozenset({"no-holder-online", "unknown-space", "unavailable"})
@@ -121,18 +122,20 @@ def transport_holder_candidates(
 ) -> tuple[tuple[str, ...], bool]:
     """Recover host candidates from live transport tokens after a missed announce.
 
-    The second value says that the query ran into its time or was cut, so that
-    an empty result does not mean that no host is online.
+    The second value says that a session replacement cut the query, so that an
+    empty result does not mean that no host is online.  A query that used its
+    whole time was not cut: a silent peer ends in the same ``TimeoutError``.
     """
 
     if session is None:
         return (), False
+    started = time.monotonic()
     try:
         samples = session.get_liveliness(
-            f"{KeySpace().prefix}/liveliness/actor/*", timeout=1.0
+            f"{KeySpace().prefix}/liveliness/actor/*", timeout=CANDIDATE_QUERY_SECONDS
         )
     except TimeoutError:
-        return (), True
+        return (), time.monotonic() - started < CANDIDATE_QUERY_SECONDS
     except Exception:
         return (), False
     prefix = f"{KeySpace().prefix}/liveliness/actor/"
@@ -246,6 +249,7 @@ class HolderRounds:
 __all__ = [
     "BUSY_WAIT_LIMIT_SECONDS",
     "BUSY_WAIT_SECONDS",
+    "CANDIDATE_QUERY_SECONDS",
     "HolderRounds",
     "JoinNotAwaited",
     "JOIN_ROUND_TIMEOUT_SECONDS",
