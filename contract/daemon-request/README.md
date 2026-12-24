@@ -642,6 +642,12 @@ about whether the person has read the message. A value of `expired` means
 the delivery TTL elapsed without confirmation. Local acceptance alone is
 insufficient. Show delivery as unconfirmed if the field is absent.
 
+An entry of a conversation file also carries `states`, one item for the other
+end of a private conversation or one for each Agent a group message mentions,
+and `reactions` when there are any. A state without a basis stays at the one
+before: `saved` means no more than saved on this device. Entries of other
+conversations have neither field.
+
 The daemon checks the current page against local sender copies and terminal
 records in one read, up to 200 entries. It matches the original send
 conversation, endpoints, message, operation key and payload. Pending, missing,
