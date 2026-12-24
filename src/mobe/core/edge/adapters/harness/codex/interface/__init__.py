@@ -10,6 +10,9 @@ Decision record (hc-only, #2465, 2026-12-25):
   and the flag refuses ``--sandbox``. An approval the user typed is kept.
 - mobe's message tools, by name, need no approval: an unattended Codex must reach
   its inbox. A tool in the user's ``disabled_tools`` stays off.
+- No ``--no-daemon``: 0.144.4 does not know it, and 0.178.0 and 0.180.0 never use
+  Codex's shared background server when a start has a ``-c`` value, as every start
+  here has (read in ``tui/src/daemon_startup.rs``).
 - mobe trusts only the workspace it made for the agent, and only without a
   ``.codex``. Elsewhere Codex asks, and hc has no state until a person answers.
 - hc sets the terminal identity by which Codex decides to report its state, so
@@ -119,7 +122,7 @@ def prepare_codex_terminal(
     env.update(CODEX_HOME=str(root), MOBE_AGENT_SESSION='1', MOBE_WORKER_ACTOR=str(interactive_channel['actor']),
                MOBE_WORKER_SESSION_REF_FILE=str(interactive_channel['session_ref_file']))
     resume, target = (('resume',), (session_ref,)) if session_ref else ((), ())
-    return CodexCommand((*command, *resume, '--no-daemon', *config_args, *_config_argv(flags), *permissions,
+    return CodexCommand((*command, *resume, *config_args, *_config_argv(flags), *permissions,
                          '--no-alt-screen', *target), str(cwd), env)
 
 

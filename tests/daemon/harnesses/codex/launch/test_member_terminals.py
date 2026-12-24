@@ -36,7 +36,7 @@ def settings(command):
 
 def test_a_fresh_and_a_resumed_member_differ_only_in_the_session(tmp_path):
     fresh, resumed = prepare(tmp_path), prepare(tmp_path, resume='thread-1')
-    assert fresh.argv[:2] == ('/bin/codex', '--no-daemon') and 'app-server' not in fresh.argv
+    assert fresh.argv[:2] == ('/bin/codex', '-c') and 'app-server' not in fresh.argv
     assert '--remote' not in fresh.argv
     assert resumed.argv == ('/bin/codex', 'resume', *fresh.argv[1:], 'thread-1')
     assert settings(fresh)['check_for_update_on_startup'] is False

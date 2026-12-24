@@ -79,7 +79,7 @@ def codex_rig(rig, tmp_path):
 def test_a_member_is_one_terminal_that_is_not_kept(rig, codex_rig):
     member = codex_rig()
     assert [row.key.role for row in rig.host.rows] == ['tui']
-    assert member.launch['keep'] is False and member.argv[1] == '--no-daemon'
+    assert member.launch['keep'] is False and 'app-server' not in member.argv
     assert member.process.running and member.process.session_ref is None
     signing = Path(member.launch['env']['MOBE_WORKER_SESSION_REF_FILE'])
     assert signing.read_text() == member.process.worker_channel.session_ref == member.process.binding.session_ref
