@@ -219,7 +219,7 @@ class _OwnedDaemonProcess:
     def popen(self, argv: Any, *args: Any, **kwargs: Any) -> Any:
         process = _REAL_POPEN(argv, *args, **kwargs)
         if list(argv) == [
-            sys.executable, "-m", "mobe.cli", "daemon", "run", "--json",
+            sys.executable, "-P", "-m", "mobe.cli", "daemon", "run", "--json",
         ]:
             assert self.process is None, "init launched more than one daemon"
             self.process = process
