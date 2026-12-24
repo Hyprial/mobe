@@ -148,6 +148,7 @@ def saved_session_folder(spec, session_ref, agent_home):
     """The folder that holds the conversation: the one in use, or else the one an older version left behind.
 
     Only a folder that was read counts as not holding it; one that cannot be read refuses.
+    A link that could not be followed refuses only if neither folder has the conversation.
     """
     from mobe.core.runtime.ports.interface import binding_directory, older_directory
 
@@ -156,19 +157,22 @@ def saved_session_folder(spec, session_ref, agent_home):
         absent = _absence(spec, session_ref, root)
         if absent is None:
             return root
-        if older is not None and _absence(spec, session_ref, older) is None:
-            return older
+        if older is not None:
+            absent_too = _absence(spec, session_ref, older)
+            if absent_too is None:
+                return older
+            absent = absent_too if _is_absence(absent) else absent
     except OSError as error:
         raise _unreadable(spec, session_ref, error) from error
     raise absent
 
 
 def _absence(spec, session_ref, root):
-    """None if the folder holds the conversation, the refusal if it certainly does not; else raises."""
+    """None if the folder holds the conversation, the refusal if it was not found there; else raises."""
     try:
         _require_session(spec, session_ref, root)
     except DaemonRequestError as error:
-        if not _is_absence(error):
+        if not _is_absence(error) and getattr(error.__cause__, 'reason', None) != 'closed-link':
             raise
         return error
     return None

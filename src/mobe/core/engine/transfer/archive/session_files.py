@@ -31,6 +31,7 @@ cannot read; a second look could succeed where the first one failed.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -72,28 +73,36 @@ def _real_cwd(cwd: str) -> str:
     return str(Path(cwd).expanduser().resolve())
 
 
-def _leads_to_folder(entry: os.DirEntry[str], *, links: bool) -> bool:
-    """Whether to look inside; a link that leads nowhere holds nothing and is passed over."""
+class SessionFileBehindLink(SessionFileError):
+    """Nothing was found, and a link that may lead to it could not be followed."""
 
-    if not entry.is_symlink():
-        return entry.is_dir(follow_symlinks=False)
-    try:
-        return links and entry.is_dir()
-    except OSError:
-        return False
+    reason = "closed-link"
 
 
 def _scan(searched: Path, matches: Callable[[str], bool], *, depth: int | None) -> list[Path]:
-    """List the matching files *depth* folders below *searched* (None: at any depth) in one pass."""
+    """List the matching files *depth* folders below *searched* (None: at any depth) in one pass.
+
+    A link that leads nowhere holds nothing. One that cannot be followed for another
+    reason matters only if nothing was found.
+    """
 
     found: list[Path] = []
+    closed: OSError | None = None
     pending = [(Path(searched), 0)]
     while pending:
         folder, level = pending.pop()
         try:
             with os.scandir(folder) as entries:
                 for entry in entries:
-                    if (depth is None or level < depth) and _leads_to_folder(entry, links=depth is not None):
+                    try:
+                        inside = (depth is None or level < depth) and entry.is_dir(follow_symlinks=depth is not None)
+                    except OSError as error:
+                        if not entry.is_symlink():
+                            raise
+                        if error.errno not in (errno.ELOOP, errno.ENOENT, errno.ENOTDIR):
+                            closed = error
+                        continue
+                    if inside:
                         pending.append((Path(entry.path), level + 1))
                     elif depth in (None, level) and matches(entry.name):
                         found.append(Path(entry.path))
@@ -103,6 +112,8 @@ def _scan(searched: Path, matches: Callable[[str], bool], *, depth: int | None) 
             raise SessionFileError(
                 f"cannot read {error.filename or folder}: {error.strerror or error}"
             ) from error
+    if closed is not None and not found:
+        raise SessionFileBehindLink(f"cannot read {closed.filename}: {closed.strerror or closed}") from closed
     return sorted(found)
 
 
