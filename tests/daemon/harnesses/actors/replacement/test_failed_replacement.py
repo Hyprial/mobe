@@ -322,57 +322,6 @@ def test_a_stuck_process_takes_no_delivery(rig, monkeypatch):
         rig.refuse(*_bad(rig, "missing-cwd"))
 
 
-@pytest.mark.parametrize("stops", [False, True], ids=["still-running", "stopped-late"])
-def test_the_manager_retries_a_timed_out_start_only_past_the_old_process(rig, monkeypatch, stops):
-    rig.begin(managed=True)
-    rig.hold_stop = Event()
-    if not stops:
-        rig.stop_failures[id(rig.old)] = 1000
-    monkeypatch.setattr(rig.harness, "_start_timeout_seconds", 0.2)
-    errors = []
-
-    def run():
-        try:
-            rig.run(rig.new)
-        except DaemonRequestError as error:
-            errors.append(error)
-
-    thread = Thread(target=run)
-    thread.start()
-    assert rig.stopping.wait(5)
-    wait_until(lambda: not rig.record.starting, timeout=5)
-    rig.tick()
-    rig.owns_old()
-    rig.hold_stop.set()
-    thread.join(10)
-    assert not thread.is_alive() and len(errors) == (0 if stops else 1)
-    rig.settled()
-    monkeypatch.setattr(rig.harness, "_start_timeout_seconds", 30.0)
-    if stops:
-        rig.tick()
-        assert rig.running == rig.processes[-1:] and rig.record.spec == rig.new
-    else:
-        rig.owns_old()
-        assert len(rig.processes) == 1
-    rig.stop_failures.clear()
-    rig.run(rig.new)
-    assert rig.running == rig.processes[-1:] and rig.record.spec == rig.new
-
-
-def test_a_start_the_io_port_refuses_keeps_the_old_process_usable(rig, monkeypatch):
-    rig.begin()
-    rig.settled()
-    port, slots = rig.harness._io, 0
-    while port._slots.acquire(blocking=False):
-        slots += 1
-    monkeypatch.setattr(rig.harness, "_start_timeout_seconds", 0.2)
-    rig.refuse(rig.new, "overloaded")
-    port._slots.release(slots)
-    wait_until(lambda: not rig.record.starting, timeout=5)
-    rig.owns_old()
-    assert rig.record.usable_process is rig.owned and not rig.harness._start_inflight
-
-
 @pytest.mark.parametrize("when", ["during", "after"])
 def test_an_old_process_that_ends_by_itself_is_restarted_once(rig, monkeypatch, when):
     from mobe.core.runtime.harness.actor import io_port

@@ -11,7 +11,8 @@ first redelivers it, to adopt it or, once its generation is over, to stop it.
 A record owns its process until that has ended or a new one is adopted.  Only the
 start's I/O completion tells what became of a replaced process (incumbent_stopped:
 None never asked, True ended, False still there).  A start time-out decides nothing:
-the old process stays out of delivery, and no automatic start runs for the key.
+the old process stays out of delivery, and no other start runs for the key, so one
+job at most can stop a process.  A managed start waits for it up to its own deadline.
 """
 
 from mobe.kernel import ipc_errors

@@ -15,6 +15,7 @@ from mobe.core.runtime.agent.interface import (
     DesiredStateOperation,
 )
 from mobe.core.runtime.harness.runtime.ports  import (
+    HarnessProcessStarted,
     HarnessFailureNotice,
     EnsureHarnessCommand,
     HarnessMutationCompleted,
@@ -477,6 +478,10 @@ class _ProcessEventsBehavior:
     def _fail_completion_delivery(
         self, completion: object, error: BaseException
     ) -> None:
+        if isinstance(completion, HarnessProcessStarted) and completion.process is None:
+            refused = replace(completion, error=completion.error or error)
+            if self._emit_completion(refused)[0] is AdmissionResult.ACCEPTED:
+                return
         correlation_id = str(getattr(completion, "correlation_id", ""))
         self._finish_start(correlation_id)
         if correlation_id:
