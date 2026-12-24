@@ -20,10 +20,17 @@
 #   arrive in it.  Only the fixed codes below and ALL_CODES may be written to the
 #   log; everything else is logged as OTHER.  A test compares SIDECAR_CODES with
 #   the sidecar source, so a new sidecar code cannot be forgotten here.
+#
+# Decision note (control connection lines, 2026-12-24, #2668):
+# - The sidecar writes "control-log <kind> <JSON>" to stderr.  A line reaches the
+#   daemon log only when it has exactly the keys and values listed here; anything
+#   else is dropped.  These lines never enter the stderr tail, which error
+#   messages quote and which must keep its real errors.
 """Forwarding validation, typed errors and membership operation wait policy."""
 
 from __future__ import annotations
 import ipaddress
+import json
 import re
 import socket
 import stat
@@ -489,6 +496,51 @@ def logged_code(error: BaseException) -> str:
         return type(error).__name__
     known = isinstance(code, str) and (code in SIDECAR_CODES or code in ipc_errors.ALL_CODES)
     return code if known else OTHER_CODE
+
+
+CONTROL_LOG_PREFIX = "control-log "
+CONTROL_OPS = frozenset({
+    "authority-repin", "authority-set", "dm-roster", "invite-confirm-v1", "invite-create", "invite-decisions",
+    "invite-invalidate-v1", "invite-preview-v1", "invite-project-v1", "invite-redeem", "invite-withdraw",
+    "member-announce", "member-revoke", "member-signing-key", "membership-init", "membership-status",
+    "replica-allow", "replica-offer", "roster-fetch", "signing-key-set", "tailnet-forget", "tailnet-shutdown",
+})
+_CONTROL_MARKS = frozenset({"OK", "incomplete", "unwritable", "unanswered", OTHER_CODE})
+_CONTROL_KINDS = {
+    "request": frozenset({"op", "id", "stage", "dialMs", "totalMs", "bytesReceived", "code"}),
+    "served": frozenset({"op", "id", "frameMs", "answerMs", "code"}),
+    "omitted": frozenset({"count"}),
+}
+_CONTROL_NUMBERS = frozenset({"dialMs", "totalMs", "bytesReceived", "frameMs", "answerMs", "count"})
+_CONTROL_ID = re.compile(r"(?:[0-9a-f]{8})?")
+
+
+def control_log_entry(note: str) -> tuple[str, dict[str, object]] | None:
+    """The log event and fields of a sidecar ``control-log`` line, or ``None``."""
+    kind, _, body = note.removeprefix(CONTROL_LOG_PREFIX).partition(" ")
+    keys = _CONTROL_KINDS.get(kind)
+    if not note.startswith(CONTROL_LOG_PREFIX) or keys is None or len(body) > 512:
+        return None
+    try:
+        fields = json.loads(body)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(fields, dict) or fields.keys() != keys:
+        return None
+    if any(type(fields[key]) is not int or not 0 <= fields[key] < 2**31 for key in keys & _CONTROL_NUMBERS):
+        return None
+    if kind != "omitted":
+        op, identifier, code = fields["op"], fields["id"], fields["code"]
+        if not all(isinstance(value, str) for value in (op, identifier, code)):
+            return None
+        ops = {"invalid"} if kind == "request" else {"invalid", "none"}
+        if (op not in CONTROL_OPS and op not in ops) or _CONTROL_ID.fullmatch(identifier) is None:
+            return None
+        if kind == "request" and fields["stage"] not in ("dial", "send", "reply"):
+            return None
+        if code not in _CONTROL_MARKS and code not in SIDECAR_CODES and code not in ipc_errors.ALL_CODES:
+            fields["code"] = OTHER_CODE
+    return f"forwarding.control.{kind}", fields
 
 
 def remote_cause(code: str) -> str | None:

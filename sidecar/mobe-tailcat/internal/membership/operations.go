@@ -12,6 +12,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/controllog"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/privatefs"
 	"tailscale.com/types/key"
 )
@@ -22,6 +23,13 @@ func randomToken() string {
 		panic("random source unavailable")
 	}
 	return base64.RawURLEncoding.EncodeToString(b[:])
+}
+func askDone(trace *controllog.Asking, failure *error) {
+	code := ""
+	if *failure != nil {
+		code = Code(*failure)
+	}
+	trace.Done(code)
 }
 func paramsIdentity(r Request) (id, operation string) {
 	var p struct {
