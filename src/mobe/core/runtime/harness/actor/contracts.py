@@ -570,7 +570,7 @@ class HarnessProjection:
         """Private composition fence; contains no process handle or I/O."""
         with self._lock:
             fence = self._observation_fences.get(key)
-            if fence is None or fence[:2] != (entity_token, binding_revision) or not self._launch_specs[key].headless:
+            if fence is None or fence[:2] != (entity_token, binding_revision):
                 return None
             instance = self._run_instances.get(key)
             return fence[2], None if instance is None else instance[1]
@@ -616,7 +616,7 @@ class HarnessProjection:
         """Resolve only the incarnation/binding captured by the process owner."""
         with self._lock:
             source = self._observation_fences.get(key)
-            if source is None or source[:2] != (entity_token, binding_revision) or not self._launch_specs[key].headless:
+            if source is None or source[:2] != (entity_token, binding_revision):
                 return None
             return source[2]
 

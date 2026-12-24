@@ -4036,7 +4036,7 @@
         },
         {
           "opts": [
-            "--headless"
+            "--detach"
           ],
           "secondaryOpts": [],
           "required": false,
@@ -4044,7 +4044,7 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": null,
+          "help": "Start without entering the screen.",
           "nargs": 1,
           "metavar": null,
           "default": false,
@@ -4080,7 +4080,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Resume an existing session by id: interactive claude, pi, and codex, or headless claude, pi, and codex. Interactive Codex requires an existing Agent. jev has no persistent session. A missing session is refused, never replaced with a fresh one.",
+          "help": "Resume an existing session by id: claude, pi, and codex. Codex requires an existing Agent. jev has no persistent session. A missing session is refused, never replaced with a fresh one.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -4188,7 +4188,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.agent.runtime.down",
-      "help": "Stop one agent, or every agent on this machine with --all.\n\nThis is permanent removal from desired state, not a pause: a stopped\nagent runtime will not come back on daemon restart until it is started\nagain.\n\nOnly agents are stopped. Adapters (including the Lark adapter) are\nmanaged separately by 'mobe adapter stop'; 'mobe agent stop' never\naccepts an adapter name. --all does not reach interactive Claude\nsessions started via 'mobe agent start claude --name ...' (no\n--headless); those are tracked separately and are never stopped by this\ncommand. Use 'mobe agent list' to see agents and their real running\nstatus.",
+      "help": "Stop one agent, or every agent on this machine with --all.\n\nThis is permanent removal from desired state, not a pause: a stopped\nagent runtime will not come back on daemon restart until it is started\nagain.\n\nOnly agents are stopped. Adapters (including the Lark adapter) are\nmanaged separately by 'mobe adapter stop'; 'mobe agent stop' never\naccepts an adapter name. --all does not reach a Claude session you\nopened yourself. Use 'mobe agent list' to see agents and their real\nrunning status.",
       "params": [
         {
           "opts": [
@@ -4218,7 +4218,7 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Stop and permanently deregister every daemon-managed harness connector (from 'mobe agent start --headless') and every started agent runtime. Adapters are NOT touched: stop an adapter with 'mobe adapter stop'. Interactive Claude sessions ('mobe agent start claude --name ...' without --headless) keep running.",
+          "help": "Stop and permanently deregister every daemon-managed harness connector and every started agent runtime. Adapters are NOT touched: stop an adapter with 'mobe adapter stop'. A Claude session you opened yourself keeps running.",
           "nargs": 1,
           "metavar": null,
           "default": false,
@@ -6260,24 +6260,6 @@
           "nargs": 1,
           "metavar": null,
           "default": "pi",
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--mode"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Execution mode to bind.",
-          "nargs": 1,
-          "metavar": null,
-          "default": "headless",
           "choices": [],
           "min": null,
           "max": null

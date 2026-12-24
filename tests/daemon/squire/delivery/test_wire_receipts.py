@@ -289,3 +289,29 @@ def test_status_ownership_rejects_same_uid_device_in_another_org(monkeypatch):
         direct_users, "verified_roster", lambda _app, _fs, space: views[space]
     )
     assert not status_owns_user_delivery(app, owner)
+
+
+@pytest.mark.parametrize("put_cut", [False, True], ids=["sent", "put-cut"])
+@pytest.mark.parametrize("accepted", [True, False], ids=["accepted", "refused"])
+def test_sender_reads_the_receipt_after_a_cut_send_or_poll(put_cut, accepted):
+    session = Mock()
+    result = UserDeliveryResult(REQUEST.message_id, accepted, code=None if accepted else ipc_errors.TARGET_UNRESOLVED)
+    if put_cut:
+        session.put.side_effect = TimeoutError("transport session was replaced")
+    session.get.side_effect = [
+        TimeoutError("transport session was replaced"), [],
+        [SimpleNamespace(payload=encode_user_result(result))],
+    ]
+    transport = ZenohUserDeliveryTransport(session, keys=KeySpace())
+    assert transport.deliver(REQUEST) == result
+    session.put.assert_called_once()
+
+
+def test_sender_without_a_receipt_reports_its_own_timeout_code():
+    session = Mock()
+    session.put.side_effect = session.get.side_effect = TimeoutError("transport session was replaced")
+    transport = ZenohUserDeliveryTransport(session, keys=KeySpace(), receipt_timeout=0.1)
+    result = transport.deliver(REQUEST)
+    assert (result.accepted, result.code) == (False, ipc_errors.USER_DELIVERY_TIMEOUT)
+    assert result.definitely_not_sent is False
+    session.put.assert_called_once()

@@ -20,6 +20,7 @@ Decisions pinned here:
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -208,3 +209,59 @@ def test_expired_deadline_stops_before_the_next_chunk(tmp_path: Path) -> None:
         _send(session, _source(tmp_path, stream_bytes(SMALL * 3)), deadline=0.0)
     assert caught.value.code == "TELEPORT_INCOMPLETE"
     assert session.calls == []
+
+
+@pytest.mark.parametrize("arrived", [False, True], ids=["lost", "arrived"])
+def test_a_cut_query_resends_the_same_chunk(tmp_path: Path, arrived: bool) -> None:
+    """Resending a chunk the receiver already stored is safe: it answers the same position."""
+
+    module = teleport()
+    data = stream_bytes(SMALL * 2)
+    stored = bytearray()
+    calls = []
+
+    def responder(call: QueryCall) -> list[TransportSample]:
+        request = module.decode_chunk_request(call.payload)
+        calls.append(request.offset)
+        cut = len(calls) == 2
+        if (arrived or not cut) and request.offset == len(stored):
+            stored.extend(request.data)
+        if cut:
+            raise TimeoutError("transport session was replaced")
+        return ack_reply(call, persisted=len(stored))
+
+    result = _send(ScriptedSession(responder), _source(tmp_path, data))
+    assert calls == [0, SMALL, SMALL]
+    assert bytes(stored) == data
+    assert result.persisted == len(data)
+
+
+def test_cut_queries_use_up_the_attempts_of_a_chunk(tmp_path: Path) -> None:
+    def responder(_call: QueryCall) -> list[TransportSample]:
+        raise TimeoutError("transport session was replaced")
+
+    session = ScriptedSession(responder)
+    with pytest.raises(teleport().TeleportError) as caught:
+        _send(session, _source(tmp_path, stream_bytes(SMALL)), max_attempts=2)
+    assert caught.value.code == "TELEPORT_INCOMPLETE"
+    assert len(session.calls) == 2
+
+
+@pytest.mark.parametrize("cut", [False, True], ids=["silence", "cut"])
+def test_expired_deadline_stops_before_a_chunk_is_sent_again(tmp_path: Path, monkeypatch, cut: bool) -> None:
+    from mobe.core.engine.teleport import sender
+
+    clock = SimpleNamespace(now=10.0)
+    monkeypatch.setattr(sender, "time", SimpleNamespace(monotonic=lambda: clock.now))
+
+    def responder(_call: QueryCall) -> list[TransportSample]:
+        clock.now = 30.0
+        if cut:
+            raise TimeoutError("transport session was replaced")
+        return []
+
+    session = ScriptedSession(responder)
+    with pytest.raises(teleport().TeleportError) as caught:
+        _send(session, _source(tmp_path, stream_bytes(SMALL)), deadline=20.0)
+    assert caught.value.code == "TELEPORT_INCOMPLETE"
+    assert len(session.calls) == 1
