@@ -265,11 +265,34 @@ class DeliveryTransport(Protocol):
 
     def online_mailboxes(self) -> tuple[str, ...]: ...
 
-    def transfer_custody(self, mailbox: str, message: InboxMessage) -> bool: ...
+    def transfer_custody(self, mailbox: str, message: InboxMessage) -> bool:
+        """Whether the mailbox confirmed custody; ``TimeoutError`` when the send itself timed out.
+
+        A send that timed out may have arrived.
+        """
+        ...
 
     def deliver_notice(self, node: str, message: InboxMessage) -> bool:
         """Publish a system notice without creating a receipt obligation."""
         ...
+
+
+def first_custodian(transport: DeliveryTransport, message: InboxMessage) -> str | None:
+    """The first online mailbox that confirms custody of ``message``.
+
+    A send that timed out may have arrived, and a receipt does not say which
+    mailbox gave it. So no further mailbox is asked, and the message counts as
+    not confirmed: the caller keeps it and tries again later.
+    """
+
+    for mailbox in transport.online_mailboxes():
+        try:
+            confirmed = transport.transfer_custody(mailbox, message)
+        except TimeoutError:
+            return None
+        if confirmed:
+            return mailbox
+    return None
 
 
 @runtime_checkable

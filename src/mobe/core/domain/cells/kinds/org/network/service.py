@@ -778,6 +778,8 @@ class OrgNetworkService(TailnetLifecycle):
                 )
                 retryable = roster_error is not None or awaiting_seat or error.code == "no-holder-online" or (
                     error.code == "not-a-member" and reason == "supplier-not-online"
+                ) or (
+                    error.code == "unavailable" and reason == "sync-interrupted"
                 )
                 if budget is not None:
                     remaining()

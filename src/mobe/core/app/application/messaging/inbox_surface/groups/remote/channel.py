@@ -46,6 +46,8 @@ class GroupChannel:
         self.registration.close()
 
     def send(self, route, cid, action, data, *, unknown_on_missing=False):
+        """Whether the peer confirmed; a query that timed out is not confirmed."""
+
         body = _body_bytes([PROTOCOL, time.time_ns() // 1000000, cid, action, data])
         if len(body) > MAX_BYTES:
             if action == "post":
@@ -65,6 +67,8 @@ class GroupChannel:
         except Exception as error:
             if unknown_on_missing:
                 raise RecordOutcomeUnknown("unknown") from error
+            if isinstance(error, TimeoutError):
+                return False
             raise
         if unknown_on_missing:
             raise RecordOutcomeUnknown("unknown")

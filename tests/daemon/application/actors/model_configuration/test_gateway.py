@@ -30,6 +30,13 @@ class Provider:
         return ModelExecution(model_id, "http://127.0.0.1:9876")
 
 
+@pytest.fixture(autouse=True)
+def terminal_agents(monkeypatch):
+    """These cases start or save terminal Agents, which Windows refuses first (#2772)."""
+
+    monkeypatch.setattr("mobe.core.app.application.model_binding.admission.terminal_agents_supported", lambda: True)
+
+
 @pytest.fixture
 def gateway(setup):
     from mobe.core.app.application import DaemonApplication
@@ -664,3 +671,52 @@ def test_completion_cannot_escape_a_mid_call_agent_rebind(gateway):
     with pytest.raises(DaemonRequestError) as conflict:
         models.complete_chat(runtime, [], temperature=0.2)
     assert conflict.value.code == "MODEL_CONFIGURATION_CONFLICT"
+
+
+def _refused_terminal_mode(caught):
+    assert caught.value.code == "MODEL_COMBINATION_UNSUPPORTED"
+    assert caught.value.data == {"phase": "admission", "reason": "mode"}
+    assert str(caught.value).startswith("Windows does not support terminal Agents")
+
+
+@pytest.mark.parametrize("harness", ["pi", "claude", "codex"])
+def test_saving_terminal_mode_where_unsupported_changes_nothing(setup, gateway, monkeypatch, tmp_path, harness):
+    """#2772: refused before any read or write; background mode still saves with the same operation."""
+
+    from mobe.core.app.application.model_binding import admission
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+    app, agent, *_ = setup
+    runtime, _, provider, _ = gateway
+    app.mobe_home = tmp_path
+    monkeypatch.setattr(admission, "terminal_agents_supported", lambda: False, raising=False)
+    before = runtime.cell.read()
+
+    def configure(mode):
+        return METHOD_REGISTRY.invoke(app, "agent.model.configure", {
+            "name": agent.actor, "operationId": "select", "expectedBindingRevision": 0, "expectedCellRevision": 1,
+            "configuration": {"harness": harness, "mode": mode, "model": "group/work"},
+        }, trusted_message_origin="ipc")
+
+    with pytest.raises(DaemonRequestError) as caught:
+        configure("interactive")
+    _refused_terminal_mode(caught)
+    assert provider.lookups == 0
+    assert runtime.cell.read() == before
+    assert runtime.status().binding is None and not runtime.status().operations
+    assert configure("headless")["binding"]["configuration"]["mode"] == "headless"
+
+
+@pytest.mark.parametrize("headless", [True, False])
+def test_saved_terminal_mode_gives_the_same_refusal_at_start(setup, gateway, monkeypatch, headless):
+    from mobe.core.app.application.model_binding import admission
+    from mobe.core.app.application.model_binding.configure.service import launchable
+    from mobe.kernel import HarnessLaunchSpec
+
+    app, agent, *_ = setup
+    runtime, _ = gateway_binding(app, {"name": agent.actor}, supports=launchable)
+    runtime.configure_selection("saved", 0, 1, {"harness": "claude", "mode": "interactive", "model": "group/work"})
+    monkeypatch.setattr(admission, "terminal_agents_supported", lambda: False, raising=False)
+    with pytest.raises(DaemonRequestError) as caught:
+        admission.pin(app, HarnessLaunchSpec("claude", agent.actor, headless))
+    _refused_terminal_mode(caught)

@@ -7,10 +7,8 @@ Decision record (file header; no inline comments by repository rule):
   there while it does something else on the asking session.
 - Everything a test needs later is declared before the blocked query is sent,
   and each declaration is proved by an event: a handler that has answered, a
-  subscription that has received. The authority's command pump lets a control
-  command (declare, retire, reconfigure, close) wait for the running puts and
-  queries before it, so a declare sent after the blocked query would wait for
-  it on both implementations and the test would block itself.
+  subscription that has received. So a slow declaration is never mistaken for
+  an operation that waits for the blocked query.
 - ``release`` is set in a ``finally`` by every user of a gate, so a failed
   assertion cannot leave a handler waiting: the authority closes a session only
   after its handlers returned. That ``finally`` waits for the parked calls but
