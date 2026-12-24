@@ -14,7 +14,7 @@
 // word of the managing device. It replaces the rows in the same edit, and update then
 // compares: a device with the same join and keys as before keeps its proved connection.
 //
-// release is for an operator who pins the managing device again; see store.go.
+// release is for a change of the managing device; see store.go.
 //
 // An organization with several managing devices has no single signer yet. Such a device
 // submits no key and a member adopts none; Org.Sole says so.

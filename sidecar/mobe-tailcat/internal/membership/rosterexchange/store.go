@@ -40,7 +40,9 @@
 // always writes and always begins a new gen, even when there was no key: an exchange
 // that is just fetching the first key from the earlier managing device then no longer
 // fits. After a crash between the release and the new pin the earlier device is still
-// pinned and its key is fetched again.
+// pinned and its key is fetched again. The membership store also calls it when it
+// changes the managing devices and the pinned one is no longer among them, or only one
+// is left: that one may not be the device that the key came from.
 //
 // turns counts every drop and release, also one that found nothing or failed, and never
 // goes back. It is for the local daemon, whose submission has no session: put notes turns

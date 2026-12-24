@@ -562,10 +562,11 @@ func (m *Manager) setAuthorities(p AuthoritySetParams) (json.RawMessage, error) 
 	m.mu.Lock()
 	var notify Changed
 	var revision uint64
+	code := ""
 	defer func() {
 		m.mu.Unlock()
 		if notify != nil {
-			notify(p.TailnetID, revision, "")
+			notify(p.TailnetID, revision, code)
 		}
 	}()
 	if m.closed || m.poisoned {
@@ -613,7 +614,15 @@ func (m *Manager) setAuthorities(p AuthoritySetParams) (json.RawMessage, error) 
 		dest.AuthorityDeviceIDs = p.DeviceIDs
 		row := dest.Members[preferred]
 		dest.Authority = Authority{row.Owner, row.DeviceID, row.MasterPublic, row.ServerPublic, row.Address, tn.Authority.ControlPort}
-		if err := m.commit(next); err != nil {
+		err := m.validate(next)
+		if err == nil && (len(p.DeviceIDs) == 1 || !slices.Contains(p.DeviceIDs, tn.Authority.DeviceID)) && m.roster.Release(p.TailnetID) != nil {
+			err = fail("MEMBERSHIP_STORE_INVALID")
+		}
+		if err == nil {
+			err = m.commit(next)
+		}
+		if err != nil {
+			notify, revision, code = m.changed, tn.Revision, Code(err)
 			return nil, err
 		}
 		if merging {
