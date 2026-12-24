@@ -176,6 +176,7 @@ class ProcessOwner:
         self._generation = 1
         self._closing = False
         self._detached = False
+        self._ended = False
         self._poll_pending = False
         self._stop_reply = None
         self._handler_starts = 0
@@ -554,22 +555,26 @@ class ProcessOwner:
 
         The facts are read last: ``_settle`` writes them before it sets the reply.
         """
+        if self._ended:
+            return True
         reply = self._stop_reply
         if reply is None or not reply.ready.is_set() or reply.error is not None:
             return False
         facts = self.facts()
         return not facts.running and getattr(facts.liveness, "state", None) is not ProcessLivenessState.ALIVE
 
-    def detach(self, timeout=1.0):
+    def detach(self, timeout=1.0, *, ended=False):
         """Drain adapter custody without signaling a native process.
 
         Used when the Harness authority closes or PID identity fencing refuses
         a stop. It must never turn an identity mismatch into a native stop.
+        ``ended``: the caller knows that the program has ended.
         """
         deadline = time.monotonic() + max(0.0, timeout)
         with self._guard:
             self._closing = True
             self._detached = True
+            self._ended = self._ended or ended
         while True:
             with self._guard:
                 pending = bool(self._pending)

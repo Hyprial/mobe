@@ -16,6 +16,7 @@ from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.app.lifecycle_manager import LifecycleOperation
 from mobe.core.edge.adapters.harness.agent_sdk import ClaudeAgentSdkProcess
 from mobe.core.edge.api.request_catalog.agent.destroy.specs import ERROR_CODES
+from mobe.core.runtime.harness.actor.io_port import _PID_REUSED
 from mobe.core.runtime.harness.runtime.ports import HarnessesStopped, StopHarnessesCommand
 from mobe.core.runtime.harness.streaming import StreamingTurnProcess
 from mobe.error.domain import DomainCommandError
@@ -375,6 +376,7 @@ def test_a_pid_that_another_program_has_now_is_the_end(slow, real, stranger, shu
         command = StopHarnessesCommand("stop", int((monotonic() + 5) * 1000))
         stopped = slow.client.call(command, HarnessesStopped, timeout=10)
         assert stopped.drain_complete and not stopped.remaining
+        assert not real.harness._late_processes and not real.harness._start_inflight
     else:
         wait_until(real.settled, timeout=5)
         slow.finish()
@@ -389,6 +391,33 @@ def test_a_newer_child_still_counts_when_the_old_pid_is_taken(slow, real, strang
     real.deadly = True
     wait_until(real.settled, timeout=5)
     assert not real.lives() and stranger.poll() is None
+    slow.finish()
+
+
+def test_a_newer_child_whose_pid_cannot_be_read_still_counts(slow, real, stranger):
+    _pid_goes_to(real, stranger)
+    real.real._client.pid = None
+    real.look()
+    real.refused()
+    assert real.lives() and real.owner is not None
+    real.real._client.pid = real.child.pid
+    real.deadly = True
+    wait_until(real.settled, timeout=5)
+    assert not real.lives() and stranger.poll() is None
+    slow.finish()
+
+
+def test_the_text_of_an_error_does_not_show_the_end(slow, real):
+    def refuse():
+        raise RuntimeError(_PID_REUSED)
+
+    with real.monkeypatch.context() as failing:
+        failing.setattr(real.real, "stop", refuse)
+        real.look()
+        real.refused()
+        assert real.lives() and real.owner is not None
+    real.deadly = True
+    wait_until(real.settled, timeout=5)
     slow.finish()
 
 

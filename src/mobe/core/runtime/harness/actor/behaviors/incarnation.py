@@ -17,7 +17,7 @@ Undoing a failed start ends only a process of that same start (launch_attempt_to
 
 _late_processes holds each late process until a stop of it worked, see ProcessOwner.ended.
 Nothing else counts as its end: a pid can name an earlier child of the same process.
-The exception is _PID_REUSED: another program has the pid, and the process has no other child.
+The exception: another program has the recorded pid, and the process itself still names that pid.
 A process that a record loses joins them (_let_go), but blocks only a deletion.
 _left_rows: the rows an earlier daemon saved, as found at start; a new start can take one over.
 """
@@ -25,11 +25,11 @@ _left_rows: the rows an earlier daemon saved, as found at start; a new start can
 import uuid
 
 from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessProcessStarted
-from mobe.core.runtime.ports import FailHarnessLifecycleCommand, OwnedHarnessProcess, UnfinishedHarnessStartsEnding
+from mobe.core.runtime.ports import FailHarnessLifecycleCommand, UnfinishedHarnessStartsEnding
 from mobe.kernel import LifecycleMutationRequest, ProcessLivenessProbeError, ProcessLivenessState, ipc_errors, probe_process_group_or_pid
 
 from ..contracts import ProcessIdentity, _EnsureFailureFence
-from ..io_port import _PID_REUSED
+from ..io_port import _has_ended
 
 
 class _IncarnationBehavior:
@@ -109,9 +109,7 @@ class _IncarnationBehavior:
         except ProcessLivenessProbeError:
             return True
 
-    @staticmethod
-    def _has_ended(process) -> bool:
-        return isinstance(process, OwnedHarnessProcess) and process.ended()
+    _has_ended = staticmethod(_has_ended)
 
     def _let_go(self, key: str, record) -> HarnessProcessStarted | None:
         if record is None or record.process is None:
@@ -272,9 +270,7 @@ class _IncarnationBehavior:
         self._finish_start(event.correlation_id)
 
     def _stop_completed(self, event) -> None:
-        start = self._start_stops.pop(event.correlation_id, None)
-        if event.detail == _PID_REUSED and self._late_processes.pop(start, None) is not None:
-            self._finish_start(start)
+        self._start_stops.pop(event.correlation_id, None)
         self._release_ended()
 
     def _stop_late_process(self, event) -> None:

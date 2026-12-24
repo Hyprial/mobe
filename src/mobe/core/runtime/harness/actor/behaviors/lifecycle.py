@@ -32,7 +32,6 @@ from mobe.core.runtime.harness.runtime.ports  import (
 from mobe.kernel import ipc_errors
 
 from ..contracts import _Record, _RestoreBatch, _launch_spec
-from ..io_port import _PID_REUSED
 
 class _LifecycleBehavior:
     """Lifecycle command behaviour for the harness runtime actor."""
@@ -343,7 +342,7 @@ class _LifecycleBehavior:
                     harness_id=harness_id,
                     interruption_reason=command.interruption_reason,
                 )
-                if not stopped and error != _PID_REUSED:
+                if not stopped and not self._has_ended(process):
                     detail.append(error or "harness did not stop")
             if detail:
                 raise RuntimeError("; ".join(detail))
@@ -823,7 +822,7 @@ class _LifecycleBehavior:
                     harness_id=harness_id,
                     interruption_reason=command.interruption_reason,
                 )
-                if not stopped and error != _PID_REUSED:
+                if not stopped and not self._has_ended(process):
                     detail.append(error or "harness did not stop")
             if detail:
                 raise RuntimeError("; ".join(detail))

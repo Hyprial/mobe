@@ -35,6 +35,7 @@ def _start(rig, spec, errors):
 
 def _reuse_the_pid(rig, monkeypatch):
     rig.record.identity = reused = ProcessIdentity(4242, "old-marker")
+    rig.old.pid = 4242
     verdict = rig.harness._io._recorded_identity_verdict
     monkeypatch.setattr(
         rig.harness._io, "_recorded_identity_verdict",

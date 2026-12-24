@@ -61,7 +61,6 @@ from mobe.core.runtime.harness.runtime.ports  import (
 )
 from mobe.kernel import ipc_errors
 
-from ...io_port import _PID_REUSED
 from ...contracts import (
     ProcessIdentity,
     _ClaimScan,
@@ -417,7 +416,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
                 stopped, detail = self._io._stop_checked(
                     process, identity, harness_id=harness_id.split(" ")[0]
                 )
-                if stopped or detail == _PID_REUSED:
+                if stopped or self._has_ended(process):
                     stopped_ids.append(harness_id)
                 else:
                     errors.append(detail or "harness did not stop")
@@ -549,7 +548,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
             fence = self._lifecycle_ensure_failure_fences.get(attempt_token)
             if fence is None:
                 return
-            if not event.stopped and event.detail != _PID_REUSED:
+            if not event.ended:
                 fence.unstopped.append(
                     (harness_id, generation, process, identity)
                 )
@@ -560,7 +559,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
             return
         if not event.stopped and event.detail:
             record.last_error = event.detail
-        if event.stopped:
+        if event.ended:
             self._release_unclaimed_for(
                 event.harness_id, before_generation=event.generation
             )
@@ -764,6 +763,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
             )
         elif pending.operation == "stop_all":
             outcome = cast(_StopAllOutcome, event.value)
+            self._release_ended()
             for harness_id in outcome.stopped:
                 self._stop_retry_processes.pop(harness_id, None)
                 self._release_unclaimed_for(harness_id)

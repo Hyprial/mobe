@@ -433,9 +433,12 @@ def test_pid_reuse_fence_refuses_to_stop_different_identity() -> None:
     supervisor.start(_spec())
     launcher.process.running = False
     marker[live_pid] = "identity-b"
+    released: list[str] = []
+    supervisor._actor._release_unclaimed_for = lambda key, **_limits: released.append(key)
 
     supervisor.reconcile()
     _wait_for(lambda: "PID_REUSED" in supervisor.last_errors.get("codex:worker", ""))
+    _wait_for(lambda: released == ["codex:worker"])
 
     assert launcher.process.stops == 0
     assert supervisor.status()[0]["pid"] is None

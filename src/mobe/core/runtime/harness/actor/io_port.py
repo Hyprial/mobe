@@ -65,6 +65,10 @@ def validate_harness_cwd(spec: HarnessLaunchSpec) -> None:
         )
 
 
+def _has_ended(process: object) -> bool:
+    return isinstance(process, OwnedHarnessProcess) and process.ended()
+
+
 class ProcessIoPort:
     """Bounded blocking-I/O pool returning typed, generation-fenced events."""
 
@@ -169,7 +173,7 @@ class ProcessIoPort:
                 stopped, detail = self._stop_checked(
                     old_process, old_identity, harness_id=harness_id
                 )
-                incumbent_stopped = stopped or detail == _PID_REUSED or not old_process.running
+                incumbent_stopped = stopped or _has_ended(old_process) or not old_process.running
                 if not stopped:
                     return HarnessProcessStarted(
                         correlation_id=correlation_id,
@@ -332,6 +336,7 @@ class ProcessIoPort:
                 harness_id=harness_id,
                 stopped=stopped,
                 detail=detail,
+                ended=stopped or _has_ended(process),
             )
 
         self._submit(
@@ -662,14 +667,15 @@ class ProcessIoPort:
             and identity.marker is not None
         ):
             verdict = self._recorded_identity_verdict(identity)
-            if verdict == "reused" and self._capture_pid(getattr(process, "custody_source", process)) not in (None, identity.pid):
-                verdict = "dead"
-            if verdict == "reused":
+            current = getattr(getattr(process, "custody_source", process), "pid", None) if verdict == "reused" else None
+            if verdict == "reused" and current == identity.pid:
                 if isinstance(process, OwnedHarnessProcess):
-                    if process.detach(1.0):
+                    if process.detach(1.0, ended=True):
                         with self._lock:
                             self._process_owners.discard(process)
                 return False, _PID_REUSED
+            if current is not None:
+                identity = ProcessIdentity(current, self._identity_reader(current))
             if verdict == "dead":
                 # The recorded generation is gone (it may have been replaced by
                 # a respawn inside the same harness process).  A missing PID is
@@ -682,6 +688,9 @@ class ProcessIoPort:
             # fence treats as fail-safe-do-not-act; proceeding is safe only
             # because OwnedProcessGroup.signal() re-checks the birth identity
             # before killpg (see _recorded_identity_verdict).
+            # "reused" ends here too unless the client itself still names the
+            # recorded pid.  Its child is another one or cannot be read: the
+            # client stops what it owns, and only that answer shows the end.
         self._orphan_processes.observe_stop(
             harness_id,
             process,

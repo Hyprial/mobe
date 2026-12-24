@@ -682,6 +682,7 @@ class HarnessStopIoCompleted:
     stopped: bool
     detail: str | None = None
     processed_receipt: object | None = None
+    ended: bool = False
 
 
 @dataclass(frozen=True, slots=True)
