@@ -43,7 +43,7 @@ import {
   revalidateDraftMembers,
   saveGroupDraft,
 } from './group-draft';
-import { useViewedOrgSelf } from './peer-identity';
+import { thisDevice, useViewedOrgSelf } from './peer-identity';
 import { personName, useConversationPeople } from './use-conversation-people';
 import {
   candidateAvatarKey,
@@ -185,9 +185,11 @@ export function useChatNewController({
   );
   const avatars = useAvatars(avatar, avatarKeys);
 
-  const { self } = useViewedOrgSelf(currentOrgId ?? null);
+  const { self: orgSelf } = useViewedOrgSelf(currentOrgId ?? null);
+  const ownRows = useAgentDirectory(capabilities.agents).rows;
+  const { self, local } = thisDevice(ownRows, orgSelf);
   const { rows: peopleRows } = useConversationPeople(self ? people : undefined);
-  const model = chatNewViewModel(capabilities.chatSend ? feed.source : null, avatars, { self, people: peopleRows });
+  const model = chatNewViewModel(capabilities.chatSend ? feed.source : null, avatars, { self, local, people: peopleRows });
 
   const actions: ChatNewActions = {
     onPickTarget: (targetId) => navigate({ page: 'chat', targetUri: targetId }),

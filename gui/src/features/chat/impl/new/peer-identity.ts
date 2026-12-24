@@ -1,14 +1,16 @@
 /**
  * How the picker and the direct conversation tell whose Agent an address is (#1307, #2565).
  *
- * - This account and this device come from the current device's own row in any organisation detail already read, as
- *   the live source converts `org.network`. Without that row (no organisation, or this device not yet published)
- *   nothing is claimed about any Agent.
+ * - `agent.list` is this daemon's own registry, so a listed Agent is on this device and its address names this
+ *   account and device, with or without an organisation. When it is not served or empty, the current device's row in
+ *   any organisation detail already read says the same. With neither, nothing is claimed about any Agent.
  * - No data source serves device names yet (`user.device.list` is declared only), so another device shows the last
  *   four characters of its id, which stay the same when the list changes (t1rd ruling, 2026-12-24).
  */
+import type { AgentDirectoryRow } from '../../../agents';
 import { useOrgDomain, resolveViewedOrgId, sameUser } from '../../../org';
 import type { ConversationPerson } from '../ports';
+import { parseAgentUriAttribution } from './group-draft';
 
 export interface SelfDevice {
   readonly id: string;
@@ -23,6 +25,13 @@ export function useViewedOrgSelf(currentOrgId: string | null) {
     .flatMap(read => read?.machines ?? []).find(row => row.current);
   const self: SelfDevice | null = machine ? { id: machine.id, owner: machine.ownerLabel } : null;
   return { org, detail, self };
+}
+
+export function thisDevice(rows: readonly AgentDirectoryRow[], orgSelf: SelfDevice | null) {
+  const local = new Set(rows.flatMap(row => (row.agentId ? [row.uri, row.agentId] : [row.uri])).filter(Boolean));
+  const address = rows.map(row => parseAgentUriAttribution(row.uri)).find(parsed => parsed.owner && parsed.device);
+  const self: SelfDevice | null = address ? { id: address.device!, owner: address.owner! } : orgSelf;
+  return { self, local };
 }
 
 export function deviceText(deviceId: string): string {

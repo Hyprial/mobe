@@ -26,6 +26,9 @@ const PEER = uri('bob', THERE, id('d'));
 const UNNAMED = uri('alice', THERE, id('e'));
 const TARGETS = [row(AWAY, id('b'), '小助手'), row(LOCAL, id('c'), '小助手'), row(PEER, id('d'), '接待'), row(UNNAMED, id('e'))];
 
+const OWN = [{ actor: 'helper', agentId: id('c'), uri: LOCAL, owner: 'alice' }];
+const AGENTS = { list: async () => OWN } as unknown as NonNullable<GuiCapabilities['agents']>;
+
 const PEOPLE = async () => [{ owner: 'bob', displayName: '小博', nickname: null }] as never;
 
 function orgSource(self: Record<string, unknown> = { deviceId: HERE, owner: 'user:alice' }) {
@@ -107,6 +110,24 @@ describe('chat-new picker', () => {
     expect(await screen.findAllByRole('listitem')).toHaveLength(TARGETS.length);
     expect(screen.queryByText(/本机|其他设备|的 Agent/)).toBeNull();
     expect(document.body.textContent).not.toContain('agent:');
+  });
+});
+
+describe('chat-new picker without an organisation', () => {
+  it('still tells this device from my other devices and other accounts, from agent.list', async () => {
+    const source = createOrgLiveSourceForPort({
+      async request(method: string) {
+        if (method === 'org.list') return { leftOrgs: [], orgs: [] };
+        if (method === 'targets') return { targets: [] };
+        return {};
+      },
+    });
+    render(<OrgDomainProvider source={source}><Picker port={{ ...capabilities(), agents: AGENTS }} navigate={vi.fn()} /></OrgDomainProvider>);
+    expect(await screen.findByText('本机')).toBeVisible();
+    expect(rowOf(LOCAL)).toHaveTextContent('本机');
+    expect(rowOf(AWAY)).toHaveTextContent('其他设备 · 7f3a');
+    expect(await screen.findByText('小博 的 Agent')).toBeVisible();
+    expect(screen.getAllByRole('listitem')[0]).toHaveAttribute('data-target-id', LOCAL);
   });
 });
 

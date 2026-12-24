@@ -104,11 +104,13 @@ export function targetAvatarKey(target: Pick<SessionTarget, 'id' | 'kind' | 'age
 
 export interface PickerIdentity {
   readonly self: SelfDevice | null;
+  readonly local: ReadonlySet<string>;
   readonly people: readonly ConversationPerson[];
 }
 
-function placeOf(target: SessionTarget, { self, people }: PickerIdentity): { subtitle: string; here: boolean } {
+function placeOf(target: SessionTarget, { self, local, people }: PickerIdentity): { subtitle: string; here: boolean } {
   if (target.kind === 'human') return { subtitle: target.role || '成员', here: false };
+  if (local.has(target.id) || (target.agentId && local.has(target.agentId))) return { subtitle: '本机', here: true };
   const { owner, device } = parseAgentUriAttribution(target.id);
   if (!self || !owner || !device) return { subtitle: 'Agent', here: false };
   if (!sameUser(owner, self.owner)) return { subtitle: `${ownerName(owner, people)} 的 Agent`, here: false };
@@ -119,7 +121,7 @@ function placeOf(target: SessionTarget, { self, people }: PickerIdentity): { sub
 export function chatNewViewModel(
   source: ChatNewSource | null,
   avatars?: ReadonlyMap<AvatarKey, ResolvedAvatar>,
-  identity: PickerIdentity = { self: null, people: [] },
+  identity: PickerIdentity = { self: null, local: new Set(), people: [] },
 ): ChatNewViewModel {
   if (!source) return { status: 'unavailable', targets: [], error: null };
   const listed = source.targets.filter((target) => target.kind !== 'group');
