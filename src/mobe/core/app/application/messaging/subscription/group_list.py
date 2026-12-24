@@ -10,6 +10,7 @@ again later, so it neither vanishes nor holds back another group's change.  A li
 fails as a whole raises, which the revision owner retries.  A conversation inside a group
 takes its members from the root, whose own row already changes with them, so its row names
 the root instead; otherwise one member change would count once more at the next full read.
+A notice for a group the account is not in changes nothing and reads that group alone.
 """
 
 from __future__ import annotations
@@ -76,7 +77,7 @@ def group_list_revision(app: Any, hub: SubscriptionHub) -> AgentDirectoryRevisio
         log, member_id = group_log(app), owner_member_id(app)
         return {group_id: _row(log, group_id, member_id) for group_id in (log.groups() if groups is None else groups)}
 
-    return AgentDirectoryRevision(rows, _GroupsHub(hub), name="group-list-revision")
+    return AgentDirectoryRevision(rows, _GroupsHub(hub), name="group-list-revision", rescan_unknown=False)
 
 
 def notify_group_list(app: Any, document: str) -> None:

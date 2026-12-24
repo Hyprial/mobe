@@ -10,6 +10,7 @@ import time
 import pytest
 
 from mobe.core.app.application.messaging.inbox_surface.groups import requests
+from mobe.core.app.application.messaging.subscription import group_list
 from mobe.core.domain.messaging.conversations.groups import GroupLog
 from mobe.core.domain.messaging.interface import block_path
 from tests.daemon.conversations.group_messages.group_message_support import OWNER, group_daemon, handle, make_group, send
@@ -77,6 +78,19 @@ def test_ordinary_messages_send_nothing_and_read_no_group(booted, monkeypatch):
             send(booted, group, f"message {number}", key=f"message-{number}")
         assert watch.count() == 0
         assert reads == []
+
+
+def test_a_message_in_a_group_the_account_is_not_in_reads_that_group_alone(booted, monkeypatch):
+    group, read = make_group(booted, ("alpha",)), group_list._row
+    monkeypatch.setattr(group_list, "_row", lambda log, name, member: None if name == group else read(log, name, member))
+    make_group(booted, ("beta",), key="other")
+    with watched(booted.app, OWNER) as watch:
+        reads, rows = [], booted.app._group_list._rows
+        monkeypatch.setattr(booted.app._group_list, "_rows", lambda groups: reads.append(groups) or rows(groups))
+        with written_elsewhere(booted.app, group):
+            send(booted, group, "not for this account", key="elsewhere")
+        assert watch.count() == 0
+        assert reads == [frozenset({group})]
 
 
 def test_a_group_file_from_another_device_sends_one_frame_and_its_messages_none(booted):

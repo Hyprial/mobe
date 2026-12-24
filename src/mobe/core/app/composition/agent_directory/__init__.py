@@ -10,6 +10,8 @@ that finishes after a subscription went ahead without it bumps once by itself.
 The group list uses the same owner over its own rows (group-list-notice-2026-12-23 §4).
 A row the reader answers with ``UNREADABLE`` keeps its last digest and is read again, alone,
 after 1 s doubling to 30 s while it stays unreadable; every other row counts at once.
+A notice for a key that has no row and never had one reads the whole directory; the group
+list turns that off with ``rescan_unknown``, because such a notice changes nothing there.
 
 Threads: writers only mark under ``_lock``, a leaf lock.  ``demand`` runs on a stream
 thread under ``_demand_lock``, which no writer takes.  The worker calls the reader and
@@ -77,7 +79,7 @@ class AgentDirectoryRevision:
 
     def __init__(self, rows: AgentDirectoryRows, hub: AgentsHub,
                  demanded: Callable[[bool], None] = _ignore_demand, *,
-                 name: str = "agent-directory-revision") -> None:
+                 name: str = "agent-directory-revision", rescan_unknown: bool = True) -> None:
         self._rows, self._hub, self._demanded = rows, hub, demanded
         self._lock, self._demand_lock = threading.Condition(), threading.Lock()
         self._digests: dict[str, str] = {}
@@ -86,7 +88,7 @@ class AgentDirectoryRevision:
         self._wanted = self._baseline = self._late = False
         self._thread: threading.Thread | None = None
         self._depth = self._demands = self.revision = 0
-        self._name = name
+        self._name, self._rescan_unknown = name, rescan_unknown
         self._unreadable = frozenset[str]()
         self._retry_at, self._retry_delay = 0.0, _UNREADABLE_SECONDS[0]
 
@@ -180,7 +182,9 @@ class AgentDirectoryRevision:
                 demands, actors = self._demands, None if self._all else frozenset(self._actors)
                 self._all, self._actors, self._busy = False, set(), True
             read = self._read(actors)
-            if actors and read and any(row is None and key not in self._digests for key, row in read[0].items()):
+            if self._rescan_unknown and actors and read and any(
+                row is None and key not in self._digests for key, row in read[0].items()
+            ):
                 actors, read = None, self._read(None)
             with self._lock:
                 self._busy = False
