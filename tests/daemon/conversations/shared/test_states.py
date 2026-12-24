@@ -269,7 +269,7 @@ def test_working_is_shown_only_while_the_device_is_known_to_run(devices) -> None
     mac, pc = devices
     name = mac.talk.send(ANN, WORKER, "work", operation="1").conversation
     pc.now = 9_000
-    pc.talk.send(ANN, WORKER, "other", operation="1")
+    pc.talk.send(WORKER, ANN, "ready", operation="1")
     pc.pull(mac, name)
     step(pc, WORKER, "working")
     mac.pull(pc, name)
@@ -349,7 +349,7 @@ def test_every_change_of_state_is_told_here_and_on_the_other_device(devices) -> 
     mac, pc = devices
     name = mac.talk.send(ANN, WORKER, "work", operation="1").conversation
     pc.now = 9_000
-    pc.talk.send(ANN, WORKER, "other", operation="1")
+    pc.talk.send(WORKER, ANN, "ready", operation="1")
     pc.pull(mac, name)
     mac.pull(pc, name)
     mac.delivery.connected = True
