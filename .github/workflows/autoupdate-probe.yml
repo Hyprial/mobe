@@ -1,11 +1,9 @@
 # Temporary probe workflow on test/autoupdate-probe:
-# - windows-cross-version: tests real cross-version Windows updates through the
-#   newer staged updater from pinned baseline 0.5.6.3+gce98c1e to the current
-#   public internal build across 4 cases:
-#     1. scheduled-clean (all seeded messages acked, expects auto-restart)
-#     2. scheduled-with-agent (all acked + long-lived tool-folder python.exe)
-#     3. scheduled-unread-deferred (1 unread left -> defers restart, then ack + apply)
-#     4. manual-with-agent (manual mobe daemon upgrade with extra python.exe)
+# - linux-legacy-list: proves hosted Linux scheduled 15:17 auto-update from a
+#   pinned baseline internal build to the live public internal build continues
+#   reading legacy SHA256SUMS (never SHA256SUMS.v2), updates the receipt and
+#   running daemon cleanly, and fails the same checks on a local fake manifest
+#   whose Linux SHA-256 is corrupted.
 # - Trigger: push to test/autoupdate-probe only.
 # - Permissions: contents: read; no secrets, no environment.
 # - Pinned action SHAs match track-release.yml and windows-smoke.yml:
@@ -22,17 +20,9 @@ permissions:
   contents: read
 
 jobs:
-  windows-cross-version:
-    runs-on: windows-2025
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        case:
-          - scheduled-clean
-          - scheduled-with-agent
-          - scheduled-unread-deferred
-          - manual-with-agent
+  linux-legacy-list:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -41,20 +31,17 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
           version: "0.11.7"
-      - name: Run Windows cross-version probe (${{ matrix.case }})
-        shell: pwsh
+      - name: Run Linux legacy-list scheduled auto-update probe
+        shell: bash
         run: |
-          $ErrorActionPreference = 'Stop'
-          foreach ($name in @('HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY','http_proxy','https_proxy','all_proxy','no_proxy')) {
-            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
-          }
-          uv run --no-project --python 3.12 python scripts/verify/windows_cross_version_probe.py --case "${{ matrix.case }}" --out-dir "$env:RUNNER_TEMP\windows-cross-version-out"
-          exit $LASTEXITCODE
-      - name: Upload cross-version probe result
+          set -euo pipefail
+          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy
+          uv run --no-project --python 3.12 python scripts/verify/linux_legacy_list_probe.py --out-dir "$RUNNER_TEMP/linux-legacy-list-out"
+      - name: Upload Linux legacy-list probe result
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: autoupdate-probe-cross-${{ matrix.case }}
-          path: ${{ runner.temp }}/windows-cross-version-out
+          name: autoupdate-probe-linux-legacy-list
+          path: ${{ runner.temp }}/linux-legacy-list-out
           if-no-files-found: error
           retention-days: 7
