@@ -3114,7 +3114,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.agent.teleport",
-      "help": "Move an agent to another node (temporarily unavailable).\n\nWhile this command is being rebuilt it always refuses, with or without\n--dry-run and --yes: it asks nothing, sends nothing and changes nothing.\nThe agent stays on this device.",
+      "help": "Move an agent to another node (temporarily unavailable).\n\nWhile this command is being rebuilt it always refuses, with or without\n--dry-run and --yes: it asks nothing and changes nothing.\nThe agent stays on this device.",
       "params": [
         {
           "opts": [

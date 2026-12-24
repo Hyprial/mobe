@@ -6,7 +6,8 @@
 
 **暂时不可用（#2717）：** 改造期间三处都拒绝，错误码都是 `TELEPORT_RUNTIME_UNSUPPORTED`：
 
-- CLI `mobe agent teleport`：不询问、不发请求，任何选项组合（含 `--dry-run`）都一样。
+- CLI `mobe agent teleport`：不询问，只发一个 `teleport.run` 请求，`dryRun` 固定为 `true`。不论收到什么都拒绝，任何选项组合
+  都一样，所以连着没重启的旧 daemon 也不会搬。daemon 没有运行时照常报 `DAEMON_UNAVAILABLE`。
 - 请求 `teleport.run`：读取任何东西之前就拒绝，不再区分主 Agent、用户 Agent 或不存在的 Agent。
 - 目标：只处理 `abort`，其余四个 op 回 `ok:false`。
 

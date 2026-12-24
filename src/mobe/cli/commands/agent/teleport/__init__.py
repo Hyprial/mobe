@@ -1,7 +1,8 @@
 # Decision record (file header; no inline comments by repository rule):
-# - While teleport is being rebuilt (#2717) the command refuses by itself and
-#   sends no request.  An upgraded CLI may still talk to a daemon that was not
-#   restarted, and that daemon would really move the agent.
+# - While teleport is being rebuilt (#2717) the daemon refuses, and the command
+#   refuses whatever the daemon answers.  An upgraded CLI may still talk to a
+#   daemon that was not restarted and would really move the agent, so the one
+#   request always carries ``dryRun``: that daemon then checks and moves nothing.
 # - The arguments and options stay, so scripts get the refusal and not a usage
 #   error, and the rebuilt command can take them over.
 """``mobe agent teleport``: refused while moving agents is being rebuilt."""
@@ -13,6 +14,7 @@ import typer
 from mobe.cli.commands.agent.admin import agent_app
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.output import CliResult
+from mobe.error import codes
 
 
 @agent_app.command("teleport")
@@ -28,12 +30,17 @@ def agent_teleport(
     """Move an agent to another node (temporarily unavailable).
 
     While this command is being rebuilt it always refuses, with or without
-    --dry-run and --yes: it asks nothing, sends nothing and changes nothing.
+    --dry-run and --yes: it asks nothing and changes nothing.
     The agent stays on this device.
     """
     services = get_services()
 
     def operation() -> CliResult:
+        try:
+            services.runtime.request("teleport.run", {"agent": agent, "to": to, "dryRun": True})
+        except services.CliError as error:
+            if error.code == codes.DAEMON_UNAVAILABLE:
+                raise
         raise services.CliError(
             "TELEPORT_RUNTIME_UNSUPPORTED",
             "Moving agents to another device is being rebuilt. "
