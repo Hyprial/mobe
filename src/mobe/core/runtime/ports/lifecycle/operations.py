@@ -22,6 +22,7 @@ class LifecycleOperation:
     target: Any
     source: Any = None
     observed_entity_token: str | None = None
+    cleanup_reason: str | None = None
 
     @classmethod
     def create(cls, operation_id: str, target: Any) -> LifecycleOperation:
@@ -33,8 +34,10 @@ class LifecycleOperation:
         return cls(operation_id, LifecycleKind.RESUME, target)
 
     @classmethod
-    def remove(cls, operation_id: str, target: Any) -> LifecycleOperation:
-        return cls(operation_id, LifecycleKind.REMOVE, target)
+    def remove(
+        cls, operation_id: str, target: Any, *, cleanup_reason: str | None = None
+    ) -> LifecycleOperation:
+        return cls(operation_id, LifecycleKind.REMOVE, target, cleanup_reason=cleanup_reason)
 
     @classmethod
     def deactivate(

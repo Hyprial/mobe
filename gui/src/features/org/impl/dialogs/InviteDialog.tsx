@@ -1,10 +1,10 @@
 /*
  * Decision record (GUI organisation invitations, 2026-12-09):
  * - Overview and manage share one recipient-free form for account-verified links.
- * - The link is a credential. Keep it in the mounted dialog and copy it only on request.
+ * - The link is a credential. Keep it in the active view and copy it only on request.
  */
-import { useEffect, useRef, useState } from 'react';
-import { Dialog, Notice } from '../../../../components/primitives';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Button, Card, Dialog, Notice } from '../../../../components/primitives';
 import { useOrgDomain } from '../domain/context';
 import { ORG_COPY } from '../domain/copy';
 import type { InviteResult } from '../domain/types';
@@ -31,44 +31,151 @@ export interface InviteDialogProps {
   readonly onClose: () => void;
 }
 
-export function InviteDialog({ orgId, orgName, onClose }: InviteDialogProps) {
+function useInviteIssuer(orgId: string) {
   const domain = useOrgDomain();
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<InviteOutcome | null>(null);
   const [result, setResult] = useState<InviteResult | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const inFlight = useRef(false);
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
+  const generation = useRef(0);
+
+  const clear = useCallback(() => {
+    generation.current++;
+    inFlight.current = false;
+    setBusy(false);
+    setOutcome(null);
+    setResult(null);
+    setCopied(null);
   }, []);
 
+  useLayoutEffect(() => {
+    clear();
+    return () => { generation.current++; };
+  }, [clear, domain.gateway, orgId]);
+
+  const expire = useCallback(() => {
+    clear();
+    setOutcome({ tone: 'danger', text: '邀请链接已过期，请重新生成。' });
+  }, [clear]);
+
+  useEffect(() => {
+    if (!result) return;
+    const current = generation.current;
+    let timer: ReturnType<typeof setTimeout>;
+    const check = () => {
+      if (current !== generation.current) return;
+      const remaining = result.expiresAtMs - Date.now();
+      if (remaining <= 0) expire();
+      else timer = setTimeout(check, Math.min(remaining, 2_147_483_647));
+    };
+    check();
+    return () => clearTimeout(timer);
+  }, [result, expire]);
+
   const submit = async () => {
-    if (inFlight.current || outcome?.tone === 'warning') return;
+    if (inFlight.current || result || outcome?.tone === 'warning') return;
+    const current = generation.current;
     inFlight.current = true;
     setBusy(true);
     setOutcome(null);
     try {
       const reply = await domain.labelled('生成邀请链接').createInvite(orgId, true);
-      if (!alive.current) return;
-      if (reply.kind === 'ok') setResult(reply.value);
-      else if (reply.kind === 'failed') {
+      if (current !== generation.current) return;
+      if (reply.kind === 'ok') {
+        if (reply.value.expiresAtMs <= Date.now()) expire();
+        else setResult(reply.value);
+      } else if (reply.kind === 'failed') {
         setOutcome(reply.unknown
           ? { tone: 'warning', text: ORG_COPY.inviteUnknown }
           : { tone: 'danger', text: ORG_COPY.inviteFailed(reply.message, reply.code) });
       }
     } catch {
-      if (alive.current) setOutcome({ tone: 'warning', text: ORG_COPY.inviteUnknown });
+      if (current === generation.current) setOutcome({ tone: 'warning', text: ORG_COPY.inviteUnknown });
     } finally {
-      inFlight.current = false;
-      if (alive.current) setBusy(false);
+      if (current === generation.current) {
+        inFlight.current = false;
+        setBusy(false);
+      }
     }
   };
 
-  if (result !== null) {
+  const copy = async () => {
+    if (!result) return;
+    if (result.expiresAtMs <= Date.now()) return expire();
+    const current = generation.current;
+    const ok = await writeClipboard(result.link);
+    if (current === generation.current) setCopied(ok ? `${ORG_COPY.copied}邀请链接` : ORG_COPY.copyFailed);
+  };
+
+  return { busy, result, outcome, copied, submit, copy, clear };
+}
+
+function InviteFacts({ result, copied }: { result: InviteResult; copied: string | null }) {
+  return (
+    <>
+      <Notice tone="warning">{ORG_COPY.inviteSecretHint}</Notice>
+      <dl className="org-invite-dialog__facts">
+        <div>
+          <dt>邀请链接</dt>
+          <dd><code>{result.link}</code></dd>
+        </div>
+        <div>
+          <dt>有效期</dt>
+          <dd>{`${result.expiresAt} 到期`}</dd>
+        </div>
+      </dl>
+      <p className="org-invite-dialog__copied" role="status" aria-live="polite">{copied}</p>
+    </>
+  );
+}
+
+function InviteInfo({ outcome }: { outcome: InviteOutcome | null }) {
+  return (
+    <>
+      <Notice tone="info">{ORG_COPY.inviteVerified}</Notice>
+      {outcome ? <Notice tone={outcome.tone} role="alert">{outcome.text}</Notice> : null}
+    </>
+  );
+}
+
+export function InviteCard({ orgId, orgName }: Omit<InviteDialogProps, 'onClose'>) {
+  const { busy, result, outcome, copied, submit, copy, clear } = useInviteIssuer(orgId);
+  const title = `邀请成员加入 ${orgName}`;
+  return (
+    <Card as="section" className="org-invite-card" aria-label={title}>
+      <h3 className="org-invite-card__title">{title}</h3>
+      {result ? (
+        <div role="group" aria-label="邀请链接已生成">
+          <InviteFacts result={result} copied={copied} />
+          <div className="org-overview__actions">
+            <Button variant="secondary" onClick={clear}>关闭</Button>
+            <Button variant="primary" onClick={() => void copy()}>复制链接</Button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <p className="org-overview__hint">单人邀请链接只能使用一次，请私发给受邀人。对方需要 mobe 0.5.7 或更新版本。</p>
+          <InviteInfo outcome={outcome} />
+          <div className="org-overview__actions">
+            {outcome?.tone === 'warning' ? (
+              <Button variant="secondary" onClick={clear}>关闭</Button>
+            ) : (
+              <Button variant="primary" loading={busy} disabled={busy} onClick={() => void submit()}>生成邀请链接</Button>
+            )}
+          </div>
+        </>
+      )}
+    </Card>
+  );
+}
+
+export function InviteDialog({ orgId, orgName, onClose }: InviteDialogProps) {
+  const { busy, result, outcome, copied, submit, copy } = useInviteIssuer(orgId);
+  const close = () => {
+    if (!busy) onClose();
+  };
+  if (result) {
     return (
       <Dialog
         open
@@ -78,36 +185,13 @@ export function InviteDialog({ orgId, orgName, onClose }: InviteDialogProps) {
         className="org-invite-dialog"
         actions={[
           { label: '关闭', onClick: onClose },
-          {
-            label: '复制链接',
-            variant: 'primary',
-            onClick: () => {
-              void writeClipboard(result.link).then((ok) => {
-                if (alive.current) setCopied(ok ? `${ORG_COPY.copied}邀请链接` : ORG_COPY.copyFailed);
-              });
-            },
-          },
+          { label: '复制链接', variant: 'primary', onClick: () => void copy() },
         ]}
       >
-        <Notice tone="warning">{ORG_COPY.inviteSecretHint}</Notice>
-        <dl className="org-invite-dialog__facts">
-          <div>
-            <dt>邀请链接</dt>
-            <dd><code>{result.link}</code></dd>
-          </div>
-          <div>
-            <dt>有效期</dt>
-            <dd>{`${result.expiresAt} 到期`}</dd>
-          </div>
-        </dl>
-        <p className="org-invite-dialog__copied" role="status" aria-live="polite">{copied}</p>
+        <InviteFacts result={result} copied={copied} />
       </Dialog>
     );
   }
-
-  const close = () => {
-    if (!inFlight.current) onClose();
-  };
   return (
     <Dialog
       open
@@ -121,8 +205,7 @@ export function InviteDialog({ orgId, orgName, onClose }: InviteDialogProps) {
         { label: '生成邀请链接', variant: 'primary', loading: busy, disabled: busy, onClick: () => void submit() },
       ]}
     >
-      <Notice tone="info">{ORG_COPY.inviteVerified}</Notice>
-      {outcome ? <Notice tone={outcome.tone} role="alert">{outcome.text}</Notice> : null}
+      <InviteInfo outcome={outcome} />
     </Dialog>
   );
 }

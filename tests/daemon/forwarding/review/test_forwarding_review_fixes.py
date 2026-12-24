@@ -37,10 +37,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from mobe.core.engine.policies import DEFAULT_POLICIES, PROCESS_LIFECYCLE
 from mobe.core.engine.scheduler import GenerationScheduler
 from mobe.core.app.application import DaemonApplication
+from mobe.core.edge.api.request_catalog.maintenance.process_status import _ZENOH_TRANSPORT_SCHEMA
 from mobe.core.edge.services.forwarding import ForwardingSidecarSupervisor
 from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
@@ -516,6 +518,30 @@ class _WiringStub:
 
     def __getattr__(self, name: str) -> Any:
         return lambda *args, **kwargs: ()
+
+
+def test_ps_transport_metadata_survives_without_an_open_session(monkeypatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
+    app = object.__new__(DaemonApplication)
+    app._transport = None
+
+    assert app._zenoh_transport_info() == {
+        "impl": "python",
+        "source": "default",
+        "zenohVersion": None,
+        "runtime": None,
+    }
+
+
+def test_ps_transport_metadata_stays_in_contract_when_nothing_can_report(monkeypatch) -> None:
+    monkeypatch.setenv("MOBE_TRANSPORT_IMPL", "invalid")
+    app = object.__new__(DaemonApplication)
+    app._transport = None
+
+    info = app._zenoh_transport_info()
+
+    assert info == {"impl": None, "source": None, "zenohVersion": None, "runtime": None}
+    Draft202012Validator(_ZENOH_TRANSPORT_SCHEMA).validate(info)
 
 
 @pytest.mark.parametrize("method", ["ping", "ps"])

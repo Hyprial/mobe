@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { GuiRoute } from '../../../src/state/routes';
 import { createUnwiredGateway, OrgDomainProvider, UNWIRED_SNAPSHOT } from '../../../src/features/org';
 import { NewSubOrgDialog } from '../../../src/features/org/impl/dialogs/NewSubOrgDialog';
+import { RemovalPreviewView } from '../../../src/features/org/impl/dialogs/RemovalPreviewView';
 import { orgManageModel } from '../../../src/features/org/impl/manage/org-manage-view-model';
 import {
   createResult,
@@ -238,23 +239,47 @@ describe('organisation manage page', () => {
   it('removes a member after the preview and the typed name, sending only the preview’s operation and devices', async () => {
     const port = backend({
       'org.remove': (_method, params) => (params.confirmed
-        ? { phase: 'pending-tailnet', operationId: 'op-1' }
+        ? { phase: 'pending-authority', operationId: 'op-1' }
         : removalPreview('op-1', ['dev-b'], 7)),
     });
     const page = await openManage(port);
     fireEvent.click(within(await openMember(page, 'bob')).getByRole('button', { name: '移出组织' }));
     const dialog = await screen.findByRole('dialog', { name: '把 bob 移出 acme？' });
     await within(dialog).findByText('dev-b');
+    expect(within(dialog).getByText('被移除的设备目前不能重新加入。')).toBeInTheDocument();
+    expect(within(dialog).queryByText(/不能用这台设备重新加入/)).toBeNull();
     const confirm = within(dialog).getByRole('button', { name: '确认移除' });
     expect(confirm.hasAttribute('disabled')).toBe(true);
     fireEvent.change(within(dialog).getByLabelText(/输入组织名确认/), { target: { value: 'acme' } });
     expect(confirm.hasAttribute('disabled')).toBe(false);
     fireEvent.click(confirm);
-    await screen.findByRole('dialog', { name: '已提交：移出 bob' });
+    const unfinished = await screen.findByRole('dialog', { name: '移出 bob：还没有完成' });
+    expect(within(unfinished).getByText('移除还没有完成，对方暂时仍在组织里')).toBeInTheDocument();
+    expect(within(unfinished).getByText(/在那之前会保留这一行/)).toBeInTheDocument();
+    expect(within(unfinished).queryByText(/已提交/)).toBeNull();
     expect(writes(port, 'org.remove')).toEqual([
       { org: 'group-acme', user: 'user:bob' },
       { org: 'group-acme', user: 'user:bob', confirmed: true, operationId: 'op-1', deviceIds: ['dev-b'] },
     ]);
+    await waitFor(() => expect(toastText()).toContain('移出 bob：移除还没有完成，对方暂时仍在组织里'));
+  });
+
+  it.each(['orgfs-pending', 'tailnet-pending', 'complete'])('does not say the member is still there in phase %s', async (phase) => {
+    const port = backend({
+      'org.remove': (_method, params) => (params.confirmed
+        ? { phase, operationId: 'op-1' }
+        : removalPreview('op-1', ['dev-b'], 7)),
+    });
+    const sheet = await openMember(await openManage(port), 'bob');
+    fireEvent.click(within(sheet).getByRole('button', { name: '移出组织' }));
+    const dialog = await screen.findByRole('dialog', { name: '把 bob 移出 acme？' });
+    await within(dialog).findByText('dev-b');
+    fireEvent.change(within(dialog).getByLabelText(/输入组织名确认/), { target: { value: 'acme' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认移除' }));
+    const done = await screen.findByRole('dialog', { name: '已提交：移出 bob' });
+    expect(within(done).getByText('已提交，等待处理')).toBeInTheDocument();
+    expect(within(done).getByText('名册收到事件或刷新后才更新，不会立即删除这一行。')).toBeInTheDocument();
+    expect(within(done).queryByText(/还没有完成|仍在组织里|保留这一行/)).toBeNull();
     await waitFor(() => expect(toastText()).toContain('移出 bob：已提交，等待处理'));
   });
 
@@ -268,7 +293,7 @@ describe('organisation manage page', () => {
         confirmations += 1;
         return confirmations === 1
           ? { ...removalPreview('op-2', ['dev-b', 'dev-c'], 8), phase: 'revision-confirmation' }
-          : { phase: 'pending-tailnet', operationId: 'op-2' };
+          : { phase: 'pending-authority', operationId: 'op-2' };
       },
     });
     const page = await openManage(port);
@@ -283,7 +308,7 @@ describe('organisation manage page', () => {
     expect(again.hasAttribute('disabled')).toBe(true);
     fireEvent.change(within(dialog).getByLabelText(/输入组织名确认/), { target: { value: 'acme' } });
     fireEvent.click(again);
-    await screen.findByRole('dialog', { name: '已提交：移出 bob' });
+    await screen.findByRole('dialog', { name: '移出 bob：还没有完成' });
     expect(writes(port, 'org.remove').filter((params) => params.confirmed)).toEqual([
       { org: 'group-acme', user: 'user:bob', confirmed: true, operationId: 'op-1', deviceIds: ['dev-b'] },
       { org: 'group-acme', user: 'user:bob', confirmed: true, operationId: 'op-2', deviceIds: ['dev-b', 'dev-c'] },
@@ -297,6 +322,21 @@ describe('organisation manage page', () => {
     });
     const sheet = await openMember(page, 'bob');
     expect(within(sheet).getByText(/移出只释放这个子组织的席位/)).toBeTruthy();
+  });
+
+  it('warns in the shared preview that leaving prevents this device from rejoining', () => {
+    render(
+      <RemovalPreviewView
+        preview={{
+          operationId: 'leave-op-1',
+          devices: ['dev-a'],
+          tailnet: 'tn',
+          authority: 'dev-owner',
+          impact: '只在这台电脑上离开',
+        }}
+      />,
+    );
+    expect(screen.getByText('目前退出后不能用这台设备重新加入，请先确认')).toBeInTheDocument();
   });
 
   it('creates a sub-organisation under this one and toasts', async () => {

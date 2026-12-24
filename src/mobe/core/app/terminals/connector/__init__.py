@@ -49,6 +49,8 @@ class MemberTerminalConnector:
         self._closed = False
 
     def automatic_restore_allowed(self, spec):
+        if self.app.agents.find_destroy_plan(self.app._agent_address(spec.name, spec.pinned_owner)) is not None:
+            return False
         if spec.headless or spec.harness not in {'claude', 'pi', 'codex'}:
             return True
         try:

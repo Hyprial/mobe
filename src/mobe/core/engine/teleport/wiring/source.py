@@ -171,6 +171,7 @@ class AppSourceHost:
             LifecycleOperation.remove(
                 f"teleport-remove:{uuid4().hex}",
                 app._lifecycle_spec(HarnessLaunchSpec(agent.harness, agent.name, True)),
+                cleanup_reason="moved",
             )
         )
         if app.agents.get(agent.name) is not None:

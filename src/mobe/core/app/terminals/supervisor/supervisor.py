@@ -161,6 +161,12 @@ class PrivateCoreSupervisor:
                 tracked_terminals=tuple(sorted(self._tracked)),
             )
 
+    def core_absent(self) -> bool:
+        try:
+            return not any(path == self._socket or path.match("hc.holder.*.sock") for path in self._socket.parent.iterdir())
+        except FileNotFoundError:
+            return True
+
     def member_snapshot(
         self, key: MemberTerminalKey,
     ) -> tuple[ObservedTerminal, ...] | None:

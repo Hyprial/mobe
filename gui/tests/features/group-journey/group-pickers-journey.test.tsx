@@ -513,18 +513,19 @@ describe('DEV-UI-04 group panel attribution, search, role actions and missing ed
     const memberList = screen.getByRole('list', { name: '群聊成员' });
     expect(within(memberList).getByText(/Alice 的 Agent · 设备 mac-mini · 由你添加/)).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole('button', { name: '管理成员' }));
     fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
-    await screen.findByRole('switch', { name: '周末小帮手' });
-    expect(screen.queryByRole('switch', { name: 'Research' })).toBeNull();
+    await screen.findByRole('checkbox', { name: '周末小帮手' });
+    expect(screen.queryByRole('checkbox', { name: 'Research' })).toBeNull();
 
     const search = screen.getByRole('searchbox', { name: '搜索成员' });
     expect(search.closest('.ui-field')).not.toBeNull();
     const selectedRegion = screen.getByLabelText('已选成员');
     fireEvent.change(search, { target: { value: '小周' } });
-    await waitFor(() => expect(screen.getByRole('switch', { name: '小周' })).toBeEnabled());
-    fireEvent.click(screen.getByRole('switch', { name: '小周' }));
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: '小周' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('checkbox', { name: '小周' }));
     fireEvent.change(search, { target: { value: '周末小帮手' } });
-    fireEvent.click(screen.getByRole('switch', { name: '周末小帮手' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '周末小帮手' }));
     expect(within(selectedRegion).getByText('已选 2 位')).toBeInTheDocument();
     expect(within(selectedRegion).getByText('小周')).toBeInTheDocument();
     expect(within(selectedRegion).getByText('周末小帮手')).toBeInTheDocument();
@@ -534,19 +535,21 @@ describe('DEV-UI-04 group panel attribution, search, role actions and missing ed
     expect(screen.getByRole('list', { name: '群聊成员' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
-    await waitFor(() => expect(screen.getByRole('switch', { name: '小周' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: '小周' })).toBeEnabled());
     expect(load.mock.calls).toEqual([[orgId], [orgId]]);
     expect(within(screen.getByLabelText('已选成员')).getByText('已选 0 位')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('switch', { name: '小周' }));
-    fireEvent.click(screen.getByRole('switch', { name: '周末小帮手' }));
-    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '小周' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '周末小帮手' }));
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认添加' }));
 
     expect(await screen.findByText(/无法核实此成员在当前群和组织中的身份/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '放弃' }));
 
-    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认添加' }));
     expect(await screen.findByText('3 位成员')).toBeInTheDocument();
     expect(addMember).toHaveBeenLastCalledWith(expect.objectContaining({ member: ASSISTANT_ID }));
     expect(addMember.mock.calls.map(([params]) => params.member)).toEqual([scopedZhou, ASSISTANT_ID]);
@@ -568,7 +571,7 @@ describe('DEV-UI-04 group panel attribution, search, role actions and missing ed
     renderWithNotifications(<GroupPanelHarness capabilities={memberCaps} ports={{ people: STATIC_PEOPLE }} />);
     expect(await screen.findByText('3 位成员')).toBeInTheDocument();
     expect(within(screen.getByRole('list', { name: '群聊成员' })).getAllByText(/由 Alice 添加/).length).toBe(2);
-    expect(screen.queryByRole('button', { name: '＋ 添加成员' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '管理成员' })).toBeNull();
     expect(screen.queryByText(/入群申请/)).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '申请带入 Agent' }));
@@ -583,7 +586,7 @@ describe('DEV-UI-04 group panel attribution, search, role actions and missing ed
     const caps = makeNewCapabilities({ addMember, admission: reason === 'missing port' ? undefined : admission });
     renderWithNotifications(<GroupPanelHarness capabilities={caps}
       canCall={method => reason !== 'denied method' || method !== 'conversations.admission'} />);
-    expect(await screen.findByRole('button', { name: '＋ 添加成员' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '管理成员' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '申请带入 Agent' })).toBeNull();
     expect(screen.queryByRole('button', { name: '审批入群申请' })).toBeNull();
     expect(screen.getByText(/当前会话无法审批入群申请/)).toHaveTextContent(

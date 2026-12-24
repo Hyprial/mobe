@@ -4,7 +4,7 @@
 
 ## 已定事项
 
-1. **UP-Q3（已定 2026-12-21，[d-phone-behind-readonly](../../../reference/decisions.md#d-phone-behind-readonly)）**　手机版本落后于电脑时，手机进入只读并显示更新横幅，不再用整页提示挡住（UP-9）。电脑版本落后于手机时不在本裁定内，仍按今天的提示。
+1. **UP-Q3（已定 2026-12-21，[d-phone-behind-readonly](../../../reference/decisions.md#d-phone-behind-readonly)）**　手机版本落后于电脑时，手机进入只读并显示更新横幅，不再用整页提示挡住（UP-9）。2026-12-24 起只用于协议不通的情况；协议相通时只停用不相容的操作（[d-phone-incompatible-only](../../../reference/decisions.md#d-phone-incompatible-only)）。电脑版本落后于手机时不在本裁定内，仍按今天的提示。
 
 ## 依据
 

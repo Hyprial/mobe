@@ -78,6 +78,9 @@ class FakeInbox:
         ]
         return AckResult(message_id, acknowledged=len(self.pending) != before)
 
+    def discard_retries(self, *, owner: str, machine: str, name: str, display: str, agent_id: str) -> None:
+        return None
+
     def outbox_count(self) -> int:
         return 0
 
@@ -226,11 +229,14 @@ def application(
     app._harnesses = FakeSupervisor()  # type: ignore[assignment]
     app._presence = StubPresence(online)  # type: ignore[assignment]
     app._lifecycle_manager = _InlineLifecycleManager(app)  # type: ignore[assignment]
+    enable_routines(app, tmp_path)
     _TEST_APPLICATIONS.append(app)
     return app
 
 
 def enable_routines(app: DaemonApplication, state_dir: Path) -> None:
+    if app._routine_service is not None:
+        return
     from mobe.core.domain.pac.routine.execution.service import RoutineService
 
     class Pac:

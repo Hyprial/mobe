@@ -11,6 +11,8 @@ import socket
 import threading
 from typing import Any
 
+import pytest
+
 from mobe.core.edge.api.request_catalog.mobile.admission import (
     CAPABILITY_SERVER_STREAM,
     FORBIDDEN_IDENTITY_FIELDS,
@@ -695,7 +697,8 @@ def test_mobile_stream_quota_real_time_peer_check_and_unblocked_unary_writes(tmp
     assert cap_err is not None and cap_err["code"] == ipc_errors.DAEMON_UNAVAILABLE
 
 
-def test_mobile_stream_never_receives_agents_frames_even_when_it_asks(tmp_path: Path) -> None:
+@pytest.mark.parametrize("hint", ["agents", "groups"])
+def test_mobile_stream_never_receives_hint_frames_even_when_it_asks(tmp_path: Path, hint: str) -> None:
     from mobe.core.app.application.messaging.subscription.hub import SubscriptionHub
 
     app, _owner_uid, target_host, bearer = _paired_app(tmp_path)
@@ -706,9 +709,9 @@ def test_mobile_stream_never_receives_agents_frames_even_when_it_asks(tmp_path: 
     @contextmanager
     def _open_subscription(params: dict[str, Any], **transport: Any) -> Iterator[Any]:
         seen.append((dict(params), dict(transport)))
-        asked = transport.get("agent_list", False) and params.get("agents") is True
+        asked = transport.get("agent_list", False) and params.get(hint) is True
         with hub.open(document=params.get("conversationId"), root=None, state=lambda: ("ep-1", "serving"),
-                      authorize=transport["authorize"], agents=asked) as subscription:
+                      authorize=transport["authorize"], **{hint: asked}) as subscription:
             original = subscription.next_frame
 
             def next_frame(cancelled: Callable[[], bool]) -> dict[str, Any] | None:
@@ -724,12 +727,12 @@ def test_mobile_stream_never_receives_agents_frames_even_when_it_asks(tmp_path: 
                               peer_public=CLIENT_PUBLIC_A)
     assert session is not None
     buf = _BufferStream()
-    request = _stream_req("daemon.subscribe", {"conversationId": DOC_ID, "agents": True})
+    request = _stream_req("daemon.subscribe", {"conversationId": DOC_ID, hint: True})
     worker = threading.Thread(target=serve_stream_request, args=(app, session, request), kwargs={"stream": buf})
     worker.start()
     assert first.wait(5)
     for _ in range(3):
-        hub.agents_changed()
+        getattr(hub, f"{hint}_changed")()
     hub.history(DOC_ID)
     for _ in range(250):
         if b"event: history" in bytes(buf.written) or not worker.is_alive():

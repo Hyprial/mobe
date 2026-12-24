@@ -1,7 +1,10 @@
+// 成员请求须来自该成员登记的连接密钥。
+
 package membership
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -271,6 +274,29 @@ func validPeerBinding(keys map[string]string, serverPublic, peer string, s Sende
 func sameIdentity(m Member, s Sender) bool {
 	return m.DeviceID == s.DeviceID && m.Owner == s.Owner && m.MasterPublic == s.MasterPublic && m.ServerPublic == s.ServerPublic
 }
+
+type requestLog struct {
+	logf  func(string, ...any)
+	noted map[string]bool
+}
+
+func (m *Manager) SetLog(logf func(string, ...any)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.requests = requestLog{logf, map[string]bool{}}
+}
+
+func (m *Manager) fromOwnDevice(tn *Tailnet, row Member, peer string) bool {
+	if recorded := row.ClientPublicByServer[m.self.ServerPublic]; recorded != "" {
+		return peer == recorded
+	}
+	if id := tn.TailnetID + "/" + row.DeviceID; m.requests.logf != nil && !m.requests.noted[id] {
+		m.requests.noted[id] = true
+		m.requests.logf("organization request from a device without a recorded key")
+	}
+	return true
+}
+
 func isAuthority(a Authority, s Sender) bool {
 	return a.DeviceID == s.DeviceID && a.Owner == s.Owner && a.MasterPublic == s.MasterPublic && a.ServerPublic == s.ServerPublic
 }
@@ -544,6 +570,32 @@ func decodeDMRoster(data []byte) (DMRoster, error) {
 		return out, fail("AUTHORITY_PIN_MISMATCH")
 	}
 	return out, out.checkSigningKeys(data)
+}
+
+func (m *Manager) acceptDMRoster(ctx context.Context, params DMRosterParams, pin Authority, network *signingkeys.Network, out DMRoster) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tn := m.store.Tailnets[params.TailnetID]
+	if tn == nil || tn.Authority != pin {
+		return fail("AUTHORITY_PIN_MISMATCH")
+	}
+	if err := m.dmRosterAccessLocked(tn); err != nil {
+		return err
+	}
+	if ctx.Err() != nil {
+		return fail("AUTHORITY_UNREACHABLE")
+	}
+	if err := checkDMDevices(tn, out, m.self.DeviceID); err != nil {
+		if out.TailnetRevision > tn.Revision {
+			return &rosterBehind{err, tn.TailnetID, pendingRoster{pin, out.TailnetRevision}}
+		}
+		return err
+	}
+	if (out.SigningKeys != nil) != params.SigningKeys {
+		return fail("BAD_REQUEST")
+	}
+	m.noteOwnKeyLocked(out, network)
+	return nil
 }
 
 func checkDMDevices(tn *Tailnet, out DMRoster, requester string) error {

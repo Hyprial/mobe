@@ -148,12 +148,12 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   只有显式 `creating` / `partial` 状态表示创建未完成。生命周期标记缺失、缺少 state 或 JSON 损坏时按 ACL 绑定回退：有绑定为 `legacy-active`，无绑定为 `partial`。JSON 损坏、未知状态及无效/内容未到达的设备行会出现在 `org network --json` 的 `dataProblems` 与 doctor 警告中；设备行问题不阻断同一空间的其它有效设备。
   设备发布失败时，create 输出 `published:false`、`ok:false` 并退出 1，可同名重试。`org network` 的不可用原因是 `creating`、`partial` 或 `policy-denied`。
   `mobe org repair [org]` 默认只读列出不完整创建。显式 `--apply` 才恢复当前 owner 的候选。不得用生产运行做测试。加入、切换与邀请（`org join`、`org use`、`org list`、`org invite`）的用法见公开 skill `skills/mobe/references/setup.md`。
-  运维要点：`org invite` 只生成不绑定受邀人的 `mobe://join#v3…` 长链接；不再接受 `--user`，
+  运维要点：`org invite` 只生成核验账号和设备的 `mobe://join#v4…` 长链接，受邀人需要 0.5.7 或更新版本；不再接受 `--user`，
   `--json` 不含 `user` / `member` / `aclMember` / `short` / `shortLinkReason`（短链服务已退役）。
-  `org network [<org>]` 查看网络状态。退出后要重新加入时使用显式邀请链接，`org join` 成功后清除本机退出记录。
+  `org network [<org>]` 查看网络状态。已退出或被移除的设备目前不能重新加入该组织，须在执行退出或移除前向操作者确认。
   `org use --clear` 清除默认组织。
   `org leave <org> --yes` / `org remove <org> <u> --yes` 显式确认退出或移除；
-  不带 `--yes` 时交互确认，非交互调用拒绝。预览列出设备、tailnet、authority 和断连影响。
+  不带 `--yes` 时交互确认，非交互调用拒绝。预览列出设备、tailnet、authority、断连影响及该设备目前不能重新加入的提示。
   确认绑定预览的 operationId 和原始 deviceIds，CLI 自动携带这两个字段；直接 IPC 不能只传 confirmed=true。
   `REMOVAL_CONFIRMATION_STALE` 表示确认缺失或预览已变，须重新预览；旧确认不会移除重新入网的设备。
   已完成操作的旧确认也被拒绝，不重复退出副作用。重新预览且没有新目标时，CLI 直接返回原回执。
@@ -483,11 +483,14 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   隔离 daemon 不能 `org invite`/`org join`；需要真实 membership 时改用 `tailcat_forwarding=True` 的本机 labrelay 拓扑。
 - 自动升级装好新版本后的重启规则见上文 `mobe config set autoUpgrade` 一条；`mobe daemon upgrade apply [--json]`
   可手动切换，没有待重启时它什么都不做。
-  `mobe daemon upgrade status --json` 的 `pendingRestart` 是待重启记录，`pendingRestartState` 表示这条记录现在是否还需要处理：
-  `waiting` = 还在跑旧代码，需要重启；`applied` = daemon 在安装之后已经重启过，不用再重启；
-  `unverified` = daemon 没有应答，`daemon upgrade apply` 会重新检查。判断要不要重启看 `pendingRestartState`，
+  `mobe daemon upgrade status --json` 的 `pendingRestart` 是待重启记录（只表示欠一次重启、何时应用）；要不要重启看
+  `restartRequired`：它比较磁盘上已装版本与后台服务运行版本，没有记录时也判断。`pendingRestartState`：
+  `waiting` = 需要重启；`applied` = 记录之后的新进程已在跑已装版本；`unverified` = 无法确认，建议重启；
+  null = 不需要（含后台服务没有在运行）。`restartRequired:true` 时 `restartHint` 是 `mobe daemon restart`。
   不要看 `lastRun.restart.awaitingConfirmation`：别的途径重启之后，那个字段会一直停在“等待”。
-  不带 `--json` 时输出给人看的摘要。手动 `mobe daemon upgrade` 仍会直接重启。
+  不带 `--json` 时输出给人看的摘要。手动 `mobe daemon upgrade` 安装到新版时会直接重启；没有装新东西（含 `--force`
+  重装同一 wheel、拒绝降级）时不会擅自重启，按同一规则返回 `restartRequired`，提示 `mobe daemon restart`；待重启记录
+  就是已装版本时提示 `mobe daemon upgrade apply`。连不上不等于确认已停止。
 - `mobe agent start --tier fast|strong|super --name ... --headless` —— 由 tier 选定 harness、模型厂商与模型
   (daemon 解析并审计)。⛔ 不要再同时写 harness 名或厂商/模型参数:`agent start pi --tier super` 以前会
   **静默丢掉 --tier**,起一个没有模型的 pi(落到全局默认);现在直接 `INVALID_ARGUMENT`,什么都不创建。
@@ -498,6 +501,12 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   `mobe agent start pi --name worker --headless --cwd /absolute/path/to/git-working-tree -- --approve`。
 - `mobe agent start claude|pi|codex --headless --resume <session-id> --name ... --cwd ...` —— 恢复一个既有会话。
   不加 `--resume` 时，若同一 harness/name 已有 desired-state 行，会接续其已学 sessionRef（708）；
+  Claude headless 例外（#2542）：接续时 Claude 回答没有这个会话，且该 Agent 配置目录的 `projects/` 能读、里面确实
+  没有这个会话文件，才用新会话号新开；`agent list` 显示「没有找到之前的会话，已新开」（`restoreStatus: new-session`，
+  后台再重启后不再显示）。旧编号记在 `agents/<name>/state/replaced-claude-sessions.jsonl`；把会话文件放回后可先
+  `mobe agent stop <name>`，再 `--resume <旧编号>` 续上。
+  后台在新编号存下之前就退出时，下次恢复沿这份记录接回最后一个有会话文件的编号，不另开，也不显示上面那句。
+  显式 `--resume` 从不新开；用过 `--resume` 的编号在后台重启之前一直只报错不新开。
   要显式新会话请先 stop 掉旧规格再 start。id 取自 start/transfer 返回的 `sessionRef`,或 transcript 文件名
   (claude `~/.claude/projects/<编码cwd>/<id>.jsonl`)。要么续上那个会话,要么拒绝,⛔ 不会悄悄换新会话:
   找不到 transcript ⇒ `RESUME_SESSION_NOT_FOUND`(什么都不起);起了却没续上 ⇒ `STRICT_RESUME_FAILED`(worker 已停)。

@@ -106,11 +106,11 @@ class _ProcessEventsBehavior:
         record.attempt_correlation_id = correlation_id
         generation = record.generation
         scheduled_version = self._version
+        self._start_inflight[correlation_id] = record.spec.name
         # Publish ownership/starting before a fast or blocked I/O worker can
         # report completion; projection readers never observe a ghost gap.
         self._publish()
         assert self._io is not None
-        self._start_inflight[correlation_id] = record.spec.member or record.spec.name
         self._io.start(
             correlation_id,
             key,
@@ -601,8 +601,8 @@ class _ProcessEventsBehavior:
         owns_custody = active is None or active[0].attempt_token == request.attempt_token
         # Durable intent first, then memory, with no actor handoff in between.
         # Neither decision depends on a pid or on whether stop returned.
-        if owns_resource and owns_custody:
-            self._records.pop(key, None)
+        if owns_resource and owns_custody and not request.operation_id.startswith("agent-destroy-runtime:"):
+            self._redeliver_completed_start(self._records.pop(key, None))
         if owns_custody:
             self._lifecycle_effect_resources.discard(key)
             self._lifecycle_effect_requests.pop(key, None)
@@ -678,7 +678,7 @@ class _ProcessEventsBehavior:
             active is None or active[0].attempt_token == request.attempt_token
         )
         if owns_custody:
-            self._records.pop(key, None)
+            self._redeliver_completed_start(self._records.pop(key, None))
             self._lifecycle_effect_resources.discard(key)
             self._lifecycle_effect_requests.pop(key, None)
         for correlation, (pending, _) in tuple(self._lifecycle_pending.items()):
@@ -756,14 +756,15 @@ class _ProcessEventsBehavior:
         ):
             unstopped = tuple(fence.unstopped)
             fence.unstopped.clear()
-            for harness_id, generation, process, identity in unstopped:
-                self._schedule_ensure_failure_stop(
+            for previous, harness_id, generation, process, identity in unstopped:
+                retry = self._schedule_ensure_failure_stop(
                     attempt_token,
                     harness_id,
                     generation,
                     process,
                     identity,
                 )
+                self._start_stops[retry] = self._start_stops.pop(previous)
         self._maybe_finish_ensure_failure_fence(attempt_token)
 
 

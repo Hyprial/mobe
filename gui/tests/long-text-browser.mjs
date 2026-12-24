@@ -32,6 +32,7 @@ function longExamples() {
   invite.invite += token;
   invite.deepLink = longLink;
   invite.link = longLink;
+  invite.expiresAt = new Date(Date.now() + 3_600_000).toISOString();
   example('onboarding.status', 'authenticated-device-pending').username = mixed;
   example('user.profile.get', 'named').displayName = mixed;
   example('user.device.list', 'three-devices').devices[0].name = token;
@@ -126,7 +127,7 @@ test('long text stays inside the shell and page actions remain reachable', { tim
       page.on('response', response => {
         if (response.url() === subscription && response.status() === 200
           && response.headers()['content-type']?.startsWith('text/event-stream')
-          && response.request().postData() === '{"agents":true}') catalogStream = response.request();
+          && response.request().postData() === '{"agents":true,"groups":true}') catalogStream = response.request();
       });
       const failureDetails = request => {
         const url = new URL(request.url());
@@ -204,16 +205,13 @@ test('long text stays inside the shell and page actions remain reachable', { tim
         await check();
         await open('invite', page.locator('.ui-shell-page__header').getByRole('button', { name: '邀请成员' }));
         await check();
-        await open('dialog', button('生成邀请链接'));
-        const dialog = page.getByRole('dialog');
-        await dialog.waitFor();
+        const card = page.getByRole('region', { name: /^邀请成员加入/ });
+        await open('link', card.getByRole('button', { name: '生成邀请链接' }));
+        await card.locator('code').waitFor();
+        assert.ok((await card.locator('code').textContent()).endsWith(token));
         await check();
-        await open('link', dialog.getByRole('button', { name: '生成邀请链接' }));
-        await dialog.locator('code').waitFor();
-        assert.ok((await dialog.locator('code').textContent()).endsWith(token));
-        await check();
-        await dialog.getByRole('button', { name: '复制链接' }).click({ trial: true });
-        await page.keyboard.press('Escape');
+        await card.getByRole('button', { name: '复制链接' }).click({ trial: true });
+        await card.getByRole('button', { name: '关闭', exact: true }).click();
         await back();
         await open('devices', button(/^设备/).first());
         await page.locator('.device-row').first().waitFor();

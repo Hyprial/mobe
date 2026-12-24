@@ -320,6 +320,16 @@ from .interface import (
     TransportSample,
     TransportSession,
 )
+from .transport import (
+    NativeTransport,
+    TransportClosed,
+    TransportConfigInvalid,
+    TransportControl,
+    TransportKeyRejected,
+    TransportNativeError,
+    TransportOverloaded,
+    TransportTimeout,
+)
 
 __all__ = [
     "BoundedCadence",
@@ -602,9 +612,17 @@ __all__ = [
     "ActorOnlineTransition",
     "KeySpace",
     "PresenceProjection",
+    "NativeTransport",
     "PresenceView",
+    "TransportClosed",
+    "TransportConfigInvalid",
+    "TransportControl",
+    "TransportKeyRejected",
+    "TransportNativeError",
+    "TransportOverloaded",
     "TransportSample",
     "TransportSession",
+    "TransportTimeout",
     "BASE_CHILD_ENVIRONMENT_NAMES", "GENERATED_CHILD_ENVIRONMENT_NAMES", "GIT_ONE_SHOT_TRIPLE",
     "NATIVE_CONFIG_MAPPING_VERSION", "NO_PROXY_ENVIRONMENT_NAMES", "P2_CONTROLLED_ENVIRONMENT_NAMES",
     "PROXY_ENVIRONMENT_NAMES", "SHARED_CREDENTIAL_CONFLICT", "SHARED_CREDENTIAL_DIVERGED",

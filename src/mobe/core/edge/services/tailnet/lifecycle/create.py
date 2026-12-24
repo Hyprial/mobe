@@ -25,11 +25,10 @@ from mobe.core.runtime.ports import (
     DeviceKeyMaterial,
     MembershipSnapshot,
     Op,
-    TailnetDeviceKeyPort,
 )
 
 from ..receipts import initialize_once, read_receipt
-from ..sidecar import SidecarRpc
+from ..sidecar import NetworkIdentity, SidecarRpc
 
 
 def seed_members(
@@ -111,7 +110,7 @@ def create_tailnet(
     target: Binding,
     seed: AuthoritySeed,
     op: Op,
-    keys: TailnetDeviceKeyPort,
+    keys: NetworkIdentity,
     rpc: SidecarRpc,
     status_reader: Callable[..., MembershipSnapshot],
 ) -> CreateReceipt:

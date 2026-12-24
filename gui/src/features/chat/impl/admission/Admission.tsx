@@ -18,10 +18,10 @@ type Invoke = NonNullable<NonNullable<GuiCapabilities['groupAdmin']>['admission'
 type Item = Awaited<ReturnType<Invoke>>['items'][number];
 export type Apply = { send: Invoke; org: string; owner: string; machine: string };
 
-export function ApplyForGroup({ via, recipient, name }: {
-  via: Apply; recipient: string; name: string;
+export function ApplyForGroup({ via, recipient, name, onClose }: {
+  via: Apply; recipient: string; name: string; onClose: () => void;
 }) {
-  const [step, setStep] = useState<'closed' | 'input' | 'confirm' | 'pending' | 'sent' | 'unknown'>('closed');
+  const [step, setStep] = useState<'input' | 'confirm' | 'pending' | 'sent' | 'unknown'>('input');
   const [title, setTitle] = useState('');
   const [root, setRoot] = useState('');
   const locked = useRef(false);
@@ -38,16 +38,14 @@ export function ApplyForGroup({ via, recipient, name }: {
       setStep('unknown');
     }
   }
-  if (step === 'closed') return <Button size="sm" aria-label={`申请加入服务群，由 ${name} 接待`}
-    onClick={() => setStep('input')}>申请加入服务群</Button>;
-  if (step === 'sent') return <p className="chat-new__application" role="status">
+  if (step === 'sent') return <p className="chat-view__application" role="status">
     已提交「{title}」的入群申请，由 {name} 接待。请等待管理员预批。
   </p>;
-  if (step === 'unknown') return <p className="chat-new__application" role="alert">
+  if (step === 'unknown') return <p className="chat-view__application" role="alert">
     未确认「{title}」的申请结果（接待 Agent · {name}）。请先让管理员核对申请列表和群编号，避免重复提交。
   </p>;
   const editing = step === 'input';
-  return <div className="chat-panel__form chat-new__application" role="group" aria-label={`申请加入服务群，由 ${name} 接待`}>
+  return <div className="chat-panel__form chat-view__application" role="group" aria-label={`申请加入服务群，由 ${name} 接待`}>
     <p>接待 Agent · {name} · {via.owner} · {via.machine}</p>
     <Field label="完整群名" htmlFor={field}>
       <input id={field} className="ui-input" value={title} disabled={!editing} maxLength={200}
@@ -59,7 +57,7 @@ export function ApplyForGroup({ via, recipient, name }: {
     </Field>
     {editing ? <>
       <Button disabled={!title.trim() || !root.startsWith('g.')} onClick={() => setStep('confirm')}>核对申请</Button>
-      <Button variant="ghost" onClick={() => setStep('closed')}>取消</Button>
+      <Button variant="ghost" onClick={onClose}>取消</Button>
     </> : <>
       <p>确认申请加入「{title}」并由 {name} 接待？管理员预批后，系统会将这条申请私下交给该 Agent 执行。</p>
       <Button disabled={step === 'pending'} onClick={() => void submit()}>确认并发送申请</Button>

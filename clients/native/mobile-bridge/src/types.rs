@@ -137,6 +137,8 @@ pub struct PublicDescriptor {
     pub generation: String,
     pub catalog_digest: String,
     pub owner_scope: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
     pub daemon_version: String,
     pub methods: Vec<ProjectedMethodDto>,
     pub verified_writes: Vec<String>,
@@ -239,6 +241,7 @@ pub fn build_public_descriptor(
         generation: generation.to_string(),
         catalog_digest: projection.catalog_digest,
         owner_scope: validated.owner_scope().to_string(),
+        owner_name: validated.owner_name().map(str::to_string),
         daemon_version: validated.daemon_version().to_string(),
         methods: projection
             .methods

@@ -11,7 +11,6 @@ from mobe.core.runtime.agent.home.provisioner import WorkspaceSummary
 from contextlib import contextmanager, nullcontext
 import json
 from dataclasses import replace
-from functools import cached_property
 
 from ._base import (
     Agent,
@@ -52,10 +51,6 @@ class _RegistryHomeDestroyMixin:
                         self._logged_invalid_destroy_plans.add(row["agent_id"])
                         _LOG.warning("Ignoring invalid destroy plan for Agent %r", row["name"])
             return tuple(plans)
-
-    @cached_property
-    def _logged_invalid_destroy_plans(self) -> set[str]:
-        return set()
 
     def _destroy_plan_pair(self, row) -> tuple[DestroyPlan, Agent]:
         ids = json.loads(row["registration_ids"])
@@ -199,13 +194,14 @@ class _RegistryHomeDestroyMixin:
 
     def prepare_destroy_record(
         self, actor: str, expected_entity_token: str | None = None,
-        *, allow_home_leftovers: bool = False,
+        *, allow_home_leftovers: bool = False, cleanup_reason: str | None = None,
     ) -> tuple[bool, AgentHomeReservation | None]:
         """Delete one record and claim its home cleanup."""
         name = self.local_actor(actor)
         if name is None:
             return False, None
         with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
             previous = self._db.execute(
                 "SELECT * FROM agents WHERE actor = ?", (name,)
             ).fetchone()
@@ -220,6 +216,7 @@ class _RegistryHomeDestroyMixin:
                     f"agent {actor!r} changed since destroy was requested"
                 )
             self._db.execute("DELETE FROM agents WHERE actor = ?", (name,))
+            self._record_cleanup_locked(prior_agent, cleanup_reason)
             revoked = self._revoke_home_locked(prior_agent, allow_leftovers=allow_home_leftovers)
             self._record_external_resource_locked(
                 f"agent-record:{name}", False, prior_agent.to_json()
@@ -250,6 +247,7 @@ class _RegistryHomeDestroyMixin:
                 return "stale-incarnation", None
             changed, reservation = self.prepare_destroy_record(
                 actor, expected_entity_token, allow_home_leftovers=planned,
+                cleanup_reason="destroyed" if planned else "landing-rolled-back",
             )
             assert changed
             if planned:

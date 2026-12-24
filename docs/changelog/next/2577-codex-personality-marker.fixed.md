@@ -1,0 +1,1 @@
+- 修复 Codex Agent 停止一次后就无法再启动的问题：Codex 0.144.4 会在自己的目录里写 `.personality_migration`，mobe 现在认识这个文件。报错为 `AGENT_HOME_ACCESS_FAILED` 的 Agent 更新后手动启动一次即可（#2577）。

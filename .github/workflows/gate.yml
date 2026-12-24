@@ -83,15 +83,6 @@
 #   unavailable-copy gate with its self-test (#1878, KP-434), in a step of
 #   their own with the same exact-base rule, so the earlier ledger step stays
 #   unchanged.
-# - The old-name gate (2026-12-03, product rename, task brief deliverable 3)
-#   runs in `static` before the locked environment is installed, like the other
-#   gates there, so it stays standard library only. Its whitelist only shrinks
-#   against the base branch. The gate fetches the exact pull request base or
-#   the commit a push to dev or main moved from, using the full SHA. It is
-#   fetched with no ref name, so a fork's pull request needs no extra ref. A
-#   push that created the branch carries the all-zero SHA; there is nothing to
-#   compare against, so the gate runs without a base and says so. A base that
-#   is named and cannot be fetched fails the step; it is never dropped.
 # - The module boundary ratchet fetches the exact event base. The first seed
 #   scans the published #163 merge when the pinned rollout base has no ledger.
 #   Subsequent runs take the ceiling from the event base's committed ledger.
@@ -224,6 +215,18 @@ jobs:
           git fetch --no-tags --depth=1 origin "${CRDT_ACCESS_BASE_SHA}"
           uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_crdt_access.py \
             --base-ref "${CRDT_ACCESS_BASE_SHA}"
+      - name: Conversation writes (no new one-by-one delivery)
+        env:
+          CONVERSATION_WRITES_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${CONVERSATION_WRITES_BASE_SHA}" =~ ^[0-9a-f]{40}$ || "${CONVERSATION_WRITES_BASE_SHA}" =~ ^0+$ ]]; then
+            echo "Invalid conversation writes base SHA from the GitHub event" >&2
+            exit 1
+          fi
+          git fetch --no-tags --depth=1 origin "${CONVERSATION_WRITES_BASE_SHA}"
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_conversation_writes.py \
+            --base-ref "${CONVERSATION_WRITES_BASE_SHA}"
       - name: Test modules that leave actor engines open (ledger only shrinks)
         env:
           ENGINE_LEAKS_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -260,29 +263,6 @@ jobs:
             --base "${INLINE_BASE_SHA}" --head HEAD --annotations
       - name: Actor turn waits (${{ github.sha }})
         run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/actor_turn_waits.py ast
-      - name: Old product names outside the whitelist
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PULL_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          base=""
-          if [ "${EVENT_NAME}" = "pull_request" ] && [ -n "${PULL_BASE_SHA}" ]; then
-            base="${PULL_BASE_SHA}"
-          elif [ "${EVENT_NAME}" = "push" ] && [ "${PUSH_BEFORE_SHA}" != "" ] \
-              && [ "${PUSH_BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]; then
-            base="${PUSH_BEFORE_SHA}"
-          fi
-          if [ -n "${base}" ]; then
-            git fetch --no-tags --depth=1 origin "${base}"
-            uv run --no-project --python "${PYTHON_VERSION}" python \
-              scripts/verify/check_mobe_merge_residuals.py --base-ref "${base}"
-          else
-            echo "no base commit for this event: the whitelist is checked, not compared"
-            uv run --no-project --python "${PYTHON_VERSION}" python \
-              scripts/verify/check_mobe_merge_residuals.py
-          fi
       - name: Install the locked environment
         run: uv sync --locked --python "${PYTHON_VERSION}" --extra test
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1

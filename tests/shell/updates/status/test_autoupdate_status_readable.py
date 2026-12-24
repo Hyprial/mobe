@@ -210,6 +210,7 @@ def _platform_home(
         return {"running": True, **daemon}
 
     monkeypatch.setattr(_cli_get_services(), "_daemon_probe", probe)
+    monkeypatch.setattr("mobe.cli.commands.common.pending_restart.daemon_socket_absent", lambda _path: False)
 
 
 @pytest.mark.parametrize(
@@ -241,7 +242,7 @@ def test_status_reports_pending_restart_and_whether_it_is_owed(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, daemon: dict[str, object] | None, state: str
 ) -> None:
     _platform_home(monkeypatch, tmp_path, daemon=daemon)
-    fake_script_channel(monkeypatch, before="0.4.5", after="0.4.6", track="internal")
+    fake_script_channel(monkeypatch, before="0.4.6", after="0.4.6", track="internal")
     result = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status", "--json"])
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output)
@@ -266,7 +267,7 @@ def test_status_judges_a_record_without_epoch_by_the_running_version(
 ) -> None:
     legacy = {**_PENDING, "before": {"pid": _RECORDED_PID, "version": "0.4.5"}}
     _platform_home(monkeypatch, tmp_path, daemon=daemon, pending=legacy)
-    fake_script_channel(monkeypatch, before="0.4.5", after="0.4.6", track="internal")
+    fake_script_channel(monkeypatch, before="0.4.6", after="0.4.6", track="internal")
     result = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status", "--json"])
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output)
@@ -367,7 +368,7 @@ def test_human_status_on_the_platform_path_is_the_summary_not_a_dict(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _platform_home(monkeypatch, tmp_path, daemon=_NEW_DAEMON)
-    fake_script_channel(monkeypatch, before="0.4.5", after="0.4.6", track="internal")
+    fake_script_channel(monkeypatch, before="0.4.6", after="0.4.6", track="internal")
     result = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status"])
     assert result.exit_code == 0, result.output
     assert result.output.startswith("mobe daemon upgrade   automatic upgrade:")
