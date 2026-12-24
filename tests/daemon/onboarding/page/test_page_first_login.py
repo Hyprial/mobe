@@ -98,6 +98,13 @@ def test_a_sign_in_is_seen_only_by_its_own_window(open_driven) -> None:
     assert mine.call("auth.operation.get", operation)["result"]["operation"]["state"] == "pending"
     assert code(other.call("auth.operation.get", operation)) == "AUTH_OPERATION_NOT_FOUND"
     assert code(other.call("auth.operation.cancel", operation)) == "AUTH_OPERATION_NOT_FOUND"
+    assert [item["operationId"] for item in mine.call("onboarding.status")["result"]["operations"]] == [
+        operation["operationId"]]
+    assert other.call("onboarding.status")["result"]["operations"] == []
+    repeated = other.call("auth.login.begin", {
+        "intent": "login", "operationKey": "opkey-serving-0001", "until": "serving"})
+    assert code(repeated) == "INVALID_ARGUMENT"
+    assert code(other.call("auth.operation.cancel", operation)) == "AUTH_OPERATION_NOT_FOUND"
     assert mine.call("auth.operation.cancel", operation)["result"]["cancelled"] is True
     mine.stream.close()
     other.stream.close()
@@ -154,3 +161,14 @@ def test_a_page_call_with_another_version_never_runs(open_driven, version: Any) 
     assert code(reply) == "VERSION_MISMATCH"
     assert running.host.dispatcher.first_login.latest() is None
     page.stream.close()
+
+
+@pytest.mark.parametrize("key", [b'"page"', b'"\\u0070age"'])
+def test_no_spelling_of_the_page_field_starts_an_ordinary_sign_in(open_driven, key: bytes) -> None:
+    running = open_driven(identity=PendingIdentity())
+    with connect_local_ipc(running.host.socket_path, timeout=10) as stream:
+        stream.settimeout(10)
+        stream.sendall(b'{"version":1,"id":"x","method":"auth.login.begin","params":{"intent":"login",'
+                       b'"operationKey":"opkey-serving-0001","until":"serving"},%s:"nobody"}\n' % key)
+        assert code(read(stream)) == "VERSION_MISMATCH"
+    assert ask(running, "onboarding.status")["operations"] == []

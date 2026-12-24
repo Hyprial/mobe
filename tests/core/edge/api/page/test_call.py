@@ -96,7 +96,7 @@ def test_a_sign_in_is_read_only_by_the_window_that_started_it() -> None:
     first, other = Window(table, "a", answers), Window(table, "b", answers)
     operation = first.call("auth.login.begin", _example("auth.login.begin", "params"), owner=None)["operationId"]
     assert other.refused("auth.operation.get", {"operationId": operation}, owner=None) == "AUTH_OPERATION_NOT_FOUND"
-    table.end_all()
+    table.end(first.session)
     first.open()
     assert first.call("auth.operation.get", {"operationId": operation})
 
@@ -149,3 +149,35 @@ def test_a_preview_nobody_remembers_is_refused() -> None:
     params = {**_example("agent.reset", "params"), "operationId": "from-before-the-restart"}
     assert window.refused("agent.reset", params) == "INVALID_ARGUMENT"
     assert window.sent == []
+
+
+@pytest.mark.parametrize("failure", [RuntimeError("secret /path"), LookupError("secret /path")])
+def test_an_unexpected_failure_says_nothing_about_the_inside(failure: Exception) -> None:
+    failure.data = {"path": "secret"}  # type: ignore[attr-defined]
+    window = Window(PageSessions(), "a", {"onboarding.status": failure})
+    with pytest.raises(DaemonRequestError) as caught:
+        window.call("onboarding.status", {})
+    assert (caught.value.code, caught.value.data) == ("DAEMON_ERROR", None) and "secret" not in str(caught.value)
+
+
+@pytest.mark.parametrize("name", ["auth.login.begin", "auth.relogin"])
+def test_repeating_the_key_of_another_window_does_not_hand_over_its_sign_in(name: str) -> None:
+    table = PageSessions()
+    answers = {name: _example(name, "result"), "auth.operation.get": _example("auth.operation.get", "result")}
+    first, other = Window(table, "a", answers), Window(table, "b", answers)
+    params, owner = _example(name, "params"), None if name == "auth.login.begin" else OWNER
+    operation = first.call(name, params, owner=owner)["operationId"]
+    assert other.refused(name, params, owner=owner) == "INVALID_ARGUMENT"
+    assert other.refused("auth.operation.get", {"operationId": operation}, owner=owner) == "AUTH_OPERATION_NOT_FOUND"
+    assert first.call(name, params, owner=owner)["operationId"] == operation
+
+
+def test_the_status_lists_only_the_sign_ins_of_this_window() -> None:
+    table = PageSessions()
+    status = next(row["result"] for row in daemon_request_examples()["onboarding.status"]
+                  if isinstance(row.get("result"), dict) and row["result"].get("operations"))
+    first, other = (Window(table, name, {"onboarding.status": status}) for name in "ab")
+    for item in status["operations"]:
+        table.started(first.session, item["operationId"], sign_in=True)
+    assert first.call("onboarding.status", {})["operations"] == status["operations"]
+    assert other.call("onboarding.status", {}) == {**status, "operations": []}

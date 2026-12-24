@@ -39,11 +39,11 @@ from mobe.kernel import (
 )
 from mobe.core.edge.api.ipc.ipc_request_owner  import IpcRequestOwner
 from mobe.core.edge.api.ipc.page import page_request
-from mobe.core.edge.api.ipc.page.serving import PageServingMixin
+from mobe.core.edge.api.ipc.page.serving import PageServingMixin, with_send_key
 from mobe.core.edge.api.ipc.subscription import METHOD as SUBSCRIPTION_METHOD
 from mobe.core.edge.api.ipc.subscription import ipc_request_metadata, same_user_peer, serve_subscription
 from mobe.kernel import ipc_errors
-from mobe.kernel import DaemonRequestError, DirectSendKey
+from mobe.kernel import DaemonRequestError
 if TYPE_CHECKING:
     pass
 
@@ -751,15 +751,8 @@ class _IpcServerMixin(PageServingMixin):
             params = request.get("params", {})
             if not isinstance(params, dict):
                 raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "params must be an object")
-            if (
-                method == "message.send"
-                and isinstance(request_id, str)
-                and request_id
-                and "idempotencyKey" not in params
-            ):
-                params = {**params, "idempotencyKey": DirectSendKey.implicit(request_id, request_id)}
             result = self._timed_handle(
-                method, params, _trusted_message_origin="ipc"
+                method, with_send_key(request_id, method, params), _trusted_message_origin="ipc"
             )
             return {"version": 1, "id": request_id, "result": result}
         except (NameError, ImportError):
