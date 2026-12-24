@@ -100,11 +100,10 @@ class _SessionRoutesMixin(_SessionRouteMaintenanceMixin):
         retirement = request.retirement
         if retirement is None:
             raise TypeError("session retirement requires its destroy fence")
-        specs = self._destroy_launch_specs(self.agents.require(actor))
         read_refs = getattr(self._harnesses, "projected_worker_session_refs", None)
         refs = read_refs() if callable(read_refs) else {}
         held = {self._worker_session_ref(actor)}
-        for spec in specs:
+        for spec in self._destroy_launch_specs(self.agents.require(actor)):
             held.update((spec.session_ref, refs.get((spec.harness, spec.name, spec.member or spec.name))))
         return retirement.commit(tuple(sorted(ref for ref in held if ref)))
 

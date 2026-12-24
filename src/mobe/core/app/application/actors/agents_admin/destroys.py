@@ -420,9 +420,8 @@ class _AgentDestroyMixin:
         return stopped
 
     def _settle_destroy_launches(self, agent: Agent) -> None:
-        if (cells := getattr(self, "_cell_reconcile_effects", None)) is not None and cells.launching_agent(agent.agent_id):
-            raise DaemonRequestError(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED, "Agent member launch is settling")
-        if (harness := getattr(self._harnesses, "actor", None)) is not None and harness.has_inflight_start(agent.actor):
+        cells, harness = getattr(self, "_cell_reconcile_effects", None), getattr(self._harnesses, "actor", None)
+        if cells is not None and cells.launching_agent(agent.agent_id) or harness is not None and harness.has_inflight_start(agent.actor):
             raise DaemonRequestError(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED, "Agent launch is still active")
         journal = self._state_persistence.settled_journal
         for operation_id in journal.pending():
@@ -500,21 +499,20 @@ class _AgentDestroyMixin:
                 )
             plan = proposal if planned is None else planned[0]
             last_error = "Automatic continuation interrupted" if recovering else plan.last_error
-            self.agents.record_destroy_step(plan, step="1", last_error=last_error)
-            plan = replace(plan, step="1", last_error=last_error)
             live = (record := self.agents.current(agent.actor)) is not None and record.entity_token == plan.entity_token
             attempt = f"plan:{agent.agent_id}"
-            workspace = self._destroy_preview_workspace(agent.actor, live=live)
-            if live:
-                mark_destroy(self, current, attempt)
-                self._settle_destroy_launches(agent)
-                stopped = self._stop_agent_runtime(actor, keep=None, deleting=True)
-                self._drop_persona_route(actor)
-                self._release_agent_binding(actor)
-            for step in ("2", "3", "4", "5"):
-                self.agents.record_destroy_step(plan, step=step, last_error=plan.last_error)
-                plan = replace(plan, step=step)
-                if step == "2" and live:
+            for step in ("1", "2", "3", "4", "5"):
+                self.agents.record_destroy_step(plan, step=step, last_error=last_error)
+                plan = replace(plan, step=step, last_error=last_error)
+                if step == "1":
+                    workspace = self._destroy_preview_workspace(agent.actor, live=live)
+                    if live:
+                        mark_destroy(self, current, attempt)
+                        self._settle_destroy_launches(agent)
+                        stopped = self._stop_agent_runtime(actor, keep=None, deleting=True)
+                        self._drop_persona_route(actor)
+                        self._release_agent_binding(actor)
+                elif step == "2" and live:
                     removed_routines = self._remove_agent_routines(agent, plan, self._destroy_routines(agent))
                 elif step == "3" and live:
                     destroyed_messages = self._destroy_agent_messages(agent)
@@ -572,11 +570,10 @@ class _AgentDestroyMixin:
         for plan in plans:
             if self.stop_event.is_set():
                 return
-            if plan.last_error is None:
-                try:
-                    self._destroy_agent(plan.name, expected_entity_token=plan.entity_token, recovering=True)
-                except Exception as error:
-                    self._log("warn", "agents", "agent.destroy.resume_failed", actor=plan.name, detail=str(error))
+            try:
+                self._destroy_agent(plan.name, expected_entity_token=plan.entity_token, recovering=True)
+            except Exception as error:
+                self._log("warn", "agents", "agent.destroy.resume_failed", actor=plan.name, detail=str(error))
 
     def _read_workspace_summary_for_destroy(self, name: str) -> Any | None:
         """Inventory a readable workspace; settlement classifies ownership mismatches."""
