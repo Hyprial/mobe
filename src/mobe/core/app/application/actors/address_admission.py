@@ -38,6 +38,18 @@
 #   send-boundary code; carriers treat it as transient and would retry.
 #   (The session.register flip that keyed registrations by the official
 #   address left with the legacy session methods, S9.)
+# - A new message.send to a local member that is not its cell's entry is
+#   refused with UNSUPPORTED_TARGET (#2484): the daemon reads the agent's inbox
+#   and the entry member's only, so such a message was accepted and never
+#   handled.  An unknown entry refuses nothing.  Replies and plugin answers
+#   keep their path, because the member they answer wrote first.
+# - Members of one cell write to each other (#2467).  The sender is the identity
+#   the session fence proved, never a name in the request, and both ends must be
+#   the same registry record: a member with the same name in another cell is an
+#   outsider.  Both must still be in the cell, because the program of a removed
+#   member can run a moment longer and nobody would read the message after that.
+# - A member that is not running claims nothing.  Its refusal keeps the code
+#   TARGET_UNRESOLVED and says how to start it.
 """Send-boundary and delivery-side admission of local agent addresses."""
 
 from __future__ import annotations
@@ -156,12 +168,47 @@ class _AgentAddressAdmissionMixin:
         """HQ Q2: refuse a local name address nothing on this node claims."""
 
         if not self._local_recipient_claimed(target):
+            found = self._address_member(target)
+            if found is not None and found[1] != found[0].uri:
+                agent, member = found
+                raise DaemonRequestError(
+                    ipc_errors.TARGET_UNRESOLVED,
+                    f"member {member!r} of agent {agent.actor!r} is not running, so nobody would read the "
+                    f"message and it was not sent; see `mobe agent cell show {agent.actor}`, start it with "
+                    f"`mobe agent start HARNESS --name {agent.actor} --member {member}` and send again, "
+                    f"or send to the agent at {agent.uri!r}",
+                    {"target": target},
+                )
             raise DaemonRequestError(
                 ipc_errors.TARGET_UNRESOLVED,
                 f"nothing on this node claims {target!r}; the message would "
                 "never be delivered",
                 {"target": target},
             )
+
+    def _refuse_non_entry_member(self, target: str, *, session_sender: str | None = None) -> None:
+        """Refuse a member that is not its cell's entry, unless its own cell writes to it."""
+
+        local = self._local_address(target)
+        member = member_actor_parts(local[1]) if local is not None else None
+        agent = self.agents.get(member[0]) if member is not None else None
+        if member is None or agent is None or agent.owner != self.owner:
+            return
+        entry = self._harness_entry_member(agent)
+        if entry is None or entry == member[1]:
+            return
+        source = self._address_member(session_sender) if session_sender is not None else None
+        if source is not None and source[0].entity_token == agent.entity_token:
+            present = {item.name for item in self._cell_actor_registry.snapshot(agent.cell_id).members}
+            if {source[1], member[1]} <= present:
+                return
+        raise DaemonRequestError(
+            ipc_errors.UNSUPPORTED_TARGET,
+            f"{member[1]!r} is not the entry member of agent {agent.actor!r}, so "
+            "nothing would handle a message sent to it; send to the agent at "
+            f"{agent.uri!r}, or make {member[1]!r} the entry member of its cell",
+            {"target": target},
+        )
 
     def _refuse_undeliverable_local_target(self, target: str) -> None:
         """Every send-boundary refusal of a local agent address, in order."""

@@ -309,7 +309,8 @@ class _InboundPipelineMixin:
                 # pending state cannot be written, no platform send happens
                 # at all -- an unpersisted reply must never be sent.
                 self._notify_sender_of_dead_letter(
-                    message, reason=reason, code=detail if detail != reason else None
+                    message, reason=reason, code=detail if detail != reason else None,
+                    data=error.data if isinstance(error, DaemonRequestError) else None,
                 )
             return InboundOutcome(
                 status="error",
