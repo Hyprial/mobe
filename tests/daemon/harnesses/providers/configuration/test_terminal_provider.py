@@ -20,6 +20,7 @@ from mobe.core.runtime.ports.interface import (
     AgentProviderCredentialMissing, HarnessModelProviderError, TerminalProviderUnsupported,
     require_usable_model_choice,
 )
+from mobe.identity import SecretSource
 from mobe.kernel import DaemonRequestError, HarnessLaunchSpec
 from tests.daemon.cells.runtime.cell_runtime_support import org_fs, runtime
 from tests.daemon.harnesses.actors.authority.support import _Process
@@ -163,6 +164,31 @@ def test_saved_arguments_and_a_named_member_change_the_command() -> None:
 
     assert "mobe agent args clear worker claude" in str(refused.value)
     assert "mobe agent start claude --name worker --member harness --provider" in str(refused.value)
+
+
+@pytest.mark.parametrize(("harness", "options"), [
+    ("claude", {"provider": "deepseek"}), ("agy", {"provider": "google"}), ("pi", {}),
+])
+def test_the_way_out_is_for_the_refused_member(app, pinned_binary, harness, options) -> None:
+    app.handle("agent.create", {"name": "worker"})
+    if harness == "pi":
+        app._agent_registry.ensure_home("worker")
+        app._agent_registry.grant_secret(
+            "worker", grant_id="model", source=SecretSource.AGENT_PRIVATE, entry_id="deepseek",
+            field_name="KEY", environment_names=("DEEPSEEK_API_KEY",), revision=1)
+
+        def refused(**member):
+            with pytest.raises(DaemonRequestError) as error:
+                start(app, harness=harness, mode="interactive", **member)
+            return str(error.value)
+    else:
+        def refused(**member):
+            return _refusal(app, harness=harness, **options, **member)
+
+    assert "--member" not in refused()
+    named = refused(member="harness")
+    assert "This start was for the member 'harness': add --member harness" in named
+    assert harness != "claude" or "mobe agent start claude --name worker --member harness --provider" in named
 
 
 def test_agy_is_refused_before_a_row_and_never_sent_to_magpie(app, monkeypatch) -> None:

@@ -69,6 +69,7 @@ __all__ = [
     "pi_model_definitions",
     "pi_provider_environment",
     "require_deepseek_key",
+    "named_member_step",
     "own_sign_in_command",
     "require_usable_model_choice",
     "split_effort_args",
@@ -319,6 +320,17 @@ def own_sign_in_command(harness: str, actor: str) -> str:
     return f"mobe agent provider login {harness} --actor {shlex.quote(actor)}"
 
 
+def named_member_step(spec: HarnessLaunchSpec) -> str:
+    """Without ``--member`` a command means the Agent's own member, not the entry or the refused one."""
+
+    if spec.member in (None, spec.name):
+        return ""
+    return (
+        f" This start was for the member {spec.member!r}: add --member {shlex.quote(spec.member)} "
+        "when you choose its model and when you start it."
+    )
+
+
 def _clear_saved_args_step(spec: HarnessLaunchSpec, what: str) -> str:
     """Saved start arguments come back at every start, so leaving the option out does not help."""
 
@@ -337,7 +349,7 @@ def _claude_sign_in_step(spec: HarnessLaunchSpec, *, model_in_args: bool) -> str
     return (
         " To use Claude's own sign-in instead, run "
         f"'mobe agent start claude --name {name}{member} --provider anthropic --model sonnet'; "
-        f"this also replaces the provider and model saved on the Agent.{saved}"
+        f"this also replaces the provider and model saved on the Agent.{saved}{named_member_step(spec)}"
     )
 
 
@@ -360,6 +372,7 @@ def require_usable_model_choice(
             "agy in a terminal uses only its own sign-in, so it cannot use provider "
             f"{spec.model_provider or provider_in_args!r}. Start the Agent again without --provider and --model."
             f"{clear} If agy is not signed in, run '{own_sign_in_command('agy', spec.name)}' first."
+            f"{named_member_step(spec)}"
         )
     if spec.harness != "claude" or spec.model_binding is not None:
         return
@@ -489,7 +502,7 @@ def pi_provider_environment(
         raise AgentProviderCredentialMissing(
             f"{_DEEPSEEK_WITHOUT_KEY} Or use Pi's own sign-in: sign in to "
             f"DeepSeek in Pi on this computer, run '{own_sign_in_command('pi', spec.name)}', "
-            "and start the Agent again."
+            f"and start the Agent again.{named_member_step(spec)}"
         )
     result = {DEEPSEEK_API_KEY_ENV: key}
     base_url = environment.get(OPENAI_BASE_URL_ENV, "").strip()

@@ -42,7 +42,7 @@ import time
 from pathlib import Path
 
 from mobe.core.runtime.harness import safe_gateway_setting
-from mobe.core.runtime.ports.interface import own_sign_in_command
+from mobe.core.runtime.ports.interface import named_member_step, own_sign_in_command
 from mobe.identity import AgentAlreadyRunning, AgentHomeError, AgentSecretStore
 from mobe.kernel import (
     ForeignLocalIpcOwnerError,
@@ -283,7 +283,7 @@ def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_dead
     if not spec.headless and requires_secret(app, agent, spec.harness, logical=logical):
         raise DaemonRequestError(
             ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
-            _secret_refusal(app, agent, spec, logical=logical),
+            _secret_refusal(app, agent, spec, logical=logical) + named_member_step(spec),
         )
     if agent is not None and app._harnesses is not None:
         for row in _confirmed_status(app._harnesses, spec, confirm_deadline):
