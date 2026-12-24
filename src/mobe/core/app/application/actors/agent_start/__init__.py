@@ -312,9 +312,11 @@ class _AgentStartMixin:
                 launch[key] = params[key]
         if session_ref is not None:
             launch["sessionRef"] = session_ref
-        return start_member(self, agent, launch, create_params,
-                            replace(selected, cwd=str(cwd), args=tuple(args), session_ref=session_ref),
-                            retained=retained, exclude_stored_pi_approval=exclude_stored_pi_approval)
+        started = start_member(self, agent, launch, create_params,
+                               replace(selected, cwd=str(cwd), args=tuple(args), session_ref=session_ref),
+                               retained=retained, exclude_stored_pi_approval=exclude_stored_pi_approval)
+        self.__dict__.get("_refused_starts", {}).pop(name, None)
+        return started
 
 
 __all__ = ["_AgentStartMixin"]

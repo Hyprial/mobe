@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import threading
 import time
+import uuid
 from collections import deque
 from collections.abc import Callable
 from typing import Any
@@ -68,7 +69,16 @@ class _RestoreRoundMixin:
             ]
         )
 
-    def _decide_restores(self, specs: tuple[HarnessLaunchSpec, ...]) -> None:
+    def _restore_after_the_round(self, spec: HarnessLaunchSpec) -> None:
+        """Restore one Agent by itself; the actor refuses one that already runs or starts."""
+
+        settlement_id = f"harness:restore:{uuid.uuid4().hex}"
+        if self._harnesses.register_restore(settlement_id, (spec,)):
+            self._decide_restores((spec,), settlement_id)
+
+    def _decide_restores(
+        self, specs: tuple[HarnessLaunchSpec, ...], settlement_id: str | None = None
+    ) -> None:
         """Decide and deliver; one that cannot be delivered yet goes to the back.
 
         It is never given up: an undelivered decision would hold its Agent
@@ -90,7 +100,7 @@ class _RestoreRoundMixin:
                 return
             try:
                 self._harnesses.decide_restore(
-                    self._restore_settlement_id, key, decided, error=failure
+                    settlement_id or self._restore_settlement_id, key, decided, error=failure
                 )
             except (DomainCommandError, RuntimeError, TimeoutError) as error:
                 waiting.append(spec)

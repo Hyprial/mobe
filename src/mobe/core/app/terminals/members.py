@@ -3,7 +3,8 @@
 from hashlib import sha256
 import json
 from threading import Lock
-from time import monotonic
+from time import monotonic, time_ns
+from uuid import uuid4
 
 from mobe.core.runtime.harness import reconcile_snapshot
 from mobe.core.runtime.ports import MemberTerminalKey
@@ -114,6 +115,24 @@ def _host_answers(app, key, wanted):
     return True
 
 
+def _remember_not_restored(app, agent, row):
+    """The Agent keeps its row, says why it does not run, and the next message tries again."""
+    app.__dict__.setdefault("_not_restored", set()).add(app._canonical_harness_uri(row.name, row))
+    app.__dict__.setdefault("_refused_starts", {})[agent.actor] = (agent.entity_token, {
+        "operationId": f"restore-refused:{uuid4().hex}", "code": ipc_errors.HARNESS_START_FAILED,
+        "message": "The terminal host did not answer after the daemon restart, so this Agent was not started again. "
+                   "The next message to it tries again.",
+        "failedAtMs": time_ns() // 1_000_000,
+    })
+
+
+def _forget_not_restored(app, agent, row):
+    address = app._canonical_harness_uri(row.name, row)
+    if address in app.__dict__.get("_not_restored", ()):
+        app._not_restored.discard(address)
+        app._refused_starts.pop(agent.actor, None)
+
+
 def restore_member(app, state, row):
     if row.headless or row.harness not in {"claude", "pi", "codex", "agy"}:
         return True
@@ -124,7 +143,11 @@ def restore_member(app, state, row):
     key = MemberTerminalKey(agent.agent_id, row.member or row.name, "tui")
     try:
         if not _host_answers(app, key, lambda: launch_resource_token(app.desired_state.load(), row) == token):
+            if (launch_resource_token(app.desired_state.load(), row) == token
+                    and not app.stop_event.is_set()):
+                _remember_not_restored(app, agent, row)
             return False
+        _forget_not_restored(app, agent, row)
         supervisor = member_supervisor(app)
         snapshot = supervisor.member_snapshot(key)
     except (OSError, ValueError, HcTransportError):
@@ -147,8 +170,24 @@ def _ended_row(app, address):
     return rows[0] if len(rows) == 1 and rows[0].status == "stopped" else None
 
 
+def _restore_again(app, address):
+    """Restore a member the terminal host gave no answer for; one that still lives is adopted, not started twice.
+
+    One that ended meanwhile gets the row of an ended program here, which the caller then starts.
+    """
+    row = next((row for row in app.desired_state.load().harnesses
+                if row.status == "running" and app._canonical_harness_uri(row.name, row) == address), None)
+    if row is None:
+        app._not_restored.discard(address)
+        return
+    member_supervisor(app).ensure_running()
+    app._restore_after_the_round(row)
+
+
 def start_ended_member(app, address):
     try:
+        if address in app.__dict__.get("_not_restored", ()):
+            _restore_again(app, address)
         row = _ended_row(app, address)
         if row is not None:
             app.start_agent({"name": row.name, "member": row.member or row.name, "harness": row.harness})

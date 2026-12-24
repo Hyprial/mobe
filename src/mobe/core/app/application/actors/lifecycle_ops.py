@@ -964,6 +964,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                         LifecycleOperation.deactivate(operation_id, target_spec)
                     )
                     removed.append(f"{spec.harness}:{spec.name}")
+                    self.__dict__.get("_refused_starts", {}).pop(spec.name, None)
             if not removed and not matched_adapter and not is_adapter_provider(harness):
                 # Nothing in desired state matched, but `down` is also the
                 # documented remedy when a start is refused. Release the
