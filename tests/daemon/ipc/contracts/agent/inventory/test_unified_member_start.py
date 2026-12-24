@@ -888,9 +888,11 @@ def test_immediate_codex_resume_after_member_exit(app, pinned_binary, tmp_path, 
         app.desired_state.remove_harness(row.harness, row.name, row.member)
         app.desired_state.upsert_harness(row)
     before = liveness.binding(uri)
-    pair = SimpleNamespace(action='adopt' if incumbent == 'live' else 'retain-stopped', tui=None, remove=lambda _: None)
-    monkeypatch.setattr(members, 'observe_pair', lambda *_: pair)
-    assert members.restore_member(app, app.desired_state.load(), row) == (incumbent == 'live')
+    if incumbent == 'live':
+        monkeypatch.setattr(members, 'observe_pair', lambda *_: SimpleNamespace(action='adopt'))
+        assert members.restore_member(app, app.desired_state.load(), row)
+    else:
+        assert members.shelve_member_launch(app, row, members.launch_resource_token(app.desired_state.load(), row))
 
     launches = []
 
