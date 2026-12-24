@@ -1,14 +1,11 @@
 """One session, through the authority, while one of its own queries is blocked.
 
 Decision record (file header; no inline comments by repository rule):
-- What is asserted here are the operations that do not pass the authority's
-  barrier: ``put``, a second ``query``, ``get_liveliness`` and
-  ``session_health``. The authority's command pump makes a control command
-  (declare, retire, reconfigure, close) wait for the running puts and queries
-  before it, on both implementations; that ordering is the authority's
-  documented behaviour and is not asserted either way here. The control
-  commands during a blocked query are tested on the native transports, without
-  the authority, in ``test_native.py``.
+- What is asserted here is the traffic beside a blocked query: ``put``, a
+  second ``query``, ``get_liveliness`` and ``session_health``. Declare, retire,
+  reconfigure and close during a blocked query are tested through the authority
+  in ``contract/test_control_barrier.py`` and on the native transports, without
+  it, in ``test_native.py``.
 - A query that waits for its replies must not stop the session's other work.
   Before the fix, the Rust transport held one lock from sending a query until
   its last reply, so a ``put``, another query and a health read queued behind

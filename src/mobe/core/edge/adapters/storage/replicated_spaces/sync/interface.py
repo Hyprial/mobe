@@ -147,6 +147,13 @@ class SyncError(Exception):
         self.details: dict[str, object] = dict(details)
 
 
+class SyncInterrupted(Exception):
+    """This node replaced its transport session during a query (#2144).
+
+    It says nothing about the holder that was asked, so it is no ``SyncError``.
+    """
+
+
 class QueryRefused(Exception):
     """Why a supplier does not serve a request; ``code`` goes into the refusal frame.
 
@@ -200,6 +207,7 @@ __all__ = [
     "SupplierGate",
     "SyncError",
     "SyncHost",
+    "SyncInterrupted",
     "SyncLogger",
     "outcome_kind",
 ]

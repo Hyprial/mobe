@@ -281,6 +281,22 @@ class ZenohTransport(ZenohLinkDiagnosticsMixin, TransportRecoveryMixin):
         with dispatcher._guard:
             return sum(dispatcher._dropped.values())
 
+    def validate_endpoints(self, endpoints: tuple[str, ...]) -> None:
+        """Raise for a connect set this session could not open with; change nothing."""
+
+        candidate = replace(self._config, connect=tuple(endpoints))
+        _validate_endpoints(candidate.connect)
+        candidate.build()
+
+    def drain_queries(self) -> None:
+        """Refuse new queries and finish accepted ones, also across a reopen, until resumed."""
+
+        if not self._query_dispatcher.quiesce(5.0, hold=True):
+            raise TimeoutError("native query effects did not drain before rebuild")
+
+    def resume_queries(self) -> None:
+        self._query_dispatcher.resume(release=True)
+
     def reconfigure_connect(self, endpoints: tuple[str, ...]) -> None:
         # Serializes a redial with the degraded recovery loop: both may open
         # a session, and only one of them may install it.  Lock order is

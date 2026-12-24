@@ -30,13 +30,15 @@
 #   decides the fetch.  A node that is not a current member itself requests
 #   no blob: request_blob ends at once and fetch_blob raises ``not-a-member``
 #   with reason ``local-not-member``.
+# - #2144: a chunk whose query this node's own session replacement cut is asked
+#   again at the same offset within the time of that chunk (``_attempts``).
 """Temporary sync blobs: serve chunks, fetch and verify, expire."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, suppress
 import json
 from threading import Event
 import time
@@ -83,6 +85,7 @@ class SyncBlobMixin:
     space_id: str
     node_id: str
     blob_store: BlobStore | None
+    _attempts: Callable[[float, float], Iterator[float]]
     _serving: Callable[[], AbstractContextManager[None]]
     _query_place: Callable[[], AbstractContextManager[None]]
 
@@ -212,7 +215,11 @@ class SyncBlobMixin:
             for waiter in waiters:
                 waiter.set()
 
-    def _fetch_blob(self, digest: str, size: int | None, *, timeout: float, exact: bool = True) -> bytes:
+    def _fetch_blob(
+        self, digest: str, size: int | None, *, timeout: float, exact: bool = True, deadline: float | None = None,
+    ) -> bytes:
+        """Fetch a blob; every chunk has ``timeout``, but a cut query is not repeated after ``deadline``."""
+
         chunks: list[bytes] = []
         offset = 0
         total = size if exact else None
@@ -220,13 +227,17 @@ class SyncBlobMixin:
         while total is None or offset < total:
             hint = size if total is None else total
             length = min(ORGFS_BLOB_CHUNK_BYTES, hint - offset) if type(hint) is int and hint > offset else None
-            replies = self.session.query(
-                self._keys.orgfs_blob(digest),
-                encode_request(self.space_id, digest, offset, length,
-                               requester_node=self.node_id, requester_author=self.author),
-                timeout=timeout,
-                all_replies=True,
-            )
+            until = time.monotonic() + timeout
+            for seconds in self._attempts(timeout, until if deadline is None else min(until, deadline)):
+                with suppress(TimeoutError):
+                    replies = self.session.query(
+                        self._keys.orgfs_blob(digest),
+                        encode_request(self.space_id, digest, offset, length,
+                                       requester_node=self.node_id, requester_author=self.author),
+                        timeout=seconds,
+                        all_replies=True,
+                    )
+                    break
             chosen: bytes | None = None
             decisive: list[dict[str, Any]] = []
             for reply in replies:
