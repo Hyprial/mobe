@@ -80,7 +80,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from mobe.kernel import write_private_file_atomic
+from mobe.kernel import ipc_errors, write_private_file_atomic
 
 from ..ports import AuthProfile, HttpTransport, IdentityError
 from .credential_store import (
@@ -122,7 +122,7 @@ class RefreshBusy(RefreshError):
 
     def __init__(self, wait: float) -> None:
         super().__init__(
-            "RATE_LIMITED",
+            ipc_errors.RATE_LIMITED,
             "the sign-in service is busy; the login is kept, try again later",
             data={"retryAfterMs": math.ceil(wait * 1000)},
         )

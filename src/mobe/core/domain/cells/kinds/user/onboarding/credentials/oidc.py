@@ -38,7 +38,7 @@ from typing import Any, Callable, Literal, Mapping
 from urllib.parse import urlsplit
 
 from mobe import __version__
-from mobe.kernel import is_user_id_segment
+from mobe.kernel import ipc_errors, is_user_id_segment
 
 from ..ports import AuthProfile, HttpTransport, IdentityError
 
@@ -119,7 +119,7 @@ class LoginServiceBusy(IdentityError):
     """The sign-in service turned a refresh away unread; ``wait`` is its whole-second hint, if usable."""
 
     def __init__(self, wait: int | None) -> None:
-        super().__init__("RATE_LIMITED", "the sign-in service is busy; try again later")
+        super().__init__(ipc_errors.RATE_LIMITED, "the sign-in service is busy; try again later")
         self.wait = wait
 
 
