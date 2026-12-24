@@ -26,6 +26,11 @@ Decision record (file header; no inline comments by repository rule):
      (``state == 'fetched'`` across the mesh).
 - A daemon that does not start is reported with the start failure from its own
   log. The CLI answer names only the phase, and the log is deleted with the home.
+- ``free_tcp_endpoint`` lets its port go seconds before the left daemon binds it,
+  so another process can take it. Only for that failure, read from the daemon's
+  own log, the left daemon is started again: new port, new root, three starts at
+  most. The failed daemon must be gone first. Each retry is a pytest warning as
+  well as a line on stderr, because the output of a passing test is not shown.
 """
 
 from __future__ import annotations
@@ -34,6 +39,7 @@ import json
 import sys
 import tempfile
 import time
+import warnings
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -47,6 +53,7 @@ from contract.e2e._fake_codex_member import (
     start_arguments,
 )
 from contract.e2e._runner_shared.probe_support import free_tcp_endpoint, teardown_guard
+from tests.support.runtime._daemon_diagnostics import child_pid_state
 from tests.support.runtime._tmp import mobe_test_tmp_root
 
 LEFT_MEMBER = "parity-left-member"
@@ -55,6 +62,8 @@ PAIRS = (("python", "python"), ("rust", "rust"), ("python", "rust"), ("rust", "p
 MESSAGE_LR = "left-to-right-between-daemons"
 MESSAGE_RL = "right-to-left-between-daemons"
 DELIVERY_SECONDS = 90.0
+LEFT_ROOTS = ("left", "left2", "left3")
+"""One root for each start of the left daemon, short because sockets live below."""
 
 
 class Daemons:
@@ -93,6 +102,15 @@ class Daemons:
         }
 
 
+class StartFailed(AssertionError):
+    """A daemon that did not start, with the failures from its own log."""
+
+    def __init__(self, message: str, daemon: IsolatedDaemon, failures: list[str]) -> None:
+        super().__init__(message)
+        self.daemon = daemon
+        self.failures = failures
+
+
 def _start_side(
     executable: Path, root: Path, node_id: str, impl: str, *, listen: str | None, connect: str | None
 ) -> tuple[IsolatedDaemon, Path]:
@@ -108,8 +126,47 @@ def _start_side(
             for line in log.read_text(encoding="utf-8", errors="replace").splitlines()
             if "daemon.start.failed" in line
         ]
-        raise AssertionError(f"{error}\n{node_id} recorded: {failures}") from error
+        raise StartFailed(
+            f"{error}\n{node_id} recorded: {failures}", daemon, failures
+        ) from error
     return daemon, personality
+
+
+def _require_gone(daemon: IsolatedDaemon) -> None:
+    """Fail if anything of a daemon that failed to start is left over."""
+
+    state = daemon.root / "state"
+    try:
+        pid = json.loads((state / "daemon.json").read_text(encoding="utf-8")).get("pid")
+    except FileNotFoundError:
+        pid = None
+    daemon.wait_stopped(timeout=30.0)
+    if (state / "daemon.sock").exists():
+        raise AssertionError(f"{daemon.node_id} failed to start but left its socket")
+    if isinstance(pid, int):
+        daemon.wait(lambda: child_pid_state(pid), lambda process: not process["alive"])
+
+
+def _start_left(executable: Path, root: Path, impl: str) -> tuple[IsolatedDaemon, Path, str]:
+    """Start the listening daemon, again only when its port was taken meanwhile."""
+
+    for name in LEFT_ROOTS:
+        endpoint = free_tcp_endpoint()
+        try:
+            daemon, personality = _start_side(
+                executable, root / name, "parity-left", impl, listen=endpoint, connect=None
+            )
+        except StartFailed as error:
+            taken = any("address already in use" in line.lower() for line in error.failures)
+            if not taken or name == LEFT_ROOTS[-1]:
+                raise
+            _require_gone(error.daemon)
+            text = f"left daemon start in {name}: {endpoint} was taken, trying a new port"
+            print(text, file=sys.stderr, flush=True)
+            warnings.warn(text, stacklevel=2)
+        else:
+            return daemon, personality, endpoint
+    raise AssertionError("unreachable: the last start returns or raises")
 
 
 def _create(daemon: IsolatedDaemon, name: str, personality: Path) -> str:
@@ -162,13 +219,10 @@ def daemons(request: pytest.FixtureRequest) -> Iterator[Daemons]:
     """Two daemons of the requested implementations, torn down after the test."""
 
     left_impl, right_impl = request.param
-    endpoint = free_tcp_endpoint()
     executable = mobe_executable()
     with tempfile.TemporaryDirectory(prefix="parity-daemons-", dir=mobe_test_tmp_root()) as temporary:
         root = Path(temporary)
-        left, left_personality = _start_side(
-            executable, root / "left", "parity-left", left_impl, listen=endpoint, connect=None
-        )
+        left, left_personality, endpoint = _start_left(executable, root, left_impl)
         try:
             right, right_personality = _start_side(
                 executable, root / "right", "parity-right", right_impl, listen=None, connect=endpoint
@@ -296,3 +350,45 @@ def test_a_message_crosses_each_way_with_receipts_between_two_isolated_daemons(
         body=MESSAGE_RL,
     )
     assert first_id != second_id
+
+
+TAKEN = '{"event": "daemon.start.failed", "error": "Address already in use (os error 98)"}'
+OTHER = '{"event": "daemon.start.failed", "error": "binding missing"}'
+
+
+@pytest.mark.parametrize(
+    ("failures", "starts", "succeeds"),
+    [([TAKEN], 2, True), ([TAKEN] * 3, 3, False), ([OTHER], 1, False), ([TAKEN, OTHER], 2, False)],
+    ids=["taken-once", "taken-always", "other-failure", "taken-then-other"],
+)
+def test_only_a_taken_port_starts_the_left_daemon_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failures: list[str], starts: int, succeeds: bool
+) -> None:
+    seen: list[tuple[Path, str | None]] = []
+    gone: list[object] = []
+    endpoints = iter(f"tcp/127.0.0.1:{port}" for port in range(1, 9))
+
+    def start(_executable, root, _node_id, _impl, *, listen, connect):
+        del connect
+        seen.append((root, listen))
+        if len(seen) <= len(failures):
+            raise StartFailed("did not start", root, [failures[len(seen) - 1]])
+        return root, tmp_path
+
+    monkeypatch.setattr(sys.modules[__name__], "free_tcp_endpoint", lambda: next(endpoints))
+    monkeypatch.setattr(sys.modules[__name__], "_start_side", start)
+    monkeypatch.setattr(sys.modules[__name__], "_require_gone", gone.append)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        if succeeds:
+            daemon, _personality, endpoint = _start_left(tmp_path, tmp_path, "python")
+            assert (daemon, endpoint) == seen[-1]
+        else:
+            with pytest.raises(StartFailed):
+                _start_left(tmp_path, tmp_path, "python")
+
+    assert len(seen) == starts
+    assert len(set(seen)) == len({root for root, _ in seen}) == starts
+    assert gone == [root for root, _ in seen[:-1]]
+    assert len(caught) == starts - 1
