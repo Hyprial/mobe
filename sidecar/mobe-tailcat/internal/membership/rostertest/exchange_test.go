@@ -61,9 +61,11 @@ func TestWithoutAListNothingChanges(t *testing.T) {
 			n.run(d)
 		}
 		time.Sleep(3 * time.Minute)
-		for _, d := range n.dials {
-			if d.op == "roster-exchange" {
-				t.Fatalf("%s dialed %s for a list", d.from, d.to)
+		for _, from := range n.order {
+			for _, to := range n.order {
+				if len(n.seen(from, to, "roster-exchange")) > 0 {
+					t.Errorf("%s dialed %s for a list", from, to)
+				}
 			}
 		}
 		if a.admits(b) || b.admits(c) {

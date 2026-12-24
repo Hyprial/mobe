@@ -2,6 +2,7 @@
 package rostertest
 
 import (
+	"bytes"
 	"encoding/json"
 	"maps"
 	"net"
@@ -51,6 +52,27 @@ func TestActiveDeviceGetsTheWholeListAndAddresses(t *testing.T) {
 		talk.send("roster-pull", map[string]any{"after": ""})
 		if line, _ := talk.line(); line != refusal {
 			t.Errorf("a device removed during the exchange got %s", line)
+		}
+	})
+}
+
+func TestBadRowsFromAPeerAreLeftOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, a, b, c := trio(t)
+		n.put(a, active(a), active(b))
+		talk, _ := n.prove(b, a, nil)
+		forged, foreign := active(newDevice("f")), newSigner("stranger").sign(newDevice("g"), "active", 1, 1)
+		forged.Signature = make([]byte, 64)
+		talk.send("roster-push", map[string]any{"rows": []row{forged, foreign, active(c)}, "addresses": map[string]string{}, "next": ""})
+		if got := talk.read(); got.Event != "roster-accepted" || !n.has(a, active(c)) || len(n.list(a).Rows) != 3 {
+			t.Errorf("%s, %d rows", got.Event, len(n.list(a).Rows))
+		}
+		go func() { _, _ = talk.conn.Write(append(bytes.Repeat([]byte("x"), 1<<20+1), '\n')) }()
+		if line, _ := talk.line(); line != "" && line != refusal {
+			t.Errorf("a frame over the limit: %.100s", line)
+		}
+		if _, err := talk.line(); err == nil {
+			t.Error("the connection stayed open after a frame over the limit")
 		}
 	})
 }
