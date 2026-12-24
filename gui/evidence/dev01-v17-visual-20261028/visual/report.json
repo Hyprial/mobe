@@ -1,10 +1,10 @@
 {
   "prototype": {
-    "path": "/home/huangjiajia/HyprialOS/gui-fix-records/2026-10-25-prototype-v17/vendor/Hyprial-mvp-desktop-v17.html",
+    "path": "/workspace/repo/gui-fix-records/2026-10-25-prototype-v17/vendor/Hyprial-mvp-desktop-v17.html",
     "sha256": "c7e5ae80067c29dfe773f394bb95fa3fb9f2883c11504c012c28201013017348"
   },
   "browser": {
-    "executablePath": "/home/huangjiajia/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome",
+    "executablePath": "/home/dev/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome",
     "version": "153.0.8010.12"
   },
   "font": {
@@ -20,7 +20,7 @@
     {
       "width": 375,
       "implementation": {
-        "screenshot": "/home/huangjiajia/HyprialOS/.worktrees/gui-dev01-v17-visual-20261028/gui/evidence/dev01-v17-visual-20261028/visual/375-implementation.png",
+        "screenshot": "/workspace/repo/.worktrees/gui-dev01-v17-visual-20261028/gui/evidence/dev01-v17-visual-20261028/visual/375-implementation.png",
         "metrics": {
           "root": {
             "rect": {
@@ -184,7 +184,7 @@
         }
       },
       "prototype": {
-        "screenshot": "/home/huangjiajia/HyprialOS/.worktrees/gui-dev01-v17-visual-20261028/gui/evidence/dev01-v17-visual-20261028/visual/375-prototype.png",
+        "screenshot": "/workspace/repo/.worktrees/gui-dev01-v17-visual-20261028/gui/evidence/dev01-v17-visual-20261028/visual/375-prototype.png",
         "metrics": {
           "setup": {
             "rect": {
@@ -386,7 +386,7 @@
     {
       "width": 760,
       "implementation": {
-        "screenshot": "/home/huangjiajia/HyprialOS/.worktrees/gui-dev01-v17-visual-20261028/gui/evidence/dev01-v17-visual-20261028/visual/760-implementation.png",
+        "screenshot": "/workspace/repo/.worktrees/gui-dev01-v17-visual-20261028/gui/evidence/dev01-v17-visual-20261028/visual/760-implementation.png",
         "metrics": {
           "root": {
             "rect": {
@@ -550,7 +550,7 @@
         }
       },
       "prototype": {
-        "screenshot": "/home/huangjiajia/HyprialOS/.worktrees/gui-dev01-v17-visual-20261028/gui/evidence/dev01-v17-visual-20261028/visual/760-prototype.png",
+        "screenshot": "/workspace/repo/.worktrees/gui-dev01-v17-visual-20261028/gui/evidence/dev01-v17-visual-20261028/visual/760-prototype.png",
         "metrics": {
           "setup": {
             "rect": {
@@ -752,7 +752,7 @@
     {
       "width": 1440,
       "implementation": {
-        "screenshot": "/home/huangjiajia/HyprialOS/.worktrees/gui-dev01-v17-visual-20261028/gui/evidence/dev01-v17-visual-20261028/visual/1440-implementation.png",
+        "screenshot": "/workspace/repo/.worktrees/gui-dev01-v17-visual-20261028/gui/evidence/dev01-v17-visual-20261028/visual/1440-implementation.png",
         "metrics": {
           "root": {
             "rect": {
@@ -916,7 +916,7 @@
         }
       },
       "prototype": {
-        "screenshot": "/home/huangjiajia/HyprialOS/.worktrees/gui-dev01-v17-visual-20261028/gui/evidence/dev01-v17-visual-20261028/visual/1440-prototype.png",
+        "screenshot": "/workspace/repo/.worktrees/gui-dev01-v17-visual-20261028/gui/evidence/dev01-v17-visual-20261028/visual/1440-prototype.png",
         "metrics": {
           "setup": {
             "rect": {
