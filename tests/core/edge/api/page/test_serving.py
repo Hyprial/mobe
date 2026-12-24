@@ -51,6 +51,9 @@ class Daemon(server_module._IpcServerMixin):
         self.stop_event = threading.Event()
         self.owner = OWNER
         self.epoch = "e1"
+        self.restored = True
+        self._restore_thread: threading.Thread | None = None
+        self._restore_error: BaseException | None = None
         self.calls: list[str] = []
         self.gate = threading.Event()
         self.gate.set()
@@ -59,6 +62,9 @@ class Daemon(server_module._IpcServerMixin):
 
     def _page_catalog(self):
         return METHODS
+
+    def is_restore_complete(self) -> bool:
+        return self.restored
 
     def _timed_handle(self, method, params, **_kwargs):
         self.calls.append(method)
@@ -233,8 +239,6 @@ def real_catalog(daemon: Daemon, monkeypatch: pytest.MonkeyPatch) -> Daemon:
     monkeypatch.setattr(catalog, "READINESS_PROBES", {name: lambda _app: True for name in catalog.READINESS_PROBES})
     monkeypatch.setattr(Daemon, "_page_catalog", server_module.PageServingMixin._page_catalog)
     monkeypatch.setattr(Daemon, "has_onboarding_host", True, raising=False)
-    monkeypatch.setattr(Daemon, "restored", True, raising=False)
-    monkeypatch.setattr(Daemon, "is_restore_complete", lambda self: self.restored, raising=False)
     return daemon
 
 
@@ -307,3 +311,42 @@ def test_the_list_is_what_the_page_needs_to_start(real_catalog: Daemon) -> None:
     refused = real_catalog.ask({"version": 2, "id": "m", "method": "page.methods", "params": {"x": 1},
                                 "page": real_catalog.window("b")[1]["result"]["session"]})
     assert refused["error"]["code"] == "INVALID_ARGUMENT"
+
+
+def test_a_restore_that_will_not_finish_stops_the_asking_and_says_why(
+    real_catalog: Daemon, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mobe.core.edge.api.ipc.page import serving
+
+    daemon, release = real_catalog, threading.Event()
+    daemon.restored = False
+    daemon._restore_thread = worker = threading.Thread(target=release.wait, daemon=True)
+    worker.start()
+    daemon._restore_started_at = time.monotonic()
+    session = daemon.window()[1]["result"]["session"]
+
+    def seen() -> tuple[bool, str | None]:
+        listed = _listed(daemon, session)
+        return listed["settling"], listed["problem"]
+
+    try:
+        assert seen() == (True, None)
+        monkeypatch.setattr(serving, "RESTORE_STALL_SECONDS", 0.0)
+        assert seen() == (False, "RESTORE_STALLED")
+        daemon.restored = True
+        assert seen() == (False, None)
+        daemon.restored = False
+        daemon._restore_error = RuntimeError("private detail")
+        assert seen() == (False, "RESTORE_FAILED")
+        daemon._restore_error = None
+    finally:
+        release.set()
+        worker.join(5)
+    assert seen() == (False, "RESTORE_FAILED")
+
+
+def test_the_stall_limit_is_the_wait_of_the_command_line() -> None:
+    from mobe.core.edge.api.ipc.page.serving import RESTORE_STALL_SECONDS
+    from mobe.kernel.impl.ipc import client
+
+    assert RESTORE_STALL_SECONDS == client._RESTORE_WAIT_DEFAULT_SECONDS

@@ -38,12 +38,13 @@ _REFUSALS = {
 def run_page_call(
     name: str, params: Mapping[str, Any], *, session: PageSession, sessions: PageSessions,
     methods: Mapping[str, PageMethod], owner: str | None, actor: str | None, phase: str, epoch: str,
+    problem: str | None = None,
     handle: Callable[[str, dict[str, Any]], Any],
 ) -> Any:
     if name == METHODS_METHOD:
         if params:
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "page.methods takes no parameters")
-        return _page_methods(methods, phase=phase, epoch=epoch)
+        return _page_methods(methods, phase=phase, epoch=epoch, problem=problem)
     method = methods.get(name)
     if method is None or method.mode != "unary":
         raise DaemonRequestError(ipc_errors.METHOD_NOT_FOUND, "unknown or unexposed method")
@@ -84,12 +85,14 @@ def run_page_call(
         ) from refused
 
 
-def _page_methods(methods: Mapping[str, PageMethod], *, phase: str, epoch: str) -> dict[str, Any]:
+def _page_methods(
+    methods: Mapping[str, PageMethod], *, phase: str, epoch: str, problem: str | None,
+) -> dict[str, Any]:
     """What this window may call now.
 
     ``settling`` says that some method becomes ready without anybody doing anything, so the
     window asks again only then; the state alone also covers methods that need a sign-in or
-    never become ready in this phase.
+    never become ready in this phase.  A ``problem`` ends that: nothing will settle by itself.
     """
 
     entries = [
@@ -103,7 +106,8 @@ def _page_methods(methods: Mapping[str, PageMethod], *, phase: str, epoch: str) 
     digest = hashlib.sha256(json.dumps(entries, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return {
         "phase": phase, "daemonEpoch": epoch, "catalogDigest": f"sha256:{digest}",
-        "settling": any(entry["reason"] == _RESOLVES_ITSELF for entry in entries), "methods": entries,
+        "settling": problem is None and any(entry["reason"] == _RESOLVES_ITSELF for entry in entries),
+        "problem": problem, "methods": entries,
     }
 
 
