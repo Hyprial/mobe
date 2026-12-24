@@ -21,6 +21,10 @@ Decision record (S3, 2026-11-27 design; bounded waits 2026-12-03)
   retry loop; the idle stop waits at most one second for the socket to
   close, reusing the same value.  It is the one symbol of this module
   registered in ``tests/supervision_exemptions.json``.
+- Events of an unknown terminal are kept only while a launch is pending,
+  because only a launch can still ask for them. The core also reports the
+  removal of a terminal that this supervisor has just removed itself; kept,
+  that event would hold back the idle stop for good.
 """
 
 from __future__ import annotations
@@ -337,6 +341,8 @@ class PrivateCoreSupervisor:
         finally:
             with self._state_lock:
                 self._pending_launches -= 1
+                if not self._pending_launches:
+                    self._pending_events.clear()
 
     def viewer_executable(self) -> Path:
         return self._acquire().result(timeout=self._acquire_timeout)
@@ -587,11 +593,12 @@ class PrivateCoreSupervisor:
             current = self._tracked.get(terminal)
             if event.type == "removed":
                 self._tracked.pop(terminal, None)
-                if current is None:
+                if current is None and self._pending_launches:
                     self._pending_events.setdefault(terminal, set()).add("removed")
             elif event.type in {"finished", "lost"}:
                 if current is None:
-                    self._pending_events.setdefault(terminal, set()).add(event.type)
+                    if self._pending_launches:
+                        self._pending_events.setdefault(terminal, set()).add(event.type)
                 else:
                     self._tracked[terminal] = replace(current, state=event.type)
         if event.type == "removed":

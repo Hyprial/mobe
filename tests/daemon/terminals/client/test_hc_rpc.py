@@ -87,6 +87,7 @@ def test_server_stop_finishes_non_kept_terminals_and_closes_socket(tmp_path: Pat
         assert result == {"stopped": True}
         assert server.stopped is True
         assert server.socket_alive is False
+        assert not endpoint.exists()
         assert server._terminals[terminal.address].reason == "server_stop"
         assert server._terminals[terminal.address].signal == 1
         assert server._terminals[kept.address].state == "live"
