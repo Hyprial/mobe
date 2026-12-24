@@ -167,6 +167,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, Sp
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding import REGISTRATIONS_FULL, spaces_full, transport_full
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.holders import (
     JOIN_ROUND_TIMEOUT_SECONDS,
+    CutList,
     HolderRounds,
     JoinNotAwaited,
     join_error_code,
@@ -360,13 +361,13 @@ class StateLifecycle:
         return discover
 
     def _join_candidates(self, space_id: str, timeout: float | None = None) -> list[str]:
-        """The devices a join may ask now; a cut search fails a later list (one with ``timeout``) and an empty first one."""
+        """The devices a join may ask now; after a cut search a later list (with ``timeout``) is a ``CutList``."""
 
         transport, cut = self._query_holder_candidates(timeout)
         found = {*self._holder_snapshot(space_id), *self._holder_candidates(), *transport} - {self.node_id}
-        if cut and (timeout is not None or not found):
+        if cut and timeout is None and not found:
             raise join_interrupted(space_id, "the search for holders was interrupted; join again")
-        return sorted(found)
+        return CutList(sorted(found)) if cut else sorted(found)
 
     def _new_sync(self, space_id: str, gate: Callable[[str], bool], *, node_level: bool) -> StateSpaceSync:
         with self._resource_lock:

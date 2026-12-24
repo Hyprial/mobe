@@ -578,6 +578,67 @@ def test_a_late_caller_whose_time_is_over_causes_no_query(tmp_path: Path, monkey
     assert asked == ["node-c"] and kept == []
 
 
+def test_a_cut_at_the_first_callers_deadline_asks_again_for_the_later_one(
+    tmp_path: Path, joining: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dispatcher = Serving(tmp_path / "dispatcher").bind()
+    try:
+        space = dispatcher.space("task", BOB, text="the task")
+        serve = _serve_as(dispatcher, "node-c")
+        held, go = threading.Event(), threading.Event()
+
+        node = joining({"node-b": refuse("not-a-member"), "node-c": serve})
+        runtime = node.serving.runtime
+        query = runtime._session.query  # noqa: SLF001
+
+        def cut_once(key: str, payload: bytes, **options: Any) -> Any:
+            if go.is_set() or not key.endswith("/node-c"):
+                return query(key, payload, **options)
+            held.set()
+            assert go.wait(WAIT_SECONDS)
+            raise TimeoutError
+
+        monkeypatch.setattr(runtime._session, "query", cut_once, raising=False)  # noqa: SLF001
+        try:
+            with background(lambda: _joined(runtime, space, 0.45)) as first:
+                assert held.wait(WAIT_SECONDS)
+                second = threading.Thread(target=lambda: first.append(_joined(runtime, space, 3.0)))
+                second.start()
+                _until(lambda: _aliases(runtime) == 1)
+            go.set()
+            second.join(WAIT_SECONDS)
+        finally:
+            go.set()
+    finally:
+        dispatcher.close()
+    assert first[0][2] == "join-orgfs", first
+    assert first[1] == space, first
+
+
+def test_a_holder_found_while_the_search_is_cut_is_still_asked(
+    tmp_path: Path, joining: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dispatcher = Serving(tmp_path / "dispatcher").bind()
+    try:
+        space = dispatcher.space("task", BOB, text="the task")
+        nodes: list[Joining] = []
+
+        def cut(_key: str, *, timeout: float) -> list[Any]:
+            raise TimeoutError
+
+        def first_not_ready(key: str, payload: bytes) -> list[bytes]:
+            nodes[0].answers["node-b"] = refuse("not-a-member")
+            nodes[0].answers["node-c"] = _serve_as(dispatcher, "node-c")
+            monkeypatch.setattr(nodes[0].serving.runtime._session, "get_liveliness", cut, raising=False)  # noqa: SLF001
+            return refuse("unavailable")(key, payload)
+
+        nodes.append(joining({"node-b": first_not_ready}))
+        assert nodes[0].join(space).space_id == space
+        assert [name for name, _at in nodes[0].asked][:3] == ["node-b", "node-b", "node-c"]
+    finally:
+        dispatcher.close()
+
+
 def test_a_question_cut_short_by_the_first_caller_is_asked_again_for_the_next(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -866,4 +927,3 @@ def test_a_refusal_for_good_does_not_take_the_rest_of_the_round(joining: Any, ho
     nodes.append(joining({"node-b": not_ready_then(nodes, later)}))
     assert nodes[0].join(holder.space).space_id == holder.space
     assert [name for name, _at in nodes[0].asked][:4] == ["node-b", "node-b", "node-c", "node-d"]
-

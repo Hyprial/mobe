@@ -30,8 +30,10 @@
 #   that answered busy or not-ready in the last round, whether or not the list
 #   has them; then devices never asked, then the rest.  A device leaves with
 #   the list only if it never answered busy or not-ready.  When the list is
-#   empty or cannot be read, the previous one is used.  With only busy holders
-#   left, only those are asked again.
+#   empty or cannot be read, the previous one is used.  A list whose transport
+#   search was cut may miss devices: it is the previous one plus the devices
+#   found, previous ones first.  With only busy holders left, only those are
+#   asked again.
 # - The time of a question in a round after a not-ready answer: the only device
 #   to ask may use all the time that is left; with more than one, each gets a
 #   short time, whatever it answered before, so that one device cannot take the
@@ -48,12 +50,17 @@
 # - #2588 with #2144: a cut question is known by its reason, never by the
 #   clock: the pull repeats a cut query inside the time of the question and may
 #   give up at any moment before the end of it.  It is no answer of the device:
-#   no used up time, nothing decided about the callers, and a round of only cut
-#   questions does not double the short time.  A device that answered busy or
-#   not-ready by its last answer keeps its place and is asked as after that
-#   answer.  A cut alone never has another device asked again: with no such
-#   device the join ends, and the org join repeats it.  The pause between
-#   rounds is as ever, so an early give-up does not spin.
+#   no used up time, and a round of only cut questions does not double the
+#   short time.  A cut question that the callers' deadline bounded is asked
+#   again at once when a caller now waits beyond the end of that question, or
+#   when its time is up as for any question without an answer; that question
+#   decides.  The pull may give up early, so this asks who waits and takes no
+#   margin, which would ask one same caller again with no time and no pause.
+#   Else a device that answered busy or not-ready by its
+#   last answer keeps its place and is asked as after that answer.  A cut alone
+#   never has another device asked again: with no such device the join ends,
+#   and the org join repeats it.  The pause between rounds is as ever, so an
+#   early give-up does not spin.
 # - Lead ruling r2 (2026-12-22), the commit point: after a holder's pages
 #   have been taken in, the join is kept only if a caller still waits at that
 #   moment.  A caller that left before it gets its timeout and the space is
@@ -212,6 +219,10 @@ def transport_holder_candidates(
     return tuple(sorted(candidates)), False
 
 
+class CutList(list):
+    """A list of candidates whose search was cut: it may miss devices, so it only adds."""
+
+
 class HolderRounds:
     """Iterate over ``(holder, deadline)``; a busy or not-ready holder comes again.
 
@@ -250,14 +261,17 @@ class HolderRounds:
         rank = join_error_rank(error)
         cut = isinstance(error.details, dict) and error.details.get("reason") == SYNC_INTERRUPTED
         spent = False
-        if self._asked is not None and not cut:
+        if self._asked is not None:
             until, from_callers, short = self._asked
-            self._repeat = from_callers and rank < _NOT_READY_RANK and time.monotonic() >= until
-            spent = short is not None and time.monotonic() >= until - short / 10
-            self._short_used = self._short_used or short is not None
-        if cut:
+            self._repeat = from_callers and rank < _NOT_READY_RANK and (
+                time.monotonic() >= until or cut and (self._callers() or 0.0) > until
+            )
+            if not cut:
+                spent = short is not None and time.monotonic() >= until - short / 10
+                self._short_used = self._short_used or short is not None
+        if cut and not self._repeat:
             rank = self._answered.get(holder, rank)
-        elif holder in self._answered and not spent:
+        elif not cut and holder in self._answered and not spent:
             self._answered[holder] = rank
         if rank < _NOT_READY_RANK and spent and holder in self._not_ready:
             self._again.append(holder)
@@ -330,10 +344,13 @@ class HolderRounds:
 
     def _listed(self, previous: list[str], seconds: float) -> list[str]:
         try:
-            found = list(self._candidates(seconds))
+            found = self._candidates(seconds)
+            names = list(found)
         except Exception:  # noqa: BLE001 - a failed read keeps the previous list
             return previous
-        return found or previous
+        if isinstance(found, CutList):
+            return [*previous, *(name for name in names if name not in previous)]
+        return names or previous
 
     def __iter__(self) -> Iterator[tuple[str, float]]:
         for holder in self._holders:
@@ -380,6 +397,7 @@ __all__ = [
     "BUSY_WAIT_LIMIT_SECONDS",
     "BUSY_WAIT_SECONDS",
     "CANDIDATE_QUERY_SECONDS",
+    "CutList",
     "HolderRounds",
     "JoinNotAwaited",
     "JOIN_ROUND_TIMEOUT_SECONDS",

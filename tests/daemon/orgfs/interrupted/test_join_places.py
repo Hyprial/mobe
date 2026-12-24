@@ -106,9 +106,7 @@ def test_g2_a_round_of_cut_questions_does_not_double_the_short_limit(monkeypatch
     assert given[1:] == pytest.approx([holders.OTHER_HOLDER_TIMEOUT_SECONDS] * 2)
 
 
-def test_g2_a_cut_at_the_callers_deadline_does_not_ask_the_same_device_at_once(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_g2_a_cut_at_the_callers_deadline_asks_the_same_device_again(monkeypatch: pytest.MonkeyPatch) -> None:
     now, pause = _frozen_clock(monkeypatch)
     waiting: list[float] = [5.0]
     asking = holders.HolderRounds(["node-b"], pause, lambda: waiting[0])
@@ -119,7 +117,97 @@ def test_g2_a_cut_at_the_callers_deadline_does_not_ask_the_same_device_at_once(
             break
         now[0], waiting[0] = until, 50.0
         asking.failed(name, _cut())
-    assert asked == ["node-b"]
+    assert asked == ["node-b", "node-b"]
+
+
+def test_a_cut_at_the_deadline_of_the_last_caller_ends_unwaited(monkeypatch: pytest.MonkeyPatch) -> None:
+    now, pause = _frozen_clock(monkeypatch)
+    asking = holders.HolderRounds(["node-b"], pause, lambda: 5.0)
+    asked: list[str] = []
+    for name, until in asking:
+        asked.append(name)
+        now[0] = until
+        asking.failed(name, _cut())
+    assert asked == ["node-b"] and asking.unwaited
+
+
+@pytest.mark.parametrize(
+    ("later", "expected"), [(50.0, ["node-b", "node-b"]), (5.0, ["node-b"])], ids=["a-later-caller", "nobody-later"]
+)
+def test_a_cut_half_a_second_before_the_deadline_is_repeated_only_for_a_later_caller(
+    monkeypatch: pytest.MonkeyPatch, later: float, expected: list[str],
+) -> None:
+    now, pause = _frozen_clock(monkeypatch)
+    waiting: list[float] = [5.0]
+    log: list[str] = []
+
+    def paused(seconds: float) -> bool:
+        log.append("pause")
+        return pause(seconds)
+
+    asking = holders.HolderRounds(["node-b"], paused, lambda: waiting[0])
+    for name, until in asking:
+        log.append(name)
+        if len(log) == 3:
+            break
+        now[0], waiting[0] = until - 0.5, later
+        asking.failed(name, _cut())
+    assert log == expected and not asking.unwaited
+
+
+def test_a_refusal_before_a_cut_at_the_first_callers_deadline_does_not_end_the_later_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now, pause = _frozen_clock(monkeypatch)
+    waiting: list[float] = [5.0]
+    asking = holders.HolderRounds(["node-a", "node-b"], pause, lambda: waiting[0])
+    asked: list[str] = []
+    for name, until in asking:
+        asked.append(name)
+        if name == "node-a":
+            asking.failed(name, OrgFsError("not-a-member", {"reason": "supplier-not-member"}))
+        elif len(asked) == 2:
+            now[0], waiting[0] = until, 50.0
+            asking.failed(name, _cut())
+    assert asked == ["node-a", "node-b", "node-b"]
+
+
+def test_a_not_ready_device_asked_again_at_once_after_a_cut_has_one_turn_in_the_next_round(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now, pause = _frozen_clock(monkeypatch)
+    waiting: list[float] = [5.0]
+    log: list[str] = []
+
+    def paused(seconds: float) -> bool:
+        log.append("pause")
+        return pause(seconds)
+
+    asking = holders.HolderRounds(["node-b"], paused, lambda: waiting[0], _listing("node-b"))
+    for name, until in asking:
+        log.append(name)
+        if log.count(name) == 5:
+            break
+        if log.count(name) == 2:
+            now[0], waiting[0] = until, 50.0
+            asking.failed(name, _cut())
+        else:
+            asking.failed(name, _not_ready())
+    assert log == ["node-b", "pause", "node-b", "node-b", "pause", "node-b", "pause", "node-b"]
+
+
+def test_a_cut_list_adds_to_the_previous_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    _now, pause = _frozen_clock(monkeypatch)
+    asking = holders.HolderRounds(
+        ["node-b", "node-c"], pause, candidates=lambda _seconds: holders.CutList(["node-d"])
+    )
+    asked: list[str] = []
+    for name, _until in asking:
+        asked.append(name)
+        if len(asked) == 5:
+            break
+        asking.failed(name, _not_ready() if name == "node-b" else _silent())
+    assert asked == ["node-b", "node-c", "node-b", "node-d", "node-c"]
 
 
 def test_g2_and_g3_cuts_to_the_end_are_paced_by_the_pause_and_end_with_the_limit(
@@ -183,13 +271,12 @@ def test_a_a_silent_search_given_little_time_was_not_cut(monkeypatch: pytest.Mon
     assert given == [0.2]
 
 
-def test_b_a_cut_later_search_is_no_new_list(holder: Any, asker: Any) -> None:
+def test_b_a_cut_later_search_says_that_its_list_may_miss_devices(holder: Any, asker: Any) -> None:
     space = holder.space("task", "user:bob")
     node = asker("node-b")
     assert node.cut(LIVELINESS, lambda: node.runtime._join_candidates(space)) == ["node-b"]  # noqa: SLF001
-    refused = node.cut(LIVELINESS, lambda: node.runtime._join_candidates(space, 5.0))  # noqa: SLF001 - a later list
-    assert isinstance(refused, OrgFsError), refused
-    assert refused.details.get("reason") == holders.SYNC_INTERRUPTED
+    later = node.cut(LIVELINESS, lambda: node.runtime._join_candidates(space, 5.0))  # noqa: SLF001
+    assert isinstance(later, holders.CutList) and later == ["node-b"]
 
 
 def test_g3_a_join_whose_question_stays_cut_says_so_and_asks_once(
