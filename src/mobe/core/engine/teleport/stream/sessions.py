@@ -40,7 +40,9 @@ def export_transcript(spec, home):
         )
         location = {"rollout": path.relative_to(root / "sessions").as_posix()}
     elif spec.harness == "pi":
-        path = session_files.pi_session_file_in_dir(root / "sessions", ref)
+        path = session_files.pi_session_file_in_dir(
+            root / "sessions", ref, cwd=spec.cwd or str(home / "workspace"), any_folder=True
+        )
         location = {"filename": path.name}
     else:
         raise ValueError("Unsupported transcript format")

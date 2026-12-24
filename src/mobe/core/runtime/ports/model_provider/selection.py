@@ -332,7 +332,7 @@ def pi_effective_model_selection(
     defaults: dict[str, str] = {}
     if settings_root is not None:
         defaults.update(_pi_settings_defaults(Path(settings_root)))
-    if spec.cwd and "--no-approve" not in spec.args:
+    if spec.cwd and "--approve" in spec.args:
         defaults.update(
             _pi_settings_defaults(Path(spec.cwd) / PI_PROJECT_SETTINGS_DIR)
         )

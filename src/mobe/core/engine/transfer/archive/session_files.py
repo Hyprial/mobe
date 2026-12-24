@@ -184,10 +184,14 @@ def _pi_header_cwd(path: Path) -> object:
         return json.loads(stream.readline(_HEADER_SCAN_BYTES)).get("cwd")
 
 
-def pi_session_file_in_dir(session_dir: Path, session_ref: str, *, cwd: str | None = None) -> Path:
+def pi_session_file_in_dir(
+    session_dir: Path, session_ref: str, *, cwd: str | None = None, any_folder: bool = False
+) -> Path:
     """Locate one session; with *cwd*, a session recorded for another folder does not count.
 
-    Pi itself opens a session only in the folder it was recorded for.
+    Pi itself opens a session only in the folder it was recorded for. A start in a
+    new folder therefore leaves a second file with the same id; with *any_folder*,
+    *cwd* only decides between several.
     """
 
     # Deferred import: mobe.harnesses re-enters mobe.daemon at package load,
@@ -197,7 +201,7 @@ def pi_session_file_in_dir(session_dir: Path, session_ref: str, *, cwd: str | No
 
     sanitized = pi_session_id(session_ref)
     matches = [path for path in _listed(session_dir) if path.name.endswith(f"_{sanitized}.jsonl")]
-    if cwd is not None:
+    if cwd is not None and (not any_folder or len(matches) > 1):
         here = os.path.normcase(_real_cwd(cwd))
         matches = [path for path in matches if _pi_header_id(path) == sanitized
                    and os.path.normcase(str(_pi_header_cwd(path))) == here]
@@ -416,7 +420,7 @@ def locate_session_file(
         return claude_session_file(config_home or Path(home) / ".claude", cwd, session_ref)
     if harness == "pi":
         if session_root is not None:
-            return pi_session_file_in_dir(session_root, session_ref)
+            return pi_session_file_in_dir(session_root, session_ref, cwd=cwd, any_folder=True)
         return pi_session_file(Path(home) / ".pi" / "agent", cwd, session_ref)
     if harness == "codex":
         if session_root is not None:
