@@ -1406,3 +1406,20 @@ button.ui-list-row:hover {
   color: var(--ui-menu-subtle);
   font-size: var(--ui-menu-caption);
 }
+
+@media (max-width: 820px), (pointer: coarse) {
+  :where(.ui-button) {
+    position: relative;
+  }
+
+  .ui-button::after,
+  .ui-icon-button::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, var(--ui-control-height-form));
+    height: max(100%, var(--ui-control-height-form));
+    transform: translate(-50%, -50%);
+  }
+}

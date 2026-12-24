@@ -84,6 +84,10 @@
   color: var(--ui-ink-1);
 }
 
+.org-switcher__row .org-switcher__toggle::after {
+  width: 100%;
+}
+
 .org-switcher__toggle svg {
   transition: transform var(--ui-motion-fast) var(--ui-ease-standard);
 }
