@@ -14,7 +14,7 @@ import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from mobe.identity import (
+from mobe.error.pac import (
     PAC_WORKTREE_CLEANUP_FAILED,
     PAC_WORKTREE_IDENTITY_MISMATCH,
     PAC_WORKTREE_PREPARE_FAILED,

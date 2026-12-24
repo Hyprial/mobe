@@ -224,6 +224,7 @@ def test_remove_runs_a_lifecycle_remove_and_checks_row_and_home(tmp_path: Path) 
     wiring.AppSourceHost(app).remove(source_agent(home))
     (operation,) = app.calls
     assert operation.kind is LifecycleKind.REMOVE
+    assert operation.cleanup_reason == "moved"
     assert operation.target == ("lifecycle", "claude", NAME)
 
 

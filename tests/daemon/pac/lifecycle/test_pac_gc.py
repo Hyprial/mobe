@@ -63,7 +63,7 @@ class Application:
         current = self.agents.get(name)
         if current is not None and expected_entity_token is not None and current.entity_token != expected_entity_token:
             return {"destroyed": False, "agent": name}
-        return {"destroyed": self.agents.destroy(name), "agent": name}
+        return {"destroyed": self.agents.destroy(name, cleanup_reason="destroyed"), "agent": name}
 
 
 def _service(tmp_path: Path) -> GraphWorkflowService:
@@ -182,6 +182,8 @@ def test_completed_cleanup_owned_worker_is_removed_with_its_home(tmp_path: Path)
         assert report["removed"] == 1
         assert application.agents.get(actor_name) is None
         assert not home.exists()
+        (record,) = application.agents.cell_cleanups()
+        assert record.reason == "destroyed" and application.agents.cleanup_current(record)
         assert gc.status() == {
             "lastPassAtMs": report["atMs"],
             "lastRemovedCount": 1,

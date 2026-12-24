@@ -33,11 +33,13 @@ from mobe.identity.interface import (
     MailboxConflict,
     MailboxCreated,
     MailboxNotFound,
-    MailboxNotLoggedIn,
     MailboxPrincipal,
-    MailboxPrincipalMismatch,
     MailboxRateLimited,
     MailboxRequestItem,
+)
+from mobe.core.domain.cells.kinds.user.interface import (
+    MailboxNotLoggedIn,
+    MailboxPrincipalMismatch,
     MailboxUnauthorized,
 )
 

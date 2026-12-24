@@ -31,6 +31,7 @@
     "originMustEqual": "http://<Host>",
     "missingOrigin": { "daemonMethods": ["GET"], "ordinaryResources": true, "websocket": false },
     "fetchSiteAccepted": ["same-origin", "none"],
+    "crossSiteEntryPage": { "method": "GET", "path": "/", "secFetchMode": "navigate", "secFetchDest": "document" },
     "hostnameNormalisation": "WHATWG URL: hostname case-folded, port leading zeros dropped, no port or default port 80 is refused",
     "originComparison": "exact string against the normalised origin of Host; an empty Origin is present and refused",
     "emitsCorsHeaders": false,
@@ -91,7 +92,7 @@
     "consumedBy": "a successful mint only; any refusal, including a failed upstream probe, leaves the grant usable",
     "ttlStartsAt": "publication marker (launch.ready) when the launcher names one, otherwise host construction",
     "removedAt": ["grant consumption", "grant expiry", "host close"],
-    "removedFiles": ["launch.url", "launch.ready"],
+    "removedFiles": ["launch.url", "mobe-open-*.html", "launch.ready"],
     "jsonOutputMustNotContain": ["the grant", "the upstream bearer", "a URL carrying a credential"]
   },
   "principal": {
@@ -297,7 +298,7 @@
     { "code": "SESSION_REQUIRED", "status": [401], "dispatch": ["not-dispatched", "unknown"], "when": "invalid view or missing, evicted, revoked or view-mismatched generation; unknown after a write was sent" },
     { "code": "HTTP_HOST_DENIED", "status": [403], "dispatch": ["not-dispatched"], "when": "Host is absent or does not name this loopback listener" },
     { "code": "ORIGIN_REQUIRED", "status": [403], "dispatch": ["not-dispatched"], "when": "a non-GET daemon request without Origin; upgrades without Origin are refused before acceptance" },
-    { "code": "ORIGIN_REJECTED", "status": [403], "dispatch": ["not-dispatched"], "when": "Origin differs from the listener or Sec-Fetch-Site is cross-site" },
+    { "code": "ORIGIN_REJECTED", "status": [403], "dispatch": ["not-dispatched"], "when": "Origin differs from the listener or Sec-Fetch-Site is cross-site (except origin.crossSiteEntryPage)" },
     { "code": "LAUNCH_GRANT_INVALID", "status": [403], "dispatch": ["not-dispatched"], "when": "the grant is invalid, already used, expired or presented before publication" },
     { "code": "CSRF_REJECTED", "status": [403], "dispatch": ["not-dispatched"], "when": "missing or retired CSRF value on a mutating call or logout" },
     { "code": "METHOD_NOT_FOUND", "status": [404], "dispatch": ["not-dispatched"], "when": "the method is not in the pinned catalog, or an unknown /daemon path" },

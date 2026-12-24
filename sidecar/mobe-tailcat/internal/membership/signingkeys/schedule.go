@@ -49,6 +49,10 @@ func (s *Schedule) Current(tailnetID string) *Network {
 	return n
 }
 
+func (s *Schedule) IsCurrent(tailnetID string, n *Network) bool {
+	return n != nil && s.networks[tailnetID] == n
+}
+
 func (s *Schedule) Refreshed(tailnetID string) {
 	n := s.Current(tailnetID)
 	n.round++

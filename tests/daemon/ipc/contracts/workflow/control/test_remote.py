@@ -12,7 +12,7 @@ from tests.daemon.pac.contracts.test_pac_remote_authority_seam import _Authority
 
 from mobe.core.app.application.workflows import _WorkflowSurfaceMixin
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.pac.workflows.delivery.test_pac_remote_workflow import (
     dispatch,

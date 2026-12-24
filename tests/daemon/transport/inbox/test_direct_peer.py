@@ -79,7 +79,7 @@ def pair(tmp_path, monkeypatch):
     for local, remote in ((first, second), (second, first)):
         node = local["deviceId"]
         app = SimpleNamespace(
-            node_id=node, _tailnet_service=box, _bound_inbox_uid=lambda local=local: local["uid"],
+            node_id=node, _device_keys=box, _bound_inbox_uid=lambda local=local: local["uid"],
             _inbox=InboxService(tmp_path / node, MemoryDeliveryTransport()),
             routes=(peer.Route("org", view, local, remote),),
         )
@@ -192,7 +192,7 @@ def people(golden_daemon, monkeypatch, request):
         assert app._bound_inbox_uid() == local["uid"]
         attach_cell_orgfs(app, monkeypatch)
         assert compose_conversation_recorder(app, start=False, clock_ms=daemon.clock.ms)
-        monkeypatch.setattr(app, "_tailnet_service", box, raising=False)
+        monkeypatch.setattr(app, "_device_keys", box, raising=False)
         app._test_routes = (peer.Route("org", view, local, remote),)
         app._direct_messages = peer.DirectMessages(app, session, KeySpace())
         app._direct_messages.bind_receiver(app._inbox.receive)

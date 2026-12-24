@@ -499,10 +499,10 @@ def test_the_windows_ratchet_is_not_yet_wired_into_the_merge_gate() -> None:
     a PR must not be able to add a Windows anti-pattern by editing the
     baseline. Until then the fixed ceiling above is the only control.
 
-    It judges the commands that run this gate, not the whole workflow
-    (2026-12-03): the old-name gate of the product rename runs in the same
-    job and takes ``--base-ref`` for a whitelist of its own, and a search for
-    the option anywhere in the file went red on that line.
+    It judges the commands that run this gate, not the whole workflow:
+    other gates in the same job (such as ``check_module_boundaries.py``) take
+    ``--base-ref`` for ledgers of their own, so a search for the option
+    anywhere in the file would produce false positives.
     """
 
     workflow = (ROOT / ".github" / "workflows" / "gate.yml").read_text(encoding="utf-8")
@@ -530,7 +530,7 @@ def test_the_sentinel_sees_the_windows_gate_wired_with_a_base_reference(wired: s
 @pytest.mark.parametrize(
     "other",
     (
-        'uv run python scripts/verify/check_mobe_merge_residuals.py --base-ref "${BASE}"',
+        'uv run python scripts/ci/check_module_boundaries.py --base-ref "${BASE}"',
         'for gate in check_structural_limits check_import_ratchet; do\n'
         '  uv run python "scripts/ci/${gate}.py" --base-ref "${BASE}"\n'
         "done",

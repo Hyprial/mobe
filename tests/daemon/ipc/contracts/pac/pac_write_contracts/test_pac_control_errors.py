@@ -27,7 +27,7 @@ from mobe.core.domain.pac.graphs.authority.commands import (
     PacGraphTimeout,
 )
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
-from mobe.identity import (
+from mobe.error.pac import (
     PAC_EXPANSION_INVALID,
     PAC_FLAG_ALREADY_SET,
     PAC_FLAG_NOT_OWNER,

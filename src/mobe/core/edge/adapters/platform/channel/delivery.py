@@ -22,7 +22,7 @@ from mobe.core.runtime.ports import (
     reconcile_part_indexes,
     retry_part_indexes,
 )
-from mobe.identity import OrganizationAuthorizationLeaseV1
+from mobe.core.runtime.ports import OrganizationAuthorizationLeaseV1
 
 
 class AuthorizationDenied(ValueError):

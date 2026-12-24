@@ -65,6 +65,7 @@ Decision record (M1 source entry, 2026-11-05)
 
 from __future__ import annotations
 
+from contextlib import suppress
 from dataclasses import dataclass, replace
 import ipaddress
 import json
@@ -124,6 +125,7 @@ class BackendAuthority:
 class RuntimeLease:
     directory: Path
     _lock: ProcessFileLock | None
+    launch_page: Path | None = None
 
     @property
     def handoff_path(self) -> Path:
@@ -626,12 +628,10 @@ def write_launch_publication(lease: RuntimeLease) -> Path:
 def remove_handoff(lease: RuntimeLease | None) -> None:
     if lease is None:
         return
-    try:
-        lease.handoff_path.unlink()
-    except FileNotFoundError:
-        pass
-    except OSError:
-        pass
+    for path in (lease.handoff_path, lease.launch_page):
+        if path is not None:
+            with suppress(OSError):
+                path.unlink()
 
 
 def parse_host_ready(line: str, plan: GuiLaunchPlan) -> dict[str, Any]:

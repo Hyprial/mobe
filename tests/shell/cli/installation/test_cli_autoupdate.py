@@ -173,7 +173,8 @@ def test_perform_upgrade_installs_the_verified_wheel_with_this_interpreter(
     assert Path(install_argv[7]).name == offered.name
     child = calls["kwargs"]["env"]
     stage = Path(child["UV_TOOL_DIR"])
-    assert stage.parent == tmp_path / "tools"
+    assert stage.parent == tmp_path
+    assert stage.name.startswith(updates.staging._sibling_stage_prefix(tmp_path / "tools"))
     assert not stage.exists()
     assert child == {
         **updates.uv_install_environment(),

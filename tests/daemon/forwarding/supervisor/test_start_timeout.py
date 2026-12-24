@@ -33,8 +33,8 @@ def test_local_start_timeout_survives_initial_membership_probe(phase):
     supervisor, recorder = _supervisor(launch, events)
     app = SimpleNamespace(
         _start_forwarding_supervisor=supervisor.ensure_started,
+        _device_keys=SimpleNamespace(read_device_identity=lambda: None),
         _tailnet_service=SimpleNamespace(
-            read_device_identity=lambda: None,
             status=lambda _: supervisor.membership_request("membership-status", {}),
         ),
     )
@@ -57,7 +57,8 @@ def test_membership_failure_after_successful_launch_keeps_remote_code():
 
     app = SimpleNamespace(
         _start_forwarding_supervisor=lambda: None,
-        _tailnet_service=SimpleNamespace(read_device_identity=lambda: None, status=status),
+        _device_keys=SimpleNamespace(read_device_identity=lambda: None),
+        _tailnet_service=SimpleNamespace(status=status),
     )
     with pytest.raises(ForwardingSidecarError) as failure:
         start_before_transport(app, listen=(), connect=())

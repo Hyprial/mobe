@@ -1,0 +1,139 @@
+name: wheel-build
+
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - uv.lock
+      - pyproject.toml
+      - src/mobe/gui_build_hook.py
+      - src/mobe/cli/packaging/locked_dependencies.py
+      - scripts/build/locked_dependencies.py
+      - .github/workflows/wheel-build.yml
+      - .github/workflows/wheel-release.yml
+      - scripts/build/build-wheel.sh
+      - scripts/build/wheel-manylinux.sh
+      - scripts/build/wheel-manylinux.Dockerfile
+  workflow_call:
+    inputs:
+      source_sha:
+        type: string
+        required: true
+      track:
+        type: string
+        required: true
+      expected_version:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
+  MOBE_RELEASE_TRACK: ${{ inputs.track || 'internal' }}
+  UV_VERSION: "0.11.7"
+  RUSTUP_TOOLCHAIN: "1.93.1"
+
+jobs:
+  build:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-15, target: darwin/arm64, slug: darwin-arm64}
+          - {runner: macos-15-intel, target: darwin/amd64, slug: darwin-amd64}
+          - {runner: windows-2025, target: windows/amd64, slug: windows-amd64}
+          - runner: ubuntu-24.04
+            target: linux/amd64
+            slug: linux-amd64
+            image: quay.io/pypa/manylinux2014_x86_64@sha256:8519110f0fe4b92533ca2a75f9207491ca15cca74a26937de3e21897d9f5f7ab
+          - runner: ubuntu-24.04-arm
+            target: linux/arm64
+            slug: linux-arm64
+            image: quay.io/pypa/manylinux2014_aarch64@sha256:54f092237039c3772945045afc19e9ff6786bf1eb4590b1b754c240506c6c23e
+    defaults:
+      run:
+        shell: bash
+    env:
+      MOBE_TAILCAT_TARGET: ${{ matrix.target }}
+      UV_PYTHON: "3.12"
+    steps:
+      - if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - if: runner.os != 'Linux'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Verify native host and select toolchains
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" = "$MOBE_TAILCAT_TARGET"
+          go version
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustc -vV
+          uv python install 3.12
+      - name: Build Linux wheel in manylinux2014
+        if: runner.os == 'Linux'
+        env:
+          IMAGE: ${{ matrix.image }}
+          MOBE_BUILD_SOURCE_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
+        run: bash scripts/build/wheel-manylinux.sh "$IMAGE" "$RUNNER_TEMP/wheels"
+      - name: Build macOS or Windows wheel
+        if: runner.os != 'Linux'
+        env:
+          MOBE_BUILD_SOURCE_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            export CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_DEBUG=true
+          fi
+          bash scripts/build/build-wheel.sh "$RUNNER_TEMP/wheels"
+      - name: Install and check the wheel on its native host
+        env:
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+        run: |
+          set -eu
+          source_root="$PWD"
+          if [[ -z "$EXPECTED_VERSION" ]]; then
+            base_version=$(git show "${SOURCE_SHA}:VERSION")
+            export EXPECTED_VERSION="${base_version}+g${SOURCE_SHA:0:7}"
+          fi
+          cd "$RUNNER_TEMP"
+          uv venv --python 3.12 wheel-smoke
+          bin=wheel-smoke/bin
+          venv_python="$bin/python"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            bin=wheel-smoke/Scripts
+            venv_python="$bin/python.exe"
+          fi
+          wheels=(wheels/*.whl)
+          test "${#wheels[@]}" = 1
+          uv pip install --python "$venv_python" --only-binary :all: "${wheels[0]}"
+          "$venv_python" -I -c 'import os; from importlib.metadata import version; from mobe._core import actors; assert actors.ENGINE_ABI_VERSION == 1; assert version("mobe") == os.environ["EXPECTED_VERSION"]'
+          "$venv_python" -I "$source_root/scripts/build/locked_dependencies.py" wheels wheels --source-sha "$SOURCE_SHA"
+          "$venv_python" -I "$source_root/scripts/build/locked_dependencies.py" installed
+          MOBE_HOME="$RUNNER_TEMP/smoke-home" MOBE_NETWORK_ISOLATED=1 "$bin/mobe" version --json
+      - if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: wheel-part-${{ matrix.slug }}
+          overwrite: true
+          path: ${{ runner.temp }}/wheels/*.whl
+          if-no-files-found: error
+          compression-level: 0

@@ -22,7 +22,7 @@ from mobe.core.domain.pac.storage.store import PacGraphStore
 from mobe.core.edge.api.ipc.router import _IpcDispatchMixin
 from mobe.core.edge.api.ipc.server import _IpcServerMixin
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
-from mobe.identity import PAC_EXPANSION_INVALID, PAC_PRINCIPAL_SHAPE_INVALID, PacError
+from mobe.error.pac import PAC_EXPANSION_INVALID, PAC_PRINCIPAL_SHAPE_INVALID, PacError
 from mobe.kernel import DaemonRequestError
 
 from .support import assert_expansion_unpublished, child_document
