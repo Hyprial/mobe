@@ -13,6 +13,7 @@ whether the program is busy or how often it stopped working.
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -74,11 +75,20 @@ def world(composed):
         assert service.close()
 
 
-def _complete(app, agent, graph_id, **extra):
+def _complete(app, agent, message):
+    """Run the command that the message carries, as the Agent's own session."""
+
+    graph_id, node_id, option, request_id = message["text"].split(
+        "Complete explicitly: mobe workflow complete ")[1].split()[:4]
+    assert option == "--request-id"
     return app.handle("workflow.complete", {
-        "actor": agent.uri, "sessionRef": SESSION, "graphId": graph_id, "nodeId": "work",
-        "reasonRef": "test:done", **extra,
+        "actor": agent.uri, "sessionRef": SESSION, "graphId": graph_id, "nodeId": node_id,
+        "requestId": request_id, "reasonRef": "test:done",
     }, _trusted_message_origin="ipc")
+
+
+def _task_messages(world, task):
+    return [item for item in world.sender.sent if task in item["text"]]
 
 
 def _wait_for(read, timeout: float = 10.0):
@@ -111,10 +121,10 @@ def test_a_workflow_worker_does_its_task_in_a_terminal_and_is_then_reclaimed(wor
         service._tick()
         [node] = service.status(run_id=graph_id)["nodes"]
         assert node["state"] == "requested"
-        assert [item["recipient"] for item in world.sender.sent
-                if "do the work" in item["text"]] == [node["owner"]]
+        [message] = _task_messages(world, "do the work")
+        assert message["recipient"] == node["owner"]
 
-        assert _complete(app, agent, graph_id, requestId=node["requestId"])["ok"] is True
+        assert _complete(app, agent, message)["ok"] is True
         service._tick()
         coordinator.reconcile_all()
 
@@ -142,11 +152,10 @@ def test_an_existing_terminal_agent_executes_a_task_and_keeps_running(world, tmp
         sender=f"user:{app.owner}", operation_key="borrowed-terminal",
     )["graphId"]
     service._tick()
-    [node] = service.status(run_id=graph_id)["nodes"]
-    assert [item["recipient"] for item in world.sender.sent
-            if "do the work" in item["text"]] == [agent.uri]
+    [message] = _task_messages(world, "do the work")
+    assert message["recipient"] == agent.uri
 
-    assert _complete(app, agent, graph_id, requestId=node["requestId"])["ok"] is True
+    assert _complete(app, agent, message)["ok"] is True
     service._tick()
     store = PacGraphStore(service.database)
     try:
@@ -163,11 +172,10 @@ def test_an_existing_terminal_agent_executes_a_task_and_keeps_running(world, tmp
 @pytest.fixture
 def routine(world):
     app = world.app
-    clock, delivered = [1_000_000], []
+    clock = [1_000_000]
 
-    def deliver(**message):
-        delivered.append(message)
-        return True
+    def deliver(**_message):
+        raise AssertionError("a routine sends its task through the workflow service")
 
     runtime = routine_runtime_factory(RoutineRuntimeDeps(
         state_dir=app.state_dir, mobe_home=app.mobe_home, owner=app.owner, logger=None,
@@ -181,48 +189,13 @@ def routine(world):
     app._routine_service = runtime.service
     service = runtime.service.service
     try:
-        yield SimpleNamespace(service=service, clock=clock, delivered=delivered)
+        yield SimpleNamespace(service=service, clock=clock)
     finally:
         app._routine_service = None
         service.close()
 
 
-def test_a_routine_hands_its_task_to_its_own_terminal_agent_and_gets_the_result(world, routine):
-    app = world.app
-    routine.service.add(yaml_text=yaml.safe_dump({
-        "version": 2, "mode": "scheduled", "name": "coordinate",
-        "schedule": {"interval": "1m"}, "task": "one scheduled task",
-        "produces": f"agent:{app.owner}:{app.node_id}:worker", "launch": LAUNCH,
-        "role": "dispatch",
-        "on_task_timeout": {"action": "escalate", "escalate_to": f"user:{app.owner}"},
-    }), owner=f"user:{app.owner}", enabled=True)
-    started = app._ensure_routine_coordinator(
-        routine.service.status(name="coordinate"), recovering=False)
-    [spec] = world.specs
-    assert spec.headless is False
-    agent = app.agents.require("worker")
-    assert started["actor"] == agent.uri
-
-    routine.clock[0] += 60_000
-    routine.service.submit_timer()
-    [message] = _wait_for(lambda: routine.delivered)
-    assert message["target"] == agent.uri
-    assert "one scheduled task" in message["text"]
-    graph_id = message["text"].split("mobe workflow complete ")[1].split()[0]
-
-    assert _complete(app, agent, graph_id)["ok"] is True
-    store = PacGraphStore(world.service.database)
-    try:
-        assert store.node(graph_id, "work").flag
-    finally:
-        store.close()
-    again = app._ensure_routine_coordinator(
-        routine.service.status(name="coordinate"), recovering=True)
-    assert again == {"actor": agent.uri, "restored": True, "changed": False}
-    assert len(world.specs) == 1
-
-
-def test_a_routine_does_not_guess_who_its_agent_is(world, routine):
+def _start_routine(world, routine, *, enabled):
     app = world.app
     target = f"agent:{app.owner}:{app.node_id}:worker"
     routine.service.add(yaml_text=yaml.safe_dump({
@@ -230,14 +203,60 @@ def test_a_routine_does_not_guess_who_its_agent_is(world, routine):
         "schedule": {"interval": "1m"}, "task": "one scheduled task",
         "produces": target, "launch": LAUNCH, "role": "dispatch",
         "on_task_timeout": {"action": "escalate", "escalate_to": f"user:{app.owner}"},
-    }), owner=f"user:{app.owner}", enabled=False)
-    app._ensure_routine_coordinator(
+    }), owner=f"user:{app.owner}", enabled=enabled)
+    started = app._ensure_routine_coordinator(
         routine.service.status(name="coordinate"), recovering=False)
     agent = app.agents.require("worker")
+    assert started["actor"] == agent.uri
+    return target, agent
+
+
+def test_a_routine_hands_its_task_to_its_own_terminal_agent_and_gets_the_result(world, routine):
+    app = world.app
+    _target, agent = _start_routine(world, routine, enabled=True)
+    [spec] = world.specs
+    assert spec.headless is False
+
+    def dispatched():
+        world.service._tick()
+        return _task_messages(world, "one scheduled task")
+
+    routine.clock[0] += 60_000
+    routine.service.submit_timer()
+    [message] = _wait_for(dispatched)
+    assert message["recipient"] == agent.uri
+
+    assert _complete(app, agent, message)["ok"] is True
+    graph_id = message["text"].split("Graph: ")[1].split(";")[0]
+    world.service._tick()
+    assert world.service.status(run_id=graph_id)["nodes"][0]["state"] == "completed"
+    again = app._ensure_routine_coordinator(
+        routine.service.status(name="coordinate"), recovering=True)
+    assert again == {"actor": agent.uri, "restored": True, "changed": False}
+    assert len(world.specs) == 1
+
+
+def test_a_routine_keeps_the_address_of_its_agent_after_the_program_ended(world, routine):
+    target, agent = _start_routine(world, routine, enabled=False)
+    world.processes[0].running = False
+    assert resolve_routine_target(world.app, "coordinate", target) == agent.uri
+
+
+@pytest.mark.parametrize("fault", ["new-binding", "foreign-marker", "missing-marker", "removed"])
+def test_a_routine_does_not_guess_who_its_agent_is(world, routine, fault):
+    app = world.app
+    target, agent = _start_routine(world, routine, enabled=False)
     assert resolve_routine_target(app, "coordinate", target) == agent.uri
 
-    app._agent_liveness.release(agent.uri)
-    app._agent_liveness.bind(agent.uri, harness="pi", runtime="interactive")
+    if fault == "new-binding":
+        app._agent_liveness.release(agent.uri)
+        app._agent_liveness.bind(agent.uri, harness="pi", runtime="interactive")
+    elif fault == "removed":
+        app._harnesses.actor.projection.publish({}, 100)
+    else:
+        spec = app.desired_state.harness_spec("worker")
+        app.desired_state.upsert_harness(replace(
+            spec, nickname="routine:other" if fault == "foreign-marker" else None))
     with pytest.raises(DaemonRequestError) as refused:
         resolve_routine_target(app, "coordinate", target)
     assert refused.value.code == "ROUTINE_COORDINATOR_IDENTITY_MISMATCH"
