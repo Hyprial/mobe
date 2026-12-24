@@ -444,6 +444,7 @@ function checkInvite(result: OrgInviteResult): InviteResult {
     link: result.link,
     joinCommand: result.command,
     expiresAt: localClock(result.expiresAt),
+    expiresAtMs: Date.parse(result.expiresAt),
   };
 }
 

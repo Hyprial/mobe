@@ -467,6 +467,7 @@ export interface InviteResult {
   readonly joinCommand: string;
   /** 本地失效时间，界面显示为「hh:mm 到期」。 */
   readonly expiresAt: string;
+  readonly expiresAtMs: number;
 }
 
 export interface OrgAddressView {
