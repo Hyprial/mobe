@@ -2,6 +2,6 @@
 
 from .config import daemon_forwarding_environment
 from .keys import DeviceKeyReader
-from .rpc import SidecarRpc
+from .rpc import SidecarRpc, SidecarUnavailableError
 
-__all__ = ["DeviceKeyReader", "SidecarRpc", "daemon_forwarding_environment"]
+__all__ = ["DeviceKeyReader", "SidecarRpc", "SidecarUnavailableError", "daemon_forwarding_environment"]

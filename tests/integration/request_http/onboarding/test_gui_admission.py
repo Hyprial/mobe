@@ -1,7 +1,7 @@
 """A4 GUI admission: account-only serving behind the GUI host.
 
 The host admits its phase from the daemon's ping and its owner from the daemon's
-``onboarding.status``.  These tests prove, over the real loopback request entry:
+``onboarding.status``.  These tests prove, over the embedded HTTP request app:
 
 * a serving home projects the owner its daemon reports, and a daemon that no
   longer reports one refuses serving methods (account-only callability);
@@ -18,8 +18,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
-import urllib.error
-import urllib.request
 
 import pytest
 
@@ -45,6 +43,7 @@ from mobe.gui.request.request_http.config import (
     _budgets,
 )
 from mobe.gui.request.request_http.server import RequestHttpServer
+from tests.shell.request_http.rebind.support import get
 
 
 def _home(tmp_path: Path, *, owner: str | None) -> Path:
@@ -68,46 +67,10 @@ def _config(
         socket_path=host.socket_path,
         owner=owner,
         actor=actor,
-        host="127.0.0.1",
-        port=0,
-        allowed_origins=(),
         allowed_hosts=("127.0.0.1", "localhost"),
         budgets=_budgets(DEFAULT_BUDGETS),
-        runtime_dir=home / "state" / "gui-http",
-        source=home,
         principal_kind="local-gui",
     )
-
-
-def _post(server: RequestHttpServer, method: str, body: dict, *, token: str | None = None):
-    headers = {"Content-Type": "application/json"}
-    headers["Authorization"] = "Bearer " + (server.token if token is None else token)
-    return urllib.request.urlopen(
-        urllib.request.Request(
-            server.endpoint + "/daemon/request/" + method,
-            data=json.dumps(body).encode(),
-            headers=headers,
-        ),
-        timeout=10,
-    )
-
-
-def _readyz(server: RequestHttpServer) -> dict:
-    request = urllib.request.Request(
-        server.endpoint + "/readyz",
-        headers={"Authorization": "Bearer " + server.token},
-    )
-    with urllib.request.urlopen(request, timeout=10) as response:
-        return json.load(response)
-
-
-def _catalog(server: RequestHttpServer) -> dict:
-    request = urllib.request.Request(
-        server.endpoint + "/daemon/request",
-        headers={"Authorization": "Bearer " + server.token},
-    )
-    with urllib.request.urlopen(request, timeout=10) as response:
-        return json.load(response)
 
 
 def test_serving_projects_the_account_surface_and_forwards_all_of_it(
@@ -227,13 +190,8 @@ def test_loopback_http_requires_the_gui_host(tmp_path):
         socket_path=home / "state" / "daemon.sock",
         owner=None,
         actor=None,
-        host="127.0.0.1",
-        port=0,
-        allowed_origins=(),
         allowed_hosts=("127.0.0.1", "localhost"),
         budgets=_budgets(DEFAULT_BUDGETS),
-        runtime_dir=home / "state" / "gui-http",
-        source=home,
         principal_kind="local-gui",
     )
     from mobe.gui.request.request_http.server import StartupRefusal
@@ -253,7 +211,7 @@ def test_serving_child_publishes_the_canonical_actor_the_session_host_compares(
     daemon catalog ``principal.owner``/``actor`` differ from the trusted
     ``(owner, canonical actor)`` pair.  The child used to publish a null actor,
     so every serving session failed there.  This case walks the exact payload
-    fields that probe reads, over the real loopback entry.
+    fields that probe reads, over the embedded HTTP app.
     """
 
     owner = "serving-owner"
@@ -271,8 +229,9 @@ def test_serving_child_publishes_the_canonical_actor_the_session_host_compares(
         )
         try:
             server.start()
-            ready = _readyz(server)
-            catalog = _catalog(server)
+            ready_status, ready = get(server, "/readyz")
+            catalog_status, catalog = get(server, "/daemon/request")
+            assert ready_status == catalog_status == 200
         finally:
             server.shutdown()
     finally:

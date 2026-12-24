@@ -62,7 +62,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import (
 
 if TYPE_CHECKING:
     from mobe.core.edge.adapters.storage.replicated_spaces.storage.blobs import BlobStore
-    from mobe.core.edge.adapters.transport.transport import KeySpace, TransportSession
+    from mobe.core.runtime.ports.interface import KeySpace, TransportSession
 
 _ABSENCE_CODES = frozenset({"unknown-blob", "unknown-space"})
 

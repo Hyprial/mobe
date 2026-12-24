@@ -37,10 +37,10 @@ from mobe.kernel import (
 
 from mobe.kernel import EffectCompleted, EffectRequest
 
-from mobe.core.edge.adapters.transport.transport import KeySpace, TransportSample
 from mobe.core.runtime.ports import ControlledTransportSession
+from mobe.core.runtime.ports.interface import KeySpace, TransportSample
 
-from mobe.core.edge.adapters.transport.transport.presence_actor import ActorOnlineTransition
+from mobe.core.runtime.ports.interface import ActorOnlineTransition
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api  import OrgFsError
 
@@ -55,10 +55,12 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary im
     ORGFS_DIRECTORY_SYNC_JITTER_RATIO)
 
 from mobe.identity import (
+    ORG_SPACE_PREFIX,
     DIRECTORY_DIR,
     directory_owner_principal,
     is_org_acl_space,
     is_org_directory_space,
+    org_from_space_name,
 )
 
 
@@ -88,6 +90,18 @@ class RuntimeDirectory:
     """
 
     _ANNOUNCE_PROTOCOL = 3
+
+    @staticmethod
+    def _catalog_org_key(name: str, *, space_id: str | None = None) -> str | None:
+        return org_from_space_name(name, space_id=space_id)
+
+    @staticmethod
+    def _acl_org_key(name: str) -> str | None:
+        return name.removesuffix("-acl") if is_org_acl_space(name) else None
+
+    @staticmethod
+    def _paired_org_key(space_id: str) -> str:
+        return f"{ORG_SPACE_PREFIX}{space_id}"
 
     @staticmethod
     def _directory_mailbox_capacity() -> int:

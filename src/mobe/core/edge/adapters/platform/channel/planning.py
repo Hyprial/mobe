@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal, Mapping
 
-from mobe.identity import AgentIdentitySnapshot, OrganizationAuthorizationLeaseV1
+from mobe.core.runtime.ports import AgentIdentitySnapshot, OrganizationAuthorizationLeaseV1
 
 
 class AdmissionDenied(ValueError):

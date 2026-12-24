@@ -83,8 +83,8 @@ class RustBinding:
     def declare_liveliness(self, key, generation):
         return Registration()
 
-    def put(self, key, payload):
-        return None
+    def put(self, key, payload, **options):
+        self.sent = (key, payload, options)
 
     def get(self, key, payload, timeout, all_replies):
         return ([(key, b"reply", "put", 99)], [])
@@ -178,3 +178,14 @@ def test_queries_and_close_share_contract(native):
     assert native.get_liveliness("demo/live")[0].kind == "liveliness"
 
     native.close(deadline=1.0)
+
+
+def test_rust_put_hands_the_end_time_to_the_binding_only_when_given(native):
+    if native.implementation != "rust":
+        pytest.skip("the Python transport keeps the end time itself")
+
+    native.put("demo/key", b"plain")
+    assert native._native.sent == ("demo/key", b"plain", {})
+
+    native.put("demo/key", b"bounded", deadline=12.5)
+    assert native._native.sent == ("demo/key", b"bounded", {"deadline": 12.5})

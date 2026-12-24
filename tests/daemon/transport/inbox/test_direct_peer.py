@@ -318,6 +318,34 @@ def test_human_dm_does_not_consult_legacy_agent_delivery(people, monkeypatch, ot
     assert (row["messageId"], row["from"], row["to"]) == (expected, ALICE, BOB)
 
 
+def test_direct_user_send_reports_content_refusal_without_queuing(people, monkeypatch):
+    from tests.daemon.conversations.user_target.user_target_support import operator_send
+
+    first, second = people
+    inbox = first._inbox
+    submit = inbox.submit
+    generation = inbox.generation
+    with monkeypatch.context() as patch:
+        patch.setattr(inbox, "submit", lambda item, **kwargs: submit(
+            replace(item, summary=7), **kwargs,
+        ))
+        refused = operator_send(first, BOB, "content-refusal", sender=ALICE)
+
+    delivery, = refused["deliveries"]
+    assert refused["ok"] is False
+    assert (delivery["accepted"], delivery["queued"], delivery["code"]) == (
+        False, False, "INBOX_CONTENT_INVALID",
+    )
+    assert not inbox.outbox_items()
+    assert not second._inbox.pending_messages(BOB)
+    assert inbox.generation == generation
+    retried = operator_send(first, BOB, "content-refusal", sender=ALICE)
+    assert retried["ok"] is True
+    assert retried["messageId"] == refused["messageId"]
+    pending, = inbox.outbox_items()
+    assert pending.message.message_id == retried["messageId"]
+
+
 def test_missing_current_binding_never_calls_push(people):
     from mobe.kernel import DaemonRequestError, ipc_errors
     from tests.daemon.conversations.user_target.user_target_support import operator_send

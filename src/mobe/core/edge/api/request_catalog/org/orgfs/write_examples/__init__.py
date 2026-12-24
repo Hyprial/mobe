@@ -15,7 +15,13 @@ from .values import WRITE_OBSERVATIONS
 __all__ = ["ORGFS_WRITE_EXAMPLES"]
 
 _EMPTY_GAPS = {
-    "orgfs.create": "A successful create returns the complete new SpaceInfo; a blank name is refused.",
+    "orgfs.create": (
+        "A successful request returns the complete new SpaceInfo. The request accepts only a name, "
+        "not a space ID; repeating it with the same name allocates a new UUID. A blank name is refused. "
+        "When org.create retries its internally reserved UUID, it can continue a complete local space "
+        "only if the name and verified owner match, returning the original creation time. "
+        "Deleted, purging, or locally departed spaces are not reused."
+    ),
     "orgfs.import": "The file reader refuses an empty local file; admitted bytes return a blob NodeInfo.",
     "orgfs.mkdir": "Even an empty new directory returns its NodeInfo; absence is not a successful result.",
     "orgfs.remove": "A successful removal returns ok=true; missing targets and the root are refused.",

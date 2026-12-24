@@ -19,12 +19,12 @@ from mobe.identity import (
     read_identity_snapshot,
     read_settings_identity as read_settings_identity,
     read_settings_identity_metadata as read_settings_identity_metadata,
-    resolve_node_owner as resolve_node_owner,
     resolve_node_user_id,
     settings_path,
     write_settings_identity as write_settings_identity,
     write_settings_owner as write_settings_owner,
 )
+from mobe.kernel import resolve_node_owner as resolve_node_owner
 from mobe.kernel import (
     DELIVERABLE_TARGET_KINDS as DELIVERABLE_TARGET_KINDS,
     classify_target_identity as classify_target_identity,

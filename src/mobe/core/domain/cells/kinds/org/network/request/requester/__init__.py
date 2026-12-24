@@ -24,6 +24,23 @@
 #   ciphertext, address or issuer, and the answer carries nothing else.
 # - A rate limit, a closed or expired request and an ended login keep their own
 #   codes: they are answers, not failures, and the caller acts on the code.
+# - Earlier request (2026-12-23, invite replaces the earlier request): a
+#   mailbox holds one open join request per device.  When a second invitation
+#   is pasted before the first is finished, the service answers with the reply
+#   of the first one.  A decrypted reply whose grant mark is well formed and
+#   names another invitation is that case and nothing else: the mark decides,
+#   what follows it is neither decoded nor checked, the approval is never
+#   used, the saved request id is forgotten so that the next try posts a new
+#   request, and the caller gets REQUEST_PENDING with earlierRequest and a
+#   wait of a little over a minute.  A missing or malformed mark, or nothing
+#   after it, stays INVITE_INVALID.  The daemon does not sleep through that
+#   wait: it is longer than the internal wait, which handles up to 5 s.
+# - Invitation selection and redemption use the same scope lock. A saved
+#   attempt without a request ID can still be waiting for a post receipt or
+#   for the earlier-request follow-up. A terminal outcome ends the attempt;
+#   an earlier link selected again starts a fresh attempt unless it joined.
+#   An unmarked attempt predating the scope counts as earlier. A marked
+#   attempt absent from the scope may be a selection interrupted between writes.
 """Resume an authenticated mailbox request and redeem its device-bound reply locally."""
 
 from __future__ import annotations
@@ -33,6 +50,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import json
 from pathlib import Path
+import re
 import secrets
 import time
 from typing import Any
@@ -64,11 +82,14 @@ _PORT_ERRORS = {
 }
 _TIMEOUT_TOLERANCE_S = 0.05
 _TIMEOUT_DETAILS = frozenset({"timeout", "identity-busy"})
+EARLIER_REQUEST_RETRY_MS = 65_000
+_GRANT_MARK = re.compile(r"([A-Za-z0-9_-]{22}):.", re.DOTALL)
 
 
 def _error(code: str, data: dict | None = None) -> DaemonRequestError:
     messages = {
         ipc_errors.IDENTITY_UNBOUND: "sign in again to the mailbox deployment",
+        ipc_errors.INVITE_SUPERSEDED: "已改用新的邀请链接",
         "INVITE_WITHDRAWN": "The invitation was withdrawn. Ask the organization owner for a new link.",
     }
     return DaemonRequestError(code, messages.get(code, "organization membership request could not complete"), data)
@@ -76,6 +97,21 @@ def _error(code: str, data: dict | None = None) -> DaemonRequestError:
 
 def _delay(value: object) -> int:
     return value if type(value) is int and value > 0 else 5000
+
+
+def _earlier_request_mark(payload: object, proof: InvitationProof) -> bool:
+    """Whether a reply without this invitation's grant prefix carries another invitation's.
+
+    A grant mark is the version, a 22-character nonce and a colon.  Another
+    version, no nonce, a malformed nonce or nothing after the mark is not the
+    mark of another invitation; that reply stays INVITE_INVALID.
+    """
+
+    version = proof.grant_prefix[:len(proof.grant_prefix) - len(proof.nonce) - 1]
+    if not isinstance(payload, str) or not payload.startswith(version):
+        return False
+    mark = _GRANT_MARK.match(payload.removeprefix(version))
+    return mark is not None and mark[1] != proof.nonce
 
 
 def _remove(path: Path) -> None:
@@ -197,15 +233,18 @@ class MailboxRequester:
             if address.issuer != identity[0]:
                 raise _error(ipc_errors.IDENTITY_CONFLICT)
             key = validate_nodekey(self._run("derive-key", self.derive_key, address.authority_server_public))
-            local_id = _digest(ADDRESS_V2_SCHEME, address.issuer, identity[1], address.mailbox_id, address.org_id,
+            scope_id = _digest(ADDRESS_V2_SCHEME, address.issuer, identity[1], address.mailbox_id, address.org_id,
                                address.authority_server_public, key)
-            if invitation:
-                local_id = _digest("invite-v4", local_id, invitation.code)
-            path = _root(self.home) / "outgoing" / (local_id + ".json")
+            local_id = _digest("invite-v4", scope_id, invitation.code) if invitation else scope_id
+            outgoing = _root(self.home) / "outgoing"
+            path = outgoing / (local_id + ".json")
+            lock_id = f"invitation-{scope_id}" if invitation else scope_id
             resume_id = None
             while True:
                 try:
-                    with mailbox_space_lock(self.home, local_id):
+                    with mailbox_space_lock(self.home, lock_id):
+                        if invitation:
+                            self._select_invitation(outgoing / f"{lock_id}.scope", path, invitation, identity, key, resume_id)
                         return self._resume(path, address, identity, key, invitation, resume_id)
                 except DaemonRequestError as pending:
                     if not invitation or not wait or pending.code != ipc_errors.REQUEST_PENDING:
@@ -228,6 +267,35 @@ class MailboxRequester:
             if code == ipc_errors.RATE_LIMITED:
                 raise _error(ipc_errors.RATE_LIMITED, {"retryAfterMs": _delay(getattr(error, "retry_after_ms", None))}) from None
             raise _error(_PORT_ERRORS.get(code, ipc_errors.SERVICE_UNAVAILABLE)) from None
+
+    def _select_invitation(
+        self, scope: Path, attempt: Path, invitation: AccountInvitation, identity: tuple,
+        key: str, resume_id: str | None,
+    ) -> None:
+        self._check_identity(identity)
+        now = int(time.time() * 1000)
+        if invitation.expires_at_ms <= now:
+            raise _error("INVITE_EXPIRED")
+        saved = _read_json(scope) or {"current": attempt.stem, "seen": {}}
+        current = saved["current"]
+        seen = {link: expiry for link, expiry in saved["seen"].items() if expiry > now}
+        old = _read_json(attempt) if current != attempt.stem else None
+        if current != attempt.stem and (attempt.stem in seen or (old is not None and not old.get("scoped"))):
+            seen[attempt.stem] = invitation.expires_at_ms
+            active = _read_json(attempt.with_name(f"{current}.json"))
+            if resume_id or (active is not None and (current in seen or "joined" in active)):
+                if seen != saved["seen"]:
+                    _write_json(scope, {**saved, "seen": seen})
+                raise _error(ipc_errors.INVITE_SUPERSEDED)
+            if old is not None and "joined" not in old:
+                _remove(attempt)
+        if not attempt.exists() and resume_id is None:
+            nonce = invitation.nonce(identity[1], identity[2], key)
+            _write_json(attempt, {"nonce": nonce, "scoped": True})
+        seen[attempt.stem] = invitation.expires_at_ms
+        selected = {"current": attempt.stem, "seen": seen}
+        if selected != saved:
+            _write_json(scope, selected)
 
     def _check_identity(self, expected: tuple) -> None:
         if self.principal() != expected:
@@ -260,8 +328,13 @@ class MailboxRequester:
             state = {"nonce": nonce}
             _write_json(path, state)
         if "requestId" not in state:
-            receipt = self._run("mailbox-post", self.mailbox.post_request, address.mailbox_id,
-                                device_public_key=key, nonce=state["nonce"])
+            try:
+                receipt = self._run("mailbox-post", self.mailbox.post_request, address.mailbox_id,
+                                    device_public_key=key, nonce=state["nonce"])
+            except MailboxClosedError:
+                if invitation:
+                    _remove(path)
+                raise
             self._check_identity(identity)
             if receipt.mailbox_id != address.mailbox_id or not receipt.request_id:
                 raise _error(ipc_errors.SERVICE_UNAVAILABLE)
@@ -340,7 +413,17 @@ class MailboxRequester:
                     return result
             if invitation:
                 proof = InvitationProof(invitation.nonce(identity[1], identity[2], key), invitation.expires_at_ms)
-                if not isinstance(payload, str) or not payload.startswith(proof.grant_prefix):
+                if not isinstance(payload, str):
+                    _remove(path)
+                    raise _error("INVITE_INVALID")
+                if _earlier_request_mark(payload, proof):
+                    self._check_identity(identity)
+                    request_id = state["requestId"]
+                    _write_json(path, {"nonce": state["nonce"]})
+                    raise _error(ipc_errors.REQUEST_PENDING, {
+                        "requestId": request_id, "retryAfterMs": EARLIER_REQUEST_RETRY_MS, "earlierRequest": True,
+                    })
+                if not payload.startswith(proof.grant_prefix):
                     _remove(path)
                     raise _error("INVITE_INVALID")
                 payload = payload.removeprefix(proof.grant_prefix)
@@ -358,9 +441,12 @@ class MailboxRequester:
             self._check_identity(identity)
             result = self.join(payload)
         except DaemonRequestError as error:
-            if error.code == "INVITE_WITHDRAWN" and not invitation:
+            if error.code == "INVITE_WITHDRAWN" or (
+                invitation and error.code in {"INVITE_EXPIRED", ipc_errors.REQUEST_EXPIRED}
+            ):
                 _remove(path)
-                raise _error(ipc_errors.REQUEST_EXPIRED) from error
+                if error.code == "INVITE_WITHDRAWN" and not invitation:
+                    raise _error(ipc_errors.REQUEST_EXPIRED) from error
             raise
         except Exception as error:
             if getattr(error, "code", None) in {"MAILBOX_BOX_EXPIRED", "INVITE_EXPIRED", ipc_errors.REQUEST_EXPIRED}:

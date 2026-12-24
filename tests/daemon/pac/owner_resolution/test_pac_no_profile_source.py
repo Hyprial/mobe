@@ -15,7 +15,7 @@ import pytest
 
 from mobe.core.domain.pac.contracts import principals
 from mobe.core.domain.pac.contracts.principals import resolve_owner
-from mobe.identity import PAC_OWNER_AMBIGUOUS, PAC_OWNER_UNRESOLVED, PacError
+from mobe.error.pac import PAC_OWNER_AMBIGUOUS, PAC_OWNER_UNRESOLVED, PacError
 from mobe.core.domain.cells.kinds.agent.registry._core import AgentRegistry
 
 MACHINE = "test-node"

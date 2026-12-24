@@ -3,7 +3,7 @@
 import pytest
 
 from mobe.core.domain.pac.graphs.authority.expansion import prepare_expansion
-from mobe.identity import PAC_EXPANSION_INVALID, PacError
+from mobe.error.pac import PAC_EXPANSION_INVALID, PacError
 
 from .support import PLANNER, parent_graph
 from tests.support.pac import TIER_LAUNCHES

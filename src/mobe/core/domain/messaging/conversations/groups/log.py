@@ -337,7 +337,10 @@ class GroupLog:
             return GroupRead(entries, pending, overlays, state=fold_group(entries))
         if root_only or any(entry.system for entry in entries):
             raise RecordUnavailable("invalid-group-association")
-        metadata = [json.loads(value) for value in links]
+        try:
+            metadata = [json.loads(value) for value in links]
+        except (ValueError, RecursionError) as error:
+            raise RecordUnavailable("invalid-group-association") from error
         if any(type(row["createdAtMs"]) is not int or row["createdAtMs"] < 0
                or not isinstance(row["title"], str) or not row["title"].strip() for row in metadata):
             raise RecordUnavailable("invalid-group-association")

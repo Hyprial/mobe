@@ -77,6 +77,7 @@ class OriginClaimResult:
 
     claimed_ids: tuple[str, ...]
     claim_seq: int | None
+    new_claim_ids: tuple[str, ...] = ()
 
 
 __all__ = [

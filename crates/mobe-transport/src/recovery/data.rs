@@ -69,6 +69,10 @@ struct Reopen {
     generation: u64,
 }
 
+pub(crate) fn still_before(end: Instant) -> TransportResult<()> {
+    remaining(end).map(drop)
+}
+
 impl SessionOwner {
     pub(super) fn lock_wait_deadline(&self) -> TransportResult<Instant> {
         let timeout = f64::from_bits(self.shared.lock_wait_seconds.load(Ordering::Relaxed));
@@ -223,6 +227,30 @@ impl SessionOwner {
 
     pub fn put(&self, key: &str, payload: &[u8]) -> TransportResult<()> {
         self.with_session(None, |session, _, _| session.put(key, payload))
+    }
+
+    /// [`Self::send_before`], and `Timeout` when the send ended after `end`. That
+    /// leaves the outcome open: a send that had already started may still go out.
+    pub fn put_before(&self, key: &str, payload: &[u8], end: Instant) -> TransportResult<()> {
+        self.send_before(key, payload, end)?;
+        still_before(end)
+    }
+
+    /// Put with an end time. The last check stands directly before the native
+    /// send, so nothing starts after `end`.
+    pub(crate) fn send_before(
+        &self,
+        key: &str,
+        payload: &[u8],
+        end: Instant,
+    ) -> TransportResult<()> {
+        let wait = end
+            .saturating_duration_since(Instant::now())
+            .min(DEFAULT_LOCK_WAIT);
+        self.with_session(wait, |session, _, _| {
+            remaining(end)?;
+            session.put(key, payload)
+        })
     }
 
     pub fn get(

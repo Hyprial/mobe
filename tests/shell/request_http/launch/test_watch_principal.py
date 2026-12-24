@@ -66,7 +66,7 @@ def test_a_bootstrap_to_serving_ping_rebinds_with_a_new_bearer(tmp_path, monkeyp
         seen.append(value)
         stop.set()
 
-    server = RequestHttpServer(config, request_once=first, listen=False, on_rebound=on_rebound)
+    server = RequestHttpServer(config, request_once=first, on_rebound=on_rebound)
     server.start()
     old = server.token
     app = server.asgi_app()

@@ -284,7 +284,11 @@ def _failure(
             if failure_code == ORG_STORAGE_UNAVAILABLE:
                 data["nextSteps"] = ["mobe daemon restart"]
                 return services.CliError(
-                    failure_code, "repair the storage and restart the daemon to recover the default organization", data,
+                    failure_code,
+                    "repair the storage and restart the daemon to recover the default organization. "
+                    "To find a refused replica, run `mobe log --event orgfs.space`, then "
+                    "`mobe org fs purge run <uuid>` if the local copy is no longer needed",
+                    data,
                 )
             if (
                 isinstance(failure_code, str)

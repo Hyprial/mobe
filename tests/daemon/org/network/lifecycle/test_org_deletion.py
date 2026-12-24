@@ -22,6 +22,7 @@ from mobe.core.domain.cells.kinds.org.network.directory import (
     OrgFsDirectoryStore,
 )
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.domain.cells.kinds.org.network.state import begin_org_create
 from mobe.core.domain.cells.kinds.org.network.state import read_left_orgs
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, write_device_record
@@ -88,7 +89,7 @@ def _service(
             rpc=membership_rpc,
             own_address=defaults.get("read_own_address"),
         )
-    return OrgNetworkService(
+    return make_org_network_service(
         fs=runtime.facade,
         home=home,
         node_id=node_id,

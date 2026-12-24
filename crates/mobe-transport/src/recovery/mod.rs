@@ -13,6 +13,7 @@ mod close;
 mod data;
 mod replay;
 
+pub(crate) use data::still_before;
 use data::ForegroundRebuild;
 
 const INITIAL_SESSION_GENERATION: u64 = 1;

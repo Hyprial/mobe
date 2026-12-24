@@ -323,7 +323,7 @@ class _IpcDispatchMixin:
             "forwarding": self._forwarding_status_json(),
         }
 
-    def _ipc_worker_channel_request(self, params) -> Any:
+    def dispatch_worker_relay(self, params: Mapping[str, Any]) -> Any:
         from mobe.kernel import WorkerBinding, bound_request
 
         if set(params) != {"actor", "sessionRef", "daemonEpoch", "request"}:

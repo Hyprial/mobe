@@ -1,4 +1,4 @@
-"""Real isolated daemon + real HTTP process for the ``conversations.*`` reads.
+"""Embedded HTTP dispatch to a real isolated daemon for ``conversations.*`` reads.
 
 ``conversations.list`` / ``conversations.history`` are HTTP exposed with the
 ``threads.*`` owner-user selector: the host injects ``from=user:<owner>`` and

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import threading
 from types import SimpleNamespace
+from tests.support.org_keys.service import OrgNetworkApp
 
 import pytest
 
@@ -129,6 +130,8 @@ def test_ipc_actor_wire_complete_three_proxy_exchanges(
     from mobe.core.edge.services.tailnet import TailnetService
 
     app = SimpleNamespace(
+        _attach_org_peers=OrgNetworkApp._attach_org_peers,
+        _removal_journal=OrgNetworkApp._removal_journal,
         mobe_home=tmp_path, node_id="node", owner="owner",
         _require_orgfs_runtime=lambda: SimpleNamespace(facade=object()),
         _start_forwarding_supervisor=lambda: None,

@@ -96,7 +96,7 @@ from mobe.identity import (
 )
 
 from mobe.core.runtime.ports import (
-    InviteGrant, MembershipSnapshot, Op, Scope, TailnetError, TailnetPort,
+    InviteGrant, MembershipSnapshot, Op, RemovalJournalPort, Scope, TailnetError, TailnetPort,
 )
 from .tailnet import TailnetLifecycle
 from .tailnet.budget import JoinBudget
@@ -148,6 +148,8 @@ class OrgNetworkService(TailnetLifecycle):
         home: Path,
         node_id: str,
         owner: str,
+        attach: Callable[..., Any],
+        removals: RemovalJournalPort | None,
         store: OrgFsDirectoryStore | None = None,
         invalid_devices: InvalidDeviceQuarantine | None = None,
         policy: OrgPolicy | None = None,
@@ -206,6 +208,8 @@ class OrgNetworkService(TailnetLifecycle):
                 ),
             )
         )
+        self._attach = attach
+        self._removals = removals
         self._map_peer = map_peer
         self._unmap_peer = unmap_peer
         self._derive_client_key = derive_client_key

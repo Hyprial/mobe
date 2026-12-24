@@ -24,7 +24,7 @@ import urllib.request
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from mobe.identity import derived_proxy_environment
+from mobe.core.runtime.ports import derived_proxy_environment
 
 __all__ = ["proxy_opener", "url_opener"]
 

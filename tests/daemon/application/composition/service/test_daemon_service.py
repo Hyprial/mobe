@@ -594,7 +594,7 @@ def test_launchd_install_reloads_an_existing_background_priority_unit(
     manager.unit_path.write_text(old, encoding="utf-8")
     os.chmod(manager.unit_path, 0o644)
 
-    installed = manager.install(preserve_priority=False)
+    installed = manager.install(preserve_existing=False)
 
     assert installed.changed is True
     assert "<string>Interactive</string>" in manager.unit_path.read_text(

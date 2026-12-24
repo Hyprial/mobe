@@ -13,7 +13,7 @@ from typer.testing import CliRunner
 
 import mobe.core.domain.pac.graphs.subscription as subscription
 from mobe.core.domain.pac.views.context import node_context
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.core.domain.pac.graphs.edits import activate_graph, add_edge, add_node, create_graph
 from mobe.core.domain.pac.graphs.reactor import NullSender, PacReactor
 from mobe.core.domain.pac.storage.store import PacGraphStore

@@ -29,9 +29,9 @@ def start_failures_doctor_check(state_dir: Path) -> JsonObject | None:
               'see logs/daemon.jsonl daemon.start.failed')
     if code in _MIGRATION_CODES:
         action = {'command': 'mobe org migration-status',
-                  'description': ('Tailnet membership import refused: review each org space, then pin the '
-                                  'authority with `mobe org pin-authority <spaceId> --device <deviceId> --yes` '
-                                  'and restart the daemon.')}
+                  'description': ('Tailnet membership import refused: review each org space. Stop the '
+                                  'daemon, run `mobe org pin-authority <spaceId> --device <deviceId> --yes`, '
+                                  'then start the daemon.')}
     else:
         action = {'command': 'mobe daemon start',
                   'description': 'Read the last daemon.start.failed event, fix its cause, then start the daemon.'}

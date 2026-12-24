@@ -1,36 +1,12 @@
-# Decision record (GUI session host, PR 2b):
-# - Sessions are in memory only. A host restart ends every session; durable
-#   state stays in the daemon, so the GUI never becomes a second authority.
-# - Two cookies and one proof: the control cookie survives a refresh, the
-#   business cookie is rotated with generation and CSRF, and the view proof is
-#   held by the page, never in a cookie. A copied cookie alone is not a session.
-# - The upstream catalog is pinned per session. `mutates` and `callable` in that
-#   pinned list, not the GUI build, decide CSRF and admission.
-# - Clock and token source are injectable so the grant and rotation rules are
-#   tested without sleeping; production uses wall-clock milliseconds and
-#   32 random bytes (base64url) per token, compared in constant time.
-# - The grant is consumed under a lock that covers its re-check and the mark:
-#   the single event loop already serialises it, and the lock keeps that true
-#   if a caller ever runs off the loop.
-# - The Host and Origin rule applies to every path of the host, not only
-#   /daemon/*; the browser sends nothing the rule rejects.
-# - Decision d-gui-session-no-expiry (owner, 2026-12-21, #1649): no session ends
-#   by time. A control ends with the host process or with a logout; a business
-#   session also ends when a refresh or an authority change retires it. Only the
-#   launch grant has a clock. expiresAt is a required v1 field, so it is answered
-#   as NEVER_EXPIRES_AT, the largest integer a JavaScript client reads exactly.
-# - The cookies are session cookies, without Max-Age. The view proof a cookie
-#   needs lives in the tab's sessionStorage, so a longer-lived cookie would be of
-#   no use, and Max-Age would only keep a dead id on disk after the host is gone.
-# - A refused session check is one JSON line on stderr (host.log under the
-#   launcher; stdout carries protocol lines only) with the time, code, status and
-#   the contract's route id. The route id is a fixed word: the request target can
-#   carry any text, so it is not logged, and neither is a header or a cookie. A
-#   log that cannot be written never changes the answer.
-"""Control and business sessions, cookies, launch-grant state and the origin rule."""
+# GUI session contract v2. A view credential owns independently authenticated
+# sessions, ordered by their last successful validation. The binding sequence
+# distinguishes eviction from invalidation on the status route. Only launch grants
+# have a time limit, and credentials stay in the host's memory.
+"""GUI sessions, launch grants and same-origin admission."""
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import os
@@ -38,23 +14,18 @@ import secrets
 import sys
 import threading
 import time
-import asyncio
+from collections import OrderedDict
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Callable, Literal, Protocol
-from urllib.parse import quote, unquote, urlsplit
-
-from mobe.kernel import ipc_errors
+from urllib.parse import urlsplit
 
 from .config import HostConfig, is_loopback_name
 from .envelope import HostFailure
 
-CONTROL_COOKIE = "mobe_gui_control"
-SESSION_COOKIE = "mobe_gui_session"
-COOKIE_PATH = "/daemon"
-NEVER_EXPIRES_AT = 2**53 - 1
-SESSION_REFUSALS = frozenset({"SESSION_REQUIRED", "GENERATION_REJECTED", "CSRF_REJECTED"})
+MAX_SESSIONS_PER_VIEW = 8
+SESSION_REFUSALS = frozenset({"SESSION_REQUIRED", "CSRF_REJECTED"})
 
 GrantStatus = Literal["ok", "invalid", "used", "expired"]
 
@@ -82,7 +53,7 @@ class SystemClock:
 
 
 def random_token() -> str:
-    """32 random bytes, base64url, as control ids, views, sessions, generations and CSRF."""
+    """32 random bytes, base64url, for credentials, generations and CSRF."""
     return secrets.token_urlsafe(32)
 
 
@@ -93,8 +64,8 @@ def equal_strings(left: str | None, right: str | None) -> bool:
     return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
 
 
-def session_required(message: str) -> HostFailure:
-    return HostFailure(401, "SESSION_REQUIRED", message)
+def session_required() -> HostFailure:
+    return HostFailure(401, "SESSION_REQUIRED", "a live GUI session is required")
 
 
 def log_session_refusal(failure: HostFailure, *, route: str, now_ms: int) -> None:
@@ -139,16 +110,14 @@ class SessionAuthority:
 
 
 @dataclass
-class ControlSession:
-    id: str
-    view: str
+class View:
+    credential: str
+    sessions: OrderedDict[str, GuiSession] = field(default_factory=OrderedDict, repr=False)
 
 
 @dataclass
 class GuiSession:
-    id: str
     phase: str
-    control_id: str
     view: str
     generation: str
     csrf: str
@@ -158,19 +127,11 @@ class GuiSession:
     http_contract_version: int
     catalog_version: str
     methods: dict[str, SessionMethod]
-    revoked: bool = False
     checked_invites: dict[str, int] = field(default_factory=dict, repr=False)
 
 
-@dataclass(frozen=True)
-class RotatedSession:
-    control: ControlSession
-    session: GuiSession
-    initial: bool
-
-
 class SessionStore:
-    """Control sessions, business sessions and the one-time launch grant."""
+    """View credentials, their sessions and the one-time launch grant."""
 
     def __init__(
         self,
@@ -181,12 +142,11 @@ class SessionStore:
     ) -> None:
         self._clock = clock or SystemClock()
         self._tokens = tokens
-        self._max_sessions = config.max_sessions
         self._launch_grant = config.launch_grant
         self._launch_ttl_ms = config.launch_ttl_ms
         self._publication_path = config.publication_path
-        self._sessions: dict[str, GuiSession] = {}
-        self._controls: dict[str, ControlSession] = {}
+        self._views: list[View] = []
+        self._binding = 0
         self._grant_used = False
         self._grant_lock = threading.Lock()
         self._launch_expires_at: int | None = (
@@ -199,8 +159,7 @@ class SessionStore:
 
     @property
     def active_count(self) -> int:
-        self.prune()
-        return len(self._sessions)
+        return sum(len(view.sessions) for view in self._views)
 
     def activate_launch_grant(self) -> int | None:
         """Start the grant clock once publication exists; ``None`` while it does not."""
@@ -225,103 +184,64 @@ class SessionStore:
             return "expired"
         return "ok"
 
-    def consume_grant(self, raw: str) -> GrantStatus:
+    def mint(self, grant: str, authority: SessionAuthority) -> tuple[GrantStatus, GuiSession | None]:
         with self._grant_lock:
-            status = self._grant_state(raw)
-            if status == "ok":
-                self._grant_used = True
-            return status
+            status = self._grant_state(grant)
+            if status != "ok":
+                return status, None
+            view = View(self._tokens())
+            session = self._issue(view, authority)
+            self._views.append(view)
+            self._grant_used = True
+            return status, session
 
-    def mint(self, authority: SessionAuthority) -> RotatedSession:
-        self.prune()
-        self._ensure_capacity()
-        control = ControlSession(id=self._tokens(), view=self._tokens())
-        self._controls[control.id] = control
-        return RotatedSession(control, self._issue(control, authority), True)
+    def refresh(self, credential: str | None, authority: SessionAuthority) -> GuiSession:
+        return self._issue(self.require_view(credential), authority)
 
-    def refresh(self, control_id: str | None, view: str | None, authority: SessionAuthority) -> RotatedSession:
-        self.prune()
-        control = self.require_control(control_id, view)
-        for session in self._sessions.values():
-            if session.control_id == control.id:
-                session.revoked = True
-        self.prune()
-        self._ensure_capacity()
-        return RotatedSession(control, self._issue(control, authority), False)
-
-    def require_control(self, control_id: str | None, view: str | None) -> ControlSession:
-        self.prune()
-        control = self._controls.get(control_id) if control_id is not None else None
-        if control is None or not equal_strings(control.view, view):
-            raise session_required("a live control session and view proof are required")
-        return control
-
-    def attach(self, control_id: str | None, session_id: str | None, view: str | None) -> GuiSession:
-        """The live business session of a proven control, for a second document; rotates nothing."""
-        control = self.require_control(control_id, view)
-        session = self.get(session_id)
-        if session is None or session.control_id != control.id:
-            raise session_required("a live business session of this control is required")
-        return session
+    def require_view(self, credential: str | None) -> View:
+        for view in self._views:
+            if equal_strings(view.credential, credential):
+                return view
+        raise session_required()
 
     def invalidate_business_sessions(self) -> None:
-        for session in self._sessions.values():
-            session.revoked = True
-        self._sessions.clear()
+        for view in self._views:
+            view.sessions.clear()
+        self._binding += 1
 
-    def is_current(
-        self, control_id: str | None, view: str | None, session_id: str | None, generation: str | None
-    ) -> bool:
-        control = self.require_control(control_id, view)
-        session = self.get(session_id)
-        return (
-            session is not None
-            and session.control_id == control.id
-            and equal_strings(session.generation, generation)
-        )
+    def status(self, credential: str | None, generation: str | None) -> dict[str, bool | str]:
+        view = self.require_view(credential)
+        if self._current(view, generation) is not None:
+            return {"current": True}
+        if generation is not None and generation.startswith(f"{self._binding}."):
+            return {"current": False, "reason": "evicted"}
+        return {"current": False}
 
-    def get(self, session_id: str | None) -> GuiSession | None:
-        self.prune()
-        if session_id is None:
+    def _current(self, view: View, generation: str | None, *, touch: bool = True) -> GuiSession | None:
+        if generation is None or (session := view.sessions.get(generation)) is None:
             return None
-        session = self._sessions.get(session_id)
-        return session if session is not None and not session.revoked else None
+        if touch:
+            view.sessions.move_to_end(generation)
+        return session
 
-    def validate(self, session_id: str | None, view: str | None, generation: str | None) -> GuiSession:
-        session = self.get(session_id)
-        if session is None or not equal_strings(session.view, view):
-            raise session_required("a live business session and view proof are required")
-        if not equal_strings(session.generation, generation):
-            raise HostFailure(403, "GENERATION_REJECTED", "the request generation is no longer current")
+    def validate(self, credential: str | None, generation: str | None, *, touch: bool = True) -> GuiSession:
+        view = self.require_view(credential)
+        session = self._current(view, generation, touch=touch)
+        if session is None:
+            raise session_required()
         return session
 
     def csrf_matches(self, session: GuiSession, candidate: str | None) -> bool:
         return equal_strings(session.csrf, candidate)
 
-    def revoke(self, session_id: str, *, include_control: bool = False) -> None:
-        session = self._sessions.get(session_id)
-        if session is None:
-            return
-        session.revoked = True
-        if include_control:
-            self._controls.pop(session.control_id, None)
-        del self._sessions[session_id]
+    def revoke_view(self, session: GuiSession) -> None:
+        self._views.remove(self.require_view(session.view))
 
-    def prune(self) -> None:
-        for key in [k for k, s in self._sessions.items() if s.revoked]:
-            del self._sessions[key]
-
-    def _ensure_capacity(self) -> None:
-        if len(self._sessions) >= self._max_sessions:
-            raise HostFailure(429, "SESSION_CAPACITY", "the host session capacity is exhausted")
-
-    def _issue(self, control: ControlSession, authority: SessionAuthority) -> GuiSession:
+    def _issue(self, view: View, authority: SessionAuthority) -> GuiSession:
         session = GuiSession(
-            id=self._tokens(),
             phase=authority.phase,
-            control_id=control.id,
-            view=control.view,
-            generation=self._tokens(),
+            view=view.credential,
+            generation=f"{self._binding}.{self._tokens()}",
             csrf=self._tokens(),
             catalog_digest=authority.catalog_digest,
             declaration_digest=authority.declaration_digest,
@@ -330,53 +250,10 @@ class SessionStore:
             catalog_version=authority.catalog_version,
             methods={method.name: method for method in authority.methods},
         )
-        self._sessions[session.id] = session
+        if len(view.sessions) == MAX_SESSIONS_PER_VIEW:
+            view.sessions.popitem(last=False)
+        view.sessions[session.generation] = session
         return session
-
-
-def parse_cookies(header: str | None) -> dict[str, str]:
-    """First value wins; unnamed or empty parts are ignored; bad encoding is a 400."""
-    values: dict[str, str] = {}
-    if not header:
-        return values
-    for part in header.split(";"):
-        index = part.find("=")
-        if index <= 0:
-            continue
-        name, encoded = part[:index].strip(), part[index + 1 :].strip()
-        if not name or not encoded or name in values:
-            continue
-        values[name] = _decode_cookie(encoded)
-    return values
-
-
-def _decode_cookie(encoded: str) -> str:
-    malformed = HostFailure(400, ipc_errors.INVALID_REQUEST, "a cookie value is not valid encoding")
-    index = encoded.find("%")
-    while index != -1:
-        digits = encoded[index + 1 : index + 3]
-        if len(digits) != 2 or any(c not in "0123456789abcdefABCDEF" for c in digits):
-            raise malformed
-        index = encoded.find("%", index + 3)
-    try:
-        return unquote(encoded, errors="strict")
-    except UnicodeDecodeError:
-        raise malformed from None
-
-
-def _cookie(name: str, value: str) -> str:
-    return f"{name}={quote(value, safe='')}; Path={COOKIE_PATH}; HttpOnly; SameSite=Strict"
-
-
-def session_cookies(rotated: RotatedSession) -> tuple[str, str]:
-    return _cookie(CONTROL_COOKIE, rotated.control.id), _cookie(SESSION_COOKIE, rotated.session.id)
-
-
-def expire_cookies() -> tuple[str, str]:
-    def expired(name: str) -> str:
-        return f"{name}=; Path={COOKIE_PATH}; Max-Age=0; HttpOnly; SameSite=Strict"
-
-    return expired(CONTROL_COOKIE), expired(SESSION_COOKIE)
 
 
 def require_same_origin(

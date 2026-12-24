@@ -31,17 +31,17 @@
     "workflow"
   ],
   "counts": {
-    "nodes": 289,
-    "rootInclusiveNodes": 290,
-    "leaves": 229,
-    "groups": 60,
-    "groupsIncludingRoot": 61,
+    "nodes": 293,
+    "rootInclusiveNodes": 294,
+    "leaves": 232,
+    "groups": 61,
+    "groupsIncludingRoot": 62,
     "executableGroups": 4,
-    "entries": 233,
+    "entries": 236,
     "hiddenNodes": 6,
     "directHiddenNodes": 3,
     "hiddenEntries": 4,
-    "visibleEntries": 229,
+    "visibleEntries": 232,
     "rootParams": 0
   },
   "commands": [
@@ -5909,6 +5909,197 @@
       ]
     },
     {
+      "path": "agent org",
+      "family": "agent",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Manage where an Agent is listed.",
+      "params": []
+    },
+    {
+      "path": "agent org ls",
+      "family": "agent",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.agent.org",
+      "help": "Show whether the Agent is listed in each joined organization.",
+      "params": [
+        {
+          "opts": [
+            "agent"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Agent name or ID.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "agent org remove",
+      "family": "agent",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.agent.org",
+      "help": "Remove the Agent from an organization's list.",
+      "params": [
+        {
+          "opts": [
+            "agent"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Agent name or ID.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "org"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Organization name or spaceId.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "agent org add",
+      "family": "agent",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.agent.org",
+      "help": "Put the Agent back in an organization's list.",
+      "params": [
+        {
+          "opts": [
+            "agent"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Agent name or ID.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "org"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Organization name or spaceId.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
       "path": "agent model",
       "family": "agent",
       "kind": "group",
@@ -9416,7 +9607,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.org.authority",
-      "help": "Pin the import authority for an org whose membership table does not exist yet.\n\nWorks with the daemon stopped or running: it reads the local directory rows\nand writes only `forwarding.tailnet.authorities[<spaceId>]` in settings.json.\nRefuses with MEMBERSHIP_ALREADY_INITIALIZED once the sidecar table exists\n(then `mobe org repin` is the tool). Restart the daemon afterwards; start\nthe pinned authority device first.",
+      "help": "Pin the import authority for an org whose membership table does not exist yet.\n\nStop the daemon first. This command holds daemon state ownership from\npreview through confirmation and writes the selected authority setting.\nAcquiring ownership may create `daemon.lock` if it is absent.\nUse `mobe org repin` once the membership table exists. Start the daemon\non the pinned authority device first.",
       "params": [
         {
           "opts": [
@@ -9518,7 +9709,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.org.authority",
-      "help": "Per org space: pin, receipt state, accepted/rejected/dropped rows and last sidecar error (offline).",
+      "help": "Read local OrgFS membership migration status with the daemon running or stopped.",
       "params": [
         {
           "opts": [
@@ -13278,7 +13469,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.fs.commands",
-      "help": "Manage the read-only checkout projection.",
+      "help": "Manage the read-only checkout projection.\n\nThe checkout only shows the space. Files you change or add in it are\nreplaced or removed by the space's content. To change content, use\n`mobe org fs write` or `mobe org fs import`.",
       "params": [
         {
           "opts": [

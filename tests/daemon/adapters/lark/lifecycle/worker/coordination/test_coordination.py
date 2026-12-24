@@ -35,7 +35,7 @@ def test_worker_main_reconnect_storm_hanging_history_is_single_flight_and_stale(
         blocked.wait()
         return ReconcileReport(1, 0, 0, 0, 0)
 
-    seam = _worker_main_callback_seam(monkeypatch, tmp_path, hanging)
+    seam = _worker_main_callback_seam(monkeypatch, tmp_path, hanging, reconcile_timeout=0.02)
     try:
         seam.stream.callbacks["on_ready"]()
         for _ in range(20):
@@ -434,7 +434,7 @@ def test_coordinator_names_a_base_exception_that_bypasses_the_sweep_wrapper(
     coordinator = lark_worker.ReconnectSweepCoordinator(
         name="base-exception",
         reconcile=raising,
-        timeout=0.5,
+        timeout=5.0,
         health=health,
         report=emitted.append,
     )

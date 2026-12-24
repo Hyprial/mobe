@@ -10,8 +10,8 @@
 #   allowlist; cookies, Authorization, Origin and Host never do. The response is
 #   streamed unchanged except hop-by-hop headers, Set-Cookie and
 #   Access-Control-* (a conforming host emits no CORS header). The path is the
-#   normalised one the host already judged, with dot segments resolved, and a
-#   control character in it or in the query is a 400 before anything leaves.
+#   original one admitted by the host. A control character in it or in the
+#   query is a 400 before anything leaves.
 # - The path must start with "/" (2026-11-16, found in review). An HTTP parser
 #   accepts request targets such as "*@other-host/x"; appended to the origin
 #   that reads as userinfo plus another host, which made the relay reachable
@@ -37,17 +37,22 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import AsyncExitStack, suppress
 from http.cookiejar import DefaultCookiePolicy
-from typing import Any, Callable, Mapping
+from typing import Any, Callable
 from urllib.parse import urlsplit
 
 import httpx
+from fastapi import Request, Response, WebSocket
+from starlette.responses import StreamingResponse
+from starlette.types import Receive, Scope, Send
+from starlette.websockets import WebSocketDisconnect
 from websockets.asyncio.client import connect as connect_websocket
 from websockets.exceptions import WebSocketException
 
 from mobe.kernel import ipc_errors
 
-from ..envelope import HostFailure, Receive, Request, Send, failure_reply, new_request_id, send_reply
+from ..envelope import HostFailure, raw_query, single_header
 
 FORWARDED_REQUEST_HEADERS = (
     "accept",
@@ -150,96 +155,109 @@ class LiveUpstream:
             raise refusal
         return target
 
-    async def relay_http(self, request: Request, path: str, send: Send) -> None:
-        """Stream one GET or HEAD answer from the dev server, or a host envelope."""
-        head = request.method == "HEAD"
-        started = False
-        try:
-            url = self._target(path, request.query)
-            headers = {name: value for name in FORWARDED_REQUEST_HEADERS if (value := request.header(name)) is not None}
-            async with self._client.stream(request.method, url, headers=headers) as response:
-                if not 100 <= response.status_code <= 599:
-                    raise HostFailure(502, "UPSTREAM_INVALID_RESPONSE", "the development GUI server answered with an invalid status")
-                named = {
-                    token.strip().lower()
-                    for value in response.headers.get_list("connection")
-                    for token in value.split(",")
-                    if token.strip()
-                }
-                pairs = [
-                    (name.lower().encode("latin-1"), value.encode("latin-1"))
-                    for name, value in response.headers.multi_items()
-                    if name.lower() not in DROPPED_RESPONSE_HEADERS
-                    and name.lower() not in named
-                    and not name.lower().startswith("access-control-")
-                ]
-                started = True
-                await send({"type": "http.response.start", "status": response.status_code, "headers": pairs})
-                if not head:
-                    async for chunk in response.aiter_raw():
-                        await send({"type": "http.response.body", "body": chunk, "more_body": True})
-                await send({"type": "http.response.body", "body": b""})
-        except HostFailure as failure:
-            await send_reply(send, failure_reply(new_request_id(), failure), include_body=not head)
-        except (httpx.HTTPError, OSError):
-            if started:
-                raise
-            failure = _unavailable("the development GUI server is not reachable")
-            await send_reply(send, failure_reply(new_request_id(), failure), include_body=not head)
+    def relay_http(self, request: Request, path: str) -> Response:
+        url = self._target(path, raw_query(request.scope))
+        headers = {
+            name: value for name in FORWARDED_REQUEST_HEADERS
+            if (value := single_header(request.headers, name)) is not None
+        }
+        return _LiveResponse(self._client, request.method, url, headers)
 
-    async def relay_websocket(self, scope: Mapping[str, Any], path: str, receive: Receive, send: Send) -> None:
+    async def relay_websocket(self, socket: WebSocket, path: str) -> None:
         """Relay one WebSocket (Vite HMR) frame for frame; close before accept on any refusal."""
-        first = await receive()
-        if first["type"] != "websocket.connect":
+        if (await socket.receive())["type"] != "websocket.connect":
             return
-        query = scope.get("query_string", b"").decode("latin-1")
         try:
-            url = self._target(path, query).replace("http://", "ws://", 1)
+            url = self._target(path, raw_query(socket.scope)).replace("http://", "ws://", 1)
         except HostFailure:
-            await send({"type": "websocket.close", "code": CLOSE_POLICY})
+            await close_websocket(socket, CLOSE_POLICY)
             return
         try:
             async with self._connect(
                 url,
-                subprotocols=list(scope.get("subprotocols") or ()) or None,
+                subprotocols=list(socket.scope.get("subprotocols") or ()) or None,
                 origin=self._origin,
                 proxy=None,
                 open_timeout=UPSTREAM_CONNECT_SECONDS,
             ) as remote:
-                await send({"type": "websocket.accept", "subprotocol": remote.subprotocol})
-                await self._pump(remote, receive, send)
-        except (WebSocketException, OSError, TimeoutError):
-            await _close(send, CLOSE_INTERNAL)
+                await socket.accept(subprotocol=remote.subprotocol)
+                await self._pump(remote, socket)
+        except (WebSocketException, WebSocketDisconnect, OSError, TimeoutError):
+            await close_websocket(socket, CLOSE_INTERNAL)
 
-    async def _pump(self, remote: Any, receive: Receive, send: Send) -> None:
-        down = asyncio.create_task(_downstream(remote, send))
-        up = asyncio.create_task(_upstream(remote, receive))
-        done, pending = await asyncio.wait({down, up}, return_when=asyncio.FIRST_COMPLETED)
-        for task in pending:
-            task.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
-        for task in done:
-            task.result()
-        if down in done:
-            code = remote.close_code
-            await _close(send, CLOSE_NORMAL if code is None or code == 1005 else CLOSE_INTERNAL if code in UNSENDABLE_CLOSE_CODES else code)
+    async def _pump(self, remote: Any, socket: WebSocket) -> None:
+        down = asyncio.create_task(_downstream(remote, socket))
+        up = asyncio.create_task(_upstream(remote, socket))
+        try:
+            done, _ = await asyncio.wait({down, up}, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
+            if down in done:
+                code = remote.close_code
+                await close_websocket(socket, CLOSE_NORMAL if code is None or code == 1005 else CLOSE_INTERNAL if code in UNSENDABLE_CLOSE_CODES else code)
+        finally:
+            down.cancel()
+            up.cancel()
+            await asyncio.gather(down, up, return_exceptions=True)
 
 
-async def _downstream(remote: Any, send: Send) -> None:
+class _LiveResponse(Response):
+    """Own the Vite response until the framework finishes forwarding it."""
+
+    def __init__(self, client: httpx.AsyncClient, method: str, url: str, headers: dict[str, str]) -> None:
+        super().__init__()
+        self.client = client
+        self.method = method
+        self.url = url
+        self.upstream_headers = headers
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async with AsyncExitStack() as cleanup:
+            try:
+                upstream = await cleanup.enter_async_context(
+                    self.client.stream(self.method, self.url, headers=self.upstream_headers)
+                )
+            except (httpx.HTTPError, OSError):
+                raise _unavailable("the development GUI server is not reachable") from None
+            if not 100 <= upstream.status_code <= 599:
+                raise HostFailure(502, "UPSTREAM_INVALID_RESPONSE", "the development GUI server answered with an invalid status")
+            named = {
+                token.strip().lower()
+                for value in upstream.headers.get_list("connection")
+                for token in value.split(",")
+                if token.strip()
+            }
+            response: Response
+            if self.method == "HEAD":
+                response = Response(status_code=upstream.status_code)
+            else:
+                response = StreamingResponse(upstream.aiter_raw(), status_code=upstream.status_code)
+            response.raw_headers = [
+                (name.lower().encode("latin-1"), value.encode("latin-1"))
+                for name, value in upstream.headers.multi_items()
+                if name.lower() not in DROPPED_RESPONSE_HEADERS
+                and name.lower() not in named
+                and not name.lower().startswith("access-control-")
+            ]
+            await response(scope, receive, send)
+
+
+async def _downstream(remote: Any, socket: WebSocket) -> None:
     try:
         async for message in remote:
-            key = "text" if isinstance(message, str) else "bytes"
-            await send({"type": "websocket.send", key: message})
+            if isinstance(message, str):
+                await socket.send_text(message)
+            else:
+                await socket.send_bytes(message)
     except WebSocketException:
         return
 
 
-async def _upstream(remote: Any, receive: Receive) -> None:
-    while True:
-        message = await receive()
-        if message["type"] != "websocket.receive":
-            return
-        payload = message.get("text") if message.get("text") is not None else message.get("bytes")
+async def _upstream(remote: Any, socket: WebSocket) -> None:
+    while (message := await socket.receive())["type"] == "websocket.receive":
+        payload = message.get("text")
+        if payload is None:
+            payload = message.get("bytes")
         if payload is None:
             continue
         try:
@@ -248,8 +266,7 @@ async def _upstream(remote: Any, receive: Receive) -> None:
             return
 
 
-async def _close(send: Send, code: int) -> None:
-    try:
-        await send({"type": "websocket.close", "code": code})
-    except (RuntimeError, OSError):
-        return
+async def close_websocket(socket: WebSocket, code: int) -> None:
+    """Close the browser side; a connection that is already gone needs no answer."""
+    with suppress(WebSocketDisconnect, RuntimeError, OSError):
+        await socket.close(code=code)

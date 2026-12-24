@@ -26,7 +26,11 @@ from threading import Lock
 import time
 from typing import Any
 
-from mobe.identity import MailboxCapabilityMissing, MailboxClosedError, MailboxError, MailboxNotFound, MailboxUnauthorized
+from mobe.core.domain.cells.kinds.user.interface import (
+    MailboxCapabilityMissing,
+    MailboxUnauthorized,
+)
+from mobe.identity import MailboxClosedError, MailboxError, MailboxNotFound
 from mobe.kernel import FileLockBusy, ipc_errors
 from ..ports import LocalMailbox, RequestMailboxPorts, mailbox_failure_cause
 from ..store import (

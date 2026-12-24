@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.domain.cells.kinds.org.network.state import clear_left_org, read_left_orgs
 from mobe.core.edge.adapters.storage.replicated_spaces.composition import directory as directory_composition
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
@@ -221,7 +221,7 @@ def _leave_org(home, monkeypatch) -> None:
         sidecar.membership_request("roster-fetch", {"tailnetId": directory.space_id})
         discarded = []
         leave_store = _LeaveStore(("group-left",))
-        service = OrgNetworkService(
+        service = make_org_network_service(
             fs=fs,
             home=home,
             node_id="node-reader",

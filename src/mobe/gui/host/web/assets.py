@@ -4,9 +4,9 @@
 #   every file hash were checked at start and only files the manifest names are
 #   served, from the bytes read at that moment, so a change after start cannot
 #   reach a browser.
-# - The path is taken raw and decoded once; control characters, backslashes and
-#   dot segments (also after decoding) are a 400, anything that resolves outside
-#   the root is a 404. A missing path with a file extension is a 404, one
+# - The host rejects backslashes and dot segments before routing. The raw asset
+#   path is decoded once and control characters are a 400. A resolved path
+#   outside the root is a 404. A missing path with a file extension is a 404, one
 #   without is the SPA fallback to index.html.
 # - A percent escape that is not valid UTF-8 is a 400 like any other malformed
 #   target. A name or directory that starts with a dot is never served (404, no
@@ -35,10 +35,12 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import unquote
 
+from fastapi import Response
+
 from mobe.kernel import ipc_errors
 
 from ...install import resources
-from ..envelope import HostFailure, Reply, failure_reply, new_request_id
+from ..envelope import HostFailure
 from .devtools import is_tool_path
 
 IMMUTABLE = "public, max-age=31536000, immutable"
@@ -93,22 +95,18 @@ class AssetTree:
         found = self._locate(relative)
         return found[1] if found is not None else None
 
-    def serve(self, path: str, *, head: bool) -> Reply:
-        request_id = new_request_id()
-        try:
-            relative = self._relative(path)
-        except HostFailure as failure:
-            return failure_reply(request_id, failure)
+    def serve(self, path: str, *, head: bool) -> Response:
+        relative = self._relative(path)
         if any(segment.startswith(".") for segment in relative.split("/")):
-            return failure_reply(request_id, HostFailure(404, "NOT_FOUND", "not found"))
+            raise HostFailure(404, "NOT_FOUND", "not found")
         tool = is_tool_path(relative)
         found = None if tool and not self._dev_tools else self._find(relative)
         if found is None:
             if tool or "." in PurePosixPath(relative).name:
-                return failure_reply(request_id, HostFailure(404, "NOT_FOUND", "not found"))
+                raise HostFailure(404, "NOT_FOUND", "not found")
             relative, found = "index.html", self._find("index.html")
             if found is None:
-                return failure_reply(request_id, HostFailure(404, "NOT_FOUND", "not found"))
+                raise HostFailure(404, "NOT_FOUND", "not found")
         return self._reply(relative, found)
 
     @staticmethod
@@ -119,12 +117,7 @@ class AssetTree:
             decoded = unquote(path, errors="strict") if "%" in path else path
         except UnicodeDecodeError:
             raise HostFailure(400, ipc_errors.INVALID_REQUEST, "request target is not a valid origin-form URL") from None
-        segments = decoded.split("/")
-        if (
-            "\\" in decoded
-            or any(ord(c) < 0x20 or ord(c) == 0x7F for c in decoded)
-            or any(segment in ("..", ".") for segment in segments)
-        ):
+        if any(ord(c) < 0x20 or ord(c) == 0x7F for c in decoded):
             raise HostFailure(400, ipc_errors.INVALID_REQUEST, "request target is not a valid origin-form URL")
         return decoded.lstrip("/") or "index.html"
 
@@ -148,16 +141,14 @@ class AssetTree:
             return None
 
     @staticmethod
-    def _reply(relative: str, body: bytes) -> Reply:
+    def _reply(relative: str, body: bytes) -> Response:
         name = PurePosixPath(relative).name
         media = mimetypes.guess_type(name)[0] or "application/octet-stream"
         if media.startswith("text/") or media in TEXT_TYPES:
             media += "; charset=utf-8"
         immutable = relative.startswith("assets/") and name != "index.html"
-        headers = (
-            ("content-type", media),
-            ("x-content-type-options", "nosniff"),
-            ("cache-control", IMMUTABLE if immutable else "no-store"),
-            ("content-length", str(len(body))),
-        )
-        return Reply(200, headers, body)
+        return Response(body, headers={
+            "content-type": media,
+            "x-content-type-options": "nosniff",
+            "cache-control": IMMUTABLE if immutable else "no-store",
+        })

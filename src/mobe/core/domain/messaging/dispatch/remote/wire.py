@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from time import monotonic
 from uuid import uuid4
 
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.core.runtime.ports.interface import KeySpace
 from mobe.kernel import parse_agent_uri
 
@@ -120,7 +120,7 @@ class RemoteWire:
                 if pending and not pending[1]:
                     pending[1].append(value)
                     pending[0].set()
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             return
 
     def receive(self, sample):
@@ -142,7 +142,7 @@ class RemoteWire:
                 request["method"], str
             ):
                 return
-        except (KeyError, ValueError, TypeError):
+        except (KeyError, ValueError, TypeError, RecursionError):
             return
         with self.lock:
             if self.closed or not self.slots.acquire(blocking=False):

@@ -11,6 +11,9 @@
  *   closes it and starts the existing bridge flow. The editable device name below the button is optional.
  * - Push one same-document history entry in the opening gesture, never during effect setup. System Back closes
  *   the scanner through popstate. Close and success go back only while the scanner still owns the current entry.
+ * - #2401: going back finishes later. A tap before that opens the scanner at once on the entry being left, and
+ *   the return then pushes its own entry. Only one return is ever pending, so closing again never leaves the page,
+ *   and a return that never arrives leaves the button working.
  */
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../components/primitives';
@@ -86,6 +89,12 @@ export interface MobileScanPairingProps {
 
 let scanSequence = 0;
 
+function pushScanEntry(): string {
+  const marker = `${performance.timeOrigin}:${++scanSequence}`;
+  window.history.pushState({ ...window.history.state, mobePairingScan: marker }, '');
+  return marker;
+}
+
 export function MobileScanPairing({
   camera,
   busy,
@@ -101,16 +110,20 @@ export function MobileScanPairing({
 
   useEffect(() => {
     const onPopState = () => {
+      const returned = returning.current;
       returning.current = false;
-      if (entry.current !== null && window.history.state?.mobePairingScan !== entry.current) {
-        entry.current = null;
-        setScanning(false);
+      if (entry.current === null || window.history.state?.mobePairingScan === entry.current) return;
+      if (returned) {
+        entry.current = pushScanEntry();
+        return;
       }
+      entry.current = null;
+      setScanning(false);
     };
     window.addEventListener('popstate', onPopState);
     return () => {
       window.removeEventListener('popstate', onPopState);
-      if (entry.current !== null && window.history.state?.mobePairingScan === entry.current) {
+      if (entry.current !== null && !returning.current && window.history.state?.mobePairingScan === entry.current) {
         window.history.back();
       }
       entry.current = null;
@@ -118,10 +131,8 @@ export function MobileScanPairing({
   }, []);
 
   const openScanner = () => {
-    if (entry.current !== null || returning.current) return;
-    const marker = `${performance.timeOrigin}:${++scanSequence}`;
-    window.history.pushState({ ...window.history.state, mobePairingScan: marker }, '');
-    entry.current = marker;
+    if (entry.current !== null) return;
+    entry.current = (returning.current ? window.history.state?.mobePairingScan : undefined) ?? pushScanEntry();
     setScanning(true);
   };
 
@@ -129,7 +140,7 @@ export function MobileScanPairing({
     const marker = entry.current;
     entry.current = null;
     setScanning(false);
-    if (marker !== null && window.history.state?.mobePairingScan === marker) {
+    if (marker !== null && !returning.current && window.history.state?.mobePairingScan === marker) {
       returning.current = true;
       window.history.back();
     }

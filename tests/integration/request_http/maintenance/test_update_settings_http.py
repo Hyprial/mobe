@@ -3,11 +3,13 @@
 import json
 
 from mobe.core.app import updates
+from mobe.gui.request.request_http import server as request_server
 from tests.integration.request_http.conftest import DaemonProcess, running_http
 from tests.support.upgrade_channel import wheel_name
 
 
-def test_script_preferences_over_http(isolation):
+def test_script_preferences_over_http(isolation, monkeypatch):
+    monkeypatch.setattr(request_server, "__version__", "2.0")
     metadata = isolation.root / "mobe-2.0.dist-info"
     metadata.mkdir()
     (metadata / "METADATA").write_text("Metadata-Version: 2.1\nName: mobe\nVersion: 2.0\n")

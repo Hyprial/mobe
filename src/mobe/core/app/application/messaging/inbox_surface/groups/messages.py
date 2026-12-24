@@ -71,7 +71,15 @@ from mobe.core.domain.messaging.conversations.groups import (
     GroupState,
     ReplyTo,
 )
-from mobe.core.domain.messaging.interface import ENTRY_MAX_BYTES, BlockOverlays, FeedReplyUnavailable
+from mobe.core.domain.messaging.interface import (
+    ENTRY_MAX_BYTES,
+    BlockOverlays,
+    DeliveryLifecycle,
+    FeedReplyUnavailable,
+    InboxContentInvalid,
+    InboxMessage,
+    validate_message_content,
+)
 from mobe.kernel import DaemonRequestError, ipc_errors, reply_message_id
 
 from .delivery import ROW_GROUP_MESSAGE, deliver_written
@@ -121,12 +129,39 @@ def _replied(entries: tuple[GroupEntry, ...], message_id: str) -> GroupEntry | N
     )
 
 
+def _local_entry_line(entry: GroupEntry) -> str:
+    try:
+        validate_message_content(InboxMessage(
+            message_id=entry.entry_id,
+            conversation_id=entry.conversation_id,
+            sender=entry.from_address if entry.from_address is not None else entry.sender,
+            recipient=entry.conversation_id,
+            payload=entry.body,
+            intent=entry.intent if entry.intent is not None else "request",
+            lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
+            created_at_ms=entry.created_at_ms,
+            summary=entry.summary,
+        ))
+    except InboxContentInvalid as error:
+        raise DaemonRequestError(error.code, str(error)) from None
+    try:
+        json.dumps(entry.to_json(), ensure_ascii=False).encode("utf-8")
+        line = entry.to_line()
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        raise DaemonRequestError(ipc_errors.INBOX_CONTENT_INVALID, "group entry cannot be encoded") from None
+    if GroupEntry.from_line(line) is None:
+        raise DaemonRequestError(ipc_errors.INBOX_CONTENT_INVALID, "group entry has invalid content")
+    return line
+
+
 def append_message(
     app: Any, log: GroupLog, entry: GroupEntry, *, feed_block_id: str | None = None,
+    validate_local: bool = False,
 ) -> GroupEntry:
     """Append one message entry and deliver it; the entry as the document now holds it."""
 
-    if len(entry.to_line().encode("utf-8")) > ENTRY_MAX_BYTES:
+    line = _local_entry_line(entry) if validate_local else entry.to_line()
+    if len(line.encode("utf-8")) > ENTRY_MAX_BYTES:
         raise _invalid("the message is too large for the group document")
     try:
         read = _write_read(log, entry.conversation_id, [entry], feed_block_id=feed_block_id)
@@ -237,14 +272,14 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
                      overlays=read.overlays,
                      sender=sender, text=text, summary=summary, reply_to=reply_to,
                      mentions=mentions, kind=block.get("kind", "message"), tags=tuple(block.get("tags", ())))
-    append_message(app, log, entry, feed_block_id=feed_block_id)
+    append_message(app, log, entry, feed_block_id=feed_block_id, validate_local=True)
     return _send_answer(sender, operation_id, group_id, entry_id, duplicate=False)
 
 
 def _row_group_message(row: Any) -> str | None:
     try:
         payload = json.loads(row.payload)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return None
     value = payload.get(ROW_GROUP_MESSAGE) if isinstance(payload, dict) else None
     return value if isinstance(value, str) and value else None
@@ -318,7 +353,7 @@ def reply_in_group(
                      overlays=read.overlays,
                      sender=sender, text=text, summary=summary, reply_to=replied,
                      mentions=resolved_mentions)
-    return append_message(app, log, entry)
+    return append_message(app, log, entry, validate_local=True)
 
 
 def group_reply_answer(row_id: str, entry: GroupEntry, acknowledged: Any) -> dict[str, Any]:

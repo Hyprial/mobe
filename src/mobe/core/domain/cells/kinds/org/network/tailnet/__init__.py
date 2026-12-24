@@ -17,11 +17,9 @@
 #   ACL-resume paths route through TailnetPort.join with root or inherited
 #   sub-space bindings while preserving join budgets, durable token consume
 #   ordering, and attach-backed peer mapping + redial.
-# - 2026-12-13, tailnet-module-unification slice 3: retired _detach_tailnet,
-#   RemovalJournal, and forwarding.membership.revoke; local org leave uses
-#   TailnetLeavePort and member/device removal uses explicit callback-free
-#   TailnetRevokePort stages (prepare_revoke -> OrgFS -> commit_revoke ->
-#   owner cell projection -> mark_revoke_projected).
+# - Local org leave uses TailnetLeavePort. RemovalJournalPort tracks removal
+#   across OrgFS changes, device revocation through TailnetRevokePort, and
+#   owner cell projection. Recovery resumes the same operation.
 # - 2026-12-13, tailnet-module-unification slice 4: retired _tailnet_raw_call
 #   and _tailnet_call; deletion, authority, binding, and policy route through
 #   TailnetStatusPort, TailnetLeavePort, and TailnetDestroyPort.
@@ -30,7 +28,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from mobe.core.edge.services.forwarding.membership import attach
 from mobe.core.runtime.ports import (
     AllLocal,
     AuthoritySeed,
@@ -296,7 +293,7 @@ class TailnetLifecycle:
 
         reader = peers_reader if peers_reader is not None else self._tailnet_candidates
         try:
-            return attach(
+            return self._attach(
                 target,
                 peers=reader,
                 map_peer=lambda peer, address: self._require_map_peer()(peer, address),
@@ -333,8 +330,15 @@ class TailnetLifecycle:
         except OrgFsError:
             return None
 
+    def _removal_log(self):
+        if self._removals is None:
+            from ..service import OrgNetworkError
+
+            raise OrgNetworkError("MEMBERSHIP_NOT_INITIALIZED", "Tailnet sidecar unavailable.")
+        return self._removals
+
     def _pending_self_leave_owners(self, tailnet_id):
-        return self._tailnet_port().pending_self_leaves(
+        return self._removal_log().pending_self_leaves(
             self._bind_scope(Scope(local_scope_id=tailnet_id))
         )
 
@@ -511,8 +515,10 @@ class TailnetLifecycle:
             seat_fence_pending=bool(rows),
         )
 
+        log = self._removal_log()
+
         def prepare(request):
-            return port.prepare_revoke(
+            return log.prepare_revoke(
                 target,
                 request,
                 confirmed=True if process_leave else confirmed,
@@ -544,7 +550,7 @@ class TailnetLifecycle:
                             "REMOVAL_CONFIRMATION_STALE",
                             "Removal confirmation is stale or incomplete; re-run preview and confirm its exact targets.",
                         )
-                    projected = port.mark_revoke_projected(
+                    projected = log.mark_revoke_projected(
                         target,
                         plan,
                         seat_snapshot=ack_seat,
@@ -569,7 +575,7 @@ class TailnetLifecycle:
                         raise OrgNetworkError("REMOVAL_CONFIRMATION_STALE", "Seat removal changed while settling invitations.")
                 upper()
             upper_receipt = "preserved" if plan.selected_device_ids is not None else "committed"
-            receipt = port.commit_revoke(
+            receipt = log.commit_revoke(
                 target,
                 plan,
                 upper_receipt=upper_receipt,
@@ -592,7 +598,7 @@ class TailnetLifecycle:
                         "REMOVAL_CONFIRMATION_STALE",
                         "Removal confirmation is stale or incomplete; re-run preview and confirm its exact targets.",
                     )
-                receipt = port.mark_revoke_projected(
+                receipt = log.mark_revoke_projected(
                     target,
                     receipt,
                     seat_snapshot=ack_seat,

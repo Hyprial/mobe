@@ -6,8 +6,8 @@ from dataclasses import asdict, dataclass
 import json
 from pathlib import Path
 
-from mobe.identity import PacError
-from mobe.identity import parse_principal
+from mobe.error.pac import PacError
+from mobe.core.domain.pac import parse_principal
 
 CAPABILITY_VALUES = (
     "agent-home", "see-actors", "send-to", "tool-surface",

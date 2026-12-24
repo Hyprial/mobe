@@ -65,7 +65,8 @@ def driver(monkeypatch):
 
 
 @pytest.fixture
-def repository(tmp_path):
+def repository(tmp_path, monkeypatch):
+    monkeypatch.setenv('GITHUB_ACTIONS', 'true')
     return Repository(tmp_path / 'remote')
 
 

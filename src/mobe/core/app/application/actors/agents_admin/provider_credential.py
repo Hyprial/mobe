@@ -37,9 +37,9 @@ from mobe.identity import (
     AgentError,
     AgentHomeError,
     AgentSecretStore,
-    NativeCredentialError,
     install_native_credential_set,
 )
+from mobe.core.runtime.ports import NativeCredentialError
 from mobe.kernel import DaemonRequestError, atomic_json_write, ipc_errors
 
 _DEFAULT_FILE = "provider-default.json"

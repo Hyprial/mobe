@@ -1,4 +1,4 @@
-"""``RequestHttpServer(listen=False)``: the dispatch served in-process, no listener.
+"""Request HTTP dispatch over the in-process ASGI application.
 
 Decision: spike-2822-in-process-asgi-20261119, B1 of 2822.  The real ``build_app``
 and its middleware are driven by ``httpx.ASGITransport`` (helpers in
@@ -11,44 +11,33 @@ under the same application object and publishes through ``on_rebound`` only.
 
 from __future__ import annotations
 
-import json
-import os
 import socket
 from typing import Any
 
 import pytest
 
-from mobe.gui.request.request_http import serve
-from mobe.gui.request.request_http.server import RequestHttpServer
 from tests.shell.request_http.launch.support import (
     ACTOR,
     CALLS,
-    daemon_pair,
     embedded,
-    over_socket,
     status_of,
     tree,
 )
-from tests.shell.request_http.rebind.support import OWNER, Gate, gui_config, with_owner
+from tests.shell.request_http.rebind.support import OWNER, Gate, with_owner
 
 
 def test_start_binds_no_socket_and_writes_no_file(tmp_path, monkeypatch) -> None:
     def refuse(*args: Any, **kwargs: Any) -> None:
         raise AssertionError("a listener-free server must not bind a socket")
 
-    def refuse_listener_start() -> None:
-        raise AssertionError("a listener-free server must not start a listener thread")
-
     server, _, _ = embedded(tmp_path)
     before = tree(tmp_path)
     monkeypatch.setattr(socket.socket, "bind", refuse)
-    monkeypatch.setattr(server, "_start_uvicorn", refuse_listener_start)
     server.start()
     try:
         assert server.asgi_app() is server.asgi_app()
-        assert server.token and server._uvicorn is None and server._thread is None
+        assert server.token
         assert tree(tmp_path) == before
-        assert not gui_config(tmp_path).runtime_dir.exists()
     finally:
         server.shutdown()
     assert tree(tmp_path) == before
@@ -56,7 +45,7 @@ def test_start_binds_no_socket_and_writes_no_file(tmp_path, monkeypatch) -> None
 
 def test_a_seeded_runtime_directory_is_untouched(tmp_path) -> None:
     server, daemon, gate = embedded(tmp_path)
-    runtime = gui_config(tmp_path).runtime_dir
+    runtime = tmp_path / "http"
     runtime.mkdir(parents=True)
     foreign = {"server.json": b'{"token":"foreign"}', "server.lock": b"foreign-lock"}
     for name, content in foreign.items():
@@ -73,19 +62,13 @@ def test_a_seeded_runtime_directory_is_untouched(tmp_path) -> None:
         assert (runtime / name).stat().st_mtime_ns == stamps[name]
 
 
-def test_the_answers_are_the_listener_answers(tmp_path) -> None:
+def test_the_embedded_app_serves_ready_catalog_and_method(tmp_path) -> None:
     server, _, _ = embedded(tmp_path / "e")
     server.start()
-    _, gate = daemon_pair(tmp_path / "r")
-    real = RequestHttpServer(gui_config(tmp_path / "r", owner=OWNER), request_once=gate)
-    real.start()
     try:
         in_process = [status_of(server.asgi_app(), m, p, server.token, b) for m, p, b in CALLS]
-        through_socket = [over_socket(real, m, p, b) for m, p, b in CALLS]
     finally:
-        real.shutdown()
         server.shutdown()
-    assert in_process == through_socket
     assert [status for status, _ in in_process] == [200, 200, 200]
     assert in_process[2][1]["result"] == {
         "ok": True,
@@ -164,30 +147,3 @@ def test_the_asgi_application_exists_only_after_start(tmp_path) -> None:
         assert server.asgi_app() is not None
     finally:
         server.shutdown()
-
-
-def test_serve_refuses_a_local_gui_config_file(tmp_path, capfd) -> None:
-    home = tmp_path / "home"
-    state = home / "state"
-    state.mkdir(parents=True)
-    document = {
-        "schemaVersion": 1,
-        "backend": {"kind": "local-daemon", "socket": str(state / "daemon.sock")},
-        "principal": {"kind": "local-gui", "owner": None, "actor": None},
-        "listen": {"host": "127.0.0.1", "port": 0},
-        "runtime": {"dir": str(tmp_path / "http")},
-        "home": str(home),
-        "stateDir": str(state),
-    }
-    path = tmp_path / "gui.json"
-    descriptor = os.open(path, os.O_CREAT | os.O_WRONLY, 0o600)
-    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-        json.dump(document, stream)
-    before = tree(tmp_path)
-
-    assert serve(path) == 2
-
-    report = json.loads(capfd.readouterr().err.strip().splitlines()[-1])
-    assert report["ok"] is False and report["code"] == "CONFIG_INVALID"
-    assert "GUI host" in report["message"]
-    assert tree(tmp_path) == before

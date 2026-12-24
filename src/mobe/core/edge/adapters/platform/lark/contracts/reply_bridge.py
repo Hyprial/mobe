@@ -118,7 +118,7 @@ def _delivery(message: _ReplyMessage) -> HarnessDelivery | None:
         return None
     try:
         body = json.loads(message.payload)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
         return None
     if not isinstance(body, dict):
         return None

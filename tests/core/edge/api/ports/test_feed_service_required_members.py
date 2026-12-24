@@ -10,6 +10,9 @@ _REQUIRED = [
     ("feed.blocks.publish", "publish_feed_block"),
     ("feed.blocks.list", "dispatch_feed_request"),
     ("service.list", "dispatch_service_connect"),
+    ("service.grant", "dispatch_service_grants"),
+    ("service.revoke", "dispatch_service_grants"),
+    ("service.grants", "dispatch_service_grants"),
 ]
 
 

@@ -54,6 +54,7 @@
 from __future__ import annotations
 
 import os
+import stat
 from collections import OrderedDict
 from collections.abc import Callable
 from pathlib import Path
@@ -94,12 +95,16 @@ from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import (
     SPACE_FILE,
     check_space_json,
     document_paths,
+    has_document_payload,
+    has_tree_payload,
     is_space_directory_name,
     space_directory_kind,
     space_json_bytes,
     temp_path,
     unsupported,
 )
+
+from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
 
 _Logger = Callable[..., None]
 _ADMISSION_FILE = "admission.json"
@@ -163,6 +168,9 @@ class FileStateStore:
         self._ops = ops
         self._logger = logger
         self._scans = _ScanCache()
+        self._catalog_preview: dict[str, bytes | None] | None = None
+        self._complete_preview = False
+        self._catalog_redo: Batch | None = None
         self._closed = False
         self._broken: str | None = None
 
@@ -189,6 +197,151 @@ class FileStateStore:
         store._recover()
         return store
 
+    @classmethod
+    def open_kept_join(cls, path: Path, *, logger: _Logger | None = None) -> FileStateStore:
+        """Open a replica for inspection without repairing tails or applying pending writes."""
+
+        return cls.open_catalog_preview(path, logger=logger, require_docs=True)
+
+    @classmethod
+    def open_catalog_preview(
+        cls, path: Path, *, logger: _Logger | None = None, require_docs: bool = False,
+        require_complete: bool = False,
+    ) -> FileStateStore:
+        store = cls._open_preview(path, logger)
+        docs = path / DOCS_DIR
+        try:
+            docs_mode = docs.lstat().st_mode
+        except FileNotFoundError:
+            if require_docs:
+                raise unsupported(path.name, "invalid-directory") from None
+        else:
+            if not stat.S_ISDIR(docs_mode):
+                raise unsupported(path.name, "invalid-directory")
+        store._check_preview_file(path / _ADMISSION_FILE)
+        batch = store._preview_batch(require_complete)
+        store._complete_preview = require_complete
+        store._catalog_redo = batch if require_complete else None
+        store._catalog_preview = store._preview_catalog(batch, require_complete=require_complete)
+        return store
+
+    @classmethod
+    def _open_preview(
+        cls, path: Path, logger: _Logger | None = None, *, refusal: str | None = None,
+    ) -> FileStateStore:
+        if not path.is_dir() or path.is_symlink():
+            raise unsupported(path.name, "invalid-directory")
+        store = cls(path, FileOps(), logger)
+        pending = path / PENDING_FILE
+        for file in (path / SPACE_FILE, pending, temp_path(pending)):
+            store._check_preview_file(file)
+        if refusal is not None:
+            for file in document_paths(path, "tree"):
+                store._check_preview_file(file)
+        try:
+            check_space_json(path, store.space_id)
+        except StoreError as error:
+            if refusal != "unknown-space-json" or error.details.get("reason") != refusal:
+                raise
+        except FileNotFoundError:
+            if refusal != "owner-metadata-missing" or not has_document_payload(path):
+                raise
+        else:
+            if refusal == "unknown-space-json":
+                raise unsupported(path.name, "refusal-no-longer-matches")
+        return store
+
+    @classmethod
+    def preview_meta(cls, path: Path, *, refusal: str | None = None) -> bytes | None:
+        """Read durable metadata and its redo without opening the tree or content."""
+        store = cls._open_preview(path, refusal=refusal)
+        try:
+            return store._preview_document("meta", store._preview_batch(False))
+        finally:
+            store.close()
+
+    @classmethod
+    def preview_purge_document(cls, path: Path, doc_id: str, *, refusal: str | None = None) -> bytes | None:
+        """Read a complete catalog document without replaying or repairing it."""
+        store = cls._open_preview(path, refusal=refusal)
+        try:
+            pending = path / PENDING_FILE
+            for file in (pending, temp_path(pending)):
+                try:
+                    file.lstat()
+                except FileNotFoundError:
+                    continue
+                raise unsupported(path.name, "pending-purge-catalog")
+            for file in document_paths(path, doc_id):
+                store._check_preview_file(file)
+            return store.load(doc_id, repair_tail=False, require_complete=True)
+        finally:
+            store.close()
+
+    def _preview_document(self, doc_id: str, batch: Batch | None, *, require_complete: bool = False) -> bytes | None:
+        for file in document_paths(self._dir, doc_id):
+            self._check_preview_file(file)
+        if batch is not None:
+            validate_batch(batch)
+            if doc_id in batch.deletes:
+                return None
+        update = self.load(doc_id, repair_tail=False, require_complete=require_complete)
+        extra = [data for key, data in batch.appends if key == doc_id] if batch is not None else []
+        return merge(extra if update is None else [update, *extra])
+
+    def preview_content(self, doc_id: str) -> bytes | None:
+        """Project one content document, including durable redo, on a preview store."""
+        if self._catalog_preview is None:
+            raise RuntimeError("content preview requires a read-only store")
+        batch = self._catalog_redo if self._complete_preview else self._preview_batch(False)
+        return self._preview_document(doc_id, batch, require_complete=self._complete_preview)
+
+    def _preview_batch(self, require_complete: bool) -> Batch | None:
+        pending = self._read_pending()
+        if pending is None:
+            return None
+        if pending[1] is None and require_complete:
+            raise self._corrupt(self._dir / PENDING_FILE, CorruptStateFile("incomplete redo record"))
+        return pending[1]
+
+    def _preview_catalog(self, batch: Batch | None, *, require_complete: bool) -> dict[str, bytes | None]:
+        appends: dict[str, list[bytes]] = {doc_id: [] for doc_id in DIRECTORY_DOC_IDS}
+        if batch is not None:
+            validate_batch(batch)
+            for doc_id, update in batch.appends:
+                if not require_complete or doc_id in appends:
+                    appends.setdefault(doc_id, []).append(update)
+            if not require_complete:
+                for doc_id in batch.deletes:
+                    for file in document_paths(self._dir, doc_id):
+                        self._check_preview_file(file)
+        catalog = {}
+        for doc_id, extra in appends.items():
+            for file in document_paths(self._dir, doc_id):
+                self._check_preview_file(file)
+            update = self.load(doc_id, repair_tail=False, require_complete=require_complete)
+            merged = merge(extra if update is None else [update, *extra])
+            if doc_id in DIRECTORY_DOC_IDS:
+                catalog[doc_id] = merged
+        return catalog
+
+    def _check_preview_file(self, path: Path) -> None:
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            return
+        if not stat.S_ISREG(mode):
+            raise unsupported(self.space_id, "invalid-file-type")
+
+    def finish_kept_join(self) -> None:
+        """Replay pending writes after join confirmation and before appending new metadata."""
+
+        self._check_usable()
+        if self._catalog_preview is not None:
+            self._catalog_preview = None
+            self._scans.clear()
+            self._recover()
+
     def load_admission(self) -> bytes | None:
         self._check_usable()
         try:
@@ -197,20 +350,39 @@ class FileStateStore:
             return None
 
     def replace_admission(self, value: bytes) -> None:
-        self._check_usable()
+        self._check_writable()
         self._replace(self._dir / _ADMISSION_FILE, value, "admission")
 
-    def load(self, doc_id: str) -> bytes | None:
+    def has_tree_payload(self) -> bool:
+        return has_tree_payload(self._dir)
+
+    def has_document_payload(self) -> bool:
+        return has_document_payload(self._dir)
+
+    def load(self, doc_id: str, *, repair_tail: bool = True, require_complete: bool = False) -> bytes | None:
+        """Load the valid prefix and optionally leave a torn suffix on disk."""
+
         self._check_usable()
         require_doc_id(doc_id)
-        state_path, _delta_path = document_paths(self._dir, doc_id)
-        scan = self._scan(doc_id)
+        if self._catalog_preview is not None:
+            if doc_id in self._catalog_preview:
+                return self._catalog_preview[doc_id]
+            repair_tail = False
+        state_path, delta_path = document_paths(self._dir, doc_id)
+        scan = self._scan(doc_id, repair_tail=repair_tail and not require_complete)
+        if require_complete and scan is not None and (scan.torn or not scan.has_magic):
+            raise self._corrupt(delta_path, CorruptStateFile("incomplete delta file"))
         state = self._read_state(state_path)
         parts = [] if state is None else [state]
         return merge(parts + list(() if scan is None else scan.records))
 
+    def repair_catalog_tails(self) -> None:
+        self._check_writable()
+        for doc_id in DIRECTORY_DOC_IDS:
+            self._scan(doc_id)
+
     def commit(self, batch: Batch) -> None:
-        self._check_usable()
+        self._check_writable()
         single = len(batch.appends) == 1 and not batch.deletes
         try:
             validate_batch(batch)
@@ -242,13 +414,13 @@ class FileStateStore:
     def needs_compaction(self, doc_id: str) -> bool:
         self._check_usable()
         require_doc_id(doc_id)
-        scan = self._scan(doc_id)
+        scan = self._scan(doc_id, repair_tail=self._catalog_preview is None)
         if scan is None:
             return False
         return len(scan.records) >= COMPACTION_RECORDS or scan.payload_bytes >= COMPACTION_BYTES
 
     def compact(self, doc_id: str, state: bytes | None = None) -> None:
-        self._check_usable()
+        self._check_writable()
         require_doc_id(doc_id)
         state_path, delta_path = document_paths(self._dir, doc_id)
         scan = self._scan(doc_id)
@@ -272,7 +444,13 @@ class FileStateStore:
 
     def close(self) -> None:
         self._closed = True
+        self._catalog_preview = None
         self._scans.clear()
+
+    def _check_writable(self) -> None:
+        self._check_usable()
+        if self._catalog_preview is not None:
+            raise StateStoreBroken(f"kept join for {self.space_id} has not been confirmed")
 
     def _check_usable(self) -> None:
         if self._closed:
@@ -331,7 +509,7 @@ class FileStateStore:
         except CorruptStateFile as exc:
             raise self._corrupt(path, exc) from exc
 
-    def _scan(self, doc_id: str) -> DeltaScan | None:
+    def _scan(self, doc_id: str, *, repair_tail: bool = True) -> DeltaScan | None:
         cached = self._scans.get(doc_id)
         if cached is not None:
             return cached
@@ -345,6 +523,8 @@ class FileStateStore:
         except CorruptStateFile as exc:
             raise self._corrupt(delta_path, exc) from exc
         if scan.torn:
+            if not repair_tail:
+                return scan
             self._truncate_tail(delta_path, scan)
             self._log(
                 "warn",
@@ -466,30 +646,35 @@ class FileStateStore:
                     appends[doc_id].append(update)
         for doc_id, updates in appends.items():
             doc = Doc()
-            state = self.load(doc_id)
+            state = self.load(doc_id, repair_tail=False)
             if state:
                 apply_stored_update(doc, state)
             for update in updates:
                 apply_stored_update(doc, update)
 
-    def _recover(self) -> None:
+    def _read_pending(self) -> tuple[bytes, Batch | None] | None:
         pending = self._dir / PENDING_FILE
         try:
             raw = pending.read_bytes()
         except FileNotFoundError:
-            raw = None
-        self._ops.fsync_dir(self._dir, "space.open-fsync-dir")
+            return None
         try:
-            batch = None if raw is None else decode_batch(raw)
+            return raw, decode_batch(raw)
         except CorruptStateFile as exc:
             raise self._corrupt(pending, exc) from exc
+
+    def _recover(self) -> None:
+        pending = self._dir / PENDING_FILE
+        saved = self._read_pending()
+        self._ops.fsync_dir(self._dir, "space.open-fsync-dir")
         temporary = temp_path(pending)
-        if raw is not None or temporary.exists(follow_symlinks=False):
-            self._check_recovery_updates(batch)
+        if saved is not None or temporary.exists(follow_symlinks=False):
+            self._check_recovery_updates(saved[1] if saved is not None else None)
         if self._ops.unlink(temporary, "pending.discard"):
             self._ops.fsync_dir(self._dir, "pending.discard-fsync-dir")
-        if raw is None:
+        if saved is None:
             return
+        raw, batch = saved
         if batch is None:
             self._log("warn", "orgfs.state.batch-discarded", bytes=len(raw))
             self._remove_pending()

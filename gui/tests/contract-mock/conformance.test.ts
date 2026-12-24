@@ -10,7 +10,7 @@
  *   envelope `$defs`. A scenario without a case answers 409 with the recorded
  *   gap reason, never with another payload.
  * - Two forms agree: the Node form behind the real same-origin Python host (a child
- *   process, a real session, real cookies) and the in-browser form give equal status, envelope
+ *   process, a real session, real session headers) and the in-browser form give equal status, envelope
  *   and catalog-digest header for the same probes, for four scenarios and three
  *   override sets, and equal session and catalog documents.
  * - Red proofs: the comparator must report an altered result, an altered
@@ -328,18 +328,15 @@ async function nodeSide(selection: Selection, served: ContractTable = table): Pr
   const upstream = await startContractMockServer({ ...selection, table: served, token: TOKEN, port: 0, presets: served === table ? undefined : EMPTY_PRESETS });
   const host = await startHost(upstream.endpoint);
   const origin = host.origin;
-  let cookie = '';
   const call: Side['call'] = async (path, init = {}) => {
     const headers: Record<string, string> = { origin, ...init.headers };
-    if (cookie !== '') headers.cookie = cookie;
     return fetch(`${origin}${path}`, { method: init.method ?? 'GET', headers, body: init.body });
   };
   const opened = await call('/daemon/session', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', 'x-mobe-session-contract': '2' },
     body: JSON.stringify({ grant: GRANT }),
   });
-  cookie = opened.headers.getSetCookie().map((line) => line.split(';', 1)[0]).join('; ');
   const session = await opened.json();
   return {
     call,
@@ -355,12 +352,13 @@ async function nodeSide(selection: Selection, served: ContractTable = table): Pr
 async function browserSide(selection: Selection, served: ContractTable = table): Promise<Side> {
   const answer = createContractMockFetch(createContractMock(served, selection, served === table ? undefined : { presets: EMPTY_PRESETS }), {
     principal: PRINCIPAL,
+    launchGrant: GRANT,
   });
   const call: Side['call'] = (path, init = {}) =>
     answer(`${MOCK_ORIGIN}${path}`, { method: init.method ?? 'GET', headers: init.headers, body: init.body });
   const opened = await call('/daemon/session', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', 'x-mobe-session-contract': '2' },
     body: JSON.stringify({ grant: GRANT }),
   });
   const session = await opened.json();
@@ -450,7 +448,6 @@ describe('the two forms agree', () => {
       expect(preview.status).toBe(200);
       const { operationId, expiresAtMs } = (preview.envelope as Obj).result;
       expect(expiresAtMs).toBe((previewCase.result as Obj).expiresAtMs);
-      expect(side.session.expiresAt).toBe(Number.MAX_SAFE_INTEGER);
       const confirm = () => viaMethod(side, 'org.join.confirm', JSON.stringify({ operationId }));
       expect((await confirm()).status).toBe(200);
       expect(await confirm()).toMatchObject({
@@ -489,6 +486,43 @@ describe('the two forms agree', () => {
     expect(differences('status', await status(left), await status(right))).toEqual([]);
   }, 60_000);
 
+
+  it('keeps earlier tabs live through refresh and reports eviction and logout alike', async () => {
+    const sides = await pair({ scenario: 'success' });
+    for (const side of sides) {
+      const view = side.session.view;
+      const first = side.headers();
+      const post = (path: string, headers: Record<string, string>) => side.call(path, {
+        method: 'POST', body: '{}', headers: { 'content-type': 'application/json', ...headers },
+      });
+      const refresh = () => post('/daemon/session', { 'x-mobe-session-contract': '2', 'x-mobe-view': view });
+      const status = (headers: Record<string, string>) => post('/daemon/session/status', headers);
+      const v1 = await post('/daemon/session', { 'x-mobe-session-contract': '1', 'x-mobe-view': view });
+      expect(v1.status).toBe(409);
+      expect(await v1.json()).toMatchObject({ code: 'SESSION_CONTRACT_UNSUPPORTED',
+        message: 'The page and service are from different versions. Please update both to the same commit.' });
+      const issued = await refresh();
+      expect(issued.status).toBe(200);
+      expect(issued.headers.has('set-cookie')).toBe(false);
+      const second = await issued.json();
+      expect(second.view).toBe(view);
+      expect(second.generation).not.toBe(side.session.generation);
+      expect(second.csrf).not.toBe(side.session.csrf);
+      expect(await (await status(first)).json()).toMatchObject({ current: true });
+      const other = { 'x-mobe-view': view, 'x-mobe-generation': second.generation, 'x-mobe-csrf': second.csrf };
+      expect(await (await status(other)).json()).toMatchObject({ current: true });
+      for (let index = 0; index < 6; index += 1) expect((await refresh()).status).toBe(200);
+      expect(await (await status(first)).json()).toMatchObject({ current: true });
+      expect((await refresh()).status).toBe(200);
+      expect(await (await status(other)).json()).toMatchObject({ current: false, reason: 'evicted' });
+      expect(await (await status(first)).json()).toMatchObject({ current: true });
+      expect((await post('/daemon/session/logout', first)).status).toBe(200);
+      const revoked = await status(first);
+      expect(revoked.status).toBe(401);
+      expect(await revoked.json()).not.toHaveProperty('reason');
+      expect((await refresh()).status).toBe(401);
+    }
+  }, 60_000);
 
   it('agree on a read-only method the GUI build does not declare: the session lists it false and a call needs no CSRF', async () => {
     const synthetic = syntheticTable();

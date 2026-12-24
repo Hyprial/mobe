@@ -45,16 +45,15 @@ def install():
 
         setattr(owner, name, traced)
 
-    dispatch = HostApp._daemon
+    dispatch = HostApp._method
 
     @wraps(dispatch)
-    async def host(self, request, route):
+    async def host(self, request, method):
         start = time.time_ns()
         try:
-            return await dispatch(self, request, route)
+            return await dispatch(self, request, method)
         finally:
-            if route.method in methods:
-                record('host', route.method, start)
+            record('host', method, start)
 
     def wire_method(self, line):
         try:
@@ -62,7 +61,7 @@ def install():
         except (ValueError, AttributeError):
             return 'unknown'
 
-    HostApp._daemon = host
+    HostApp._method = host
     trace(GuiRuntimeHost, '__call__', 'ipc', lambda self, method, *a, **kw: method)
     trace(_IpcServerMixin, '_response', 'handler', wire_method)
     trace(GroupLog, 'append', 'append')

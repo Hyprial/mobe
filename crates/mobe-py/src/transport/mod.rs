@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mobe_transport::{
     EventSink, LinkCounters, QueryReply, Sink, Transport as RustTransport, TransportConfig,
@@ -26,6 +26,14 @@ const LONGEST_WAIT: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 fn bounded_wait(seconds: f64) -> Duration {
     Duration::try_from_secs_f64(seconds.max(0.0))
         .map_or(LONGEST_WAIT, |wait| wait.min(LONGEST_WAIT))
+}
+
+/// A `time.monotonic()` reading as an `Instant`. The Rust clock is read first,
+/// so a pause between the two readings can only bring the end time forward.
+fn monotonic_end(py: Python<'_>, deadline: f64) -> PyResult<Instant> {
+    let now = Instant::now();
+    let clock: f64 = py.import("time")?.call_method0("monotonic")?.extract()?;
+    Ok(now + bounded_wait(deadline - clock))
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -179,12 +187,23 @@ impl Transport {
         Ok(PyTuple::new(py, config.connect)?.unbind().into_any())
     }
 
-    fn put(&self, py: Python<'_>, key: &str, payload: &[u8]) -> PyResult<()> {
+    #[pyo3(signature = (key, payload, *, deadline = None))]
+    fn put(
+        &self,
+        py: Python<'_>,
+        key: &str,
+        payload: &[u8],
+        deadline: Option<f64>,
+    ) -> PyResult<()> {
+        let end = deadline.map(|at| monotonic_end(py, at)).transpose()?;
         let transport = Arc::clone(&self.inner);
         let key = key.to_owned();
         let payload = payload.to_vec();
-        py.detach(move || transport.put(&key, &payload))
-            .map_err(to_py_err)
+        py.detach(move || match end {
+            Some(end) => transport.put_before(&key, &payload, end),
+            None => transport.put(&key, &payload),
+        })
+        .map_err(to_py_err)
     }
 
     #[pyo3(signature = (key_expr, payload, timeout, all_replies))]

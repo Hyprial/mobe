@@ -95,7 +95,7 @@ def _handle(handler, app, params, *, trusted_message_origin=None):
     return handler(app, params)
 
 
-def _binding(suffix, handler, fields, result, optional=()):
+def _binding(suffix, handler, fields, result, optional=(), *, extra_errors=()):
     method = "agent.member." + suffix
     spec = MethodSpec(
         name=method,
@@ -109,6 +109,7 @@ def _binding(suffix, handler, fields, result, optional=()):
                 ipc_errors.CALLER_NOT_AUTHORIZED,
                 ipc_errors.STALE_SESSION,
                 ipc_errors.SESSION_SUPERSEDED,
+                *extra_errors,
             )
         ),
         mode="unary",
@@ -157,6 +158,7 @@ _BINDINGS = (
         },
         _object({**_CONFIRM, "endedAtMs": _INT, "turnCount": _INT}),
         ("status", "deliveryId"),
+        extra_errors=(ipc_errors.INBOX_CONTENT_INVALID,),
     ),
     _binding(
         "turn.refresh",

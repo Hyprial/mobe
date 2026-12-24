@@ -24,7 +24,7 @@
     <string>launchd</string>
     <key>MOBE_SERVICE_UNIT</key>
     <string>{{LABEL}}</string>
-{{PROXY_ENV}}  </dict>
+{{UV_PATH_ENV}}{{PROXY_ENV}}  </dict>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>

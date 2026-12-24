@@ -11,7 +11,8 @@ from mobe.core.runtime.harness.protocol.common import HarnessStartError
 from mobe.core.runtime.harness.runtime.launcher import HarnessLauncher
 from mobe.core.runtime.harness.worker_channel import WorkerChannel
 from mobe.error import codes
-from mobe.identity import ChildEnvironmentLaunch, ModelConnection
+from mobe.identity import ChildEnvironmentLaunch
+from mobe.core.runtime.ports import ModelConnection
 from mobe.core.runtime.agent.home.environment import (
     CompleteChildEnvironment,
     build_complete_child_environment,

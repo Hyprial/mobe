@@ -239,6 +239,8 @@ def _build_service(
 
     state_dir = getattr(app, "state_dir", None)
     service = OrgNetworkService(
+        attach=app._attach_org_peers,
+        removals=app._removal_journal(Path(app.mobe_home), tailnet) if tailnet is not None else None,
         fs=fs,
         home=Path(app.mobe_home),
         node_id=app.node_id,

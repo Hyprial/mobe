@@ -236,9 +236,14 @@ impl Transport {
     pub fn put(&self, key_expr: &str, payload: &[u8]) -> TransportResult<()> {
         keys::validate_key(key_expr, keys::Operation::Put)?;
         self.ensure_open()?;
-        let threshold_seconds = self.initial_config.put_slow_seconds;
         let started = Instant::now();
         self.owner.put(key_expr, payload)?;
+        self.report_slow_put(key_expr, started);
+        Ok(())
+    }
+
+    fn report_slow_put(&self, key_expr: &str, started: Instant) {
+        let threshold_seconds = self.initial_config.put_slow_seconds;
         let elapsed_seconds = started.elapsed().as_secs_f64();
         if elapsed_seconds > threshold_seconds {
             self.owner.emit(TransportEvent::PutSlow {
@@ -247,7 +252,16 @@ impl Transport {
                 threshold_seconds,
             });
         }
-        Ok(())
+    }
+
+    /// Put that is never sent after `end`; see [`recovery::SessionOwner::put_before`].
+    pub fn put_before(&self, key_expr: &str, payload: &[u8], end: Instant) -> TransportResult<()> {
+        keys::validate_key(key_expr, keys::Operation::Put)?;
+        self.ensure_open()?;
+        let started = Instant::now();
+        self.owner.send_before(key_expr, payload, end)?;
+        self.report_slow_put(key_expr, started);
+        recovery::still_before(end)
     }
 
     pub fn get(

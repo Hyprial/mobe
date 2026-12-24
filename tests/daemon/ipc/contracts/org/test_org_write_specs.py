@@ -98,6 +98,21 @@ def test_account_invitation_requires_an_explicit_flag_and_handles_pending():
     assert "org.request" not in pending.description
 
 
+def test_earlier_request_is_an_optional_answer_of_org_join_only():
+    join = next(e for e in ORG_JOIN_SPEC.errors if e.code == "REQUEST_PENDING").data_schema
+    request = next(e for e in METHOD_REGISTRY.get("org.request").spec.errors if e.code == "REQUEST_PENDING").data_schema
+    earlier = {"requestId": "request", "retryAfterMs": 65_000, "earlierRequest": True}
+    assert _accepts(join, earlier)
+    assert set(join["required"]) == {"requestId", "retryAfterMs"}
+    assert join["properties"]["earlierRequest"]["type"] == "boolean"
+    assert not _accepts(join, {**earlier, "earlierRequest": "yes"})
+    assert not _accepts(request, earlier)
+    served = daemon_openapi()["paths"]["/daemon/request/org.join"]["post"]["x-mobe-examples"]
+    case = next(e for e in served if e["name"] == "earlier-request")
+    assert case["kind"] == "domain-error" and case["error"]["code"] == "REQUEST_PENDING"
+    assert case["error"]["data"] == {"requestId": "AgICAgICAgICAgICAgICAg", "retryAfterMs": 65_000, "earlierRequest": True}
+
+
 def test_one_step_request_contract():
     request = METHOD_REGISTRY.get("org.request").spec
     assert request.mutates and request.audience == ("local-operator",)

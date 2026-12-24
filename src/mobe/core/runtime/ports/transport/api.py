@@ -32,7 +32,16 @@ class Registration(Protocol):
 class TransportSession(Protocol):
     """Minimal Zenoh-shaped API used outside ``mobe.transport``."""
 
-    def put(self, key: str, payload: bytes) -> None: ...
+    def put(self, key: str, payload: bytes, *, timeout: float | None = None) -> None:
+        """Publish bytes, optionally bounding admission, queuing, and the reply.
+
+        A nonpositive timeout refuses admission. The session authority fixes an
+        absolute monotonic deadline before admission and passes it to the native
+        port. A send starts at the last successful deadline check immediately
+        before the native call. No further wait may intervene. If the caller
+        receives TimeoutError, delivery is unknown.
+        """
+        ...
 
     def get_liveliness(
         self, key_expr: str, *, timeout: float = 1.0
@@ -128,7 +137,9 @@ class NativeTransport(Protocol):
 
     def link_diagnostic_counters(self) -> dict[str, int]: ...
 
-    def put(self, key: str, payload: bytes) -> None: ...
+    def put(self, key: str, payload: bytes, *, deadline: float | None = None) -> None:
+        """Publish bytes; nothing is sent after ``deadline`` on ``time.monotonic``."""
+        ...
 
     def get_liveliness(
         self, key_expr: str, *, timeout: float = 1.0

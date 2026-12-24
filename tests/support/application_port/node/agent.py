@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from mobe.core.edge.api.interface import AgentDirectory
 from mobe.kernel import MethodSpec
 
 
@@ -41,6 +42,9 @@ class FakeAgentPort:
     def agent_cell_update(self, params: Any, *, trusted_message_origin: str | None = None) -> Any:
         raise NotImplementedError("agent_cell_update")
 
+    def agent_org_listing(self, params: Any, *, listed: bool | None) -> dict[str, Any]:
+        raise NotImplementedError("agent_org_listing")
+
     def agent_destroy_preview(self, spec: MethodSpec, name: str, *, caller: str, session: str) -> dict[str, Any]:
         raise NotImplementedError("agent_destroy_preview")
 
@@ -65,4 +69,11 @@ class FakeAgentPort:
         raise NotImplementedError("renamed_agent_status")
 
 
-__all__ = ["FakeAgentPort"]
+class FakeTeleportPort:
+    """Teleport test receiver holding the agent directory it is given."""
+
+    def __init__(self, agents: AgentDirectory) -> None:
+        self.agents = agents
+
+
+__all__ = ["FakeAgentPort", "FakeTeleportPort"]

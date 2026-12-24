@@ -24,13 +24,17 @@ from mobe.kernel import EffectCompleted, EffectRequest
 
 if TYPE_CHECKING:
     from mobe.kernel import ActorHost, GenerationScheduler
-from mobe.core.edge.adapters.transport.transport.session_recovery import SessionRecoveryMixin
+from mobe.core.edge.adapters.transport.transport.session_recovery import (
+    CallbackObserved,
+    SessionRecoveryMixin,
+)
 
 
 @dataclass(frozen=True, slots=True)
 class Publish:
     key: str
     payload: bytes
+    deadline: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,12 +125,6 @@ class SessionProjection:
     stale_callbacks: int
     closed: bool
     callbacks_complete: bool = True
-
-
-@dataclass(frozen=True, slots=True)
-class CallbackObserved:
-    generation: int
-    sample: TransportSample
 
 
 @dataclass
@@ -575,7 +573,10 @@ class TransportSessionAuthority(SessionRecoveryMixin):
         category = self._category(command.payload)
         reply = _Reply(category)
         limit = 1 if category == "close" else self._capacity
+        deadline = command.payload.deadline if isinstance(command.payload, Publish) else None
         with self._guard:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("transport put expired before admission")
             self._reserve_registration(command.payload, callback)
             if (self._closing and not close_retry) or self._pending_by_category[category] >= limit:
                 self._discard_failed_registration(command.payload)
@@ -593,14 +594,18 @@ class TransportSessionAuthority(SessionRecoveryMixin):
                 self._close_command = (command, reply)
         return reply
 
-    def _wait(self, command, reply, timeout):
-        if not reply.ready.wait(timeout):
+    def _wait(self, command, reply, timeout, *, deadline=None):
+        if reply.ready.wait(timeout):
+            if reply.error is not None:
+                raise reply.error
+            if deadline is None or time.monotonic() < deadline:
+                return reply.result
+        if deadline is not None:
             raise TimeoutError(
-                f"transport operation {command.operation_id} remains accepted"
+                f"transport put {command.operation_id} timed out; outcome unknown, "
+                "a put already in native execution may still be sent"
             )
-        if reply.error is not None:
-            raise reply.error
-        return reply.result
+        raise TimeoutError(f"transport operation {command.operation_id} remains accepted")
 
     def _call(self, payload, wait=None):
         command = SessionCommand(uuid4().hex, payload)
@@ -751,7 +756,13 @@ class TransportSessionAuthority(SessionRecoveryMixin):
     def _operate(self, effect):
         payload = effect.command.payload
         if isinstance(payload, Publish):
-            self._native.put(payload.key, payload.payload)
+            put = self._native.put
+            if payload.deadline is None:
+                put(payload.key, payload.payload)
+            else:
+                if time.monotonic() >= payload.deadline:
+                    raise TimeoutError("transport put expired before native execution")
+                put(payload.key, payload.payload, deadline=payload.deadline)
         elif isinstance(payload, Query):
             errors = []
             if payload.liveliness:
@@ -815,8 +826,17 @@ class TransportSessionAuthority(SessionRecoveryMixin):
         else:
             raise TypeError("unsupported transport effect")
 
-    def put(self, key, payload):
-        return self._call(Publish(str(key), bytes(payload)))
+    def put(self, key: str, payload: bytes, *, timeout: float | None = None) -> None:
+        if timeout is None:
+            self._call(Publish(str(key), bytes(payload)))
+            return
+        timeout = min(timeout, self._timeout)
+        if not timeout > 0:
+            raise TimeoutError("transport put budget expired before admission")
+        deadline = time.monotonic() + timeout
+        command = SessionCommand(uuid4().hex, Publish(str(key), bytes(payload), deadline))
+        reply = self._admit(command)
+        self._wait(command, reply, max(0.0, deadline - time.monotonic()), deadline=deadline)
 
     def get(self, key_expr, *, timeout=3.0, errors=None, all_replies=False):
         return self._query(Query(str(key_expr), None, timeout, all_replies), errors)

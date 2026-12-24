@@ -226,6 +226,8 @@ def test_default_organization_storage_refusal_gives_repair_guidance(make_world, 
         assert result.exit_code == 1
         message = result.stderr
     assert "repair the storage and restart" in message
+    assert "mobe log --event orgfs.space" in message
+    assert "mobe org fs purge run <uuid>" in message
 
 
 def test_device_step_failure_in_completion_uses_stage_neutral_sentence(make_world):

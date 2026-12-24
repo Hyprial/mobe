@@ -3,12 +3,21 @@
 The checkout is a projection only: filesystem changes are never observed or
 written back to orgfs.  Callers drive it from the public watch stream by
 passing :class:`ChangeEvent` objects to :meth:`CheckoutManager.apply`.
+
+Windows refuses to replace or delete a file that another program has open.  Such
+a path is deferred: the pass goes on, the status file lists the path, and
+:meth:`CheckoutManager.retry_deferred` tries only the deferred paths again.
+Windows reports a file in use and a missing permission with the same error, so
+the status says that the update is deferred and does not name the cause.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
+import errno
 import json
 import os
 from pathlib import Path
@@ -17,6 +26,8 @@ import stat
 import tempfile
 import threading
 from typing import TYPE_CHECKING, Any, Final
+
+from mobe.kernel import path_is_reparse
 
 if TYPE_CHECKING:
     from mobe.core.edge.adapters.storage.replicated_spaces.api  import ChangeEvent, NodeInfo
@@ -35,6 +46,73 @@ _WINDOWS_RESERVED = {
 }
 
 
+def make_checkout_writable(root: Path) -> None:
+    """Restore removal permissions within a generated checkout without following links."""
+    try:
+        observed = root.lstat()
+    except FileNotFoundError:
+        return
+    if not stat.S_ISDIR(observed.st_mode) or path_is_reparse(observed):
+        return
+
+    def fail(error: OSError) -> None:
+        raise error
+
+    for current, directories, files in root.walk(on_error=fail):
+        current.chmod(stat.S_IMODE(current.lstat().st_mode) | stat.S_IRWXU)
+        directories[:] = [name for name in directories if not path_is_reparse((current / name).lstat())]
+        for name in files:
+            path = current / name
+            observed = path.lstat()
+            if stat.S_ISREG(observed.st_mode) and observed.st_nlink == 1 and not path_is_reparse(observed):
+                path.chmod(stat.S_IMODE(observed.st_mode) | stat.S_IRUSR | stat.S_IWUSR)
+
+
+def _is_plain_file(info: os.stat_result) -> bool:
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not path_is_reparse(info)
+
+
+_DEFERRABLE_WINDOWS_ERRORS: Final = frozenset({5, 32, 33})
+
+
+def _is_deferrable(error: BaseException) -> bool:
+    """Whether Windows refused the operation; other systems set no ``winerror``."""
+
+    return getattr(error, "winerror", None) in _DEFERRABLE_WINDOWS_ERRORS
+
+
+@contextmanager
+def _read_only_attribute_cleared(path: Path) -> Iterator[None]:
+    """Allow one replacement or deletion of a read-only checkout file on Windows.
+
+    Windows refuses both while the target file carries the read-only attribute,
+    which ``chmod(0o444)`` sets.  Other systems report no file attributes and
+    allow both, so there the file is left as it is.  A refused operation puts
+    the mode back when the path still is the same file, and always raises its
+    own error.  A file with another hard link is left alone, because the
+    attribute belongs to every name of the file; so is a reparse point.
+    """
+
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        cleared = None
+    else:
+        attributes = getattr(info, "st_file_attributes", 0)
+        cleared = info if _is_plain_file(info) and attributes & stat.FILE_ATTRIBUTE_READONLY else None
+    if cleared is not None:
+        path.chmod(stat.S_IMODE(cleared.st_mode) | stat.S_IWUSR)
+    try:
+        yield
+    except OSError:
+        if cleared is not None:
+            with suppress(OSError):
+                current = path.lstat()
+                if os.path.samestat(cleared, current) and _is_plain_file(current):
+                    path.chmod(stat.S_IMODE(cleared.st_mode))
+        raise
+
+
 @dataclass(frozen=True, slots=True)
 class _ProjectedNode:
     info: NodeInfo
@@ -46,7 +124,13 @@ class CheckoutManager:
     """Maintain one read-only checkout using injected orgfs dependencies."""
 
     def __init__(
-        self, facade: Any, blobs: Any, space_id: str, root: Path | str
+        self,
+        facade: Any,
+        blobs: Any,
+        space_id: str,
+        root: Path | str,
+        *,
+        on_deferred: Callable[[str, OSError], None] | None = None,
     ) -> None:
         self.facade = facade
         self.blobs = blobs
@@ -59,6 +143,8 @@ class CheckoutManager:
         self._lock = threading.RLock()
         self._paths_by_node: dict[str, Path] = {}
         self._unmaterialized: dict[str, dict[str, str]] = {}
+        self._deferred: set[Path] = set()
+        self._on_deferred = on_deferred
 
     def materialize(self) -> None:
         """Rebuild the complete projection and remove stale checkout entries."""
@@ -78,8 +164,36 @@ class CheckoutManager:
             self._paths_by_node = {
                 node_id: item.path for node_id, item in projected.items()
             }
-            self._write_status()
-            self._make_read_only()
+            self._deferred = {
+                path for path in self._deferred if path in expected or os.path.lexists(path)
+            }
+            self._finish(projected)
+
+    @property
+    def has_deferred(self) -> bool:
+        """Whether some path still waits for :meth:`retry_deferred`."""
+
+        return bool(self._deferred)
+
+    def retry_deferred(self) -> None:
+        """Try only the deferred paths again; every other file stays untouched."""
+
+        with self._lock:
+            if not self._deferred:
+                return
+            self._prepare_root()
+            projected = self._scan_tree()
+            by_path = {item.path: item for item in projected.values()}
+            waiting = sorted(self._deferred, key=lambda path: len(path.parts))
+            for path in reversed(waiting):
+                if path not in by_path and path != self.root / ORGFS_CHECKOUT_STATUS_FILE:
+                    if self._remove_path(path):
+                        self._remove_empty_parents(path.parent, set(by_path))
+            for path in waiting:
+                if path in by_path:
+                    self._unmaterialized.pop(by_path[path].info.node_id, None)
+                    self._materialize_node(by_path[path])
+            self._finish(projected)
 
     def reconcile(self) -> None:
         """Fully reconcile the projection, including unavailable blob retries."""
@@ -136,8 +250,7 @@ class CheckoutManager:
             self._paths_by_node = {
                 node_id: item.path for node_id, item in projected.items()
             }
-            self._write_status()
-            self._make_read_only()
+            self._finish(projected)
 
     def disable(self) -> None:
         """Remove the checkout tree without following checkout symlinks."""
@@ -148,10 +261,11 @@ class CheckoutManager:
             if self.root.is_symlink():
                 self.root.unlink()
             else:
-                self._make_writable_tree(self.root)
+                make_checkout_writable(self.root)
                 shutil.rmtree(self.root)
             self._paths_by_node.clear()
             self._unmaterialized.clear()
+            self._deferred.clear()
 
     def _prepare_root(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
@@ -220,15 +334,23 @@ class CheckoutManager:
     def _materialize_node(self, item: _ProjectedNode) -> None:
         target = self._safe_target(item.path)
         if target is None:
+            self._deferred.discard(item.path)
             self._record(item.info, item.path, "unsafe-path")
             return
         if item.uses_unsafe_name_placeholder:
             self._record(item.info, target, "unsafe-name-placeholder")
         if item.info.kind == "dir":
-            if target.exists() and not target.is_dir():
-                self._remove_path(target)
+            if target.exists() and not target.is_dir() and not self._remove_path(target):
+                return
+            if self._blocked_by_deferred_parent(target):
+                return
             target.mkdir(parents=True, exist_ok=True)
             target.chmod(0o755)
+            self._deferred.discard(target)
+            return
+        if self._blocked_by_deferred_parent(target):
+            return
+        if target.is_dir() and not self._remove_path(target):
             return
         if item.info.kind == "blob":
             try:
@@ -241,7 +363,42 @@ class CheckoutManager:
                 return
         else:
             content = self.facade.read_bytes(self.space_id, f"id:{item.info.node_id}")
-        self._atomic_write(target, bytes(content))
+        self._write_or_defer(target, bytes(content))
+
+    def _blocked_by_deferred_parent(self, target: Path) -> bool:
+        """Defer a node whose parent directory still is a file that could not be removed."""
+
+        if target.parent == self.root or target.parent.is_dir() or target.parent not in self._deferred:
+            return False
+        self._deferred.add(target)
+        return True
+
+    def _write_or_defer(self, target: Path, content: bytes) -> None:
+        try:
+            self._atomic_write(target, content)
+        except OSError as error:
+            if not _is_deferrable(error):
+                raise
+            if not self._holds(target, content):
+                self._defer(target, error)
+                return
+            if not self._set_file_read_only(target):
+                return
+        self._deferred.discard(target)
+
+    @staticmethod
+    def _holds(target: Path, content: bytes) -> bool:
+        try:
+            return target.read_bytes() == content
+        except OSError:
+            return False
+
+    def _defer(self, path: Path, error: OSError) -> None:
+        if path in self._deferred:
+            return
+        self._deferred.add(path)
+        if self._on_deferred is not None:
+            self._on_deferred(path.relative_to(self.root).as_posix(), error)
 
     def _atomic_write(self, target: Path, content: bytes) -> None:
         safe = self._safe_target(target)
@@ -262,9 +419,21 @@ class CheckoutManager:
                 output.flush()
                 os.fsync(output.fileno())
             temporary.chmod(0o444)
-            os.replace(temporary, safe)
-        finally:
-            temporary.unlink(missing_ok=True)
+            with _read_only_attribute_cleared(safe):
+                os.replace(temporary, safe)
+        except BaseException:
+            self._discard_temporary(temporary)
+            raise
+
+    def _discard_temporary(self, temporary: Path) -> None:
+        """Clean up after a failed write without hiding its error."""
+
+        try:
+            with _read_only_attribute_cleared(temporary):
+                temporary.unlink(missing_ok=True)
+        except OSError as error:
+            if _is_deferrable(error):
+                self._defer(temporary, error)
 
     def _record(self, info: NodeInfo, path: Path, reason: str) -> None:
         try:
@@ -277,20 +446,42 @@ class CheckoutManager:
             "reason": reason,
         }
 
-    def _write_status(self) -> None:
+    def _finish(self, projected: dict[str, _ProjectedNode]) -> None:
+        """Restore the read-only modes, then report what this pass left behind."""
+
+        self._make_read_only()
+        self._write_status(projected)
+        self.root.chmod(0o555)
+
+    def _write_status(self, projected: dict[str, _ProjectedNode]) -> None:
+        status_path = self.root / ORGFS_CHECKOUT_STATUS_FILE
+        nodes = {item.path: node_id for node_id, item in projected.items()}
+        deferred = [
+            {
+                "nodeId": nodes.get(path, ""),
+                "path": path.relative_to(self.root).as_posix(),
+                "reason": "update-deferred" if path in nodes else "removal-deferred",
+            }
+            for path in self._deferred
+            if path != status_path
+        ]
         value = {
             "unmaterialized": sorted(
-                self._unmaterialized.values(), key=lambda item: item["nodeId"]
+                [*self._unmaterialized.values(), *deferred],
+                key=lambda item: (item["nodeId"], item["path"], item["reason"]),
             ),
             "updatedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         }
         payload = json.dumps(
             value, ensure_ascii=False, separators=(",", ":"), sort_keys=True
         ).encode()
-        status_path = self.root / ORGFS_CHECKOUT_STATUS_FILE
-        if status_path.is_symlink():
-            status_path.unlink()
-        self._atomic_write(status_path, payload)
+        try:
+            if status_path.is_symlink():
+                status_path.unlink()
+            self._write_or_defer(status_path, payload)
+        except Exception:
+            self._deferred.add(status_path)
+            raise
 
     def _remove_stale(self, expected: set[Path]) -> None:
         def prune(directory: Path) -> None:
@@ -306,22 +497,54 @@ class CheckoutManager:
 
         prune(self.root)
 
-    def _remove_path(self, path: Path) -> None:
+    def _remove_path(self, path: Path) -> bool:
+        """Remove ``path``; answer whether it is gone, deferring what Windows refused."""
+
         safe = self._safe_target(path)
         if safe is None:
-            return
+            self._deferred.discard(path)
+            return True
         try:
             mode = safe.lstat().st_mode
-        except FileNotFoundError:
-            return
+        except (FileNotFoundError, NotADirectoryError):
+            self._deferred.discard(safe)
+            return True
         parent = safe.parent
         if parent.exists() and not parent.is_symlink():
             parent.chmod(0o755)
         if stat.S_ISDIR(mode):
-            self._make_writable_tree(safe)
-            shutil.rmtree(safe)
+            try:
+                make_checkout_writable(safe)
+            except OSError as error:
+                if not _is_deferrable(error):
+                    raise
+                self._defer(safe, error)
+                return False
+            shutil.rmtree(safe, onexc=self._on_rmtree_error)
         else:
-            safe.unlink()
+            try:
+                with _read_only_attribute_cleared(safe):
+                    safe.unlink()
+            except OSError as error:
+                self._on_rmtree_error(os.unlink, str(safe), error)
+        if os.path.lexists(safe):
+            self._deferred.add(safe)
+            return False
+        self._deferred = {item for item in self._deferred if not item.is_relative_to(safe)}
+        return True
+
+    def _on_rmtree_error(self, _operation: object, name: str, error: BaseException) -> None:
+        """Defer what Windows refused; a directory that keeps such a file stays as well."""
+
+        path = Path(name)
+        if isinstance(error, OSError) and _is_deferrable(error):
+            self._defer(path, error)
+            return
+        still_filled = isinstance(error, OSError) and error.errno in {errno.ENOTEMPTY, errno.EEXIST}
+        if not still_filled or not any(
+            item != path and item.is_relative_to(path) for item in self._deferred
+        ):
+            raise error
 
     def _remove_empty_parents(self, path: Path, projected_paths: set[Path]) -> None:
         while path != self.root:
@@ -353,25 +576,23 @@ class CheckoutManager:
             for name in files:
                 path = current_path / name
                 if not path.is_symlink():
-                    path.chmod(0o444)
+                    self._set_file_read_only(path)
             for name in directories:
                 path = current_path / name
                 if not path.is_symlink():
                     path.chmod(0o555)
-        self.root.chmod(0o555)
 
-    @staticmethod
-    def _make_writable_tree(root: Path) -> None:
-        for current, directories, files in os.walk(
-            root, topdown=False, followlinks=False
-        ):
-            current_path = Path(current)
-            for name in files:
-                path = current_path / name
-                if not path.is_symlink():
-                    path.chmod(0o600)
-            for name in directories:
-                path = current_path / name
-                if not path.is_symlink():
-                    path.chmod(0o700)
-            current_path.chmod(0o700)
+    def _set_file_read_only(self, path: Path) -> bool:
+        """Make ``path`` read-only; answer False when Windows refused and it was deferred."""
+
+        info = path.lstat()
+        if not _is_plain_file(info) or stat.S_IMODE(info.st_mode) == 0o444:
+            return True
+        try:
+            path.chmod(0o444)
+        except OSError as error:
+            if not _is_deferrable(error):
+                raise
+            self._defer(path, error)
+            return False
+        return True

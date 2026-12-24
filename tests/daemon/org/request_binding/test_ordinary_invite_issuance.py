@@ -14,7 +14,8 @@ import pytest
 
 from mobe.core.domain.cells.kinds.org.network.create import write_default_acl_policy
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceDiagnostics
-from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
+from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.runtime.ports import InviteGrant, Scope, TailnetError
 from mobe.identity import DeviceRecord, INVITES_DIR, ORG_META_DOC, decode_invite, write_device_record
@@ -57,7 +58,7 @@ def issuance(tmp_path: Path):
     sidecar.seed(root)
     port = Mock(wraps=make_tailnet_service(tmp_path, rpc=sidecar.membership_request))
     start = Mock()
-    service = OrgNetworkService(
+    service = make_org_network_service(
         fs=fs,
         home=tmp_path,
         node_id=NODE_ID,

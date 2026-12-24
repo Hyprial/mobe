@@ -365,7 +365,10 @@ def test_a_reloaded_catalog_without_its_root_returns_unavailable(peers: Peers, m
     rootless = StateTree(client_id=98765, update=registry.tree.doc.get_update())
     del rootless.nodes["root"]
     load = registry.store.load
-    monkeypatch.setattr(registry.store, "load", lambda doc: rootless.doc.get_update() if doc == "tree" else load(doc))
+    monkeypatch.setattr(
+        registry.store, "load",
+        lambda doc, **options: rootless.doc.get_update() if doc == "tree" else load(doc, **options),
+    )
     with facade._space_lock(space_id):
         assert facade._rebuild(space, registry)
         index = facade._bound_index(space, registry)

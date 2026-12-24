@@ -94,6 +94,24 @@ def test_authenticated_ipc_allows_only_operator_to_ack_node_notice(
     assert app._inbox.system_notices(NODE) == ()
 
 
+def test_message_ack_projected_content_refusal_preserves_notice(isolated_app, authority, monkeypatch):
+    app = isolated_app
+    facade, *_ = authority
+    facade.receive_system_notice(notice("pending-notice", NODE))
+    generation = facade.generation
+    params = {"from": f"user:{OWNER}"}
+    with monkeypatch.context() as patches:
+        patches.setattr(app, "_inbox", facade)
+        with pytest.raises(DaemonRequestError) as refused:
+            app.handle("message.ack", {**params, "messageId": chr(0xD800)}, _trusted_message_origin="ipc")
+        assert refused.value.code == "INBOX_CONTENT_INVALID"
+        assert facade.generation == generation
+        assert [item.message_id for item in facade.system_notices(NODE)] == ["pending-notice"]
+        result = app.handle("message.ack", {**params, "messageId": "pending-notice"}, _trusted_message_origin="ipc")
+        assert result["acknowledged"] is True
+        assert facade.system_notices(NODE) == ()
+
+
 def test_quarantined_notice_count_remains_visible_after_ackable_pending_is_zero(
     authority,
 ):

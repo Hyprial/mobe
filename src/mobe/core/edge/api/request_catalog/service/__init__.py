@@ -2,8 +2,7 @@
 
 from functools import partial
 
-from mobe.core.edge.services.service_connect import ServiceConnectError
-from mobe.core.domain.cells.service_grants import handle_service_grants
+from mobe.core.edge.services.interface import ServiceConnectError
 from mobe.kernel import DaemonRequestError, HttpBinding, IdentityBinding, IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
 from ...ports import ServiceConnectPort
@@ -108,8 +107,14 @@ def _handle(
         raise DaemonRequestError(error.code, str(error)) from error
 
 
-def _handle_grant(app, params, *, method, trusted_message_origin=None):
-    return handle_service_grants(app, method, params)
+def _handle_grant(
+    app: ServiceConnectPort,
+    params: dict[str, object],
+    *,
+    method: str,
+    trusted_message_origin: str | None = None,
+) -> dict[str, object]:
+    return app.dispatch_service_grants(method, params)
 
 
 SERVICE_BINDINGS = (

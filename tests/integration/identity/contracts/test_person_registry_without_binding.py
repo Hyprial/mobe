@@ -28,7 +28,8 @@ from typer.testing import CliRunner
 
 from mobe.core.app.application import DaemonApplication
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
-from mobe.identity import UserStore, identity_slug
+from mobe.identity import UserStore
+from mobe.kernel import identity_slug
 from mobe.kernel import DaemonRequestError, ipc_errors
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from tests.support.runtime._owned_applications import close_application

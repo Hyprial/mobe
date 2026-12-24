@@ -164,6 +164,7 @@ def _service_manager():
             mobe_home=services._mobe_home(),
             state_dir=services._state_dir(),
             daemon_args=daemon_args,
+            uv_path=ServiceConfig.detect_uv_path(),
         ),
         platform=_service_platform(),
         launchd_interpreter=Path(os.path.abspath(sys.executable)),
@@ -237,11 +238,11 @@ _REVERT_DETAIL = {
 
 
 def _install_status(
-    manager: Any, *, preserve_priority: bool = False
+    manager: Any, *, preserve_existing: bool = False
 ) -> JsonObject:
     try:
         state = manager.capture_unit_state()
-        installed = manager.install(preserve_priority=preserve_priority)
+        installed = manager.install(preserve_existing=preserve_existing)
     except RuntimeError as error:
         if _is_service_ownership_error(error):
             raise
