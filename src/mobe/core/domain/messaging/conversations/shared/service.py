@@ -16,7 +16,14 @@
 # - ``done`` saves the reader's progress in the file first (``progress``) and
 #   moves the position in the index second; a crash between them repeats the
 #   same step.  What an Agent started or was interrupted in, and what it was told
-#   of, is read from the file only, so it holds after the index is lost.
+#   of, is read from the file only, so it holds after the index is lost.  What the
+#   file says is handled is not given again when only the position is missing.
+# - Accepted limit: when the file is saved and the record of the operation then
+#   fails, the same ID used for another position is not refused.  That call
+#   records just what it asks for; a repeat of the first one changes nothing.
+# - ``_withheld`` remembers for each message ``updates`` looked at whether it was
+#   left out as recalled, because it may be restored before ``done``.  It is lost
+#   with the process; ``done`` then goes by what is recalled at that moment.
 # - Writes run one at a time (``_write``): the check of the operation, the number
 #   of a message, the save and the record are one step.  The lock is held while
 #   the store writes, and the store returns only after its notifications ran.
@@ -90,7 +97,7 @@ from mobe.core.domain.messaging.conversations.shared.failures import (
     storage_failures,
 )
 from mobe.core.domain.messaging.conversations.shared.files import ConversationFiles, Placement
-from mobe.core.domain.messaging.conversations.shared.index import ArrivalIndex, Arrived
+from mobe.core.domain.messaging.conversations.shared.index import ArrivalIndex, Arrived, place_of
 from mobe.core.runtime.ports import StorageError
 from mobe.kernel import is_group_id_segment, parse_agent_uri, parse_user_uri
 
@@ -122,12 +129,17 @@ class Found:
 class Update:
     """One message a reader has not processed; pass ``position`` to ``done``.
 
+    ``started``: the Agent began it before.  Do not give it to the Agent again;
+    after a restart either its work goes on or it is ended as interrupted.
     With ``interrupted`` it is a message of the reader itself that an Agent
-    started and did not finish: which Agent, and why.
+    started and did not finish: which Agent, and why.  ``id`` is then the lasting
+    ID of this notice, else that of the message.
     """
 
+    id: str
     message: Message
     position: str
+    started: bool = False
     interrupted: State | None = None
 
 
@@ -172,6 +184,7 @@ class Conversations:
         self._ends: dict[str, frozenset[str]] = {}
         self._links: set[tuple[str, str, str]] = set()
         self._watches: dict[Watch, Callable[[str], None]] = {}
+        self._withheld: dict[tuple[str, str, str], bool] = {}
         self._delivery.watch(self._tell)
 
     def send(
@@ -283,31 +296,27 @@ class Conversations:
         replied to; in a group an Agent gets only the messages that mention it.
         Each is on record here before it is returned and is returned until
         ``done`` is called with its position or a later one, after the work.
-        One the reader has started is still returned, with the state working,
-        and one it was interrupted in is not.  An Agent also gets each
-        interruption of a message it sent, once.
+        One the reader has started is still returned, with ``started``, so that
+        it can be ended after a restart: the caller must not give it to the
+        Agent.  That holds for one recalled meanwhile, too.  One it was
+        interrupted in is not returned.  An Agent also gets
+        each interruption of a message it sent, until it starts on that notice
+        or is done with it.
         """
 
         with storage_failures():
             name = None if conversation is None else self._name(reader, conversation)
             for each in self._files.names() if name is None else (name,):
                 self._compare(each)
-            waiting = [item for item in self._index.unprocessed(reader, name) if self._concerns(reader, item)]
-            waiting = sorted(waiting + self._interruptions(reader, name), key=lambda item: item.seq)
+            waiting = self._waiting(reader, name)
             found: list[Update] = []
             wanted = _limit(limit)
             for start in range(0, len(waiting), _CHUNK):
                 part = waiting[start:start + _CHUNK]
-                shown = {
-                    (file, message.id): message
-                    for file in dict.fromkeys(item.file for item in part)
-                    for message in self._folded(file, [item.key for item in part if item.file == file])
-                    if isinstance(message, Message) and not message.recalled
-                }
-                found += [
-                    update for item in part if (message := shown.get((item.file, item.key)))
-                    if (update := _update(reader, item, message))
-                ]
+                offers: dict[str, Update] = {}
+                for file in dict.fromkeys(item.file for item in part):
+                    offers.update(self._offers(reader, file, [item for item in part if item.file == file]))
+                found += [offers[item.position] for item in part if item.position in offers]
                 if len(found) >= wanted:
                     break
             return tuple(found[:wanted])
@@ -318,7 +327,8 @@ class Conversations:
         """The reader has processed its conversation up to this position; it never moves back.
 
         With ``state="working"`` an Agent starts the one message at this
-        position; call it before the Agent gets the message.  With
+        position; call it before the Agent gets the message.  A notice of an
+        interruption is not given again once it is started.  With
         ``state="interrupted"`` it did not finish that message: ``reason`` is
         agent-stopped, agent-failed or mobe-restarted, and the message is not
         given to it again.  Both change nothing when the message is settled.
@@ -340,37 +350,102 @@ class Conversations:
                     self._pass(reader, name, position)
                     self._index.advance(reader, position, id, said)
                 else:
-                    self._step(reader, name, key, state, reason)
+                    self._step(reader, name, position, state, reason)
                     self._index.keep(id, said)
             return Written(key, name)
+
+    def _waiting(self, reader: str, name: str | None) -> list[Arrived]:
+        """What this reader is not done with, by the index and by its own progress in the files."""
+
+        files = self._index.files_of(progress.progress_key(reader, self._device)) if name is None else [name]
+        own = {file: self._own_progress(reader, file)[1] for file in files}
+        found = self._index.waiting(reader, name, {file: fields["skipped"] for file, fields in own.items()})
+        agent = parse_agent_uri(reader) is not None
+        return [
+            item for item in found
+            if (agent and stored.same_reader(item.sender, reader) if item.notice else self._concerns(reader, item))
+            and not self._recorded(item, own.get(item.file))
+        ]
+
+    def _recorded(self, item: Arrived, own: dict[str, Any] | None) -> bool:
+        """Whether the file says that this reader is done with it, though the position does not."""
+
+        if own is None:
+            return False
+        if item.notice:
+            return item.notice in own["told"]
+        return item.n <= own["handled"].get(item.writer, 0) and item.key not in own["skipped"] and (
+            not self._index.repeated(item.file, item.writer, item.n))
+
+    def _offers(self, reader: str, name: str, items: list[Arrived]) -> dict[str, Update]:
+        """The updates for arrivals of one conversation, by position."""
+
+        entries = self._progress(name)
+        mine = progress.by_reader(entries).get(stored.reader_key(reader), [])
+        notices = progress.interruptions(entries)
+        key = progress.progress_key(reader, self._device)
+        shown = {item.id: item for item in self._folded(name, [item.key for item in items]) if isinstance(item, Message)}
+        found: dict[str, Update] = {}
+        for item in items:
+            if (message := shown.get(item.key)) is None:
+                continue
+            if item.notice:
+                if item.notice in notices and not any(item.notice in each.fields["told"] for each in mine):
+                    found[item.position] = Update(
+                        item.notice, message, item.position, interrupted=notices[item.notice])
+            elif not any(item.key in each.fields["interrupted"] for each in mine):
+                started = any(item.key in each.fields["working"] for each in mine)
+                withheld = message.recalled and not started
+                with self._lock:
+                    self._withheld[key, name, item.key] = withheld
+                if not withheld:
+                    found[item.position] = Update(item.key, message, item.position, started)
+        return found
 
     def _pass(self, reader: str, name: str, position: str) -> None:
         """Save in the file that the reader is done up to this position."""
 
         key, before = self._own_progress(reader, name)
-        reach = self._index.reach(reader, name, position)
-        passed = self._index.passed(name, before["working"], reach)
-        told = [item.notice for item in self._interruptions(reader, name) if item.notice and item.seq <= reach]
+        place = place_of(position)
+        covered = [item for item in self._waiting(reader, name) if item.seq <= place]
+        messages = [item for item in covered if not item.notice]
+        with self._lock:
+            withheld = {item.key: self._withheld.get((key, name, item.key)) for item in messages}
+        unknown = [message for message, left in withheld.items() if left is None]
+        recalled = {
+            item.id for item in self._folded(name, unknown) if isinstance(item, Message) and item.recalled
+        } | set(before["skipped"])
+        left = [
+            item.key for item in messages
+            if item.position != position and item.key not in before["working"]
+            and (item.key in recalled if withheld[item.key] is None else withheld[item.key])
+        ]
+        passed = self._index.passed(name, before["working"], place)
         self._save_progress(name, key, before, {
-            **before, "handled": self._index.numbers(name, before["handled"], reach),
+            **before, "handled": self._index.numbers(name, before["handled"], self._index.reach(reader, name, position)),
             "working": [item for item in before["working"] if item not in passed],
-            "told": [*before["told"], *told],
+            "told": [*before["told"], *(item.notice for item in covered if item.notice)],
+            "skipped": [*(item for item in before["skipped"] if item not in withheld), *left],
         })
+        with self._lock:
+            for item in withheld:
+                self._withheld.pop((key, name, item), None)
 
-    def _step(self, reader: str, name: str, message: str, state: str, reason: str | None) -> None:
-        """Save in the file that an Agent started a message or was interrupted in it."""
+    def _step(self, reader: str, name: str, position: str, state: str, reason: str | None) -> None:
+        """Save in the file that an Agent started a message or a notice, or was interrupted in a message."""
 
-        mine = [item for item in self._progress(name) if stored.same_reader(item.by, reader)]
-        if progress.settled(self._message(name, message), mine) or not any(
-            item.key == message and self._concerns(reader, item) for item in self._index.unprocessed(reader, name)
-        ):
+        item = next((each for each in self._waiting(reader, name) if each.position == position), None)
+        mine = progress.by_reader(self._progress(name)).get(stored.reader_key(reader), [])
+        if item is None or any(item.key in each.fields["interrupted"] for each in mine if not item.notice):
             return
-        started = any(message in item.fields["working"] for item in mine)
+        started = any(item.key in each.fields["working"] for each in mine if not item.notice)
         if state == progress.INTERRUPTED and not started:
             raise InvalidContent("only a message that was started can be interrupted")
-        if state == progress.INTERRUPTED or not started:
-            key, before = self._own_progress(reader, name)
-            self._save_progress(name, key, before, progress.after_step(before, message, state, reason))
+        key, before = self._own_progress(reader, name)
+        if item.notice:
+            self._save_progress(name, key, before, {**before, "told": [*before["told"], item.notice]})
+        elif state == progress.INTERRUPTED or not started:
+            self._save_progress(name, key, before, progress.after_step(before, item.key, state, reason))
 
     def _own_progress(self, reader: str, name: str) -> tuple[str, dict[str, Any]]:
         """The key and value of the progress this device keeps for the reader."""
@@ -388,18 +463,6 @@ class Conversations:
 
         found = self._entries(name, self._index.progress(name)).values()
         return [item for item in found if item.kind == stored.PROGRESS]
-
-    def _interruptions(self, reader: str, name: str | None) -> list[Arrived]:
-        """What the Agent has not been told yet about messages it sent from this address."""
-
-        if parse_agent_uri(reader) is None:
-            return []
-        found = [item for item in self._index.interruptions(reader, name) if stored.same_reader(item.sender, reader)]
-        told = {
-            (file, notice) for file in {item.file for item in found} for entry in self._progress(file)
-            if stored.same_reader(entry.by, reader) for notice in entry.fields["told"]
-        }
-        return [item for item in found if (item.file, item.notice) not in told]
 
     def watch(self, callback: Callable[[str], None]) -> Watch:
         """Call back with the conversation ID after each recorded change.
@@ -518,7 +581,7 @@ class Conversations:
     def _folded(self, name: str, keys: list[str]) -> Iterator[Message | Unknown]:
         entries = self._entries(name, keys)
         changes: dict[str, list[Entry]] = {}
-        reading, answered = self._progress(name), self._index.repliers(name, keys)
+        reading, answered = progress.by_reader(self._progress(name)), self._index.repliers(name, keys)
         for item in self._overlays(name, keys):
             if item.target is not None:
                 changes.setdefault(item.target, []).append(item)
@@ -748,19 +811,6 @@ def _is_pair(name: str, first: str, second: str) -> bool:
 
 def _is_address(value: str) -> bool:
     return parse_agent_uri(value) is not None or parse_user_uri(value) is not None
-
-
-def _update(reader: str, item: Arrived, message: Message) -> Update | None:
-    """The update for an arrival, or None when the state of its message leaves nothing to do."""
-
-    for state in message.states:
-        if state.agent is None or state.state != progress.INTERRUPTED:
-            continue
-        if item.notice is None and stored.same_reader(state.agent, reader):
-            return None
-        if item.notice == f"{message.id} {stored.reader_key(state.agent)}":
-            return Update(message, item.position, state)
-    return Update(message, item.position) if item.notice is None else None
 
 
 def _nonempty(value: object, what: str) -> str:

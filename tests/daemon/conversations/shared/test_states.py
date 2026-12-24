@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 
 import pytest
 
@@ -73,6 +74,13 @@ def progress(device: Device, conversation: str) -> list[dict]:
     return [entry for entry in device.stored(conversation) if entry["kind"] == "progress"]
 
 
+def seed(device: Device, other: Device, conversation: str) -> None:
+    """Take a conversation this device has no file of yet."""
+
+    device.raw(conversation, "entry.seed", "{}")
+    device.pull(other, conversation)
+
+
 def raw_message(device: Device, conversation: str, text: str, n: int, *, at: int = 5_000, key: str = "") -> None:
     device.raw(conversation, f"entry.{key or text}", json.dumps({
         "kind": "message", "by": ANN, "to": BOB, "text": text, "writer": "far", "n": n, "at": at}))
@@ -88,6 +96,16 @@ def test_two_devices_of_a_person_both_keep_their_progress(devices) -> None:
     pc.pull(mac, name)
     assert states(mac, ANN, name) == states(pc, ANN, name) == [("read",), ("read",)]
     assert [entry["by"] for entry in progress(mac, name)] == [BOB, BOB]
+
+
+def test_a_reused_number_is_given_after_the_index_is_lost(devices) -> None:
+    mac, _ = devices
+    name = mac.talk.send(ANN, BOB, "own", operation="1").conversation
+    raw_message(mac, name, "one", 1)
+    step(mac, BOB, "handled", at=-1)
+    raw_message(mac, name, "again", 1)
+    mac.lose_index()
+    assert "again" in texts(mac.talk.updates(BOB))
 
 
 def test_a_number_that_is_missing_stops_the_count(devices) -> None:
@@ -143,8 +161,8 @@ def test_a_start_is_on_disk_before_it_returns(devices, monkeypatch) -> None:
     for again in (mac.restart, mac.lose_index):
         again()
         waiting = mac.talk.updates(HELPER)
-        assert [(each.message.text, each.message.states) for each in waiting] == [
-            ("work", (State("working", agent=HELPER),))]
+        assert [(each.message.text, each.started, each.message.states) for each in waiting] == [
+            ("work", True, (State("working", agent=HELPER),))]
 
 
 @pytest.mark.parametrize("end", ["handled", "replied"])
@@ -242,7 +260,7 @@ def test_a_crash_between_the_file_and_the_position_repeats_the_step(devices, mon
         with pytest.raises(Unavailable):
             mac.talk.done(HELPER, position, operation="end")
     mac.restart()
-    assert (states(mac, ANN, HELPER), texts(mac.talk.updates(HELPER))) == ([("handled",)], ["work"])
+    assert (states(mac, ANN, HELPER), mac.talk.updates(HELPER)) == ([("handled",)], ())
     mac.talk.done(HELPER, position, operation="end")
     assert mac.talk.updates(HELPER) == ()
 
@@ -337,6 +355,155 @@ def test_an_interruption_takes_its_place_among_the_messages(devices) -> None:
     assert not any(each.interrupted for each in mac.talk.updates(HELPER))
 
 
+def test_a_notice_stays_when_the_agent_replies_after_all(devices) -> None:
+    mac, pc = devices
+    name = interrupted(mac, pc)
+    pc.talk.send(WORKER, HELPER, "here it is", operation="late", reply_to=mac.talk.find(HELPER, "ask").message.id)
+    mac.pull(pc, name)
+    waiting = mac.talk.updates(HELPER)
+    assert mac.talk.find(HELPER, "ask").message.states == (State("replied", agent=WORKER),)
+    assert [each.interrupted for each in waiting if each.interrupted] == [
+        State("interrupted", "mobe-restarted", WORKER)]
+
+
+def test_a_notice_that_was_started_does_not_come_again(devices) -> None:
+    mac, pc = devices
+    name = interrupted(mac, pc)
+    mac.pull(pc, name)
+    step(mac, HELPER, "working")
+    for again in (lambda: None, mac.restart, mac.lose_index):
+        again()
+        assert mac.talk.updates(HELPER) == ()
+
+
+def test_each_interrupted_agent_has_a_notice_of_its_own(devices) -> None:
+    mac, _ = devices
+    third = HELPER.replace("h" * 26, "m" * 26)
+    sent = mac.talk.send(HELPER, GROUP, "both", operation="1", mentions=[WORKER, third])
+    for agent in (WORKER, third):
+        step(mac, agent, "working")
+        step(mac, agent, "interrupted", "agent-stopped")
+    first, second = mac.talk.updates(HELPER)
+    assert {first.interrupted.agent, second.interrupted.agent} == {WORKER, third}
+    assert len({first.id, second.id, sent.id}) == 3
+    with pytest.raises(NotFound):
+        mac.talk.find(HELPER, first.id)
+    mac.lose_index()
+    assert {each.id for each in mac.talk.updates(HELPER)} == {first.id, second.id}
+    place = next(each.position for each in mac.talk.updates(HELPER) if each.id == second.id)
+    mac.talk.done(HELPER, place, operation="only this", state="working")
+    assert [each.id for each in mac.talk.updates(HELPER)] == [first.id]
+
+
+def test_what_arrives_during_a_read_is_not_passed_over(devices, monkeypatch) -> None:
+    mac, pc = devices
+    name = interrupted(mac, pc)
+    pc.talk.send(WORKER, HELPER, "in between", operation="2")
+    read, threads = ArrivalIndex._interruptions, []
+
+    def interrupted_read(self, *arguments):
+        if not threads:
+            threads.append(threading.Thread(target=mac.pull, args=(pc, name), daemon=True))
+            threads[0].start()
+            threads[0].join(1)
+        return read(self, *arguments)
+
+    monkeypatch.setattr(ArrivalIndex, "_interruptions", interrupted_read)
+    for each in mac.talk.updates(HELPER):
+        mac.talk.done(HELPER, each.position, operation=each.position)
+    threads[0].join(30)
+    assert not threads[0].is_alive()
+    assert "in between" in texts(mac.talk.updates(HELPER))
+
+
+@pytest.mark.parametrize("again", [None, "restart", "lose_index"])
+def test_a_recalled_message_is_given_once_it_is_restored(devices, again) -> None:
+    mac, _ = devices
+    old = mac.talk.send(ANN, HELPER, "recalled", operation="1")
+    mac.talk.send(ANN, HELPER, "after", operation="2")
+    mac.talk.recall(ANN, old.id, operation="away")
+    step(mac, HELPER, "handled")
+    if again:
+        getattr(mac, again)()
+    assert mac.talk.updates(HELPER) == ()
+    mac.talk.recall(ANN, old.id, operation="back", recalled=False)
+    assert states(mac, ANN, HELPER) == [("saved",), ("handled",)]
+    assert texts(mac.talk.updates(HELPER)) == ["recalled"]
+    step(mac, HELPER, "working")
+    assert states(mac, ANN, HELPER)[0] == ("working",)
+    step(mac, HELPER, "handled")
+    if again:
+        getattr(mac, again)()
+    assert (mac.talk.updates(HELPER), states(mac, ANN, HELPER)) == ((), [("handled",), ("handled",)])
+
+
+@pytest.mark.parametrize("again", [None, "restart", "lose_index"])
+def test_a_handled_message_does_not_come_back_when_it_is_restored(devices, again) -> None:
+    mac, _ = devices
+    old = mac.talk.send(ANN, BOB, "one", operation="1")
+    step(mac, BOB, "handled")
+    mac.talk.recall(ANN, old.id, operation="away")
+    mac.talk.send(ANN, BOB, "two", operation="2")
+    step(mac, BOB, "handled")
+    if again:
+        getattr(mac, again)()
+    mac.talk.recall(ANN, old.id, operation="back", recalled=False)
+    assert mac.talk.updates(BOB) == ()
+    assert states(mac, ANN, BOB) == [("read",), ("read",)]
+
+
+def test_a_message_counts_as_given_by_what_the_reader_got(devices) -> None:
+    mac, _ = devices
+    kept, away = (mac.talk.send(ANN, BOB, text, operation=text) for text in ("given", "not given"))
+    mac.talk.recall(ANN, away.id, operation="1")
+    mac.talk.send(ANN, BOB, "last", operation="last")
+    waiting = mac.talk.updates(BOB)
+    assert texts(waiting) == ["given", "last"]
+    mac.talk.recall(ANN, kept.id, operation="2")
+    mac.talk.recall(ANN, away.id, operation="3", recalled=False)
+    mac.talk.done(BOB, waiting[-1].position, operation="read")
+    mac.talk.recall(ANN, kept.id, operation="4", recalled=False)
+    assert texts(mac.talk.updates(BOB)) == ["not given"]
+
+
+def test_being_done_with_one_restored_message_leaves_the_next(devices) -> None:
+    mac, _ = devices
+    sent = [mac.talk.send(ANN, BOB, text, operation=text) for text in ("one", "two", "three")]
+    for each in sent[:2]:
+        mac.talk.recall(ANN, each.id, operation=f"away {each.id}")
+    step(mac, BOB, "handled")
+    for each in sent[:2]:
+        mac.talk.recall(ANN, each.id, operation=f"back {each.id}", recalled=False)
+    assert texts(mac.talk.updates(BOB)) == ["one", "two"]
+    step(mac, BOB, "handled")
+    assert texts(mac.talk.updates(BOB)) == ["two"]
+
+
+def test_a_started_message_that_is_recalled_can_still_be_ended(devices) -> None:
+    mac, _ = devices
+    sent = mac.talk.send(ANN, HELPER, "work", operation="1")
+    step(mac, HELPER, "working")
+    mac.talk.recall(ANN, sent.id, operation="away")
+    mac.restart()
+    assert [(each.id, each.started) for each in mac.talk.updates(HELPER)] == [(sent.id, True)]
+    step(mac, HELPER, "interrupted", "mobe-restarted")
+    assert mac.talk.updates(HELPER) == ()
+
+
+def test_an_agent_on_another_device_starts_with_its_own_progress(devices) -> None:
+    mac, pc = devices
+    moved = HELPER.replace(":mac:", ":pc:")
+    sent = mac.talk.send(ANN, HELPER, "to the mac", operation="1")
+    step(mac, HELPER, "handled")
+    pc.talk.send(BOB, moved, "elsewhere", operation="0")
+    mac.talk.send(ANN, moved, "to the pc", operation="2")
+    mac.talk.send(ANN, HELPER, "to the mac again", operation="3")
+    seed(pc, mac, sent.conversation)
+    assert texts(pc.talk.updates(moved, sent.conversation)) == ["to the pc"]
+    assert texts(mac.talk.updates(HELPER)) == ["to the mac again"]
+    assert [state.state for state in pc.talk.find(ANN, sent.id).message.states] == ["handled"]
+
+
 def test_a_person_is_not_told_of_an_interruption(devices) -> None:
     mac, _ = devices
     mac.talk.send(ANN, HELPER, "work", operation="1")
@@ -394,8 +561,9 @@ def test_progress_is_no_message_and_holds_no_time(devices) -> None:
     assert texts(mac.talk.history(ANN, name)) == ["hello"]
     assert mac.talk.updates(ANN) == ()
     key = next(key for key in mac.node.fs.entry_keys(mac.space, mac.file(name)) if key.startswith("progress."))
-    with pytest.raises(NotFound):
-        mac.talk.find(BOB, key)
+    for call in (lambda: mac.talk.find(BOB, key), lambda: mac.talk.history(ANN, name, before=key)):
+        with pytest.raises(NotFound):
+            call()
     assert [entry["at"] for entry in progress(mac, name)] == [0]
 
 

@@ -8,7 +8,10 @@
 # - The value: ``handled`` is, for each ``writer``, the number up to which all of
 #   its messages are handled; ``working`` lists the messages an Agent started;
 #   ``interrupted`` gives the reason for each one it started and did not finish;
-#   ``told`` lists the interruptions of its own messages it is done with.
+#   ``told`` lists the interruptions of its own messages it started on or is done
+#   with; ``skipped`` lists messages that were recalled when the reader passed
+#   them.  They were never given to it, so they are not handled, and one that is
+#   restored is given then.
 #   ``at`` is always 0: no time is stored, and none is used for a state.
 # - A number is never passed over: the first one that is missing here or not yet
 #   handled ends the count, so a message that comes late is not shown as read.
@@ -16,8 +19,11 @@
 #   not for it.  Accepted cost: a number that a device used again after an old
 #   backup may show as handled too early.
 # - Nothing moves back.  Interrupted is final for a message, also when later ones
-#   are handled; only a reply says more.  A start or an interruption of a
-#   message that is handled, replied to or interrupted changes nothing.
+#   are handled; only a reply is shown instead of it.  A start or an interruption
+#   of a message that is handled, replied to or interrupted changes nothing.
+# - The sender is told of an interruption because it is recorded, whatever the
+#   message shows by then.  ``notice_id`` names it: the same after a restart, one
+#   for each Agent, and no ID of a message.
 # - Working is shown only with a basis that the Agent's device is running: this
 #   device wrote the entry, or ``Delivery`` says it is online.  Otherwise the
 #   state is the one before, delivered.
@@ -39,11 +45,11 @@ from mobe.core.domain.messaging.conversations.shared.entries import (
     entry_key,
     reader_key,
     same_person,
-    same_reader,
 )
 from mobe.core.domain.messaging.conversations.shared.failures import InvalidContent
 from mobe.kernel import parse_agent_uri
 
+NOTICE = "interruption"
 WORKING, HANDLED, INTERRUPTED = "working", "handled", "interrupted"
 INTERRUPTIONS = ("agent-stopped", "agent-failed", "mobe-restarted")
 
@@ -78,6 +84,12 @@ def progress_key(reader: str, device: str) -> str:
     return entry_key(PROGRESS, reader_key(reader), device)
 
 
+def notice_id(message: str, agent: str) -> str:
+    """The ID of the notice that this Agent was interrupted in this message."""
+
+    return entry_key(NOTICE, message, reader_key(agent))
+
+
 def check_step(reader: str, state: str, reason: str | None) -> None:
     """Refuse what ``done`` cannot record."""
 
@@ -90,7 +102,8 @@ def check_step(reader: str, state: str, reason: str | None) -> None:
 
 
 def blank(reader: str) -> dict[str, Any]:
-    return {"kind": PROGRESS, "by": reader, "at": 0, "handled": {}, "working": [], "interrupted": {}, "told": []}
+    return {"kind": PROGRESS, "by": reader, "at": 0, "handled": {}, "working": [], "interrupted": {},
+            "told": [], "skipped": []}
 
 
 def after_step(before: Mapping[str, Any], message: str, state: str, reason: str | None) -> dict[str, Any]:
@@ -102,25 +115,36 @@ def after_step(before: Mapping[str, Any], message: str, state: str, reason: str 
     return {**before, "working": working, "interrupted": {**before["interrupted"], message: reason}}
 
 
-def settled(message: Entry, reading: Iterable[Entry]) -> bool:
-    """Whether these entries of one reader say that the message is handled or interrupted."""
+def by_reader(entries: Iterable[Entry]) -> dict[str, list[Entry]]:
+    """The entries of each reader, from all its devices, by ``reader_key``."""
 
-    return any(_handled(message, item) or message.key in item.fields["interrupted"] for item in reading)
+    found: dict[str, list[Entry]] = {}
+    for item in entries:
+        found.setdefault(reader_key(item.by), []).append(item)
+    return found
+
+
+def interruptions(entries: Iterable[Entry]) -> dict[str, State]:
+    """Every recorded interruption by the ID of its notice."""
+
+    return {
+        notice_id(message, item.by): State(INTERRUPTED, reason, item.by)
+        for item in entries for message, reason in item.fields["interrupted"].items()
+    }
 
 
 def states(
-    message: Entry, conversation: str, reading: Iterable[Entry], answered: set[tuple[str, str]],
+    message: Entry, conversation: str, reading: Mapping[str, list[Entry]], answered: set[tuple[str, str]],
     device: str, delivery: Delivery,
 ) -> tuple[State, ...]:
     """The state for the other end, or for each Agent a group message mentions."""
 
     found: list[State] = []
     for who in _recipients(message, conversation):
-        mine = [item for item in reading if same_reader(item.by, who)]
         if (message.key, endpoint_key(who)) in answered:
             state = State("replied")
         else:
-            state = _state(message, conversation, who, mine, device, delivery)
+            state = _state(message, conversation, who, reading.get(reader_key(who), []), device, delivery)
         found.append(State(state.state, state.reason, who if parse_agent_uri(who) else None))
     return tuple(found)
 
@@ -151,4 +175,6 @@ def _state(
 
 
 def _handled(message: Entry, reading: Entry) -> bool:
-    return message.fields["n"] <= reading.fields["handled"].get(message.fields["writer"], 0)
+    fields = reading.fields
+    return message.fields["n"] <= fields["handled"].get(message.fields["writer"], 0) and (
+        message.key not in fields["skipped"])

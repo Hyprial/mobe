@@ -98,7 +98,7 @@ def test_what_a_crash_left_unrecorded_is_told_after_the_restart(devices, monkeyp
     assert told == [name]
 
 
-def test_an_old_index_repeats_only_what_was_not_replied_to(devices) -> None:
+def test_an_old_index_repeats_nothing_the_file_says_is_handled(devices) -> None:
     import shutil
 
     mac, _ = devices
@@ -114,7 +114,7 @@ def test_an_old_index_repeats_only_what_was_not_replied_to(devices) -> None:
     mac._close()
     shutil.copy(mac.path / "backup", mac.path / "mac.sqlite3")
     mac._start()
-    assert take(mac, BOB) == ["only read"]
+    assert take(mac, BOB) == []
 
 
 def test_unfinished_work_goes_on_after_a_restart_and_is_not_news(devices) -> None:

@@ -175,17 +175,41 @@ def test_history_answers_states_and_known_reactions(booted) -> None:
     assert files.find(alpha, sent["messageId"]).message.marks == (("check", alpha), ("like", alpha), ("todo", alpha))
 
 
-def test_an_agent_lists_and_settles_the_interruption_of_its_message(booted) -> None:
+def pending(booted: GroupDaemon, who: str) -> list[dict]:
+    rows = handle(booted, "message.pending.list", who)["messages"]
+    return [row for row in rows if row["kind"] == "message"]
+
+
+def test_an_agent_settles_each_interruption_by_its_own_id(booted) -> None:
     alpha, beta, files = booted.address("alpha"), booted.address("beta"), booted.app._conversation_files
-    asked = say(booted, beta, "do this", "k1", who="alpha")["messageId"]
-    position = files.updates(beta)[0].position
-    files.done(beta, position, operation="start", state="working")
-    files.done(beta, position, operation="stop", state="interrupted", reason="agent-stopped")
-    rows = [row for row in handle(booted, "message.pending.list", "alpha")["messages"] if row["kind"] == "message"]
-    assert [(row["messageId"], row["from"], row["to"], row["summary"]) for row in rows] == [
-        (asked, beta, alpha, "Interrupted (agent-stopped): do this")]
-    assert handle(booted, "message.ack", "alpha", messageId=asked)["acknowledged"]
-    assert not [row for row in handle(booted, "message.pending.list", "alpha")["messages"] if row["kind"] == "message"]
+    other = beta[:-1] + ("a" if beta[-1] != "a" else "b")
+    asked = files.send(alpha, "g." + "a" * 26, "do this", operation="ask", mentions=[beta, other]).id
+    for agent in (beta, other):
+        position = files.updates(agent)[0].position
+        files.done(agent, position, operation="start", state="working")
+        files.done(agent, position, operation="stop", state="interrupted", reason="agent-stopped")
+    rows = pending(booted, "alpha")
+    assert [(row["from"], row["to"], row["summary"]) for row in rows] == [
+        (agent, alpha, "Interrupted (agent-stopped): do this") for agent in (beta, other)]
+    first, second = (row["messageId"] for row in rows)
+    assert len({first, second, asked}) == 3 and [row["deliveryId"] for row in rows] == [first, second]
+    body = handle(booted, "message.read_body", "alpha", messageId=second)
+    assert (body["message"], body["messageId"], body["pending"]) == ("do this", second, True)
+    assert handle(booted, "message.ack", "alpha", messageId=second)["acknowledged"]
+    assert handle(booted, "message.ack", "alpha", messageId=second)["code"] == "MESSAGE_ALREADY_SETTLED"
+    assert [row["messageId"] for row in pending(booted, "alpha")] == [first]
+    assert handle(booted, "message.ack", "alpha", messageId=first)["acknowledged"]
+    assert pending(booted, "alpha") == []
+
+
+def test_a_started_message_is_not_pending_and_can_be_acknowledged(booted) -> None:
+    alpha, files = booted.address("alpha"), booted.app._conversation_files
+    sent = say(booted, alpha, "work", "k1")["messageId"]
+    files.done(alpha, files.updates(alpha)[0].position, operation="start", state="working")
+    assert pending(booted, "alpha") == []
+    assert handle(booted, "message.read_body", "alpha", messageId=sent)["pending"]
+    assert handle(booted, "message.ack", "alpha", messageId=sent)["acknowledged"]
+    assert files.updates(alpha) == ()
 
 
 def test_what_the_file_cannot_say_stays_on_the_queue(booted) -> None:

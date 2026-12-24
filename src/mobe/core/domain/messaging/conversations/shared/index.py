@@ -27,10 +27,15 @@
 #   that it counts as new once a later version can read it.
 # - Marks and progress are the entries whose value changes, so they are read again
 #   at a comparison (``adopt``); ``versions`` keeps a digest of the progress seen
-#   last, which tells a change from a repeat.
+#   last, which tells a change from a repeat.  Two threads that record at once may
+#   leave the older digest, and the next comparison then tells once too often.
 # - An interruption in a progress entry gets a row of its own, which no entry of
-#   the file has.  Its sender so finds it in arrival order like a message, and
-#   ``done`` settles it like one; what is settled is in the sender's progress.
+#   the file has, under the ID of its notice.  Its sender so finds it in arrival
+#   order like a message, and ``done`` settles it like one; what is settled is in
+#   the sender's progress.
+# - ``waiting`` reads messages and interruptions under one lock.  What arrives
+#   later has a later place than everything it returned, so being done up to one
+#   of them never settles something that was not given out.
 """Device-local arrival order, lookups and reading positions of conversations."""
 
 from __future__ import annotations
@@ -51,9 +56,9 @@ from mobe.core.domain.messaging.conversations.shared.entries import (
     PROGRESS,
     Entry,
     encode,
-    reader_key,
     token,
 )
+from mobe.core.domain.messaging.conversations.shared.progress import NOTICE, notice_id
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS entries (
@@ -74,9 +79,8 @@ CREATE TABLE IF NOT EXISTS positions (
 CREATE TABLE IF NOT EXISTS old_ids (old TEXT PRIMARY KEY, file TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, content TEXT NOT NULL, message TEXT);
 """
-_INTERRUPTION = "interruption"
 _OVERLAY = "({})".format(", ".join(f"'{kind}'" for kind in OVERLAYS))
-_HIDDEN = "({})".format(", ".join(f"'{kind}'" for kind in (*OVERLAYS, PROGRESS, _INTERRUPTION)))
+_HIDDEN = "({})".format(", ".join(f"'{kind}'" for kind in (*OVERLAYS, PROGRESS, NOTICE)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,7 +94,15 @@ class Arrived:
     mentions: tuple[str, ...]
     seq: int
     position: str
+    writer: str = ""
+    n: int = 0
     notice: str | None = None
+
+
+def place_of(position: str) -> int:
+    """The place in arrival order that a valid position names."""
+
+    return int(position.partition(".")[0])
 
 
 class ArrivalIndex:
@@ -175,7 +187,7 @@ class ArrivalIndex:
                 "INSERT INTO entries(mark, file, key, kind, at, author, author_key, target, mentions) "
                 "VALUES (?, ?, ?, ?, 0, ?, ?, ?, '') ON CONFLICT(file, key) DO NOTHING",
                 (
-                    secrets.token_hex(8), file, f"{message} {reader_key(progress.by)}", _INTERRUPTION,
+                    secrets.token_hex(8), file, notice_id(message, progress.by), NOTICE,
                     progress.by, endpoint_key(progress.by), message,
                 ),
             )
@@ -267,7 +279,8 @@ class ArrivalIndex:
         bound = before or after
         clause, values = "", [file]
         if bound:
-            found = self._rows("SELECT at FROM entries WHERE file = ? AND key = ?", (file, bound))
+            found = self._rows(
+                f"SELECT at FROM entries WHERE file = ? AND key = ? AND kind NOT IN {_HIDDEN}", (file, bound))
             if not found:
                 return None
             clause = f"AND (at, key) {'<' if before else '>'} (?, ?)"
@@ -280,35 +293,54 @@ class ArrivalIndex:
         )]
         return keys if forward else keys[::-1]
 
-    def unprocessed(self, reader: str, file: str | None) -> list[Arrived]:
-        """Messages of others the reader is not done with and has not replied to, as they arrived."""
+    def files_of(self, key: str) -> list[str]:
+        """The files that have an entry under this key."""
 
+        return [file for (file,) in self._rows("SELECT file FROM entries WHERE key = ?", (key,))]
+
+    def waiting(self, reader: str, file: str | None, skipped: Mapping[str, Sequence[str]]) -> list[Arrived]:
+        """What the reader is not done with, as it arrived.
+
+        Messages of others past its position, or among the ``skipped`` of a
+        file, that it has not replied to, and interruptions of its own messages.
+        """
+
+        with self._lock:
+            found = self._messages(reader, "e.seq > COALESCE(p.seq, 0) AND (? IS NULL OR e.file = ?)", (file, file))
+            seen = {item.seq for item in found}
+            for name, keys in skipped.items():
+                for key in keys:
+                    again = self._messages(reader, "e.file = ? AND e.key = ?", (name, key))
+                    found += [item for item in again if item.seq not in seen]
+            found += self._interruptions(reader, file)
+        return sorted(found, key=lambda item: item.seq)
+
+    def _messages(self, reader: str, where: str, values: Sequence[object]) -> list[Arrived]:
         me = endpoint_key(reader)
         rows = self._rows(
-            "SELECT e.file, e.key, e.author, e.peer, e.mentions, e.seq, e.mark FROM entries e "
+            "SELECT e.file, e.key, e.author, e.peer, e.mentions, e.seq, e.mark, e.writer, e.n FROM entries e "
             "LEFT JOIN positions p ON p.reader = ? AND p.file = e.file "
-            "WHERE e.kind = ? AND e.author_key <> ? AND e.seq > COALESCE(p.seq, 0) AND (? IS NULL OR e.file = ?) "
+            f"WHERE e.kind = ? AND e.author_key <> ? AND {where} "
             "AND NOT EXISTS (SELECT 1 FROM entries r "
-            "WHERE r.file = e.file AND r.target = e.key AND r.kind = ? AND r.author_key = ?) ORDER BY e.seq",
-            (me, MESSAGE, me, file, file, MESSAGE, me),
+            "WHERE r.file = e.file AND r.target = e.key AND r.kind = ? AND r.author_key = ?)",
+            (me, MESSAGE, me, *values, MESSAGE, me),
         )
         return [
-            Arrived(name, key, author, peer, tuple(mentions.split("\n")) if mentions else (), seq, f"{seq}.{mark}")
-            for name, key, author, peer, mentions, seq, mark in rows
+            Arrived(name, key, author, peer, tuple(mentions.split("\n")) if mentions else (), seq,
+                    f"{seq}.{mark}", writer, n)
+            for name, key, author, peer, mentions, seq, mark, writer, n in rows
         ]
 
-    def interruptions(self, sender: str, file: str | None) -> list[Arrived]:
-        """Interruptions of messages of this sender past its position, as they arrived."""
-
+    def _interruptions(self, sender: str, file: str | None) -> list[Arrived]:
         me = endpoint_key(sender)
         return [
-            Arrived(name, key, author, None, (), seq, f"{seq}.{mark}", notice)
+            Arrived(name, key, author, None, (), seq, f"{seq}.{mark}", notice=notice)
             for name, key, author, seq, mark, notice in self._rows(
                 "SELECT e.file, m.key, m.author, e.seq, e.mark, e.key FROM entries e "
                 "JOIN entries m ON m.file = e.file AND m.key = e.target AND m.kind = ? AND m.author_key = ? "
                 "LEFT JOIN positions p ON p.reader = ? AND p.file = e.file "
-                "WHERE e.kind = ? AND e.seq > COALESCE(p.seq, 0) AND (? IS NULL OR e.file = ?) ORDER BY e.seq",
-                (MESSAGE, me, me, _INTERRUPTION, file, file),
+                "WHERE e.kind = ? AND e.seq > COALESCE(p.seq, 0) AND (? IS NULL OR e.file = ?)",
+                (MESSAGE, me, me, NOTICE, file, file),
             )
         ]
 
@@ -317,7 +349,13 @@ class ArrivalIndex:
 
         found = self._rows(
             "SELECT seq FROM positions WHERE reader = ? AND file = ?", (endpoint_key(reader), file))
-        return max(int(position.partition(".")[0]), *(seq for (seq,) in found), 0)
+        return max(place_of(position), *(seq for (seq,) in found), 0)
+
+    def repeated(self, file: str, writer: str, n: int) -> bool:
+        """Whether this writer gave the number to more than one message, after an old backup."""
+
+        return self._rows(
+            "SELECT COUNT(*) FROM entries WHERE file = ? AND writer = ? AND n = ?", (file, writer, n))[0][0] > 1
 
     def passed(self, file: str, messages: Iterable[str], reach: int) -> set[str]:
         """Those of the given messages that arrived up to this place."""
@@ -354,14 +392,14 @@ class ArrivalIndex:
             return None
         found = self._rows(
             "SELECT file, CASE kind WHEN ? THEN target ELSE key END FROM entries WHERE seq = ? AND mark = ?",
-            (_INTERRUPTION, int(seq), mark),
+            (NOTICE, int(seq), mark),
         )
         return found[0] if found else None
 
     def advance(self, reader: str, position: str, operation: str, content: str) -> None:
         """Move the reader forward in the file of a valid position, never back."""
 
-        seq = int(position.partition(".")[0])
+        seq = place_of(position)
         with self._transaction() as db:
             db.execute(
                 "INSERT INTO positions(reader, file, seq) SELECT ?, file, seq FROM entries WHERE seq = ? "

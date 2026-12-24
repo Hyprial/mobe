@@ -15,7 +15,11 @@
 #   ``reactions``.  Only the labels in ``_REACTIONS`` are answered; any other
 #   label stays in the file and is left out (#2698).
 # - What an Agent is told about its own interrupted message is a pending row from
-#   the Agent that was interrupted, and the summary says so and why.
+#   the Agent that was interrupted, and the summary says so and why.  Its
+#   ``messageId`` is the ID of the notice, which begins with ``interruption.``;
+#   reading it gives the original text, and an ack settles only that notice.
+# - A message the Agent has started is not listed as pending, so that it is not
+#   handed over twice.  It can still be read and acknowledged.
 """The existing message requests on top of the conversation interface."""
 
 from __future__ import annotations
@@ -35,11 +39,13 @@ from mobe.core.domain.messaging.conversations.interface import (
     OutcomeUnknown,
     Unavailable,
     Unknown,
+    Update,
 )
 from mobe.kernel import DaemonRequestError, ipc_errors, parse_agent_uri, parse_user_uri
 
 JsonObject = dict[str, Any]
 _SUMMARY_CHARS = 200
+_NOTICE = "interruption."
 _REACTIONS = ("like", "heart", "smile", "check")
 
 
@@ -211,10 +217,10 @@ def pending_from_files(app: Any, reader: str) -> list[JsonObject]:
         waiting = files.updates(reader)
     rows = []
     for update in waiting:
-        row = _consumer_row(update.message, reader, deliveryId=update.message.id, kind="message")
-        if (stopped := update.interrupted) is not None:
-            row.update({"from": stopped.agent, "summary": f"Interrupted ({stopped.reason}): {row['summary']}"})
-        rows.append(row)
+        if update.started:
+            continue
+        row = _notice_row(update, reader) if update.interrupted else _consumer_row(update.message, reader)
+        rows.append({**row, "deliveryId": update.id, "kind": "message"})
     return rows
 
 
@@ -225,6 +231,11 @@ def body_from_file(app: Any, reader: str, message_id: str) -> JsonObject | None:
     if files is None:
         return None
     with _answers():
+        if message_id.startswith(_NOTICE):
+            if (notice := _notice(files, reader, message_id)) is None:
+                return None
+            return {"ok": True, **_notice_row(notice, reader), "message": notice.message.text, "pending": True,
+                    "fetched": True}
         try:
             message = files.find(reader, message_id).message
         except (NotAllowed, NotFound):
@@ -241,6 +252,11 @@ def ack_in_file(app: Any, reader: str, message_id: str) -> JsonObject | None:
     if files is None:
         return None
     with _answers():
+        if message_id.startswith(_NOTICE):
+            if (notice := _notice(files, reader, message_id)) is None:
+                return {"ok": False, "messageId": message_id, "acknowledged": False, "code": "MESSAGE_ALREADY_SETTLED"}
+            files.done(reader, notice.position, operation=f"ack:{notice.position}", state="working")
+            return {"ok": True, "messageId": message_id, "acknowledged": True}
         try:
             message = files.find(reader, message_id).message
         except (NotAllowed, NotFound):
@@ -254,18 +270,28 @@ def ack_in_file(app: Any, reader: str, message_id: str) -> JsonObject | None:
 
 
 def _waiting(files: Conversations, reader: str, message: Message) -> dict[str, str]:
-    waiting: dict[str, str] = {}
-    for update in files.updates(reader, message.conversation, limit=500):
-        waiting.setdefault(update.message.id, update.position)
-    return waiting
+    return {update.id: update.position for update in files.updates(reader, message.conversation, limit=500)}
 
 
-def _consumer_row(message: Message, reader: str, **more: Any) -> JsonObject:
+def _notice(files: Conversations, reader: str, id: str) -> Update | None:
+    """The notice of an interruption that this Agent has not settled, or None."""
+
+    return next((update for update in files.updates(reader, limit=500) if update.id == id), None)
+
+
+def _notice_row(update: Update, reader: str) -> JsonObject:
+    row = _consumer_row(update.message, reader)
+    stopped = update.interrupted
+    return {**row, "messageId": update.id, "from": stopped.agent,
+            "summary": f"Interrupted ({stopped.reason}): {row['summary']}"}
+
+
+def _consumer_row(message: Message, reader: str) -> JsonObject:
     return {
         "messageId": message.id, "conversationId": message.conversation, "from": message.sender, "to": reader,
         "intent": "reply" if message.reply_to else "request",
         "summary": message.text.strip().partition("\n")[0][:_SUMMARY_CHARS],
-        "bodyBytes": len(message.text.encode()), "origin": {}, **more,
+        "bodyBytes": len(message.text.encode()), "origin": {},
     }
 
 
