@@ -152,7 +152,7 @@ class Member:
         monkeypatch.setattr(direct_users, "verified_roster", self._roster)
         table = SimpleNamespace(tailnet=lambda _: SimpleNamespace(role=self.role))
         app = SimpleNamespace(
-            stop_event=Event(), _log=lambda *line, **_: self.logged.append(line[2]), 
+            stop_event=Event(), _log=lambda *line, **_: self.logged.append(line[2]),
             _require_orgfs_runtime=lambda: SimpleNamespace(facade=None),
             _tailnet_service=SimpleNamespace(bind=lambda scope: scope, status=lambda _: table),
         )
