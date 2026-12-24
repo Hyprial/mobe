@@ -434,6 +434,79 @@ class TestM2DomainDependsOnRuntimeFacesOnly(RuleCases):
         self.allowed(files)
 
 
+class TestTeleportAdapterBoundary(RuleCases):
+    """The transfer adapter uses ports and the kernel, and only the composition imports it."""
+
+    RULE = M4
+    FACE = "mobe.core.edge.adapters.teleport"
+    CHANNEL = f"{FACE}.channel"
+
+    def tree(self, source, target):
+        return {**kernel(), **new_faces("mobe.core.runtime.ports"),
+                f"src/{self.FACE.replace('.', '/')}/__init__.py": "from .channel import X\n__all__ = ['X']\n",
+                path(self.CHANNEL): "X = 1\n", path(source): f"import {target}\n"}
+
+    def example(self):
+        target = "mobe.core.edge.services.tailnet.sidecar.keys"
+        source = f"{self.FACE}.devices"
+        return {**package_tree(target), **self.tree(source, target)}, source, "edge", target
+
+    @pytest.mark.parametrize(("target", "selector"), [
+        ("mobe.core.domain.cells.impl.model", "domain.cells.impl"),
+        ("mobe.core.engine.teleport.sender", "engine"),
+        ("mobe.core.app.composition.domains", "app"),
+        ("mobe.core.edge.adapters.transport.transport.keys", "edge.adapters.transport"),
+    ])
+    def test_other_modules_are_rejected(self, target, selector):
+        source = f"{self.FACE}.devices"
+        self.rejected({**package_tree(target), **self.tree(source, target)}, source, selector, target)
+
+    def test_ports_and_kernel_are_allowed(self):
+        self.allowed(self.tree(f"{self.FACE}.devices", "mobe.core.runtime.ports\nimport mobe.kernel"))
+
+    def importers(self, source, target=None):
+        report = GATE.judge(self.tree(source, target or self.FACE))
+        return report, [(row["from"], row["target"]) for row in report["others"] if row["kind"] == "restricted-importer"]
+
+    @pytest.mark.parametrize("source", [
+        "mobe.core.engine.teleport.sender",
+        "mobe.core.domain.pac.runtime",
+        "mobe.core.runtime.harness.launcher",
+        "mobe.core.edge.api.catalog",
+        "mobe.core.edge.services.forwarding.controller",
+        "mobe.core.edge.adapters.transport.transport.session",
+        "mobe.core.edge.adapters.interface",
+        "mobe.core.app.application.startup",
+        "mobe.cli.commands.agent",
+    ])
+    def test_only_the_composition_imports_it(self, source):
+        for target in (self.FACE, self.CHANNEL):
+            report, found = self.importers(source, target)
+            assert report["red"] and found == [(source, target)]
+
+    @pytest.mark.parametrize("statement", [
+        "from mobe.core.edge.adapters import teleport\n",
+        "from mobe.core.edge.adapters.teleport import X\n",
+        "def later():\n    import mobe.core.edge.adapters.teleport\n",
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import mobe.core.edge.adapters.teleport\n",
+    ])
+    def test_every_import_form_is_seen(self, statement):
+        source = "mobe.core.engine.teleport.sender"
+        report = GATE.judge({**self.tree(source, self.FACE), path(source): statement})
+        assert [row["from"] for row in report["others"] if row["kind"] == "restricted-importer"] == [source]
+
+    def test_the_composition_uses_its_public_face(self):
+        source = "mobe.core.app.composition.device_move"
+        report, found = self.importers(source)
+        assert not report["red"], report["others"]
+        report, found = self.importers(source, self.CHANNEL)
+        assert found == [] and [row["kind"] for row in report["others"]] == ["public-face-bypass"]
+
+    def test_the_importer_row_is_what_reports_it(self):
+        with mock.patch.object(rules, "SOLE_IMPORTERS", {}):
+            assert not self.importers("mobe.core.engine.teleport.sender")[0]["red"]
+
+
 class TestM4AdaptersDependOnPortsAndKernel(RuleCases):
     """M4: an adapter takes ``runtime.ports`` and the kernel only, on the old tree as on the new one."""
 

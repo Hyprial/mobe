@@ -442,6 +442,10 @@ def core_edge(audit, source, node, edge: dict) -> bool:
     roots = (rules.NEW_TREE_ROOT, *rules.CLIENT_ROOTS)
     if not any(rules.under(source.module, root) or rules.under(target, root) for root in roots):
         return False
+    for package, importer in rules.SOLE_IMPORTERS.items():
+        if rules.under(target, package) and not any(rules.under(source.module, name) for name in (package, importer)):
+            audit.error("restricted-importer", source, node, rule="sole-importer", target=target, forbidden=package,
+                        via=[], **{"from": source.module})
     target_kind, target_owner = rules.classify(target)
     if source.domain == "kernel" and source.module != "mobe" and (
         target_owner is None or target_owner.circle != "engine"
