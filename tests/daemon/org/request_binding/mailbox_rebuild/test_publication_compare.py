@@ -89,6 +89,8 @@ def test_a_caller_without_a_scan_still_replaces_the_published_mailbox(home: Home
 
 @pytest.mark.parametrize("home", ["root", "child"], indirect=True)
 def test_a_mailbox_of_another_authority_is_left_alone(home: Home) -> None:
+    """With a child, the root organization has no mailbox yet, so backfill may open that one only."""
+
     acl = home.state["root_acl"]
     install_policy(home.fs, acl, "default", home.app.node_id)
     update_policy(home.fs, acl, add="node-other")
@@ -97,7 +99,7 @@ def test_a_mailbox_of_another_authority_is_left_alone(home: Home) -> None:
     home.drive()
 
     assert home.published() == OTHER
-    assert home.issuer.created == []
+    assert set(home.issuer.created_for) <= {home.state["root"]} - {home.space}
 
 
 @pytest.mark.parametrize("listed", [True, False], ids=["listed", "no-document"])

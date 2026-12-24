@@ -83,7 +83,7 @@ class Daemon:
         worker._expected_generation = self.generation
         return worker
 
-    def targets(self, _home, _fs, space, _now):
+    def targets(self, _home, _fs, space, _now, _ports=None):
         targets = [PollTarget(ISSUER, f"p-{space}", None, False)] if self.public else []
         if self.ages[int(space)] is not None:
             targets.append(PollTarget(ISSUER, f"i-{space}", None, True))

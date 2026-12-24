@@ -1,6 +1,8 @@
 """A mailbox another device replaced is served until nothing needs it, and released only then."""
 
+import json
 from pathlib import Path
+import time
 from typing import Any
 
 import pytest
@@ -8,12 +10,13 @@ import pytest
 from mobe.core.domain.cells.kinds.org.network.authorities import install_policy, update_policy
 from mobe.core.domain.cells.kinds.org.network.request.address import OrgAddressV2, encode_address_v2
 from mobe.core.domain.cells.kinds.org.network.request.invitations import upkeep
+from mobe.core.domain.cells.kinds.org.network.request.scheduling.targets import scheduled_mailboxes
 from mobe.core.domain.cells.kinds.user.interface import MailboxUnavailable
 from mobe.identity import ORG_META_DOC, OrgRegistryUnavailable
 from tests.daemon.org.request_binding.test_worker_same_account import MAILBOX_ID
 from tests.support.tailnet_membership import key
 
-from .support import Home, Registry
+from .support import Home, PowerLoss, Registry
 
 OTHER = "mbx-other-device"
 
@@ -71,7 +74,7 @@ def test_a_request_in_the_replaced_mailbox_is_answered_before_it_is_released(hom
 
     _assert_released(home)
     assert home.answer(request) == answer
-    assert home.registry.reads == 1
+    assert home.registry.reads == 2
 
 
 def test_a_replaced_mailbox_that_is_still_registered_keeps_answering(home: Home) -> None:
@@ -194,3 +197,135 @@ def test_an_unreadable_credential_of_a_replaced_mailbox_does_not_stop_the_pass(
 
     assert home.answer(request) is not None
     _assert_released(home)
+
+
+def test_a_mailbox_published_but_never_recorded_is_answered_before_it_is_released(home: Home) -> None:
+    """Our first mailbox closed, the next was published, and the power failed before its record was saved."""
+
+    home.publish_from_another_device(MAILBOX_ID)
+    home.registry.names[home.space] = _address(home, MAILBOX_ID)
+    home.issuer.open.discard(MAILBOX_ID)
+    home.power.armed = ("directory", "after")
+    with pytest.raises(PowerLoss):
+        home.drive()
+    (unrecorded,) = home.issuer.created
+    assert (home.published(), home.recorded()) == (unrecorded, MAILBOX_ID)
+    request = home.ask(unrecorded)
+    home.publish_from_another_device(OTHER)
+    home.registry.names[home.space] = _address(home, OTHER)
+    home.restart()
+
+    scheduled = scheduled_mailboxes(home.app, home.space, int(time.time() * 1000), 0.0)
+    assert {work.key.mailbox_id for work in scheduled} == {MAILBOX_ID, unrecorded}
+    home.poll()
+
+    answer = home.answer(request)
+    assert answer is not None and answer["decision"] == "approve"
+    assert unrecorded in home.issuer.open
+    assert not upkeep.releasing(home.path, unrecorded)
+    home.restart()
+    home.drive()
+
+    assert home.issuer.open == set()
+    assert home.issuer.local_mailboxes() == ()
+    assert home.answer(request) == answer
+    assert home.published() == OTHER
+    assert home.issuer.created == [unrecorded]
+
+
+def _mark_for_release(home: Home) -> None:
+    home.poll()
+    assert upkeep.releasing(home.path, MAILBOX_ID)
+
+
+@pytest.mark.parametrize("named_by", ["registry", "directory"])
+def test_a_mailbox_named_again_before_it_closes_is_served_again(home: Home, named_by: str) -> None:
+    """For the registry: our address was on its way there while the other device published again."""
+
+    _mark_for_release(home)
+    if named_by == "registry":
+        home.registry.names[home.space] = _address(home, MAILBOX_ID)
+    else:
+        home.publish_from_another_device(MAILBOX_ID)
+
+    home._upkeep()
+
+    _assert_kept(home)
+    request = home.ask(MAILBOX_ID)
+    home.poll()
+    assert home.answer(request) is not None
+    home.drive()
+    _assert_kept(home)
+
+    home.publish_from_another_device(OTHER)
+    home.registry.names[home.space] = _address(home, OTHER)
+    home.restart()
+    home.drive()
+    _assert_released(home)
+
+
+@pytest.mark.parametrize("unreadable", ["registry", "directory"])
+def test_nothing_is_closed_while_the_last_check_cannot_be_made(
+    home: Home, monkeypatch: pytest.MonkeyPatch, unreadable: str,
+) -> None:
+    _mark_for_release(home)
+    read = home.fs.read_text
+
+    def read_text(space: str, node: Any) -> Any:
+        if node == ORG_META_DOC:
+            raise OSError("temporarily unreadable")
+        return read(space, node)
+
+    with monkeypatch.context() as patched:
+        if unreadable == "registry":
+            home.registry.fault = OrgRegistryUnavailable("server-error")
+        else:
+            patched.setattr(home.fs, "read_text", read_text)
+        home._upkeep()
+        assert MAILBOX_ID in home.issuer.open
+        assert upkeep.releasing(home.path, MAILBOX_ID)
+
+    home.registry.fault = None
+    home.drive()
+
+    _assert_released(home)
+
+
+def test_making_room_does_not_close_a_mailbox_named_again(home: Home) -> None:
+    _mark_for_release(home)
+    home.registry.names[home.space] = _address(home, MAILBOX_ID)
+
+    freed = upkeep.reclaim_one(home.path, home.app._request_mailbox_ports, home.app._log, int(time.time() * 1000))
+
+    assert freed is False
+    _assert_kept(home)
+
+
+def test_the_mailbox_of_a_deleted_organization_closes_without_the_check(home: Home) -> None:
+    home.registry.names[home.space] = _address(home, MAILBOX_ID)
+    home.fs.write_text(home.space, ORG_META_DOC, json.dumps({**home.meta(), "state": "deleted"}))
+    upkeep.mark_deleted_org(home.path, home.space)
+
+    home._upkeep()
+
+    assert MAILBOX_ID not in home.issuer.open
+    assert not upkeep.releasing(home.path, MAILBOX_ID)
+    assert home.registry.reads == 0
+
+
+def test_our_own_replaced_mailbox_is_released_once_the_new_address_is_registered(home: Home) -> None:
+    home.publish_from_another_device(MAILBOX_ID)
+    home.registry.names[home.space] = _address(home, MAILBOX_ID)
+    home.issuer.open.discard(MAILBOX_ID)
+
+    home.drive()
+
+    (current,) = home.issuer.created
+    assert home.published() == current
+    assert home.issuer.credential(MAILBOX_ID).exists()
+
+    home.registry.names[home.space] = _address(home, current)
+    home.drive()
+
+    assert not home.issuer.credential(MAILBOX_ID).exists()
+    home.assert_receives()

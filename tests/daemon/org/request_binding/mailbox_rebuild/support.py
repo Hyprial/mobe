@@ -2,7 +2,7 @@
 
 Every change that outlives the process runs through ``Power.step``, so a test
 can lose the power before or after the n-th one without naming the product's
-order of steps.  ``PowerLoss`` is a ``BaseException``: no handler in the product
+order of steps, or before or after the next one of a given name.  ``PowerLoss`` is a ``BaseException``: no handler in the product
 can turn it into an ordinary failure.  ``Home.restart`` drops all process state
 and keeps the files, the directory and the issuer.
 """
@@ -43,15 +43,15 @@ class PowerLoss(BaseException):
 class Power:
     def __init__(self) -> None:
         self.steps: list[str] = []
-        self.armed: tuple[int, str] | None = None
+        self.armed: tuple[int | str, str] | None = None
 
     def step(self, name: str, change: Callable[[], Any]) -> Any:
         self.steps.append(name)
         number = len(self.steps)
-        if self.armed == (number, "before"):
+        if self.armed in ((number, "before"), (name, "before")):
             raise PowerLoss(name)
         result = change()
-        if self.armed == (number, "after"):
+        if self.armed in ((number, "after"), (name, "after")):
             raise PowerLoss(name)
         return result
 
@@ -70,6 +70,7 @@ class IssuerMailboxes:
         self.issued: dict[str, str] = {}
         self.fault: Exception | None = None
         self.created: list[str] = []
+        self.created_for: list[str] = []
         self.pending: list[MailboxRequestItem] = []
         self.replies: list[dict[str, Any]] = []
         self.after_create: Callable[[], None] = lambda: None
@@ -105,6 +106,7 @@ class IssuerMailboxes:
     def create_mailbox(self, org_id: str, *, timeout: float | None = None) -> MailboxCreated:
         name = f"mbx-new-{len(self.created) + 1}"
         self.created.append(name)
+        self.created_for.append(org_id)
         self.power.step("create", lambda: self._open_remotely(name))
         self.power.step("credential", lambda: self._save_credential(name, org_id))
         self.after_create()
@@ -203,7 +205,7 @@ class Home:
         self.issuer = IssuerMailboxes(self.path, self.app.user_issuer, self.power)
         self.issuer.adopt(MAILBOX_ID, self.space)
         self.clock = 0.0
-        self.registry: Registry | None = None
+        self.registry = Registry(self.app.user_id, {})
         self._count_durable_steps(monkeypatch)
         self.restart()
 
