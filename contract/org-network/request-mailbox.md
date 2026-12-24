@@ -87,7 +87,11 @@ devices. Both mailboxes then keep answering. It ends when the device whose
 mailbox the directory names writes its address again, at the latest when its
 daemon next starts. A mailbox created just before a crash, whose credential
 was not saved yet, stays open at the issuer and no device can close it; opening
-another one needs room on the account.
+another one needs room on the account. A request that reaches a replaced mailbox
+after its last empty listing and before it closes is not answered. A replaced
+mailbox whose saved credential is unusable is neither served nor closed; if the
+registry still names it, applicants get no answer until an address is written
+again.
 
 ## Closing by the daemon
 
