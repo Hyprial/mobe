@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from mobe.core.edge.adapters.harness import pi
+from mobe.core.edge.adapters.harness.pi import project
 from mobe.core.edge.adapters.harness.pi.interface import prepare_pi_terminal
 from tests.daemon.harnesses.pi.configuration.launch_trust.test_terminal_launch import launch_inputs as launch_inputs
 from tests.daemon.harnesses.pi.configuration.launch_trust.test_terminal_launch import values
@@ -154,3 +155,33 @@ def test_own_settings_that_cannot_be_read_stop_the_start(start):
     write(start.own / 'settings.json', '{')
     with pytest.raises(ValueError, match='not a valid settings file'):
         start()
+
+
+@pytest.mark.parametrize('approved', [True, False])
+@pytest.mark.parametrize('place', ['.', '.pi', '.pi/extensions', '.pi/extensions/one.ts', '.pi/settings.json'])
+def test_an_approved_folder_that_others_can_change_is_named(start, monkeypatch, place, approved):
+    monkeypatch.setattr(project, 'posix_metadata_enforced', lambda: True)
+    write(start.folder / '.pi' / 'extensions' / 'one.ts')
+    write(start.folder / '.pi' / 'settings.json', '{}')
+    for path in (start.folder, *start.folder.rglob('*')):
+        path.chmod(0o755 if path.is_dir() else 0o644)
+    assert not any('Other users' in text for text in start(approved).warnings)
+    (start.folder / place).chmod(0o757 if (start.folder / place).is_dir() else 0o646)
+    launch = start(approved)
+    said = [text for text in launch.warnings if 'Other users' in text]
+    assert [str(start.folder / place) in text and 'extensions' in text for text in said] == [True] * approved
+    assert (str(start.folder / '.pi' / 'extensions' / 'one.ts') in values(launch, '-e')) is approved
+
+
+def test_a_folder_of_another_user_is_named(start, monkeypatch):
+    monkeypatch.setattr(project, 'posix_metadata_enforced', lambda: True)
+    monkeypatch.setattr(project, 'current_uid', lambda: start.folder.stat().st_uid + 1)
+    assert any('Other users' in text for text in start().warnings) is (start.folder.stat().st_uid != 0)
+
+
+@pytest.mark.parametrize('private', [True, False])
+def test_the_own_group_of_the_user_is_nobody_else(start, monkeypatch, private):
+    monkeypatch.setattr(project, 'posix_metadata_enforced', lambda: True)
+    monkeypatch.setattr(project, '_group_is_private', lambda _group: private)
+    start.folder.chmod(0o775)
+    assert any('Other users' in text for text in start().warnings) is not private
