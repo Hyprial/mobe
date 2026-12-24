@@ -48,8 +48,7 @@ func TestActiveDeviceGetsTheWholeListAndAddresses(t *testing.T) {
 		}
 
 		n.put(a, owner.sign(b, "device-removed", 1, 2))
-		talk.send("roster-pull", map[string]any{"after": ""})
-		if line, _ := talk.line(); line != refusal {
+		if line, err := talk.line(); err == nil {
 			t.Errorf("a device removed during the exchange got %s", line)
 		}
 	})

@@ -26,7 +26,6 @@ import (
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
-	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rosterexchange"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/outbound"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/redeemproof"
 	"tailscale.com/types/key"
@@ -76,8 +75,7 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) {
 	if err != nil {
 		return
 	}
-	if rosterexchange.Handles(frame) {
-		m.roster.Serve(conn, frame, peer, deadline)
+	if m.roster.Serve(conn, frame, peer, deadline) {
 		return
 	}
 	r, err := Parse(frame, true)

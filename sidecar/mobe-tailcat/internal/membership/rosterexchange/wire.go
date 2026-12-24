@@ -11,11 +11,14 @@
 // Lists go in pages that fit one frame. next is the device of the last row when more
 // rows follow, as in invite-decisions. A page leaves room for a full chain of changes. It
 // always holds at least one row, and the largest row fits. A row larger than that is
-// invalid and never in a list.
+// invalid and never in a list. One connection carries at most mostFrames frames and
+// mostBytes bytes, both ways together. That is more than twice a list of 1024 rows of the
+// largest size.
 package rosterexchange
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
@@ -38,6 +41,8 @@ const (
 
 	frameLimit = 1 << 20
 	pageLimit  = frameLimit - 128<<10
+	mostFrames = 512
+	mostBytes  = 256 << 20
 )
 
 type PutParams struct {
@@ -99,6 +104,9 @@ func (x *Exchange) Local(op string, params []byte) (json.RawMessage, error) {
 	refused, err := x.submit(p, org)
 	if err != nil {
 		return nil, err
+	}
+	if _, open = x.host.Org(p.TailnetID); !open {
+		return nil, cmp.Or(x.Keep(func(org string) bool { return org != p.TailnetID }), error(errOrg))
 	}
 	l, _ := x.store.get(p.TailnetID)
 	out := PutResult{TailnetID: p.TailnetID, Digest: l.digest(), Refused: []Refusal{}}
@@ -228,10 +236,32 @@ type link struct {
 	conn   net.Conn
 	reader *bufio.Reader
 	id     string
+	frames int
+	bytes  int
 }
 
 func newLink(conn net.Conn, id string) *link {
-	return &link{conn, bufio.NewReader(conn), id}
+	return &link{conn: conn, reader: bufio.NewReader(conn), id: id}
+}
+
+func (l *link) count(size int) error {
+	l.frames, l.bytes = l.frames+1, l.bytes+size
+	if l.frames > mostFrames || l.bytes > mostBytes {
+		return errRequest
+	}
+	return nil
+}
+
+func (l *link) send(frame any) error {
+	line, err := json.Marshal(frame)
+	if err != nil {
+		return err
+	}
+	if err := l.count(len(line) + 1); err != nil {
+		return err
+	}
+	_, err = l.conn.Write(append(line, '\n'))
+	return err
 }
 
 func (l *link) read(v any) error {
@@ -243,6 +273,9 @@ func (l *link) read(v any) error {
 			return errRequest
 		}
 		if err == nil {
+			if err := l.count(len(line)); err != nil {
+				return err
+			}
 			return strictjson.Exact(line, v)
 		}
 		if !errors.Is(err, bufio.ErrBufferFull) {
@@ -257,7 +290,7 @@ func (l *link) ask(r request, params any) error {
 		return err
 	}
 	r.V, r.RequestID, r.Params = Version, l.id, data
-	return json.NewEncoder(l.conn).Encode(r)
+	return l.send(r)
 }
 
 func (r request) holds(id string, params any) bool {
@@ -273,11 +306,11 @@ func (l *link) tell(event string, data any) error {
 		}
 		out.Data = encoded
 	}
-	return json.NewEncoder(l.conn).Encode(out)
+	return l.send(out)
 }
 
 func (l *link) refuse() {
-	_ = json.NewEncoder(l.conn).Encode(reply{V: Version, Event: errorEvent, RequestID: l.id, Op: "roster-exchange", Code: string(errRefused)})
+	_ = l.send(reply{V: Version, Event: errorEvent, RequestID: l.id, Op: "roster-exchange", Code: string(errRefused)})
 }
 
 func (l *link) answer() (reply, error) {

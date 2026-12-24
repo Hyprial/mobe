@@ -61,10 +61,7 @@ func (l *list) confirm(signer string, chain []Row, org string) {
 }
 
 func (l *list) adopt(signer string, chain, rows []Row, org string) []error {
-	kept := []Row{}
-	for _, row := range l.rows.Rows() {
-		kept = append(kept, Row(row))
-	}
+	kept := l.save().Rows
 	l.signer, l.older, l.changes, l.rows = signer, nil, nil, signedroster.NewList(org)
 	l.confirm(signer, chain, org)
 	l.merge(kept)
@@ -95,7 +92,7 @@ func (x *Exchange) submit(p PutParams, org Org) ([]error, error) {
 		if len(p.Rows)+len(p.Changes) > 0 {
 			return nil, errRequest
 		}
-		return nil, x.apply(org.ID, func(*list) error { return nil })
+		return nil, x.apply(org.ID, nil, func(*list) error { return nil })
 	}
 	links, err := signedroster.VerifyChanges(signed(p.Changes), org.ID)
 	if err != nil || !signedroster.ValidSigner(p.Signer) {
@@ -108,7 +105,7 @@ func (x *Exchange) submit(p PutParams, org Org) ([]error, error) {
 		return nil, errSigner
 	}
 	var refused []error
-	err = x.apply(org.ID, func(l *list) error {
+	err = x.apply(org.ID, nil, func(l *list) error {
 		if l.signer == "" {
 			refused = l.adopt(p.Signer, p.Changes, p.Rows, org.ID)
 			return nil
@@ -130,7 +127,7 @@ func (x *Exchange) Repinned(org string) error {
 	if _, known := x.store.get(org); !known {
 		return nil
 	}
-	if _, err := x.store.update(org, func(l *list) error { l.release(); return nil }); err != nil {
+	if _, err := x.store.update(org, nil, func(l *list) error { l.release(); return nil }); err != nil {
 		return err
 	}
 	x.hasten(org)

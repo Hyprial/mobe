@@ -13,10 +13,20 @@
 // Every change goes through update. It deletes each proved key whose row is no longer
 // active or has another join or other long-term keys, and reports the deleted keys so
 // that the caller can close their connections. It compares the list before and after the
-// whole edit, so rows that are replaced by equal ones keep their connections. A list
-// value is never changed in place.
-// After a failed write the content on disk is unknown, so the next update writes even
-// when nothing changed.
+// whole edit, so rows that are replaced by equal ones keep their connections. A proof is
+// compared as a whole record: a device that joined again loses its earlier connections
+// even when it proves the same key. A list value is never changed in place.
+//
+// Only the local daemon makes a list. An update for a peer names its session and is
+// refused when that no longer fits; see session.go.
+//
+// After a failed write the file may hold the old content or the new one, so it is read
+// again and used as it is. When that fails the file counts as damaged. Either way the
+// connections whose proof is gone are reported.
+//
+// keep deletes the lists of organizations that this device left. The membership store
+// calls it before it forgets one, so that a crash in between costs a list, which arrives
+// again, and never leaves one behind. It has nothing to do when the file is damaged.
 package rosterexchange
 
 import (
@@ -25,7 +35,9 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"hash"
 	"maps"
+	"net"
 	"os"
 	"reflect"
 	"slices"
@@ -89,6 +101,7 @@ type list struct {
 	offered string
 	rows    signedroster.List
 	proven  map[string]proven
+	gen     uint64
 }
 
 func (l list) fits(p proven) bool {
@@ -108,15 +121,25 @@ func (l list) recognizes(device, connection string) bool {
 func (l list) digest() string { return digestOf(l.save().Rows) }
 
 func digestOf(rows []Row) string {
-	h := sha256.New()
+	s := newSum()
+	s.add(rows)
+	return s.text()
+}
+
+type sum struct{ hash.Hash }
+
+func newSum() sum { return sum{sha256.New()} }
+
+func (s sum) add(rows []Row) {
 	for _, row := range rows {
 		for _, part := range [][]byte{row.Raw, row.Signature} {
-			h.Write(binary.BigEndian.AppendUint32(nil, uint32(len(part))))
-			h.Write(part)
+			s.Write(binary.BigEndian.AppendUint32(nil, uint32(len(part))))
+			s.Write(part)
 		}
 	}
-	return hex.EncodeToString(h.Sum(nil))
 }
+
+func (s sum) text() string { return hex.EncodeToString(s.Sum(nil)) }
 
 type savedList struct {
 	Signer  *string  `json:"signer"`
@@ -133,37 +156,51 @@ type document struct {
 }
 
 type store struct {
-	mu        sync.Mutex
-	path      string
-	damaged   bool
-	uncertain bool
-	lists     map[string]list
+	mu       sync.Mutex
+	path     string
+	damaged  bool
+	lists    map[string]list
+	made     uint64
+	sessions map[*session]bool
 }
 
 func load(path string) *store {
-	s := &store{path: path, lists: map[string]list{}}
-	if _, err := os.Lstat(path); os.IsNotExist(err) {
-		return s
+	s := &store{path: path, lists: map[string]list{}, sessions: map[*session]bool{}}
+	s.damaged = !s.read()
+	return s
+}
+
+func (s *store) read() bool {
+	if _, err := os.Lstat(s.path); os.IsNotExist(err) {
+		s.lists = map[string]list{}
+		return true
 	}
-	s.damaged = true
-	if privatefs.File(path) != nil {
-		return s
+	if privatefs.File(s.path) != nil {
+		return false
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(s.path)
 	var doc document
 	if err != nil || strictjson.Exact(data, &doc) != nil || doc.SchemaVersion != schemaVersion {
-		return s
+		return false
 	}
 	lists := map[string]list{}
 	for org, saved := range doc.Tailnets {
 		l, ok := saved.open(org)
 		if !ok {
-			return s
+			return false
+		}
+		if l.gen = s.lists[org].gen; l.gen == 0 {
+			l.gen = s.next()
 		}
 		lists[org] = l
 	}
-	s.lists, s.damaged = lists, false
-	return s
+	s.lists = lists
+	return true
+}
+
+func (s *store) next() uint64 {
+	s.made++
+	return s.made
 }
 
 func (l list) save() savedList {
@@ -223,43 +260,63 @@ func (s *store) orgs() []string {
 type change struct {
 	list    bool
 	dropped []string
+	ended   []net.Conn
 }
 
-func (s *store) update(org string, edit func(*list) error) (change, error) {
+func (s *store) update(org string, by *session, edit func(*list) error) (change, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.damaged {
 		return change{}, errStore
 	}
 	before, known := s.lists[org]
+	if by != nil && (!known || !by.fits(before)) {
+		return change{}, errRefused
+	}
 	if !known {
-		before.rows = signedroster.NewList(org)
+		before = list{gen: s.next(), rows: signedroster.NewList(org)}
 	}
 	next := before
-	next.proven = maps.Clone(before.proven)
-	if next.proven == nil {
-		next.proven = map[string]proven{}
-	}
+	next.proven = map[string]proven{}
+	maps.Copy(next.proven, before.proven)
 	if err := edit(&next); err != nil {
 		return change{}, err
 	}
 	next.prune()
 	maps.DeleteFunc(next.proven, func(_ string, p proven) bool { return !next.fits(p) })
-	out := change{list: !known || before.digest() != next.digest() || before.signer != next.signer}
-	for device, p := range before.proven {
-		if !next.recognizes(device, p.ConnectionPublic) {
-			out.dropped = append(out.dropped, p.ConnectionPublic)
-		}
-	}
-	if known && !s.uncertain && reflect.DeepEqual(before.save(), next.save()) {
-		return out, nil
+	if known && reflect.DeepEqual(before.save(), next.save()) {
+		return change{}, nil
 	}
 	lists := maps.Clone(s.lists)
 	lists[org] = next
-	if err := s.write(lists); err != nil {
-		return change{}, err
+	out, err := s.commit(lists)
+	out.list = err == nil && (!known || before.digest() != next.digest() || before.signer != next.signer)
+	return out, err
+}
+
+func (s *store) commit(lists map[string]list) (change, error) {
+	before := s.lists
+	err := s.write(lists)
+	if err == nil {
+		s.lists = lists
+	} else if !s.read() {
+		s.damaged, s.lists = true, map[string]list{}
 	}
-	return out, nil
+	var out change
+	for org, l := range before {
+		for device, p := range l.proven {
+			if s.lists[org].proven[device] != p {
+				out.dropped = append(out.dropped, p.ConnectionPublic)
+			}
+		}
+	}
+	for session := range s.sessions {
+		if !session.fits(s.lists[session.org]) {
+			delete(s.sessions, session)
+			out.ended = append(out.ended, session.conn)
+		}
+	}
+	return out, err
 }
 
 func (s *store) write(lists map[string]list) error {
@@ -269,24 +326,51 @@ func (s *store) write(lists map[string]list) error {
 	}
 	data, err := json.Marshal(doc)
 	if err != nil || privatefs.Write(s.path, data) != nil {
-		s.uncertain = true
 		return errStore
 	}
-	s.lists, s.uncertain = lists, false
 	return nil
 }
 
-func (s *store) forget(org string) {
+func (s *store) keep(wanted func(org string) bool) (change, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.lists[org]; !ok {
-		return
-	}
 	lists := maps.Clone(s.lists)
-	delete(lists, org)
-	if s.write(lists) != nil {
-		s.lists = lists
+	maps.DeleteFunc(lists, func(org string, _ list) bool { return !wanted(org) })
+	if len(lists) == len(s.lists) {
+		return change{}, nil
 	}
+	return s.commit(lists)
+}
+
+func (s *store) enter(session *session) (list, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l, known := s.lists[session.org]
+	session.gen = l.gen
+	if !known || !session.fits(l) {
+		return l, false
+	}
+	s.sessions[session] = true
+	return l, true
+}
+
+func (s *store) leave(session *session) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.sessions, session)
+}
+
+func (s *store) view(session *session) (list, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l, known := s.lists[session.org]
+	return l, known && session.fits(l)
+}
+
+func (s *store) unusable() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.damaged
 }
 
 func (l *list) merge(rows []Row) []error {

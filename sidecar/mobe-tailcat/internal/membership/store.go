@@ -79,6 +79,7 @@ func Open(path string, self Sender, derive Derive, dial Dial) (*Manager, error) 
 		return nil, fail("MEMBERSHIP_STORE_INVALID")
 	}
 	m.roster = rosterexchange.Open(path+".signed-roster", rosterHost{m})
+	_ = m.roster.Keep(func(org string) bool { return m.store.Tailnets[org] != nil })
 	m.keyFile, m.keyFileErr = signingkeys.Load(path+".signing-keys", decodeStore)
 	return m, nil
 }
