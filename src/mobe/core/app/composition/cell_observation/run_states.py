@@ -14,7 +14,7 @@ def operation_fence(view, actor):
     key, runtime = None, None
     if binding is not None:
         key = (binding.revision, binding.harness, binding.runtime, binding.session_id)
-        if binding.runtime == "headless" and view._harnesses is not None:
+        if view._harnesses is not None:
             runtime = view._harnesses.read_run_instance(
                 f"{binding.harness}:{entity.actor}", entity.entity_token, binding.revision,
             )
@@ -55,10 +55,7 @@ def run_states(view, interactive, blocks, *, now_ms, monotonic_ms, cell_actors=N
             if cell.lifecycle is not None and facts.source_epoch == "cell-unavailable":
                 facts = replace(facts, source_epoch=f"{cell.lifecycle.epoch}:unavailable")
         elif binding is not None:
-            if binding.runtime == "headless":
-                facts = managed.get((f"{binding.harness}:{entity.actor}", entity.entity_token, binding.revision), facts)
-            elif binding.runtime == "interactive":
-                facts = interactive.get((entity.uri, entity.entity_token, binding.revision, binding.session_id), facts)
+            facts = managed.get((f"{binding.harness}:{entity.actor}", entity.entity_token, binding.revision), facts)
         # Source owners do not share a transaction. Never adopt a changed mount.
         after = (view._refresh(entity.uri, actor_source=True)
                  if actor_source else view._refresh(entity.uri))
