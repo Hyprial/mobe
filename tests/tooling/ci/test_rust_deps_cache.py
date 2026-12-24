@@ -20,9 +20,9 @@ RESTORE = f"actions/cache/restore@{SHA}"
 SAVE = f"actions/cache/save@{SHA}"
 DEV_PUSH = ("github.event_name == 'push'", "github.ref == 'refs/heads/dev'")
 KINDS = {
-    "pytest": {"ordinary": "crates/target"},
-    "gui-unit": {"ordinary": "crates/target"},
-    "native-conformance": {"free-threaded": "crates/target-ft", "conformance": "crates/target"},
+    "pytest": {"abi3": "crates/target"},
+    "gui-unit": {"abi3": "crates/target"},
+    "native-conformance": {"free-threaded": "crates/target-ft", "abi3": "crates/target"},
 }
 
 
@@ -119,7 +119,6 @@ def offenders(documents: dict[str, dict]) -> list[str]:
     expected = [
         ("native-conformance", "${{ steps.rust_deps.outputs.cache-primary-key }}"),
         ("native-conformance", "${{ steps.rust_deps_ft.outputs.cache-primary-key }}"),
-        ("pytest", "${{ steps.rust_deps.outputs.cache-primary-key }}"),
     ]
     if sorted(writers) != expected:
         found.append(f"gate.yml: one writer per kind expected, got {sorted(writers)}")
@@ -138,6 +137,11 @@ def using(documents: dict, job: str, uses: str) -> dict:
     return next(step for step in steps(documents, job) if step.get("uses") == uses)
 
 
+def pruning(documents: dict, target: str) -> dict:
+    entries = steps(documents, "native-conformance")
+    return next(step for step in entries if step.get("run", "").endswith(f"rust_deps_cache.py prune {target}"))
+
+
 def drop(documents: dict, job: str, fragment: str) -> None:
     entries = steps(documents, job)
     entries.remove(next(step for step in entries if fragment in step.get("run", "")))
@@ -146,20 +150,20 @@ def drop(documents: dict, job: str, fragment: str) -> None:
 @pytest.mark.parametrize(
     "mutate, fragment",
     [
-        (lambda d: using(d, "pytest", SAVE).update({"if": "matrix.shard == 1"}), "must require a push to dev"),
-        (lambda d: using(d, "pytest", SAVE).update({"if": " && ".join(DEV_PUSH) + " || always()"}), "must require a push to dev"),
+        (lambda d: using(d, "native-conformance", SAVE).update({"if": "steps.scope.outputs.selected == 'true'"}), "must require a push to dev"),
+        (lambda d: using(d, "native-conformance", SAVE).update({"if": " && ".join(DEV_PUSH) + " || always()"}), "must require a push to dev"),
         (lambda d: using(d, "pytest", RESTORE).update({"uses": f"actions/cache@{SHA}"}), "only the pinned restore and save"),
         (lambda d: using(d, "pytest", RESTORE).update({"uses": "actions/cache/restore@v6"}), "only the pinned restore and save"),
         (lambda d: using(d, "gui-unit", RESTORE)["with"].update({"restore-keys": "rust-deps-v1-"}), "takes only path and key"),
-        (lambda d: using(d, "gui-unit", RESTORE)["with"].update({"key": key_of("ordinary").replace("rust${{ env.RUST_VERSION }}-", "")}), "key is not target"),
-        (lambda d: using(d, "gui-unit", RESTORE)["with"].update({"key": key_of("ordinary").replace("${{ runner.arch }}-", "")}), "key is not target"),
-        (lambda d: using(d, "gui-unit", RESTORE)["with"].update({"key": key_of("ordinary").split("-${{ hashFiles")[0]}), "key is not target"),
-        (lambda d: using(d, "gui-unit", RESTORE)["with"].update({"key": key_of("conformance")}), "key is not target"),
+        (lambda d: using(d, "gui-unit", RESTORE)["with"].update({"key": key_of("abi3").replace("rust${{ env.RUST_VERSION }}-", "")}), "key is not target"),
+        (lambda d: using(d, "gui-unit", RESTORE)["with"].update({"key": key_of("abi3").replace("${{ runner.arch }}-", "")}), "key is not target"),
+        (lambda d: using(d, "gui-unit", RESTORE)["with"].update({"key": key_of("abi3").split("-${{ hashFiles")[0]}), "key is not target"),
+        (lambda d: using(d, "gui-unit", RESTORE)["with"].update({"key": key_of("free-threaded")}), "key is not target"),
         (lambda d: using(d, "pytest", RESTORE)["with"].update({"path": "crates/target"}), "other than the dependency directories"),
         (lambda d: drop(d, "gui-unit", "rust_deps_cache.py discard"), "no discard"),
-        (lambda d: drop(d, "pytest", "rust_deps_cache.py prune"), "our own crates are not removed"),
-        (lambda d: drop(d, "native-conformance", "prune crates/target-ft"), "our own crates are not removed"),
-        (lambda d: steps(d, "gui-unit").append(dict(using(d, "pytest", SAVE))), "one writer per kind"),
+        (lambda d: steps(d, "native-conformance").remove(pruning(d, "crates/target")), "our own crates are not removed from crates/target "),
+        (lambda d: steps(d, "native-conformance").remove(pruning(d, "crates/target-ft")), "our own crates are not removed from crates/target-ft "),
+        (lambda d: steps(d, "gui-unit").append(dict(using(d, "native-conformance", SAVE))), "one writer per kind"),
         (lambda d: d["wheel-build.yml"]["jobs"].update(x={"steps": [{"uses": RESTORE}]}), "only gate.yml has a build cache"),
         (lambda d: d["wheel-release.yml"]["jobs"].update(x={"steps": [{"uses": "Swatinem/rust-cache@v2"}]}), "only gate.yml has a build cache"),
         (lambda d: d["release-desktop.yml"]["jobs"].update(x={"steps": [{"uses": SAVE}]}), "only gate.yml has a build cache"),
@@ -231,6 +235,11 @@ def test_a_new_workspace_crate_is_removed_without_editing_a_list(tmp_path):
     target = tree(tmp_path, OWN + (f"deps/libadded_later-{HASH}.rlib", f"deps/auto_tool-{HASH}") + THIRD_PARTY)
     CACHE.main(["prune", str(target), "--workspace", str(crates)])
     assert left(target) == set(THIRD_PARTY)
+
+
+def test_the_conformance_build_shares_its_third_party_crates_with_the_ordinary_one():
+    manifest = CACHE.tomllib.loads((ROOT / "crates/mobe-py/Cargo.toml").read_text(encoding="utf-8"))
+    assert manifest["features"]["conformance-handlers"] == []
 
 
 def test_the_real_workspace_names_every_member_and_the_engine_library():

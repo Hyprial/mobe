@@ -73,7 +73,8 @@ GUI_UNIT_CONDITION = "steps.scope.outputs.selected == 'true'"
 
 def test_gui_unit_installs_locked_dependencies_and_runs_the_gui_suite():
     """The commands are the ones the job ran before it was scoped (#2104): each
-    step gained a condition, never a change to its command."""
+    step gained a condition, never a change to its command. The Rust cache added
+    one step without a command and the one that discards an inexact hit."""
     job = policy.jobs_of(GATE)["gui-unit"]
     assert job["runs-on"] == "ubuntu-latest"
     steps = job["steps"]
@@ -81,7 +82,10 @@ def test_gui_unit_installs_locked_dependencies_and_runs_the_gui_suite():
     assert all(step["if"] == GUI_UNIT_CONDITION for step in selected)
     setup = next(step for step in steps if step.get("uses", "").startswith("actions/setup-node@"))
     assert str(setup["with"]["node-version"]) == "24"
-    commands = [step["run"] for step in selected if "name" in step]
+    without_command = [step["name"] for step in selected if "name" in step and "run" not in step]
+    assert without_command == ["Restore compiled Rust dependencies"]
+    commands = [step["run"] for step in selected if "name" in step and "run" in step]
+    assert 'rust_deps_cache.py discard crates/target --hit "${HIT}"' in commands.pop(1)
     engine = commands.pop(1)
     for fragment in ('rustup toolchain install "${RUST_VERSION}"', "bash scripts/build/build_native_engine.sh\n", "import mobe._core.actors"):
         assert fragment in engine

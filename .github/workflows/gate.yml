@@ -126,8 +126,9 @@
 # - Rust dependency cache: pytest, gui-unit and native-conformance restore
 #   compiled third-party crates by an exact key (runner target, Rust version,
 #   build kind, crates/Cargo.lock), with no restore-keys. Only a push to dev
-#   saves: pytest shard 1 writes the ordinary kind (gui-unit only reads it),
-#   native-conformance the conformance and free-threaded kinds.
+#   saves, and only native-conformance: its abi3 build differs from the ordinary
+#   one by a feature of our own crate, so the third-party crates are the same.
+#   The pytest steps carry no condition: that job allows none on such steps.
 #   scripts/ci/rust_deps_cache.py removes our own crates before a save, so
 #   the engine is always compiled from the checked-out commit, and deletes
 #   the directories after anything but an exact hit. Release and wheel
@@ -390,16 +391,14 @@ jobs:
           uv run --locked --no-sync --with libcst==1.9.0 python -c 'import libcst'
       - name: Restore compiled Rust dependencies
         id: rust_deps
-        if: steps.select_tests.outputs.needs_native == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             crates/target/release/.fingerprint
             crates/target/release/build
             crates/target/release/deps
-          key: rust-deps-v1-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST_VERSION }}-ordinary-${{ hashFiles('crates/Cargo.lock') }}
+          key: rust-deps-v1-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST_VERSION }}-abi3-${{ hashFiles('crates/Cargo.lock') }}
       - name: Start cold without an exact Rust cache hit
-        if: steps.select_tests.outputs.needs_native == 'true'
         env:
           HIT: ${{ steps.rust_deps.outputs.cache-hit }}
         run: |
@@ -412,18 +411,6 @@ jobs:
           rustup toolchain install "${RUST_VERSION}" --profile minimal
           bash scripts/build/build_native_engine.sh
           uv run --locked --no-sync python -c 'import mobe._core.actors as a; print(a.ENGINE_ABI_VERSION)'
-      - name: Remove our own crates before saving compiled Rust dependencies
-        if: steps.select_tests.outputs.needs_native == 'true' && matrix.shard == 1 && github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.rust_deps.outputs.cache-hit != 'true'
-        run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/rust_deps_cache.py prune crates/target
-      - name: Save compiled Rust dependencies
-        if: steps.select_tests.outputs.needs_native == 'true' && matrix.shard == 1 && github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.rust_deps.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            crates/target/release/.fingerprint
-            crates/target/release/build
-            crates/target/release/deps
-          key: ${{ steps.rust_deps.outputs.cache-primary-key }}
       - name: Run the shard
         env:
           MOBE_CI_PROFILE: "1"
@@ -555,7 +542,7 @@ jobs:
             crates/target/release/.fingerprint
             crates/target/release/build
             crates/target/release/deps
-          key: rust-deps-v1-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST_VERSION }}-ordinary-${{ hashFiles('crates/Cargo.lock') }}
+          key: rust-deps-v1-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST_VERSION }}-abi3-${{ hashFiles('crates/Cargo.lock') }}
       - name: Start cold without an exact Rust cache hit
         if: steps.scope.outputs.selected == 'true'
         env:
@@ -681,7 +668,7 @@ jobs:
             crates/target/release/.fingerprint
             crates/target/release/build
             crates/target/release/deps
-          key: rust-deps-v1-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST_VERSION }}-conformance-${{ hashFiles('crates/Cargo.lock') }}
+          key: rust-deps-v1-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST_VERSION }}-abi3-${{ hashFiles('crates/Cargo.lock') }}
       - name: Start cold without an exact Rust cache hit
         if: steps.scope.outputs.selected == 'true'
         env:
