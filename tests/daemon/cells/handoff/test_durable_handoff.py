@@ -1,10 +1,10 @@
 """The explicit handoff over a real application and a real inbox file.
 
 Only the cell snapshot is a stand-in: it is a fixed published value, because the
-cell actor is not what these tests are about.  Session checks, addresses, the
-local delivery entry and the acknowledgement are the product's own.  A restart
-closes the inbox file and opens it again behind the same application object, so
-it proves what the file keeps, not a whole daemon start.
+cell actor is not what these tests are about.  Session checks, addresses and the
+inbox entry are the product's own.  A restart closes the inbox file and opens it
+again behind the same application object, so it proves what the file keeps, not a
+whole daemon start.
 """
 
 from __future__ import annotations
@@ -113,40 +113,12 @@ def test_a_repeat_with_other_content_is_refused(world: World, change: dict[str, 
     assert pending_ids(world.inbox, CODER) == [first["handoffId"]]
 
 
-def test_a_restart_between_the_two_writes_loses_nothing(
-    world: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def stop(*_args: Any, **_kwargs: Any) -> Any:
-        raise RuntimeError("the daemon stopped here")
-
-    next_id = handoff_message_id("m-1")
-    with monkeypatch.context() as patch:
-        patch.setattr(world.app, "acknowledge_message", stop)
-        with pytest.raises(RuntimeError, match="stopped here"):
-            world.hand_off(ROUTER, "m-1")
+def test_a_repeat_after_a_restart_answers_from_the_file(world: World) -> None:
+    first = world.hand_off(ROUTER, "m-1")
     world.restart()
-    assert pending_ids(world.inbox, ROUTER) == ["m-1"]
-    assert pending_ids(world.inbox, CODER) == [next_id]
-    answer = world.hand_off(ROUTER, "m-1")
-    assert answer["duplicate"] is True
     assert pending_ids(world.inbox, ROUTER) == []
-    assert pending_ids(world.inbox, CODER) == [next_id]
-
-
-def test_a_stop_before_the_first_write_leaves_the_work_with_its_holder(
-    world: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def stop(_message: Any) -> bool:
-        raise RuntimeError("the daemon stopped here")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(world.app._local_delivery, "deliver", stop)
-        with pytest.raises(RuntimeError, match="stopped here"):
-            world.hand_off(ROUTER, "m-1")
-    world.restart()
-    assert pending_ids(world.inbox, ROUTER) == ["m-1"]
-    assert pending_ids(world.inbox, CODER) == []
-    assert world.hand_off(ROUTER, "m-1")["duplicate"] is False
+    assert world.hand_off(ROUTER, "m-1") == {**first, "duplicate": True}
+    assert pending_ids(world.inbox, CODER) == [first["handoffId"]]
 
 
 @pytest.mark.parametrize("actor", [CODER, REVIEWER])

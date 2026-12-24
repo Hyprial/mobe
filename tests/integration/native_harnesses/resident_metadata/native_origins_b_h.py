@@ -771,5 +771,6 @@ NATIVE_ORIGINS_PART = {
     "core/domain/messaging/conversations/groups/membership.py": ("resident", ("new-module: commit manual group member changes and record retries (#2133)",)),
     "core/domain/cells/kinds/org/signed_roster/__init__.py": ("resident", ("new-module: signed device list rows (#2629)",)),
     "core/app/runtime/cell_results/handoff.py": ("resident", ("new-module: durable explicit handoff between cell members (#2467)",)),
+    "core/domain/messaging/inbox/service/hand_on.py": ("resident", ("new-module: close one inbox row and store its successor in one transaction (#2467)",)),
     "core/edge/api/request_catalog/message/handoff/__init__.py": ("resident", ("new-module: unregistered member handoff request declaration (#2467)",)),
 }

@@ -57,6 +57,7 @@ def _cases():
         (p.SubmitMessageCommand(c, replace(m, payload=_WRONG_TYPE)), p.SubmissionCompleted),
         (p.ReceiveMessageCommand(c, replace(m, created_at_ms=_BIG)), p.ReceiveCompleted),
         (p.AcknowledgeMessageCommand(c, r, _WRONG_TYPE), p.AcknowledgeCompleted),
+        (p.HandOnMessageCommand(c, m, replace(m, payload=_WRONG_TYPE)), p.ReceiveCompleted),
         (p.RetryDueCommand(c, 1, 0, _WRONG_TYPE), p.RetryIoCompleted),
         (p.WakeOutboxRecipientCommand(c, r, _BIG), p.BoolMutationCompleted),
         (p.PruneInboxCommand(c, 1, 0, _BIG), p.InboxPruneCompleted),
