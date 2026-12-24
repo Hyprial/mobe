@@ -9,7 +9,7 @@ from mobe.core.app.terminals.client.protocol import (
     HcTransportError,
 )
 from mobe.core.app.terminals.client.rpc import HcClient, probe_socket_alive
-from mobe.kernel import connect_local_ipc
+from mobe.kernel import connect_foreign_local_ipc
 from tests.daemon.terminals.fake_hc.server import FakeHcServer, fake_hc_endpoint
 
 
@@ -17,8 +17,8 @@ from tests.daemon.terminals.fake_hc.server import FakeHcServer, fake_hc_endpoint
 def patient_connect(monkeypatch: pytest.MonkeyPatch) -> None:
     """Let a client with a very short read limit still connect on a busy machine."""
     monkeypatch.setattr(
-        "mobe.core.app.terminals.client.rpc.connect_local_ipc",
-        lambda path, _timeout: connect_local_ipc(path, 10.0),
+        "mobe.core.app.terminals.client.rpc.connect_foreign_local_ipc",
+        lambda path, _timeout: connect_foreign_local_ipc(path, 10.0),
     )
 
 
