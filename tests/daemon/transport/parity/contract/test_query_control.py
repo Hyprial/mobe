@@ -15,6 +15,13 @@ Decision record (file header; no inline comments by repository rule):
   as proof is the 5-second drain budget itself.
 - The refusal is reported by ``zenoh.queryable.overflow``. The Python transport
   logs it, the Rust one sends it to the event sink, so a test reads both places.
+- The pause of a drain and the pause of a rebuild are independent. Both orders
+  are here; a rebuild is held open by a handler that is still running. A
+  ``drain_queries`` that starts inside a rebuild cannot run out of time before
+  that rebuild does, because both have the same 5 seconds. That order, and the
+  reopen of a closed session, are tested on the owner in
+  crates/mobe-transport/src/query/tests/control.rs, where the rebuild can be
+  held at will.
 - What a drain cut short by ``close`` reports is not asserted: Python lets it end
   with the last handler or its own budget, Rust ends it at once with the timeout.
 """
@@ -210,6 +217,24 @@ def test_the_pause_outlives_a_reconfiguration(controlled) -> None:
     assert controlled.generation() == generation + 1
     assert not controlled.answered()
     native.resume_queries()
+    assert controlled.answered()
+
+
+def test_a_resume_during_a_reconfiguration_does_not_lift_its_pause(controlled) -> None:
+    native, generation = controlled.native, controlled.generation()
+    parked = controlled.park()
+    rebuilding = Result(lambda: native.reconfigure_connect(()))
+    rebuilding.start()
+    assert wait_until(lambda: not controlled.answered(), timeout=DRAIN_SECONDS / 2)
+
+    native.resume_queries()
+    assert not controlled.answered(), "resume_queries lifted the pause of the reconfiguration"
+    assert not rebuilding.done, "the reconfiguration ended before its pause was checked"
+
+    controlled.release.set()
+    parked.wait()
+    rebuilding.wait()
+    assert controlled.generation() == generation + 1
     assert controlled.answered()
 
 
