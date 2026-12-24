@@ -1,7 +1,7 @@
 // Package connproof holds the pure functions by which a device proves to another
-// that a connection key is its own. It reads no file, clock or network, and nothing
-// calls it yet. The byte layout is in contract/org-network/signed-roster.md and
-// shared examples are in contract/fixtures/connection-proof/examples.json.
+// that a connection key is its own. It reads no file, clock or network; package
+// rosterexchange calls it. The byte layout is in contract/org-network/signed-roster.md
+// and shared examples are in contract/fixtures/connection-proof/examples.json.
 //
 // Prove runs on the connecting device with its master private key. It derives the
 // connection key for the accepting server key itself and answers only when the

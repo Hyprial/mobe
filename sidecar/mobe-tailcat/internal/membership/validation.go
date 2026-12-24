@@ -1,4 +1,8 @@
 // 成员请求须来自该成员登记的连接密钥。
+// 数据连接的放行（connectionOfLocked）：成员行里登记了连接公钥时只认那一把；还没有登记时，
+// 也认该设备当场证明过的那一把。成员行有效、本机有效和租约这几项核对都不变。
+// rosterHost 是签名名单交换看到的成员表。名单里多出成员表没有的设备时，Unknown 让已有的
+// 刷新立即取一次名册，因为放行仍以成员表为准。
 
 package membership
 
@@ -10,13 +14,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"net"
 	"reflect"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rosterexchange"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/signingkeys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/redeemproof"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/strictjson"
 	"github.com/tailscale/tailcat"
 	"go4.org/mem"
 	"tailscale.com/types/key"
@@ -25,130 +32,15 @@ import (
 // Decode rejects duplicate keys at every depth, null values, unknown fields,
 // malformed UTF-8 and trailing JSON. Required-field checks are separate.
 func Decode(data []byte, v any) error {
-	if len(data) > MaxFrame || !utf8.Valid(data) {
-		return fail("BAD_REQUEST")
-	}
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.UseNumber()
-	if err := uniqueValue(d); err != nil {
-		return fail("BAD_REQUEST")
-	}
-	if _, err := d.Token(); err != io.EOF {
-		return fail("BAD_REQUEST")
-	}
-	d = json.NewDecoder(bytes.NewReader(data))
-	d.DisallowUnknownFields()
-	if d.Decode(v) != nil {
+	if len(data) > MaxFrame || !utf8.Valid(data) || strictjson.Decode(data, v) != nil {
 		return fail("BAD_REQUEST")
 	}
 	return nil
 }
-func uniqueValue(d *json.Decoder) error {
-	token, err := d.Token()
-	if err != nil {
-		return err
-	}
-	delim, ok := token.(json.Delim)
-	if !ok {
-		return nil
-	}
-	if delim == '{' {
-		seen := map[string]bool{}
-		for d.More() {
-			k, err := d.Token()
-			if err != nil {
-				return err
-			}
-			s, ok := k.(string)
-			if !ok || seen[s] {
-				return fail("BAD_REQUEST")
-			}
-			seen[s] = true
-			if err = uniqueValue(d); err != nil {
-				return err
-			}
-		}
-	} else if delim == '[' {
-		for d.More() {
-			if err := uniqueValue(d); err != nil {
-				return err
-			}
-		}
-	} else {
-		return fail("BAD_REQUEST")
-	}
-	_, err = d.Token()
-	return err
-}
-func required(data []byte, t reflect.Type) error {
-	return requireFields(data, t, false)
-}
 
 func requireFields(data []byte, t reflect.Type, exact bool) error {
-	if t.Kind() == reflect.Pointer && bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
-		return nil
-	}
-	if t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+	if strictjson.Fields(data, t, exact) != nil {
 		return fail("BAD_REQUEST")
-	}
-	switch t.Kind() {
-	case reflect.Struct:
-		var obj map[string]json.RawMessage
-		if json.Unmarshal(data, &obj) != nil || obj == nil {
-			return fail("BAD_REQUEST")
-		}
-		for i := 0; i < t.NumField(); i++ {
-			f := t.Field(i)
-			if f.Anonymous && f.Type.Kind() == reflect.Struct && f.Tag.Get("json") == "" {
-				if err := required(data, f.Type); err != nil {
-					return err
-				}
-				continue
-			}
-			tag := strings.Split(f.Tag.Get("json"), ",")
-			raw, ok := obj[tag[0]]
-			if !ok {
-				if len(tag) > 1 && (tag[1] == "omitempty" || tag[1] == "omitzero") {
-					continue
-				}
-				return fail("BAD_REQUEST")
-			}
-			if err := requireFields(raw, f.Type, exact); err != nil {
-				return err
-			}
-			if exact {
-				delete(obj, tag[0])
-			}
-		}
-		if exact && len(obj) != 0 {
-			return fail("BAD_REQUEST")
-		}
-	case reflect.Slice:
-		if t.Elem().Kind() == reflect.Uint8 {
-			return nil
-		}
-		var a []json.RawMessage
-		if json.Unmarshal(data, &a) != nil {
-			return fail("BAD_REQUEST")
-		}
-		for _, r := range a {
-			if err := requireFields(r, t.Elem(), exact); err != nil {
-				return err
-			}
-		}
-	case reflect.Map:
-		var obj map[string]json.RawMessage
-		if json.Unmarshal(data, &obj) != nil || obj == nil {
-			return fail("BAD_REQUEST")
-		}
-		for _, r := range obj {
-			if err := requireFields(r, t.Elem(), exact); err != nil {
-				return err
-			}
-		}
 	}
 	return nil
 }
@@ -295,6 +187,73 @@ func (m *Manager) fromOwnDevice(tn *Tailnet, row Member, peer string) bool {
 		m.requests.logf("organization request from a device without a recorded key")
 	}
 	return true
+}
+
+type rosterHost struct{ *Manager }
+
+func (h rosterHost) Org(id string) (rosterexchange.Org, bool) {
+	m := h.Manager
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tn := m.store.Tailnets[id]
+	if tn == nil || tn.Closed || !m.activeIdentityLocked(tn) {
+		return rosterexchange.Org{}, false
+	}
+	member := func(s Sender) rosterexchange.Member {
+		return rosterexchange.Member{Owner: s.Owner, Device: s.DeviceID, MasterPublic: s.MasterPublic, ServerPublic: s.ServerPublic, Address: s.Address}
+	}
+	out := rosterexchange.Org{ID: id, Port: tn.Authority.ControlPort, Self: member(m.self),
+		Master: m.proofKeys.master, Server: m.proofKeys.server, Keys: map[string]string{}}
+	for _, row := range tn.Members {
+		if row.State == "active" && row.DeviceID != m.self.DeviceID {
+			out.Members = append(out.Members, member(Sender{row.Owner, row.DeviceID, row.MasterPublic, row.ServerPublic, row.Address}))
+		}
+	}
+	for _, network := range m.store.Tailnets {
+		for device, row := range network.Members {
+			if row.State != "active" {
+				continue
+			}
+			out.Keys[row.MasterPublic], out.Keys[row.ServerPublic] = device, device
+			for _, derived := range row.ClientPublicByServer {
+				out.Keys[derived] = device
+			}
+		}
+	}
+	return out, true
+}
+
+func (h rosterHost) Dial(ctx context.Context, org rosterexchange.Org, peer rosterexchange.Member) (net.Conn, error) {
+	if h.dial == nil {
+		return nil, fail("AUTHORITY_UNREACHABLE")
+	}
+	return h.dial(ctx, Authority{peer.Owner, peer.Device, peer.MasterPublic, peer.ServerPublic, peer.Address, org.Port})
+}
+
+func (h rosterHost) Unknown(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if tn := h.store.Tailnets[id]; tn != nil && !isAuthority(tn.Authority, h.self) {
+		h.queueRosterLocked(id, pendingRoster{tn.Authority, tn.Revision + 1})
+	}
+}
+
+func (m *Manager) SetDisconnect(disconnect func([]string)) { m.roster.SetDisconnect(disconnect) }
+
+func (m *Manager) SignedRosterDamaged() bool { return m.roster.Damaged() }
+
+func (m *Manager) signedRoster(r Request) (json.RawMessage, error) {
+	data, err := m.roster.Local(r.Op, r.Params)
+	if err != nil {
+		return nil, fail(err.Error())
+	}
+	return data, nil
+}
+
+func (m *Manager) connectionOfLocked(tailnetID string, row Member, public string) bool {
+	recorded := row.ClientPublicByServer[m.self.ServerPublic]
+	return recorded == public ||
+		recorded == "" && m.roster.Proved(tailnetID, row.DeviceID, row.MasterPublic, row.ServerPublic, public)
 }
 
 func isAuthority(a Authority, s Sender) bool {
@@ -572,6 +531,36 @@ func decodeDMRoster(data []byte) (DMRoster, error) {
 	return out, out.checkSigningKeys(data)
 }
 
+func (out DMRoster) checkSigningKeys(data []byte) error {
+	var sent struct {
+		Revision json.RawMessage `json:"signingRevision"`
+		Keys     json.RawMessage `json:"signingKeys"`
+	}
+	if json.Unmarshal(data, &sent) != nil {
+		return fail("BAD_REQUEST")
+	}
+	if sent.Revision == nil && sent.Keys == nil {
+		return nil
+	}
+	if out.SigningKeys == nil {
+		return fail("BAD_REQUEST")
+	}
+	last, members := "", map[string]bool{}
+	for _, row := range out.Members {
+		members[row.DeviceID] = true
+	}
+	for _, key := range *out.SigningKeys {
+		if key.DeviceID <= last || !members[key.DeviceID] || !key.key().Valid() {
+			return fail("BAD_REQUEST")
+		}
+		last = key.DeviceID
+	}
+	if out.SigningRevision != signingRevision(out.TailnetID, out.SpaceID, *out.SigningKeys) {
+		return fail("BAD_REQUEST")
+	}
+	return nil
+}
+
 func (m *Manager) acceptDMRoster(ctx context.Context, params DMRosterParams, pin Authority, network *signingkeys.Network, out DMRoster) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -660,6 +649,11 @@ func ValidateResult(op string, data []byte) error {
 	case dmRosterOp:
 		_, err := decodeDMRoster(data)
 		return err
+	case rosterexchange.PutOp, rosterexchange.GetOp:
+		if !rosterexchange.ValidResult(op, data) {
+			return fail("BAD_REQUEST")
+		}
+		return nil
 	case signingKeySetOp:
 		var result signingkeys.Key
 		if decodeFields(data, &result, true) != nil || !result.Valid() {
@@ -731,7 +725,7 @@ func ValidateResult(op string, data []byte) error {
 }
 func IsOp(op string) bool {
 	switch op {
-	case "replica-offer", "replica-allow", "authority-set", "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", "invite-withdraw", "invite-decisions", projectOp, invalidateOp, previewOp, confirmOp, dmRosterOp, signingKeySetOp, memberSigningKeyOp:
+	case "replica-offer", "replica-allow", "authority-set", "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", "invite-withdraw", "invite-decisions", projectOp, invalidateOp, previewOp, confirmOp, dmRosterOp, signingKeySetOp, memberSigningKeyOp, rosterexchange.PutOp, rosterexchange.GetOp:
 		return true
 	}
 	return false
@@ -831,6 +825,10 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 		p = &signingkeys.Key{}
 	case memberSigningKeyOp:
 		p = &SigningKeyParams{}
+	case rosterexchange.PutOp:
+		p = &rosterexchange.PutParams{}
+	case rosterexchange.GetOp:
+		p = &rosterexchange.GetParams{}
 	}
 	if err := decodeFields(r.Params, p, exact); err != nil {
 		return r, err

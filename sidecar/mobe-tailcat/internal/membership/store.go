@@ -1,10 +1,8 @@
 package membership
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,8 +10,10 @@ import (
 	"sort"
 	"time"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rosterexchange"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/signingkeys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/privatefs"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/strictjson"
 )
 
 func (m *membershipFile[I]) open(path string, self Sender, validate func(membershipStore[I]) error) error {
@@ -77,24 +77,15 @@ func Open(path string, self Sender, derive Derive, dial Dial) (*Manager, error) 
 		unlock()
 		return nil, fail("MEMBERSHIP_STORE_INVALID")
 	}
+	m.roster = rosterexchange.Open(path+".signed-roster", rosterHost{m})
 	m.keyFile, m.keyFileErr = signingkeys.Load(path+".signing-keys", decodeStore)
 	return m, nil
 }
 func decodeStore(data []byte, s any) error {
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.UseNumber()
-	if err := uniqueValue(d); err != nil {
+	if err := strictjson.Decode(data, s); err != nil {
 		return err
 	}
-	if _, err := d.Token(); err != io.EOF {
-		return fail("MEMBERSHIP_STORE_INVALID")
-	}
-	d = json.NewDecoder(bytes.NewReader(data))
-	d.DisallowUnknownFields()
-	if err := d.Decode(s); err != nil {
-		return err
-	}
-	return required(data, reflect.TypeOf(s))
+	return requireFields(data, reflect.TypeOf(s), false)
 }
 
 func withdrawApprovalsForLastDevices(tn *Tailnet, devices []string) {
@@ -192,7 +183,7 @@ func (m *Manager) admitsLocked(public string) bool {
 			continue
 		}
 		for _, row := range tn.Members {
-			if row.State == "active" && row.ClientPublicByServer[m.self.ServerPublic] == public {
+			if row.State == "active" && m.connectionOfLocked(tn.TailnetID, row, public) {
 				return true
 			}
 		}

@@ -1,5 +1,6 @@
 // Package signedroster holds the pure rules of an organization's signed device
-// list. It reads no file, clock or network, and nothing calls it yet.
+// list. It reads no file, clock or network. Package rosterexchange stores the list and
+// passes it between devices.
 //
 // One device has one row. The row format is in contract/org-network/signed-roster.md
 // and shared examples are in contract/fixtures/signed-roster/rows.json.
@@ -190,6 +191,8 @@ func nodeKey(s string) bool {
 	digits, ok := strings.CutPrefix(s, "nodekey:")
 	return ok && lowerHex(digits, 64) && strings.Trim(digits, "0") != ""
 }
+
+func ValidSigner(s string) bool { return signingKey(s) }
 
 func signingKey(s string) bool {
 	raw, err := base64.StdEncoding.DecodeString(s)

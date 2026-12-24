@@ -1,0 +1,232 @@
+// The main path with real engines over a local relay. Nobody runs a daemon here, so the
+// test hands the rows to each device as its daemon would. Every test ends before the
+// first regular refresh, which is one minute after the start and reports keys.
+package rostertest
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/engine"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/labrelay"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rosterexchange"
+)
+
+type node struct {
+	*device
+	e     *engine.Engine
+	cfg   engine.UpConfig
+	slots map[string]string
+}
+
+func relay(t *testing.T) *engine.DERPOverride {
+	d := labrelay.Start(t).Config()
+	return &engine.DERPOverride{Host: d.Host, DERPPort: d.DERPPort, STUNPort: d.STUNPort, InsecureForTests: true}
+}
+
+func start(t *testing.T, id string, derp *engine.DERPOverride) *node {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "roster-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	n := &node{device: &device{id: id}, e: &engine.Engine{}, slots: map[string]string{}}
+	n.cfg = engine.UpConfig{KeyFile: filepath.Join(dir, "device.key"), MembershipStore: filepath.Join(dir, "tailnet", "membership.json"),
+		Owner: "owner-" + id, DeviceID: id, ControlPort: 7448, PeerPort: 7447, InboundTarget: "unix:" + filepath.Join(dir, "backend"),
+		AddressFile: filepath.Join(dir, "address"), DERP: derp}
+	for _, slot := range []string{"0", "1", "2"} {
+		n.cfg.Slots = append(n.cfg.Slots, filepath.Join(dir, "slot-"+slot))
+	}
+	if _, err := keys.Generate(n.cfg.KeyFile, false); err != nil {
+		t.Fatal(err)
+	}
+	material, err := keys.Load(n.cfg.KeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.master, n.server = material.ClientPrivate, material.ServerPrivate
+	n.up(t)
+	t.Cleanup(n.e.Down)
+	backend, err := net.Listen("unix", filepath.Join(dir, "backend"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { backend.Close() })
+	go func() {
+		for {
+			conn, err := backend.Accept()
+			if err != nil {
+				return
+			}
+			go func() { defer conn.Close(); io.Copy(conn, conn) }()
+		}
+	}()
+	return n
+}
+
+func (n *node) up(t *testing.T) {
+	t.Helper()
+	if _, _, err := n.e.Up(context.Background(), n.cfg); err != nil {
+		t.Fatal(err)
+	}
+	address, err := os.ReadFile(n.cfg.AddressFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.address = strings.TrimSpace(string(address))
+}
+
+func (n *node) pin() membership.Authority {
+	s := n.sender()
+	return membership.Authority{Owner: s.Owner, DeviceID: s.DeviceID, MasterPublic: s.MasterPublic, ServerPublic: s.ServerPublic, Address: s.Address, ControlPort: 7448}
+}
+
+func (n *node) call(t *testing.T, op string, params any) json.RawMessage {
+	t.Helper()
+	data, _ := json.Marshal(params)
+	out, err := n.e.Membership(context.Background(), membership.Request{V: membership.ProtocolVersion, Op: op, RequestID: "r", Params: data})
+	if err != nil {
+		t.Fatalf("%s %s: %v", n.id, op, err)
+	}
+	return out
+}
+
+func (n *node) put(t *testing.T, rows ...row) {
+	t.Helper()
+	n.call(t, rosterexchange.PutOp, rosterexchange.PutParams{TailnetID: org, Trusted: []string{owner.public()}, Rows: append([]row{}, rows...)})
+}
+
+func found(t *testing.T, a *node, others ...*node) {
+	t.Helper()
+	members := []membership.Member{a.member()}
+	for _, n := range others {
+		members = append(members, n.member())
+	}
+	p := membership.InitParams{OperationID: "init", TailnetID: org, Authority: a.pin(), Migration: membership.Migration{Source: "new", Completed: true}, Members: members}
+	a.call(t, "membership-init", p)
+	p.Members = []membership.Member{}
+	for _, n := range others {
+		n.call(t, "membership-init", p)
+		n.call(t, "roster-fetch", membership.FetchParams{TailnetID: org})
+	}
+}
+
+func (n *node) stream(to *node) (net.Conn, error) {
+	slot := n.slots[to.id]
+	if slot == "" {
+		slot = n.cfg.Slots[len(n.slots)]
+		n.slots[to.id] = slot
+	}
+	if _, err := n.e.MapPeer(to.id, to.address, 7447, slot); err != nil {
+		return nil, err
+	}
+	conn, err := net.Dial("unix", slot)
+	if err != nil {
+		return nil, err
+	}
+	conn.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err = conn.Write([]byte("hello")); err == nil {
+		_, err = io.ReadFull(conn, make([]byte, 5))
+	}
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	conn.SetDeadline(time.Time{})
+	return conn, nil
+}
+
+func (n *node) reach(t *testing.T, to *node, until time.Time) net.Conn {
+	t.Helper()
+	for {
+		conn, err := n.stream(to)
+		if err == nil {
+			t.Cleanup(func() { conn.Close() })
+			return conn
+		}
+		if time.Now().After(until) {
+			t.Fatalf("%s to %s: %v", n.id, to.id, err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func TestNewDeviceReachesEveryoneInTenSecondsOverTailcat(t *testing.T) {
+	derp := relay(t)
+	a, b, c := start(t, "a", derp), start(t, "b", derp), start(t, "c", derp)
+	found(t, a, b)
+	a.put(t, active(a.device), active(b.device))
+	b.put(t)
+	a.reach(t, b, time.Now().Add(10*time.Second))
+	b.reach(t, a, time.Now().Add(10*time.Second))
+	var created struct{ Invite membership.InviteV3 }
+	if err := json.Unmarshal(a.call(t, "invite-create", membership.CreateParams{OperationID: "i", TailnetID: org, SpaceID: org,
+		ExpiresAtMs: time.Now().Add(10 * time.Minute).UnixMilli()}), &created); err != nil {
+		t.Fatal(err)
+	}
+	c.call(t, "invite-redeem", membership.RedeemParams{OperationID: "r", Invite: created.Invite})
+	joined := time.Now()
+	c.put(t)
+	a.put(t, active(c.device))
+	for _, pair := range [][2]*node{{b, c}, {c, b}, {a, c}, {c, a}} {
+		pair[0].reach(t, pair[1], joined.Add(10*time.Second))
+		t.Logf("%s to %s after %v", pair[0].id, pair[1].id, time.Since(joined).Round(time.Millisecond))
+	}
+	var members membership.Roster
+	if err := json.Unmarshal(a.call(t, "roster-fetch", membership.FetchParams{TailnetID: org}), &members); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range members.Members {
+		if m.DeviceID == "c" && m.ClientPublicByServer[b.serverPublic()] != "" || m.DeviceID == "b" && m.ClientPublicByServer[c.serverPublic()] != "" {
+			t.Errorf("%s reported its key, so this run shows nothing", m.DeviceID)
+		}
+	}
+}
+
+func TestStreamEndsWhenTheRowChangesOverTailcat(t *testing.T) {
+	derp := relay(t)
+	a, b := start(t, "a", derp), start(t, "b", derp)
+	found(t, a, b)
+	a.put(t, active(a.device), active(b.device))
+	b.put(t)
+	stream := b.reach(t, a, time.Now().Add(10*time.Second))
+	a.put(t, owner.sign(b.device, "active", 2, 2))
+	stream.SetReadDeadline(time.Now().Add(3 * time.Second))
+	_, err := stream.Read(make([]byte, 1))
+	if timeout, ok := err.(net.Error); err == nil || ok && timeout.Timeout() {
+		t.Fatalf("the stream stayed open: %v", err)
+	}
+	b.reach(t, a, time.Now().Add(10*time.Second))
+	a.put(t, owner.sign(b.device, "device-removed", 2, 3))
+	time.Sleep(3 * time.Second)
+	if conn, err := b.stream(a); err == nil {
+		conn.Close()
+		t.Fatal("a removed device without a reported key was admitted")
+	}
+}
+
+func TestPeerThatComesBackIsReachedOverTailcat(t *testing.T) {
+	derp := relay(t)
+	a, b := start(t, "a", derp), start(t, "b", derp)
+	found(t, a, b)
+	b.put(t, active(a.device), active(b.device))
+	a.put(t, active(a.device), active(b.device))
+	b.reach(t, a, time.Now().Add(10*time.Second))
+	a.e.Down()
+	time.Sleep(3 * time.Second)
+	b.put(t, owner.sign(b.device, "active", 2, 2))
+	a.up(t)
+	back := time.Now()
+	b.reach(t, a, back.Add(30*time.Second))
+	t.Logf("reached after %v", time.Since(back).Round(time.Millisecond))
+}

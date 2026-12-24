@@ -12,6 +12,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rosterexchange"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/privatefs"
 	"tailscale.com/types/key"
 )
@@ -68,6 +69,8 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		return m.dmRoster(ctx, r)
 	case signingKeySetOp:
 		return m.setSigningKey(r)
+	case rosterexchange.PutOp, rosterexchange.GetOp:
+		return m.signedRoster(r)
 	case "invite-create":
 		var p CreateParams
 		json.Unmarshal(r.Params, &p)
@@ -627,6 +630,7 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 	if r.Op == "tailnet-forget" {
 		delete(m.pendingRosters, id)
 		m.keySchedule.Forget(id)
+		m.roster.Forget(id)
 		delete(m.leases, id)
 		delete(m.suspended, id)
 		delete(m.codes, id)

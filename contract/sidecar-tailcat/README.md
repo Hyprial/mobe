@@ -10,6 +10,10 @@ service-connect-v1 扩展以 [service-connect baseline-C contract](../service-co
 
 可选能力 [`org-read-local-v1`](org-read-local-v1.md) 在本机读取名册证据、密封请求与回复、解封对端数据。远端控制连接拒绝这三个操作。默认读取仍用 [`dm-roster`](dm-roster.md)，旧命令和旧回复均不增加字段。
 
+## 签名名单
+
+可选能力 [`signed-roster-v1`](signed-roster-v1.md) 保存所有者签名的设备名单，在两台设备之间传递它，并当场证明连接公钥。`golden/signed-roster.jsonl` 和 `golden/invalid-signed-roster.jsonl` 是它的正例和负例。
+
 ## 根组织授权设备
 
 daemon 通过仅限本地 stdio 的 `authority-set {tailnetId, deviceIds}` 投影根组织 ACL 的授权设备列表。

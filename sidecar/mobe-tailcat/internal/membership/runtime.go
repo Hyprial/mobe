@@ -18,9 +18,11 @@ import (
 	"io"
 	"net"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rosterexchange"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/outbound"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/redeemproof"
 	"tailscale.com/types/key"
@@ -68,6 +70,10 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) {
 	_ = conn.SetDeadline(deadline)
 	frame, _, err := readControlFrame(conn)
 	if err != nil {
+		return
+	}
+	if rosterexchange.Handles(frame) {
+		m.roster.Serve(conn, frame, peer, deadline)
 		return
 	}
 	r, err := Parse(frame, true)
@@ -568,6 +574,9 @@ func (m *Manager) rosterPendingFor(id string) bool {
 // Run refreshes without a daemon maintenance tick. Expiry checks are separate
 // from network calls so an unreachable authority cannot delay stream closure.
 func (m *Manager) Run(ctx context.Context) {
+	var exchange sync.WaitGroup
+	defer exchange.Wait()
+	exchange.Go(func() { m.roster.Run(ctx) })
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	refresh := time.NewTicker(60 * time.Second)
@@ -828,14 +837,6 @@ func sameInviteClaim(invite Invite, s Sender) bool {
 		invite.DeviceID == s.DeviceID &&
 		invite.MasterPublic == s.MasterPublic &&
 		invite.ServerPublic == s.ServerPublic
-}
-
-type redemptionKeys struct{ master, server key.NodePrivate }
-
-func (m *Manager) SetRedemptionKeys(master, server key.NodePrivate) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.proofKeys = redemptionKeys{master, server}
 }
 
 const (

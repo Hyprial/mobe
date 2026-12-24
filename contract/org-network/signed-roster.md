@@ -1,6 +1,8 @@
 # Signed device list: row format
 
-Status: format and pure functions only. No product path produces, stores or reads these rows yet.
+Status: the sidecar stores the rows, passes them between devices and uses the connection proof;
+see [signed-roster-v1](../sidecar-tailcat/signed-roster-v1.md). Nothing signs rows yet, and
+which devices may communicate is not yet decided from the list.
 
 The list has one row for each device of the organization network. A managing device of the
 owner signs each row on its own. There is no version of the whole list.
@@ -60,8 +62,6 @@ it decides only whether the account may add devices.
 (`sidecar/mobe-tailcat/internal/signedroster/`). `reissue.py` beside it writes the file.
 
 ## Connection proof
-
-Status: pure functions only. No product path sends or checks this proof yet.
 
 A device connects to each other device with a different connection key, derived from its
 master private key and the other device's server public key. A row holds only the long-term
