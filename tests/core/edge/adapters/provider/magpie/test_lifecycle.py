@@ -51,11 +51,65 @@ def test_successful_start_command_with_no_gateway_times_out(monkeypatch, tmp_pat
         MagpieProvider(tmp_path).prepare_model("one")
 
 
-def test_unsupported_platform_has_no_manager_io(monkeypatch, tmp_path):
+def _gateway_answering(monkeypatch, catalog):
+    monkeypatch.setattr(service, "discover", lambda: SimpleNamespace(url="http://127.0.0.1:1", catalog=catalog))
+
+
+def _raising(error):
+    def catalog():
+        raise error
+
+    return catalog
+
+
+def _reads(provider):
+    return (
+        lambda: provider.prepare_model("one"),
+        provider.list_models,
+        lambda: provider.ready(connect_only=True),
+    )
+
+
+@pytest.mark.parametrize("error", [
+    ModelProviderError("gateway_offline"),
+    ModelProviderError("gateway_response", detail="timeout"),
+])
+def test_without_a_service_manager_a_silent_gateway_asks_the_user_to_open_it(monkeypatch, tmp_path, error):
     monkeypatch.setattr(service, "user_service_manager", lambda: None)
-    with pytest.raises(ModelProviderError, match="service_manager_unavailable"):
-        MagpieProvider(tmp_path).prepare_model("one")
+    monkeypatch.setattr(service, "command", lambda *_: pytest.fail("unexpected service command"))
+    _gateway_answering(monkeypatch, _raising(error))
+    for read in _reads(MagpieProvider(tmp_path)):
+        with pytest.raises(ModelProviderError, match="service_manager_unavailable") as refused:
+            read()
+        assert "magpie serve" in refused.value.guidance
+        assert "magpie autostart on" in refused.value.guidance
     assert not list(tmp_path.iterdir())
+
+
+def test_without_a_service_manager_a_running_gateway_is_used(monkeypatch, tmp_path):
+    monkeypatch.setattr(service, "user_service_manager", lambda: None)
+    monkeypatch.setattr(service, "command", lambda *_: pytest.fail("unexpected service command"))
+    _gateway_answering(monkeypatch, lambda: ("one",))
+    provider = MagpieProvider(tmp_path)
+    assert provider.prepare_model("one").gateway_url == "http://127.0.0.1:1"
+    assert provider.list_models() == ("one",)
+
+
+def test_without_a_service_manager_other_failures_keep_their_reason(monkeypatch, tmp_path):
+    monkeypatch.setattr(service, "user_service_manager", lambda: None)
+    _gateway_answering(monkeypatch, _raising(ModelProviderError("gateway_identity")))
+    with pytest.raises(ModelProviderError, match="gateway_identity"):
+        MagpieProvider(tmp_path).prepare_model("one")
+
+
+@pytest.mark.parametrize("manager", ["systemd", "launchd"])
+def test_with_a_service_manager_a_silent_gateway_keeps_its_reason(monkeypatch, tmp_path, manager):
+    monkeypatch.setattr(service, "user_service_manager", lambda: manager)
+    _gateway_answering(monkeypatch, _raising(ModelProviderError("gateway_offline")))
+    provider = MagpieProvider(tmp_path)
+    for read in (provider.list_models, lambda: provider.ready(connect_only=True)):
+        with pytest.raises(ModelProviderError, match="gateway_offline"):
+            read()
 
 
 @pytest.mark.parametrize("connect_only", [True, False])

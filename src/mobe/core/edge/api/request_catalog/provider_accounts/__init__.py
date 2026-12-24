@@ -469,6 +469,7 @@ def handle(action, app, params, *, trusted_message_origin=None):
             code, message = mapping[error.reason]
         else:
             code, message = _UNAVAILABLE
+            message = error.guidance or message
             data = {"reason": _wire_reason(error)}
         reason = data["reason"] if data else error.reason.replace("_", "-")
         status = error.gateway_status if type(error.gateway_status) is int else None

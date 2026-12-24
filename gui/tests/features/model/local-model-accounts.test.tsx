@@ -143,7 +143,7 @@ describe('本机模型账号 (M1–M3)', () => {
   it.each([
     ['gateway-timeout', '读取 Magpie 超时'],
     ['service-missing', '找不到 Magpie'],
-    ['service-manager-unavailable', 'Magpie 需要用户服务管理器'],
+    ['service-manager-unavailable', '请先打开 Magpie'],
   ])('keeps %s distinct and avoids an unrelated tool probe', async (reason, title) => {
     const list = vi.fn<ProviderAccountsApi['list']>()
       .mockRejectedValue(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'dispatched', 'user.provider.list', reason));

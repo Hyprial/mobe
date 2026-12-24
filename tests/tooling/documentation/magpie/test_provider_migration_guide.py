@@ -142,4 +142,4 @@ def test_kp_225_matches_the_platform_check_it_describes() -> None:
     source = SERVICE.read_text(encoding="utf-8")
 
     assert "user_service_manager() is None" in source
-    assert 'ModelProviderError("service_manager_unavailable")' in source
+    assert 'ModelProviderError("service_manager_unavailable", guidance=OPEN_GATEWAY)' in source
