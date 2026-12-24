@@ -320,6 +320,96 @@ def test_a_codex_pair_read_as_another_launch_does_not_end_a_live_program(codex_w
     assert process._closed
 
 
+def _finish_terminal(service, pid):
+    row, = [row for row in service.servers[-1]._terminals.values() if row.pid == pid]
+    row.state = "finished"
+    return row
+
+
+def _statuses(app):
+    return [row.status for row in app.desired_state.load().harnesses]
+
+
+def _wait_for_end(process):
+    deadline = time.monotonic() + 5
+    while process.liveness().state is not ProcessLivenessState.DEAD:
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+
+
+def test_a_program_listed_as_ended_but_running_is_not_written_as_stopped(terminals):
+    app, service, start = terminals
+    start("worker")
+    process = app._harnesses.actor._records["claude:worker"].process
+    binding = app._agent_liveness.binding(process.binding.actor)
+    _finish_terminal(service, service.program.pid)
+
+    assert process.liveness().state is ProcessLivenessState.UNKNOWN
+    assert _statuses(app) == ["running"] and not process._closed
+    assert app._agent_liveness.binding(process.binding.actor) == binding
+
+    service.program.kill()
+    service.program.wait()
+    _wait_for_end(process)
+    assert _statuses(app) == ["stopped"] and process._closed
+
+
+def test_a_codex_app_server_is_ended_before_its_closed_viewer_is_written_as_stopped(codex_worker, monkeypatch):
+    app, service, programs = codex_worker
+    process = app._harnesses.actor._records["codex:worker"].process
+    monkeypatch.setattr(_Host, "exit_delay", 0.5)
+    programs["tui"].kill()
+    programs["tui"].wait()
+    _finish_terminal(service, programs["tui"].pid)
+
+    assert process.liveness().state is ProcessLivenessState.UNKNOWN
+    assert "terminal.kill" in service.methods()
+    assert _statuses(app) == ["running"] and not process._closed
+
+    programs["app-server"].wait(5)
+    _wait_for_end(process)
+    assert _statuses(app) == ["stopped"] and not service.servers[-1]._terminals
+
+
+def test_a_codex_app_server_that_cannot_be_ended_writes_nothing(codex_worker, monkeypatch):
+    app, service, programs = codex_worker
+    process = app._harnesses.actor._records["codex:worker"].process
+    supervisor = app._member_terminal_supervisor
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("Terminal stop was refused")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(supervisor, "stop_member_terminal", refuse)
+        programs["tui"].kill()
+        programs["tui"].wait()
+        _finish_terminal(service, programs["tui"].pid)
+        assert process.liveness().state is ProcessLivenessState.UNKNOWN
+        assert _statuses(app) == ["running"] and not process._closed
+
+    _wait_for_end(process)
+    assert _statuses(app) == ["stopped"] and programs["app-server"].wait(5) is not None
+
+
+@pytest.mark.parametrize("other", ["launch", "pid"])
+def test_a_codex_app_server_of_another_identity_is_left_alone(codex_worker, monkeypatch, other):
+    app, service, programs = codex_worker
+    process = app._harnesses.actor._records["codex:worker"].process
+    with process._lock:
+        server, = [row for row in service.servers[-1]._terminals.values() if row.pid == programs["app-server"].pid]
+        if other == "launch":
+            server.labels = {**server.labels, "mobe.launch_id": uuid4().hex}
+        else:
+            server.pid = os.getpid()
+        programs["tui"].kill()
+        programs["tui"].wait()
+        _finish_terminal(service, programs["tui"].pid)
+
+    assert process.liveness().state is ProcessLivenessState.UNKNOWN
+    assert "terminal.kill" not in service.methods() and programs["app-server"].poll() is None
+    assert _statuses(app) == ["running"] and not process._closed
+
+
 def test_a_stop_waits_a_moment_for_a_killed_program(terminals, monkeypatch):
     app, service, start = terminals
     start("worker")

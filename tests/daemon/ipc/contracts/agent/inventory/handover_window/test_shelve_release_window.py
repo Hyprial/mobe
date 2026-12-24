@@ -126,6 +126,7 @@ def test_reuse_between_shelve_and_release_is_a_handover(app, interactive_member,
     try:
         helper.start()
         observed, = supervisor.rows
+        supervisor.ended.add(observed.process_pid)
         supervisor.rows = (replace(observed, evidence=TerminalEvidence.PROGRAM_ENDED),)
 
         def stopped():

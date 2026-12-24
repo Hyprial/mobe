@@ -221,6 +221,7 @@ def test_default_interactive_member_handover(app, pinned_binary, lifecycle_host,
             assert not app.desired_state.load().harnesses
         else:
             observed, = supervisor.rows
+            supervisor.ended.add(observed.process_pid)
             supervisor.rows = (replace(observed, evidence=TerminalEvidence.PROGRAM_ENDED),)
 
             def stopped():

@@ -200,6 +200,13 @@ class CodexMemberProcess(MemberProcess):
     def _observed(self):
         return self._read_pair()[1]
 
+    def _end_live_roles(self):
+        pair, evidence = self._read_pair()
+        if evidence is TerminalEvidence.PROGRAM_ENDED:
+            for role in filter(None, (pair.tui, pair.server)):
+                if role.evidence is TerminalEvidence.LIVE:
+                    self.supervisor.stop_member_terminal(role)
+
     def _stop_observed(self, *, ended_only=False):
         pair, evidence = self._read_pair()
         if evidence is TerminalEvidence.UNKNOWN:
