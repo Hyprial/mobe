@@ -319,7 +319,7 @@ def _backfill_app(tmp_path: Path, orgs: dict[str, dict[str, Any]]) -> tuple[Any,
         def __init__(self) -> None:
             self.outcomes: dict[str, Any] = {}
 
-        def open_mailbox(self, org: str) -> dict[str, Any]:
+        def open_mailbox(self, org: str, **_options: Any) -> dict[str, Any]:
             opened.append(org)
             outcome = self.outcomes.get(org)
             if isinstance(outcome, Exception):

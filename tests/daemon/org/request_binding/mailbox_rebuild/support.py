@@ -28,7 +28,7 @@ from mobe.core.domain.cells.kinds.org.network.request import (
 )
 from mobe.core.domain.cells.kinds.org.network.request.invitations import upkeep
 from mobe.core.domain.cells.kinds.org.network.request.worker import _poll_space_for_app
-from mobe.core.domain.cells.kinds.user.interface import MailboxClosedError, MailboxCreated
+from mobe.core.domain.cells.kinds.user.interface import MailboxClosedError, MailboxCreated, MailboxUnauthorized
 from mobe.core.domain.cells.kinds.user.onboarding.credentials.mailbox import capability
 from mobe.identity import ORG_META_DOC
 from tests.daemon.org.cell_actor.member_admit.test_member_admit_callback import _close_app
@@ -57,23 +57,47 @@ class Power:
 
 
 class IssuerMailboxes:
-    """The issuer's open mailboxes, and this home's credentials in the real store."""
+    """The issuer's open mailboxes, and this home's credentials in the real store.
+
+    The issuer keeps its own copy of each credential and refuses any other one.
+    ``fault`` answers every authority call instead, when set.
+    """
 
     def __init__(self, home: Path, issuer: str, power: Power) -> None:
         self.home, self.issuer, self.power = home, issuer, power
         self.account = {"issuer": issuer, "uid": ALICE_UID, "owner": ALICE_OWNER}
         self.open: set[str] = set()
+        self.issued: dict[str, str] = {}
+        self.fault: Exception | None = None
         self.created: list[str] = []
         self.pending: list[MailboxRequestItem] = []
         self.replies: list[dict[str, Any]] = []
         self.after_create: Callable[[], None] = lambda: None
 
     def adopt(self, mailbox_id: str, org_id: str) -> None:
+        self._open_remotely(mailbox_id)
+        self._save_credential(mailbox_id, org_id)
+
+    def _open_remotely(self, mailbox_id: str) -> None:
         self.open.add(mailbox_id)
+        self.issued[mailbox_id] = "cap-" + mailbox_id
+
+    def _save_credential(self, mailbox_id: str, org_id: str) -> None:
         capability.save_capability(
             self.home, **self.account, org_id=org_id, created=MailboxCreated(mailbox_id, self.issuer),
-            capability="cap-" + mailbox_id,
+            capability=self.issued[mailbox_id],
         )
+
+    def damage_credential(self, mailbox_id: str) -> None:
+        """Change the secret and keep the file well formed."""
+
+        path = self.credential(mailbox_id)
+        path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "capability": "cap-damaged"}))
+
+    def orphans(self) -> frozenset[str]:
+        """Open mailboxes this home has no credential for, so it can never close them."""
+
+        return frozenset(self.open - {row.mailbox_id for row in self.local_mailboxes()})
 
     def credential(self, mailbox_id: str) -> Path:
         return capability._record_path(self.home, capability.normalize_issuer(self.issuer), mailbox_id)
@@ -81,7 +105,8 @@ class IssuerMailboxes:
     def create_mailbox(self, org_id: str, *, timeout: float | None = None) -> MailboxCreated:
         name = f"mbx-new-{len(self.created) + 1}"
         self.created.append(name)
-        self.power.step("create", lambda: self.adopt(name, org_id))
+        self.power.step("create", lambda: self._open_remotely(name))
+        self.power.step("credential", lambda: self._save_credential(name, org_id))
         self.after_create()
         return MailboxCreated(name, self.issuer)
 
@@ -95,7 +120,11 @@ class IssuerMailboxes:
         return capability.capability_usable(self.home, **self.account, mailbox_id=mailbox_id)
 
     def _use(self, mailbox_id: str) -> None:
-        capability.load_capability(self.home, **self.account, mailbox_id=mailbox_id)
+        held = capability.load_capability(self.home, **self.account, mailbox_id=mailbox_id)
+        if self.fault is not None:
+            raise self.fault
+        if held.capability != self.issued[mailbox_id]:
+            raise MailboxUnauthorized("authority-unauthenticated", remote_error="invalid_capability")
         if mailbox_id not in self.open:
             raise MailboxClosedError("mailbox-closed", status_code=410, remote_error="mailbox_closed")
 
@@ -193,17 +222,20 @@ class Home:
         """What the mailbox worker does over some hours."""
 
         for _ in range(rounds):
-            self.clock += 8_000.0
-            self._backfill()
+            self.scan()
             self._upkeep()
             self._upkeep()
             self.poll()
+
+    def scan(self) -> None:
+        self.clock += 8_000.0
+        self._backfill()
 
     def open_mailbox(self) -> Any:
         return self.app.org_request_admission.open_mailbox(self.org)
 
     def candidates(self) -> list[str]:
-        return [space for space, _ in upkeep._backfill_candidates(self.app, set(), lambda _tailnet: True)]
+        return [space for space, *_ in upkeep._backfill_candidates(self.app, set(), lambda _tailnet: True)]
 
     def meta(self) -> dict[str, Any]:
         return json.loads(self.fs.read_text(self.space, ORG_META_DOC)[0])

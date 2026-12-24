@@ -14,6 +14,7 @@ from mobe.core.domain.cells.kinds.org.network.request import (
     process_org_mailbox_once,
     read_request_record,
 )
+from mobe.core.domain.cells.kinds.org.network.request import worker
 from mobe.core.domain.cells.kinds.org.network.request.store import check_24h_quota
 from tests.daemon.org.cell_actor.member_admit.test_member_admit_callback import _close_app
 from tests.daemon.org.cell_actor.test_org_cell_actor import ALICE_OWNER, ALICE_UID
@@ -21,19 +22,24 @@ from tests.daemon.org.request_binding.test_mailbox_always_open import _set_accep
 from tests.daemon.org.request_binding.test_worker_same_account import MAILBOX_ID, _prepare
 
 HOUR = 3_600_000
+MARGIN = 30_000
 
 
 class Desk:
     """One pending request, processed at a clock the test moves."""
 
-    def __init__(self, tmp_path: Path, member_case: str) -> None:
+    def __init__(self, tmp_path: Path, member_case: str, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(worker, "_now_ms", lambda override: self.now if override is None else override)
         self.state = _prepare(tmp_path, org_stem="group-expiry", member_case=member_case, scope="root")
         self.app, self.mailbox, self.space = self.state["app"], self.state["mailbox"], self.state["directory"]
         self.ports = self.state["ports"]
         self.reachable = True
         seat = self.ports.seat_version
 
+        self.while_asking_the_seat = lambda: None
+
         def seat_version(**fields: Any) -> Any:
+            self.while_asking_the_seat()
             return seat(**fields) if self.reachable else ("AUTHORITY_UNREACHABLE", None)
 
         self.ports = replace(self.ports, seat_version=seat_version)
@@ -64,7 +70,7 @@ class Desk:
     def process(self) -> dict[str, int]:
         return process_org_mailbox_once(
             home=self.app.mobe_home, fs=self.app._orgfs_runtime.facade, org=self.state["org"], space_id=self.space,
-            tailnet_id=self.state["tailnet_id"], ports=self.ports, now_ms=self.now,
+            tailnet_id=self.state["tailnet_id"], ports=self.ports,
             account_generation=lambda: (ALICE_OWNER, ALICE_UID, self.app.user_issuer, 1),
         )
 
@@ -72,6 +78,14 @@ class Desk:
         assert [row["decision"] for row in self.mailbox.replies] == ["approve"]
         assert self.mailbox.replies[0]["replyCiphertext"] == f"sealed-ciphertext-{len(self.state['sealed'])}"
         assert self.state["sealed"][-1]["binding"]["expiresAtMs"] > self.now
+
+    def later(self, milliseconds: int) -> None:
+        self.now += milliseconds
+
+    def expiry(self) -> int:
+        record = read_request_record(self.app.mobe_home, self.space, MAILBOX_ID, self.request_id)
+        assert record is not None
+        return record["grantExpiresAtMs"]
 
     def operations(self) -> list[str]:
         return [call["operationId"] for call in self.state["invite_calls"]]
@@ -88,8 +102,8 @@ class Desk:
 
 
 @pytest.fixture
-def desk(request: pytest.FixtureRequest, tmp_path: Path) -> Any:
-    fixture = Desk(tmp_path, request.param)
+def desk(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    fixture = Desk(tmp_path, request.param, monkeypatch)
     try:
         yield fixture
     finally:
@@ -172,3 +186,52 @@ def test_a_credential_that_is_still_valid_is_sent_again_unchanged(desk: Desk) ->
 
     desk.assert_fresh_approval()
     assert len(desk.state["sealed"]) == 1
+
+
+@pytest.mark.parametrize("desk", ["member"], indirect=True)
+@pytest.mark.parametrize(("remaining", "credentials"), [(MARGIN, 1), (MARGIN - 1, 2)])
+def test_a_saved_credential_is_sent_only_with_thirty_seconds_left(desk: Desk, remaining: int, credentials: int) -> None:
+    desk.lose_the_reply()
+    desk.move_to(desk.expiry() - remaining)
+
+    assert desk.process()["approved"] == 1
+
+    desk.assert_fresh_approval()
+    assert len(desk.state["sealed"]) == credentials
+
+
+@pytest.mark.parametrize("desk", ["member"], indirect=True)
+@pytest.mark.parametrize(("wait", "in_time"), [(1_000, True), (1_001, False)])
+def test_waiting_for_the_seat_counts_against_the_credential(desk: Desk, wait: int, in_time: bool) -> None:
+    desk.lose_the_reply()
+    desk.move_to(desk.expiry() - MARGIN - 1_000)
+    desk.while_asking_the_seat = lambda: desk.later(wait)
+
+    assert desk.process()["approved"] == int(in_time)
+
+    desk.while_asking_the_seat = lambda: None
+    if not in_time:
+        assert desk.mailbox.replies == []
+        desk.move_to(desk.now)
+        assert desk.process()["approved"] == 1
+    desk.assert_fresh_approval()
+    assert len(desk.state["sealed"]) == (1 if in_time else 2)
+
+
+@pytest.mark.parametrize("desk", ["member"], indirect=True)
+@pytest.mark.parametrize(("remaining", "in_time"), [(MARGIN, True), (MARGIN - 1, False)])
+def test_a_new_credential_is_checked_again_before_its_first_send(desk: Desk, remaining: int, in_time: bool) -> None:
+    def slow() -> None:
+        desk.now = desk.state["sealed"][-1]["binding"]["expiresAtMs"] - remaining
+
+    desk.after_seal = slow
+
+    assert desk.process()["approved"] == int(in_time)
+
+    desk.after_seal = lambda: None
+    if not in_time:
+        assert desk.mailbox.replies == []
+        desk.move_to(desk.now)
+        assert desk.process()["approved"] == 1
+    desk.assert_fresh_approval()
+    assert len(desk.state["sealed"]) == (1 if in_time else 2)

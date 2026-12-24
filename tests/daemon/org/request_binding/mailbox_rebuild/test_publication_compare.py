@@ -48,6 +48,42 @@ def test_turning_requests_on_keeps_a_mailbox_published_in_the_meantime(home: Hom
     assert home.published() == OTHER
 
 
+@pytest.mark.parametrize("before", ["another-mailbox", "none"])
+def test_a_scan_does_not_replace_a_mailbox_published_after_it(
+    home: Home, monkeypatch: pytest.MonkeyPatch, before: str,
+) -> None:
+    if before == "none":
+        meta = home.meta()
+        del meta["requestMailbox"]
+        home.fs.write_text(home.space, ORG_META_DOC, json.dumps(meta))
+    else:
+        home.issuer.credential(MAILBOX_ID).unlink()
+    admission = home.app.org_request_admission
+    open_mailbox, answers = admission.open_mailbox, []
+
+    def published_after_the_scan(org: str, **options: Any) -> Any:
+        home.publish_from_another_device()
+        answers.append(open_mailbox(org, **options))
+        return answers[-1]
+
+    monkeypatch.setattr(admission, "open_mailbox", published_after_the_scan)
+    steps = len(home.power.steps)
+
+    home.scan()
+
+    assert answers == [None]
+    assert home.published() == OTHER
+    assert home.power.steps[steps:] == []
+
+
+def test_a_caller_without_a_scan_still_replaces_the_published_mailbox(home: Home) -> None:
+    home.publish_from_another_device()
+
+    assert home.open_mailbox() is not None
+
+    home.assert_receives()
+
+
 @pytest.mark.parametrize("home", ["root", "child"], indirect=True)
 def test_a_mailbox_of_another_authority_is_left_alone(home: Home) -> None:
     acl = home.state["root_acl"]

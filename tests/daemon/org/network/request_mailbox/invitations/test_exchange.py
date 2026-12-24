@@ -278,3 +278,14 @@ def test_the_same_applicant_keeps_a_reservation_when_a_credential_is_issued_agai
     assert [call["request_id"] for call in exchange.signed] == ["again", "again"]
     assert len({call["operation_id"] for call in exchange.signed}) == 2
     assert [row["decision"] for row in exchange.mailbox.replies] == ["approve"]
+
+
+@pytest.mark.parametrize(("when", "outcome"), [(10_000, "approved"), (15_001, "rejected")])
+def test_an_invitation_about_to_expire_is_refused_without_issuing(exchange, when, outcome):
+    exchange.post("near-the-deadline")
+
+    assert exchange.poll(when=NOW_MS + when)[outcome] == 1
+
+    refused = outcome == "rejected"
+    assert len(exchange.signed) == int(not refused)
+    assert [row["errorCode"] for row in exchange.mailbox.replies] == ["invite_expired" if refused else None]
