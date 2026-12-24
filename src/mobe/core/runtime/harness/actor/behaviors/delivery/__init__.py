@@ -393,6 +393,9 @@ class _DeliveryBehavior(_DeliveryGateMixin):
                     harness_id, record.liveness_binding
                 )
                 record.liveness_binding = None
+        for start, late in self._late_processes.items():
+            if not self._has_ended(late.process):
+                self._stop_retry_processes[f"{late.harness_id} {start}"] = late.process, ProcessIdentity(late.pid, late.identity_marker)
         processes = tuple(self._stop_retry_processes.items())
         bindings = tuple(self._stop_retry_bindings.items())
         correlation = self._register_call(
@@ -411,7 +414,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
                     errors.append(f"{harness_id}: harness stop deadline elapsed")
                     continue
                 stopped, detail = self._io._stop_checked(
-                    process, identity, harness_id=harness_id
+                    process, identity, harness_id=harness_id.split(" ")[0]
                 )
                 if stopped:
                     stopped_ids.append(harness_id)

@@ -1,7 +1,7 @@
 """Deleting an Agent after an ordinary stop of one of its programs failed (#2258).
 
 The manager, the harness actor, its I/O port and the background cleanup are real.
-A daemon restart forgets which Agent such a program belonged to; that is not covered.
+A daemon restart in between is covered in restart/test_earlier_daemon.py.
 """
 
 from dataclasses import replace

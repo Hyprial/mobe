@@ -275,6 +275,7 @@ class HarnessRuntimeActor(
                 logger=orphan_logger,
                 actor_host=self._host,
             )
+        self._left_rows = self._orphan_processes.status()
         self._cell = self._host.spawn(
             ActorSpec(
                 name="harness-runtime",
