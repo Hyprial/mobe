@@ -23,8 +23,10 @@
 #
 # Decision note (control connection lines, 2026-12-24, #2668):
 # - The sidecar writes "control-log <kind> <JSON>" to stderr.  A line reaches the
-#   daemon log only when it has exactly the keys and values listed here; anything
-#   else is dropped.  These lines never enter the stderr tail, which error
+#   daemon log only when it has exactly the keys and value forms listed here;
+#   anything else is dropped.  The sidecar only bounds the form of op and code,
+#   so these lists are the gate: an unlisted code is logged as OTHER, and an
+#   unlisted op as "other" so that a new op does not vanish.  These lines never enter the stderr tail, which error
 #   messages quote and which must keep its real errors.
 """Forwarding validation, typed errors and membership operation wait policy."""
 
@@ -513,6 +515,7 @@ _CONTROL_KINDS = {
 }
 _CONTROL_NUMBERS = frozenset({"dialMs", "totalMs", "bytesReceived", "frameMs", "answerMs", "count"})
 _CONTROL_ID = re.compile(r"(?:[0-9a-f]{8})?")
+_CONTROL_OP = re.compile(r"[a-z0-9-]{1,32}")
 
 
 def control_log_entry(note: str) -> tuple[str, dict[str, object]] | None:
@@ -533,9 +536,12 @@ def control_log_entry(note: str) -> tuple[str, dict[str, object]] | None:
         op, identifier, code = fields["op"], fields["id"], fields["code"]
         if not all(isinstance(value, str) for value in (op, identifier, code)):
             return None
-        ops = {"invalid"} if kind == "request" else {"invalid", "none"}
-        if (op not in CONTROL_OPS and op not in ops) or _CONTROL_ID.fullmatch(identifier) is None:
+        if _CONTROL_OP.fullmatch(op) is None or (kind == "request" and op == "none"):
             return None
+        if _CONTROL_ID.fullmatch(identifier) is None:
+            return None
+        if op not in CONTROL_OPS and op not in ("invalid", "none"):
+            fields["op"] = "other"
         if kind == "request" and fields["stage"] not in ("dial", "send", "reply"):
             return None
         if code not in _CONTROL_MARKS and code not in SIDECAR_CODES and code not in ipc_errors.ALL_CODES:

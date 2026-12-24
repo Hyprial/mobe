@@ -4,9 +4,14 @@
 //
 // A line is "control-log <kind> <one JSON object>".  The daemon reads these
 // lines from stderr and drops any that do not have exactly this shape
-// (forwarding/policy.py).  Nothing the other device sent is copied into one:
-// the request id is hashed, the op and the code come from fixed sets, and no
-// key, address, account or message text is taken.
+// (forwarding/policy.py).  The request id is hashed, and no key, address,
+// account or message text is taken.
+//
+// The work is split.  Here the op and the code are bounded in form only, so
+// that a line always fits: a code that is not [A-Z0-9_]{1,64} is written as
+// OTHER.  Which ops and codes may reach the log is decided by the daemon's
+// lists (CONTROL_OPS, SIDECAR_CODES and ALL_CODES), the one gate to it.  A code
+// of the right form from the other device therefore does appear on stderr.
 //
 // Writing never delays a request: lines go to a bounded queue with one writer,
 // which exists only while the queue is not empty.  A Log writes at most 60
@@ -38,7 +43,10 @@ const (
 	queueLimit = 128
 )
 
-var opShape = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
+var (
+	opShape   = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
+	codeShape = regexp.MustCompile(`^[A-Z0-9_]{1,64}$`)
+)
 
 type Log struct {
 	logf         func(string, ...any)
@@ -132,18 +140,18 @@ func shortID(requestID string) string {
 	return hex.EncodeToString(sum[:4])
 }
 
-func listedOp(op string) string {
+func boundedOp(op string) string {
 	if opShape.MatchString(op) {
 		return op
 	}
 	return "invalid"
 }
 
-func listedCode(code string) string {
+func boundedCode(code string) string {
 	if code == "" {
 		return "OK"
 	}
-	if codes[code] {
+	if codeShape.MatchString(code) {
 		return code
 	}
 	return "OTHER"
@@ -172,7 +180,7 @@ func (l *Log) Ask(op, requestID string) *Asking {
 	if l == nil {
 		return nil
 	}
-	return &Asking{log: l, op: listedOp(op), id: shortID(requestID), stage: "dial", start: time.Now()}
+	return &Asking{log: l, op: boundedOp(op), id: shortID(requestID), stage: "dial", start: time.Now()}
 }
 
 func (a *Asking) Wrap(conn net.Conn) net.Conn {
@@ -207,7 +215,7 @@ func (a *Asking) Done(code string) {
 	if a.stage == "dial" {
 		dial = total
 	}
-	a.log.emit("request", askingLine{a.op, a.id, a.stage, dial.Milliseconds(), total.Milliseconds(), a.received, listedCode(code)})
+	a.log.emit("request", askingLine{a.op, a.id, a.stage, dial.Milliseconds(), total.Milliseconds(), a.received, boundedCode(code)})
 }
 
 type Answering struct {
@@ -250,15 +258,15 @@ func (s *Answering) Read(p []byte) (int, error) {
 }
 
 func (s *Answering) Write(p []byte) (int, error) {
+	n, err := s.Conn.Write(p)
+	s.answered = time.Now()
+	s.unwritable = err != nil
 	var frame struct {
 		Code string `json:"code"`
 	}
 	if json.Unmarshal(p, &frame) == nil {
-		s.code = listedCode(frame.Code)
+		s.code = boundedCode(frame.Code)
 	}
-	n, err := s.Conn.Write(p)
-	s.answered = time.Now()
-	s.unwritable = err != nil
 	return n, err
 }
 
@@ -271,7 +279,7 @@ func (s *Answering) Request(op, requestID string, refused error) {
 		s.op = "invalid"
 		return
 	}
-	s.op = listedOp(op)
+	s.op = boundedOp(op)
 }
 
 func (s *Answering) Done() {

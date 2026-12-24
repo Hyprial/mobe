@@ -314,6 +314,7 @@ def test_control_lines_reach_the_daemon_log_and_stay_out_of_the_stderr_tail(tmp_
         f"mobe-tailcat: {_SERVED_LINE}",
         'mobe-tailcat: control-log omitted {"count":10}',
         "mobe-tailcat: control-log served someone@example.com",
+        f"mobe-tailcat: {_SERVED_LINE.replace('incomplete', 'PRIVATE_MEMBER_123')}",
         "mobe-tailcat: a real error",
     ]
     controller = ForwardingSidecarController(
@@ -331,7 +332,10 @@ def test_control_lines_reach_the_daemon_log_and_stay_out_of_the_stderr_tail(tmp_
         controller.close()
     assert [event for event, _fields in seen] == [
         "forwarding.control.request", "forwarding.control.served", "forwarding.control.omitted",
+        "forwarding.control.served",
     ]
+    assert seen[3][1]["code"] == "OTHER"
+    assert "PRIVATE_MEMBER_123" not in repr(seen)
     assert seen[0][1] == {
         "op": "roster-fetch", "id": "9f86d081", "stage": "dial", "dialMs": 0, "totalMs": 0,
         "bytesReceived": 0, "code": "AUTHORITY_UNREACHABLE",
@@ -366,17 +370,24 @@ def test_a_control_line_of_any_other_shape_is_dropped(old: str, new: str) -> Non
 def test_a_control_line_code_outside_the_list_is_logged_as_other() -> None:
     from mobe.core.edge.services.forwarding.policy import control_log_entry
 
-    entry = control_log_entry(_REQUEST_LINE.replace("AUTHORITY_UNREACHABLE", "SOMEONES_PRIVATE_NAME"))
+    entry = control_log_entry(_REQUEST_LINE.replace("AUTHORITY_UNREACHABLE", "PRIVATE_MEMBER_123"))
     assert entry is not None
     assert entry[1]["code"] == "OTHER"
 
 
-def test_control_lists_match_the_sidecar_source() -> None:
-    from mobe.core.edge.services.forwarding.policy import CONTROL_OPS, SIDECAR_CODES
+def test_an_op_the_daemon_does_not_know_is_logged_as_other() -> None:
+    from mobe.core.edge.services.forwarding.policy import control_log_entry
+
+    for line in (_REQUEST_LINE.replace("roster-fetch", "a-new-op"), _SERVED_LINE.replace('"none"', '"a-new-op"')):
+        entry = control_log_entry(line)
+        assert entry is not None
+        assert entry[1]["op"] == "other"
+
+
+def test_control_ops_match_the_sidecar_source() -> None:
+    from mobe.core.edge.services.forwarding.policy import CONTROL_OPS
 
     package = Path(__file__).resolve().parents[4] / "sidecar/mobe-tailcat/internal/membership"
-    codes = (package / "controllog/codes.go").read_text(encoding="utf-8")
-    assert set(re.findall(r'"([A-Z_]+)": +true', codes)) == SIDECAR_CODES
     source = "".join(path.read_text(encoding="utf-8") for path in package.glob("*.go"))
     names = dict(re.findall(r'\b(\w+Op)\s*=\s*"([a-z0-9-]+)"', source))
     case = re.search(r"func IsOp\(op string\) bool \{\s*switch op \{\s*case (.*?):\n", source)

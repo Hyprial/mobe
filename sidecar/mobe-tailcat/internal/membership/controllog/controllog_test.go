@@ -6,10 +6,12 @@ package controllog_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"path/filepath"
 	"regexp"
@@ -180,13 +182,13 @@ func TestBothSidesUseOneIDAndCopyNoText(t *testing.T) {
 	}
 }
 
-func TestRemoteCodeOutsideTheListIsOther(t *testing.T) {
+func TestRemoteCodeOfTheWrongFormIsOther(t *testing.T) {
 	m := client(t, pipeTo(func(c net.Conn) {
 		defer c.Close()
 		frame, _ := bufio.NewReader(c).ReadBytes('\n')
 		var r membership.Request
 		_ = json.Unmarshal(frame, &r)
-		_ = json.NewEncoder(c).Encode(membership.Response{V: r.V, Event: "error", RequestID: r.RequestID, Op: r.Op, Code: "SOMEONES_PRIVATE_NAME"})
+		_ = json.NewEncoder(c).Encode(membership.Response{V: r.V, Event: "error", RequestID: r.RequestID, Op: r.Op, Code: "someone@example.com"})
 	}))
 	log, out := newLog()
 	m.SetControlLog(log)
@@ -220,6 +222,26 @@ func TestAnsweringSideWithoutRequestOrAnswer(t *testing.T) {
 	line := out.next(t)
 	if got := fields(t, line, "served"); got["op"] != "invalid" || got["code"] != "unwritable" {
 		t.Fatalf("unwritable: %s", line)
+	}
+}
+
+func TestAnswerReachesThePeerUnchanged(t *testing.T) {
+	log, _ := newLog()
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	sent := []byte(`{"event":"membership-result","data":{"revision":1}}` + "\n")
+	got := make(chan []byte, 1)
+	go func() {
+		data, _ := io.ReadAll(io.LimitReader(a, int64(len(sent))))
+		got <- data
+	}()
+	n, err := log.Serve().Wrap(b).Write(sent)
+	if err != nil || n != len(sent) {
+		t.Fatalf("write: %d %v", n, err)
+	}
+	if data := <-got; !bytes.Equal(data, sent) {
+		t.Fatalf("peer received %q", data)
 	}
 }
 
