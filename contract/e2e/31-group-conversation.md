@@ -7,7 +7,7 @@ runs GC-00..GC-10 and GC-12; the `hosted` job of
 Scenario package: `_group_conversation/` (`fixture.py`, `steps.py`,
 `harness.py`, `phases.py`); it reuses its own member fixture (`cli.py`,
 moved there from the retired `_send_links/`) and, for the opt-in stage, the mock-model loopback
-gate's agent setup (`run-real-harness-loopback.py`, `_fake_provider.py`).
+check's Agent setup (`_terminal_agents.py`, `_fake_provider.py`).
 Feature: `mobe message group create|list|show|members add|remove`,
 `mobe message send --conversation g.<id> [--mention NAME] [--reply-to ID]`
 without `--to`, `mobe message reply [--mention NAME] [--no-mention]`,
@@ -41,8 +41,9 @@ except when that author is human, the replier itself, or no longer a member;
   `SENDER_NOT_AUTHENTICATED`, so the pair is the agent's identity, not a
   bypass. The owner writes as `user:<owner>` from the operator CLI.
 - Opt-in stage GC-11 (`--harness pi`) additionally needs `pi` on `PATH` and
-  starts real headless Pi workers against the local mock model
-  (`FakeProvider(reply_to_harness_requests=True)`); `pi` missing is BLOCKED
+  `MOBE_E2E_MAGPIE`. It starts real Pi Agents in terminals; a Magpie of the
+  scenario's own connects them to the local mock model
+  (`FakeProvider(reply_to_harness_requests=True)`). A missing program is BLOCKED
   (exit 2), so the hosted job fails rather than passing without GC-11.
 - Budgets: owner/agent sends deliver inside the send call, so every row check
   is immediate after a positive barrier; the restart pass is awaited for at
@@ -118,7 +119,7 @@ except when that author is human, the replier itself, or no longer a member;
   reply to M4 in that order; the system entries are created, A added, B added,
   C added, B removed.
 - **GC-11 harness turn (opt-in, `--harness pi`)**: two agents P1, P2 configured
-  as the loopback gate configures its Pi agent, started with `--json`; a group of
+  as the loopback check configures its Pi Agent, started with `--json`; a group of
   the owner, P1 and P2; one owner message with `--mention P1 --mention P2`.
   Within 120 s history holds a reply to it from each of P1 and P2 (the mock
   model calls `harness_read` then `harness_reply`): exactly one entry per
@@ -151,7 +152,7 @@ except when that author is human, the replier itself, or no longer a member;
 | GC-08 | The first restart preserves the unfetched rows. A replies once and C acknowledges. After the second restart all three workers resume with fresh sessions and no duplicate rows. | yes (two graceful stops) | `agent stop` / `agent start`, `daemon stop` / `init`, restart logs, sessions and durable rows |
 | GC-09 | The group never appears in 1:1 conversation lists, and group rows never enter a 1:1 history. | yes | operator and agent-session CLI |
 | GC-10 | Group history lists every entry once, in order. | yes | operator CLI |
-| GC-11 | A woken real harness takes a model turn and its `harness_reply` lands in the group as the reply. | yes, with `--harness pi` (the mock-model-harness-e2e `hosted` job); the isolated gate does not pass the flag | real headless Pi + mock model |
+| GC-11 | A woken real harness takes a model turn and its `harness_reply` lands in the group as the reply. | yes, with `--harness pi` (the mock-model-harness-e2e `hosted` job); the isolated gate does not pass the flag | real Pi in a terminal + mock model |
 | GC-12 | Teardown leaves no process behind. | yes | `ps` after teardown |
 
 Not checked here, and why:

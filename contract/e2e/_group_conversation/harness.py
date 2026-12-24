@@ -1,14 +1,14 @@
 # Decision notes (E2E-031, 2026-11-19; first real runs 2026-11-20):
 # - Opt-in stage (``--harness pi``), run by the hosted job of
-#   mock-model-harness-e2e.yml: real headless Pi workers answer a group
+#   mock-model-harness-e2e.yml: real Pi Agents in terminals answer a group
 #   row through the mock model (``_fake_provider.FakeProvider`` with
 #   ``reply_to_harness_requests``), which calls ``harness_read`` and then
 #   ``harness_reply`` with the row's message id.  Nothing else is scripted:
 #   the mock model cannot mention a member (``harness_send`` takes no
 #   conversation or mentions), and it stops replying once a conversation holds
 #   a ``harness_reply``, so each worker takes exactly one turn here.
-# - The agent and launch setup is the mock-model loopback gate's own
-#   (``run-real-harness-loopback.py``), loaded by path so the two cannot drift.
+# - Agents start as in ``run-real-harness-loopback.py`` (``_terminal_agents.py``):
+#   in a terminal, with the mock model behind an isolated Magpie.
 # - The stage uses its own group of two Pi agents, after the base stage, so
 #   no worker is alive across the base stage's restart.
 # - A pass needs exactly one reply entry per worker in the group history,
@@ -24,69 +24,36 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
-import shutil
-import sys
+import os
 from pathlib import Path
 from typing import Any
 
+from _model_gateway_fixture import MAGPIE_ENV
+from _terminal_agents import ScriptedModel, missing_programs, stage_private_hc, start_agent, worker_log_tail
+
 from .fixture import Expected, evidence, member_ids, require_ok, rows_for_entry, run_json, wait_for
 
-LOOPBACK_RUNNER = Path(__file__).resolve().parents[1] / "run-real-harness-loopback.py"
 TURN_TIMEOUT = 120.0
 WORKERS = ("P1", "P2")
-MODEL = "deepseek-flash"
 REPLY = "E2E031_REPLY"
 
 
-def loopback() -> Any:
-    """The mock-model loopback gate module, for its agent and launch helpers."""
-
-    spec = importlib.util.spec_from_file_location("e2e031_loopback", LOOPBACK_RUNNER)
-    if spec is None or spec.loader is None:
-        raise AssertionError(f"cannot load {LOOPBACK_RUNNER}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-def provider_environment(provider: Any, environ: dict[str, str]) -> dict[str, str]:
-    """The daemon environment that points every harness at the local mock model."""
-
-    from _deepseek import local_provider_environment
-
-    module = loopback()
-    environment = local_provider_environment(
-        openai_base_url=provider.openai_base_url,
-        anthropic_base_url=provider.anthropic_base_url,
-    )
-    environment.update(module._loopback_no_proxy(environ))
-    return environment
-
-
 def missing_harness() -> str | None:
-    return None if shutil.which("pi") is not None else "pi is not on PATH"
+    if missing_programs(("pi",)):
+        return "pi is not on PATH"
+    return None if os.environ.get(MAGPIE_ENV, "").strip() else f"missing executable: {MAGPIE_ENV}"
 
 
 def gc11_harness_turn(daemon: Any, provider: Any, root: Path, owner: str, nonce: str) -> None:
     """GC-11: two Pi workers are woken by one owner message mentioning them and each answers."""
 
-    module = loopback()
-    scenario = module.Scenario("pi", "headless", "/v1/chat/completions")
     started: list[str] = []
     try:
+        stage_private_hc(daemon)
         for name in WORKERS:
-            workspace = root / "workspaces" / name
-            module._git_workspace(workspace)
-            module._configure_agent(daemon, scenario, name, MODEL)
-            argv = module._start_args(str(daemon.executable), scenario, name, workspace, MODEL)
-            result = daemon.command(*argv[1:], timeout=90)
-            if result.get("ok") is not True:
-                raise Expected(f"agent start pi --name {name}", "ok:true", result)
+            start_agent(daemon, "pi", name, root / "workspaces" / name)
             started.append(name)
-            module._wait_headless_ready(daemon, name, "pi")
         created = require_ok("message group create --member P1 --member P2", run_json(
             daemon, "message", "group", "create", "--title", f"e2e-031-pi-{nonce}",
             "--member", "P1", "--member", "P2"))
@@ -141,12 +108,12 @@ def gc11_harness_turn(daemon: Any, provider: Any, root: Path, owner: str, nonce:
                                rows_for_entry(daemon, group_id, str(reply["messageId"])))
         paths = provider.requests[request_start:]
         if not any(path.startswith("/v1/chat/completions") for path in paths):
-            raise Expected("mock model requests", "Pi called /v1/chat/completions", paths)
+            raise Expected("mock model requests", "Magpie called /v1/chat/completions", paths)
         evidence("GC-11", group=group_id, entry=entry_id,
                  replies={name: answered[members[name]]["messageId"] for name in WORKERS},
                  providerRequests=len(paths))
     except AssertionError as error:
-        diagnostics = {name: module._worker_log_tail(daemon, name) for name in started}
+        diagnostics = {name: worker_log_tail(daemon, name) for name in started}
         error.add_note("worker logs: " + json.dumps(diagnostics, default=str)[-4000:])
         raise
     finally:
@@ -154,4 +121,4 @@ def gc11_harness_turn(daemon: Any, provider: Any, root: Path, owner: str, nonce:
             daemon.command("agent", "stop", name, "--json", exits=(0, 1))
 
 
-__all__ = ["gc11_harness_turn", "missing_harness", "provider_environment"]
+__all__ = ["REPLY", "ScriptedModel", "gc11_harness_turn", "missing_harness"]

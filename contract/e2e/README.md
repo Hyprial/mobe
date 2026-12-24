@@ -130,7 +130,7 @@ uv run python contract/e2e/run-orgfs-forwarding-redial.py
 # E2E-024: forwarding-driven zid re-learn over lossy loopback TCP modes
 uv run python contract/e2e/run-peer-restart-relearn.py
 # E2E-031: group conversations on one isolated daemon (add --harness pi for the
-# real headless Pi + mock-model turn)
+# real Pi in a terminal + mock-model turn; needs MOBE_E2E_MAGPIE)
 uv run python contract/e2e/run-group-conversation.py
 # E2E-032: isolated daemon on a GUI-ready home, `mobe gui` and a headless
 # browser switching the viewed org (needs `npm --prefix gui ci` and a browser

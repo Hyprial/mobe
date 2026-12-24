@@ -174,6 +174,7 @@ def _harness_reply_call(
 
 _TOOL_USE_IDS = itertools.count(1)
 _DEFERRED_REPLY_TOOL = re.compile(r"mcp__[A-Za-z0-9_-]+__harness_reply")
+_DEFERRED_READ_TOOL = re.compile(r"mcp__[A-Za-z0-9_-]+__harness_read\b")
 
 
 def _deferred_reply_tool_search(
@@ -186,13 +187,20 @@ def _deferred_reply_tool_search(
     name in the conversation.  A real model selects the tool first, then the
     next request carries its schema and the ordinary reply path above takes
     over.  ToolSearch is called once per conversation, never in a loop.
+
+    A program in a terminal gets a typed line without a message id.  It needs
+    ``harness_read`` first, so both tools are loaded in that one call.
     """
 
-    if not has_message_id or _available_tool(body, "ToolSearch") is None:
+    if _available_tool(body, "ToolSearch") is None or _called_tool(body, "ToolSearch"):
         return None
-    if _called_tool(body, "ToolSearch"):
-        return None
-    named = _DEFERRED_REPLY_TOOL.search(json.dumps(body))
+    text = json.dumps(body)
+    named = _DEFERRED_REPLY_TOOL.search(text)
+    if not has_message_id:
+        read = _DEFERRED_READ_TOOL.search(text)
+        if read is None or named is None:
+            return None
+        return "ToolSearch", {"query": f"select:{read.group(0)},{named.group(0)}", "max_results": 5}, None
     query = f"select:{named.group(0)}" if named is not None else "harness_reply"
     return "ToolSearch", {"query": query, "max_results": 5}, None
 

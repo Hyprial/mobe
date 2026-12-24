@@ -100,6 +100,16 @@ def test_a_deferred_reply_tool_is_loaded_through_tool_search(provider: Any) -> N
     assert call == ("ToolSearch", {"query": f"select:{REPLY_TOOL}", "max_results": 5}, None)
 
 
+def test_a_typed_line_without_an_id_loads_the_read_and_the_reply_tool(provider: Any) -> None:
+    read = REPLY_TOOL.replace("harness_reply", "harness_read")
+    body = _body(["Bash", "ToolSearch"], message_id=False)
+    body["messages"].append({"role": "user", "content": f"deferred: {read}"})
+
+    call = provider._harness_reply_call(body, "LOOPBACK_REPLY")
+
+    assert call == ("ToolSearch", {"query": f"select:{read},{REPLY_TOOL}", "max_results": 5}, None)
+
+
 def test_the_loaded_reply_tool_then_settles_the_request(provider: Any) -> None:
     call = provider._harness_reply_call(
         _body(["ToolSearch", REPLY_TOOL], called=("ToolSearch",)), "LOOPBACK_REPLY"

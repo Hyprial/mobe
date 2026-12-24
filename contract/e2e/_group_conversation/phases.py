@@ -103,22 +103,23 @@ def run(harness: str | None) -> int:
 
             missing = missing_harness()
             if missing:
-                report.record("GC-11", BLOCKED, "pi headless worker + mock model", missing)
+                report.record("GC-11", BLOCKED, "pi in a terminal + mock model", missing)
                 harness = None
             else:
                 provider = stack.enter_context(FakeProvider(reply=REPLY,
                                                             reply_to_harness_requests=True))
         with scenario_tempdir(SCENARIO.lower(), directory=short_temp_root()) as root:
             daemon = IsolatedDaemon(executable, root / "d", f"e2e-gc-{NONCE[:8]}")
+            model = contextlib.nullcontext()
             if provider is not None:
-                from .harness import provider_environment
+                from .harness import ScriptedModel
 
-                daemon.env.update(provider_environment(provider, daemon.env))
+                model = ScriptedModel(daemon, provider)
             if daemon.env.get("MOBE_HOME") == str(Path.home() / ".mobe"):
                 raise AssertionError("refusing to run against the production home")
             personality = install_members(daemon)
-            with teardown_guard(daemon.stop, daemon.wait_stopped,
-                                record=lambda error: evidence("GC-CLEANUP", error=error)):
+            with model, teardown_guard(daemon.stop, daemon.wait_stopped,
+                                       record=lambda error: evidence("GC-CLEANUP", error=error)):
                 daemon.start()
                 world = steps.World(daemon=daemon, owner=owner(daemon), nonce=NONCE,
                                     personality=personality)
@@ -137,7 +138,7 @@ def run(harness: str | None) -> int:
                 if harness is not None and provider is not None:
                     from .harness import gc11_harness_turn
 
-                    report.run("GC-11", "pi headless workers + mock model (harness_read/harness_reply)",
+                    report.run("GC-11", "pi in terminals + mock model (harness_read/harness_reply)",
                                ("GC-00",), lambda: gc11_harness_turn(
                                    daemon, provider, root, world.owner, NONCE))
                 world.remember_pid()
@@ -163,7 +164,7 @@ def run(harness: str | None) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--harness", choices=("pi",), default=None,
-                        help="also run GC-11 with real headless Pi workers and the mock model")
+                        help="also run GC-11 with real Pi Agents in terminals and the mock model")
     args = parser.parse_args(argv)
     try:
         return run(args.harness)
