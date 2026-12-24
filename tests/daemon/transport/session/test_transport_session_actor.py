@@ -603,7 +603,7 @@ def test_native_handoff_drop_invalidates_cached_presence_and_recovers():
         while "old" not in directory.online_mailboxes():
             assert time.monotonic() < deadline
             time.sleep(0.005)
-        dropped["mailbox"] = 1  # a lost native delete
+        dropped["mailbox"] = 1
         assert directory.online_mailboxes() == ()
         assert not owner.projection().callbacks_complete
         deadline = time.monotonic() + 3
