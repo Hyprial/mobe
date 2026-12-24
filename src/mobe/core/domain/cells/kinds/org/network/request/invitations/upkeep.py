@@ -15,6 +15,8 @@
 # - A replaced mailbox no longer looks closed, so a failed publication cannot be
 #   found by polling.  The address is therefore checked against the registry on
 #   the first successful poll of each daemon run, and hourly after a failure.
+# - Backfill also commits a replacement saved before its directory commit, and
+#   retries an organization refused for a full account every six to seven hours.
 # - No policy lock is ever taken here: a caller may hold the policy lock of
 #   another organization.
 """Close mailboxes nobody uses, and replace public ones the issuer has closed."""
@@ -58,6 +60,8 @@ _BACKFILL_RESCAN_MIN = 300.0
 _BACKFILL_RESCAN_MAX = 600.0
 _BACKFILL_JITTER_MIN = 5.0
 _BACKFILL_JITTER_MAX = 30.0
+_BACKFILL_CAPPED_MIN = 6 * 3600.0
+_BACKFILL_CAPPED_MAX = 7 * 3600.0
 _unmatched_warning_due = 0.0
 _unmatched_warning_lock = Lock()
 
@@ -504,13 +508,17 @@ def _backfill_candidates(
             continue
         ref = read_request_mailbox_ref(fs, space_id)
         if ref is not None:
-            if releasing(home_path, ref[1]):
-                continue
             try:
                 private = read_private_mailbox(home_path, space_id)
             except MailboxStoreError:
                 continue
-            if private is None or private["mailboxId"] != ref[1] or private["state"] == "active":
+            if private is None:
+                continue
+            if private["mailboxId"] == ref[1]:
+                unfinished = private["state"] != "active"
+            else:
+                unfinished = private["state"] == "active" and private.get("replaces") == ref[1]
+            if not unfinished or releasing(home_path, private["mailboxId"]):
                 continue
         if is_live_authority is not None:
             tailnet_id = effective_tailnet_id(fs, home_path, org, space_id=space_id)
@@ -532,7 +540,7 @@ def mailbox_backfill(
 
     account_due = clock() + rng.uniform(_BACKFILL_FIRST_MIN, _BACKFILL_FIRST_MAX)
     per_org_retry: dict[str, tuple[float, float]] = {}
-    capped: set[str] = set()
+    capped: dict[str, float] = {}
 
     def step() -> float | None:
         nonlocal account_due
@@ -544,7 +552,7 @@ def mailbox_backfill(
         now = clock()
         if now < account_due:
             return max(0.0, account_due - now)
-        candidates = _backfill_candidates(app, capped, is_live_authority)
+        candidates = _backfill_candidates(app, {sid for sid, due in capped.items() if due > now}, is_live_authority)
         candidate_ids = {space_id for space_id, _ in candidates}
         for space_id in per_org_retry.keys() - candidate_ids:
             del per_org_retry[space_id]
@@ -561,6 +569,7 @@ def mailbox_backfill(
                 account_due = rescan_due
             return max(0.0, account_due - now)
         space_id, org = ready
+        capped.pop(space_id, None)
         try:
             admission.open_mailbox(org)
             per_org_retry.pop(space_id, None)
@@ -568,7 +577,7 @@ def mailbox_backfill(
         except Exception as error:  # noqa: BLE001
             code = getattr(error, "code", None)
             if code == ipc_errors.ORG_MAILBOX_LIMIT_REACHED:
-                capped.add(space_id)
+                capped[space_id] = clock() + rng.uniform(_BACKFILL_CAPPED_MIN, _BACKFILL_CAPPED_MAX)
                 per_org_retry.pop(space_id, None)
                 account_due = clock() + rng.uniform(_BACKFILL_GAP_MIN, _BACKFILL_GAP_MAX)
             elif code == ipc_errors.RATE_LIMITED:

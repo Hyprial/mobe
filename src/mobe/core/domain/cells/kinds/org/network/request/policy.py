@@ -543,6 +543,11 @@ def execute_mailbox_create(service: Any, plan: RequestPolicyPlan) -> tuple[str, 
     _require_live_mailbox_authority(service, plan.org, plan.tailnet_id)
     issuer = _resolve_deployed_issuer(service, ports)
     now_ms = int(time.time() * 1000)
+    published = read_request_mailbox_ref(service._fs, plan.space_id)
+
+    def replaces(mailbox_id: str) -> str | None:
+        return None if published is None or published[1] == mailbox_id else published[1]
+
     try:
         recovered_id = obtain_mailbox(service, ports, plan.space_id, issuer)
         if recovered_id is not None:
@@ -555,6 +560,7 @@ def execute_mailbox_create(service: Any, plan: RequestPolicyPlan) -> tuple[str, 
                     mailbox_id=recovered_id,
                     state="active",
                     now_ms=now_ms,
+                    replaces=replaces(recovered_id),
                 )
             return issuer, recovered_id
         with mailbox_space_lock(service._home, plan.space_id):
@@ -580,6 +586,7 @@ def execute_mailbox_create(service: Any, plan: RequestPolicyPlan) -> tuple[str, 
                 mailbox_id=mailbox_id,
                 state="active",
                 now_ms=now_ms,
+                replaces=replaces(mailbox_id),
             )
         return created_issuer, mailbox_id
     except OrgNetworkError:
