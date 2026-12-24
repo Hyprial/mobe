@@ -137,9 +137,13 @@ class _FakeAcl:
 class _FakeSecurityDescriptor:
     def __init__(self) -> None:
         self.dacl: Any = None
+        self.owner: Any = None
 
     def SetSecurityDescriptorDacl(self, _present: bool, dacl: object, _defaulted: bool) -> None:
         self.dacl = dacl
+
+    def SetSecurityDescriptorOwner(self, owner: object, defaulted: bool) -> None:
+        self.owner = (owner, defaulted)
 
 
 class _FakeSecurityAttributes:

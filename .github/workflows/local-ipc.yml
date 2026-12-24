@@ -1,0 +1,66 @@
+# Same-user local IPC client on the three desktop platforms: the crate's own
+# tests, then one line exchanged with the daemon's real listener. `cargo test`
+# also builds the interop example that the second step runs. Pins match
+# windows-suite.yml: actions/checkout v7.0.1, astral-sh/setup-uv v10.4.0.
+name: local-ipc
+
+on:
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - "crates/mobe-local-ipc/**"
+      - "src/mobe/kernel/impl/manysys/ipc/**"
+      - ".github/workflows/local-ipc.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: local-ipc-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  UV_VERSION: "0.11.7"
+  PYTHON_VERSION: "3.12"
+  RUSTUP_TOOLCHAIN: "1.93.1"
+  MOBE_NETWORK_ISOLATED: "1"
+  MOBE_SERVICE_AUTOINSTALL: "0"
+  MOBE_DAEMON_AUTOSTART: "0"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps: &steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Test the crate
+        working-directory: crates
+        run: cargo test --locked -p mobe-local-ipc
+      - name: Exchange one line with the daemon's listener
+        run: |
+          set -euo pipefail
+          export MOBE_HOME="$RUNNER_TEMP/mobe-home"
+          uv sync --locked --python "$PYTHON_VERSION" --extra test
+          uv run --locked --no-sync python crates/mobe-local-ipc/examples/interop.py crates/target/debug/examples/interop
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps: *steps
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps: *steps

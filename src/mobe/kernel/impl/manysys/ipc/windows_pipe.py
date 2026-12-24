@@ -18,6 +18,9 @@
 #   PIPE_REJECT_REMOTE_CLIENTS (0x8) is always set, ConnectNamedPipe winerror
 #   535 (ERROR_PIPE_CONNECTED) marks immediate connection, and client CreateFile
 #   passes SECURITY_SQOS_PRESENT (0x100000) for anonymous impersonation level.
+# - PipeListener names the TokenUser SID as the pipe owner (2026-12-24): an
+#   elevated token's default owner is the Administrators group, and native
+#   clients accept only a pipe owned by the current user.
 # - PipeListener accept/close concurrency (2026-11-26): a shared
 #   threading.Condition (_cond) guards handle, operation, _connected_immediately,
 #   _closed, _accepting, _active_handle, _cancel_sent, _cancelling, and
@@ -378,6 +381,7 @@ class PipeListener:
                 capability,
             )
         descriptor = win32security.SECURITY_DESCRIPTOR()
+        descriptor.SetSecurityDescriptorOwner(sid, False)
         descriptor.SetSecurityDescriptorDacl(True, dacl, False)
         self.security = pywintypes.SECURITY_ATTRIBUTES()
         self.security.SECURITY_DESCRIPTOR = descriptor
