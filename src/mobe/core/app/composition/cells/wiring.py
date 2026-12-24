@@ -80,6 +80,7 @@ from __future__ import annotations
 
 import threading
 import time
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -90,7 +91,7 @@ from mobe.core.domain.cells.model import Cell
 from mobe.core.domain.cells.model import is_authority
 from mobe.core.domain.cells.ports import CellIdentity, CellRuntimePort
 from mobe.core.domain.cells.reconcile import CellReconcileCoordinator
-from mobe.core.domain.cells.runtime import CellRuntime
+from mobe.core.domain.cells.runtime import CellRuntime, leave_agent_space
 from mobe.core.app.composition.cells.agents import attach_agent_cells
 from mobe.core.app.composition.cells.reconcile import (
     AppLocalMemberFacts,
@@ -357,6 +358,7 @@ def cell_runtime(app: Any) -> CellRuntime | None:
         app._cell_runtime_failed_at = None
         _cancel_compose_retry(app)
         app._cell_runtime = runtime
+        app._agent_cell_departure = partial(leave_agent_space, runtime)
         _log(app, "info", "cell.runtime_composed", cells=len(runtime.index().cells),
              dirty=len(runtime.dirty()))
         registrar = attach_agent_cells(app, runtime)
@@ -375,6 +377,7 @@ def cell_runtime(app: Any) -> CellRuntime | None:
             app._cell_actor_registry = None
             app._agent_cell_registrar = None
             app._agent_cells_detach = None
+            app._agent_cell_departure = None
             app._cell_runtime = None
             runtime.close(CELL_RUNTIME_CLOSE_TIMEOUT_S)
             return None
@@ -614,6 +617,7 @@ def close_cell_runtime(app: Any) -> None:
         if actor_registry is not None:
             actor_registry.detach()
         running = getattr(app, "_cell_runtime", None)
+        app._agent_cell_departure = None
         app._cell_runtime = None
     finally:
         lock.release()

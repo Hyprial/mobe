@@ -778,6 +778,8 @@ class CellRuntime:
         if removed is False:
             if self._agents is not None and found.cell.kind == "agent":
                 self._agents.deferred.add((cid, sid))
+                if sid in self._agents.leaving:
+                    return
             self._log("warn", "cell.old_document_kept", cell=cid, space=sid)
 
     def _tend_documents(self) -> None:

@@ -20,10 +20,26 @@ The two last steps never wait for the registry. The check before the local cell 
 runs under the runtime lock, so it only asks a registry lock that is free; the deletion
 of the record does the same. A busy registry is no error and no warning: the cell or
 the record stays and the next pass comes back.
+
+Before this device leaves an organization, ``Departure`` takes its Agent documents out
+of that one space, once and within one time limit. It first marks the space, then waits
+for the pass lock, so a pass that was writing has finished and its last document is
+seen; later passes do not see the space. The runtime lock is never held across storage
+work. Without the pass lock inside the limit nothing is withdrawn. A document goes only
+when it is verified, belongs to this authority and names the device of one of two
+grants: the registry holds the Agent now and the local cell names that device, or a
+current cleanup record names it. The grant and the mark are asked again under the
+runtime lock before each of the two steps. Records stay. A storage error or a deferred
+read keeps that Agent's documents and the others continue; anything else ends the step
+and reaches the caller, which leaves anyway. It reads with the writer bindings of the
+last pass, so it never remembers a rejection a pass would not make. A full write the
+pass finished is remembered as usual, also under the mark: the leave then withdraws it
+and drops the remembered copy with its node.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -38,6 +54,8 @@ from ..mirror import DocumentDeferred, RemoteCopy, WriterOf
 
 if TYPE_CHECKING:
     from ..holder.copies import AgentCopies
+
+LEAVE_WITHDRAWAL_LIMIT_MS = 5_000
 
 
 class Retirement:
@@ -159,7 +177,8 @@ class Retirement:
                     except Exception as error:
                         self.copies.deferred.add(key)
                         unfinished.add(cid)
-                        warn(*key, error)
+                        if sid not in self.copies.leaving:
+                            warn(*key, error)
             listed = {space.space_id for space in targets}
             for cid in sorted(self._due - unfinished):
                 try:
@@ -224,9 +243,13 @@ class Retirement:
             raise StorageError("publication-deferred")
 
         def confirm() -> bool:
-            if self.copies.publication._excluded(
-                aid, sid, True
-            ) is not excluded or not self.registry.cleanup_current(record):
+            with self.rt._lock:
+                leaving = sid in self.copies.leaving
+            if (
+                leaving
+                or self.copies.publication._excluded(aid, sid, True) is not excluded
+                or not self.registry.cleanup_current(record)
+            ):
                 raise StorageError("cleanup-mismatch")
             return True
 
@@ -268,9 +291,9 @@ class Retirement:
                 )
                 self._erase(cid, sid, found.node_id, found.version, False, confirm)
 
-    def _erase(self, cid, sid, node, version, blank, confirm):
+    def _erase(self, cid, sid, node, version, blank, confirm) -> bool:
         cache = self.rt._cache
-        if withdraw_document(
+        removed = withdraw_document(
             self.rt._mirror._fs,
             sid,
             node,
@@ -278,8 +301,10 @@ class Retirement:
             blank=blank,
             record_blank=lambda v: cache.advance_withdrawal(cid, sid, v),
             confirm=confirm,
-        ):
+        )
+        if removed:
             self._forget(cid, sid, node)
+        return removed
 
     def _forget(self, cid, sid, node) -> None:
         """The remembered copy goes only with its own node: the other layout keeps its own."""
@@ -376,3 +401,196 @@ class Retirement:
                 self.rt._dirty.discard(cid)
                 self.rt._publish(cid)
         self._compact[cid, sid] = record.resource_token, node, version
+
+
+class Departure:
+    """Withdraw this device's Agent documents from a space it is about to leave."""
+
+    def __init__(self, copies: AgentCopies, monotonic_ms: Callable[[], int]) -> None:
+        self.copies = copies
+        self.rt = copies.rt
+        self.registry = copies.registry
+        self._now = monotonic_ms
+
+    def run(self, sid: str) -> None:
+        rt = self.rt
+        deadline = self._now() + LEAVE_WITHDRAWAL_LIMIT_MS
+        with rt._lock:
+            self.copies.leaving.add(sid)
+        wait = (deadline - self._now()) / 1000
+        if wait <= 0 or not rt._pass_lock.acquire(timeout=wait):
+            self._report(sid, "busy", 0, 0)
+            return
+        try:
+            withdrawn, kept, expired = self._space(sid, deadline)
+        finally:
+            rt._pass_lock.release()
+        if expired or kept:
+            self._report(sid, "time-limit" if expired else "storage", withdrawn, kept)
+
+    def _report(self, sid: str, reason: str, withdrawn: int, kept: int) -> None:
+        self.rt._log(
+            "warn",
+            "cell.leave_withdrawal_incomplete",
+            space=sid,
+            reason=reason,
+            withdrawn=withdrawn,
+            kept=kept,
+        )
+
+    def _space(self, sid: str, deadline: int) -> tuple[int, int, bool]:
+        rt = self.rt
+        space = next(
+            (
+                found
+                for found in rt._spaces.write_spaces(
+                    CellScope.of_org(), rt._identity.writer
+                )
+                if found.space_id == sid
+            ),
+            None,
+        )
+        if space is None:
+            return 0, 0, False
+        records = self._records()
+        pending = {
+            cid: (aid, node, path)
+            for cid, at, aid, node, _, path in rt._cache.withdrawals()
+            if at == sid
+        }
+        with rt._lock:
+            local = {
+                cid
+                for cid, cell in rt._cells.items()
+                if cell.kind == "agent" and cell.authority == rt._authority
+            }
+        listing = rt._mirror.agent_listing(space)
+        listed = {
+            cid: {str(row.node_id) for layout in listing for row in layout.get(cid, ())}
+            for cid in listing[0].keys() | listing[1].keys()
+        }
+        todo = (listed.keys() | pending.keys()) & (
+            local | records.keys() | pending.keys()
+        )
+        if self._now() >= deadline:
+            return 0, len(todo), True
+        bindings = rt._pass_bindings or {rt._authority: rt._identity.writer}
+        batch = rt._mirror.agent_documents(
+            space, set(todo), bindings.get, listing=listing
+        )
+        withdrawn: list[str] = []
+        kept = 0
+        order = sorted(todo)
+        for done, cid in enumerate(order):
+            if self._now() >= deadline:
+                return len(withdrawn), kept + len(order) - done, True
+            try:
+                result = batch.get(cid)
+                if isinstance(result, DocumentDeferred):
+                    raise result
+                _, documents, blanks = result or (False, (), [])
+                self._cell(
+                    sid,
+                    cid,
+                    listed.get(cid, set()),
+                    documents,
+                    blanks,
+                    pending.get(cid),
+                    records.get(cid),
+                    withdrawn,
+                )
+            except (StorageError, DocumentDeferred):
+                kept += 1
+        return len(withdrawn), kept, False
+
+    def _records(self) -> dict[str, object]:
+        if not self.copies.retirement.enabled:
+            return {}
+        writer = self.rt._identity.writer
+        records = {}
+        for record in self.registry.cell_cleanups():
+            try:
+                ours = record.reason and canonical_user_uri(record.owner) == writer
+            except ValueError:
+                ours = False
+            if ours and self.registry.cleanup_current(record):
+                records[subject_cell_id("agent", record.agent_id)] = record
+        return records
+
+    def _grant(self, sid: str, cid: str, aid: str, record):
+        """The device a document must name and the check before each step, or None."""
+        rt = self.rt
+        if record is not None:
+            if record.agent_id != aid:
+                return None
+            device = record.machine
+
+            def allowed() -> bool:
+                return bool(self.registry.cleanup_current(record))
+
+        else:
+            local = rt.lookup(cid)
+            if (
+                local is None
+                or local.authority != rt._authority
+                or local.binding.value != aid
+            ):
+                return None
+            device = local.param("agent.device")
+
+            def allowed() -> bool:
+                return self.copies._lookup(aid, live=True) is True
+
+        def confirm() -> bool:
+            with rt._lock:
+                return sid in self.copies.leaving and allowed()
+
+        return device, confirm
+
+    def _cell(
+        self, sid, cid, nodes, documents, blanks, pending, record, withdrawn
+    ) -> None:
+        """One journal row per cell and space: a row that stays belongs to its node, which
+        may go on with it; a document at another node waits for a later attempt.
+        """
+        rt = self.rt
+        erase = self.copies.retirement._erase
+        journal = None
+        if pending is not None:
+            aid, journal, path = pending
+            grant = self._grant(sid, cid, aid, record)
+            blank = next(
+                (b for b in blanks if b.node_id == journal and b.path == path), None
+            )
+            if grant is not None and blank is not None:
+                if erase(cid, sid, journal, blank.version, True, grant[1]):
+                    withdrawn.append(journal)
+                    journal = None
+            elif grant is not None and journal not in nodes and grant[1]():
+                self.copies.retirement._forget(cid, sid, journal)
+                journal = None
+        for found in sorted(documents, key=lambda found: found.node_id != journal):
+            if not isinstance(found, RemoteCopy) or found.cell.authority != rt._authority:
+                continue
+            aid = found.cell.binding.value
+            device = found.cell.param("agent.device")
+            grant = self._grant(sid, cid, aid, record)
+            if (
+                grant is None
+                or not isinstance(device, str)
+                or not device
+                or device != grant[0]
+                or not grant[1]()
+            ):
+                continue
+            if journal is None:
+                path = cell_path(
+                    "agent", cid, None if found.old_layout else rt._identity.writer
+                )
+                journal = found.node_id
+                rt._cache.begin_withdrawal(cid, sid, aid, journal, found.version, path)
+            elif journal != found.node_id:
+                raise StorageError("withdrawal-pending")
+            if erase(cid, sid, journal, found.version, False, grant[1]):
+                withdrawn.append(journal)
+                journal = None

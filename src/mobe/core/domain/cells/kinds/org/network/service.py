@@ -176,6 +176,7 @@ class OrgNetworkService(TailnetLifecycle):
         owner_cell_binding: Callable[[str], Mapping[str, Any] | None] | None = None,
         encryption_key: Callable[[], Mapping[str, str] | None] | None = None,
         discard_member_replicas: Callable[..., None] | None = None,
+        agent_cell_departure: Callable[..., None] | None = None,
         detach_zenoh: Callable[[str], None] | None = None,
         run_detach: Callable[..., Any] | None = None,
         request_mailbox_ports: Any | None = None,
@@ -232,6 +233,7 @@ class OrgNetworkService(TailnetLifecycle):
         self._owner_cell_binding = owner_cell_binding
         self._encryption_key = encryption_key
         self._discard_member_replicas = discard_member_replicas
+        self._agent_cell_departure = agent_cell_departure
         self._detach_zenoh = detach_zenoh
         self._run_detach = run_detach
         self._request_mailbox_ports = request_mailbox_ports
