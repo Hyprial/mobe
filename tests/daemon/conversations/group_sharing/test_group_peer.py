@@ -243,6 +243,40 @@ def test_withdrawn_grant_clears_projection(golden_daemon, monkeypatch):
     second.close()
 
 
+def test_posts_made_while_a_device_has_no_route_arrive_when_the_route_is_back(golden_daemon, monkeypatch):
+    from mobe.core.app.application.messaging.inbox_surface.groups.remote import seats
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    first, second, _, _ = _pair(boot, monkeypatch)
+    lookup, routed = peer.routes_for, [True]
+
+    def current(app, **kwargs):
+        return lookup(app, **kwargs) if routed[0] else []
+
+    monkeypatch.setattr(peer, "routes_for", current)
+    monkeypatch.setattr(seats, "routes_for", current)
+
+    def texts():
+        return [row.body.decode() for row in second.current()[cid][2].entries if not row.system]
+
+    try:
+        boot.call(ADD, conversationId=cid, member="org/support/user:guest", idempotencyKey="add")
+        send(boot, cid, "before", key="before")
+        first.sync()
+        assert texts() == ["before"]
+        routed[0] = False
+        send(boot, cid, "meanwhile", key="meanwhile")
+        first.sync()
+        second.sync()
+        assert cid not in second.current()
+        routed[0] = True
+        first.sync()
+        assert texts() == ["before", "meanwhile"]
+    finally:
+        first.close()
+        second.close()
+
+
 UNREAD = "conversations.unread.list"
 MARK = "conversations.read.mark"
 
