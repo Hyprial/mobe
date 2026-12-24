@@ -198,7 +198,7 @@ describe('主 Agent 首次保存并启动', () => {
     expect(start).not.toHaveBeenCalled();
     await launch();
     expect(configureMember).toHaveBeenCalledTimes(1);
-    expect(start).toHaveBeenCalledExactlyOnceWith(agentId, { harness: 'codex', mode: 'headless' });
+    expect(start).toHaveBeenCalledExactlyOnceWith(agentId, { harness: 'codex' });
     expect(shell.navigate).toHaveBeenCalledExactlyOnceWith({ page: 'chat', targetUri: uri });
     expect(shell.toast).toHaveBeenCalledWith(expect.stringContaining('在线'));
   });
@@ -325,7 +325,7 @@ describe('主 Agent 首次保存并启动', () => {
     readMember.mockResolvedValueOnce(unbound).mockResolvedValueOnce({
       ...unbound, cell: { revision: 5, intentMatches: true },
       binding: { bindingRef: 'other', bindingRevision: 2, configuration: {
-        harness: 'pi', mode: 'headless', model: 'group/other', schemaVersion: 2, intentDigest: 'other',
+        harness: 'pi', model: 'group/other', schemaVersion: 2, intentDigest: 'other',
       } },
     });
     await launch();

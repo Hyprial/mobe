@@ -31,5 +31,5 @@ def test_configure_jev_and_start_from_its_binding(monkeypatch) -> None:
         result = runner.invoke(_cli_root_app, ["agent", *args, "--json"])
         assert result.exit_code == 0, result.output
     assert [method for method, _ in calls] == ["agent.create", "agent.model.status", "agent.model.configure", "agent.start"]
-    assert calls[2][1]["configuration"] == {"harness": "jev", "mode": "headless", "model": "typesafe/jev-latest"}
+    assert calls[2][1]["configuration"] == {"harness": "jev", "model": "typesafe/jev-latest"}
     assert "model" not in calls[3][1] and "provider" not in calls[3][1]

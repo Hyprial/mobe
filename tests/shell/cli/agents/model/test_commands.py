@@ -27,12 +27,12 @@ def test_configuration_sends_exact_arguments_once(monkeypatch):
     assert json.loads(result.stdout)["operation"]["phase"] == "finalized"
     assert calls == [("agent.model.configure", {"name": "worker", "operationId": "op-1",
         "expectedBindingRevision": 1, "expectedCellRevision": 4, "configuration": {
-            "authKind": "connection", "harness": "pi", "mode": "headless", "model": "hy4-flash",
+            "authKind": "connection", "harness": "pi", "model": "hy4-flash",
             "connectionRef": "ref", "configRevision": 3}})]
 
 
 @pytest.mark.parametrize("harness", ["claude", "codex", "pi"])
-def test_logical_configuration_sends_harness_mode_and_model_without_connection(monkeypatch, harness):
+def test_logical_configuration_sends_harness_and_model_without_connection(monkeypatch, harness):
     calls = []
 
     def request(method, params=None, **kwargs):
@@ -42,12 +42,21 @@ def test_logical_configuration_sends_harness_mode_and_model_without_connection(m
 
     monkeypatch.setattr(support, "_daemon_request", request)
     result = CliRunner().invoke(app, ["agent", "model", "configure", "worker", "--harness", harness,
-        "--mode", "headless", "--model", "group/work", "--binding-revision", "1",
+        "--model", "group/work", "--binding-revision", "1",
         "--cell-revision", "4", "--operation-id", "op-1", "--json"])
     assert result.exit_code == 0, result.output
     assert calls == [("agent.model.configure", {"name": "worker", "operationId": "op-1",
         "expectedBindingRevision": 1, "expectedCellRevision": 4,
-        "configuration": {"harness": harness, "mode": "headless", "model": "group/work"}})]
+        "configuration": {"harness": harness, "model": "group/work"}})]
+
+
+def test_removed_mode_option_is_unknown(monkeypatch):
+    calls = []
+    monkeypatch.setattr(support, "_daemon_request", lambda *args, **kwargs: calls.append((args, kwargs)))
+    result = CliRunner().invoke(app, ["agent", "model", "configure", "worker", "--model", "group/work",
+        "--mode", "headless", "--binding-revision", "1", "--cell-revision", "4", "--operation-id", "op-1", "--json"])
+    assert result.exit_code == 2 and "--mode" in result.output, result.output
+    assert calls == []
 
 
 @pytest.mark.parametrize("option", [["--connection", "ref"], ["--config-revision", "3"]])

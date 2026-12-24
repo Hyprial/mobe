@@ -1,4 +1,0 @@
-{"harness": "agy", "seen_on": "1.6.3", "rules": [
- {"class": "login", "kind": "^auth$"},
- {"class": "trust", "kind": "^permission$", "text": "(?i:trust this folder)"},
- {"class": "permission", "kind": "^permission$"}]}

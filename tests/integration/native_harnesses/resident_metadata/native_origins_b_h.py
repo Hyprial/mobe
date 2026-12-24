@@ -784,9 +784,4 @@ NATIVE_ORIGINS_PART = {
     "core/domain/messaging/conversations/groups/membership.py": ("resident", ("new-module: commit manual group member changes and record retries (#2133)",)),
     "core/domain/cells/kinds/org/signed_roster/__init__.py": ("resident", ("new-module: signed device list rows (#2629)",)),
     "core/runtime/ports/agent_terminal/__init__.py": ("resident", ("new-module: the port to the terminal an Agent runs in (#2464)",)),
-    "core/app/terminals/reasons/__init__.py": ("resident", ("new-module: pure terminal stop-reason classification (#2462)",)),
-    "core/app/terminals/reasons/classifier.py": ("resident", ("new-module: pure terminal stop-reason classification (#2462)",)),
-    "core/app/terminals/reasons/resume.py": ("resident", ("new-module: pure terminal stop-reason resume-time parsing (#2462)",)),
-    "core/app/runtime/cell_results/handoff.py": ("resident", ("new-module: durable explicit handoff between cell members (#2467)",)),
-    "core/domain/messaging/inbox/service/hand_on.py": ("resident", ("new-module: close one inbox row and store its successor in one transaction (#2467)",)),
 }

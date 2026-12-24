@@ -18,6 +18,8 @@
 #   SE_FILE_OBJECT is described only as "a file or directory".
 # - A result is read without waiting. "Incomplete" is retried up to the caller's
 #   limit and then reported, so the caller never releases a running operation.
+# - A positive wait is rounded up to whole milliseconds: rounded down, a wait
+#   shorter than one millisecond would be no wait and end an operation early.
 # - Every pywintypes.error crosses the seam as Win32CallError: it is not an
 #   OSError, so callers above the seam would not catch it.
 """Lazy Win32 bindings implementing ``Win32ForeignPipeApi``."""
@@ -29,6 +31,7 @@ from contextlib import contextmanager
 import ctypes
 from ctypes import wintypes
 import errno
+import math
 import time
 from typing import Any
 
@@ -201,10 +204,13 @@ class _RealWin32ForeignPipeApi:
             with self._translated():
                 operation.hEvent.Close()
 
-    def start_read(self, handle: Any, size: int, operation: Any) -> Any:
+    def create_read_buffer(self, size: int) -> Any:
         with self._translated():
-            _, buffer = self._win32file.ReadFile(handle, size, operation)
-            return buffer
+            return self._win32file.AllocateReadBuffer(size)
+
+    def start_read(self, handle: Any, buffer: Any, operation: Any) -> None:
+        with self._translated():
+            self._win32file.ReadFile(handle, buffer, operation)
 
     def start_write(self, handle: Any, data: bytes, operation: Any) -> None:
         try:
@@ -217,7 +223,7 @@ class _RealWin32ForeignPipeApi:
         milliseconds = (
             self._win32event.INFINITE
             if timeout is None
-            else max(0, int(timeout * 1000))
+            else max(0, math.ceil(timeout * 1000))
         )
         with self._translated():
             state = self._win32event.WaitForSingleObject(

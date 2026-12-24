@@ -50,15 +50,14 @@ def configure(
     cell_revision: int = typer.Option(..., "--cell-revision", help="Current agent Cell revision."),
     operation_id: str = typer.Option(..., "--operation-id", help="Unique ID; retry the same ID and exact input after read-back."),
     harness: str = typer.Option("pi", "--harness", help="Harness to bind; unsupported combinations are refused."),
-    mode: str = typer.Option("headless", "--mode", help="Execution mode to bind."),
     member: str | None = typer.Option(None, "--member", help="Cell member ID; omit only when the target is unique."),
     json_output: bool = typer.Option(False, "--json", help="Emit one machine-readable JSON result."),
 ):
     """Save an exact model connection without starting the agent."""
-    configuration = {"harness": harness, "mode": mode, "model": model}
+    configuration = {"harness": harness, "model": model}
     if harness == "jev":
-        if mode != "headless" or connection is not None or config_revision is not None:
-            raise typer.BadParameter("Jev requires headless mode and a gateway model ID without connection options.")
+        if connection is not None or config_revision is not None:
+            raise typer.BadParameter("Jev takes a gateway model ID; run again without --connection and --config-revision.")
     elif (connection is None) != (config_revision is None):
         raise typer.BadParameter("Supply --connection and --config-revision together.")
     elif connection is not None and config_revision is not None:

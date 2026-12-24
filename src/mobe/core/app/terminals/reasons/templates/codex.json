@@ -1,8 +1,0 @@
-{"harness": "codex", "seen_on": "0.177.3", "rules": [
- {"class": "login", "code": "^\"unauthorized\"$|\"http_status_code\": 401(?!\\d)"},
- {"class": "login", "text": "(?i:sign-in has expired)"},
- {"class": "quota_until", "code": "^\"usage_limit_exceeded\"$", "text": "(?i:try again at) (?P<until>[^.]{1,96})(?:\\.|$)"},
- {"class": "quota_unknown", "code": "^\"(?:usage_limit_exceeded|rate_limit_exceeded|(?:api_key|project|organization|gateway)_spend_limit_exceeded)\"$|\"http_status_code\": 429(?!\\d)"},
- {"class": "too_long", "code": "^\"context_window_exceeded\"$"},
- {"class": "model", "code": "^\"model_not_found\"$"},
- {"class": "transient", "code": "^\"(?:internal_server_error|server_overloaded)\"$|\"http_status_code\": 5\\d\\d(?!\\d)|^\\{\"(?:http_connection_failed|response_stream_connection_failed|response_stream_disconnected|response_too_many_failed_attempts)\": \\{\"http_status_code\": null\\}\\}$"}]}

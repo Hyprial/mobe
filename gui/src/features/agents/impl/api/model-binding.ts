@@ -3,6 +3,7 @@
  * The 0.5.6 editor takes a model ID and sends the logical selection only when the user publishes. Prepared and
  * uncertain outcomes stay attached to the original operation ID for explicit status readback. Both logical
  * schema version 2 and older connection bindings can be read.
+ * A selection is a harness and a model: every Agent runs one way, so no run mode is chosen or sent.
  */
 import { accessRefusal, type MethodAccess } from '../../../../client';
 import type { UserProviderModelsResult } from '../../../../client/generated/types';
@@ -10,12 +11,11 @@ import { methodFailureMessage, toAgentRequestError } from './agent-writes';
 import { callAgentMethod } from './client';
 
 export type AgentModelHarness = 'claude' | 'codex' | 'pi' | 'jev';
-export type AgentModelMode = 'headless' | 'interactive';
 
-export type AgentModelConfiguration = { readonly model: string } & (
-  | { readonly harness: 'jev'; readonly mode: 'headless' }
-  | { readonly harness: Exclude<AgentModelHarness, 'jev'>; readonly mode: AgentModelMode }
-);
+export interface AgentModelConfiguration {
+  readonly harness: AgentModelHarness;
+  readonly model: string;
+}
 
 export interface AgentModelBinding {
   readonly bindingRef: string;
@@ -94,7 +94,7 @@ export const MODEL_INTENT_CHANGED_TEXT = '成员设置在绑定后已变，请�
 export const MODEL_CONFLICT_TEXT = '模型配置已被其他操作改动，未执行。请刷新后重新选择模型。';
 
 const MODEL_CONFIGURE_ERROR_TEXT: Readonly<Record<string, string>> = {
-  INVALID_ARGUMENT: '请填写 harness、运行方式和模型 ID。',
+  INVALID_ARGUMENT: '请填写 harness 和模型 ID。',
   AGENT_NOT_FOUND: '这个 Agent 已不存在，模型设置未执行。',
   TARGET_NOT_FOUND: '这个成员已不存在，模型设置未执行。请刷新成员列表。',
   USER_AGENT_IMMUTABLE: '用户 Agent 不允许修改模型，未执行。',
@@ -104,7 +104,7 @@ const MODEL_CONFIGURE_ERROR_TEXT: Readonly<Record<string, string>> = {
   MODEL_CONFIGURATION_CONFLICT: MODEL_CONFLICT_TEXT,
   MODEL_CONFIGURATION_INCOMPLETE: '模型绑定没有完成，请重试。',
   MODEL_AUTH_UNAVAILABLE: '网关里没有可用的登录，模型设置未执行。请先在设备页登录网关账号。',
-  MODEL_COMBINATION_UNSUPPORTED: '所选模型或运行方式与这个 harness 不兼容，未执行。',
+  MODEL_COMBINATION_UNSUPPORTED: '所选模型与这个 harness 不兼容，未执行。请换一个模型或 harness。',
   MODEL_OPERATION_CAPACITY_EXCEEDED: '进行中的模型设置过多，未执行。请稍后重试。',
 };
 
@@ -207,8 +207,8 @@ function modelValidationText(code: string, reason: unknown): string | null {
   return null;
 }
 
-export function selectionOf({ harness, mode, model }: AgentModelConfiguration): AgentModelConfiguration {
-  return harness === 'jev' ? { harness, mode: 'headless', model } : { harness, mode, model };
+export function selectionOf({ harness, model }: AgentModelConfiguration): AgentModelConfiguration {
+  return { harness, model };
 }
 
 export function usableModelCellRevision(revision: number | null): revision is number {

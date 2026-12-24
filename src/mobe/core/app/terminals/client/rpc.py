@@ -15,6 +15,14 @@ Kinds left out on purpose:
 - ``internal``: also raised after typing, when the result cannot become JSON.
 - ``cancelled``: a relayed send can end with it after the other machine typed.
 - ``config``: hc lists it for a send, but nothing on this path raises it.
+
+An answer has one time limit from the end of the request to its newline, however
+many pieces it comes in, and at most ``_ANSWER_LIMIT`` bytes. The largest answer
+whose size hc 0.1.22 states in its schema is a command's output, 8 MB and 1 MB,
+about 12 MB as base64; the limit is about five times that. hc states no size for
+the history of a terminal.
+``terminal_send`` keeps only the length limit, because hc may hold it back for as
+long as it likes. Event lines have neither: their time limit is for silence.
 """
 
 from __future__ import annotations
@@ -24,6 +32,7 @@ import json
 from pathlib import Path
 import re
 import threading
+import time
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -48,6 +57,7 @@ from .protocol import (
 
 _NAME_PATTERN = re.compile(r"^[a-z0-9._-]{1,32}$")
 _DEFAULT_TIMEOUT = object()
+_ANSWER_LIMIT = 64 * 1024 * 1024
 _REFUSAL_KINDS = frozenset(
     {
         "blocked",
@@ -247,7 +257,9 @@ class HcClient:
             try:
                 send_started = True
                 self._send(stream, frame)
-                response = _decode_line(_read_line(stream, read_timeout))
+                response = _decode_line(
+                    _read_line(stream, read_timeout, whole_answer=True)
+                )
             finally:
                 with self._stream_lock:
                     self._active_streams.discard(stream)
@@ -293,7 +305,9 @@ class HcClient:
         pending = bytearray()
         try:
             self._send(stream, frame)
-            response = _decode_line(_read_line(stream, self.timeout, pending))
+            response = _decode_line(
+                _read_line(stream, self.timeout, pending, whole_answer=True)
+            )
             if response.get("id") != request_id:
                 raise HcTransportError("hc returned a response for another request")
             if "error" in response:
@@ -362,8 +376,16 @@ def _is_refusal(error: HcTransportError) -> bool:
 
 
 def _read_line(
-    stream: Any, timeout: float | None, buffer: bytearray | None = None
+    stream: Any,
+    timeout: float | None,
+    buffer: bytearray | None = None,
+    *,
+    whole_answer: bool = False,
 ) -> bytes:
+    """Read one line; ``timeout`` is for each piece, or for all of a whole answer."""
+    deadline = (
+        time.monotonic() + timeout if whole_answer and timeout is not None else None
+    )
     try:
         stream.settimeout(timeout)
     except OSError as error:
@@ -375,7 +397,14 @@ def _read_line(
             line = bytes(pending[:newline])
             del pending[: newline + 1]
             return line
+        if whole_answer and len(pending) > _ANSWER_LIMIT:
+            raise HcTransportError("hc answer is too long")
         try:
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("hc answer timed out")
+                stream.settimeout(remaining)
             chunk = stream.recv(64 * 1024)
         except (TimeoutError, OSError) as error:
             raise HcTransportError(str(error)) from error

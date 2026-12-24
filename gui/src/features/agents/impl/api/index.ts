@@ -123,6 +123,7 @@ export interface AgentDirectoryRow {
   readonly deleting?: true;
   readonly runState: AgentRunStateFacts;
   readonly startupFailure?: { readonly operationId: string; readonly message: string };
+  readonly newSession?: true;
   /** agent.list 本线消费的 home / 活动事实；未提供时为 null（不推测）。 */
   readonly cwd: string | null;
   readonly homeMtimeMs: number | null;
@@ -444,6 +445,7 @@ function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
     capabilities: [],
     ...(row.status === 'deleting' ? { deleting: true as const } : {}),
     runState: runStateFactsOf(row.runState),
+    ...(row.restoreStatus === 'new-session' ? { newSession: true as const } : {}),
     ...(row.startupFailure && typeof row.startupFailure === 'object'
       && typeof (row.startupFailure as { operationId?: unknown }).operationId === 'string'
       ? { startupFailure: {
@@ -723,7 +725,6 @@ export function createAgentsApi(client?: AgentsClient, access?: MethodAccess): A
         const result = await callAgentMethod('agent.start', client?.agent?.start, {
           name,
           ...(options?.member ? { member: options.member } : {}),
-          ...(options?.mode ? { mode: options.mode } : {}),
           ...(options?.harness ? { harness: options.harness } : {}),
           ...(options?.provider ? { provider: options.provider } : {}),
           ...(options?.model ? { model: options.model } : {}),
