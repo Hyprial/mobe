@@ -1885,6 +1885,7 @@
 - 影响：不主动查日志就不会知道这些通知；查时要在 JSON 输出里按 `event` 字段自己筛。
 - 规避：`mobe log --component daemon --level warn --since <RFC 3339 时间> --json`，再按 `event` 筛。
 - 原决定：待做（`mobe log --event` 过滤与 GUI 日志页的 allowlist 条目列为后续；IMAP 等日志转发渠道 owner 说「现在不做」）。
+- 状态更新（2026-12-25）：登录失效后的自动处理已删除，不再有 `provider_auth.notice`，模型提供方需要重新登录也不再单独记通知；失败的投递与 Agent 的 `credential-invalid` 阻塞照旧。其余通知事件不变。
 - 依据：owner 2026-11-19 的两条裁定；PR #2989；迁移说明第 5、6 节。
 - 负责人：daemon 维护者（日志查询）。
 
@@ -2148,6 +2149,7 @@
 - 影响：运行能力缓存有两个写者进程（daemon 的 provider-auth 标记与 CLI 的显式探测），只靠文件锁协调；先读后写不在锁内，并发时 CLI 的探测可能覆盖 daemon 刚写的账号标记。没有可用的 daemon 方法替代：契约里没有运行探测或读写运行能力的方法。
 - 规避：避免在 daemon 处理 provider-auth 故障/恢复的同时运行 `agent tiers probe`；被覆盖时重跑一次 probe。
 - 原决定：暂留为债。退出条件：新增 daemon 方法 `agent.tiers.probe`（探测可能持续 `timeout × 组合数` 秒，需流式或作业形态；记录视图由读方法提供），daemon 成为缓存唯一写者，届时删除这两行例外及 `dispatch.py` 余下的后端行。新增方法是新的已发布面，需 owner 批准。
+- 状态更新（2026-12-25）：daemon 的 provider-auth 标记已删除，运行能力缓存只剩 CLI 的显式探测在写，影响里说的并发覆盖不再发生，规避步骤不再需要；探测仍绕过 daemon 请求，本条决定不变。
 - 依据：S3c critic（cm-coord3，P1-1 / P2-4）。
 - 负责人：cell model（cm）线。
 
@@ -2166,6 +2168,7 @@
 - 状态更新（2026-11-25，PR #69）：两点都在 runner 上取得实测。GitHub 托管 Windows runner（Windows Server、管理员账户，作业运行在该账户的交互式会话里，进程链在 `services.exe` 之下、标准句柄是管道、没有控制台窗口；不是 Windows 11 真机），运行 https://github.com/Hyprial/mobe/actions/runs/45601792986（提交 f7dc519b2b），工作流 `.github/workflows/windows-followup.yml`，`npm install -g @earendil-works/pi-coding-agent@0.85.1` 后运行 `scripts/verify/windows_followup_probe.py`，Node 20.20.2、22.23.5、24.22.3 各一次。第 1 点：`pi` 解析为 npm 前缀目录下的 `pi.cmd`，只沿父目录查找（修复前的逻辑）找不到包根，`find_pi_package_root` 返回 `<npm 前缀>\node_modules\@earendil-works\pi-coding-agent`，三个 Node 版本结果相同。第 2 点：`whitelist_replacement_environment` 过滤 runner 环境后只剩 `PATH`。在这个只有 `PATH` 的环境下，Node 22 与 24 启动即以退出码 134 结束（`Assertion failed: ncrypto::CSPRNG(nullptr, 0)`，`node -e` 取随机数与运行 Pi 的 CLI `--version` 相同）；只加回 `SYSTEMROOT` 两者都通过，单独加回 `WINDIR`、`COMSPEC`、`PATHEXT`、`TEMP`、`TMP` 中任一个都不通过。Node 20 在只有 `PATH` 的环境下取随机数正常（Pi 0.85.1 的 CLI 在 Node 20 下任何环境都以退出码 1 结束，与本问题无关）。读代码确认真实启动路径不会补上 `SYSTEMROOT`：`compose_worker_child_launch` 只取 `BASE_CHILD_ENVIRONMENT_NAMES` 中的名字，唯一会复制这些系统变量的 `native_profile_environment` 没有调用方。所测的是 Node 能否启动；一次真实的 worker 会话（启动 shell、写临时文件）没有运行，其余五个名字是否需要未测。真机上的现象是 worker 启动后在 `Crypto.getRandomValues` 处退出，与此处的启动即断言不同，两者是否同一原因仍是推断，取决于真机的 Node 版本，未知。子进程环境词表是冻结表，未改动，待 owner 裁定。未在 Windows 11 真机复测。
   读代码另发现两处同类问题，均未改、未实测：`src/mobe/core/edge/adapters/provider/provider_auth/helper.py` 的 `find_pi_package_root` 假设 `<root>/dist/bundle/cli.js`，在 shim 布局下返回 `None`，Pi OAuth 类 provider 的重新登录会得到 spawn error；`loader.py` 中 workspace 信任根的 `st_mode & 0o077` 检查在 Windows 上恒为非零，不带 `--approve` 的 workspace 范围启动会被拒绝。
 - 状态更新（2026-11-26，PR #69）：第 1 点状态改为“已修复（GitHub 托管 Windows runner 验证；真机未测）”，依据是上一条的修复前后对比：只沿父目录查找时找不到包根，修复后找到，三个 Node 版本结果相同。回归测试 `test_pi_sdk_package_root.py` 里 POSIX 符号链接布局的用例原先按裸名在 `PATH` 上找 npm 的 bin，Windows 的 `PATHEXT` 查找找不到无扩展名的文件；现在直接以符号链接本身的路径作为命令，仍覆盖符号链接解析和向上查找，账户不能建符号链接时跳过并写明原因。该文件在 runner 上的结果见 KP-135 的 2026-11-26 更新。第 2 点状态不变。
+- 状态更新（2026-12-25）：上述两处同类问题中的 `provider_auth/helper.py` 已随登录失效自动处理一起删除，该处不再适用；`loader.py` 的权限检查一处不变。
 - 依据：PR #3106 第二轮真机验收评论（2026-11-24）第 4 项；跟进 WIP PR `fix/windows-followup-pi-and-dev-build`。
 - 负责人：Windows 可移植性线。
 

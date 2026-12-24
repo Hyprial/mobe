@@ -115,6 +115,7 @@
 | <a id="d-frozen-name"></a>已销毁 agent 的名字冻结账本 | 2026-11-19 | [变更记录 L356](../../CHANGELOG.md#L356) | 已退役 | 注册表、命名 | 名字可复用，身份不可继承 |
 | <a id="d-gateway"></a>旧会员模型网关 | 2026-12-05 | [设计记录](../design/design-model-router-integration-2026-10-09.md) | 已退役 | 旧网关服务 | 本机 Magpie 和服务暴露类别仍有效 |
 | <a id="d-agent-own-sign-in"></a>指定了模型的 Agent 走 Magpie，没指定的由程序自己登录；mobe 不再保存登录文件 | 2026-12-25 | 负责人原话「同意」（t1rd 转达）、#2810、[设计修订](../design/provider-magpie-2026-11-27.md#own-sign-in) | 已批准，未实现（#2712） | Agent 启动检查、`mobe agent provider`、teleport | 局部取代 [Provider 设计](../design/provider-magpie-2026-11-27.md)第 6、7、13、18、20 条；没指定模型的不写网关配置；mobe 不保存模型 Key 不变 |
+| <a id="d-no-provider-relogin"></a>模型登录失效后 mobe 不再自动处理：不发起 Pi 设备码登录，不另写告警，不写 `provider-auth-*` 能力标记，启动恢复里不再有这一步。失败的投递照旧结算，Agent 照旧显示 `credential-invalid`，用 `mobe agent unblock` 解除。磁盘上的旧文件不读不删 | 2026-12-25 | t1rd 确认开工（任务分派，无公开链接）；方向同 [agent 只用 hc](#d-hc-only) | 由本改动实现，合入后生效 | daemon 启动、恢复、关停，Pi 重新登录，`mobe agent tiers probe` 的缓存 | 保留 `RuntimeCapabilityStore`；harness 的失败观察者接口还在，没有正式调用方，随无头一起删 |
 | <a id="d-provider-cli"></a>mobe user provider 命令组 | 2026-12-08 合入 | [迁移与操作](../guides/migration-provider-magpie.md) | 已退役 | CLI | 使用顶层 mobe provider，保留 user.provider.* 请求 |
 | <a id="d-worker-proxy"></a>workerProxy 上游代理设置 | 2026-11-27 | [设计记录](../design/provider-magpie-2026-11-27.md) | 已退役 | 设置和启动环境 | 不移除本机 daemon 代理 |
 | <a id="d-provider-key"></a>旧 provider-key 写入、授权、撤销、状态与登出 | 2026-12-11 发布 | [变更记录 L73](../../CHANGELOG.md#L73) | 已退役 | provider_key_management、请求目录 | 核对独立测试契约，保留有效登录 |

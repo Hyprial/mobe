@@ -361,25 +361,17 @@ CLI 能力，不代表生产 peer 可达或目标服务已安全配置；实际�
 这份目录只供查看：自己放进去或改过的文件会被组织内容替换或删除，不会写回空间。要改内容，用
 `mobe org fs write` 或 `mobe org fs import`。
 
-## worker 的 provider OAuth 失效(provider_auth)
+## worker 的 provider 凭据失效
 
-pi worker 的 provider 凭据(kimi-coding / openai-codex 的 OAuth refresh
-grant)失效时,daemon 自动处理,无需值守:
+worker 的模型凭据失效时,mobe 不发起重新登录,不向 owner 另发告警,也不写能力标记。这次投递按失败
+结算(`PROVIDER_AUTHENTICATION_FAILED`),Agent 显示为被阻塞(`credential-invalid`),直到人工处理。
 
-- **A 类(OAuth 失效,可重登录)**:daemon 发起一次 pi 设备码登录(pi 自己的
-  `ModelRuntime.login`,凭据由 pi 写回 `~/.pi/agent/auth.json`),并把
-  **登录链接 + user code + 过期时刻 + 受影响 worker 短名** DM 给 owner
-  (复用 autoupdate 的 owner 通道)。同一 provider 同时只发一条、只跑一个流程;
-  每集(episode)最多 3 轮新码,用完发一条收尾通知后停手。owner 点开链接输入
-  code 即恢复:daemon 发「已恢复」并解除不可派。
-- **C 类(网络抖动、abort、usage-limit 等)**:不发起登录、不写 A/B 标记;但**不再静默**——
-  该次请求的**原发送者**会收到一条带当次 attempt identity 的失败通知(见下「fail-loud」)。
-- **B 类(账号/权限,重登录解决不了)**:如 `The '<model>' model is not
-  supported when using Codex with a ChatGPT account` ⇒ 立即告警(附错误原文摘要),
-  ⛔ 不发起登录;只标记出事的那个组合(标记仅用于诊断)。
-- **不可派标记**:写在 `state/runtime-capabilities.json` 的 runtime capability(`reason:
-  provider-auth-invalid` / `provider-auth-account`),**仅用于诊断**:PAC 派发 /
-  `requires.tier` **不再据它跳过**该 provider,标记也不参与排序或晋级;恢复后仍会解除。
+- 修好该 Agent 实际使用的凭据(授权给它的 key,或 harness 自己的登录,pi 是 `/login <provider>`),再运行
+  `mobe agent unblock <name>`。
+- 账号或权限问题先在服务商处解决,再运行 `mobe agent unblock <name>`。
+- `state/runtime-capabilities.json` 现在只由 `mobe agent tiers probe` 写入,**仅用于诊断**:
+  PAC 派发 / `requires.tier` 不据它跳过 provider。以前留下的 `provider-auth-*` 标记不会自动清除,
+  可用 `mobe agent tiers probe`(可选 `--combo harness:provider:model`)重新探测覆盖。
 - **fail-loud(2026-09-21 裁定)**:harness/model 的可用性由**用户自己保证**,所以派发
   **假设永远可用**:不探活、不因不可用换 provider/model。代价是不可用必须**报出声**:
   额度耗尽 · api 网络断开 · reconnecting · 弹权限提示卡住 —— 四类都要在界内把一条
@@ -387,23 +379,12 @@ grant)失效时,daemon 自动处理,无需值守:
   (不是发回给卡住的 worker 让它代转,也不假定 owner == sender)。「卡住」没有失败事件,
   按各 harness 的静默预算(pi 480s · claude 1620s · codex 2520s;无样本兜底 2520s)
   由时钟触发,正文只声明「无进展、原因待确认」,**不杀 turn、不自动放宽审批**。
-  既有 owner 通道(quota watchdog 的额度汇总、provider_auth 告警)保留,但**不替代**
+  既有 owner 通道(quota watchdog 的额度汇总)保留,但**不替代**
   sender 那一份:2026-09-21 事故里 owner 1 秒内被告知,受损的发送者什么都没有收到。
   契约测试:`tests/test_provider_availability_contract.py` 的三条正控
   (`test_pc1_selection_reads_no_runtime_fact` /
   `test_pc2_failed_attempt_reaches_the_sender_with_this_attempts_evidence` /
   `test_pc3_marked_head_is_still_selected_and_mark_survives`)。
-- **daemon 重启**:restore 时发现仍标 broken 且无在飞流程 ⇒ 重新发起一轮
-  (新 episode);若 owner 已在停机期间手动登录,则只发恢复通知。
-
-人工兜底:
-
-- 手动重登录:本机运行 `pi`,执行 `/login <provider>`(daemon 会在下一次
-  失败/重启时对账到 auth.json 里的新凭据,自动解除标记并发恢复通知)。
-- B 类人工处理账号问题后:`mobe agent tiers probe`(可选 `--combo
-  harness:provider:model`)重新探测,成功即写回 available。
-- ⛔ 告警正文永远不会包含 access/refresh token 或轮询用的 device_code;
-  日志只记 provider、状态迁移与时间(事件名 `provider.auth.*`)。
 
 ## Users(person registry: `mobe user`)
 
