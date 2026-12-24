@@ -331,17 +331,16 @@ def test_current_wheel_with_daemon_already_on_new_version(
     assert "already running 0.5.6.3" in text
 
 
-def test_current_wheel_with_daemon_not_running(
+def test_current_wheel_with_daemon_explicitly_not_running(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from mobe.cli.commands.common.services import get_services
-    from mobe.kernel import ipc_errors
 
     _setup_current_channel(monkeypatch, tmp_path, version="0.5.6.3")
     monkeypatch.setattr(
         get_services(),
         "_daemon_probe",
-        lambda timeout=1.0: (_ for _ in ()).throw(ipc_errors.DaemonUnavailableError("no daemon")),
+        lambda timeout=1.0: {"running": False},
     )
 
     result = get_services()._perform_upgrade(force=False)
@@ -351,6 +350,42 @@ def test_current_wheel_with_daemon_not_running(
     assert result["restartRequired"] is False
     assert result["daemonRunning"] is False
     assert "not running" in text
+
+
+@pytest.mark.parametrize("has_pending", [True, False])
+def test_current_wheel_with_daemon_unavailable_does_not_claim_not_running(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, has_pending: bool
+) -> None:
+    from mobe.cli.commands.common.services import get_services
+    from mobe.kernel import ipc_errors
+
+    _setup_current_channel(
+        monkeypatch,
+        tmp_path,
+        version="0.5.6.3",
+        pending=(
+            {"version": "0.5.6.3", "before": {"pid": 100, "epoch": "old-ep", "version": "0.5.6.2"}}
+            if has_pending
+            else None
+        ),
+    )
+    monkeypatch.setattr(
+        get_services(),
+        "_daemon_probe",
+        lambda timeout=1.0: (_ for _ in ()).throw(ipc_errors.DaemonUnavailableError("connect failed")),
+    )
+
+    result = get_services()._perform_upgrade(force=False)
+    text = render_upgrade_summary(result)
+
+    assert result["upgraded"] is False
+    assert "daemonRunning" not in result
+    assert result["daemonUnreachable"] is True
+    assert result["restartRequired"] is has_pending
+    assert result["restartHint"] == "mobe daemon status"
+    assert "did not respond and may be stopped" in text
+    assert "next start will use the installed version" in text
+    assert "mobe daemon status" in text
 
 
 @pytest.mark.parametrize("has_pending", [True, False])
@@ -524,9 +559,11 @@ def test_current_wheel_with_mismatched_pending_restart_recommends_daemon_restart
     text = render_upgrade_summary(result)
 
     assert result["restartRequired"] is True
-    assert result["restartHint"] == "mobe daemon restart"
-    assert "mobe daemon restart" in text
+    expected_hint = "mobe daemon status" if unreadable else "mobe daemon restart"
+    assert result["restartHint"] == expected_hint
+    assert expected_hint in text
     assert "mobe daemon upgrade apply" not in text
+    assert (tmp_path / "state" / "autoupdate-pending-restart.json").is_file()
 
 
 def test_current_wheel_same_version_reinstall_waiting_says_previous_process(
@@ -702,3 +739,163 @@ def test_scheduled_second_run_preserves_restart_required_defers_while_busy_then_
     assert settled["restart"]["awaitingConfirmation"] is False
     assert settled["restartConfirmation"]["via"] == "daemon startup"
     assert not (state_dir / PENDING_RESTART_FILE).exists()
+
+
+def test_superseded_pending_five_step_recovery_via_restart_and_via_apply(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from mobe.cli.commands.common.services import get_services
+    from mobe.cli.commands.upgrade.autoupdate import _render_autoupdate_status
+    from mobe.core.app.updates.pending import PENDING_RESTART_FILE, write_pending_restart
+    from mobe.kernel import DaemonLaunchResult
+
+    superseded_pending = {
+        "version": "0.5.6.2",
+        "before": {"pid": 100, "epoch": "old-ep", "version": "0.5.6.1"},
+    }
+    _setup_current_channel(monkeypatch, tmp_path, version="0.5.6.3", pending=superseded_pending)
+    state_dir = tmp_path / "state"
+    services = get_services()
+    daemon_state = {"running": True, "pid": 100, "epoch": "old-ep", "version": "0.5.6.1"}
+    monkeypatch.setattr(services, "_daemon_probe", lambda timeout=1.0: dict(daemon_state))
+    monkeypatch.setattr(
+        services,
+        "_running_daemon_before_upgrade",
+        lambda _ver: {"pid": daemon_state["pid"], "epoch": daemon_state["epoch"], "version": daemon_state["version"]},
+    )
+    monkeypatch.setattr(
+        "mobe.cli.commands.upgrade.commands._run_upgrade_steps",
+        lambda _services: {"steps": [], "pending": []},
+    )
+    monkeypatch.setattr(
+        "mobe.cli.commands.common.support.request_upgrade_steps",
+        lambda _services, **_kw: {"steps": [], "pending": []},
+    )
+    monkeypatch.setattr(
+        "mobe.cli.commands.common.support._daemon_request",
+        lambda method, *args, **kwargs: (
+            {"daemon": dict(daemon_state), "agents": [], "connectors": []}
+            if method == "ps"
+            else {"running": True, "active": False, "pending": False}
+        ),
+    )
+
+    upgrade_before = services._perform_upgrade(force=False)
+    assert upgrade_before["restartRequired"] is True
+    assert upgrade_before["restartHint"] == "mobe daemon restart"
+
+    status_before_run = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status", "--json"])
+    assert status_before_run.exit_code == 0, status_before_run.output
+    status_before = json.loads(status_before_run.stdout)
+    assert status_before["restartRequired"] is True
+    assert status_before["pendingRestartState"] == "waiting"
+    assert status_before["restartHint"] == "mobe daemon restart"
+    rendered_before = _render_autoupdate_status(status_before)
+    assert "mobe daemon restart" in rendered_before
+    assert "mobe daemon upgrade apply" not in rendered_before
+
+    def fake_restart(result_box, **_kw):
+        daemon_state.update(pid=200, epoch="new-ep", version="0.5.6.3")
+        return DaemonLaunchResult(
+            running=True,
+            pid=200,
+            epoch="new-ep",
+            status={"daemon": dict(daemon_state)},
+        )
+
+    monkeypatch.setattr("mobe.cli.commands.daemon.restart.restart_daemon", fake_restart)
+    restart_run = CliRunner().invoke(_cli_root_app, ["daemon", "restart", "--yes", "--json"])
+    assert restart_run.exit_code == 0, restart_run.output
+    assert not (state_dir / PENDING_RESTART_FILE).exists()
+
+    status_after_run = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status", "--json"])
+    assert status_after_run.exit_code == 0, status_after_run.output
+    status_after = json.loads(status_after_run.stdout)
+    assert status_after["restartRequired"] is False
+    assert status_after["pendingRestart"] is None
+
+    apply_after_run = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "apply", "--json"])
+    assert apply_after_run.exit_code == 0, apply_after_run.output
+    assert json.loads(apply_after_run.stdout)["reason"] == "no pending restart"
+
+    write_pending_restart(state_dir, superseded_pending)
+    status_already_new = json.loads(
+        CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status", "--json"]).stdout
+    )
+    assert status_already_new["pendingRestartState"] == "applied"
+    assert status_already_new["restartRequired"] is False
+
+    apply_clears_run = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "apply", "--json"])
+    assert apply_clears_run.exit_code == 0, apply_clears_run.output
+    apply_clears = json.loads(apply_clears_run.stdout)
+    assert apply_clears["ok"] is True
+    assert apply_clears["restarted"] is False
+    assert not (state_dir / PENDING_RESTART_FILE).exists()
+
+
+def test_superseded_pending_not_cleared_when_replaced_before_clear(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from mobe.cli.commands.common.services import get_services
+    from mobe.core.app.updates.pending import read_pending_restart, write_pending_restart
+
+    old_pending = {"version": "0.5.6.2", "before": {"pid": 100, "epoch": "old-ep", "version": "0.5.6.1"}}
+    new_pending = {"version": "0.5.6.4", "before": {"pid": 200, "epoch": "new-ep", "version": "0.5.6.3"}}
+    _setup_current_channel(monkeypatch, tmp_path, version="0.5.6.3", pending=old_pending)
+    state_dir = tmp_path / "state"
+    services = get_services()
+    monkeypatch.setattr(
+        "mobe.cli.commands.upgrade.commands._run_upgrade_steps",
+        lambda _services: {"steps": [], "pending": []},
+    )
+
+    def probe_and_replace(_ver: str) -> dict[str, object]:
+        write_pending_restart(state_dir, new_pending)
+        return {"pid": 200, "epoch": "new-ep", "version": "0.5.6.3"}
+
+    monkeypatch.setattr(services, "_running_daemon_before_upgrade", probe_and_replace)
+
+    apply_run = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "apply", "--json"])
+    assert apply_run.exit_code == 0, apply_run.output
+    assert read_pending_restart(state_dir) == new_pending
+
+
+def test_scheduled_second_run_keeps_restart_required_true_when_daemon_unavailable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from mobe.cli.commands.common.services import get_services
+    from mobe.core.app.autoupdate import read_last_run
+    from mobe.kernel import ipc_errors
+
+    _setup_current_channel(
+        monkeypatch,
+        tmp_path,
+        version="0.5.6.3",
+        pending={"version": "0.5.6.3", "before": {"pid": 100, "epoch": "old-ep", "version": "0.5.6.2"}},
+    )
+    state_dir = tmp_path / "state"
+    services = get_services()
+    monkeypatch.setenv("MOBE_AUTOUPDATE_IN_PROCESS_CHILD", "1")
+    monkeypatch.setattr(
+        services,
+        "_daemon_probe",
+        lambda timeout=1.0: (_ for _ in ()).throw(ipc_errors.DaemonUnavailableError("connect failed")),
+    )
+    monkeypatch.setattr(
+        "mobe.cli.commands.upgrade.commands._run_upgrade_steps",
+        lambda _services: {"steps": [], "pending": []},
+    )
+    monkeypatch.setattr(
+        "mobe.daemon.run_self_check",
+        lambda: type("SelfCheck", (), {"to_json": lambda self: {"ok": True}})(),
+    )
+    monkeypatch.setattr(
+        "mobe.cli.commands.common.support._daemon_request",
+        lambda method, *args, **kwargs: (_ for _ in ()).throw(ipc_errors.DaemonUnavailableError("connect failed")),
+    )
+
+    run2 = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "run", "--json"])
+    assert run2.exit_code == 0, run2.output
+    last = read_last_run(state_dir)
+    assert last is not None
+    assert last["restartRequired"] is True

@@ -487,7 +487,7 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   `waiting` = 还在跑旧代码，需要重启；`applied` = daemon 在安装之后已经重启过，不用再重启；
   `unverified` = daemon 没有应答，`daemon upgrade apply` 会重新检查。判断要不要重启看 `pendingRestartState`，
   不要看 `lastRun.restart.awaitingConfirmation`：别的途径重启之后，那个字段会一直停在“等待”。
-  不带 `--json` 时输出给人看的摘要。手动 `mobe daemon upgrade` 安装到新版时会直接重启；若新版已装但 daemon 仍在跑旧版，不会擅自重启，而是返回 `restartRequired:true`、说明未重启原因并提示运行 `mobe daemon upgrade apply`（无待重启记录时提示 `mobe daemon restart`）。
+  不带 `--json` 时输出给人看的摘要。手动 `mobe daemon upgrade` 安装到新版时会直接重启；若新版已装但 daemon 仍在跑旧版，不会擅自重启，而是返回 `restartRequired:true`、说明未重启原因，待重启记录与已装版本一致时提示运行 `mobe daemon upgrade apply`，无待重启记录或记录已被新安装取代时提示 `mobe daemon restart`；若 daemon 无应答或读不到版本则提示 `mobe daemon status`（连不上不等于确认已停止）。
 - `mobe agent start --tier fast|strong|super --name ... --headless` —— 由 tier 选定 harness、模型厂商与模型
   (daemon 解析并审计)。⛔ 不要再同时写 harness 名或厂商/模型参数:`agent start pi --tier super` 以前会
   **静默丢掉 --tier**,起一个没有模型的 pi(落到全局默认);现在直接 `INVALID_ARGUMENT`,什么都不创建。

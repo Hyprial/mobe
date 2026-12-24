@@ -157,6 +157,19 @@ def _current_install_summary_lines(result: Mapping[str, Any], on_track: str) -> 
     restart = result.get("restart")
     restart = restart if isinstance(restart, Mapping) else {}
     hint = result.get("restartHint") or restart.get("hint")
+    if result.get("daemonUnreachable") is True:
+        lines = [
+            f"mobe {installed} is already installed{on_track}, "
+            "but the background service did not respond and may be stopped.",
+            "If it is stopped, the next start will use the installed version.",
+        ]
+        if result.get("restartRequired") is True:
+            why = restart.get("deferredReason")
+            if isinstance(why, str) and why:
+                lines.append(f"Background service restart may still be pending: {why}.")
+        if isinstance(hint, str) and hint:
+            lines.append(f"Check with: {hint}")
+        return lines
     if result.get("daemonVersionUnreadable") is True:
         lines = [
             f"mobe {installed} is already installed{on_track}, "
@@ -335,6 +348,48 @@ def _pending_matches_installed(
     )
 
 
+def _unreachable_daemon_result(
+    *,
+    installed_version: str | None,
+    resolved: JsonObject,
+    pending: JsonObject | None,
+    last_run: Mapping[str, Any] | None,
+) -> JsonObject:
+    installed_label = installed_version or str(resolved.get("resolvedVersion") or "the installed version")
+    apply_valid = _pending_matches_installed(pending, installed_version)
+    deferred_reason = (
+        _deferred_restart_explanation(last_run, installed_version=installed_version)
+        if apply_valid
+        else None
+    )
+    restart_body: JsonObject = {
+        **_no_restart(
+            "background service did not respond and may be stopped; "
+            "if it is stopped, the next start will use the installed version"
+        ),
+        "unreachable": True,
+        "versionUnreadable": True,
+        "hint": "mobe daemon status",
+        **({"deferredReason": deferred_reason} if deferred_reason is not None else {}),
+    }
+    return {
+        "ok": True,
+        "upgraded": False,
+        "reason": (
+            "already at the track's wheel"
+            if pending is None
+            else f"{installed_label} is already installed, but the background service did not respond and may be stopped"
+        ),
+        **resolved,
+        "daemonUnreachable": True,
+        "daemonVersionUnreadable": True,
+        "restartRequired": pending is not None,
+        "restartHint": "mobe daemon status",
+        "restart": restart_body,
+        **({"pendingRestart": pending} if pending is not None else {}),
+    }
+
+
 def _unreadable_daemon_result(
     *,
     installed_version: str | None,
@@ -349,12 +404,7 @@ def _unreadable_daemon_result(
         if apply_valid
         else "could not read the running daemon version"
     )
-    if apply_valid:
-        restart_hint = "mobe daemon upgrade apply"
-    elif pending is not None:
-        restart_hint = "mobe daemon restart"
-    else:
-        restart_hint = "mobe daemon status"
+    restart_hint = "mobe daemon upgrade apply" if apply_valid else "mobe daemon status"
     return {
         "ok": True,
         "upgraded": False,
@@ -419,6 +469,7 @@ def _current_wheel_result(
     services: Any, *, installed_version: str | None, resolved: JsonObject
 ) -> JsonObject:
     from mobe.cli.commands.common.pending_restart import (
+        _installed_version_from_receipt,
         _pending_restart_verdict,
         _read_pending_restart,
     )
@@ -426,30 +477,25 @@ def _current_wheel_result(
     from mobe.cli.commands.upgrade.autoupdate import read_last_upgrade_run
 
     pending = _read_pending_restart()
+    receipt_version = _installed_version_from_receipt()
+    effective_installed = receipt_version or installed_version
     last_run = read_last_upgrade_run(services._state_dir())
     try:
         probe = services._daemon_probe(timeout=1.0)
     except ipc_errors.DaemonUnavailableError:
-        return {
-            "ok": True,
-            "upgraded": False,
-            "reason": "already at the track's wheel",
-            **resolved,
-            "daemonRunning": False,
-            "restartRequired": False,
-            "restart": _no_restart(
-                "daemon is not running; the next start will use the installed version"
-                if pending is not None
-                else "daemon is not running; restart not needed"
-            ),
-        }
+        return _unreachable_daemon_result(
+            installed_version=effective_installed,
+            resolved=resolved,
+            pending=pending,
+            last_run=last_run,
+        )
     except (
         ipc_errors.DaemonDisconnectedError,
         ipc_errors.IpcTimeoutError,
         services.CliError,
     ):
         return _unreadable_daemon_result(
-            installed_version=installed_version,
+            installed_version=effective_installed,
             resolved=resolved,
             pending=pending,
             last_run=last_run,
@@ -474,9 +520,8 @@ def _current_wheel_result(
     raw_version = daemon.get("version")
     running_version = raw_version if isinstance(raw_version, str) and raw_version else None
 
-    if _pending_matches_installed(pending, installed_version):
-        assert isinstance(pending, dict)
-        verdict = _pending_restart_verdict(pending, probe)
+    if isinstance(pending, dict):
+        verdict = _pending_restart_verdict(pending, probe, installed_version=receipt_version)
         if verdict == "applied":
             return {
                 "ok": True,
@@ -492,14 +537,14 @@ def _current_wheel_result(
             }
         if verdict == "waiting":
             return _waiting_restart_result(
-                installed_version=installed_version,
+                installed_version=effective_installed,
                 running_version=running_version,
                 resolved=resolved,
                 pending=pending,
                 last_run=last_run,
             )
         return _unreadable_daemon_result(
-            installed_version=installed_version,
+            installed_version=effective_installed,
             resolved=resolved,
             pending=pending,
             last_run=last_run,
@@ -507,13 +552,13 @@ def _current_wheel_result(
 
     if running_version is None:
         return _unreadable_daemon_result(
-            installed_version=installed_version,
+            installed_version=effective_installed,
             resolved=resolved,
             pending=pending,
             last_run=last_run,
         )
 
-    if installed_version and running_version == installed_version:
+    if effective_installed and running_version == effective_installed:
         return {
             "ok": True,
             "upgraded": False,
@@ -528,7 +573,7 @@ def _current_wheel_result(
         }
 
     return _waiting_restart_result(
-        installed_version=installed_version,
+        installed_version=effective_installed,
         running_version=running_version,
         resolved=resolved,
         pending=pending,

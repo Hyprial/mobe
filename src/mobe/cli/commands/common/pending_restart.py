@@ -53,6 +53,16 @@ def _clear_pending_restart(expected: JsonObject) -> None:
     _updates().pending.clear_pending_restart(get_services()._state_dir(), expected)
 
 
+def _clear_pending_restart_if_unchanged(expected: JsonObject) -> bool:
+    pending_mod = _updates().pending
+    state_dir = get_services()._state_dir()
+    with pending_mod.restart_state_lock(state_dir):
+        if pending_mod.read_pending_restart(state_dir) != expected:
+            return False
+        (state_dir / pending_mod.PENDING_RESTART_FILE).unlink(missing_ok=True)
+        return True
+
+
 def _running_target_matches(pending: JsonObject, running: JsonObject) -> bool:
     return _updates().pending.running_target_matches(pending, running)
 
@@ -61,9 +71,37 @@ def _text(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _pending_restart_verdict(pending: JsonObject, probe: JsonObject) -> str:
-    """Judge one daemon answer against the pending record; shared by status, apply, and upgrade.
+def _installed_version_from_receipt() -> str | None:
+    try:
+        receipt = _updates().read_install_receipt()
+    except OSError:
+        return None
+    version = getattr(receipt, "installed_version", None) if receipt is not None else None
+    return _text(version)
 
+
+def _pending_is_superseded(pending: JsonObject, installed_version: str | None) -> bool:
+    target = _text(pending.get("version"))
+    return bool(target and installed_version and target != installed_version)
+
+
+def _pending_restart_verdict(
+    pending: JsonObject,
+    probe: JsonObject,
+    *,
+    installed_version: str | None = None,
+) -> str:
+    """Judge one daemon answer against the pending record; shared by status, apply, upgrade, and restart.
+
+    When the install receipt records an installed version that differs from
+    ``pending["version"]``, the pending record has been superseded by a newer
+    installation:
+    * ``applied``: daemon reports the installed version (no restart owed);
+    * ``waiting``: daemon reports a different version (restart still owed);
+    * ``unverified``: daemon version cannot be read.
+
+    When ``pending["version"]`` matches the installed version (or no receipt
+    version can be read), the original rules apply unchanged:
     * ``applied``: the shared running-target rule daemon startup also uses --
       the daemon reports the target version from a generation other than the
       recorded one (a new epoch; a new pid only for a record without epoch);
@@ -74,6 +112,16 @@ def _pending_restart_verdict(pending: JsonObject, probe: JsonObject) -> str:
     """
 
     daemon = probe.get("daemon") if isinstance(probe.get("daemon"), dict) else probe
+    effective_installed = (
+        _text(installed_version)
+        if installed_version is not None
+        else _installed_version_from_receipt()
+    )
+    if _pending_is_superseded(pending, effective_installed):
+        version = _text(daemon.get("version"))
+        if version is None:
+            return "unverified"
+        return "applied" if version == effective_installed else "waiting"
     if _running_target_matches(pending, daemon):
         return "applied"
     recorded = pending.get("before") if isinstance(pending.get("before"), dict) else {}
