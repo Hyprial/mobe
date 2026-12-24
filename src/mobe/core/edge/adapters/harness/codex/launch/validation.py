@@ -6,6 +6,9 @@ Decision record (W2B-3 manysys sweep, 2026-11-21):
   Path("/", "etc", "codex", "config.toml") check, while non-POSIX platforms
   accept the single external absolute config.toml reported by Codex outside
   CODEX_HOME and the repository root.
+- 2026-12-24 (#2639): the file mode of ``config.toml`` is not checked, because the
+  user or Codex may have written it and CODEX_HOME itself must be 0700. A linked
+  ``config.toml`` is still refused.
 """
 
 from __future__ import annotations
@@ -434,12 +437,6 @@ def _validate_codex_native_load(
             config_metadata.st_mode
         ):
             raise CodexAgentHomeError("Codex user config.toml must be a regular file")
-        _require_private(
-            expected_user_config,
-            config_metadata,
-            mode=0o600,
-            label="Codex user config.toml",
-        )
 
     auth_store = config.get("cli_auth_credentials_store")
     if auth_store not in _CODEX_SUPPORTED_AUTH_STORES:
