@@ -387,8 +387,8 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   本片只记账与格式校验，不限制运行权限，不代替 secret grant，也不证明调用方身份；执行者记为本机 host owner。
 - `mobe agent teleport <name> --to <node> [--dry-run | --yes] [--json]`
   — **暂时不可用**：正在改造。任何调用（含 `--dry-run`）都以 `TELEPORT_RUNTIME_UNSUPPORTED` 拒绝，不询问、不发请求，agent 保持原样。
-  升级前没搬完的，在两台设备上各运行 `mobe agent list` 核对：只有一台有，就在那台 `mobe agent start <name>`；两边都有，不要同时启动，
-  先在新设备启动，确认对话和文件齐全后再在原设备 `mobe agent destroy <name>`，不齐全或拿不准就保留原设备上的、删除新设备上的。
+  升级前没搬完的，在两台设备上各运行 `mobe agent list` 核对：只有一台有，就留那台，在那台 `mobe agent start <name>`；两边都有，
+  先在其中一台启动，确认对话和文件齐全后，再在另一台 `mobe agent destroy <name>`；拿不准就两边都不删，也不要同时启动。
   留下的那台上，原本启用的 routine 可能还是暂停状态，用 `mobe routine resume <name>` 恢复。
 - **每个 agent 自己的非模型凭据**:`mobe agent secret set/rotate/list/history/remove`
   管理 `<agent home>/secrets.sqlite`;值只从非 TTY stdin 输入,list/history 不回显值。v1
