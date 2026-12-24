@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DomainError, TransportError, type RequestDiagnostics } from '../../src/client';
 import type {
-  AgentCreateResult, AgentListResult, AgentProviderDefaultResult,
+  AgentCreateResult, AgentListResult,
   AgentStartResult, AgentStopResult,
 } from '../../src/client/generated/types';
 import {
@@ -97,12 +97,10 @@ describe('agent adapters consume an injected generated client', () => {
     expect(calls).toHaveLength(2);
   });
 
-  it('distinguishes provider configuration, grant inventory and runtime readiness', async () => {
-    const provider = { ok: true, provider: null, previous: null } satisfies AgentProviderDefaultResult;
+  it('distinguishes grant inventory and runtime readiness', async () => {
     const { client } = agentsTestClient(async method => method === 'agent.list' ? agentList
-      : method === 'agent.secret.list' ? { ok: true, grants: [] } : provider);
+      : { ok: true, grants: [] });
     const api = createAgentsApi(client);
-    expect(await api.defaultProvider()).toEqual({ ready: true, provider: null });
     expect(await api.listGrants('worker')).toEqual([]);
     expect(directoryRowToView((await api.list())[0]).availability).toBe('unknown');
   });

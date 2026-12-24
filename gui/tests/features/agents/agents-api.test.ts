@@ -29,9 +29,6 @@ function portWith(rows: readonly unknown[], grants: readonly unknown[] = []) {
         if (method === 'agent.secret.list') {
           return { ok: true, grants };
         }
-        if (method === 'agent.provider.default') {
-          return { ok: true, provider: 'claude', previous: null };
-        }
         throw new Error(`unexpected method ${method}`);
       },
     },
@@ -296,14 +293,10 @@ describe('agents read api mapping', () => {
     expect(directoryRowToView(rows[1]).capabilities).toEqual([]);
   });
 
-  it('reports provider default with the response provider', async () => {
+  it('reports the grant rows of one agent', async () => {
     const { port } = portWith(AGENTS_LIST_ROWS_EMPTY, AGENTS_SECRET_GRANTS_SQUIRE);
     const api = createAgentsApi(port);
 
-    await expect(api.defaultProvider()).resolves.toEqual({
-      ready: true,
-      provider: 'claude',
-    });
     await expect(api.listGrants('squire')).resolves.toHaveLength(2);
   });
 
@@ -377,7 +370,6 @@ describe('agents write api mapping (implG2)', () => {
     'agent.secret.list'?: (params: Record<string, unknown>) => unknown;
     'agent.secret.grant'?: (params: Record<string, unknown>) => unknown;
     'agent.secret.revoke'?: (params: Record<string, unknown>) => unknown;
-    'agent.provider.login'?: (params: Record<string, unknown>) => unknown;
   }) {
     const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
     return {
@@ -826,30 +818,6 @@ describe('agents write api mapping (implG2)', () => {
     ]);
     expect(allowed.restartApplied).toBe(false);
     expect(revoked.restartApplied).toBe(false);
-  });
-
-  it('native login sends only filenames and base64 documents', async () => {
-    const { port, calls } = portWithWrites({
-      'agent.provider.login': () => ({
-        ok: true,
-        actor: 'worker',
-        provider: 'claude',
-        files: [{ path: '/agent/.credentials.json', bytes: 3, replaced: false, unchanged: false }],
-      }),
-    });
-    const api = createAgentsApi(port);
-    const outcome = await api.loginNative('worker', 'claude', [
-      { filename: '.credentials.json', contentBase64: 'YWJj' },
-    ]);
-    expect(outcome.files).toHaveLength(1);
-    expect(calls[0]).toEqual({
-      method: 'agent.provider.login',
-      params: {
-        actor: 'worker',
-        provider: 'claude',
-        files: [{ filename: '.credentials.json', contentBase64: 'YWJj' }],
-      },
-    });
   });
 });
 

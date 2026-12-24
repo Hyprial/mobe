@@ -20,9 +20,9 @@ export const AGENTS_CLIENT_METHODS = [
   'agent.list', 'agent.create', 'agent.start', 'agent.stop', 'agent.rename',
   'agent.cell.get', 'agent.cell.update', 'agent.library.list',
   'agent.model.status', 'agent.model.configure',
-  'agent.secret.list', 'agent.provider.default',
+  'agent.secret.list',
   'agent.secret.grant', 'agent.secret.revoke',
-  'agent.provider.login', 'agent.home-census',
+  'agent.home-census',
   'routine.list', 'routine.status', 'workflow.list', 'targets',
 ] as const;
 
@@ -54,7 +54,6 @@ const HANDLER_OF: { readonly [K in keyof AgentsApi]-?: (client?: AgentsClient) =
   reset: (client) => client?.agent?.reset,
   list: (client) => client?.agent?.list,
   listGrants: (client) => client?.agent?.secret?.list,
-  defaultProvider: (client) => client?.agent?.provider?.default,
   create: (client) => client?.agent?.create,
   stop: (client) => client?.agent?.stop,
   start: (client) => client?.agent?.start,
@@ -64,7 +63,6 @@ const HANDLER_OF: { readonly [K in keyof AgentsApi]-?: (client?: AgentsClient) =
   providerStatus: (client) => client?.agent?.secret?.list,
   allowProvider: (client) => client?.agent?.secret?.grant,
   revokeProvider: (client) => client?.agent?.secret?.revoke,
-  loginNative: (client) => client?.agent?.provider?.login,
   listRoutines: (client) => client?.routine?.list,
   routineStatus: (client) => client?.routine?.status,
   listWorkflows: (client) => client?.workflow?.list,

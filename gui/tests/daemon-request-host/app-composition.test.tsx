@@ -248,9 +248,6 @@ describe('ordinary App composition', () => {
     await expect(capabilities.messageRead?.query('outbox')).resolves.toEqual([]);
     expect(calls.filter((call) => call.method === 'agent.start')).toHaveLength(1);
     expect(calls.filter((call) => call.method === 'message.query')).toHaveLength(1);
-    await expect(capabilities.agents?.defaultProvider?.()).resolves.toEqual({ ready: true, provider: null });
-    expect(calls.filter((call) => call.method === 'agent.provider.default').map((call) => call.params))
-      .toEqual([{}]);
   });
 
   it('surfaces a missing catalog method before dispatch while retaining reads', async () => {

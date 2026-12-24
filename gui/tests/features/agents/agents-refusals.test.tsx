@@ -55,7 +55,6 @@ describe('refusals reach the handler in a classifiable form', () => {
     ['stop', (api: Required<AgentsApi>) => api.stop('w'), 'agent.stop'],
     ['rename', (api: Required<AgentsApi>) => api.rename('w', 'x'), 'agent.rename'],
     ['providerStatus', (api: Required<AgentsApi>) => api.providerStatus('w', null), 'agent.secret.list'],
-    ['loginNative', (api: Required<AgentsApi>) => api.loginNative('w', 'claude', []), 'agent.provider.login'],
   ] as const)('agents api %s', async (_name, call, method) => {
     const { client, calls } = agentsTestClient(async () => ({ ok: true }));
     const error = await failure(() => call(createAgentsApi(client, always)));

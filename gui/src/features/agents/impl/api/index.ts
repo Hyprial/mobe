@@ -2,8 +2,7 @@
  * GUI live A (2026-11-04): createAgentsApi consumes an injected AgentsClient.
  * implG1 (2026-11-02) 决策记录：
  * - 本文件是 agents 读取侧唯一数据层：组件 → api → 生成 client，组件不 fetch、
- *   不持有第二份 DTO。方法面为 agent.list / agent.secret.list（H-01 读）与
- *   agent.provider.default（mutates=true，HTTP 上整个方法只经 H-03）。
+ *   不持有第二份 DTO。方法面为 agent.list / agent.secret.list（H-01 读）。
  * - 运行状态映射：certainty=unknown 或观测过期（stale/unavailable/resync-required）
  *   一律「状态未确认」；inferred 显示但标注（推断）；无 runState 字段不推测。
  * - revG1 G1-1（2026-11-02 round 2）：agent.secret.list 只是授权 inventory，
@@ -17,7 +16,7 @@
  * - agent.secret.list 的 agent-private/agent-shared 行是 Agent 自有服务秘钥，
  *   不进「模型凭据」区（dev-02 规则）。
  * - provider 名称未出现在 agent.secret.list 结果里，展示用 fieldName 标识；
- *   provider 默认值权威在用户设置（user-settings），本线只显示状态并链接出去。
+ *   provider 默认值权威在用户设置（user-settings）。
  * - implG2 (2026-11-02)：写侧加入 agent.create / agent.stop，
  *   全部经生成 client 与契约类型；错误归一为 AgentRequestError（见
  *   agent-writes.ts）。列表行投影抽出 rowOfAgentEntity，创建结果实体与
@@ -138,12 +137,6 @@ export interface AgentSecretGrantRow {
   readonly fieldName: string | null;
   readonly ownerActor: string | null;
   readonly revision: number;
-}
-
-/** Provider default status; authority stays with user settings. */
-export interface ProviderDefaultStatus {
-  readonly ready: boolean;
-  readonly provider: string | null;
 }
 
 /** routine 的 launch 摘要（声明键集的子集投影，缺失即 null）。 */
@@ -274,19 +267,6 @@ export interface AgentProviderWriteOutcome {
   readonly restartApplied: boolean;
 }
 
-export interface AgentNativeFileWrite {
-  readonly path: string;
-  readonly bytes: number;
-  readonly replaced: boolean;
-  readonly unchanged: boolean;
-}
-
-export interface AgentNativeLoginOutcome {
-  readonly actor: string;
-  readonly provider: string;
-  readonly files: readonly AgentNativeFileWrite[];
-}
-
 export interface AgentsApi {
   previewDestroy?(name: string): Promise<AgentDestroyPreviewResult>;
   destroy?(operationId: string): Promise<AgentDestroyResult>;
@@ -294,7 +274,6 @@ export interface AgentsApi {
   reset?(operationId: string): Promise<AgentResetResult>;
   list?(): Promise<readonly AgentDirectoryRow[]>;
   listGrants?(actor: string): Promise<readonly AgentSecretGrantRow[]>;
-  defaultProvider?(): Promise<ProviderDefaultStatus>;
   create?(input: AgentCreateInput): Promise<AgentCreateOutcome>;
   stop?(name: string): Promise<AgentStopOutcome>;
   start?(name: string, options?: AgentStartOptions): Promise<AgentStartOutcome>;
@@ -315,12 +294,6 @@ export interface AgentsApi {
     provider: string,
     expectedAgent?: AgentExpected | null,
   ): Promise<AgentProviderWriteOutcome>;
-  loginNative?(
-    actor: string,
-    provider: string,
-    files: readonly { readonly filename: string; readonly contentBase64: string }[],
-    options?: { readonly replace?: boolean },
-  ): Promise<AgentNativeLoginOutcome>;
   listRoutines?(agent: string): Promise<readonly AgentRoutineRow[]>;
   routineStatus?(agent: string, name: string): Promise<AgentRoutineStatus>;
   listWorkflows?(agent: string): Promise<readonly AgentWorkflowRun[]>;
@@ -622,20 +595,6 @@ function providerDefaultOf(value: unknown): AgentCreateOutcome['providerDefault'
   );
 }
 
-function nativeFileOf(raw: unknown): AgentNativeFileWrite {
-  const row = raw as Record<string, unknown>;
-  const path = asString(row.path, '');
-  if (!path) {
-    throw new Error('原生凭据写入回执格式不正确');
-  }
-  return {
-    path,
-    bytes: typeof row.bytes === 'number' ? row.bytes : 0,
-    replaced: row.replaced === true,
-    unchanged: row.unchanged === true,
-  };
-}
-
 export function createAgentsApi(client: AgentsClient, access?: MethodAccess): Required<AgentsApi>;
 export function createAgentsApi(client?: AgentsClient, access?: MethodAccess): AgentsApi;
 export function createAgentsApi(client?: AgentsClient, access?: MethodAccess): AgentsApi {
@@ -676,13 +635,6 @@ export function createAgentsApi(client?: AgentsClient, access?: MethodAccess): A
           revision: typeof row.revision === 'number' ? row.revision : 0,
         } satisfies AgentSecretGrantRow;
       });
-    },
-    async defaultProvider() {
-      const { provider } = await callAgentMethod('agent.provider.default', client?.agent?.provider?.default, {}, access);
-      if (provider !== null && typeof provider !== 'string') {
-        throw new Error('默认服务格式不正确');
-      }
-      return { ready: true, provider } satisfies ProviderDefaultStatus;
     },
     async create(input: AgentCreateInput) {
       try {
@@ -759,28 +711,6 @@ export function createAgentsApi(client?: AgentsClient, access?: MethodAccess): A
       return callAgentMethod('agent.cell.update', client?.agent?.cell?.update, params, access);
     },
     ...secretProviderActions(client, access),
-    async loginNative(
-      actor: string,
-      provider: string,
-      files: readonly { readonly filename: string; readonly contentBase64: string }[],
-      options?: { readonly replace?: boolean },
-    ) {
-      try {
-        const result = await callAgentMethod(
-          'agent.provider.login',
-          client?.agent?.provider?.login,
-          { actor, provider, files: [...files], ...(options?.replace ? { force: true } : {}) },
-          access,
-        );
-        return {
-          actor: asString(result.actor, actor),
-          provider: asString(result.provider, provider),
-          files: Array.isArray(result.files) ? result.files.map(nativeFileOf) : [],
-        } satisfies AgentNativeLoginOutcome;
-      } catch (error) {
-        throw toAgentRequestError(error);
-      }
-    },
     async listRoutines(agent: string) {
       try {
         const { routines } = await callAgentMethod('routine.list', client?.routine?.list, { agent }, access);

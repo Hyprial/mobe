@@ -452,7 +452,7 @@ if (view.status === 'error') {
 
 凭据清单组件 `CredentialList` / `CredentialListItem` 在
 [`features/agents/impl/detail/credential-list.tsx`](../src/features/agents/impl/detail/credential-list.tsx)，不在该模块的公共面上；
-只有同目录的 `NativeAuthList` 使用，而它的读方法已于 2026-12-10 删除，没有界面接入。新页面不要复用。
+目前没有使用方（唯一的使用方是已删除的原生登录清单）。新页面不要复用。
 
 这些组件当前服务 App 或页面，但多数仍是旧样式体系，不属于 `.ui-*` primitives。新页面可复用其已稳定的行为，但视觉迁移需按任务处理。
 
