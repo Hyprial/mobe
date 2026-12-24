@@ -79,9 +79,12 @@ it again answers 200. The daemon therefore:
 - asks the registry and the directory again right before it closes a public
   mailbox of an active organization. If either names the mailbox or cannot be
   read, it is not closed: it is served again and must be found empty again. A
-  mailbox entry in the directory that is malformed counts as unreadable. After an ordinary
-  replacement the old mailbox therefore stays until the new address is
-  registered. Invitation mailboxes and those of a deleted or left organization
+  mailbox entry in the directory that is malformed counts as unreadable. The same
+  holds when the close fails, or has not happened within two minutes of the empty
+  listing or before the daemon stopped. If the issuer says a replaced mailbox is
+  closed or does not exist, the device drops its local records at once, whatever
+  the registry names. After an ordinary replacement the old mailbox therefore
+  stays until the new address is registered. Invitation mailboxes and those of a deleted or left organization
   close without this check. Deleting an organization closes every public mailbox
   the deleting device holds for it.
 - registers an address only for a mailbox it answers itself, because the address

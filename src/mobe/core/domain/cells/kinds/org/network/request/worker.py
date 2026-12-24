@@ -583,7 +583,7 @@ def process_org_mailbox_once(
 
             page = read() if polls is None else polls.mailbox_query(operation, read)
         except Exception as error:
-            if mailbox_is_gone(error) and target.invitation_only:
+            if mailbox_is_gone(error) and (target.invitation_only or target.replaced):
                 try:
                     forget_closed_mailbox(home, ports, space_id, target.mailbox_id)
                     continue

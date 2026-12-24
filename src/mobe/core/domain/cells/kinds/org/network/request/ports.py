@@ -338,7 +338,7 @@ class RequestMailboxPorts:
     deployed_issuer: Callable[[], str | None] | None = None
     account_generation: Callable[[], object | None] | None = None
     seat_version: Callable[..., tuple[str, dict[str, Any] | None]] | None = None
-    still_named: Callable[[str, str], bool] | None = None
+    still_named: Callable[[str, str], bool | None] | None = None
     max_approvals_per_24h: int = DEFAULT_MAX_APPROVALS_PER_24H
     clock_skew_ms: int = DEFAULT_CLOCK_SKEW_MS
 

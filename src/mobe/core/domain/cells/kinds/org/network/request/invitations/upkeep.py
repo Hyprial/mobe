@@ -5,8 +5,8 @@
 # - Closing takes three steps.  A marker is written under the space lock, the
 #   issuer is asked to close with no lock held, and the ledger and marker are
 #   removed under the lock.  The marker survives a crash or an offline issuer,
-#   so the next sweep finishes the close.
-# - A marked mailbox is never used again.  Issuing checks ``still_usable``
+#   so the next sweep finishes the close, except for replaced public mailboxes.
+# - A mailbox is not used while it is marked.  Issuing checks ``still_usable``
 #   under the same lock that writes the marker.
 # - Public mailboxes are closed here only when marked, by the deletion of their
 #   organization or by the release of a replaced one; idleness never closes them.
@@ -39,6 +39,11 @@
 #   mailbox takes no requests, so it is served and must be found empty again.
 #   After an ordinary replacement the old mailbox therefore stays until the new
 #   address is registered.
+# - A replaced public mailbox is closed only shortly after a poll found it empty.
+#   When the close fails, or the marker is older than two minutes, dated in the
+#   future or from another run of the daemon, the marker is removed as well.
+#   Marking again waits for the five minutes above, so this does not loop fast.
+#   If the issuer did close it, the next poll settles it.
 # - Only the issuer's exact answer that a credential is invalid makes it
 #   unusable. A public mailbox is then replaced like a closed one, and its
 #   credential is dropped here, since this device can never close it. Invitation
@@ -58,6 +63,7 @@ import random
 from threading import Lock
 import time
 from typing import Any
+import uuid
 
 from mobe.core.domain.cells.kinds.user.interface import (
     MailboxCapabilityMissing,
@@ -94,6 +100,8 @@ _BACKFILL_JITTER_MAX = 30.0
 _BACKFILL_CAPPED_MIN = 6 * 3600.0
 _BACKFILL_CAPPED_MAX = 7 * 3600.0
 _REPLACED_RETRY_SECONDS = 300.0
+_MARK_TRUST_MS = 120_000
+_RUN = uuid.uuid4().hex
 _CLOSED = "org.mailbox.released"
 _DROPPED = "org.mailbox.credential_dropped"
 _unmatched_warning_due = 0.0
@@ -160,15 +168,28 @@ def mailbox_close_pending(home: Path, space_id: str) -> bool:
 
 
 def _mark(home: Path, space_id: str, mailbox_id: str, *, deleted: bool = False) -> None:
-    row = {"version": 1, "spaceId": space_id, "mailboxId": mailbox_id, **({"deleted": True} if deleted else {})}
+    row = {
+        "version": 1, "spaceId": space_id, "mailboxId": mailbox_id, "run": _RUN,
+        "markedAtMs": int(time.time() * 1000), **({"deleted": True} if deleted else {}),
+    }
     _write_json(_marker_path(home, mailbox_id), row)
 
 
-def _marked_by_deletion(home: Path, mailbox_id: str) -> bool:
+def _marker(home: Path, mailbox_id: str) -> dict[str, Any]:
     try:
-        return bool((_read_json(_marker_path(home, mailbox_id)) or {}).get("deleted"))
+        return _read_json(_marker_path(home, mailbox_id)) or {}
     except (MailboxStoreError, OSError):
-        return False
+        return {}
+
+
+def _marked_by_deletion(home: Path, mailbox_id: str) -> bool:
+    return bool(_marker(home, mailbox_id).get("deleted"))
+
+
+def _marked_just_now(home: Path, mailbox_id: str) -> bool:
+    row = _marker(home, mailbox_id)
+    marked = row.get("markedAtMs")
+    return row.get("run") == _RUN and type(marked) is int and 0 <= time.time() * 1000 - marked <= _MARK_TRUST_MS
 
 
 def releasing(home: Path, mailbox_id: str) -> bool:
@@ -236,8 +257,8 @@ def registered_address(app: Any, space_id: str) -> str | None:
     return registry.get_join_address(space_id, timeout=_REMOTE_SECONDS)
 
 
-def still_named(app: Any, space_id: str, mailbox_id: str) -> bool:
-    """Whether the registry or the directory of an organization that is not deleted names the mailbox.
+def still_named(app: Any, space_id: str, mailbox_id: str) -> bool | None:
+    """Whether the registry or the directory names the mailbox; None when its organization is deleted or left.
 
     Raise when either cannot be read.
     """
@@ -247,9 +268,9 @@ def still_named(app: Any, space_id: str, mailbox_id: str) -> bool:
 
     fs = app._orgfs_runtime.facade
     if all(space.space_id != space_id for space in fs.spaces()):
-        return False
+        return None
     if space_state_details(fs, space_id, org=space_id)[0] == "deleted":
-        return False
+        return None
     registered = registered_address(app, space_id)
     if registered is not None and decode_address_v2(registered).mailbox_id == mailbox_id:
         return True
@@ -339,12 +360,10 @@ def _release(
             if now_ms - _idle_since(home, space_id, row) < idle_ms:
                 return None
             _mark(home, space_id, row.mailbox_id)
-    if _served_again(
-        home, ports, space_id, row.mailbox_id, mailbox_space_lock(home, space_id, timeout=_LOCK_SECONDS),
-    ):
-        return None
-    event = _close_remote(ports, row.mailbox_id)
-    _settle(home, space_id, row.mailbox_id, now_ms)
+    lock = mailbox_space_lock(home, space_id, timeout=_LOCK_SECONDS)
+    event = _close_marked(home, ports, space_id, row.mailbox_id, lock)
+    if event is not None:
+        _settle(home, space_id, row.mailbox_id, now_ms)
     return event
 
 
@@ -363,31 +382,36 @@ def _close_remote(ports: RequestMailboxPorts, mailbox_id: str) -> str:
     return event
 
 
-def _served_again(
+def _close_marked(
     home: Path, ports: RequestMailboxPorts, space_id: str, mailbox_id: str, lock: AbstractContextManager[None],
-) -> bool:
-    """Remove the marker of a public mailbox that is still named; ``lock`` is its space lock.
+    running: Callable[[], bool] = lambda: True,
+) -> str | None:
+    """Close a marked mailbox and return the event to log, None when it is served again or the worker stops.
 
-    When that cannot be told, the marker goes as well and the error is raised: a
-    marked mailbox takes no requests, so it must be found empty again. The
-    marker of a deletion always stays.
+    ``lock`` is its space lock. A public mailbox takes no requests while it is
+    marked. When it is still named, was not marked just now, or cannot be checked
+    or closed, its marker is therefore removed, and it must be found empty again.
+    The marker stays when the organization is deleted or left.
     """
 
-    if ports.still_named is None or _marked_by_deletion(home, mailbox_id):
-        return False
-    unknown = None
+    if ports.still_named is None or _marked_by_deletion(home, mailbox_id) or not _is_public(ports, mailbox_id):
+        return _close_remote(ports, mailbox_id) if running() else None
+    failure = None
     try:
-        if not _is_public(ports, mailbox_id) or not ports.still_named(space_id, mailbox_id):
-            return False
+        named = ports.still_named(space_id, mailbox_id)
+        if named is False and _marked_just_now(home, mailbox_id):
+            return _close_remote(ports, mailbox_id) if running() else None
     except Exception as error:  # noqa: BLE001
-        unknown = error
+        named, failure = True, error
+    if named is None:
+        return _close_remote(ports, mailbox_id) if running() else None
     with lock:
-        if _marked_by_deletion(home, mailbox_id):
-            return False
-        _marker_path(home, mailbox_id).unlink(missing_ok=True)
-    if unknown is not None:
-        raise unknown
-    return True
+        deleted = _marked_by_deletion(home, mailbox_id)
+        if not deleted:
+            _marker_path(home, mailbox_id).unlink(missing_ok=True)
+    if failure is not None:
+        raise failure
+    return _close_remote(ports, mailbox_id) if deleted and running() else None
 
 
 def _is_public(ports: RequestMailboxPorts, mailbox_id: str) -> bool:
@@ -484,17 +508,13 @@ def _background_release(
             _mark(home, space_id, mailbox_id)
     if not running():
         return None
-    if _served_again(home, ports, space_id, mailbox_id, _upkeep_space_lock(home, space_id)):
-        return None
-    if not running():
-        return None
-    event = _CLOSED
     try:
-        event = _close_remote(ports, mailbox_id)
+        event = _close_marked(home, ports, space_id, mailbox_id, _upkeep_space_lock(home, space_id), running)
     except MailboxCapabilityMissing as error:
         if error.detail != "capability-missing":
             raise
-    if not running():
+        event = _CLOSED
+    if event is None or not running():
         return None
     with _upkeep_space_lock(home, space_id):
         _settle_records(home, space_id, mailbox_id, now_ms)
