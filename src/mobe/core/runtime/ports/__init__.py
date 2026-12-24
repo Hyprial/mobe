@@ -54,6 +54,7 @@ from .interface import (
     LifecycleObservationReader,
     LifecycleOperation,
     ignore_agent_directory_notice,
+    ChatTarget, FailureState, OperationFailure, PlatformMessaging, SendReceipt, SendRequest,
     LifecycleReceiptCompleted,
     RetireLifecycleReceiptCommand,
     RouteLifecycleMutationPort,
@@ -640,4 +641,5 @@ __all__ = [
     "pi_provider_environment", "require_deepseek_key", "split_effort_args",
     "validate_endpoint", "validate_key", "validate_model_selection", "with_reasoning_effort",
     "ignore_agent_directory_notice",
+    "ChatTarget", "FailureState", "OperationFailure", "PlatformMessaging", "SendReceipt", "SendRequest",
 ]
