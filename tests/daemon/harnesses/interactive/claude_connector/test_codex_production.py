@@ -85,6 +85,18 @@ def test_a_member_is_one_terminal_that_is_not_kept(rig, codex_rig):
     assert signing.read_text() == member.process.worker_channel.session_ref == member.process.binding.session_ref
 
 
+def test_the_start_text_of_the_member_is_a_start_argument(codex_rig, monkeypatch):
+    monkeypatch.setattr('mobe.core.app.terminals.connector.codex.member_start_text',
+                        lambda app, agent, member: f'You are member {member}.')
+    argv = codex_rig().argv
+    given, = (value for value in argv if value.startswith('developer_instructions='))
+    assert argv[argv.index(given) - 1] == '-c' and given.endswith('"You are member editor."')
+
+
+def test_a_member_without_start_text_gets_no_instructions(codex_rig):
+    assert not [value for value in codex_rig().argv if value.startswith('developer_instructions=')]
+
+
 def test_the_session_id_is_found_later_and_stored_for_the_next_start(rig, codex_rig):
     member = codex_rig()
     signing = member.process.worker_channel.session_ref

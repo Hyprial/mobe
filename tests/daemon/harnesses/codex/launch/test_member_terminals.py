@@ -71,6 +71,11 @@ def test_what_the_agents_own_config_says_becomes_arguments(tmp_path):
     assert settings(prepare(tmp_path, args=('--model', 'typed'), model='chosen'))['model'] == 'chosen'
 
 
+def test_instructions_with_any_text_stay_valid_toml(tmp_path):
+    text = 'Zeile "eins"\n\u6210\u5458 \U0001f600'
+    assert settings(prepare(tmp_path, instructions=text))['developer_instructions'] == text
+
+
 def test_an_own_config_that_cannot_be_read_is_left_to_codex(tmp_path):
     (tmp_path / 'native').mkdir(mode=0o700)
     (tmp_path / 'native' / 'config.toml').write_text('not toml [')

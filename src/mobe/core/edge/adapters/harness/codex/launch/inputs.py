@@ -65,7 +65,7 @@ def _toml_key(value: str) -> str:
 
 def _toml_value(value: object) -> str:
     if isinstance(value, str):
-        return json.dumps(value)
+        return json.dumps(value, ensure_ascii=False)
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, list):

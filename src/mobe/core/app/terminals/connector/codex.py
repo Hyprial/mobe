@@ -18,6 +18,8 @@ from pathlib import Path
 from shutil import rmtree
 from uuid import UUID, uuid4
 
+from mobe.core.app.composition.cells.member_rows import member_start_text
+from mobe.core.app.composition.cells.reconcile import launch_member_name
 from mobe.core.app.plugins import codex_plan, load_manifest, materialize_codex_skill_root, selects_operator_skill
 from mobe.core.domain.cells.ports import MemberTurnSet
 from mobe.core.runtime.harness import reconcile_snapshot
@@ -116,6 +118,7 @@ def _launch(owner, supervisor, key, spec, channel, launch, gateway, agent, sessi
             spec, context=context, command=spec.command or spec.resolved_command(('codex',)),
             cwd=Path(spec.cwd or app._agent_session_domains.agent.resolve_workspace_path(spec.name)),
             environment=environment, session_ref=session, config_args=plan.config_args, full_access=channel.full_access,
+            instructions=member_start_text(app, agent, launch_member_name(agent, spec)),
             gateway_launch=launch if getattr(launch, 'model_execution', None) is not None else None,
             interactive_channel=dict(actor=channel.actor, mobe_home=channel.mobe_home, state_dir=channel.state_dir,
                                      session_ref_file=signing),
