@@ -249,6 +249,7 @@ impl SessionFactory for ScriptedFactory {
         &self,
         _session: Arc<dyn Session>,
         deadline: Option<Duration>,
+        _force_native: bool,
     ) -> Result<Option<TransportError>, TransportError> {
         ScriptedSession::close_with_outcome(&self.close_outcomes, deadline)
     }

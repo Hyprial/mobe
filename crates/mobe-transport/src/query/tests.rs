@@ -80,6 +80,13 @@ impl HeldQueries {
             expect_reply(reply);
         }
     }
+
+    fn release_without_reply(self) {
+        drop(self.release);
+        for reply in self.replies {
+            expect_drop(reply);
+        }
+    }
 }
 
 fn hold_workers(session: &ZenohSession, count: usize) -> HeldQueries {
@@ -265,6 +272,75 @@ fn recovery_waits_for_a_handler_that_outlasts_the_first_close() {
     let budgets = factory.budgets.lock().unwrap().clone();
     assert_eq!(budgets.len(), 2);
     assert!(budgets[1] < Duration::from_secs(11), "{budgets:?}");
+    owner.close(Some(WAIT)).unwrap();
+}
+
+struct QuickRebuildClose {
+    sessions: FirstSession,
+    real: ZenohSessionFactory,
+}
+
+impl SessionFactory for QuickRebuildClose {
+    fn open(&self, config: &TransportConfig) -> TransportResult<Arc<dyn Session>> {
+        self.sessions.open(config)
+    }
+
+    fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()> {
+        session.close(deadline)
+    }
+
+    fn close_for_rebuild(
+        &self,
+        session: Arc<dyn Session>,
+        _deadline: Option<Duration>,
+        force_native: bool,
+    ) -> TransportResult<Option<TransportError>> {
+        self.real.close_for_rebuild(
+            session,
+            Some(Duration::from_millis(100)),
+            force_native,
+        )
+    }
+}
+
+fn quick_rebuild_owner() -> (SessionOwner, Arc<ZenohSession>) {
+    let native = Arc::new(open_session());
+    let factory = Arc::new(QuickRebuildClose {
+        sessions: FirstSession(Mutex::new(Some(native.clone()))),
+        real: ZenohSessionFactory::default(),
+    });
+    let owner = SessionOwner::with_factory(TransportConfig::default(), factory).unwrap();
+    (owner, native)
+}
+
+#[test]
+fn rebuild_closes_native_session_when_the_last_query_wait_expires() {
+    let (owner, native) = quick_rebuild_owner();
+    let held = hold_workers(&native, 1);
+
+    let began = Instant::now();
+    owner.recover().unwrap();
+
+    assert!(began.elapsed() < Duration::from_secs(2));
+    assert!(native.session.is_closed());
+    assert!(native.retired());
+    assert_eq!(owner.health().generation, 1);
+    held.release_without_reply();
+    owner.close(Some(WAIT)).unwrap();
+}
+
+#[test]
+fn reopen_of_an_already_closed_session_does_not_wait_for_its_handler() {
+    let (owner, native) = quick_rebuild_owner();
+    let held = hold_workers(&native, 1);
+    native.session.close().wait().unwrap();
+
+    let began = Instant::now();
+    owner.put("query/reopen", b"reopens").unwrap();
+
+    assert!(began.elapsed() < Duration::from_secs(2));
+    assert_eq!(owner.health().generation, 1);
+    held.release_without_reply();
     owner.close(Some(WAIT)).unwrap();
 }
 

@@ -577,8 +577,9 @@ impl SessionFactory for WitnessFactory {
         &self,
         session: Arc<dyn Session>,
         deadline: Option<Duration>,
+        force_native: bool,
     ) -> TransportResult<Option<TransportError>> {
-        self.real.close_for_rebuild(session, deadline)
+        self.real.close_for_rebuild(session, deadline, force_native)
     }
 
     fn share_drops(&self, drops: Arc<CallbackDrops>) {

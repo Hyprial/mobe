@@ -26,10 +26,11 @@
 // Lock order: ``inner``, then a reservation's own mutex or the hub's sender.
 // Waiters hold only the reservation's mutex.
 //
-// A rebuild retains the usual 5-second close attempt, then waits within an
-// 11-second total budget, for a native close that is not over as well as for a
-// query handler that is still running. Zenoh 1.9.0 allows 10 seconds for native close. The
-// extra second covers worker scheduling and shutdown of local callback workers.
+// A rebuild retains the usual 5-second close attempt, then uses one 11-second
+// total budget. The last attempt starts native close alongside its query wait,
+// so a handler that outlasts that wait cannot keep the old listener bound.
+// Zenoh 1.9.0 allows 10 seconds for native close; the extra second covers
+// worker scheduling. Rebuild close does not wait for local callback workers.
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -154,13 +155,16 @@ impl RebuildGuard {
         };
         old.session.mark_closing(reason);
         let end = Instant::now() + REBUILD_CLOSE_BUDGET;
-        let close = |budget| {
-            self.factory
-                .close_for_rebuild(Arc::clone(&old.session), Some(budget))
+        let close = |budget, force_native| {
+            self.factory.close_for_rebuild(
+                Arc::clone(&old.session),
+                Some(budget),
+                force_native,
+            )
         };
-        let closed = match close(SESSION_CLOSE_BUDGET) {
+        let closed = match close(SESSION_CLOSE_BUDGET, false) {
             Err(TransportError::Timeout | TransportError::CloseQueryDrainTimeout) => {
-                remaining(end).and_then(close)
+                remaining(end).and_then(|budget| close(budget, true))
             }
             result => result,
         };

@@ -300,6 +300,7 @@ impl SessionFactory for Scripted {
         &self,
         _: Arc<dyn Session>,
         _: Option<Duration>,
+        _: bool,
     ) -> TransportResult<Option<TransportError>> {
         (self.retire)(self.retires.fetch_add(1, Ordering::SeqCst)).map(|()| None)
     }

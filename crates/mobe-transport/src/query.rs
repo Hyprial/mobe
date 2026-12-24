@@ -441,6 +441,33 @@ impl Session for ZenohSession {
         self.query_pool.admission.drain(deadline, true)
     }
 
+    fn close_for_rebuild(
+        &self,
+        deadline: Option<Duration>,
+        force_native: bool,
+    ) -> TransportResult<()> {
+        let end = Instant::now() + deadline.unwrap_or(Duration::from_secs(5));
+        self.pause_query_admission();
+        if !force_native {
+            if !self.session.is_closed() {
+                self.query_pool.admission.drain(end, false)?;
+            }
+            return self.close_native(end);
+        }
+        self.start_native_close(end)?;
+        let drained = if self.session.is_closed() {
+            Ok(())
+        } else {
+            self.query_pool.admission.drain(end, false)
+        };
+        let closed = self.close_native(end);
+        match (drained, closed) {
+            (Err(error), Ok(())) => Err(error),
+            (Err(error), Err(_)) => Err(error),
+            (Ok(()), result) => result,
+        }
+    }
+
     fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
         let end = Instant::now() + deadline.unwrap_or(Duration::from_secs(5));
         self.pause_query_admission();

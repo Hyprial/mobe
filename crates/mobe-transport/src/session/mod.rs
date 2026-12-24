@@ -51,6 +51,14 @@ impl CallbackDrops {
 pub trait Session: Send + Sync {
     fn close(&self, deadline: Option<Duration>) -> TransportResult<()>;
 
+    fn close_for_rebuild(
+        &self,
+        deadline: Option<Duration>,
+        _force_native: bool,
+    ) -> TransportResult<()> {
+        self.close(deadline)
+    }
+
     fn is_closed(&self) -> bool {
         false
     }
@@ -213,8 +221,9 @@ pub trait SessionFactory: Send + Sync {
         &self,
         session: Arc<dyn Session>,
         deadline: Option<Duration>,
+        force_native: bool,
     ) -> TransportResult<Option<TransportError>> {
-        match self.close(Arc::clone(&session), deadline) {
+        match session.close_for_rebuild(deadline, force_native) {
             Ok(()) => Ok(None),
             Err(error) if session.retired() => Ok(Some(error)),
             Err(error) => Err(error),
@@ -355,7 +364,7 @@ pub(crate) struct ZenohSession {
 }
 
 impl ZenohSession {
-    pub(crate) fn close_native(&self, end: Instant) -> TransportResult<()> {
+    fn start_native_close(&self, end: Instant) -> TransportResult<()> {
         use zenoh::Wait;
 
         let mut close = crate::deadline::lock_before(&self.native_close, end)?;
@@ -374,6 +383,12 @@ impl ZenohSession {
                 .map_err(|error| TransportError::Native(error.to_string()))?;
             *close = NativeClose::Pending(completion);
         }
+        Ok(())
+    }
+
+    pub(crate) fn close_native(&self, end: Instant) -> TransportResult<()> {
+        self.start_native_close(end)?;
+        let mut close = crate::deadline::lock_before(&self.native_close, end)?;
         let result = match &*close {
             NativeClose::Ready => unreachable!("native close worker has started"),
             NativeClose::Complete(result) => return result.clone(),
