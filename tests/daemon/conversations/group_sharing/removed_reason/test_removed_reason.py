@@ -18,7 +18,7 @@ from mobe.core.app.application.messaging.subscription import _SubscriptionMixin
 from mobe.core.app.composition.conversations import OwnerHomePlacement
 from mobe.core.domain.messaging.conversations.groups import EVENT_MEMBER_LEFT, SystemEvent
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
-from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError
 from tests.daemon.conversations.group_messages.group_message_support import send
 from tests.daemon.conversations.group_sharing.test_group_peer import _pair
@@ -167,7 +167,7 @@ def test_online_remove_returns_reason_and_notifies(pair):
             frame = groups.next_frame(within(5))
             assert frame is not None and frame["result"]["type"] == "groups"
             notice = history.next_frame(within(2))
-            assert notice is not None and notice["result"]["type"] in {"reset", "history"}
+            assert notice is None and history._closed
 
     for call in (
         lambda: _history(pair),

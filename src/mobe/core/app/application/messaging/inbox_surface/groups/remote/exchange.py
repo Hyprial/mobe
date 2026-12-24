@@ -295,10 +295,12 @@ class GroupExchange:
                 return False
             with self.facts:
                 accepted = removal.accept_removed(self.app, route, cid, data)
-                if accepted:
-                    with self.lock:
-                        self.views.pop(cid, None)
-            if accepted:
+                with self.lock:
+                    old = self.views.get(cid)
+                    gone = accepted is not False and old is not None and old[1].pin == route.pin
+                    if gone:
+                        del self.views[cid]
+            if accepted or gone:
                 notify_history(self.app, cid, reset=True, membership=True)
                 if (hub := getattr(self.app, "_subscriptions", None)) is not None:
                     hub.groups_changed()
