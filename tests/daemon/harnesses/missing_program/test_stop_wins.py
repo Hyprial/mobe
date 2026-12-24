@@ -43,6 +43,8 @@ def dormant(app, lifecycle_host, pinned_binary, monkeypatch):
     launched = []
 
     def launch(spec):
+        if getattr(app, "_launch_overloaded", False):
+            raise RuntimeError("overloaded")
         launched.append(spec)
         return _Process()
 
@@ -162,3 +164,12 @@ def test_a_stop_wins_over_the_start_of_a_program_that_ended(app, interactive_mem
     assert len(supervisor.launches) == 1
     assert app.desired_state.load().harnesses == ()
     assert "startupFailure" not in _listed(app)
+
+
+def test_a_message_after_a_wake_that_failed_for_another_reason_tries_again(app, dormant, monkeypatch):
+    _miss_the_program(app, monkeypatch)
+    app._launch_overloaded = True
+    assert not _wake(app)
+    app._launch_overloaded = False
+    assert _wake(app)
+    assert len(dormant) == 1
