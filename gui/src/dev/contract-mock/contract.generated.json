@@ -9135,6 +9135,9 @@
             "conversationId": "c.conversationoneaaaaaaaaaaa"
           },
           {
+            "conversationId": "c.interruptedconversationaaa"
+          },
+          {
             "conversationId": "c.privateconversationaaaaaaa"
           },
           {
@@ -9313,6 +9316,49 @@
           "name": "malformed-conversation-id",
           "params": {
             "conversationId": "not-a-cell"
+          }
+        },
+        {
+          "description": "an Agent was interrupted in the operator's message, which has one reaction",
+          "kind": "success",
+          "name": "message-states",
+          "params": {
+            "conversationId": "c.interruptedconversationaaa"
+          },
+          "result": {
+            "conversationId": "c.interruptedconversationaaa",
+            "entries": [
+              {
+                "conversationId": "dc.interrupted-conversation",
+                "createdAtMs": 1790000000000,
+                "from": "user:alice",
+                "intent": "request",
+                "kind": "message",
+                "message": "演示消息，请确认收到。",
+                "messageClass": "interaction",
+                "messageId": "interrupted-message-1",
+                "origin": {},
+                "reactions": [
+                  {
+                    "by": "agent:alice:node:worker",
+                    "label": "like"
+                  }
+                ],
+                "states": [
+                  {
+                    "agent": "agent:alice:node:worker",
+                    "reason": "agent-stopped",
+                    "state": "interrupted"
+                  }
+                ],
+                "to": "agent:alice:node:worker"
+              }
+            ],
+            "legacyConversationId": "dc.interrupted-conversation",
+            "nextCursor": null,
+            "ok": true,
+            "pageCompleteness": "complete",
+            "recordAvailable": true
           }
         },
         {

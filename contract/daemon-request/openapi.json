@@ -40786,6 +40786,13 @@
                     "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
                   }
                 },
+                "message-states": {
+                  "description": "an Agent was interrupted in the operator's message, which has one reaction",
+                  "summary": "message-states",
+                  "value": {
+                    "conversationId": "c.interruptedconversationaaa"
+                  }
+                },
                 "one-message": {
                   "description": "one page of the owner's conversation cell",
                   "summary": "one-message",
@@ -40822,6 +40829,9 @@
                   },
                   {
                     "conversationId": "c.conversationoneaaaaaaaaaaa"
+                  },
+                  {
+                    "conversationId": "c.interruptedconversationaaa"
                   },
                   {
                     "conversationId": "c.privateconversationaaaaaaa"
@@ -40957,6 +40967,41 @@
                       "conversationId": "c.conversationoneaaaaaaaaaaa",
                       "entries": [],
                       "legacyConversationId": null,
+                      "nextCursor": null,
+                      "ok": true,
+                      "pageCompleteness": "complete",
+                      "recordAvailable": true
+                    },
+                    {
+                      "conversationId": "c.interruptedconversationaaa",
+                      "entries": [
+                        {
+                          "conversationId": "dc.interrupted-conversation",
+                          "createdAtMs": 1790000000000,
+                          "from": "user:alice",
+                          "intent": "request",
+                          "kind": "message",
+                          "message": "演示消息，请确认收到。",
+                          "messageClass": "interaction",
+                          "messageId": "interrupted-message-1",
+                          "origin": {},
+                          "reactions": [
+                            {
+                              "by": "agent:alice:node:worker",
+                              "label": "like"
+                            }
+                          ],
+                          "states": [
+                            {
+                              "agent": "agent:alice:node:worker",
+                              "reason": "agent-stopped",
+                              "state": "interrupted"
+                            }
+                          ],
+                          "to": "agent:alice:node:worker"
+                        }
+                      ],
+                      "legacyConversationId": "dc.interrupted-conversation",
                       "nextCursor": null,
                       "ok": true,
                       "pageCompleteness": "complete",
@@ -41355,6 +41400,33 @@
                             "minLength": 1,
                             "type": "string"
                           },
+                          "reactions": {
+                            "description": "Reactions to a message in a conversation file, omitted when there are none.",
+                            "items": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "by": {
+                                  "description": "Address of the person or Agent who reacted.",
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "label": {
+                                  "enum": [
+                                    "like",
+                                    "heart",
+                                    "smile",
+                                    "check"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "label",
+                                "by"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
                           "replyTo": {
                             "additionalProperties": false,
                             "description": "Group entries only: the group message this one answers.",
@@ -41379,6 +41451,42 @@
                               "excerpt"
                             ],
                             "type": "object"
+                          },
+                          "states": {
+                            "description": "How far the message is: one item for the other end of a private conversation, or in a group one for each Agent it mentions. Present only for a message in a conversation file; omitted otherwise.",
+                            "items": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "agent": {
+                                  "description": "Address of the Agent this state is about, omitted for a person.",
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "reason": {
+                                  "description": "Why: offline, peer-upgrade or roster-unreadable for waiting; agent-stopped, agent-failed or mobe-restarted for interrupted; no-agent or not-member for undeliverable. Another device may write other reasons.",
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "state": {
+                                  "enum": [
+                                    "saved",
+                                    "waiting",
+                                    "delivered",
+                                    "working",
+                                    "replied",
+                                    "handled",
+                                    "read",
+                                    "interrupted",
+                                    "undeliverable"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "state"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
                           },
                           "system": {
                             "additionalProperties": false,
@@ -41942,6 +42050,49 @@
             "name": "malformed-conversation-id",
             "params": {
               "conversationId": "not-a-cell"
+            }
+          },
+          {
+            "description": "an Agent was interrupted in the operator's message, which has one reaction",
+            "kind": "success",
+            "name": "message-states",
+            "params": {
+              "conversationId": "c.interruptedconversationaaa"
+            },
+            "result": {
+              "conversationId": "c.interruptedconversationaaa",
+              "entries": [
+                {
+                  "conversationId": "dc.interrupted-conversation",
+                  "createdAtMs": 1790000000000,
+                  "from": "user:alice",
+                  "intent": "request",
+                  "kind": "message",
+                  "message": "演示消息，请确认收到。",
+                  "messageClass": "interaction",
+                  "messageId": "interrupted-message-1",
+                  "origin": {},
+                  "reactions": [
+                    {
+                      "by": "agent:alice:node:worker",
+                      "label": "like"
+                    }
+                  ],
+                  "states": [
+                    {
+                      "agent": "agent:alice:node:worker",
+                      "reason": "agent-stopped",
+                      "state": "interrupted"
+                    }
+                  ],
+                  "to": "agent:alice:node:worker"
+                }
+              ],
+              "legacyConversationId": "dc.interrupted-conversation",
+              "nextCursor": null,
+              "ok": true,
+              "pageCompleteness": "complete",
+              "recordAvailable": true
             }
           },
           {
@@ -155228,6 +155379,33 @@
                   "minLength": 1,
                   "type": "string"
                 },
+                "reactions": {
+                  "description": "Reactions to a message in a conversation file, omitted when there are none.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "by": {
+                        "description": "Address of the person or Agent who reacted.",
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "label": {
+                        "enum": [
+                          "like",
+                          "heart",
+                          "smile",
+                          "check"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "label",
+                      "by"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "replyTo": {
                   "additionalProperties": false,
                   "description": "Group entries only: the group message this one answers.",
@@ -155252,6 +155430,42 @@
                     "excerpt"
                   ],
                   "type": "object"
+                },
+                "states": {
+                  "description": "How far the message is: one item for the other end of a private conversation, or in a group one for each Agent it mentions. Present only for a message in a conversation file; omitted otherwise.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "agent": {
+                        "description": "Address of the Agent this state is about, omitted for a person.",
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "reason": {
+                        "description": "Why: offline, peer-upgrade or roster-unreadable for waiting; agent-stopped, agent-failed or mobe-restarted for interrupted; no-agent or not-member for undeliverable. Another device may write other reasons.",
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "state": {
+                        "enum": [
+                          "saved",
+                          "waiting",
+                          "delivered",
+                          "working",
+                          "replied",
+                          "handled",
+                          "read",
+                          "interrupted",
+                          "undeliverable"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "state"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
                 },
                 "system": {
                   "additionalProperties": false,
@@ -155503,6 +155717,49 @@
           "name": "malformed-conversation-id",
           "params": {
             "conversationId": "not-a-cell"
+          }
+        },
+        {
+          "description": "an Agent was interrupted in the operator's message, which has one reaction",
+          "kind": "success",
+          "name": "message-states",
+          "params": {
+            "conversationId": "c.interruptedconversationaaa"
+          },
+          "result": {
+            "conversationId": "c.interruptedconversationaaa",
+            "entries": [
+              {
+                "conversationId": "dc.interrupted-conversation",
+                "createdAtMs": 1790000000000,
+                "from": "user:alice",
+                "intent": "request",
+                "kind": "message",
+                "message": "演示消息，请确认收到。",
+                "messageClass": "interaction",
+                "messageId": "interrupted-message-1",
+                "origin": {},
+                "reactions": [
+                  {
+                    "by": "agent:alice:node:worker",
+                    "label": "like"
+                  }
+                ],
+                "states": [
+                  {
+                    "agent": "agent:alice:node:worker",
+                    "reason": "agent-stopped",
+                    "state": "interrupted"
+                  }
+                ],
+                "to": "agent:alice:node:worker"
+              }
+            ],
+            "legacyConversationId": "dc.interrupted-conversation",
+            "nextCursor": null,
+            "ok": true,
+            "pageCompleteness": "complete",
+            "recordAvailable": true
           }
         },
         {
