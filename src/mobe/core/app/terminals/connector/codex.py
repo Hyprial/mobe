@@ -197,7 +197,7 @@ class CodexMemberProcess(MemberProcess):
                     'defer': TerminalEvidence.UNKNOWN, 'relaunch': TerminalEvidence.HOST_LOST}
         return pair, evidence[pair.action]
 
-    def _observed(self):
+    def _listed_evidence(self):
         return self._read_pair()[1]
 
     def _stop_observed(self, *, ended_only=False):

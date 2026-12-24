@@ -1,12 +1,13 @@
 """Compose the private terminal host with the daemon's durable member launch rows."""
 
+from dataclasses import replace
 from hashlib import sha256
 import json
 from threading import Lock
 
 from mobe.core.runtime.harness import reconcile_snapshot
 from mobe.core.runtime.ports import MemberTerminalKey
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.kernel import DaemonRequestError, ipc_errors, process_exited_unreaped
 
 from . import HcTransportError, PrivateCoreSupervisor, load_bundled_hc_lock, terminal_errors
 from .supervisor.pair import observe_pair
@@ -46,6 +47,17 @@ def member_supervisor(app):
         return supervisor
 
 
+def unlisted_program_alive(supervisor, key, identities) -> bool:
+    """Whether a program the service does not list may still run; only a surely gone one has ended."""
+    from mobe.core.edge.api.mcp.channel.ownership import _OwnerProcessStatus, _owner_process_status
+
+    gone = (_OwnerProcessStatus.PID_MISSING, _OwnerProcessStatus.IDENTITY_MISMATCH)
+    rows = supervisor.member_roles_snapshot((key, replace(key, role="app-server"))) or ()
+    listed = {row.process_pid for row in rows}
+    return any(pid and pid not in listed and _owner_process_status(pid, marker or "") not in gone
+               and not process_exited_unreaped(pid, marker or "") for pid, marker in identities)
+
+
 def revive_terminal_service(app, spec, refusal=DaemonRequestError, text=_NOT_STOPPED) -> None:
     """Before a stop, start the terminal service once; refuse, keeping the record, if it still cannot be read."""
     supervisor = getattr(app, "_member_terminal_supervisor", None)
@@ -58,8 +70,9 @@ def revive_terminal_service(app, spec, refusal=DaemonRequestError, text=_NOT_STO
     try:
         if supervisor.member_snapshot(key) is None:
             supervisor.ensure_running()
-            if supervisor.member_snapshot(key) is None:
-                raise RuntimeError("Cannot verify member terminal")
+        if supervisor.member_snapshot(key) is None or unlisted_program_alive(
+                supervisor, key, ((status.pid, status.identity_marker),)):
+            raise RuntimeError("Cannot verify member terminal")
     except Exception as error:
         app._log("warn", "daemon", "member.terminal.restart_failed", member=member, error=str(error))
         raise refusal(ipc_errors.HARNESS_IO_FAILED, text) from error
