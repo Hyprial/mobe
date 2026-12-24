@@ -28,6 +28,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import tomllib
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -304,21 +305,50 @@ class TerminalProviderUnsupported(ModelProviderError):
     permanent_start_failure = True
 
 
+def _claude_sign_in_step(spec: HarnessLaunchSpec, *, model_in_args: bool) -> str:
+    """How to go back to Claude's own sign-in: only named values replace the saved ones."""
+
+    name = shlex.quote(spec.name)
+    member = f" --member {shlex.quote(spec.member)}" if spec.member not in (None, spec.name) else ""
+    saved = (
+        f" If the model is in the saved start arguments of this Agent, run 'mobe agent args clear {name} claude' first."
+        if model_in_args else ""
+    )
+    return (
+        " To use Claude's own sign-in instead, run "
+        f"'mobe agent start {name}{member} --harness claude --provider anthropic --model sonnet'; "
+        f"this also replaces the provider and model saved on the Agent.{saved}"
+    )
+
+
 def require_terminal_provider(
     spec: HarnessLaunchSpec, *, stored_provider: str | None = None, stored_model: str | None = None
 ) -> None:
-    """Refuse a terminal Claude whose provider it cannot use; what *spec* names wins over what is stored."""
+    """Refuse a provider the terminal program cannot use; what *spec* names wins over what is stored.
 
-    if spec.harness != "claude" or spec.headless or spec.model_binding is not None:
+    agy has no value that means its own sign-in, so only a named provider is refused there.
+    """
+
+    if spec.headless:
+        return
+    if spec.harness == "agy" and spec.model_provider is not None:
+        raise TerminalProviderUnsupported(
+            f"agy in a terminal uses only its own sign-in, so it cannot use provider {spec.model_provider!r}. "
+            "Start the Agent again without --provider and --model. If agy is not signed in, run "
+            f"'mobe agent provider login agy --actor {shlex.quote(spec.name)}' first."
+        )
+    if spec.harness != "claude" or spec.model_binding is not None:
         return
     provider = spec.model_provider or _extract_option_value(spec.args, "--provider") or stored_provider
-    model = spec.model or _extract_option_value(spec.args, "--model") or stored_model
+    model_in_args = _extract_option_value(spec.args, "--model")
+    model = spec.model or model_in_args or stored_model
+    sign_in = _claude_sign_in_step(spec, model_in_args=(model_in_args or "").startswith("deepseek-"))
     if provider == DEEPSEEK_PROVIDER or (model or "").startswith("deepseek-"):
-        raise TerminalProviderUnsupported(_DEEPSEEK_WITHOUT_KEY)
+        raise TerminalProviderUnsupported(_DEEPSEEK_WITHOUT_KEY + sign_in)
     if provider not in {None, "anthropic", "claude"}:
         raise TerminalProviderUnsupported(
             f"Claude in a terminal cannot use provider {provider!r}. Choose a Magpie model for this Agent, "
-            "then start it again without --provider and --model."
+            f"then start it again without --provider and --model.{sign_in}"
         )
 
 

@@ -79,6 +79,7 @@ from mobe.core.edge.adapters.harness.agy.native_env import (
     AGY_OAUTH_TOKEN_FILENAME,
     sync_agy_oauth_token,
 )
+from mobe.core.runtime.ports.interface import require_terminal_provider
 from mobe.kernel import (
     HarnessLaunchSpec,
     PrivateAccessUnsupported,
@@ -366,8 +367,7 @@ def prepare_agy_terminal(
     """Validate everything, then write the member's sign-in copy, trust and tool config."""
     if spec.harness != "agy" or spec.headless or not actor or not session_ref:
         raise ValueError("agy terminal requires a matching interactive member")
-    if spec.model_provider is not None:
-        raise ValueError("an agy terminal member supports native sign-in only")
+    require_terminal_provider(spec)
     options = _options(spec)
     server = _tool_server(mcp_server)
     executable, cwd, home, native_root = map(_absolute, (executable, cwd, home, native_root))

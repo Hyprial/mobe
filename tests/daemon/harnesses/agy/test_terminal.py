@@ -11,7 +11,7 @@ import pytest
 
 from mobe.core.edge.adapters.harness.agy import terminal
 from mobe.core.edge.adapters.harness.agy.terminal import list_agy_conversations, prepare_agy_terminal
-from mobe.kernel import HarnessLaunchSpec
+from mobe.kernel import DaemonRequestError, HarnessLaunchSpec
 
 CONVERSATION = "055a398f-db14-4c5f-abbb-1bf03f8120a7"
 OTHER = "9d1c2b3a-0000-4000-8000-000000000001"
@@ -238,8 +238,15 @@ def test_model_and_effort_must_agree_with_the_stored_arguments(
 
 @pytest.mark.parametrize("provider", ["google", "openai"])
 def test_provider_keys_never_reach_a_terminal(tmp_path: Path, provider: str) -> None:
-    with pytest.raises(ValueError, match="native sign-in"):
+    with pytest.raises(DaemonRequestError) as refused:
         _prepare(tmp_path, _spec(model_provider=provider))
+
+    text = str(refused.value)
+    assert refused.value.code == "INTERACTIVE_PROVIDER_UNSUPPORTED" and f"provider {provider!r}" in text
+    assert "without --provider and --model" in text and "Magpie" not in text
+    assert "mobe agent provider login agy --actor reviewer" in text
+    assert not (tmp_path / "home" / ".gemini").exists()
+    _prepare(tmp_path)
 
 
 @pytest.mark.parametrize("options", [{"headless": True}, {"harness": "claude"}])
