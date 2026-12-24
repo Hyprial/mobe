@@ -12,14 +12,18 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import pytest
 
 from mobe.core.app.processes.supervisor import ManagedHarnessRuntime
+from mobe.core.runtime.harness.actor.behaviors import process_events
+from mobe.core.runtime.ports import HarnessDelivery
 from mobe.kernel import HarnessLaunchSpec, ipc_errors
 from tests.daemon.application.restore.test_daemon_restore_settlement import (
     _StubDesiredState,
 )
+from tests.daemon.harnesses.actors.authority.support import _envelope
 
 _BATCH = "restore-after-boot"
 _WAIT = 10.0
@@ -35,10 +39,31 @@ class _Process:
         self.running = False
 
 
+class _ReadingProcess(_Process):
+    """A process that takes messages."""
+
+    dispatch_ready = True
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.received: list[HarnessDelivery] = []
+
+    def enqueue(self, delivery: HarnessDelivery) -> bool:
+        self.received.append(delivery)
+        return True
+
+    def drain_results(self, limit: int | None = None) -> tuple[object, ...]:
+        return ()
+
+    def interrupt(self, delivery_id: str, *, timeout: float = 1.0) -> bool:
+        return True
+
+
 class _Launcher:
     """Named targets block until the test releases them; the rest return."""
 
-    def __init__(self, *blocked: str) -> None:
+    def __init__(self, *blocked: str, process: type[_Process] = _Process) -> None:
+        self.process = process
         self.gates = {name: threading.Event() for name in blocked}
         self.broken: set[str] = set()
         self.calls: Counter[str] = Counter()
@@ -51,7 +76,7 @@ class _Launcher:
             gate.wait()
         if spec.name in self.broken:
             raise RuntimeError(f"{spec.name} refuses to start")
-        process = _Process()
+        process = self.process()
         self.processes.setdefault(spec.name, []).append(process)
         return process
 
@@ -477,3 +502,112 @@ def test_removing_a_target_while_its_failure_is_written_keeps_the_batch(fleet) -
     held.release("b")
 
     assert held.summary() == (2, 1, 1, 0)
+
+
+class _StartTimers:
+    """Stands in for the start timers; ``pass_seconds`` is their clock."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.running: list[_StartTimers._Timer] = []
+
+    class _Timer:
+        def __init__(self, clock: _StartTimers, seconds: float, elapsed: Callable[[], None]) -> None:
+            self.clock, self.seconds, self.elapsed = clock, seconds, elapsed
+            self.daemon = False
+
+        def start(self) -> None:
+            self.due = self.clock.now + self.seconds
+            self.clock.running.append(self)
+
+        def cancel(self) -> None:
+            if self in self.clock.running:
+                self.clock.running.remove(self)
+
+    def timer(self, seconds: float, elapsed: Callable[[], None]) -> _Timer:
+        return self._Timer(self, seconds, elapsed)
+
+    def pass_seconds(self, seconds: float) -> None:
+        self.now += seconds
+        for timer in [item for item in self.running if item.due <= self.now]:
+            timer.cancel()
+            timer.elapsed()
+
+
+@pytest.fixture
+def start_timers(monkeypatch) -> _StartTimers:
+    timers = _StartTimers()
+    monkeypatch.setattr(process_events, "threading", SimpleNamespace(Timer=timers.timer))
+    return timers
+
+
+@pytest.mark.parametrize("seconds", [61, 179])
+def test_a_restored_agent_that_needs_more_than_a_minute_comes_back(
+    fleet, start_timers, seconds
+) -> None:
+    held = fleet(_Launcher("a"))
+    held.register("a")
+    held.release("a")
+    _eventually(lambda: start_timers.running, "restore start timer")
+
+    start_timers.pass_seconds(seconds)
+    held.facade.reconcile()
+    assert held.row("a")["starting"]
+    held.launcher.gates["a"].set()
+
+    assert held.summary() == (1, 1, 0, 0)
+    assert (held.launcher.calls["a"], held.launcher.live("a")) == (1, 1)
+
+
+def test_a_restored_agent_fails_after_three_minutes_and_is_not_tried_again(
+    fleet, start_timers
+) -> None:
+    held = fleet(_Launcher("a"))
+    held.register("a")
+    held.release("a")
+    _eventually(lambda: start_timers.running, "restore start timer")
+
+    start_timers.pass_seconds(180)
+
+    assert held.summary() == (1, 0, 1, 0)
+    row = held.row("a")
+    assert row["state"] == "failed"
+    assert "did not complete within 180s" in str(row)
+    held.launcher.gates["a"].set()
+    _eventually(lambda: not held.facade._actor._start_inflight, "start custody release")
+    held.facade.reconcile()
+    assert (held.launcher.calls["a"], held.launcher.live("a")) == (1, 0)
+
+
+def test_one_stuck_restore_leaves_the_others_running_and_reading(
+    fleet, start_timers
+) -> None:
+    others = tuple(f"o{number}" for number in range(6))
+    held = fleet(_Launcher("slow", process=_ReadingProcess), start_max_workers=4)
+    held.register("slow", *others)
+    held.release("slow")
+    _eventually(lambda: start_timers.running, "restore start timer")
+    start_timers.pass_seconds(100)
+
+    held.release(*others)
+
+    _eventually(lambda: all(map(held.running, others)), "the other Agents")
+    for name in others:
+        message = HarnessDelivery(f"to-{name}", "conversation", "sender", name, "hello")
+        assert held.runtime.dispatch(_envelope(message, member=name))
+        assert held.launcher.processes[name][0].received == [message]
+    assert start_timers.now == 100
+    assert held.row("slow")["starting"]
+
+
+def test_a_start_by_hand_still_fails_after_one_minute(fleet, start_timers) -> None:
+    held = fleet(_Launcher("a"))
+    with ThreadPoolExecutor(1) as caller:
+        started = caller.submit(held.facade.start, _spec("a"))
+        _eventually(lambda: start_timers.running, "start timer")
+        start_timers.pass_seconds(60)
+        try:
+            with pytest.raises(TimeoutError, match="did not complete within 60s"):
+                started.result(_WAIT)
+        finally:
+            held.launcher.gates["a"].set()
