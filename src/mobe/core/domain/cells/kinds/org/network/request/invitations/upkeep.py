@@ -232,18 +232,25 @@ def registered_address(app: Any, space_id: str) -> str | None:
 def still_named(app: Any, space_id: str, mailbox_id: str) -> bool:
     """Whether the registry or the directory of an active organization names the mailbox.
 
-    Raise when either cannot be read. The registry is asked with no lock held.
+    Raise when either cannot be read. The registry is asked with no lock held,
+    so the organization may be deleted meanwhile; its state is read again.
     """
 
     from ...directory import space_state_details
     from ..policy import published_mailbox
 
     fs = app._orgfs_runtime.facade
-    if all(space.space_id != space_id for space in fs.spaces()):
-        return False
-    if space_state_details(fs, space_id, org=space_id)[0] not in {"active", "legacy-active"}:
+
+    def active() -> bool:
+        return any(space.space_id == space_id for space in fs.spaces()) and (
+            space_state_details(fs, space_id, org=space_id)[0] in {"active", "legacy-active"}
+        )
+
+    if not active():
         return False
     registered = registered_address(app, space_id)
+    if not active():
+        return False
     if registered is not None and decode_address_v2(registered).mailbox_id == mailbox_id:
         return True
     published = published_mailbox(fs, space_id)
