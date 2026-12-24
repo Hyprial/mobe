@@ -1,8 +1,10 @@
 # Decision record (switch-off replica activation, 2026-12-24):
 # - With acceptRequests off, an existing replica needs no request mailbox to
-#   activate. Only the refusals that concern the mailbox itself are tolerated:
-#   no free mailbox, rate limit, mailbox service unavailable. Identity and
-#   tailnet authority failures still raise. Background backfill retries the
+#   activate. Once authority reconciliation succeeded, no failure of the
+#   mailbox or its published address fails the activation: creation, server key,
+#   mailbox reference and registry address are logged and left for later.
+#   An identity conflict and a changed login still raise, and so do the policy
+#   update and reconciliation themselves. Background backfill retries the
 #   mailbox of an organization that has published none.
 """Use the authenticated creator session to publish this device's v2 mailbox."""
 
@@ -10,7 +12,7 @@ from dataclasses import dataclass
 import time
 
 from mobe.core.runtime.ports import AuthoritySeed, Op, Scope, TailnetError
-from mobe.identity import directory_owner_principal
+from mobe.identity import OrgRegistryError, directory_owner_principal
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 from . import AUTO, read_policy, template_policy, update_policy
@@ -26,11 +28,7 @@ from ..request.policy import (
     read_accept_requests,
 )
 
-_DEFERRABLE_MAILBOX_CODES = frozenset({
-    ipc_errors.ORG_MAILBOX_LIMIT_REACHED,
-    ipc_errors.RATE_LIMITED,
-    ipc_errors.SERVICE_UNAVAILABLE,
-})
+_IDENTITY_CODES = frozenset({ipc_errors.IDENTITY_CONFLICT, "PRINCIPAL_MISMATCH", "NOT_LOGGED_IN"})
 
 
 @dataclass(frozen=True)
@@ -87,13 +85,33 @@ def activate_authority(admission, registry, record, principal, replica) -> bool:
         else:
             update_policy(service._fs, acl.space_id, add=service._node_id)
             service.reconcile_authorities(org)
-        plan = RequestPolicyPlan(org, root, root, "active", None, None, None, "ensure")
         try:
+            plan = RequestPolicyPlan(org, root, root, "active", None, None, None, "ensure")
             issuer, mailbox = execute_mailbox_create(service, plan)
-        except OrgNetworkError as error:
+            address = OrgAddressV2(root, issuer, mailbox, authority_server_public(service, root))
+            if admission.principal() != principal:
+                raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "The login changed.")
+            if replica is None:
+                pending = waiting(app).get(root)
+                if pending is None or (pending.address, pending.principal) != (address, principal):
+                    pending = WaitingAuthority(org, address, principal, started_at_ms=int(time.time() * 1000))
+                app._org_waiting_authorities = {**waiting(app), root: pending}
+            else:
+                commit_request_policy_set(service, org, None, issuer=issuer, mailbox_id=mailbox)
+            notify_request_policy_enabled(service, org, root)
+            locator = encode_address_v2(address)
+            if locator != record.join_address:
+                if replica is not None and record.join_address:
+                    admission._previous_routes = {
+                        **getattr(admission, "_previous_routes", {}), root: record.join_address,
+                    }
+                registry.set_join_address(root, locator)
+            app._log("info", "org", "org.authority.active", orgId=root, waitingForSync=replica is None)
+            return True
+        except (TailnetError, OrgNetworkError, OrgRegistryError) as error:
             if (
                 replica is None
-                or error.code not in _DEFERRABLE_MAILBOX_CODES
+                or error.code in _IDENTITY_CODES
                 or read_accept_requests(service._fs, root)
             ):
                 raise
@@ -101,25 +119,5 @@ def activate_authority(admission, registry, record, principal, replica) -> bool:
                 raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "The login changed.") from None
             app._log("info", "org", "org.authority.mailbox_later", orgId=root, code=error.code)
             return True
-        address = OrgAddressV2(root, issuer, mailbox, authority_server_public(service, root))
-        if admission.principal() != principal:
-            raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "The login changed.")
-        if replica is None:
-            pending = waiting(app).get(root)
-            if pending is None or (pending.address, pending.principal) != (address, principal):
-                pending = WaitingAuthority(org, address, principal, started_at_ms=int(time.time() * 1000))
-            app._org_waiting_authorities = {**waiting(app), root: pending}
-        else:
-            commit_request_policy_set(service, org, None, issuer=issuer, mailbox_id=mailbox)
-        notify_request_policy_enabled(service, org, root)
-        locator = encode_address_v2(address)
-        if locator != record.join_address:
-            if replica is not None and record.join_address:
-                admission._previous_routes = {
-                    **getattr(admission, "_previous_routes", {}), root: record.join_address,
-                }
-            registry.set_join_address(root, locator)
-        app._log("info", "org", "org.authority.active", orgId=root, waitingForSync=replica is None)
-        return True
     except (TailnetError, OrgNetworkError) as error:
         raise DaemonRequestError(error.code, str(error)) from error
