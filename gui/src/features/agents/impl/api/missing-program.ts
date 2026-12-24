@@ -1,8 +1,9 @@
 /**
- * The GUI's words for `HARNESS_BINARY_MISSING`, used for a start by hand and for `startupFailure` alike. The program
- * name is the one the caller already holds (the harness it asked to start, or the row's harness): the daemon message
- * is replaced on its way over HTTP and is never read. The address is the `tool-<name>` help link of the entry
- * document. Nothing retries after an install, so the text says to start by hand.
+ * The GUI's words for `HARNESS_BINARY_MISSING`, used for a start by hand and for `startupFailure` alike. For a start
+ * by hand the program name is the harness the caller asked for, because the daemon message is replaced on its way over
+ * HTTP. Row data is not replaced, so a row takes the name from the first word of the recorded message: the refused
+ * member may run a program other than the Agent's preferred or last one, and both may be empty. The address is the
+ * `tool-<name>` help link of the entry document. Nothing retries after an install, so the text says to start by hand.
  */
 export function missingProgramText(harness: unknown): string {
   const name = typeof harness === 'string' && ['claude', 'codex', 'pi', 'agy'].includes(harness) ? harness : null;

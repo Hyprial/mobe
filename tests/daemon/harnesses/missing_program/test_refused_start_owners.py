@@ -7,14 +7,22 @@ keys a terminal must not get.
 import os
 import shutil
 import time
+from uuid import uuid4
 from functools import partial
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.app.composition.cells.wiring import cell_runtime
+from mobe.core.app.terminals import members
+from mobe.core.app.terminals.connector import MemberTerminalConnector
 from mobe.core.app.terminals.members import restore_member, start_ended_member
+from mobe.core.runtime.harness import HarnessLauncher
+from mobe.core.runtime.harness.worker_channel import build_worker_channel
 from mobe.core.app.terminals.notices import AgentNotices
 from mobe.core.domain.pac.contracts.restore import PacRestoreFacts
+from mobe.core.runtime.ports import TerminalEvidence
 from mobe.kernel import DaemonRequestError, HarnessLaunchSpec, ipc_errors
 from tests.daemon.ipc.contracts.agent.inventory.conftest import (
     app as app,
@@ -26,7 +34,14 @@ from tests.daemon.ipc.contracts.agent.inventory.handover_window.test_message_sta
 from tests.daemon.ipc.contracts.agent.inventory.handover_window.test_shelve_release_window import (
     interactive_member as interactive_member,
 )
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 from tests.daemon.harnesses.actors.authority.support import _Process, _wait_for
+from tests.daemon.harnesses.interactive.claude_connector.test_production import Supervisor
+from tests.identity.agents.registry.entity.support import (
+    _close_test_applications as _close_test_applications,
+    application,
+)
 
 HOUR_MS = 60 * 60 * 1000
 
@@ -171,3 +186,65 @@ def test_the_row_never_names_the_program_of_another_member(app, interactive_memb
     record_refused_start(app, other, DaemonRequestError(ipc_errors.HARNESS_BINARY_MISSING, "codex was not found."))
     assert _journal_rows(app) == before + 1
     assert "startupFailure" not in _listed(app)
+
+
+@pytest.fixture
+def cell_terminal(tmp_path, monkeypatch, managed_lifecycle):
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: f"/fake/bin/{name}")
+    app = application(tmp_path / "daemon")
+    supervisor = Supervisor()
+    monkeypatch.setattr(members, "member_supervisor", lambda _: supervisor)
+    connector = MemberTerminalConnector(app, inbox=SimpleNamespace(has_pending_work=lambda _: False),
+                                        drain_member_turns=lambda: None, supervisor_for=members.member_supervisor)
+
+    def channel(spec):
+        return build_worker_channel(actor=app.agents.require(spec.name).uri, session_ref=str(uuid4()),
+                                    mobe_home=app.mobe_home, state_dir=app.state_dir)
+
+    launcher = HarnessLauncher(interactive_connectors={"claude": connector}, worker_channel_factory=channel,
+                               actor_host_fallback=standalone_actor_host_registry,
+                               python_delivery_gate=python_worker_delivery_gate,
+                               recorded_codex_versions=recorded_codex_versions)
+    with managed_lifecycle(app, launcher.start, automatic_restore_allowed=connector.automatic_restore_allowed):
+        try:
+            yield app, supervisor
+        finally:
+            connector.close()
+
+
+def test_added_entry_shows_why(cell_terminal, monkeypatch):
+    app, supervisor = cell_terminal
+    monkeypatch.setattr(app, "_require_resumable_session", lambda spec, session_ref: None)
+    app.agents.create("worker")
+    assert cell_runtime(app) is not None
+    cell = app.handle("agent.cell.get", {"name": "worker"}, _trusted_message_origin="ipc")["cell"]
+    updated = app.handle("agent.cell.update", {
+        "name": "worker", "expectedRevision": cell["revision"], "members": [{"ref": "harness", "role": "harness"}],
+        "params": {**cell["params"], "cell.entry": "harness", "cell.members": {"harness": {"kind": "claude"}}},
+    }, _trusted_message_origin="ipc")
+    assert updated["ok"], updated
+
+    def listed():
+        row, = [item for item in app.handle("agent.list", {})["agents"] if item["actor"] == "worker"]
+        return row
+
+    app.handle("agent.start", {"name": "worker", "member": "harness", "harness": "claude", "mode": "interactive"})
+    print("AGENT", {key: listed().get(key) for key in ("preferredHarness", "lastHarness", "cwd", "model", "provider")})
+    stored, = app.desired_state.load().harnesses
+    print("ROW", stored.member, stored.cwd, stored.status)
+    supervisor.rows = tuple(replace(item, evidence=TerminalEvidence.PROGRAM_ENDED) for item in supervisor.rows)
+
+    def stopped():
+        app._harnesses.reconcile()
+        return all(row.status == "stopped" for row in app.desired_state.load().harnesses)
+
+    _wait_for(stopped)
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None)
+    start_ended_member(app, app._agent_address("worker@harness", app.agents.require("worker").owner))
+    with app._lifecycle_manager._store._state_db.read() as db:
+        print("JOURNAL", db.execute("SELECT error_code, json_extract(request_json,'$.target.actor'), "
+                                    "json_extract(request_json,'$.target.harness.cwd') FROM lifecycle_operations "
+                                    "ORDER BY rowid DESC LIMIT 1").fetchone())
+    print("AFTER", {key: listed().get(key) for key in ("preferredHarness", "lastHarness", "cwd", "startupFailure")})
+    assert listed()["startupFailure"]["code"] == ipc_errors.HARNESS_BINARY_MISSING
+    assert listed()["startupFailure"]["message"].startswith("claude ")

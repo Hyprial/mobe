@@ -936,3 +936,12 @@ it('a missing runtime is named from the harness asked for, not from the replaced
   link.remove();
   expect(text).toContain('没找到 codex，请先安装：https://example.invalid/codex');
 });
+
+it('names the program of the refused member when the Agent has no preferred or last harness', async () => {
+  const { port } = portWith([{ ...AGENTS_LIST_ROW_NO_RUNSTATE[0], preferredHarness: null, lastHarness: null,
+    startupFailure: { operationId: 'failed-start', code: 'HARNESS_BINARY_MISSING',
+      message: 'codex was not found.', failedAtMs: 1 },
+  }]);
+  const [row] = await createAgentsApi(port).list();
+  expect(row.startupFailure?.message).toContain('没找到 codex，');
+});
