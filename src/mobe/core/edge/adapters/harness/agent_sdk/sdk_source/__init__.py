@@ -32,6 +32,11 @@ _UNMEASURED_SECONDS = 10.0
 _LOCK = threading.Lock()
 _FAILED: dict[str, package_source.PackageSourceChoice] = {}
 _CHOSEN: dict[str, tuple[package_source.PackageSourceChoice, float]] = {}
+_FAILED_AT: dict[tuple[str, str], float] = {}
+
+COMMAND_FIRST = "请先在"
+START_AGAIN = "下次启动会换用另一个下载源，请再启动一次；或者先在"
+CHECK_NETWORK = "官方源和镜像现在都用不了或太慢，请先检查网络，再在"
 
 
 def _with_index(command: tuple[str, ...], index_url: str | None) -> tuple[str, ...]:
@@ -98,6 +103,16 @@ def _choose(
         _LOCK.release()
 
 
+def _without_measuring(command: tuple[str, ...]) -> tuple[str, ...]:
+    """``command`` with the recent choice, which costs no time; the official source without one."""
+
+    cache = command[command.index(_CACHE) + 1]
+    recent, until = _CHOSEN.get(cache, (None, 0.0))
+    if recent is None or cache in _FAILED or time.monotonic() >= until:
+        return command
+    return _with_index(command, recent.index_url)
+
+
 async def choose_sdk_source(
     command: tuple[str, ...],
     *,
@@ -112,8 +127,10 @@ async def choose_sdk_source(
     leaves that thread behind; it ends by itself and its result stays valid.
     """
 
-    if _CACHE not in command or seconds <= 0 or _kept(env):
+    if _CACHE not in command or _kept(env):
         return command
+    if seconds <= 0:
+        return _without_measuring(command)
     found: concurrent.futures.Future[package_source.PackageSourceChoice | None] = concurrent.futures.Future()
     ends = time.monotonic() + seconds
 
@@ -134,7 +151,7 @@ async def choose_sdk_source(
         raise ConnectionError("Claude Agent SDK start is stopping")
     choice = found.result(timeout=0)
     if choice is None:
-        return command
+        return _without_measuring(command)
     if logger is not None:
         logger.info(
             "worker.sdk_source",
@@ -162,6 +179,7 @@ def note_failed_download(command: tuple[str, ...], env: Mapping[str, str]) -> No
     if _CACHE not in command or "--offline" in command or _kept(env):
         return
     cache, source = command[command.index(_CACHE) + 1], _source_of(command)
+    _FAILED_AT[cache, source.name] = time.monotonic()
     current = _CHOSEN.get(cache)
     if current is None or current[0].source == source:
         _FAILED[cache] = package_source.PackageSourceChoice(source, "used by a failed download")
@@ -181,3 +199,29 @@ def other_source(command: tuple[str, ...], env: Mapping[str, str]) -> tuple[str,
         return (*command[:at], *command[at + 2 :])
     mirrors = mirror_commands(command, env)
     return mirrors[0][1] if mirrors else None
+
+
+def after_failed_download(
+    command: tuple[str, ...], env: Mapping[str, str]
+) -> tuple[tuple[str, ...], str]:
+    """The download to offer the user after ``command`` failed, and what to say before it.
+
+    The next start changes the source only if the other one may work: not if it
+    failed as well lately, nor if the measurement before this download found no
+    usable source.
+    """
+
+    other = other_source(command, env)
+    if other is None:
+        return command, COMMAND_FIRST
+    cache, source = command[command.index(_CACHE) + 1], _source_of(other)
+    failed_at = _FAILED_AT.get((cache, source.name))
+    failed = failed_at is not None and time.monotonic() - failed_at < _CHOICE_SECONDS
+    chosen = _CHOSEN.get(cache)
+    unusable = (
+        source != package_source.OFFICIAL_SOURCE
+        and chosen is not None
+        and chosen[0].source == package_source.OFFICIAL_SOURCE
+        and not chosen[0].measured
+    )
+    return (command, CHECK_NETWORK) if failed or unusable else (other, START_AGAIN)

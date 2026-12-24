@@ -61,6 +61,7 @@ def rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(package_source, "MIRROR_SOURCES", (mirror,))
     monkeypatch.setattr(sdk_source, "_FAILED", {})
     monkeypatch.setattr(sdk_source, "_CHOSEN", {})
+    monkeypatch.setattr(sdk_source, "_FAILED_AT", {}, raising=False)
     built = ChoosingRig(tmp_path, index)
     built.mirror, built.asked = mirror, []
 
@@ -485,3 +486,54 @@ async def test_a_failure_reported_while_the_source_changes_is_dropped(rig, monke
     sdk_source.note_failed_download(command, env)
     assert DEFAULT in await sdk_source.choose_sdk_source(command, env=env, seconds=5, logger=None)
     assert sdk_source._FAILED == {}
+
+
+async def test_a_start_without_time_to_measure_uses_the_recent_choice(rig, monkeypatch) -> None:
+    await sdk_source.choose_sdk_source(rig.client().command, env=rig.environment("a1"), seconds=5, logger=None)
+    monkeypatch.setattr(sdk_cache, "OFFLINE_CHECK_SECONDS", 2 * sdk_cache._REAP_SECONDS)
+    second = rig.client("a2")
+    await _start(second)
+    assert second.command[second.command.index(DEFAULT) + 1] == rig.mirror.index_url
+    assert "--offline" not in second.command
+    assert len(rig.asked) == 1
+
+
+@pytest.mark.parametrize("why", ["failed", "old"])
+async def test_a_recent_choice_that_no_longer_holds_is_not_used_without_measuring(rig, monkeypatch, why) -> None:
+    command, env = rig.client().command, rig.environment("a1")
+    if why == "old":
+        monkeypatch.setattr(sdk_source, "_CHOICE_SECONDS", 0.0)
+    chosen = await sdk_source.choose_sdk_source(command, env=env, seconds=5, logger=None)
+    if why == "failed":
+        sdk_source.note_failed_download(chosen, env)
+    assert await sdk_source.choose_sdk_source(command, env=env, seconds=0, logger=None) == command
+
+
+NO_SOURCE = "没有启动。官方源和镜像现在都用不了或太慢，请先检查网络，再在"
+
+
+async def test_after_both_sources_failed_the_message_asks_to_check_the_network(rig) -> None:
+    texts = []
+    for _ in range(2):
+        client = rig.client()
+        client.command = await sdk_source.choose_sdk_source(client.command, env=client._env, seconds=5, logger=None)
+        client.downloads_sdk = True
+        texts.append((DEFAULT in client.command, client.missing_sdk()))
+    (first_mirror, first), (second_mirror, second) = texts
+    assert (first_mirror, second_mirror) == (True, False)
+    assert "下次启动会换用另一个下载源" in first
+    assert NO_SOURCE in second
+    assert "下次启动" not in second
+
+
+async def test_without_a_usable_source_the_message_does_not_promise_another_one(rig, monkeypatch) -> None:
+    monkeypatch.setattr(
+        package_source, "choose_package_source",
+        lambda environ, **options: package_source.PackageSourceChoice(package_source.OFFICIAL_SOURCE, "no source is available"),
+    )
+    client = rig.client()
+    client.command = await sdk_source.choose_sdk_source(client.command, env=client._env, seconds=5, logger=None)
+    client.downloads_sdk = True
+    text = client.missing_sdk()
+    assert NO_SOURCE in text
+    assert DEFAULT not in text

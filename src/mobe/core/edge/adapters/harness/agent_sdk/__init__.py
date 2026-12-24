@@ -73,7 +73,7 @@ from .launch_environment import _launch_runtime_context, _validate_runtime_conte
 from .missing_session import RECORD_NAME, claude_answered_missing, replace_session, transcript_is_absent
 from .readiness import observe_readiness, startup_stderr_tail
 from .sdk_cache import choose_sdk_cache, sdk_is_missing, sdk_not_downloaded_text, settled
-from .sdk_source import note_failed_download, other_source
+from .sdk_source import after_failed_download, note_failed_download
 
 # The turn-client seam predates the shared pump under these names; retain
 # them so existing composition and tests keep one import path.
@@ -446,10 +446,8 @@ class IsolatedAgentSdkClient:
         if not self.downloads_sdk or not sdk_is_missing(self.command, self._env):
             return None
         note_failed_download(self.command, self._env)
-        other = other_source(self.command, self._env)
-        self.missing_sdk_text = sdk_not_downloaded_text(
-            other or self.command, windows=self._job_owned, switches=other is not None
-        )
+        command, advice = after_failed_download(self.command, self._env)
+        self.missing_sdk_text = sdk_not_downloaded_text(command, windows=self._job_owned, advice=advice)
         return self.missing_sdk_text
 
     async def _spawn(

@@ -22,7 +22,7 @@ from contextlib import suppress
 from mobe.core.runtime.ports.interface import SdkNotDownloadedError
 from mobe.kernel import Logger, OwnedProcessGroup, hidden_subprocess_kwargs
 
-from .sdk_source import choose_sdk_source, mirror_commands
+from .sdk_source import COMMAND_FIRST, choose_sdk_source, mirror_commands
 
 OFFLINE_CHECK_SECONDS = 20.0
 _REAP_SECONDS = 1.0
@@ -124,7 +124,7 @@ async def choose_sdk_cache(
         ):
             source, command = name, candidate
             break
-    else:
+    if source == "network":
         command = await choose_sdk_source(
             command, env=env, seconds=checks_end - loop.time(), logger=logger,
             stopped=lambda: group.stop_requested,
@@ -236,20 +236,19 @@ def sdk_is_missing(command: tuple[str, ...], env: Mapping[str, str]) -> bool:
         return False
 
 
-def sdk_not_downloaded_text(command: tuple[str, ...], *, windows: bool, switches: bool = False) -> str:
+def sdk_not_downloaded_text(command: tuple[str, ...], *, windows: bool, advice: str = COMMAND_FIRST) -> str:
     """What failed and what to do, with ``--version`` in place of the worker of the real command.
 
     PowerShell runs a quoted program only after ``&``; typographic quotes also
-    end its single-quoted strings. With ``switches`` the next start uses another
-    source, so starting again is the first choice and the command the second.
+    end its single-quoted strings. ``advice`` leads to the command, see
+    ``after_failed_download``.
     """
 
     argv = (*command[:-1], "--version")
     line = shlex.join(argv)
     if windows:
         line = "& " + " ".join("'" + re.sub("(['‘’‚‛])", r"\1\1", item) + "'" for item in argv)
-    again = "下次启动会换用另一个下载源，请再启动一次；或者先在" if switches else "请先在"
     return (
-        f"{SdkNotDownloadedError.MARK}，所以这个 Agent 没有启动。{again}{'PowerShell' if windows else '终端'}"
+        f"{SdkNotDownloadedError.MARK}，所以这个 Agent 没有启动。{advice}{'PowerShell' if windows else '终端'}"
         f"运行下面的命令（需要联网），命令完成后再启动这个 Agent：\n{line}"
     )
