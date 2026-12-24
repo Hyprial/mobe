@@ -219,6 +219,34 @@ def test_only_a_roster_that_leaves_the_device_out_asks_for_a_proof(old):
     assert asked == [(old.root, old.root)] * 3
 
 
+@pytest.mark.parametrize("damage", [
+    {"spaceId": "another"}, {"tailnetId": "another"}, {"revision": "short"}, {"tailnetRevision": 0}, {"members": None},
+    {"members": [{"state": "active", "revision": "1" * 64, "uid": BOB_UID, "deviceId": "bob-dev", "addedAt": "one"}]},
+])
+def test_a_roster_that_fails_its_check_lists_nobody(old, damage):
+    listed = importlib.import_module("mobe.core.app.daemon_wiring.onboarding.org_account_record")._listed
+    view = {
+        "spaceId": old.root, "tailnetId": old.root, "revision": "0" * 64, "tailnetRevision": 1, "members": [],
+    }
+    old.app._dm_roster = lambda *_: view | damage
+    with pytest.raises(DaemonRequestError) as invalid:
+        listed(old.app, old.root)
+    assert invalid.value.code == "ROSTER_INVALID"
+
+
+def test_an_invalid_roster_after_the_answer_is_read_again_before_it_counts(monkeypatch):
+    member = Member(monkeypatch, "root")
+    member.roster["root"] = ["MEMBER_UNKNOWN", "ROSTER_INVALID", "ROSTER_INVALID", None]
+    member.run(5)
+    assert member.asked == [0.0]
+    assert member.logged == ["org.account_record.waiting"]
+    assert member.roster["root"] == ["ROSTER_INVALID", None]
+    member.run(100)
+    assert member.asked == [0.0]
+    assert member.logged == ["org.account_record.waiting"]
+    assert member.roster["root"] == [None]
+
+
 def test_a_device_outside_the_roster_asks_once(monkeypatch):
     member = Member(monkeypatch, "root")
     member.run(4000)
