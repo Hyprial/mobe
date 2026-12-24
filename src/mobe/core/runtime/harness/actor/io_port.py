@@ -126,6 +126,7 @@ class ProcessIoPort:
         replace: tuple[ManagedHarnessProcess, ProcessIdentity | None] | None = None,
     ) -> None:
         def operation() -> HarnessProcessStarted:
+            incumbent_stopped = None
             try:
                 validated_args = (
                     validate_harness_launch_args(spec.harness, spec.args)
@@ -152,6 +153,7 @@ class ProcessIoPort:
                 stopped, detail = self._stop_checked(
                     old_process, old_identity, harness_id=harness_id
                 )
+                incumbent_stopped = stopped or not old_process.running
                 if not stopped:
                     return HarnessProcessStarted(
                         correlation_id=correlation_id,
@@ -159,7 +161,8 @@ class ProcessIoPort:
                         version=version,
                         harness_id=harness_id,
                         pid=None,
-                        error=RuntimeError(detail or "incumbent harness did not stop"),
+                        error=RuntimeError(f"previous process did not stop: {detail or 'no reason given'}"),
+                        incumbent_stopped=incumbent_stopped,
                     )
             try:
                 created_identity: ProcessIdentity | None = None
@@ -267,6 +270,7 @@ class ProcessIoPort:
                     pid=identity.pid,
                     identity_marker=identity.marker,
                     error=error,
+                    incumbent_stopped=incumbent_stopped,
                 )
             return HarnessProcessStarted(
                 correlation_id=correlation_id,
@@ -276,6 +280,7 @@ class ProcessIoPort:
                 pid=identity.pid,
                 process=process,
                 identity_marker=identity.marker,
+                incumbent_stopped=incumbent_stopped,
             )
 
         self._submit(
