@@ -324,7 +324,7 @@ class TestM7OnlyAppChoosesImplementations(RuleCases):
     @pytest.mark.parametrize("source", [
         "mobe.daemon.impl.pac.x", "mobe.biz.impl.routine.x", "mobe.daemon.impl.harnesses.runtime.x",
         "mobe.daemon.impl.harnesses.claude.x", "mobe.daemon.impl.adapters.lark.x", "mobe.daemon.impl.cells.model",
-        "mobe.daemon.impl.ipc.x", "mobe.identity.impl.provider_auth.x",
+        "mobe.daemon.impl.ipc.x",
     ])
     def test_old_domain_runtime_and_edge_sources_reach_the_new_app_implementation(self, source):
         files = {**faces("mobe.core.app"), **legacy_tree(APP_BOOT, source)}
@@ -415,7 +415,7 @@ class TestM2DomainDependsOnRuntimeFacesOnly(RuleCases):
         ("mobe.core.app", "app"), ("mobe.core.edge.api", "edge"), ("mobe.core.engine.impl.types", "engine.impl"),
         ("mobe.core.runtime.harness.impl.x", "runtime.harness"), ("mobe.core.runtime.agent.impl.x", "runtime.agent"),
         ("mobe.core.runtime.ports.impl.t", "runtime.ports"), ("mobe.core", "core"),
-        ("mobe.daemon.impl.adapters.lark.x", "edge"), ("mobe.identity.impl.provider_auth.x", "edge"),
+        ("mobe.daemon.impl.adapters.lark.x", "edge"),
         ("mobe.daemon.impl.transport.zenoh.x", "edge"), ("mobe.daemon.impl.harnesses.runtime.x", "runtime.harness"),
     ])
     def test_domain_reaches_no_edge_app_client_or_foreign_implementation(self, target, selector):
@@ -448,7 +448,7 @@ class TestM4AdaptersDependOnPortsAndKernel(RuleCases):
     @pytest.mark.parametrize("source", [
         ADAPTER, "mobe.core.edge.adapters.platform.impl.x", "mobe.core.edge.adapters.transport.impl.x",
         "mobe.daemon.impl.harnesses.claude.x", "mobe.daemon.impl.adapters.lark.x",
-        "mobe.identity.impl.provider_auth.x", "mobe.daemon.impl.transport.zenoh.x",
+        "mobe.daemon.impl.transport.zenoh.x",
     ])
     @pytest.mark.parametrize(("target", "selector"), [
         ("mobe.core.domain.cells.impl.model", "domain.cells.impl"),

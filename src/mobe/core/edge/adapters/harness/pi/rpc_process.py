@@ -140,9 +140,6 @@ class PiRpcProcess(StreamingTurnProcess):
             if worker_channel is not None
             else None
         )
-        # Adapt the generic failure-text observer to the provider_auth
-        # coordinator's signature: the spec carries this worker's provider,
-        # model, and short name, which the failure text alone does not.
         adapted_observer = (
             (
                 lambda failure: on_turn_failure_for_spec(

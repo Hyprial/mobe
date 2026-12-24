@@ -186,9 +186,6 @@ class HarnessLauncher:
         self._runtime_launch_custody = runtime_launch_custody
         self._legacy_env = env
         self._daemon_epoch = daemon_epoch
-        # provider_auth's coordinator, when the daemon wires one; passed
-        # through to every managed streaming runtime that can report a
-        # model-vendor failed turn.
         self._turn_failure_observer = turn_failure_observer
         self._turn_completed_observer = turn_completed_observer
         self._process_observer = process_observer

@@ -19,7 +19,6 @@ RELATED_CLASSIFICATIONS = {
     ("src/mobe/core/app/runtime/settlement.py", "_retry_pump_wait_seconds"): "daemon outbox retry pump",
     ("src/mobe/core/edge/adapters/transport/transport/session_recovery.py", "_schedule_degraded_recovery"): "Zenoh degraded-session recovery",
     ("src/mobe/core/domain/cells/kinds/agent/state/worker_state.py", "_retry"): "agent state publication retry",
-    ("src/mobe/core/edge/adapters/provider/provider_auth/actor/_authority.py", "_schedule_retry"): "provider-auth helper retry",
     ("src/mobe/core/engine/guardian.py", "_restart_attempt_failed"): "actor supervision",
     ("src/mobe/core/engine/guardian.py", "_restart"): "actor supervision",
     ("src/mobe/kernel/impl/manysys/ipc/windows_pipe.py", "_complete_response_write"): "Windows IPC response-write settlement",

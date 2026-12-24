@@ -23,8 +23,7 @@ class _SequentialFailureMixin:
         def _dispatch_turn_failure(self, failure: str) -> None:
             """Enqueue a turn failure for the observer; never blocks, never raises.
     
-            The observer (provider_auth coordinator) runs on its own thread, so
-            its latency (Lark HTTP + file writes on the B path) cannot stall the
+            The observer runs on its own thread, so its latency cannot stall the
             turn's completion.  A full queue is backpressure: the drop is logged
             and the pump keeps going (review r2 final).
             """

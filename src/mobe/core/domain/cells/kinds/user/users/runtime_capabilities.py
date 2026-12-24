@@ -5,7 +5,7 @@
 # read or converted; probe results are re-observed
 # (docs/guides/migration-remove-squire.md).  A damaged cache fails loud
 # instead of reading as an empty capability set.
-"""Observed runtime capabilities per owner, the probe and provider-auth cache."""
+"""Observed runtime capabilities per owner, the probe cache."""
 
 from __future__ import annotations
 

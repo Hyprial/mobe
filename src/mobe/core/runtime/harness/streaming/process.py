@@ -132,13 +132,6 @@ class SequentialTurnProcess(
             self._turn_started_ms: dict[str, int] = {}
             self._turn_ids: dict[str, str] = {}
             self._turn_tool_names: dict[str, list[str]] = {}
-            # Every turn failure is reported to this observer with the verbatim
-            # failure text; classification (terminal/auth/entitlement/transient)
-            # lives in provider_auth, whose tables are the single closed list —
-            # gating here on provider_failure_is_terminal would silently drop the
-            # entitlement class, which matches none of those markers.  The
-            # observer's contract is never-raises, same as the alarm delivery
-            # path; the pump does not defend against it.
             self._on_turn_failure = on_turn_failure
             # Fire-and-forget dispatch for the observer: the pump enqueues and
             # never awaits, so the observer's own latency (Lark HTTP + file writes

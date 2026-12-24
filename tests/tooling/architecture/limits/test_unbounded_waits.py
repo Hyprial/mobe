@@ -608,7 +608,7 @@ def read(server):
         self.assertEqual(report["status"], "PASS", report["violations"])
         self.assertEqual(report["violations"], [])
         self.assertEqual(report["staleBaseline"], [])
-        self.assertEqual(len(report["grandfathered"]), 56)
+        self.assertEqual(len(report["grandfathered"]), 53)
         headers = {(row["path"], row["method"]): row["matches"] for row in report["headerAllowed"]}
         self.assertEqual(headers[(EFFECTS, "wait")], 1)
         self.assertNotIn((OWN_MEMBER_EFFECTS, "get"), headers)

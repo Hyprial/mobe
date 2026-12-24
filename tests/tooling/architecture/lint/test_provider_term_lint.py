@@ -319,13 +319,10 @@ _RULES: tuple[tuple[str, str], ...] = (
     # raw vendor error text is not copied into a sender-facing notice.
     (
         r"^(?:src/mobe/core/app/runtime/forwards\.py)$",
-        r"provider-auth alerts|raw provider text",
+        r"raw provider text",
     ),
     # PAC says in prose that a diagnostic mark no longer precedes launch.
     (r"^(?:src/mobe/core/domain/pac/actors/coordinator/types\.py)$", r"marked provider is still launched"),
-    # The harness seams that carry the provider_auth observer name it in
-    # comments/signatures; the observer is model-vendor failure handling.
-    (r"^(?:src/mobe/core/runtime/harness/runtime/launcher\.py|src/mobe/core/runtime/harness/streaming/failure\.py|src/mobe/core/runtime/harness/streaming/process\.py|src/mobe/core/runtime/harness/streaming/protocol\.py|src/mobe/core/edge/adapters/harness/pi/rpc_process\.py|src/mobe/core/edge/adapters/harness/pi/rpc_client\.py|src/mobe/core/edge/adapters/harness/pi/messages\.py)$", r"provider_auth"),
     # streaming.py hosts the observer Protocol, whose fields use the squire
     # model-vendor vocabulary (provider/model).
     (r"^(?:src/mobe/core/runtime/harness/streaming/protocol\.py|src/mobe/core/runtime/harness/streaming/process\.py)$", r"provider/model/name|provider: str \| None"),

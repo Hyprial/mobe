@@ -343,7 +343,7 @@ class _BridgeForwardsMixin(_NoticeRecoveryMixin):
     ) -> InboxMessage | None:
         """Tell the waiting sender that *this* attempt failed, with evidence.
 
-        The owner channel (quota watchdog, provider-auth alerts) is a separate
+        The owner channel (quota watchdog) is a separate
         retained path; this is the sender's own copy and is never satisfied by
         it.  The message is a failure report: it does not acknowledge or settle
         the original delivery and does not pretend to be the result.

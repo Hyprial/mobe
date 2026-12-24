@@ -117,3 +117,35 @@ def test_actor_host_shutdown_failure_is_aggregated(tmp_path: Path) -> None:
 
     assert domains_seen == [False]
     assert events.count("actor-hosts.shutdown") == 1
+
+
+def test_harnesses_stop_before_agent_domains_close() -> None:
+    order: list[str] = []
+
+    class Harnesses:
+        drain_complete = True
+
+        @staticmethod
+        def stop() -> None:
+            order.append("harness.stop")
+
+    class AgentDomains:
+        @staticmethod
+        def close(shutdown_hosts: bool = True) -> bool:
+            order.append("agent.close")
+            return True
+
+    class Finalizer:
+        @staticmethod
+        def detach() -> None:
+            order.append("finalizer.detach")
+
+    app = object.__new__(DaemonApplication)
+    app._harnesses = Harnesses()
+    app._agent_session_domains = AgentDomains()
+    app._agent_domains_finalizer = Finalizer()
+
+    app._close_harnesses_before_agent_domains()
+
+    assert order == ["harness.stop", "agent.close", "finalizer.detach"]
+    assert app._harnesses is None
