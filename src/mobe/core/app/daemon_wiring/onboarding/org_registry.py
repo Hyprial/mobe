@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import replace
+import threading
 import time
 from typing import Any
 
@@ -127,6 +128,7 @@ class OrgRegistryLifecycle:
         self.admission = admission
         self.app = admission.app
         self.reregistration = OrgReregistration(self)
+        self._own_row = threading.Lock()
 
     @property
     def enabled(self) -> bool:
@@ -558,6 +560,25 @@ class OrgRegistryLifecycle:
         except (_AdmitFailure, OSError, ValueError, KeyError):
             return None
 
+    def _settle_own_row(self, registry: Any, action: str, org_id: str) -> None:
+        """Write this account's row for what is true now; the notices may arrive in either order."""
+
+        with self._own_row:
+            left = org_id in left_organization_ids(self.app)
+            if action == "leave":
+                if left:
+                    registry.delete_self(org_id)
+                return
+            if left:
+                return
+            try:
+                registry.upsert_self(org_id)
+            except OrgRegistryError as error:
+                if not is_missing_row(error):
+                    raise
+                self.app._log("info", "org", "org.registry.member_pending", orgId=org_id)
+                self.reregistration.request_check(org_id)
+
     def changed(self, action: str, result: dict, *, target: tuple[str, str] | None = None) -> None:
         if not self.enabled:
             return
@@ -570,24 +591,16 @@ class OrgRegistryLifecycle:
             target is None or target[0] != org_id or result.get("membershipAction") == "preserved"
         ):
             return
-        if action == "leave" and org_id not in left_organization_ids(self.app):
-            return
         if action == "delete" and result.get("orgfsMarked") is not True:
             return
         try:
             registry = self.admission.org_registry_claim()
             if registry is None:
                 return
-            if action in {"create", "join"}:
-                try:
-                    registry.upsert_self(org_id)
-                except OrgRegistryError as error:
-                    if action == "create" or not is_missing_row(error):
-                        raise
-                    self.app._log("info", "org", "org.registry.member_pending", orgId=org_id)
-                    self.reregistration.request_check(org_id)
-            elif action == "leave":
-                registry.delete_self(org_id)
+            if action == "create":
+                registry.upsert_self(org_id)
+            elif action in {"join", "leave"}:
+                self._settle_own_row(registry, action, org_id)
             elif action in {"remove", "delete"}:
                 record = registry.get_org(org_id)
                 if record is not None and record.creator is not None:
