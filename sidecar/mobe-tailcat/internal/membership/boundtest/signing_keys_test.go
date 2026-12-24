@@ -60,6 +60,7 @@ type mesh struct {
 	budgets []time.Duration
 	held    chan struct{}
 	release chan struct{}
+	pause   *deliveryPause
 }
 
 func newMesh(t *testing.T) *mesh {
@@ -82,9 +83,11 @@ func (n *mesh) dial(from testIdentity) membership.Dial {
 		n.mu.Lock()
 		target, offline, old := n.nodes[pin.DeviceID], n.offline[pin.DeviceID], n.old[pin.DeviceID]
 		peer := n.peer[from.device]
+		if offline || n.pause != nil {
+			n.sent = append(n.sent, from.device+">"+pin.DeviceID+" dial")
+		}
 		if offline {
 			end, _ := ctx.Deadline()
-			n.sent = append(n.sent, from.device+">"+pin.DeviceID+" dial")
 			n.budgets = append(n.budgets, time.Until(end))
 		}
 		n.mu.Unlock()
@@ -96,6 +99,7 @@ func (n *mesh) dial(from testIdentity) membership.Dial {
 		}
 		local, middle := net.Pipe()
 		go n.relay(from.device, pin.DeviceID, middle, target, peer, old)
+		n.pause.at("dial", from.device, pin.DeviceID)
 		return local, nil
 	}
 }
@@ -134,6 +138,13 @@ func (n *mesh) relay(from, to string, conn net.Conn, target *membership.Manager,
 		return
 	}
 	go func() { _, _ = io.Copy(up, reader) }()
+	if r.Op == "member-signing-key" && n.pause != nil {
+		answer, err := bufio.NewReader(up).ReadBytes('\n')
+		if err == nil && !n.pause.at("reply", from, to) {
+			_, _ = conn.Write(answer)
+		}
+		return
+	}
 	if keys && held != nil {
 		answer, _ := bufio.NewReader(up).ReadBytes('\n')
 		held <- struct{}{}

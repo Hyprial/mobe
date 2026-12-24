@@ -27,6 +27,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.app.composition.actors import create_generation_scheduler
+from mobe.core.edge.adapters.transport.transport import session_recovery
+from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
 from mobe.core.edge.adapters.transport.transport.zenoh import transport as transport_module
 from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
 from mobe.core.edge.adapters.transport.transport.zenoh.transport import ZenohTransport
@@ -218,6 +222,109 @@ def test_put_releases_the_lock_while_the_network_send_runs(opener: _Opener) -> N
     thread.join(5)
     assert not errors
     assert session.puts == [("k/one", b"x")]
+
+
+def test_put_deadline_includes_waiting_for_the_native_session_lock(opener: _Opener) -> None:
+    transport = ZenohTransport(ZenohConfig())
+    try:
+        with transport._lock:
+            thread, errors = _run(
+                lambda: transport.put("k/expired", b"body", deadline=time.monotonic() + 0.05),
+                name="bounded-put",
+            )
+            thread.join(1)
+            assert not thread.is_alive()
+            assert len(errors) == 1 and isinstance(errors[0], TimeoutError)
+        assert opener.sessions[0].puts == []
+        transport.put("k/later", b"body", deadline=time.monotonic() + 1)
+        assert opener.sessions[0].puts == [("k/later", b"body")]
+    finally:
+        transport.close()
+
+
+def test_put_checks_deadline_again_after_selecting_native_session(opener, monkeypatch):
+    transport = ZenohTransport(ZenohConfig())
+    clock = SimpleNamespace(now=time.monotonic())
+    current_session = transport._current_session
+
+    def delayed_session(*args):
+        selected = current_session(*args)
+        clock.now += 20
+        return selected
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(transport_module, "time", SimpleNamespace(monotonic=lambda: clock.now))
+            patch.setattr(transport, "_current_session", delayed_session)
+            with pytest.raises(TimeoutError, match="before native execution"):
+                transport.put("k/expired", b"body", deadline=clock.now + 10)
+        assert opener.sessions[0].puts == []
+    finally:
+        transport.close()
+
+
+def test_put_deadline_survives_pause_before_native_adapter(opener, monkeypatch):
+    transport = ZenohTransport(ZenohConfig())
+    owner = TransportSessionAuthority(
+        transport,
+        scheduler_factory=create_generation_scheduler,
+        actor_host_fallback=standalone_actor_host_registry,
+    )
+    entered, release = threading.Event(), threading.Event()
+    put = transport.put
+
+    def paused_put(key, payload, **kwargs):
+        if key == "k/expired":
+            entered.set()
+            assert release.wait(5)
+        put(key, payload, **kwargs)
+
+    monkeypatch.setattr(transport, "put", paused_put)
+    try:
+        thread, errors = _run(
+            lambda: owner.put("k/expired", b"body", timeout=0.25),
+            name="put-paused-before-adapter",
+        )
+        assert entered.wait(5)
+        thread.join(2)
+        assert not thread.is_alive()
+        assert len(errors) == 1 and isinstance(errors[0], TimeoutError)
+        release.set()
+        owner.put("k/later", b"body", timeout=1)
+        owner.close()
+        assert opener.sessions[0].puts == [("k/later", b"body")]
+    finally:
+        release.set()
+        owner.close()
+
+
+def test_put_rechecks_deadline_after_taking_reopen_lock(opener, monkeypatch):
+    transport = ZenohTransport(ZenohConfig())
+    clock = SimpleNamespace(now=time.monotonic())
+    rebuilds = []
+
+    class ReopenLock:
+        def __enter__(self):
+            clock.now += 2
+
+        def __exit__(self, *_args):
+            pass
+
+    def closed_put(*_args, **_kwargs):
+        raise RuntimeError("session closed")
+
+    try:
+        with monkeypatch.context() as patch:
+            for module in (transport_module, session_recovery):
+                patch.setattr(module, "time", SimpleNamespace(monotonic=lambda: clock.now))
+            patch.setattr(opener.sessions[0], "put", closed_put)
+            patch.setattr(transport, "_reopen_lock", ReopenLock())
+            patch.setattr(transport, "reconfigure_connect", rebuilds.append)
+            with pytest.raises(TimeoutError):
+                transport.put("k/expired", b"body", deadline=clock.now + 1)
+        assert rebuilds == []
+    finally:
+        transport.close()
 
 
 def test_reconfigure_releases_the_lock_while_the_session_reopens(opener: _Opener) -> None:

@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
+import html
 import json
 import queue
 import os
+import re
 import sys
+import urllib.parse
+import urllib.request
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from mobe.kernel import harden_private_path
+from mobe.kernel import PrivateAccessUnsupported, harden_private_path
 from mobe.gui import launcher
 from mobe.gui.backend import lifecycle
+from mobe.gui.backend import handoff as backend_handoff
 from mobe.gui.backend import source as backend_source
 from mobe.gui.backend.admission import SourceAdmission
 from mobe.gui.backend.config import host_argv
@@ -210,6 +215,25 @@ def _install_success_seams(
     return events, captured
 
 
+@pytest.fixture(autouse=True)
+def user_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    home = tmp_path / "user home"
+    home.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    return home
+
+
+def _page(address: str) -> tuple[Path, str]:
+    """The private page the browser was opened on, and where it goes."""
+    path = Path(urllib.request.url2pathname(urllib.parse.urlsplit(address).path))
+    assert GRANT not in address
+    if os.name == "posix":
+        assert path.stat().st_mode & 0o777 == 0o600
+    targets = re.findall(r'(?:url=|href=")([^"]+)"', path.read_text(encoding="utf-8"))
+    assert len(targets) == 2 and len(set(targets)) == 1
+    return path, html.unescape(targets[0])
+
+
 def _start(
     monkeypatch: pytest.MonkeyPatch,
     plan: launcher.GuiLaunchPlan,
@@ -232,6 +256,7 @@ def _run_start(
     plan: launcher.GuiLaunchPlan,
     events: list[str],
     opener,
+    terminate_child=None,
 ) -> launcher.GuiSession:
 
     def build(active, *, json_output: bool, runner) -> None:
@@ -249,7 +274,7 @@ def _run_start(
         opener=opener,
         run_build=build,
         wait_for_http=wait_http,
-        terminate_child=terminate,
+        terminate_child=terminate_child or terminate,
         sleep=lambda _: None,
         urlopen=lambda url, timeout: _Response(
             {"ok": True, "dataMode": "hosted", "assets": "installed", "assetsVerified": True}
@@ -322,6 +347,7 @@ def test_source_start_orders_owned_children_and_writes_one_usable_handoff(
 def test_open_browser_uses_fragment_but_startup_output_does_not(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    user_home: Path,
 ) -> None:
     seen: list[str] = []
     plan = _plan(tmp_path)
@@ -329,25 +355,70 @@ def test_open_browser_uses_fragment_but_startup_output_does_not(
         monkeypatch,
         plan,
         open_browser=True,
-        opener=lambda url: seen.append(url) or True,
+        opener=lambda url: seen.append(_page(url)) or True,
     )
     try:
         assert "open" in events
         assert events.index("publication") < events.index("open")
         assert session.handoff_path is None
-        assert seen == [f"{plan.url}#grant={GRANT}"]
-        assert "MOBE_GUI_HANDOFF_PATH" not in _captured["frontend"]["env"]
+        [(page, target)] = seen
+        assert target == f"{plan.url}#grant={GRANT}"
+        assert page.parent == user_home and page.exists()
+        assert _captured["frontend"]["env"]["MOBE_GUI_HANDOFF_PATH"] == str(page)
         assert _captured["frontend"]["env"]["MOBE_GUI_PUBLICATION_PATH"].endswith(
             "/launch.ready"
         )
         assert GRANT not in json.dumps(launcher.startup_payload(session))
     finally:
         session.stop()
+    assert list(user_home.iterdir()) == []
+
+
+def test_a_home_that_cannot_hold_the_page_names_the_other_way(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "absent")
+    plan = replace(_plan(tmp_path), open_browser=True)
+    events, _captured = _install_success_seams(monkeypatch, plan)
+    with pytest.raises(GuiError, match="--no-open") as caught:
+        _run_start(plan, events, lambda _url: pytest.fail("nothing to open"))
+    assert caught.value.code == "GUI_BROWSER_FAILED"
+    assert "spawn:frontend" not in events
+
+
+def test_a_page_that_cannot_be_made_private_is_removed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, user_home: Path
+) -> None:
+    def refuse(path: Path, *, mode: int) -> None:
+        assert (path.parent, path.read_text(), mode) == (user_home, "", 0o600)
+        raise PrivateAccessUnsupported("no access list here")
+
+    monkeypatch.setattr(backend_handoff, "harden_private_path", refuse)
+    plan = replace(_plan(tmp_path), open_browser=True)
+    events, _captured = _install_success_seams(monkeypatch, plan)
+    with pytest.raises(GuiError, match="--no-open"):
+        _run_start(plan, events, lambda _url: pytest.fail("nothing to open"))
+    assert list(user_home.iterdir()) == []
+
+
+def test_the_page_goes_even_when_stopping_the_host_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, user_home: Path
+) -> None:
+    plan = replace(_plan(tmp_path), open_browser=True)
+    events, _captured = _install_success_seams(monkeypatch, plan)
+
+    def stuck(_child: Any) -> None:
+        raise RuntimeError("the host does not stop")
+
+    with pytest.raises(RuntimeError, match="does not stop"):
+        _run_start(plan, events, lambda url: _page(url) and False, terminate_child=stuck)
+    assert list(user_home.iterdir()) == []
 
 
 def test_browser_open_failure_reclaims_both_owned_children(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    user_home: Path,
 ) -> None:
     plan = replace(_plan(tmp_path), open_browser=True)
     events, _captured = _install_success_seams(monkeypatch, plan)
@@ -355,7 +426,7 @@ def test_browser_open_failure_reclaims_both_owned_children(
 
     def opener(url: str):
         events.append("open")
-        opened.append(url)
+        opened.append(_page(url)[1])
         return False
 
     with pytest.raises(GuiError) as caught:
@@ -363,6 +434,7 @@ def test_browser_open_failure_reclaims_both_owned_children(
     assert caught.value.code == "GUI_BROWSER_FAILED"
     assert opened == [f"{plan.url}#grant={GRANT}"]
     assert events[-2:] == ["terminate:frontend", "terminate:contract-mock"]
+    assert list(user_home.iterdir()) == []
     assert not (tmp_path / "runtime" / "launch.url").exists()
     assert not (tmp_path / "runtime" / "launch.ready").exists()
 
@@ -658,7 +730,7 @@ def _start_installed(
 
     def open_url(url: str) -> bool:
         events.append("open")
-        opened.append(url)
+        opened.append(_page(url)[1])
         return True
 
     session = _run_start(plan, events, open_url)
@@ -729,7 +801,7 @@ def test_installed_session_starts_only_the_python_host_with_no_open_handoff(
 
 
 def test_installed_session_opens_only_the_grant_url_never_the_bare_origin(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, user_home: Path
 ) -> None:
     plan = _installed_plan(tmp_path, open_browser=True)
     opened: list[str] = []
@@ -737,7 +809,7 @@ def test_installed_session_opens_only_the_grant_url_never_the_bare_origin(
     try:
         assert opened == [f"{plan.url}#grant={GRANT}"]
         assert events.index("publication") < events.index("open")
-        assert "MOBE_GUI_HANDOFF_PATH" not in captured["frontend"]["env"]
+        assert Path(captured["frontend"]["env"]["MOBE_GUI_HANDOFF_PATH"]).parent == user_home
         assert session.handoff_path is None
     finally:
         session.stop()

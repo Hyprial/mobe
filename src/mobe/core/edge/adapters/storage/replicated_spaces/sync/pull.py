@@ -102,7 +102,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.sync.vectors import Frame
 
 if TYPE_CHECKING:
     from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import SyncHost
-    from mobe.core.edge.adapters.transport.transport import KeySpace, TransportSession
+    from mobe.core.runtime.ports.interface import KeySpace, TransportSession
 
 
 def _b64_length(size: int) -> int:

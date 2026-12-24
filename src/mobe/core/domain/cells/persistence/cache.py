@@ -94,7 +94,7 @@ class CellCache:
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._connection = sqlite3.connect(
             str(self.path), check_same_thread=False, isolation_level=None
         )
@@ -134,6 +134,13 @@ class CellCache:
                 _UPSERT_CELL,
                 (cell.cell_id, cell.kind, cell.authority, cell.revision, int(dirty), document),
             )
+
+    def put_with_copy(self, cell: Cell, space_id: str, node_id: str, version: str) -> None:
+        """A copy version can suppress the next read. Commit its clean cell with it."""
+        with self._lock, self._connection:
+            self._connection.execute("BEGIN IMMEDIATE")
+            self.put(cell, dirty=False)
+            self.set_copy(cell.cell_id, space_id, node_id, version)
 
     def ensure_user(self, cell: Cell) -> Cell:
         """Create the local intent once, retaining a previously edited or replicated document."""

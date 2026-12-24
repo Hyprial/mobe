@@ -139,7 +139,7 @@ def roster_pair(request, monkeypatch):
     session = Bus()
     box = Box()
     for app in (first, second):
-        service = app._tailnet_service
+        service = app._device_keys
         monkeypatch.setattr(service, "dm_seal", box.dm_seal)
         monkeypatch.setattr(service, "dm_open", box.dm_open)
         app._direct_messages = peer.DirectMessages(app, session, KeySpace())

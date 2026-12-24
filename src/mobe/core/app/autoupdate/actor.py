@@ -284,7 +284,26 @@ class AutoUpdateAuthority:
             with self._guard:
                 self._policy_operation = None
 
+    def _prune_staging_on_startup(self) -> None:
+        try:
+            remaining = updates.staging.prune_current_installation_staging()
+        except Exception as error:
+            self._policy._emit(
+                "warning",
+                "autoupdate.staging.prune_failed",
+                errorType=type(error).__name__,
+            )
+            return
+        if remaining:
+            self._policy._emit(
+                "warning",
+                "autoupdate.staging.prune_incomplete",
+                remaining=remaining,
+            )
+
     def _read_policy(self, command: ReadPolicy):
+        if command.recover:
+            self._prune_staging_on_startup()
         enabled = self._policy._auto_upgrade_enabled()
         view = self._journal.observe(enabled, self._policy.now())
         return UpdateCompleted(enabled, view, recovered=command.recover)

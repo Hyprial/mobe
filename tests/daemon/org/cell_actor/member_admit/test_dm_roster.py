@@ -266,8 +266,9 @@ def test_failed_member_evidence_refuses_read(authority, field, value):
 
 
 @pytest.mark.parametrize("op", ["dm-seal", "dm-open"])
-def test_dm_crypto_passthrough_stays_on_tailnet_service(tmp_path, op):
-    from mobe.core.edge.services.tailnet import TailnetService
+def test_dm_crypto_passthrough_uses_device_keys(tmp_path, op):
+    from types import SimpleNamespace
+    from mobe.core.app.composition.tailnet import build_tailnet_service
 
     calls = []
 
@@ -275,7 +276,9 @@ def test_dm_crypto_passthrough_stays_on_tailnet_service(tmp_path, op):
         calls.append((name, params, timeout))
         return {"data": "opaque"}
 
-    service = TailnetService(home=tmp_path, rpc=request)
+    app = SimpleNamespace(mobe_home=tmp_path, _forwarding_supervisor=SimpleNamespace(membership_request=request))
+    app._tailnet_service = build_tailnet_service(app)
+    service = app._device_keys
     method = service.dm_seal if op == "dm-seal" else service.dm_open
     assert method({"binding": "opaque"}, deadline=1.0) == {"data": "opaque"}
     assert calls == [(op, {"binding": "opaque"}, 1.0)]

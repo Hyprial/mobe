@@ -452,7 +452,7 @@ class _RegistryHomeCreateMixin:
                 or json.loads(str(home_row["payload"])) != expected_home
             ):
                 raise AgentHomeError("create-fenced", agent.actor, "create-commit")
-            self._db.execute(*self._insert_statement(agent))
+            self._insert_agent_locked(agent)
             self._record_external_resource_locked(
                 f"agent-record:{agent.actor}", True, agent.to_json()
             )
@@ -612,7 +612,7 @@ class _RegistryHomeCreateMixin:
                     with self._db:
                         self._db.execute("BEGIN IMMEDIATE")
                         self._refuse_taken_name_locked(agent)
-                        self._db.execute(*self._insert_statement(agent))
+                        self._insert_agent_locked(agent)
                         self._grant_default_claude_locked(agent)
                         self._record_external_resource_locked(
                             f"agent-record:{agent.actor}", True, agent.to_json()
@@ -692,7 +692,7 @@ class _RegistryHomeCreateMixin:
                         "create-fenced", agent.actor, "create-commit"
                     )
                 self._refuse_taken_name_locked(agent)
-                self._db.execute(*self._insert_statement(agent))
+                self._insert_agent_locked(agent)
                 self._record_external_resource_locked(
                     f"agent-record:{agent.actor}", True, agent.to_json()
                 )
