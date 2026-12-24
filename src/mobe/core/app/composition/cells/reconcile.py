@@ -425,26 +425,6 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
             return any(key == agent_id for key, _ in self._launching)
 
     def _run_intent(self, intent: MemberEffectIntent, ordinal: int) -> None:
-        if intent.action is MemberEffectAction.STOP:
-            return self._run_member_intent(intent, ordinal)
-        key = (intent.agent_id, ordinal)
-        with self._lock:
-            plans = getattr(getattr(self._app, "agents", None), "find_destroy_plan", None)
-            deleting = plans is not None and (
-                plans(intent.agent_id) is not None or _agent_for_id(self._app, intent.agent_id) is None
-            )
-            if not deleting:
-                self._launching.add(key)
-        if deleting:
-            self._deliver_completion(self._completion(intent, None, HARNESS_START_FAILED, "Agent deletion is in progress"))
-            return
-        try:
-            self._run_member_intent(intent, ordinal)
-        finally:
-            with self._lock:
-                self._launching.discard(key)
-
-    def _run_member_intent(self, intent: MemberEffectIntent, ordinal: int) -> None:
         correlation_id = f"cell-reconcile:{intent.attempt_id}:{uuid.uuid4().hex[:8]}"
         store = self._lifecycle_store()
         if store is not None:
@@ -473,7 +453,7 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
                 return
 
         try:
-            completion = self._execute_intent(intent)
+            completion = self._execute_unless_deleting(intent, ordinal)
         except Exception as error:  # noqa: BLE001 - harness errors map to failed completion
             code = getattr(error, "code", None)
             error_code = str(code) if isinstance(code, str) and code else type(error).__name__
@@ -505,6 +485,23 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
                 pass
 
         self._deliver_completion(completion)
+
+    def _execute_unless_deleting(self, intent: MemberEffectIntent, ordinal: int) -> MemberEffectCompletion:
+        if intent.action is MemberEffectAction.STOP:
+            return self._execute_intent(intent)
+        key = (intent.agent_id, ordinal)
+        with self._lock:
+            plans = getattr(getattr(self._app, "agents", None), "find_destroy_plan", None)
+            if plans is not None and (
+                plans(intent.agent_id) is not None or _agent_for_id(self._app, intent.agent_id) is None
+            ):
+                return self._completion(intent, None, HARNESS_START_FAILED, "Agent deletion is in progress")
+            self._launching.add(key)
+        try:
+            return self._execute_intent(intent)
+        finally:
+            with self._lock:
+                self._launching.discard(key)
 
     def _execute_intent(self, intent: MemberEffectIntent) -> MemberEffectCompletion:
         harnesses = getattr(self._app, "_harnesses", None)
