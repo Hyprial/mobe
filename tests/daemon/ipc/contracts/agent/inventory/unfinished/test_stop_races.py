@@ -138,6 +138,47 @@ def test_stop_ends_a_start_whose_request_is_still_being_saved(
     assert launches.live() == 1
 
 
+def test_stop_ends_a_start_that_is_being_saved_twice(
+    app, pinned_binary, lifecycle_host, tmp_path, monkeypatch
+) -> None:
+    launches = _Launches()
+    lifecycle_host(launches.start)
+    launches.release.set()
+    handled = _handled_stop(app, monkeypatch)
+    actor = app._harnesses.actor
+    submit, apply = actor._on_lifecycle, app.desired_state.apply_harness_lifecycle
+    applying = threading.Event()
+
+    def submit_twice(request: Any) -> None:
+        submit(request)
+        if not applying.is_set():
+            submit(request)
+
+    def apply_after_the_stop(*args: Any, **kwargs: Any) -> Any:
+        if not applying.is_set():
+            _eventually(lambda: saves() == [2], "the second save")
+            applying.set()
+            assert handled.wait(_WAIT)
+        return apply(*args, **kwargs)
+
+    def saves() -> list[int]:
+        return [entry[2] for entry in tuple(actor._starts_being_applied.values())]
+
+    monkeypatch.setattr(actor, "_on_lifecycle", submit_twice)
+    monkeypatch.setattr(app.desired_state, "apply_harness_lifecycle", apply_after_the_stop)
+    with ThreadPoolExecutor(1) as pool:
+        started = pool.submit(app.handle, "agent.start", _start(tmp_path))
+        assert applying.wait(_WAIT)
+        monkeypatch.setattr(actor, "_on_lifecycle", submit)
+
+        assert _stop_one(app)["removed"] == ["pi:foo"]
+
+        assert isinstance(started.exception(_WAIT), DaemonRequestError)
+    assert (launches.starts, launches.live()) == (0, 0)
+    assert app.handle("agent.start", _start(tmp_path))["running"]
+    assert launches.live() == 1
+
+
 def test_a_start_saved_after_the_stop_gave_up_is_stopped_by_the_next_stop(
     app, pinned_binary, lifecycle_host, tmp_path, monkeypatch
 ) -> None:

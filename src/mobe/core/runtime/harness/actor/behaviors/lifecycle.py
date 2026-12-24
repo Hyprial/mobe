@@ -99,7 +99,7 @@ class _LifecycleBehavior:
             context=("lifecycle_apply", request),
         )
         if accepted and isinstance(payload, EnsureHarnessCommand):
-            self._starts_being_applied.setdefault(request.attempt_token, (request, []))
+            self._start_applying(request)
 
 
     def _continue_lifecycle_apply(

@@ -193,6 +193,7 @@ def test_harness_actor_lifecycle_retry_backoff_clamps_exponent(
     actor._lifecycle_retry_base_seconds = 0.05
     actor._lifecycle_retry_timers = {}
     actor._lifecycle_ensure_failure_fences = {}
+    actor._starts_being_applied = {}
     actor._lifecycle_failures = {}
     actor._lifecycle_pending = {}
     actor._lifecycle_native_admitted = {}

@@ -10,6 +10,7 @@ from mobe.core.runtime.harness.runtime.ports import HarnessProcessStarted
 from mobe.kernel import AdmissionResult, DaemonRequestError
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.daemon.harnesses.actors.replacement.test_failed_replacement import (
+    KEY,
     _bad,
     _close_test_applications as _close_test_applications,
     real_rig as real_rig,
@@ -256,3 +257,34 @@ def test_stop_and_delete_work_while_a_replacement_is_open(rig, managed, phase, a
     rig.settled()
     wait_until(lambda: not rig.running, timeout=5)
     assert rig.record is None and rig.sentinel.exists() is (action == "stop")
+
+
+@pytest.mark.parametrize("stop", [False, True], ids=["start-ended", "agent-stopped"])
+def test_ending_a_replacement_that_is_being_saved_never_loses_the_running_process(rig, monkeypatch, stop):
+    rig.begin(managed=True)
+    rig.settled()
+    actor, state = rig.harness, rig.app.desired_state
+    apply, applying = state.apply_harness_lifecycle, Event()
+
+    def apply_after_the_end(*args, **kwargs):
+        if not applying.is_set():
+            applying.set()
+            wait_until(lambda: any(entry[1] for entry in tuple(actor._starts_being_applied.values())), timeout=10)
+        return apply(*args, **kwargs)
+
+    monkeypatch.setattr(state, "apply_harness_lifecycle", apply_after_the_end)
+    errors = []
+    thread = _start(rig, rig.new, errors)
+    assert applying.wait(5)
+    if stop:
+        assert KEY in rig.app.handle("agent.stop", {"name": "worker"})["removed"]
+    else:
+        assert rig.client.end_unfinished_starts(("worker",), None, timeout=10) == ((KEY,), ())
+    thread.join(10)
+    assert not thread.is_alive() and len(errors) == 1 and len(rig.processes) == 1
+    if stop:
+        assert not rig.running and rig.record is None
+    else:
+        rig.owns_old()
+    rig.run(rig.new)
+    assert rig.running == rig.processes[1:] and len(rig.processes) == 2

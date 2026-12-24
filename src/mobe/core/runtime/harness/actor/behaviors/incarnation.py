@@ -53,7 +53,7 @@ class _IncarnationBehavior:
         self._start_stops: dict[str, str] = {}
         self._starts_being_saved: dict[str, list[FailHarnessLifecycleCommand]] = {}
         self._starts_being_applied: dict[
-            str, tuple[LifecycleMutationRequest, list[FailHarnessLifecycleCommand]]
+            str, tuple[LifecycleMutationRequest, list[FailHarnessLifecycleCommand], int]
         ] = {}
 
     def _agent_entity(self, actor: str) -> str | None:
@@ -82,7 +82,7 @@ class _IncarnationBehavior:
         starts = []
         requests = {
             request.attempt_token: (self._key(request.payload.spec), request)
-            for request, _waiting in self._starts_being_applied.values()
+            for request, _waiting, _saves in self._starts_being_applied.values()
         }
         requests.update(
             (request.attempt_token, (key, request))
@@ -125,10 +125,21 @@ class _IncarnationBehavior:
             or (applying is not None and bool(applying[1]))
         )
 
-    def _start_applied(self, request) -> None:
-        """The request is saved, or could not be: settle who ended it meanwhile."""
+    def _start_applying(self, request) -> None:
+        """Count the saves: a caller that gave up may submit the same start again."""
 
-        _request, waiting = self._starts_being_applied.pop(request.attempt_token, (request, ()))
+        token = request.attempt_token
+        _request, waiting, saves = self._starts_being_applied.get(token, (request, [], 0))
+        self._starts_being_applied[token] = (request, waiting, saves + 1)
+
+    def _start_applied(self, request) -> None:
+        """The last save has ended, well or not: settle who ended the start meanwhile."""
+
+        token = request.attempt_token
+        _request, waiting, saves = self._starts_being_applied.pop(token, (request, [], 0))
+        if saves > 1:
+            self._starts_being_applied[token] = (request, waiting, saves - 1)
+            return
         for command in waiting:
             self._on_fail_lifecycle(command)
 
