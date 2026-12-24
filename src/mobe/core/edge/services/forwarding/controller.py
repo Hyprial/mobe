@@ -83,6 +83,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         timeout: float = _DEFAULT_TIMEOUT,
         on_exit: Callable[[int], None] | None = None,
         dm_roster_source: Callable[[str, str, str, dict], dict | None] | None = None,
+        on_relay_region: Callable[[str], None] | None = None,
     ) -> None:
         if not command:
             raise ValueError("forwarding sidecar command must not be empty")
@@ -109,6 +110,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         self._timeout = timeout
         self._on_exit = on_exit
         self._dm_roster_source = dm_roster_source
+        self._on_relay_region = on_relay_region
         self._expose_capable = False
         self._mobile_expose_capable = False
         self._mobile_exposed_port: int | None = None
@@ -170,6 +172,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         *,
         on_exit: Callable[[int], None] | None = None,
         dm_roster_source: Callable[[str, str, str, dict], dict | None] | None = None,
+        on_relay_region: Callable[[str], None] | None = None,
     ) -> Self:
         try:
             command = json.loads(environ[FORWARDING_COMMAND_ENV])
@@ -199,6 +202,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             environ=environ,
             on_exit=on_exit,
             dm_roster_source=dm_roster_source,
+            on_relay_region=on_relay_region,
         )
 
     @property
@@ -249,6 +253,9 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
                 text = line.decode("utf-8", "replace").strip()
                 if text:
                     self._stderr_tail.append(text)
+                    note = text.removeprefix("mobe-tailcat: ")
+                    if self._on_relay_region is not None and note.startswith("relay region "):
+                        self._on_relay_region(note)
         except OSError:
             pass
 

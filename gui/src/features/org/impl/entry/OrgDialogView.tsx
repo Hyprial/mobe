@@ -108,10 +108,12 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
         )}
         {heldJoining && busy ? <Notice><span id={inviteHintId}>已登录为 <bdi>{accountName}</bdi>，正在用此账号加入组织。</span></Notice> : null}
         {asking || verifiedInvite && !(heldJoining && busy) ? <Notice><span id={inviteHintId}>
-          {accountName ? <>当前账号 <bdi>{accountName}</bdi>。</> : null}{ORG_COPY.inviteProofSharing}
+          {accountName ? <>当前账号 <bdi>{accountName}</bdi>。</> : null}
+          {!controller.deviceReady && '当前设备状态未确认，请检查设备状态后重试。'}
+          {ORG_COPY.inviteProofSharing}
         </span></Notice> : null}
         {asking ? (
-          <Button type="button" variant="primary" aria-describedby={inviteHintId} onClick={onConfirmAccount}>
+          <Button type="button" variant="primary" aria-describedby={inviteHintId} onClick={onConfirmAccount} disabled={!controller.deviceReady}>
             {ORG_COPY.joinOrg}
           </Button>
         ) : preview ? (
@@ -141,7 +143,14 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
           </div>
         ) : joined ? (
           <>
-            {!request ? <Notice tone="positive" role="status">{ORG_COPY.joined(joined.name)}</Notice> : null}
+            {!request ? (
+              <Notice tone="positive" role="status">
+                {joined.namePending ? '已加入组织，名称同步中' : ORG_COPY.joined(joined.name)}
+              </Notice>
+            ) : null}
+            {!request && joined.namePending ? (
+              <Button type="button" variant="secondary" disabled={checking} onClick={onRecheck}>重新读取组织名称</Button>
+            ) : null}
             <Button type="button" variant="primary" onClick={onClose}>完成</Button>
           </>
         ) : inviteWaiting ? (
@@ -149,7 +158,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
         ) : !heldJoining && !checkUnavailable && !requestUnknown && (request || !pending) ? (
           <Button type="submit" variant="primary" loading={busy || checking}
             aria-describedby={verifiedInvite ? inviteHintId : undefined}
-            disabled={existing !== null || waiting || cooldown > 0 || checking}>
+            disabled={existing !== null || waiting || cooldown > 0 || checking || (verifiedInvite && !controller.deviceReady)}>
             {submitLabel}
           </Button>
         ) : null}
@@ -181,6 +190,11 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
               ) : outcome.next ? <span className="org-dialog__next">{outcome.next}</span> : null}
             </Notice>
           ) : null}
+          {outcome?.reviewMembership ? (
+            <Button type="button" variant="secondary" disabled={busy || checking} onClick={onRecheck}>
+              核对组织列表
+            </Button>
+          ) : null}
           {pending || requestUnknown ? (
             <Button type="button" variant="secondary" disabled={waiting || busy || cooldown > 0} onClick={onRecheck}>
               {ORG_COPY.resumeRequest}
@@ -193,11 +207,12 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
 }
 
 /** The `org-dialog` modal wired to the shell. */
-export function OrgDialogScreen({ shell, accountName, initialMode, held }: {
+export function OrgDialogScreen({ shell, accountName, deviceReady, initialMode, held }: {
   readonly shell: OrgEntryShell;
   readonly accountName: string | null;
+  readonly deviceReady: boolean;
   readonly initialMode?: OrgDialogMode;
   readonly held?: HeldInvitation;
 }) {
-  return <OrgDialogView controller={useOrgDialog(shell, accountName, initialMode, held)} />;
+  return <OrgDialogView controller={useOrgDialog(shell, accountName, deviceReady, initialMode, held)} />;
 }

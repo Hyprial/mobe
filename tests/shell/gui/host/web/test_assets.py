@@ -105,6 +105,8 @@ def test_the_host_and_origin_rule_applies_to_static_paths(tmp_path: Path) -> Non
     assert (wrong_origin.status, wrong_origin.json["code"]) == (403, "ORIGIN_REJECTED")
     cross_site = get(tmp_path, "/assets/app-abc123.js", headers={"sec-fetch-site": "cross-site"})
     assert cross_site.status == 403
+    opened = {"sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document"}
+    assert get(tmp_path, "/", omit_origin=True, headers=opened).status == 200
     no_origin = get(tmp_path, "/", omit_origin=True)
     assert no_origin.status == 200
 

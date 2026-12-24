@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { GuiRoute } from '../../../src/state/routes';
 import { createUnwiredGateway, OrgDomainProvider, UNWIRED_SNAPSHOT } from '../../../src/features/org';
 import { NewSubOrgDialog } from '../../../src/features/org/impl/dialogs/NewSubOrgDialog';
+import { RemovalPreviewView } from '../../../src/features/org/impl/dialogs/RemovalPreviewView';
 import { orgManageModel } from '../../../src/features/org/impl/manage/org-manage-view-model';
 import {
   createResult,
@@ -245,6 +246,8 @@ describe('organisation manage page', () => {
     fireEvent.click(within(await openMember(page, 'bob')).getByRole('button', { name: '移出组织' }));
     const dialog = await screen.findByRole('dialog', { name: '把 bob 移出 acme？' });
     await within(dialog).findByText('dev-b');
+    expect(within(dialog).getByText('被移除的设备目前不能重新加入。')).toBeInTheDocument();
+    expect(within(dialog).queryByText(/不能用这台设备重新加入/)).toBeNull();
     const confirm = within(dialog).getByRole('button', { name: '确认移除' });
     expect(confirm.hasAttribute('disabled')).toBe(true);
     fireEvent.change(within(dialog).getByLabelText(/输入组织名确认/), { target: { value: 'acme' } });
@@ -297,6 +300,21 @@ describe('organisation manage page', () => {
     });
     const sheet = await openMember(page, 'bob');
     expect(within(sheet).getByText(/移出只释放这个子组织的席位/)).toBeTruthy();
+  });
+
+  it('warns in the shared preview that leaving prevents this device from rejoining', () => {
+    render(
+      <RemovalPreviewView
+        preview={{
+          operationId: 'leave-op-1',
+          devices: ['dev-a'],
+          tailnet: 'tn',
+          authority: 'dev-owner',
+          impact: '只在这台电脑上离开',
+        }}
+      />,
+    );
+    expect(screen.getByText('目前退出后不能用这台设备重新加入，请先确认')).toBeInTheDocument();
   });
 
   it('creates a sub-organisation under this one and toasts', async () => {

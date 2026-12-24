@@ -191,7 +191,7 @@ describe('GroupPanel integration with ChatView and GroupAdminController', () => 
     render(<ChatWithPanel capabilities={makeCapabilities({ getGroup })} />);
     const open = await screen.findByRole('button', { name: '打开对象面板' });
     const close = () => user.click(screen.getByRole('button', { name: '关闭面板' }));
-    const add = () => screen.queryByRole('button', { name: '＋ 添加成员' });
+    const add = () => screen.queryByRole('button', { name: '管理成员' });
     await user.click(open);
     await screen.findByText('2 位成员');
     expect(add()).toBeVisible();
@@ -233,10 +233,10 @@ describe('GroupPanel integration with ChatView and GroupAdminController', () => 
     await screen.findByText('成员读取失败');
     expect(dispatch).toHaveBeenCalledTimes(error instanceof Error ? 0 : 1);
     expect(screen.queryByRole('list', { name: '群聊成员' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '＋ 添加成员' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '管理成员' })).toBeNull();
     await user.click(screen.getByRole('button', { name: '重试' }));
     await screen.findByText('2 位成员');
-    expect(screen.queryByRole('button', { name: '＋ 添加成员' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '管理成员' })).toBeNull();
     expect(getGroup).toHaveBeenCalledTimes(3);
   });
 
@@ -261,7 +261,7 @@ describe('GroupPanel integration with ChatView and GroupAdminController', () => 
     const open = await screen.findByRole('button', { name: '打开对象面板' });
     await user.click(open);
     await waitFor(() => expect(getGroup).toHaveBeenCalledWith(conversationId));
-    const add = screen.queryByRole('button', { name: '＋ 添加成员' });
+    const add = screen.queryByRole('button', { name: '管理成员' });
     if (permitted) expect(add).toBeVisible();
     else expect(add).not.toBeInTheDocument();
 
@@ -296,14 +296,16 @@ describe('GroupPanel integration with ChatView and GroupAdminController', () => 
     expect(within(list).getByText('worker')).toBeVisible();
     expect(screen.queryByRole('button', { name: /移除/ })).not.toBeInTheDocument();
 
+    await user.click(screen.getByRole('button', { name: '管理成员' }));
     await user.click(screen.getByRole('button', { name: '＋ 添加成员' }));
-    const reviewerSwitch = await screen.findByRole('switch', { name: 'reviewer' });
-    expect(screen.queryByRole('switch', { name: 'worker' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('switch', { name: 'legacy' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('switch', { name: 'remote' })).not.toBeInTheDocument();
+    const reviewerSwitch = await screen.findByRole('checkbox', { name: 'reviewer' });
+    expect(screen.queryByRole('checkbox', { name: 'worker' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'legacy' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'remote' })).not.toBeInTheDocument();
 
     await user.click(reviewerSwitch);
-    await user.click(screen.getByRole('button', { name: '添加' }));
+    await user.click(screen.getByRole('button', { name: '下一步' }));
+    await user.click(screen.getByRole('button', { name: '确认添加' }));
 
     expect(addSpy).toHaveBeenCalledTimes(1);
     expect(addSpy).toHaveBeenCalledWith(expect.objectContaining({
@@ -341,9 +343,11 @@ describe('GroupPanel integration with ChatView and GroupAdminController', () => 
     render(<ChatWithPanel capabilities={{ ...makeCapabilities({ addMember }), agents }} />);
 
     await user.click(await screen.findByRole('button', { name: '打开对象面板' }));
-    await user.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
-    await user.click(await screen.findByRole('switch', { name: 'reviewer' }));
-    await user.click(screen.getByRole('button', { name: '添加' }));
+    await user.click(await screen.findByRole('button', { name: '管理成员' }));
+    await user.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    await user.click(await screen.findByRole('checkbox', { name: 'reviewer' }));
+    await user.click(screen.getByRole('button', { name: '下一步' }));
+    await user.click(screen.getByRole('button', { name: '确认添加' }));
     expect(addMember).toHaveBeenCalledOnce();
 
     const directory = agentDirectoryOf(agents);
@@ -356,10 +360,10 @@ describe('GroupPanel integration with ChatView and GroupAdminController', () => 
     })));
 
     const candidateList = screen.getByRole('list', { name: '待添加成员' });
-    expect(within(candidateList).getByRole('switch', { name: 'reviewer' })).toBeDisabled();
+    expect(within(candidateList).getByRole('checkbox', { name: 'reviewer' })).toBeDisabled();
     expect(within(candidateList).getByText(/找不到这个 Agent/)).toBeVisible();
     await user.click(within(candidateList).getByRole('button', { name: '放弃' }));
-    expect(screen.queryByRole('switch', { name: 'reviewer' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'reviewer' })).not.toBeInTheDocument();
   });
 
   it('shows localized refusal copy on addMember and retains an unsettled key across closing and reopening GroupPanel', async () => {
@@ -412,21 +416,25 @@ describe('GroupPanel integration with ChatView and GroupAdminController', () => 
     );
 
     await user.click(await screen.findByRole('button', { name: '打开对象面板' }));
-    await user.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
-    await user.click(await screen.findByRole('switch', { name: 'reviewer' }));
-    await user.click(screen.getByRole('button', { name: '添加' }));
+    await user.click(await screen.findByRole('button', { name: '管理成员' }));
+    await user.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    await user.click(await screen.findByRole('checkbox', { name: 'reviewer' }));
+    await user.click(screen.getByRole('button', { name: '下一步' }));
+    await user.click(screen.getByRole('button', { name: '确认添加' }));
     expect(await screen.findByText(/找不到这个 Agent/)).toBeVisible();
     await user.click(screen.getByRole('button', { name: '放弃' }));
 
     mode = 'unknown';
-    await user.click(screen.getByRole('switch', { name: 'reviewer' }));
-    await user.click(screen.getByRole('button', { name: '添加' }));
+    await user.click(screen.getByRole('checkbox', { name: 'reviewer' }));
+    await user.click(screen.getByRole('button', { name: '下一步' }));
+    await user.click(screen.getByRole('button', { name: '确认添加' }));
     expect(await screen.findByText('结果未知。')).toBeVisible();
     expect(addKeys).toHaveLength(1);
 
     await user.click(screen.getByRole('button', { name: '关闭面板' }));
     await user.click(screen.getByRole('button', { name: '打开对象面板' }));
-    await user.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
+    await user.click(await screen.findByRole('button', { name: '管理成员' }));
+    await user.click(screen.getByRole('button', { name: '＋ 添加成员' }));
     expect(await screen.findByText('结果未知。')).toBeVisible();
 
     mode = 'ok';

@@ -581,7 +581,7 @@ class _GenerationDispatchMixin:
                 reservation = self.registry.prepare_create_command(command)
             elif isinstance(command, DestroyAgentCommand):
                 changed, reservation = self.registry.prepare_destroy_record(
-                    command.name, command.expected_entity_token
+                    command.name, command.expected_entity_token, cleanup_reason=command.cleanup_reason
                 )
                 if reservation is None:
                     lane.cancel_reservation(correlation_id, self.generation)

@@ -31,8 +31,8 @@ the supplied map follows the usual cell rules.
 
 ## Writer and readers
 
-The holder is the device whose readable registry lists the Agent ID. A device
-can also finish writing a pending local retirement after the entry disappears.
+The holder is the device whose readable registry lists the Agent ID. After deletion, only the cleanup record described below authorizes further
+changes by that device.
 A registry read failure suspends Agent cell writes and adoption for that pass.
 Create, update and retire requests check live membership. The registrar retries
 `registry-unavailable` as a deferred registration.
@@ -83,8 +83,7 @@ All devices of one owner share the document path, so the node may belong to
 another device once the Agent moves there. The membership read at the start
 of a pass does not authorize a full write, a repair or a withdrawal step.
 After it knows the version it will use, the device asks the registry again
-whether it still holds the Agent. A local retirement that is not yet written
-still counts as holding.
+whether it still holds the Agent. A pending local revision alone gives no authority to clean up a deleted Agent.
 
 For a full write the device asks immediately before the document write: an
 update and a conflict correction once the version they replace is known, a
@@ -95,7 +94,7 @@ records a pending withdrawal, before the blank, before the removal, before it
 drops the copy record, and once more after the last settings read, before it
 marks the cell for recreation or clears the pending withdrawal.
 
-If the Agent is no longer on this device, or the registry cannot be read,
+For ordinary publication, if the Agent has left this device or the registry cannot be read,
 none of these steps writes, moves or removes a cell document. The device
 records no copy and no new withdrawal, keeps the cell dirty, and keeps an
 existing pending withdrawal and copy record unchanged. It continues on a pass
@@ -139,16 +138,6 @@ requires no full write, regardless of the document there. A pending
 withdrawal or an unavailable space or Agent in that pass blocks completion
 for that space. The scan decides which verified copies to withdraw.
 
-A retired cell that is not written yet is the exception to the last rule. It
-holds the Agent only until it counts as written, and no later scan would
-withdraw for it. In an excluded space it counts as written only after a pass
-that lists both layouts together, reads each listed document at its listed
-node, path and version, finds the same listing again and needs no withdrawal.
-A failed read, a changed listing or a withdrawal leaves retirement pending
-for another pass, also across a restart. A document read in place that fails
-verification stays untouched and does not block completion. This check cannot
-cover a copy another device publishes after the last stable listing.
-
 A pass may skip work based on its settings snapshot. Adoption, conflict
 correction, repair and old-layout removal require a fresh check outside the
 runtime lock. The holder also checks immediately before and after a full write. If an
@@ -174,8 +163,46 @@ live in memory. Restart can repeat a write but retains the committed cell.
 
 ## Retirement
 
-The current runtime writes a regular versioned envelope with `retired` set to
-`true`. Readers must tolerate existing members and parameters on that record.
-The compact retirement record planned in [the design, section 2.4](../../docs/design/org-agent-list-from-cells-2026-12-21.md)
-retains identity, revision and `agent.device`, clears members and removes the
-other parameters. Compaction belongs to the later retirement change.
+The registry writes `agent-cell-cleanup:<agentId>` in `lifecycle_resources`
+when it deletes or rekeys an Agent, in the same transaction. The active row
+has its own resource token and a private payload with `agentId`, `owner`,
+`machine`, `entityToken`, `reason` and `recordedAtMs` (UTC milliseconds).
+The token and reason stay local. This row grants no addressing or recovery
+rights. Registering that ID again clears the record atomically. An existing
+registration wins, even when a restored database contains both rows.
+A missing registration alone never authorizes cleanup. When the same
+incarnation returns, for example after a compensated removal, the device
+publishes the live cell again: over its own retirement document with a
+higher revision and the remembered version, or as a new document after a
+withdrawal.
+
+For `destroyed` (IPC or PAC), replace each verified current document in an
+included space with a `mobe-cell/v1` envelope. Keep the ID, kind, authority,
+scope and binding. Increase `revision`, set `updatedAtMs` and `retired: true`,
+empty the name and members, reset permissions and keep only `agent.device`
+in `params`. Readers still accept older retirement envelopes with more data.
+The device never creates a missing retirement document, including on repair
+or after joining another organization. A settled destroy records `destroyed`
+only when a stored destroy plan carries the same entity token; without one it
+records `landing-rolled-back`.
+
+Withdraw legacy copies and copies in excluded spaces with the two steps
+above. `moved`, `landing-rolled-back`, `changed-id` and `unknown` (including
+an older lifecycle operation without a reason) always use withdrawal.
+Before each mutation check the exact record, the token-derived Agent ID,
+absence from the live registry, the owner, local device and publication
+policy. Use the verified document's node and version. After blanking, the
+pending withdrawal identifies the node and path and the removal uses the
+blank's version. A mismatch defers that item. Other Agents and spaces can
+continue. Reopening the home retries outstanding work. Keep the local cell
+and the original cleanup record after publication. Publication and retries
+do not restart the retention interval defined in [section 2.4](../../docs/design/org-agent-list-from-cells-2026-12-21.md).
+
+While a current cleanup record exists for an Agent that the registry does not
+list, this device adopts only a verified document whose `agent.device` is a
+non-empty string naming another device. It never adopts its own document, an
+unverified one or one without such a device, in either layout and whenever in
+the pass the document arrives. If the records cannot be read in a pass, the
+device adopts no document of an Agent it does not hold in that pass. A record
+that cannot be checked holds back only its own Agent. A registered Agent is
+held again and the earlier record does not block it.

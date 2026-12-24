@@ -142,6 +142,41 @@ def test_the_fetch_site_set_equals_the_corpus() -> None:
         assert refused is (value not in accepted), value
 
 
+def test_only_a_window_going_to_the_entry_page_may_come_from_another_site() -> None:
+    rule = CORPUS["origin"]["crossSiteEntryPage"]
+    site = {"sec-fetch-site": "cross-site"}
+    entry = {**site, "sec-fetch-mode": rule["secFetchMode"], "sec-fetch-dest": rule["secFetchDest"]}
+
+    async def scenario(gateway: Any) -> dict[str, tuple[int, str]]:
+        async def ask(path: str = rule["path"], **options: Any) -> tuple[int, str]:
+            reply = await gateway.call(path, **{"method": rule["method"], "omit_origin": True, "headers": entry, **options})
+            return reply.status, (reply.json or {}).get("code", "")
+
+        return {
+            "entry": await ask(),
+            "with a query": await ask("/?a=1"),
+            "host": await ask(host="localhost:9999"),
+            "origin": await ask(omit_origin=False, origin="http://hostile.invalid"),
+            "embedded": await ask(headers={**entry, "sec-fetch-dest": "iframe"}),
+            "fetched": await ask(headers={**entry, "sec-fetch-mode": "cors", "sec-fetch-dest": "empty"}),
+            "bare": await ask(headers=site),
+            "same-site": await ask(headers={**entry, "sec-fetch-site": "same-site"}),
+            "head": await ask(method="HEAD"),
+            "post": await ask(method="POST", body={}),
+            "other page": await ask("/chat"),
+            "alias": await ask("/%2F"),
+            "index": await ask("/index.html"),
+            "health": await ask("/__gui/healthz"),
+            "daemon": await ask("/daemon/readyz"),
+        }
+
+    answers = run_gateway(scenario)
+    assert answers.pop("entry") == answers.pop("with a query") == (404, "NOT_FOUND")
+    assert answers.pop("host") == (403, "HTTP_HOST_DENIED")
+    assert answers.pop("head")[0] == 403
+    assert answers == dict.fromkeys(answers, (403, "ORIGIN_REJECTED"))
+
+
 def test_ordinary_resources_use_methods_not_origin_to_refuse_unadmitted_verbs() -> None:
     rules = CORPUS["origin"]["missingOrigin"]
     assert rules == {"daemonMethods": ["GET"], "ordinaryResources": True, "websocket": False}

@@ -150,10 +150,10 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   `mobe org repair [org]` 默认只读列出不完整创建。显式 `--apply` 才恢复当前 owner 的候选。不得用生产运行做测试。加入、切换与邀请（`org join`、`org use`、`org list`、`org invite`）的用法见公开 skill `skills/mobe/references/setup.md`。
   运维要点：`org invite` 只生成核验账号和设备的 `mobe://join#v4…` 长链接，受邀人需要 0.5.7 或更新版本；不再接受 `--user`，
   `--json` 不含 `user` / `member` / `aclMember` / `short` / `shortLinkReason`（短链服务已退役）。
-  `org network [<org>]` 查看网络状态。退出后要重新加入时使用显式邀请链接，`org join` 成功后清除本机退出记录。
+  `org network [<org>]` 查看网络状态。已退出或被移除的设备目前不能重新加入该组织，须在执行退出或移除前向操作者确认。
   `org use --clear` 清除默认组织。
   `org leave <org> --yes` / `org remove <org> <u> --yes` 显式确认退出或移除；
-  不带 `--yes` 时交互确认，非交互调用拒绝。预览列出设备、tailnet、authority 和断连影响。
+  不带 `--yes` 时交互确认，非交互调用拒绝。预览列出设备、tailnet、authority、断连影响及该设备目前不能重新加入的提示。
   确认绑定预览的 operationId 和原始 deviceIds，CLI 自动携带这两个字段；直接 IPC 不能只传 confirmed=true。
   `REMOVAL_CONFIRMATION_STALE` 表示确认缺失或预览已变，须重新预览；旧确认不会移除重新入网的设备。
   已完成操作的旧确认也被拒绝，不重复退出副作用。重新预览且没有新目标时，CLI 直接返回原回执。

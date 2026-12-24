@@ -107,14 +107,17 @@ def _stale_write(runtime: Any, cell_id: str, members: tuple[Any, ...]) -> None:
     runtime.kick()
 
 
-def test_a_retired_cell_answers_refused_and_stays_retired(golden_daemon, monkeypatch) -> None:
+def test_a_registered_agent_with_a_retired_cell_gets_a_live_one(golden_daemon, monkeypatch) -> None:
     app = _app(golden_daemon, monkeypatch)
     attach(app, "ext")
     agent = app.agents.get("ext")
     runtime = app._cell_runtime
-    runtime.retire(agent.cell_id)
+    gone = runtime.retire(agent.cell_id)
     answered = detach(app, "ext")
     assert answered["changed"] is True
-    assert answered["cell"] == {"state": "refused", "revision": None}
-    assert runtime.lookup(agent.cell_id).retired is True
-    assert attach(app, "ext")["cell"]["state"] == "refused"
+    live = runtime.lookup(agent.cell_id)
+    assert live.retired is False and live.members == ()
+    assert answered["cell"] == {"state": "recorded", "revision": live.revision}
+    assert live.revision > gone.revision
+    assert attach(app, "ext")["cell"]["state"] == "recorded"
+    assert runtime.lookup(agent.cell_id).has_member(agent.uri)
