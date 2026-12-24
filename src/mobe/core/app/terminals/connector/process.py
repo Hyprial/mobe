@@ -10,7 +10,7 @@ from mobe.core.runtime.ports import TerminalEvidence
 from mobe.kernel import ProcessLiveness, ProcessLivenessState, process_birth_identity, read_private_file
 
 from ..carrier import MemberCarrierBinding, MemberCarrierRelay
-from ..members import launch_resource_token, shelve_member_launch, unlisted_program_alive
+from ..members import STOP_WAY_OUT, launch_resource_token, shelve_member_launch, unlisted_program_alive
 
 
 class MemberProcess:
@@ -150,7 +150,7 @@ class MemberProcess:
                 return
             evidence = self._observed()
             if evidence is TerminalEvidence.UNKNOWN:
-                raise RuntimeError("Cannot verify member terminal before stop")
+                raise RuntimeError(f"Cannot verify member terminal before stop. {STOP_WAY_OUT}")
             if evidence is not TerminalEvidence.ABSENT:
                 self._stop_observed(ended_only=evidence is TerminalEvidence.PROGRAM_ENDED)
             self._release(cleanup=True)

@@ -22,7 +22,7 @@ from mobe.kernel import (
     secure_private_directory, write_private_file_atomic,
 )
 
-from ..members import member_launch_binding, shelve_member_launch
+from ..members import STOP_WAY_OUT, member_launch_binding, shelve_member_launch
 from ..supervisor.pair import launch_pair, observe_pair
 from .process import MemberProcess
 
@@ -207,7 +207,7 @@ class CodexMemberProcess(MemberProcess):
     def _stop_observed(self, *, ended_only=False):
         pair, evidence = self._read_pair()
         if evidence is TerminalEvidence.UNKNOWN:
-            raise RuntimeError('Cannot verify Codex terminal pair before stopping')
+            raise RuntimeError(f'Cannot verify Codex terminal pair before stopping. {STOP_WAY_OUT}')
         if pair and (not ended_only or evidence is TerminalEvidence.PROGRAM_ENDED):
             pair.remove(self.supervisor)
 

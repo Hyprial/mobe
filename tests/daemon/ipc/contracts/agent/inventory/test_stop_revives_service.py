@@ -254,7 +254,7 @@ def test_a_list_that_fills_between_two_reads_does_not_end_the_program(terminals,
     empty.append(True)
     assert process.liveness().state is not ProcessLivenessState.DEAD
     empty.append(True)
-    with pytest.raises(RuntimeError, match="Cannot verify"):
+    with pytest.raises(RuntimeError, match="Cannot verify.*then stop it again.*restart the computer"):
         process.stop()
     assert "terminal.kill" not in service.methods()
 
