@@ -110,3 +110,22 @@ fn listener_failure_is_emitted_once() {
     assert!(diagnostics.listener_failed());
     assert!(!diagnostics.listener_failed());
 }
+
+#[test]
+fn events_of_an_old_and_a_new_session_are_kept_apart_by_link_identity() {
+    let mut diagnostics = LinkDiagnostics::new();
+    let started = Instant::now();
+    let session = |zid: &str| LinkIdentity {
+        zid: zid.to_owned(),
+        ..link("tcp/127.0.0.1:50004", "tcp/127.0.0.1:7451")
+    };
+    let _ = diagnostics.record_put(session("zid-old"), started);
+    let _ = diagnostics.record_put(session("zid-new"), started + Duration::from_millis(5));
+
+    let at = started + Duration::from_millis(9);
+    let old = put_event(diagnostics.record_delete(session("zid-old"), at, None, None));
+    let new = put_event(diagnostics.record_delete(session("zid-new"), at, None, None));
+
+    assert_eq!(old.age_ms, Some(9));
+    assert_eq!(new.age_ms, Some(4));
+}
