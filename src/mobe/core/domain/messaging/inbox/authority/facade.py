@@ -723,7 +723,7 @@ class DeliveryCustodyFacade:
 
     def shutdown(self) -> None:
         """Close, then drain; an actor that restarts refuses the close, and only the drain waits for it."""
-
+        failed = self._coordinator.failed_commands
         try:
             self._call(CloseInboxCommand(self._correlation("close")), InboxClosed)
         except InboxAuthorityTimeout:
@@ -732,8 +732,8 @@ class DeliveryCustodyFacade:
         except InboxAuthorityUnavailable:
             pass
         report = self._coordinator.drain(self._timeout)
-        if self._coordinator.broken:
-            raise InboxAuthorityUnavailable("the inbox actor had failed for good; its waiting work was discarded")
+        if self._coordinator.lost_work_since(failed):
+            raise InboxAuthorityUnavailable("the inbox actor failed; work it had accepted was lost")
         if not report.complete:
             raise RuntimeError("inbox custody did not drain before its deadline")
 
