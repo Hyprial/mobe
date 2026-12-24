@@ -28,15 +28,19 @@
 # - ``_unproven`` names the conversations that may hold an operation the index
 #   lacks: not readable while the index is being rebuilt, or saved to while the
 #   index failed.  A write looks into those files for its operation ID, and is
-#   refused as unavailable when one of them cannot be read.  With a complete
-#   index an unreadable conversation stops no other.  Accepted gap: the index
-#   fails, the process ends before the next comparison, and that file is then
-#   unreadable.
+#   refused as unavailable when one of them cannot be read.  So one unreadable
+#   conversation stops all other writes only while the index is being rebuilt;
+#   with a complete index it stops no other.  Accepted gap: the process ends
+#   after a save whose record is missing, and that file is unreadable at the
+#   next start.
 # - New content is told to watchers only after its arrival is recorded on disk
 #   (``index``).  When recording fails, the next comparison records it (and
 #   adopts any new operations of existing marks) and tells them then.  Whoever
 #   records an entry or a new mark operation tells of it, so each is told once.
-#   ``_untold`` keeps that debt when a comparison fails after recording.
+#   ``_untold`` keeps that debt when a comparison fails after recording, also
+#   when another thread has compared the same file meanwhile: reads compare
+#   without a common lock.  The debt ends with the process.  A watcher that
+#   starts reads ``updates`` first, which returns those messages all the same.
 # - An Agent address names a device.  Only the reader at that address has the
 #   message to handle; the same Agent elsewhere just stores the conversation.
 # - Transitional: a conversation may also be named by its old ``c.`` id, which
@@ -571,7 +575,7 @@ class Conversations:
         """Record every entry of the file; looks at all keys once, at values only when new."""
 
         change = self._changes.get(name, 0)
-        if self._compared.get(name) == change:
+        if self._compared.get(name) == change and name not in self._untold:
             return True
         keys = self._files.keys(name)
         missing = self._index.missing(name, keys)

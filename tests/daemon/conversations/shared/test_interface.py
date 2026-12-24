@@ -564,3 +564,45 @@ def test_a_comparison_that_fails_after_recording_still_tells(device, monkeypatch
     assert texts(device.talk.updates(BOB)) == ["hello"]
     device.talk.updates(BOB)
     assert told == [sent.conversation]
+
+
+def test_a_failed_comparison_still_tells_when_another_thread_compared_meanwhile(device, monkeypatch) -> None:
+    sent = device.talk.send(ANN, BOB, "hello", operation="1")
+    device.lose_index()
+    told: list[str] = []
+    device.talk.watch(told.append)
+    recorded, compared = threading.Event(), threading.Event()
+    failures: list[Exception] = []
+    add, ends = ArrivalIndex.add, ArrivalIndex.ends
+
+    def slow_add(index, *arguments):
+        added = add(index, *arguments)
+        if threading.current_thread() is first:
+            recorded.set()
+            assert compared.wait(30)
+        return added
+
+    def failing_ends(index, *arguments):
+        if threading.current_thread() is first:
+            raise sqlite3.OperationalError("disk I/O error")
+        return ends(index, *arguments)
+
+    def read() -> None:
+        try:
+            device.talk.updates(BOB)
+        except Unavailable as error:
+            failures.append(error)
+
+    monkeypatch.setattr(ArrivalIndex, "add", slow_add)
+    monkeypatch.setattr(ArrivalIndex, "ends", failing_ends)
+    first = threading.Thread(target=read)
+    first.start()
+    assert recorded.wait(30)
+    assert texts(device.talk.updates(BOB)) == ["hello"]
+    compared.set()
+    first.join(30)
+    assert len(failures) == 1
+    assert told == []
+    device.talk.updates(BOB)
+    device.talk.updates(BOB)
+    assert told == [sent.conversation]
