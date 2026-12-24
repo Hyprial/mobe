@@ -35,6 +35,7 @@ import (
 	"tailscale.com/types/logger"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/exposuregate"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/homeregion"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/outbound"
@@ -212,6 +213,29 @@ func regionFromOverride(d *DERPOverride) *tailcfg.DERPRegion {
 	}
 }
 
+// keepRegion pins server to the region peers already know (see homeregion). It
+// must run before Start, which overwrites the address file. Without a previous
+// region, or when the default relay list cannot be fetched, Start selects and
+// reports errors as before.
+func (e *Engine) keepRegion(ctx context.Context, cfg UpConfig, server *tailcat.Server, dm *tailcfg.DERPMap) {
+	previous := homeregion.Previous(cfg.MembershipStore, cfg.AddressFile, server.Key.Public().String())
+	if len(previous) == 0 {
+		return
+	}
+	if dm == nil {
+		fetched, err := tailcat.FetchDERPMap(ctx, tailcat.ExpandForServer)
+		if err != nil || validateDERPMap(fetched) != nil {
+			return
+		}
+		dm = fetched
+	}
+	region, reason := homeregion.Default.Choose(ctx, dm, previous)
+	server.Region = region
+	if e.Logf != nil {
+		e.Logf("%s", reason)
+	}
+}
+
 // Up starts the Tailcat server from the key file, installs the admission
 // set, writes the Tailcat address to addressFile (0600), and, when an
 // inboundTarget is configured, listens on PeerPort and proxies to it.
@@ -272,8 +296,11 @@ func (e *Engine) Up(ctx context.Context, cfg UpConfig) (serverPublic, clientPubl
 		server.RegionID = 0
 		server.DERPMapURL = cfg.DERPMapURL
 		server.DERPMapCache = cache
+		e.keepRegion(ctx, cfg, server, fetched)
 	} else if cfg.DERP != nil {
 		server.Region = regionFromOverride(cfg.DERP)
+	} else {
+		e.keepRegion(ctx, cfg, server, nil)
 	}
 	engineCtx, cancel := context.WithCancel(context.Background())
 
