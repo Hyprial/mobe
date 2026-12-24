@@ -47,17 +47,16 @@ Interactive members are started by the daemon in member terminals
 - Claude writes the known native session to the generation's `session-ref`
   file and injects the file-backed binding: `prepare_claude_terminal` in
   `src/mobe/core/edge/adapters/harness/claude/terminal.py`.
-- Codex drops the direct ref, injects the file path into the app-server pair,
-  and publishes the confirmed thread ref after it is verified:
-  `prepare_codex_terminals` in
+- Codex drops the direct ref and gets the file path. The file holds a ref that
+  mobe makes before the start; Codex's own session ID is a separate value:
+  `prepare_codex_terminal` in
   `src/mobe/core/edge/adapters/harness/codex/interface/__init__.py`.
 - Headless Claude, Codex, and Pi retain their direct binding. The common source
   is `WorkerChannel.identity_environment` in
   `src/mobe/core/runtime/harness/turn_delivery/channel/worker_channel.py`.
 
 The file-backed form avoids exposing a discovered interactive ref as a process
-argument and supports Codex, whose ref is unavailable when its processes are
-spawned. Possession of the file does not bypass daemon verification.
+argument. Possession of the file does not bypass daemon verification.
 
 ## Observable attribution and completion routing
 

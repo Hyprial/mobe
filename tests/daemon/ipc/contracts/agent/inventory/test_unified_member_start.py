@@ -915,8 +915,10 @@ def test_immediate_codex_resume_after_member_exit(app, pinned_binary, tmp_path, 
         app.desired_state.remove_harness(row.harness, row.name, row.member)
         app.desired_state.upsert_harness(row)
     before = liveness.binding(uri)
-    pair = SimpleNamespace(action='adopt' if incumbent == 'live' else 'retain-stopped', tui=None, remove=lambda _: None)
-    monkeypatch.setattr(members, 'observe_pair', lambda *_: pair)
+    ended = SimpleNamespace(ref='t1', launch_id=None)
+    decision = SimpleNamespace(action='adopt' if incumbent == 'live' else 'retain-stopped', observed_ref='t1')
+    monkeypatch.setattr(members, 'member_supervisor', lambda _: SimpleNamespace(member_snapshot=lambda _: (ended,)))
+    monkeypatch.setattr(members, 'reconcile_snapshot', lambda *_: decision)
     assert members.restore_member(app, app.desired_state.load(), row) == (incumbent == 'live')
 
     launches = []

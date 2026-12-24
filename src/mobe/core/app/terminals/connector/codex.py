@@ -1,339 +1,188 @@
-"""Compose the Codex app-server, its TUI and the daemon-owned carrier for a member."""
+"""Start, adopt and observe a Codex member: one terminal that runs plain ``codex``.
+
+Decision record (hc-only, #2465, 2026-12-25):
+- Two references. The one in the generation's ``session-ref`` file is mobe's: it
+  exists before the start and signs the member's inbox calls for the whole life of
+  the terminal. ``session_ref`` is Codex's own session ID, for ``codex resume``.
+- Codex's ID is looked for at each liveness check until it is found; the daemon's
+  session-ref pass then stores it in the member's row. A program that ended keeps
+  its row until that has happened. mobe never guesses between two sessions.
+- mobe follows no turns here. hc's state is all there is.
+"""
 
 from contextlib import nullcontext
 from dataclasses import replace
 from functools import partial
+import json
 from pathlib import Path
 from shutil import rmtree
-from threading import RLock
-from time import monotonic, sleep
 from uuid import UUID, uuid4
 
-from mobe.core.app.application.messaging.subscription import notify_agent_directory
+from mobe.core.app.composition.cells.member_rows import member_start_text
+from mobe.core.app.composition.cells.reconcile import launch_member_name
 from mobe.core.app.plugins import codex_plan, load_manifest, materialize_codex_skill_root, selects_operator_skill
-from mobe.core.domain.cells import new_run_ledger
 from mobe.core.domain.cells.ports import MemberTurnSet
-from mobe.core.edge.api import invoke_member_report
-from mobe.core.runtime.harness import MemberCarrierReports
-from mobe.core.runtime.ports import TerminalEvidence
-from mobe.kernel import (
-    DaemonRequestError, WorkerBinding, ipc_errors, process_birth_identity, read_private_file,
-    secure_private_directory, write_private_file_atomic,
-)
+from mobe.core.runtime.harness import reconcile_snapshot
+from mobe.core.runtime.ports import RunFacts, TerminalEvidence
+from mobe.kernel import read_private_file, secure_private_directory, write_private_file_atomic
 
 from ..members import member_launch_binding, shelve_member_launch
-from ..supervisor.pair import launch_pair, observe_pair
 from .process import MemberProcess
 
 
-class _BoundSubmissionPort:
-    def __init__(self, relay):
-        self._relay = relay
+class _TerminalRelay:
+    """What the shared member process asks of a relay, answered from hc's state alone."""
 
-    def _bound(self):
-        self._relay._verify()
-        process = self._relay.process
-        return process.connector, process.binding
-
-    def reserve(self, delivery_id, message_ids, cursor, *, expected_attempt=0):
-        owner, binding = self._bound()
-        return owner.inbox.reserve_member_delivery(
-            binding.actor, binding.member, binding.launch_id, delivery_id, message_ids,
-            batch_cursor=cursor, recipient_keys=owner.app._consumer_read_keys(binding.actor),
-            expected_attempt=expected_attempt,
-        )
-
-    def confirm(self, delivery_id, attempt, turn_id):
-        owner, binding = self._bound()
-        return owner.inbox.confirm_member_delivery(
-            binding.actor, binding.member, binding.launch_id, delivery_id, attempt, turn_id,
-        )
-
-    def deliveries(self, *, after=0, limit=100):
-        owner, binding = self._bound()
-        return owner.inbox.member_deliveries(binding.actor, binding.member, after=after, limit=limit)
-
-    def _occupancy(self):
-        owner, binding = self._bound()
-        foreign_ids, foreign_cursors = set(), set()
-        after, successor = 0, None
-        while True:
-            rows = owner.inbox.member_deliveries(binding.actor, after=after, limit=100)
-            for row in rows:
-                successor = row['batchCursor'] or successor
-                if row['member'] != binding.member:
-                    foreign_ids.update(row['messageIds'])
-                    foreign_cursors.add(row['batchCursor'])
-            if len(rows) < 100:
-                return foreign_ids, foreign_cursors, successor
-            after = rows[-1]['seq']
-
-    def request(self, method, params):
-        if method == 'message.pending.list' and not params:
-            result = self._relay.worker(method, {})
-            if result.get('ok'):
-                foreign, _, _ = self._occupancy()
-                return {**result, 'messages': [m for m in result['messages'] if m['messageId'] not in foreign]}
-            return result
-        foreign, cursors, successor = self._occupancy()
-        if method in ('message.ack', 'message.settle_hint') and set(params) == {'messageId'}:
-            if params['messageId'] not in foreign:
-                return self._relay.worker(method, params)
-        if method == 'message.pending.batch' and (not params or set(params) == {'cursor'}):
-            if params and params['cursor'] in cursors:
-                return {'ok': False}
-            selection = params or ({'afterCursor': successor} if successor else {})
-            result = self._relay.worker(method, selection)
-            if result.get('ok'):
-                foreign, cursors, _ = self._occupancy()
-                if result.get('cursor') in cursors or any(m['messageId'] in foreign for m in result['items']):
-                    return {'ok': False}
-            return result
-        return {'ok': False}
-
-
-class _DaemonCarrier:
-    def __init__(self, process, client):
+    def __init__(self, process):
         self.process = process
-        self.client = client
-        self._lock = RLock()
-        self._revision = 0
-        owner = process.connector
-        self.reports = MemberCarrierReports(process.binding, owner.app.epoch, new_run_ledger(partial(
-            notify_agent_directory, owner.app, process.binding.actor)), inbox=owner.inbox,
-                                            drain_member_turns=owner.drain_member_turns, observe=owner.observe)
-        self.carrier = None
-
-    def _verify(self):
-        """Admit a carrier request only for the live current launch.
-
-        A launch desired state no longer names, or whose terminal ended or is
-        gone, never comes back: answer SESSION_SUPERSEDED so the carrier goes
-        quiet. Evidence that may still recover answers STALE_SESSION.
-        """
-        process = self.process
-        if process._current() == process.binding:
-            return
-        if not process._launch_current():
-            raise DaemonRequestError(ipc_errors.SESSION_SUPERSEDED, 'Codex member launch changed')
-        if process._observed() in (TerminalEvidence.PROGRAM_ENDED, TerminalEvidence.ABSENT):
-            raise DaemonRequestError(ipc_errors.SESSION_SUPERSEDED, 'Codex member terminal ended')
-        raise DaemonRequestError(ipc_errors.STALE_SESSION, 'Codex member terminal is not live')
-
-    def report(self, method, params):
-        with self._lock:
-            self._verify()
-            result = invoke_member_report(self.reports, method, params)
-            self._revision += 1
-            return result
-
-    def worker(self, method, params):
-        self._verify()
-        binding = self.process.binding
-        worker = WorkerBinding(binding.actor, binding.session_ref, self.reports.daemon_epoch)
-        return self.process.connector.app.dispatch_worker_relay(worker.envelope({
-            'version': 1, 'id': uuid4().hex, 'method': method, 'params': params,
-        }))
-
-    def open_turns(self):
-        with self._lock:
-            producer, complete, reports = self.reports.open_turns()
-            return MemberTurnSet(self.process.binding.launch_id, (self.reports.daemon_epoch, producer, self._revision),
-                                 complete, reports)
+        self.reports = self
 
     def start(self):
-        from mobe.core.app.actor_custody import standalone_actor_host_registry
-        from mobe.core.edge.adapters.harness.codex.interface import create_member_carrier
+        pass
 
-        process = self.process
-        port = _BoundSubmissionPort(self)
-        actor_host = process.connector.actor_host
-        carrier = create_member_carrier(
-            self.client, binding=process.binding, report_request=self.report, worker_request=port.request,
-            state_path=process.directory / 'carrier.sqlite3', actor_host=actor_host,
-            actor_host_fallback=standalone_actor_host_registry if actor_host is None else None,
-            logger=process.connector.app._logger.bind(component='codex-carrier'), submission_port=port,
-        )
-        try:
-            carrier.start()
-        except BaseException:
-            carrier.stop()
-            raise
-        self.carrier = carrier
+    close = start
+    snapshot = staticmethod(RunFacts)
 
-    def close(self):
-        if self.carrier is None:
-            self.client.disconnect()
-        else:
-            self.carrier.stop(disconnect=self.client.disconnect)
+    @property
+    def ready(self):
+        return self._status() is not None
+
+    def _status(self):
+        return self.process.supervisor.member_status(self.process.observed)
+
+    def open_turns(self):
+        status = self._status()
+        return MemberTurnSet(self.process.binding.launch_id, (self.process.connector.app.epoch, '', 0),
+                             status is None or status[0] != 'working')
 
 
 class CodexMemberProcess(MemberProcess):
-    def __init__(self, owner, supervisor, pair, spec, token, channel, directory, client):
-        self.pair = pair
-        self.server_birth = process_birth_identity(pair.server.process_pid) if pair.server.process_pid else None
-        if not self.server_birth:
-            raise RuntimeError('Cannot verify Codex app-server process identity')
-        super().__init__(owner, supervisor, pair.tui, spec, token, channel, directory, client)
+    startup_warnings = ()
 
-    def _make_relay(self, client):
-        return _DaemonCarrier(self, client)
+    def __init__(self, owner, supervisor, observed, spec, token, channel, directory):
+        signing, _ = read_private_file(directory / 'session-ref', max_bytes=256)
+        super().__init__(owner, supervisor, observed, replace(spec, session_ref=signing.decode()), token, channel,
+                         directory, None)
+        self.spec, self.session_ref = spec, spec.session_ref
+        self.sessions = None
+        if self.session_ref is None:
+            self.sessions = json.loads((directory / 'sessions-before.json').read_text(encoding='utf-8'))
 
-    def identities(self):
-        return (*super().identities(), (self.pair.server.process_pid, self.server_birth))
+    def _make_relay(self, endpoint):
+        return _TerminalRelay(self)
 
-    def _read_pair(self):
-        pair = observe_pair(self.supervisor, self.observed.key)
-        for current, original, birth in ((pair.server, self.pair.server, self.server_birth),
-                                         (pair.tui, self.pair.tui, self.binding.process_identity)):
-            if current is None:
-                continue
-            if (current.ref, current.core_id, current.launch_id) != (original.ref, original.core_id, original.launch_id):
-                return None, TerminalEvidence.ABSENT
-            if current.evidence is TerminalEvidence.LIVE and (current.process_pid != original.process_pid
-                    or process_birth_identity(current.process_pid) != birth):
-                return None, TerminalEvidence.UNKNOWN
-        evidence = {'adopt': TerminalEvidence.LIVE, 'retain-stopped': TerminalEvidence.PROGRAM_ENDED,
-                    'defer': TerminalEvidence.UNKNOWN, 'relaunch': TerminalEvidence.HOST_LOST}
-        return pair, evidence[pair.action]
+    def liveness(self):
+        with self._lock:
+            if not self._closed and self.session_ref is None:
+                self._find_session()
+            return super().liveness()
 
-    def _observed(self):
-        return self._read_pair()[1]
+    def _find_session(self):
+        from mobe.core.edge.adapters.harness.codex.interface import new_codex_sessions
 
-    def _stop_observed(self, *, ended_only=False):
-        pair, evidence = self._read_pair()
-        if evidence is TerminalEvidence.UNKNOWN:
-            raise RuntimeError('Cannot verify Codex terminal pair before stopping')
-        if pair and (not ended_only or evidence is TerminalEvidence.PROGRAM_ENDED):
-            pair.remove(self.supervisor)
-
-
-def _thread(client, expected):
-    from mobe.core.edge.adapters.harness.codex.interface import (
-        THREAD_START_TIMEOUT_SECONDS_DEFAULT, CodexInteractiveResumePending,
-    )
-
-    deadline = monotonic() + THREAD_START_TIMEOUT_SECONDS_DEFAULT
-    while True:
-        try:
-            return client.member_thread(expected=expected)
-        except CodexInteractiveResumePending:
-            if monotonic() >= deadline:
-                raise
-            sleep(0.05)
+        found = new_codex_sessions(**self.sessions)
+        if not found:
+            return
+        taken = {row.session_ref for row in self.connector.desired.load().harnesses}
+        unsure = False
+        with self.connector._guard:
+            for other in self.connector._processes:
+                if other is not self and isinstance(other, CodexMemberProcess):
+                    taken.add(other.session_ref)
+                    unsure |= other.session_ref is None and all(
+                        other.sessions[name] == self.sessions[name] for name in ('root', 'cwd'))
+        found = [ref for ref in found if ref not in taken]
+        if len(found) == 1 and not unsure:
+            self.spec, self.session_ref = replace(self.spec, session_ref=found[0]), found[0]
+            self.startup_warnings = ()
+        elif found:
+            self.startup_warnings = (
+                'mobe cannot tell which Codex session belongs to this member, because more than one was started in '
+                f'this folder: {", ".join(found)}. The next start begins a new conversation; to continue one, start '
+                'the member with its session ID.',)
 
 
-def _verify_bound_pair(app, agent, spec, row, channel, pair):
+def _launch(owner, supervisor, key, spec, channel, launch, gateway, agent, session, launch_id, directory):
     from . import _launch_digest
+    from mobe.core.edge.adapters.harness.codex.interface import codex_session_files, prepare_codex_terminal
 
-    if (row is None or not row.session_ref or row.model_binding is None or spec.model_binding is None
-            or row.model_binding['bindingRef'] != spec.model_binding['bindingRef']
-            or replace(row, model_binding=spec.model_binding) != spec):
-        raise RuntimeError('Codex member configuration differs from the saved launch')
-    original = _launch_digest(app, agent, row, channel)
-    if pair.tui.spec_digest != original or pair.server.spec_digest != original:
-        raise RuntimeError('Codex member binding differs from the live pair')
+    app = owner.app
+    context = getattr(launch, 'runtime_context', None) or channel.runtime_context
+    environment = dict(gateway if launch is None else launch.environment.for_exec())
+    plan = codex_plan(load_manifest(channel.mobe_home), operator_skill=selects_operator_skill(agent))
+    digest = _launch_digest(app, agent, spec, channel)
+    signing = directory / 'session-ref'
+    write_private_file_atomic(signing, channel.session_ref.encode(), exclusive=True)
+    with app._agent_runtime_launch_custody(context) if launch is not None else nullcontext():
+        command = prepare_codex_terminal(
+            spec, context=context, command=spec.command or spec.resolved_command(('codex',)),
+            cwd=Path(spec.cwd or app._agent_session_domains.agent.resolve_workspace_path(spec.name)),
+            environment=environment, session_ref=session, config_args=plan.config_args, full_access=channel.full_access,
+            instructions=member_start_text(app, agent, launch_member_name(agent, spec)),
+            gateway_launch=launch if getattr(launch, 'model_execution', None) is not None else None,
+            interactive_channel=dict(actor=channel.actor, mobe_home=channel.mobe_home, state_dir=channel.state_dir,
+                                     session_ref_file=signing),
+        )
+        if plan.skill_dirs:
+            materialize_codex_skill_root(plan.skill_dirs, Path(command.env['HOME']) / '.agents' / 'skills')
+        root = command.env['CODEX_HOME']
+        write_private_file_atomic(directory / 'sessions-before.json', json.dumps({
+            'root': root, 'cwd': command.cwd, 'known': [path.name for path in codex_session_files(root)]}).encode())
+        terminal = supervisor.ensure_running_and_run_terminal(
+            command.argv, agent_id=key.agent_id, member=key.member, role=key.role, spec_digest=digest,
+            launch_id=launch_id, cwd=command.cwd, env=command.env, keep=False)
+    observed = next((row for row in supervisor.member_snapshot(key) or ()
+                     if row.ref == terminal.address and row.launch_id == launch_id.hex), None)
+    if observed is None or observed.evidence is not TerminalEvidence.LIVE:
+        raise RuntimeError('Codex did not reach a live terminal')
+    return observed
+
+
+def _undo_launch(supervisor, key, launch_id, directory):
+    rows = supervisor.member_snapshot(key)
+    if rows is None:
+        return
+    for row in rows:
+        if row.launch_id == launch_id.hex:
+            supervisor.stop_member_terminal(row, ended_only=row.evidence is TerminalEvidence.PROGRAM_ENDED)
+    rmtree(directory)
 
 
 def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch, gateway, agent):
-    from . import _launch_digest
-    from mobe.core.edge.adapters.harness.codex.interface import connect_codex_member, prepare_codex_terminals
-
-    from mobe.core.app.application.model_binding.admission import select
-
     app = owner.app
-    pair = observe_pair(supervisor, key)
-    if pair.action == 'defer':
+    snapshot = supervisor.member_snapshot(key)
+    if snapshot is None:
         supervisor.ensure_running()
-        pair = observe_pair(supervisor, key)
-    if pair.action == 'defer':
-        raise RuntimeError('Cannot verify Codex terminal pair')
+        snapshot = supervisor.member_snapshot(key)
+    decision = reconcile_snapshot(key, 'running', snapshot)
+    if decision.action == 'defer':
+        raise RuntimeError('Cannot verify the current Codex terminal')
+    if decision.action == 'retain-stopped' and row is not None and row.status == 'running':
+        shelve_member_launch(app, row, token)
+        raise RuntimeError('Codex member ended and requires explicit resume')
     session = spec.session_ref or (row.session_ref if row else None)
-    context = getattr(launch, 'runtime_context', None) or channel.runtime_context
-    cwd = Path(spec.cwd or app._agent_session_domains.agent.resolve_workspace_path(spec.name))
-    adopted = pair.action == 'adopt'
-    adopting_bound_pair = adopted and getattr(launch, 'model_execution', None) is not None
-    binding = None if adopted else member_launch_binding(app, owner.desired.load(), spec, token)
-    generation = UUID(hex=pair.tui.launch_id) if adopted else uuid4()
-    if any(not part or Path(part).name != part or part == '..' for part in (key.agent_id, key.member)):
-        raise ValueError('Codex member requires a valid agent and member directory name')
-    directory = app.state_dir / 'hc' / 'codex' / key.agent_id / key.member / generation.hex
-    if directory.resolve() != directory:
-        raise ValueError('Codex member directory must lie inside the private state directory')
-    client = None
-    created = False
+    running = replace(spec, session_ref=session, status='running')
+    if decision.action == 'adopt':
+        observed = next(item for item in snapshot if item.ref == decision.observed_ref)
+        directory = app.state_dir / f'codex-member-{UUID(hex=observed.launch_id).hex}'
+        supervisor.observe_existing_member(observed)
+        binding, undo = None, None
+    else:
+        binding = member_launch_binding(app, owner.desired.load(), spec, token)
+        launch_id = uuid4()
+        directory = app.state_dir / f'codex-member-{launch_id.hex}'
+        secure_private_directory(directory, create=True)
+        undo = partial(_undo_launch, supervisor, key, launch_id, directory)
+    process = None
     try:
-        if adopted:
-            if not session:
-                raise RuntimeError('Codex member has no confirmed session')
-            stored, _ = read_private_file(directory / 'session-ref', max_bytes=len(session.encode()))
-            if stored != session.encode():
-                raise RuntimeError('Codex member session changed')
-            native = context.roots.native_root
-            if adopting_bound_pair:
-                from mobe.core.runtime.ports.interface import execution_directory
-                select(app, spec)
-                _verify_bound_pair(app, agent, spec, row, channel, pair)
-                native = execution_directory(spec, launch)
-            supervisor.observe_existing_member(pair.tui)
-            client = connect_codex_member(directory, cwd=cwd, native_root=native)
-        else:
-            if pair.action == 'retain-stopped' and row and row.status == 'running':
-                if shelve_member_launch(app, row, token):
-                    pair.remove(supervisor)
-                raise RuntimeError('Codex member ended and requires explicit resume')
-            digest = _launch_digest(app, agent, spec, channel)
-            pair.remove(supervisor)
-            secure_private_directory(directory.parent, create=True)
-            directory.mkdir(mode=0o700)
-            created = True
-            environment = dict(gateway if launch is None else launch.environment.for_exec())
-            plan = codex_plan(load_manifest(channel.mobe_home), operator_skill=selects_operator_skill(agent))
-            custody = app._agent_runtime_launch_custody(context) if launch is not None else nullcontext()
-            with custody:
-                prepared = prepare_codex_terminals(
-                    spec, context=context, command=spec.command or spec.resolved_command(('codex',)), cwd=cwd,
-                    generation_dir=directory, full_access=channel.full_access, environment=environment, session_ref=session,
-                    config_args=plan.config_args,
-                    extra_skill_roots=(materialize_codex_skill_root(plan.skill_dirs, directory / 'skills'),)
-                    if plan.skill_dirs else (),
-                    **({'gateway_launch': launch} if getattr(launch, 'model_execution', None) is not None else {}),
-                    interactive_channel=dict(actor=channel.actor, mobe_home=channel.mobe_home, state_dir=channel.state_dir,
-                                             session_ref_file=directory / 'session-ref'),
-                )
-                client = prepared.client
-
-                def run(role):
-                    argv = prepared.server_argv if role == 'app-server' else prepared.tui_argv
-                    return supervisor.ensure_running_and_run_terminal(argv, agent_id=key.agent_id, member=key.member,
-                        role=role, spec_digest=digest, launch_id=generation, cwd=str(cwd), env=prepared.environment, keep=False)
-
-                pair = launch_pair(supervisor, key, generation, run, client.connect)
-        native = _thread(client, session)
-        if not native or (session and native != session):
-            raise RuntimeError('Codex member has a different native thread')
-        if not adopted:
-            write_private_file_atomic(directory / 'session-ref', native.encode(), exclusive=True)
-        if observe_pair(supervisor, key) != pair:
-            raise RuntimeError('Codex member changed during thread confirmation')
-        if adopting_bound_pair:
-            select(app, spec)
-        process = CodexMemberProcess(owner, supervisor, pair, replace(spec, session_ref=native, status='running'),
-                                     token, channel, directory, client)
+        if undo is not None:
+            observed = _launch(owner, supervisor, key, spec, channel, launch, gateway, agent, session, launch_id, directory)
+        process = CodexMemberProcess(owner, supervisor, observed, running, token, channel, directory)
         process.launch_binding = binding
-        try:
-            return owner._register(process)
-        except BaseException:
-            client = None
-            process.detach()
-            raise
+        return owner._register(process)
     except BaseException:
-        if client is not None:
-            client.disconnect()
-        if created:
-            current = observe_pair(supervisor, key)
-            if current.action != 'defer':
-                if all(r is None or r.launch_id == generation.hex for r in (current.server, current.tui)):
-                    current.remove(supervisor)
-                rmtree(directory)
+        if process is not None:
+            process.detach()
+        if undo is not None:
+            undo()
         raise

@@ -1,140 +1,181 @@
+"""The one command a Codex member starts with, and which session file is its own."""
+
+import json
+import subprocess
+import sys
 import tomllib
 from types import SimpleNamespace
-from unittest.mock import Mock
 
 import pytest
 
-from mobe.core.edge.adapters.harness.codex.interface import (
-    CodexInteractiveResumePending, connect_codex_member, prepare_codex_terminals,
-)
-from mobe.core.edge.adapters.harness.codex.process import CodexAppServerRpcError
-from mobe.kernel import HarnessLaunchSpec, PrivateAccessUnsupported, link_directory
-from tests.support.windows_suite.private_paths import make_nonprivate
+from mobe.core.edge.adapters.harness.codex.interface import new_codex_sessions, prepare_codex_terminal
+from mobe.core.runtime.ports import ModelExecution
+from mobe.core.runtime.ports.interface import MOBE_MESSAGE_TOOLS
+from mobe.kernel import HarnessLaunchSpec
 
 
-def prepare(root, *, resume=None, args=(), channel=None, **options):
-    roots = SimpleNamespace(native_root=root / 'native', projection_root=root / 'projection',
-                            session_root=root / 'sessions', tool_home=root / 'home')
-    for directory in vars(roots).values():
+def prepare(root, *, resume=None, args=(), cwd=None, workspace=None, model=None, **options):
+    root = root.resolve()
+    roots = SimpleNamespace(native_root=root / 'native', tool_home=root / 'home', workspace_root=workspace or root / 'work')
+    for directory in (roots.native_root, roots.tool_home, root / 'work'):
         directory.mkdir(mode=0o700, exist_ok=True)
-    context = SimpleNamespace(harness='codex', roots=roots, shared_credential=None,
-                              model_provider=None, authority_prepared=False)
-    return prepare_codex_terminals(
-        HarnessLaunchSpec('codex', 'alice', False, args=args), context=context,
-        command=('/bin/codex',), cwd=root, generation_dir=root,
-        environment={'CODEX_HOME': str(roots.native_root), 'HOME': str(roots.tool_home), 'MOBE_WORKER_SESSION_REF': 'stale'},
-        session_ref=resume, interactive_channel=channel, **options,
+    return prepare_codex_terminal(
+        HarnessLaunchSpec('codex', 'alice', False, args=args, model=model), command=('/bin/codex',), cwd=cwd or root / 'work',
+        context=SimpleNamespace(harness='codex', roots=roots),
+        environment={'CODEX_HOME': str(roots.native_root), 'HOME': str(roots.tool_home), 'MOBE_WORKER_SESSION_REF': 'stale',
+                     'TERM': 'dumb', 'COLORTERM': '', 'TERM_PROGRAM': 'other'},
+        interactive_channel=dict(session_ref_file=root / 'session-ref', actor='alice', mobe_home=root, state_dir=root),
+        session_ref=resume, **options,
     )
 
 
-def test_pair_owns_one_private_endpoint_and_only_tui_creates_or_resumes(tmp_path):
-    endpoint = f"unix://{tmp_path / 'app.sock'}"
-    fresh = prepare(tmp_path)
-    assert fresh.server_argv[:3] == ('/bin/codex', '--no-daemon', 'app-server')
-    assert fresh.server_argv[-2:] == ('--listen', endpoint)
-    assert fresh.tui_argv[-2:] == ('--remote', endpoint)
-    assert '--no-daemon' not in fresh.tui_argv and 'resume' not in fresh.tui_argv
-    assert fresh.environment['CODEX_HOME'] == str(tmp_path / 'native')
-    resumed = prepare(tmp_path, resume='thread-1')
-    assert resumed.tui_argv[1:3] == ('resume', 'thread-1')
-    assert '--ask-for-approval' not in resumed.tui_argv
-    assert not (tmp_path / 'session-ref').exists()
+def settings(command):
+    argv = command.argv
+    return tomllib.loads('\n'.join(argv[index + 1] for index, arg in enumerate(argv) if arg == '-c'))
 
 
-def test_worker_shell_and_mcp_share_only_the_confirmed_native_reference(tmp_path):
-    ref = tmp_path / 'session-ref'
-    pair = prepare(tmp_path, channel=dict(session_ref_file=ref, actor='alice', mobe_home=tmp_path, state_dir=tmp_path))
-    assert 'MOBE_WORKER_SESSION_REF' not in pair.environment
-    assert pair.environment['MOBE_WORKER_SESSION_REF_FILE'] == str(ref)
-    encoded = next(arg for arg in pair.server_argv if arg.startswith("mcp_servers.mobe.args="))
-    args = tomllib.loads(encoded)["mcp_servers"]["mobe"]["args"]
-    assert args[-2:] == ["--session-ref-file", str(ref)]
-    assert not ref.exists()
+def test_a_fresh_and_a_resumed_member_differ_only_in_the_session(tmp_path):
+    fresh, resumed = prepare(tmp_path), prepare(tmp_path, resume='thread-1')
+    assert fresh.argv[:2] == ('/bin/codex', '-c') and 'app-server' not in fresh.argv
+    assert '--remote' not in fresh.argv
+    assert resumed.argv == ('/bin/codex', 'resume', *fresh.argv[1:], 'thread-1')
+    assert settings(fresh)['check_for_update_on_startup'] is False
 
 
-def test_only_the_app_server_mounts_the_mobe_channel(tmp_path):
-    ref = tmp_path / 'session-ref'
-    pair = prepare(tmp_path, channel=dict(session_ref_file=ref, actor='alice', mobe_home=tmp_path, state_dir=tmp_path))
-    server_mounts = [arg for arg in pair.server_argv if arg.startswith('mcp_servers.mobe.')]
-    assert {arg.split('=', 1)[0] for arg in server_mounts} == {
-        'mcp_servers.mobe.command', 'mcp_servers.mobe.args', 'mcp_servers.mobe.env'}
-    assert '"agent-channel","--actor","alice"' in ' '.join(server_mounts)
-    assert not [arg for arg in pair.tui_argv if 'mcp_servers' in arg]
+def test_the_inbox_tools_and_the_shell_share_one_reference_file(tmp_path):
+    command = prepare(tmp_path)
+    server = settings(command)['mcp_servers']['mobe']
+    reference = str(tmp_path.resolve() / 'session-ref')
+    assert server['args'][-2:] == ['--session-ref-file', reference]
+    assert command.env['MOBE_WORKER_SESSION_REF_FILE'] == reference
+    assert 'MOBE_WORKER_SESSION_REF' not in {**command.env, **server['env']}
 
 
-@pytest.mark.parametrize('args, policy', [((), 'on-request'), (('-a', 'untrusted'), 'untrusted')])
-def test_approval_policy_asks_on_start_and_survives_resume_on_the_server(tmp_path, args, policy):
-    fresh = prepare(tmp_path, args=args)
-    tui = ' '.join(fresh.tui_argv)
-    assert f'--ask-for-approval {policy}' in tui or f'-a {policy}' in tui
-    assert not [arg for arg in fresh.server_argv if arg.startswith('approval_policy=')]
-    resumed = prepare(tmp_path, resume='thread-1', args=args)
-    assert not {'-a', '--ask-for-approval'} & set(resumed.tui_argv)
-    assert [arg for arg in resumed.server_argv if arg.startswith('approval_policy=')] == [
-        f'approval_policy="{policy}"']
+def test_exactly_the_message_tools_run_without_a_question(tmp_path):
+    given = settings(prepare(tmp_path))['mcp_servers']
+    assert set(given) == {'mobe'} and 'default_tools_approval_mode' not in given['mobe']
+    assert given['mobe']['tools'] == {name: {'approval_mode': 'approve'} for name in MOBE_MESSAGE_TOOLS}
+    assert not {'harness_delegate', 'harness_admit_member'} & set(given['mobe']['tools'])
 
 
-def test_resume_preserves_requested_model_and_sandbox_on_the_correct_roles(tmp_path):
-    pair = prepare(tmp_path, resume='exact', args=('--sandbox', 'read-only', '--model', 'native-model'))
-    assert ('--model', 'native-model') == pair.tui_argv[3:5]
-    assert '--sandbox' not in pair.tui_argv
-    assert 'sandbox_mode="read-only"' in pair.server_argv
+def test_a_tool_the_user_switched_off_is_not_switched_on(tmp_path):
+    native = tmp_path / 'native'
+    native.mkdir(mode=0o700)
+    (native / 'config.toml').write_text('[mcp_servers.mobe]\ndisabled_tools = ["harness_send"]\n')
+    given = settings(prepare(tmp_path))['mcp_servers']['mobe']
+    assert not {'disabled_tools', 'enabled_tools'} & set(given)
 
 
-def test_public_or_redirected_generation_directory_is_refused(tmp_path):
-    private = tmp_path / 'private'
-    private.mkdir(mode=0o700)
-    link = tmp_path / 'link'
-    link_directory(private, link)
-    with pytest.raises((PrivateAccessUnsupported, ValueError)):
-        prepare(link)
-    public = tmp_path / "public"
-    public.mkdir(mode=0o700)
-    make_nonprivate(public)
-    with pytest.raises((PrivateAccessUnsupported, ValueError)):
-        prepare(public)
+def test_the_terminal_identity_is_left_to_hc(tmp_path):
+    assert not {'TERM', 'COLORTERM', 'TERM_PROGRAM'} & set(prepare(tmp_path).env)
 
 
-def test_existing_generation_never_spawns_or_unlinks(tmp_path, monkeypatch):
-    wire = Mock(closed=False)
-    wire.request.return_value = {'result': {'codexHome': str(tmp_path / 'native')}}
-    pair = prepare(tmp_path)
-    monkeypatch.setattr(type(pair.client), '_open_connection', lambda self: wire)
-    sentinel = tmp_path / 'app.sock'
-    sentinel.write_text('do not unlink')
-    adopted = connect_codex_member(tmp_path, cwd=tmp_path, native_root=tmp_path / 'native')
-    assert adopted.pid is None
-    adopted.disconnect()
-    wire.close.assert_called_once()
-    assert sentinel.read_text() == 'do not unlink'
+def test_what_the_agents_own_config_says_becomes_arguments(tmp_path):
+    native = tmp_path / 'native'
+    native.mkdir(mode=0o700)
+    (native / 'config.toml').write_text(
+        'model = "own-model"\nmodel_provider = "mine"\nsandbox_mode = "read-only"\ndeveloper_instructions = "Own text"\n'
+        '[model_providers.mine]\nexperimental_bearer_token = "private"\n')
+    command = prepare(tmp_path, instructions='Added text')
+    given = settings(command)
+    assert (given['model'], given['model_provider']) == ('own-model', 'mine')
+    assert given['developer_instructions'] == 'Own text\n\nAdded text'
+    assert command.argv[command.argv.index('--sandbox') + 1] == 'read-only' and 'sandbox_mode' not in given
+    assert 'private' not in ' '.join(command.argv)
+    assert settings(prepare(tmp_path, args=('--model', 'typed')))['model'] == 'typed'
+    assert settings(prepare(tmp_path, args=('--model', 'typed'), model='chosen'))['model'] == 'chosen'
 
 
-def test_member_thread_requires_exactly_one_loaded_and_verified_native_thread(tmp_path):
-    client = prepare(tmp_path).client
-    responses = {'thread/loaded/list': {'data': ['one']}, 'thread/read': {'thread': {
-        'id': 'one', 'cwd': str(tmp_path), 'canAcceptDirectInput': True,
-    }}}
-    client.request = Mock(side_effect=lambda method, params: responses[method])
-    assert client.member_thread() == 'one'
-    assert client.request.call_args.args == ('thread/read', {'threadId': 'one', 'includeTurns': False})
-    for ids in ([], ['one', 'two']):
-        responses['thread/loaded/list']['data'] = ids
-        with pytest.raises((ValueError, CodexInteractiveResumePending, ConnectionError)):
-            client.member_thread()
-    responses['thread/loaded/list']['data'] = ['two']
-    with pytest.raises((ValueError, ConnectionError)):
-        client.member_thread(expected='one')
+def test_instructions_with_any_text_stay_valid_toml(tmp_path):
+    text = 'Zeile "eins"\n\u6210\u5458 \U0001f600'
+    assert settings(prepare(tmp_path, instructions=text))['developer_instructions'] == text
 
 
-def test_missing_turn_history_is_only_an_exact_idle_status_not_a_completion(tmp_path):
-    client = prepare(tmp_path).client
-    client._discovered_thread_id = 'one'
-    def read(method, params):
-        if params['includeTurns']:
-            raise CodexAppServerRpcError('list_turns is not supported yet')
-        return {'thread': {'id': 'one', 'cwd': str(tmp_path), 'status': {'type': 'idle'}, 'turns': []}}
-    client.request = read
-    snapshot = client.read_thread_snapshot()
-    assert snapshot['status'] == {'type': 'idle'} and 'turns' not in snapshot
-    with pytest.raises(CodexAppServerRpcError):
-        client.read_turn('missing')
+def test_an_own_config_that_cannot_be_read_is_left_to_codex(tmp_path):
+    (tmp_path / 'native').mkdir(mode=0o700)
+    (tmp_path / 'native' / 'config.toml').write_text('not toml [')
+    assert 'workspace-write' in prepare(tmp_path).argv
+
+
+def test_a_magpie_model_is_given_whole_and_in_its_own_home(tmp_path, monkeypatch):
+    from mobe.core.edge.adapters.harness.codex.launch import gateway
+
+    root = tmp_path / 'bound'
+    root.mkdir(mode=0o700)
+    monkeypatch.setattr(gateway, 'execution_directory', lambda spec, launch: root)
+    command = prepare(tmp_path, model='group/work', gateway_launch=SimpleNamespace(
+        model_execution=ModelExecution('group/work', 'http://127.0.0.1:9876')))
+    given = settings(command)
+    assert command.env['CODEX_HOME'] == str(root)
+    assert (given['model'], given['model_provider']) == ('group/work', 'magpie')
+    assert given['model_providers']['magpie']['base_url'] == 'http://127.0.0.1:9876/v1'
+    assert given['model_catalog_json'] == str(root / 'models.json')
+
+
+def test_only_the_workspace_mobe_made_is_trusted_and_only_without_project_settings(tmp_path):
+    own, other = tmp_path.resolve() / 'work', tmp_path.resolve() / 'other'
+    other.mkdir()
+    assert settings(prepare(tmp_path))['projects'] == {str(own): {'trust_level': 'trusted'}}
+    assert 'projects' not in settings(prepare(tmp_path, cwd=other))
+    (own / '.codex').mkdir()
+    assert 'projects' not in settings(prepare(tmp_path))
+
+
+def test_a_workspace_that_became_a_link_is_not_trusted(tmp_path):
+    other, link = tmp_path.resolve() / 'other', tmp_path.resolve() / 'link'
+    other.mkdir()
+    link.symlink_to(other)
+    assert 'projects' not in settings(prepare(tmp_path, cwd=link, workspace=link))
+
+
+@pytest.mark.parametrize('change', [{'resume': ''}, {'resume': '--last'}, {'config_args': ('-c', 'model="x"')}])
+def test_inconsistent_input_is_refused(tmp_path, change):
+    with pytest.raises(ValueError):
+        prepare(tmp_path, **change)
+
+
+def rollout(root, name, *, cwd, source='cli', text=None):
+    path = root / 'sessions' / '2026' / '12' / '25' / f'rollout-{name}.jsonl'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line = json.dumps({'type': 'session_meta', 'payload': {'id': name, 'cwd': str(cwd), 'source': source}})
+    path.write_text((line if text is None else text) + '\n{"later": 1}\n')
+    return path.name
+
+
+def test_a_session_is_a_new_main_session_of_the_same_folder(tmp_path):
+    cwd = tmp_path.resolve()
+    assert new_codex_sessions(str(tmp_path), str(cwd), []) == []
+    old = rollout(tmp_path, 'old', cwd=cwd)
+    rollout(tmp_path, 'elsewhere', cwd=cwd / 'other')
+    rollout(tmp_path, 'helper', cwd=cwd, source={'subagent': 'review'})
+    assert new_codex_sessions(str(tmp_path), str(cwd), [old]) == []
+    rollout(tmp_path, 'mine', cwd=cwd)
+    assert new_codex_sessions(str(tmp_path), str(cwd), [old]) == ['mine']
+    rollout(tmp_path, 'second', cwd=cwd)
+    assert new_codex_sessions(str(tmp_path), str(cwd), [old]) == ['mine', 'second']
+
+
+@pytest.mark.parametrize('text', ['', '{"payload": {"id"', '[]', '{"payload": {}}'])
+def test_a_half_written_file_delays_the_answer(tmp_path, text):
+    cwd = tmp_path.resolve()
+    rollout(tmp_path, 'mine', cwd=cwd)
+    rollout(tmp_path, 'half', cwd=cwd, text=text)
+    assert new_codex_sessions(str(tmp_path), str(cwd), []) == []
+
+
+def test_the_terminal_start_loads_no_app_server_and_no_turn_code():
+    code = ('import sys; import mobe.core.edge.adapters.harness.codex.interface; print("\\n".join(sys.modules))')
+    loaded = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, check=True).stdout.split()
+    assert 'mobe.core.edge.adapters.harness.codex.interface' in loaded
+    codex = 'mobe.core.edge.adapters.harness.codex.'
+    refused = (codex + 'app_server', codex + 'client', codex + 'carrier', 'mobe.core.runtime.harness.streaming',
+               'mobe.core.runtime.harness.turn_delivery.turn')
+    assert not [name for name in loaded if name in refused or name.startswith(tuple(part + '.' for part in refused))]
+
+
+def test_every_name_of_the_codex_package_still_resolves():
+    from mobe.core.edge.adapters.harness import codex
+
+    assert all(getattr(codex, name) is not None for name in codex.__all__)
+    with pytest.raises(AttributeError):
+        codex.missing_name

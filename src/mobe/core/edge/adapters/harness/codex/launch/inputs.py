@@ -2,8 +2,11 @@
 
 Decision record (hc-only step 2, #2463, 2026-12-24):
 - ``trusted_workspace`` trusts one folder through the launch's own ``-c`` value,
-  so no config file is written.  ``approve_mobe_tools`` approves the tools of
-  mobe's own server only.  Both default to off and belong to member terminals.
+  so no config file is written.  ``approve_mobe_tools`` names the tools of
+  mobe's own server that run without a question (#2465); its other tools and all
+  other servers follow the member's approval mode.  Both default to off and belong
+  to member terminals.  Codex drops a tool in the server's ``disabled_tools``
+  before it asks for approval, so what the user switched off stays off.
 - Trust turns on the project's ``.codex`` (config, hooks, command rules).  Under
   ``ask`` the folder is trusted ahead of time only when mobe made it and Codex
   would load no ``.codex`` for it, judged at every launch (t1rd, 2026-12-24).
@@ -13,8 +16,6 @@ Decision record (hc-only step 2, #2463, 2026-12-24):
   could run more than the member may (t1rd, 2026-12-24).
   Codex looks from the Git root down to the folder, and for a worktree also in
   the main checkout.  A ``.git`` folder without ``HEAD`` is no Git root to it.
-- Under a policy ``prepare_codex_terminals`` resolves the folder once, and its
-  pair names the resolved path in ``cwd``, where the caller starts both programs.
 - When mobe cannot tell whether such a ``.codex`` exists, it counts as found.
 - ``trust_question_expected`` only forecasts Codex's question, so a config file
   that cannot be read gives None, "unknown", and never stops a launch.  Paths are
@@ -67,7 +68,7 @@ def _toml_key(value: str) -> str:
 
 def _toml_value(value: object) -> str:
     if isinstance(value, str):
-        return json.dumps(value)
+        return json.dumps(value, ensure_ascii=False)
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, list):
@@ -98,9 +99,8 @@ def _config_argv(flags: Mapping[str, object]) -> tuple[str, ...]:
             prefix = f"mcp_servers.{_toml_key(str(server_name))}"
             for field in ("command", "args", "env"):
                 pairs.append(f"{prefix}.{field}={_toml_value(raw_server[field])}")
-            if "default_tools_approval_mode" in raw_server:
-                mode = raw_server["default_tools_approval_mode"]
-                pairs.append(f"{prefix}.default_tools_approval_mode={_toml_value(mode)}")
+            if "tools" in raw_server:
+                pairs.append(f"{prefix}.tools={_toml_value(raw_server['tools'])}")
     return tuple(part for pair in pairs for part in ("-c", pair))
 
 
@@ -237,7 +237,7 @@ def build_codex_launch_inputs(
     interactive_channel: Mapping[str, object] | None = None,
     allow_legacy_home_fallback: bool = True,
     trusted_workspace: Path | None = None,
-    approve_mobe_tools: bool = False,
+    approve_mobe_tools: tuple[str, ...] = (),
 ) -> CodexLaunchInputs:
     """Build process ``-c`` args and the exact config/read layer they imply.
 
@@ -301,7 +301,8 @@ def build_codex_launch_inputs(
             )
         }
         if approve_mobe_tools:
-            flags["mcp_servers"][MOBE_MCP_SERVER_NAME]["default_tools_approval_mode"] = "approve"
+            flags["mcp_servers"][MOBE_MCP_SERVER_NAME]["tools"] = {
+                name: {"approval_mode": "approve"} for name in approve_mobe_tools}
     if trusted_workspace is not None:
         flags.update(workspace_trust(trusted_workspace))
     if tool_profile:
@@ -317,3 +318,124 @@ def build_codex_launch_inputs(
         expected_session_flags=flags,
         environment=provider_environment,
     )
+
+
+def _option_values(args: tuple[str, ...], *options: str) -> list[str]:
+    values: list[str] = []
+    index = 0
+    while index < len(args):
+        value = args[index]
+        if value in options:
+            if index + 1 >= len(args) or args[index + 1].startswith("-"):
+                raise ValueError(f"Codex app-server argument {value!r} needs a value")
+            values.append(args[index + 1])
+            index += 2
+            continue
+        matched = next(
+            (option for option in options if value.startswith(f"{option}=")), None
+        )
+        if matched is not None:
+            option_value = value[len(matched) + 1 :]
+            if not option_value:
+                raise ValueError(
+                    f"Codex app-server argument {matched!r} needs a value"
+                )
+            values.append(option_value)
+        index += 1
+    return values
+
+
+def _thread_execution_params(args: tuple[str, ...]) -> dict[str, object]:
+    """Translate Codex CLI execution-policy flags to app-server fields."""
+
+    from mobe.core.runtime.ports.interface import split_effort_args
+
+    args, effort = split_effort_args("codex", args)
+    value_options = {
+        "--model": ("--model", "-m"),
+        "--ask-for-approval": ("--ask-for-approval", "-a"),
+        "--sandbox": ("--sandbox", "-s"),
+    }
+    flags = {
+        "--approve-for-me",
+        "--dangerously-bypass-approvals-and-sandbox",
+    }
+    consumed: set[int] = set()
+    parsed: dict[str, str] = {}
+    index = 0
+    while index < len(args):
+        argument = args[index]
+        matched_name = next(
+            (
+                name
+                for name, spellings in value_options.items()
+                if argument in spellings
+                or any(argument.startswith(f"{spelling}=") for spelling in spellings)
+            ),
+            None,
+        )
+        if matched_name is not None:
+            values = _option_values(args, *value_options[matched_name])
+            if len(values) != 1:
+                raise ValueError(
+                    f"Codex app-server argument {matched_name!r} must appear once"
+                )
+            parsed[matched_name] = values[0]
+            if "=" not in argument:
+                consumed.update({index, index + 1})
+                index += 2
+            else:
+                consumed.add(index)
+                index += 1
+            continue
+        if argument in flags:
+            consumed.add(index)
+        index += 1
+    unsupported = [value for i, value in enumerate(args) if i not in consumed]
+    if unsupported:
+        raise ValueError(
+            "Codex app-server argument is not supported in managed mode: "
+            + ", ".join(repr(value) for value in unsupported)
+        )
+    if "--approve-for-me" in args and "--ask-for-approval" in parsed:
+        raise ValueError(
+            "Codex app-server arguments '--approve-for-me' and "
+            "'--ask-for-approval' cannot be combined"
+        )
+    if "--dangerously-bypass-approvals-and-sandbox" in args and (
+        "--ask-for-approval" in parsed or "--sandbox" in parsed
+    ):
+        raise ValueError(
+            "Codex app-server argument '--dangerously-bypass-approvals-and-sandbox' "
+            "cannot be combined with approval or sandbox overrides"
+        )
+
+    params: dict[str, object] = {}
+    if effort is not None:
+        params["config"] = {"model_reasoning_effort": effort}
+    model = parsed.get("--model")
+    if model is not None:
+        params["model"] = model
+    approval = parsed.get("--ask-for-approval")
+    if approval is not None:
+        if approval not in {"untrusted", "on-request", "never"}:
+            raise ValueError(
+                f"Codex app-server argument '--ask-for-approval' has invalid value {approval!r}"
+            )
+        params["approvalPolicy"] = approval
+    sandbox = parsed.get("--sandbox")
+    if sandbox is not None:
+        if sandbox not in {"read-only", "workspace-write", "danger-full-access"}:
+            raise ValueError(
+                f"Codex app-server argument '--sandbox' has invalid value {sandbox!r}"
+            )
+        params["sandbox"] = sandbox
+    if "--approve-for-me" in args:
+        params.update(
+            {"approvalsReviewer": "auto_review", "sandbox": "workspace-write"}
+        )
+    if "--dangerously-bypass-approvals-and-sandbox" in args:
+        params.update(
+            {"approvalPolicy": "never", "sandbox": "danger-full-access"}
+        )
+    return params
