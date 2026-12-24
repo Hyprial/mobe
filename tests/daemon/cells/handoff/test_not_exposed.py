@@ -49,4 +49,5 @@ def test_the_declared_refusals_are_the_ones_the_daemon_gives() -> None:
         handoff.NEXT_MEMBER_UNAVAILABLE,
         handoff.WORKFLOW_WORK,
         handoff.INVALID_REQUEST,
+        handoff.SOURCE_NOT_SETTLED,
     }

@@ -10,106 +10,37 @@ it proves what the file keeps, not a whole daemon start.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass, replace
-from pathlib import Path
+from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
-from mobe.core.app.composition.cell_delivery.headless import HeadlessCellDelivery
 from mobe.core.app.runtime.cell_results.handoff import (
     HANDOFF_FIELD,
     hand_off_cell_work,
-    handed_member,
     handoff_message_id,
 )
 from mobe.core.domain.cells.actor.contracts import CellActorState
 from mobe.core.domain.cells.actor.snapshot import CellActorSnapshot
-from mobe.core.domain.messaging.inbox import InboxService, MemoryDeliveryTransport
-from mobe.core.domain.messaging.inbox.links.local_link import LocalFirstDeliveryTransport
 from mobe.core.edge.api.request_catalog.message.handoff import BINDING, HANDOFF_REFUSALS
 from mobe.core.edge.api.request_catalog.registry import MethodRegistry
 from mobe.kernel import DaemonRequestError, ipc_errors
-from tests.daemon.application.transport.channel.support import (
-    _close_application_domains as _close_application_domains,
-    durable_application,
-)
 from tests.support.members import bring_member_online
 
-from .support import ASKER, CELL, CODER, NODE, REVIEWER, ROUTER, TEAM, open_inbox, pending_ids, row, snapshot
-
-SESSIONS = {ROUTER: "s-router", CODER: "s-coder", REVIEWER: "s-reviewer"}
-OWN_SESSION = "s-team"
-
-
-@dataclass
-class World:
-    app: Any
-    tmp_path: Path
-    cell: CellActorSnapshot
-
-    @property
-    def agent_address(self) -> str:
-        return str(self.app.agents.get("team").uri)
-
-    @property
-    def inbox(self) -> InboxService:
-        return self.app._inbox
-
-    def connect(self, inbox: InboxService) -> None:
-        transport = LocalFirstDeliveryTransport(
-            MemoryDeliveryTransport(),
-            origin_node=NODE,
-            local_node_id=NODE,
-            local_owner="op",
-        )
-        transport.bind_receiver(inbox.receive)
-        self.app._inbox = inbox
-        self.app._local_delivery = transport
-
-    def restart(self) -> None:
-        self.inbox.close()
-        self.connect(open_inbox(self.tmp_path))
-
-    def params(self, actor: str, message_id: str, label: str, text: str) -> dict[str, Any]:
-        return {
-            "from": actor,
-            "sessionRef": SESSIONS.get(actor, OWN_SESSION),
-            "messageId": message_id,
-            "label": label,
-            "message": text,
-        }
-
-    def hand_off(
-        self, actor: str, message_id: str, label: str = "code", text: str = "please build"
-    ) -> dict[str, Any]:
-        return hand_off_cell_work(self.app, self.params(actor, message_id, label, text))
-
-    def refused(self, *args: Any, **kwargs: Any) -> str:
-        with pytest.raises(DaemonRequestError) as raised:
-            self.hand_off(*args, **kwargs)
-        assert raised.value.code == ipc_errors.INVALID_ARGUMENT
-        return raised.value.data["reason"]
-
-
-@pytest.fixture
-def world(tmp_path: Path) -> Iterator[World]:
-    app = durable_application(tmp_path, actors=("team",))
-    for member in ("router", "coder", "reviewer"):
-        address = bring_member_online(app, "team", f"s-{member}", member=member)
-        assert address == f"{TEAM}@{member}"
-    built = World(app, tmp_path, snapshot())
-    app._cell_delivery = HeadlessCellDelivery(
-        lambda worker: CELL if worker == built.agent_address else None,
-        lambda _cell_id: built.cell,
-        lambda actor: handed_member(app, actor),
-    )
-    built.restart()
-    assert built.inbox.receive(row("m-1", ROUTER)).accepted
-    yield built
-    built.inbox.close()
-
+from .support import (
+    ASKER,
+    CELL,
+    CODER,
+    OWN_SESSION,
+    REVIEWER,
+    ROUTER,
+    SESSIONS,
+    World,
+    pending_ids,
+    row,
+    snapshot,
+)
 
 def _stored(world: World, message_id: str) -> Any:
     found = world.inbox.harness_failure_original(message_id)
@@ -127,7 +58,6 @@ def test_the_next_member_gets_its_own_durable_row(world: World) -> None:
         "to": CODER,
         "hop": 1,
         "duplicate": False,
-        "sourceSettled": True,
     }
     assert pending_ids(world.inbox, ROUTER) == []
     assert pending_ids(world.inbox, CODER) == [next_id]
@@ -143,6 +73,7 @@ def test_the_next_member_gets_its_own_durable_row(world: World) -> None:
         "rootMessageId": "m-1",
         "hop": 1,
         "label": "code",
+        "holder": ROUTER,
     }
 
 
@@ -197,7 +128,7 @@ def test_a_restart_between_the_two_writes_loses_nothing(
     assert pending_ids(world.inbox, ROUTER) == ["m-1"]
     assert pending_ids(world.inbox, CODER) == [next_id]
     answer = world.hand_off(ROUTER, "m-1")
-    assert (answer["duplicate"], answer["sourceSettled"]) == (True, True)
+    assert answer["duplicate"] is True
     assert pending_ids(world.inbox, ROUTER) == []
     assert pending_ids(world.inbox, CODER) == [next_id]
 
@@ -291,7 +222,9 @@ def test_an_unknown_label_follows_fail_open_like_the_headless_hop(world: World) 
 def test_a_member_without_a_terminal_is_not_given_work(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(world.app, "_interactive_member_actors", lambda: frozenset({ROUTER}))
+    monkeypatch.setattr(
+        world.app, "_interactive_member_actors", lambda: frozenset({ROUTER})
+    )
     assert world.refused(ROUTER, "m-1") == "next_member_unavailable"
     assert pending_ids(world.inbox, ROUTER) == ["m-1"]
     assert pending_ids(world.inbox, CODER) == []
@@ -314,16 +247,31 @@ def test_the_agents_own_member_uses_the_agent_address(world: World) -> None:
     assert world.hand_off(own, "m-own")["to"] == CODER
 
 
-def test_only_the_member_holding_the_work_may_read_it(world: World) -> None:
+def test_the_read_gate_admits_only_the_member_holding_the_work(world: World) -> None:
+    """Drives the gate itself.
+
+    Member sessions do not reach it today: a valid member session is classified
+    as a worker, and the next test shows what keeps them apart instead.
+    """
+
+    own = world.agent_address
     admit: Callable[[str], Any] = world.app._cell_delivery.interactive_admission
-    assert [admit(actor) for actor in (ROUTER, CODER, REVIEWER, world.agent_address)] == [None] * 4
+
+    def gate(actor: str) -> bool:
+        return world.app._admit_interactive_acquisition(actor, is_interactive=True)
+
+    assert [gate(actor) for actor in (ROUTER, CODER, REVIEWER, own)] == [False] * 4
     next_id = world.hand_off(ROUTER, "m-1")["handoffId"]
     held = admit(CODER)
     assert held is not None
     assert (held.cell_id, held.member) == (CELL, "coder")
-    assert [admit(actor) for actor in (ROUTER, REVIEWER, world.agent_address)] == [None] * 3
+    assert [gate(actor) for actor in (ROUTER, CODER, REVIEWER, own)] == [False, True, False, False]
+    world.hand_off(CODER, next_id, "review", "please review")
+    assert [gate(actor) for actor in (ROUTER, CODER, REVIEWER, own)] == [False, False, True, False]
 
-    read = {"messageId": next_id}
+
+def test_a_handed_body_is_read_only_at_its_own_address(world: World) -> None:
+    read = {"messageId": world.hand_off(ROUTER, "m-1")["handoffId"]}
     for actor in (ROUTER, REVIEWER):
         with pytest.raises(DaemonRequestError) as raised:
             world.app.read_message_body(
@@ -334,10 +282,6 @@ def test_only_the_member_holding_the_work_may_read_it(world: World) -> None:
         "message.read_body", {"from": CODER, "sessionRef": SESSIONS[CODER], **read}
     )
     assert "please build" in json.dumps(answer)
-
-    world.hand_off(CODER, next_id, "review", "please review")
-    assert admit(CODER) is None
-    assert admit(REVIEWER) is not None
 
 
 def test_a_member_that_left_the_cell_loses_the_right_to_read(world: World) -> None:

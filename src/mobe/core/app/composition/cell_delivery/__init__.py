@@ -75,7 +75,7 @@ def compose_headless_cell_delivery(app: Any) -> CellDeliveryPort:
         except Exception:  # noqa: BLE001 - a failed read defers this cell only
             return None
 
-    def handed_work(actor: str) -> tuple[str, str] | None:
+    def handed_work(actor: str) -> tuple[str, tuple[str, ...]] | None:
         from mobe.core.app.runtime.cell_results.handoff import handed_member
 
         return handed_member(app, actor)

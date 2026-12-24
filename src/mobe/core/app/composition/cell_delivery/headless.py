@@ -20,6 +20,8 @@ Decision notes (cell model I5-2 parts B/C):
 - ``explicit_handoff`` is the same routing rule for a member that names its
   label itself.  It answers the next member only and builds no envelope.  The
   first hop belongs to the published entry; a later hop to a current member.
+  An address can stand for more than one name, so the caller offers every name
+  and exactly one must be a member.  Only a harness member can be the next one.
 - ``handed_work`` is optional and answers nobody by default.  An actor that is
   not the entry is admitted to read only while it holds a row handed to it.
 """
@@ -140,10 +142,16 @@ class MemberHandoffRoute:
 
 
 NOT_HOLDER = "not_holder"
+HARNESS_ROLE = "harness"
 
 
-def _nobody_holds_handed_work(_actor: str) -> tuple[str, str] | None:
+def _nobody_holds_handed_work(_actor: str) -> tuple[str, tuple[str, ...]] | None:
     return None
+
+
+def _one_member(snapshot: CellActorSnapshot, names: tuple[str, ...]) -> str | None:
+    found = {item.name for item in snapshot.members if item.name in names}
+    return found.pop() if len(found) == 1 else None
 
 
 class HeadlessCellDelivery:
@@ -154,7 +162,7 @@ class HeadlessCellDelivery:
         cell_of_worker: Callable[[str], str | None],
         snapshot_of_cell: Callable[[str], CellActorSnapshot | None],
         handed_work: Callable[
-            [str], tuple[str, str] | None
+            [str], tuple[str, tuple[str, ...]] | None
         ] = _nobody_holds_handed_work,
     ) -> None:
         self._handed_work = handed_work
@@ -197,16 +205,15 @@ class HeadlessCellDelivery:
             held = self._handed_work(actor)
             if held is None:
                 return None
-            worker, member = held
+            worker, names = held
             cell_id = self._cell_of_worker(worker)
             snapshot = self._snapshot_of_cell(cell_id) if cell_id is not None else None
         except Exception:  # noqa: BLE001 - a failed read admits nobody
             return None
-        if (
-            snapshot is None
-            or not headless_admission(snapshot).admitted
-            or all(item.name != member for item in snapshot.members)
-        ):
+        if snapshot is None or not headless_admission(snapshot).admitted:
+            return None
+        member = _one_member(snapshot, names)
+        if member is None:
             return None
         return InteractiveAdmission(
             cell_id=snapshot.cell_id,
@@ -216,9 +223,9 @@ class HeadlessCellDelivery:
         )
 
     def explicit_handoff(
-        self, worker: str, *, member: str, label: str, hop_index: int
+        self, worker: str, *, members: tuple[str, ...], label: str, hop_index: int
     ) -> MemberHandoffRoute:
-        """Route work that ``member`` of ``worker``'s cell hands on by label."""
+        """Route work that one of ``members`` of ``worker``'s cell hands on."""
 
         cell_id = self._cell_of_worker(worker)
         snapshot: CellActorSnapshot | None = None
@@ -227,9 +234,10 @@ class HeadlessCellDelivery:
                 snapshot = self._snapshot_of_cell(cell_id)
             except Exception:  # noqa: BLE001 - a failed snapshot read routes nothing
                 snapshot = None
+        member = _one_member(snapshot, members) if snapshot is not None else None
         decision = resolve_terminal_routing(
             snapshot,
-            from_member=member,
+            from_member=member or members[0],
             outcome="next",
             label=label,
             hop_index=hop_index,
@@ -240,10 +248,13 @@ class HeadlessCellDelivery:
         entry = admitted_entry_member(cell_id, snapshot)
         if entry is None:
             return MemberHandoffRoute(CellTerminalAction.PENDING.value)
-        if (hop_index == 0 and member != entry) or all(
-            item.name != member for item in snapshot.members
-        ):
+        if member is None or (hop_index == 0 and member != entry):
             return MemberHandoffRoute(NOT_HOLDER)
+        if all(
+            item.name != decision.member or item.role != HARNESS_ROLE
+            for item in snapshot.members
+        ):
+            return MemberHandoffRoute(CellTerminalAction.DONE.value)
         return MemberHandoffRoute(
             decision.action.value, decision.member, decision.hop_index
         )

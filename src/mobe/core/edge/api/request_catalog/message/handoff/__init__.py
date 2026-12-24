@@ -11,8 +11,8 @@ Decision notes:
   stored handoff and answers ``duplicate: true``.
 - ``HandoffPort`` stays here and is not part of ``MessagePort``, because every
   member of that port must exist on the application.
-- ``sourceSettled: false`` means the next member has the work and the caller's
-  own row is still open; the same request again settles it.
+- ``source_not_settled`` means the next member has the work and the caller's own
+  row is still open; the same request again settles it.
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ HANDOFF_REFUSALS = (
     "already_handed_off",
     "next_member_unavailable",
     "workflow_work",
+    "source_not_settled",
 )
 
 _ID = {"type": "string", "minLength": 1}
@@ -58,9 +59,8 @@ HANDOFF_SPEC = MethodSpec(
             "to": _ID,
             "hop": {"type": "integer", "minimum": 1},
             "duplicate": {"type": "boolean"},
-            "sourceSettled": {"type": "boolean"},
         },
-        ("ok", "messageId", "handoffId", "to", "hop", "duplicate", "sourceSettled"),
+        ("ok", "messageId", "handoffId", "to", "hop", "duplicate"),
     ),
     errors=(
         MethodError(
