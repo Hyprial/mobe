@@ -71,6 +71,21 @@ def test_a_changed_or_misplaced_file_is_refused(homes, change):
     assert not (homes[1].parent / "outside").exists()
 
 
+@pytest.mark.parametrize("failure", ["other content", "no answer"])
+def test_a_file_that_did_not_arrive_leaves_nothing_and_can_be_sent_again(homes, failure):
+    def blocks():
+        yield b"te"
+        if failure == "no answer":
+            raise ConnectionError(failure)
+
+    item = made_entry("a/file", b"text")
+    with pytest.raises((MoveError, ConnectionError)):
+        write_entries(homes[1], [replace(item, blocks=blocks)])
+    assert list(entries(homes[1])) == [("a", FileKind.FOLDER)]
+    assert write_entries(homes[1], [item]) == {"a/file"}
+    assert list(entries(homes[1])) == [("a/file", FileKind.FILE)]
+
+
 def test_a_name_is_written_once_and_never_through_a_link(homes):
     _, target = homes
     with pytest.raises(MoveError, match="twice"):
@@ -112,6 +127,13 @@ def test_a_link_follows_a_renamed_folder_or_is_named(homes, path, target, expect
     else:
         moved = renamed(item, home, FOLDERS)
         assert (moved.path, moved.target) == (expected[0], expected[1].format(home=home))
+
+
+def test_the_renamed_folders_may_be_given_once(homes):
+    home = homes[0]
+    link = replace(made_entry("old/link", b""), kind=FileKind.LINK, target=f"{home}/old/file")
+    moved = renamed(link, home, iter((("other", "another"), *FOLDERS)))
+    assert (moved.path, moved.target) == ("new/deeper/link", f"{home}/new/deeper/file")
 
 
 def test_inner_folders_names_each_real_folder_of_the_home_once(homes):
