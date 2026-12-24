@@ -315,9 +315,7 @@ def test_a_definite_failure_stays_unavailable(golden_daemon, monkeypatch) -> Non
 
 FOLDED = (
     "org.authority.configure", "org.create", "org.delete", "org.invite",
-    "org.join", "org.leave", "org.remove", "org.rename", "orgfs.create", "orgfs.import",
-    "orgfs.invite", "orgfs.mkdir", "orgfs.move", "orgfs.remove", "orgfs.remove_member",
-    "orgfs.restore", "orgfs.write",
+    "org.join", "org.leave", "org.remove", "org.rename",
 )
 
 
@@ -337,7 +335,7 @@ def test_until_it_is_declared_an_unknown_outcome_never_invites_a_retry(method) -
     _is_the_folded_answer(raised.value, method)
 
 
-def test_an_undecidable_space_write_is_folded_on_the_real_path(golden_daemon, monkeypatch) -> None:
+def test_an_undecidable_space_write_keeps_its_commit_state(golden_daemon, monkeypatch) -> None:
     booted = group_daemon(golden_daemon, monkeypatch)
     _seed(booted)
     space = next(iter(booted.fs.inner.spaces())).space_id
@@ -345,4 +343,5 @@ def test_an_undecidable_space_write_is_folded_on_the_real_path(golden_daemon, mo
     with pytest.raises(DaemonRequestError) as raised:
         handle(booted, "orgfs.mkdir", spaceId=space, path="folder")
     assert fired, "the fault was never reached"
-    _is_the_folded_answer(raised.value, "orgfs.mkdir")
+    assert (raised.value.code, raised.value.data) == (UNKNOWN, {"commitState": "unknown"})
+    assert not isinstance(raised.value, ipc_errors.TransientDaemonError)

@@ -68551,6 +68551,26 @@
       "type": "object"
      },
      "description": "this device already syncs as many spaces as its transport can hold"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -69897,6 +69917,26 @@
       "type": "object"
      },
      "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -70553,6 +70593,26 @@
       "type": "object"
      },
      "description": "the space is stored in a layout this daemon does not open; see guide"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     },
     {
      "code": "ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG",
@@ -72844,6 +72904,26 @@
       "type": "object"
      },
      "description": "the space is stored in a layout this daemon does not open; see guide"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -73493,6 +73573,26 @@
       "type": "object"
      },
      "description": "the space is stored in a layout this daemon does not open; see guide"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -74797,6 +74897,26 @@
       "type": "object"
      },
      "description": "the space is stored in a layout this daemon does not open; see guide"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -75368,6 +75488,26 @@
       "type": "object"
      },
      "description": "the space is stored in a layout this daemon does not open; see guide"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     },
     {
      "code": "ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG",
@@ -76536,6 +76676,26 @@
       "type": "object"
      },
      "description": "the space is stored in a layout this daemon does not open; see guide"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {
@@ -80456,6 +80616,26 @@
       "type": "object"
      },
      "description": "the space is stored in a layout this daemon does not open; see guide"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the write may or may not be saved; inspect the affected state before writing again"
     }
    ],
    "httpBinding": {

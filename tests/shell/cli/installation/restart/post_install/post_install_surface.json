@@ -152,7 +152,7 @@
     "mobe.kernel.impl.contracts.execution.readiness_budget",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 511,
+  "primedModuleCount": 512,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -626,6 +626,7 @@
     "mobe.kernel.impl.ipc.client",
     "mobe.kernel.impl.ipc.endpoint",
     "mobe.kernel.impl.log",
+    "mobe.kernel.impl.log.excerpts",
     "mobe.kernel.impl.log.paging",
     "mobe.kernel.impl.log.stamps",
     "mobe.kernel.impl.log.writer",
