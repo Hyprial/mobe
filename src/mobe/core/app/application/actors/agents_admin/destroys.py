@@ -95,6 +95,7 @@ class _DestroyRefusal(DaemonRequestError):
 
 _STARTING = "The Agent was not deleted: it is still starting. Wait until the start has ended, then delete it again."
 _UNCONFIRMED = "The Agent was not deleted: it is not confirmed that its program has stopped. If it still runs, end it, then delete the Agent again. If that is still refused, restart the daemon."
+_LEFT = "The Agent was not deleted: its program from before the last daemon restart has not ended, or this cannot be checked. End process {}, then delete the Agent again."
 _TERMINAL = "The Agent was not deleted: the terminal service cannot be checked. Make sure it works, then delete the Agent again."
 
 
@@ -433,6 +434,11 @@ class _AgentDestroyMixin:
             stopped.append(f"{spec.harness}:{spec.name}")
         if harness is not None and harness.has_inflight_start(destroying.actor):
             raise self._launch_refusal(harness, destroying.actor)
+        if harness is not None:
+            keys = {row.resource_key.removeprefix("harness:") for row in self.desired_state.load().lifecycle_resources
+                    if row.domain == "harness" and row.payload.get("name") == destroying.actor}
+            if (pid := harness.left_running(destroying.actor, keys)) is not None:
+                raise _DestroyRefusal(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED, _LEFT.format(pid))
         return stopped
 
     @staticmethod

@@ -18,13 +18,14 @@ Undoing a failed start ends only a process of that same start (launch_attempt_to
 _late_processes holds each late process until a stop of it worked, see ProcessOwner.ended.
 Nothing else counts as its end: a pid can name an earlier child of the same process.
 A process that a record loses joins them (_let_go), but blocks only a deletion.
+_left_rows: the rows an earlier daemon saved, as found at start; a new start can take one over.
 """
 
 import uuid
 
 from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessProcessStarted
 from mobe.core.runtime.ports import FailHarnessLifecycleCommand, OwnedHarnessProcess, UnfinishedHarnessStartsEnding
-from mobe.kernel import LifecycleMutationRequest, ipc_errors
+from mobe.kernel import LifecycleMutationRequest, ProcessLivenessState, ipc_errors, probe_process_group_or_pid
 
 from ..contracts import ProcessIdentity, _EnsureFailureFence
 
@@ -82,6 +83,18 @@ class _IncarnationBehavior:
         names = {start: name for start, (_, name) in self._start_inflight.copy().items()} | self._let_go_names.copy()
         starts = [late.get(start) for start, name in names.items() if name == actor]
         return [event for event in starts if event is None or not self._has_ended(event.process)]
+
+    def left_running(self, actor: str, keys: set[str]) -> int | None:
+        """The pid of a program of an earlier daemon that is not seen ended now."""
+
+        for row in self._left_rows:
+            key, pid, marker = row["harnessId"], row["pid"], row["marker"]
+            if pid is None or marker is None or (key not in keys and key.partition(":")[2] != actor):
+                continue
+            verdict = self._io._recorded_identity_verdict(ProcessIdentity(pid, marker))
+            if verdict == "alive" or verdict == "dead" and probe_process_group_or_pid(pid).state is not ProcessLivenessState.DEAD:
+                return pid
+        return None
 
     @staticmethod
     def _has_ended(process) -> bool:
