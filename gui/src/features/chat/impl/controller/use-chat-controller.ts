@@ -29,7 +29,9 @@
  *   history refresh cached group members in the background even when the group panel is closed.
  * - (#2132, 2026-12-24) An open group that leaves the list stays open until its history answers: leaving the list is
  *   not proof of a removal, and closing it would drop the subscription that brings the answer. While its access is
- *   lost it is read again on a group list notice and when the page is shown, not on a timer.
+ *   lost it is read again on a group list notice and when the page is shown, not on a timer. Leaving the list or
+ *   coming back to it also reads the history once. A group opened on this page stays reachable by its route after it
+ *   left the list, so going back to it shows the same answer.
  */
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
@@ -261,12 +263,11 @@ function useChatProjection({
     attempted.current = target;
     if (!state.targets.some(row => row.id === target)) void controller.refreshTargets();
   }, [controller, target, draftId, state.status, state.targetRefresh, state.targets]);
-  const openGroupId = groupState.activeGroupId;
+  const openedGroupId = route.conversationId && groupState.entries[route.conversationId] ? route.conversationId : null;
   const groupIds = useMemo(() => {
     const listed = state.groups.map(group => group.conversationId);
-    return openGroupId && openGroupId === route.conversationId && !listed.includes(openGroupId)
-      ? [...listed, openGroupId] : listed;
-  }, [state.groups, openGroupId, route.conversationId]);
+    return openedGroupId && !listed.includes(openedGroupId) ? [...listed, openedGroupId] : listed;
+  }, [state.groups, openedGroupId]);
   const targetIds = useMemo(() => verified.row ? [verified.row.uri] : state.targets
     .filter(row => !member || (row.kind === 'human' && (!route.orgId || row.orgs?.includes(route.orgId))))
     .map(row => row.id), [state.targets, member, route.orgId, verified.row]);
@@ -357,9 +358,9 @@ function useChatProjection({
     ? activeTargetId : null;
   const groupTabs = useGroupTabs(capabilities, groupSelected, navigate, refreshDirectory);
   const listedHead = groupSelected ? state.groups.find(group => group.conversationId === groupSelected) : undefined;
-  const lastHead = useRef(listedHead);
-  if (listedHead) lastHead.current = listedHead;
-  const groupHead = listedHead ?? (lastHead.current?.conversationId === groupSelected ? lastHead.current : undefined);
+  const openedHeads = useRef(new Map<string, NonNullable<typeof listedHead>>());
+  if (listedHead) openedHeads.current.set(listedHead.conversationId, listedHead);
+  const groupHead = listedHead ?? (groupSelected ? openedHeads.current.get(groupSelected) : undefined);
   const peopleNames = usePeopleNames(readPorts?.people, state);
   const verifiedName = verified.row?.displayName;
   const knownNames = useMemo(() => directSelected && verifiedName
@@ -422,6 +423,15 @@ function useChatProjection({
       stop?.();
     };
   }, [groupController, capabilities.watchGroupList]);
+  const groupListed = state.groupsUnknown ? null : Boolean(listedHead);
+  const lastListed = useRef<{ readonly id: string | null; readonly listed: boolean }>({ id: null, listed: false });
+  useEffect(() => {
+    if (groupListed === null) return;
+    const before = lastListed.current;
+    lastListed.current = { id: groupSelected, listed: groupListed };
+    if (!groupSelected || before.id !== groupSelected || before.listed === groupListed) return;
+    void (groupListed ? groupController?.recheckAccess() : groupController?.reconcile());
+  }, [groupController, groupSelected, groupListed]);
   useMemberChangeRefresh({
     groupId: groupSelected,
     historyStatus: groupEntry?.historyStatus,
