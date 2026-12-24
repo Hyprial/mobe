@@ -7,13 +7,19 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from typer.testing import CliRunner
 
-from mobe.core.app.operations.service import ServiceConfig, ServiceManager, ServiceOwnershipError
+import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
+from mobe.cli.commands.common import daemon_start
+from mobe.cli.commands.common.root import app
+from mobe.cli.commands.daemon import service as service_commands
+from mobe.core.app.operations.service import ServiceConfig, ServiceManager, ServiceOwnershipError, identity
 from mobe.kernel import posix_metadata_enforced
 from mobe.kernel.impl.manysys.fs import account
 from tests.daemon.application.composition.service.test_daemon_service import FakeSystemd
@@ -233,3 +239,37 @@ def test_a_unit_file_others_may_change_stays_refused_and_is_named(manager: Servi
     assert caught.value.reason == "unit-permissions-unsafe"
     assert f"`chmod go-w {manager.unit_path}`" in str(caught.value)
     assert "permissions 664" in str(caught.value)
+
+
+def test_the_commands_show_the_refusal_of_the_real_service_code(
+    monkeypatch: pytest.MonkeyPatch, manager: ServiceManager, accounts: Accounts
+) -> None:
+    accounts.group.gr_mem = ["ben"]
+    monkeypatch.setattr(service_commands, "_service_manager", lambda: manager)
+    remedy = f"`chmod go-w {manager.unit_path.parent}`, then `mobe init --service`"
+
+    notices: list[str] = []
+    monkeypatch.setattr(daemon_start, "notice", notices.append)
+    assert daemon_start._attempt_service_autoinstall() is None
+    assert len(notices) == 1
+    assert remedy in notices[0]
+    assert "daemon service install" not in notices[0]
+
+    result = CliRunner().invoke(app, ["daemon", "service", "install", "--yes", "--json"])
+    assert result.exit_code == 1
+    error = json.loads(result.stdout)["error"]
+    assert error["code"] == "SERVICE_OWNERSHIP_REFUSED"
+    assert remedy in error["message"]
+    assert not manager.unit_path.exists()
+
+
+@pytest.mark.parametrize("reason", [REFUSED, "unit-permissions-unsafe"])
+def test_a_path_that_is_gone_leaves_the_general_refusal(
+    monkeypatch: pytest.MonkeyPatch, manager: ServiceManager, reason: str
+) -> None:
+    monkeypatch.setattr(manager, "_ownership_reason", lambda *_args, **_more: reason)
+    manager.unit_path.parent.rmdir()
+    refusal = _refusal(manager)
+    assert refusal.reason == reason
+    assert "refusing to replace unsafe service file" in str(refusal)
+    assert identity.unsafe_permissions_error(manager.unit_path, reason) is None
