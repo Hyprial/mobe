@@ -291,7 +291,7 @@ func TestAFileThatCannotBeReadForAWhileIsKept(t *testing.T) {
 	})
 	n.up(b)
 	if event, _ := n.tell(b, claim{device: "a", address: a.at(3), number: before.Number + 1, as: a, keys: a}); event != "error" {
-		t.Fatalf("a notice was taken: %s", event)
+		t.Errorf("a notice was taken: %s", event)
 	}
 	time.Sleep(3 * time.Second)
 	if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink == 0 {
