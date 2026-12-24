@@ -12,7 +12,9 @@ from __future__ import annotations
 import pytest
 
 from mobe.core.app.application.actors.agent_start.preflight import check_provider
-from mobe.core.runtime.ports.interface import TerminalProviderUnsupported
+from mobe.core.runtime.ports.interface import (
+    AgentProviderCredentialMissing, HarnessModelProviderError, TerminalProviderUnsupported,
+)
 from mobe.kernel import DaemonRequestError, HarnessLaunchSpec
 from tests.daemon.harnesses.interactive.claude_connector.test_launch import prepare
 from tests.daemon.lifecycle.test_unified_agent_start import app as app, start
@@ -76,6 +78,18 @@ def test_saved_arguments_are_refused_before_a_launch_row(app, tmp_path) -> None:
 
     assert refused.value.code == "INTERACTIVE_PROVIDER_UNSUPPORTED" and WAY_OUT in str(refused.value)
     assert app.desired_state.load().harnesses == ()
+
+
+@pytest.mark.parametrize(("kind", "code"), [
+    (HarnessModelProviderError, "INVALID_ARGUMENT"),
+    (AgentProviderCredentialMissing, "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED"),
+    (TerminalProviderUnsupported, "INTERACTIVE_PROVIDER_UNSUPPORTED"),
+])
+def test_a_start_without_a_request_handler_keeps_code_and_text(kind, code) -> None:
+    error = kind("what to do next")
+
+    assert isinstance(error, DaemonRequestError) and isinstance(error, ValueError)
+    assert (error.code, str(error), error.data) == (code, "what to do next", None)
 
 
 def test_the_provider_saved_with_a_claude_agent_counts(app) -> None:

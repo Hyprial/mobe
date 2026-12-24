@@ -19,6 +19,10 @@
 #   refused only when it is a DeepSeek one.  A launch with a Magpie model is
 #   judged by its admission, so its model name says nothing here.  The error code
 #   is named only in ``TerminalProviderUnsupported``.
+# - These errors are ``DaemonRequestError`` themselves (2026-12-24).  A start
+#   by a restore or a cell reaches the adapter without passing a request
+#   handler, and only a ``DaemonRequestError`` keeps its text on every such
+#   path.  They stay ``ValueError`` for the callers that catch that.
 """Harness-local model-provider selection without persisting credentials."""
 
 from __future__ import annotations
@@ -28,7 +32,7 @@ import tomllib
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from mobe.kernel import HarnessLaunchSpec, merge_harness_launch_args
+from mobe.kernel import DaemonRequestError, HarnessLaunchSpec, ipc_errors, merge_harness_launch_args
 
 __all__ = [
     "AGY_EFFORTS",
@@ -108,8 +112,13 @@ def anthropic_base_url(environment: Mapping[str, str]) -> str:
     return environment.get(ANTHROPIC_BASE_URL_ENV, "").strip() or DEEPSEEK_ANTHROPIC_BASE_URL
 
 
-class ModelProviderError(ValueError):
+class ModelProviderError(ValueError, DaemonRequestError):
     """A harness/provider/model combination cannot be launched safely."""
+
+    code = ipc_errors.INVALID_ARGUMENT
+
+    def __init__(self, message: str) -> None:
+        DaemonRequestError.__init__(self, type(self).code, message)
 
 
 def _validate_effort(harness: str, effort: object) -> str:
@@ -195,6 +204,7 @@ def with_reasoning_effort(harness: str, args: tuple[str, ...], effort: str | Non
 class AgentProviderCredentialMissing(ModelProviderError):
     """The resolved P2 launch has no required key; retry cannot change its grants."""
 
+    code = ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED
     permanent_start_failure = True
 
 

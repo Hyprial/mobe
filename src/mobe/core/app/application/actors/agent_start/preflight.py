@@ -271,14 +271,11 @@ def _pipe_terminals(socket, *, without_interactive_row):
 
 def check_provider(spec, agent=None):
     """Refuse a provider the terminal program would ignore; the saved choice of *agent* counts too."""
-    from mobe.core.runtime.ports.interface import TerminalProviderUnsupported, require_terminal_provider
+    from mobe.core.runtime.ports.interface import require_terminal_provider
 
     saved = agent is not None and spec.model_provider is None and agent.preferred_harness in (None, spec.harness)
-    try:
-        require_terminal_provider(spec, stored_provider=agent.provider if saved else None,
-                                  stored_model=agent.model if saved else None)
-    except TerminalProviderUnsupported as error:
-        raise DaemonRequestError(error.code, str(error)) from error
+    require_terminal_provider(spec, stored_provider=agent.provider if saved else None,
+                              stored_model=agent.model if saved else None)
 
 
 def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_deadline=None):
