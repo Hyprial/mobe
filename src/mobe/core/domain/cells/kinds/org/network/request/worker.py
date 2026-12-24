@@ -37,9 +37,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
-import re
 import threading
 import time
 from typing import Any
@@ -49,21 +48,25 @@ from mobe.kernel import ipc_errors
 
 from ..authorities.polling import PollHistory
 from ..lifecycle.registry import registry_lifecycle
-from .address import normalize_wire_nodekey, validate_issuer, validate_mailbox_id, validate_nodekey
+from .address import validate_issuer, validate_mailbox_id
 from .invitations import resolve_proof
 from .invitations.polling import PollTarget, has_active_invitations, poll_targets
 from .invitations.upkeep import forget_closed_mailbox, maintain_public_address, mailbox_is_gone, mailbox_upkeep
+from .policy import read_accept_requests
 from .scheduling import DEFAULT_GAP_SECONDS, MailboxKey, MailboxWork
 from .scheduling.loop import run_worker, same_account_relogin
 from .scheduling.targets import scheduled_mailboxes
 from .ports import (
     InvitationProof,
-    MailboxReplyTerminal,
     MailboxRequestInvalid,
     MailboxRequestItem,
     MailboxVerifierUnavailable,
     RequestMailboxPorts,
-    VerifiedMailboxRequest,
+    _has_valid_device_binding,
+    _normalize_refuse_reason,
+    _terminal_reply_code,
+    _valid_trimmed,
+    _validate_verified,
 )
 from .store import (
     MailboxStoreError,
@@ -71,135 +74,27 @@ from .store import (
     check_24h_quota,
     deterministic_operation_id,
     mailbox_space_lock,
+    read_issuance_state,
     read_request_record,
     record_24h_approval,
     write_request_record,
 )
 
 _APP_WORKER_LOCK = threading.Lock()
-_MAX_FIELD_LEN = 1024
-_REFUSE_REASON_RE = re.compile(r"[^a-z0-9_]+")
-_TERMINAL_REPLY_CODES = frozenset({"request_not_pending", "request_expired", "mailbox_closed"})
 _STALE_PROOF_CODES = frozenset({"request_expired", "proof_expired", "proof_stale"})
 _TERMINAL_ISSUER_CODES = frozenset({
-    "OPERATION_CONFLICT", "INVITE_INVALID", "INVITE_WITHDRAWN", "MEMBER_CONFLICT", ipc_errors.REQUEST_EXPIRED,
+    "OPERATION_CONFLICT",
+    "INVITE_INVALID",
+    "INVITE_WITHDRAWN",
+    "MEMBER_CONFLICT",
+    "MEMBER_REVOKED",
+    ipc_errors.ORG_REQUESTS_CLOSED,
+    ipc_errors.REQUEST_EXPIRED,
 })
-
-
-def _normalize_refuse_reason(code: str) -> str:
-    cleaned = _REFUSE_REASON_RE.sub("_", code.strip().lower()).strip("_")[:64]
-    return cleaned or "invalid_request"
-
-
-def _terminal_reply_code(error: BaseException) -> str | None:
-    if isinstance(error, MailboxReplyTerminal):
-        normalized = _normalize_refuse_reason(error.code)
-        return normalized if normalized in _TERMINAL_REPLY_CODES else None
-    if hasattr(error, "remote_error"):
-        remote = getattr(error, "remote_error", None)
-        if isinstance(remote, str) and remote.strip():
-            normalized = remote.strip().lower()
-            return normalized if normalized in _TERMINAL_REPLY_CODES else None
-        return None
-    candidates: list[object] = [
-        getattr(error, "code", None),
-        getattr(error, "error", None),
-    ]
-    data = getattr(error, "data", None)
-    if isinstance(data, Mapping):
-        candidates.extend((data.get("error"), data.get("serverError")))
-    for candidate in candidates:
-        if isinstance(candidate, str) and candidate.strip():
-            normalized = candidate.strip().lower()
-            if normalized in _TERMINAL_REPLY_CODES:
-                return normalized
-    return None
 
 
 def _now_ms(override: int | None) -> int:
     return int(time.time() * 1000) if override is None else override
-
-
-def _valid_trimmed(value: object, max_len: int = _MAX_FIELD_LEN) -> bool:
-    return (
-        isinstance(value, str)
-        and bool(value)
-        and value.strip() == value
-        and len(value.encode("utf-8")) <= max_len
-    )
-
-
-def _valid_claim_token(value: object) -> str | None:
-    if not _valid_trimmed(value, 256):
-        return None
-    assert isinstance(value, str)
-    if ":" in value or any(
-        ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value
-    ):
-        return None
-    return value
-
-
-def _valid_preferred_username(value: object) -> str | None:
-    if not isinstance(value, str) or not value or len(value.encode("utf-8")) > _MAX_FIELD_LEN:
-        return None
-    return value
-
-
-def _has_valid_device_binding(record: Mapping[str, Any]) -> bool:
-    if (
-        _valid_claim_token(record.get("sub")) is None
-        or _valid_preferred_username(record.get("preferredUsername")) is None
-    ):
-        return False
-    try:
-        validate_nodekey(record.get("devicePublicKey"), "devicePublicKey")
-    except ValueError:
-        return False
-    return True
-
-
-def _validate_verified(
-    verified: VerifiedMailboxRequest,
-    *,
-    item: MailboxRequestItem,
-    expected_issuer: str,
-    expected_mailbox_id: str,
-    now_ms: int,
-    clock_skew_ms: int,
-) -> tuple[str | None, bool]:
-    try:
-        if validate_issuer(verified.issuer) != expected_issuer:
-            return "invalid_request", False
-        if validate_mailbox_id(verified.mailbox_id) != expected_mailbox_id:
-            return "invalid_request", False
-        device_key = validate_nodekey(verified.device_public_key, "devicePublicKey")
-    except ValueError:
-        return "invalid_request", False
-    if (
-        verified.request_id != item.request_id
-        or not _valid_trimmed(verified.request_id, 128)
-        or _valid_claim_token(verified.sub) is None
-        or _valid_preferred_username(verified.preferred_username) is None
-    ):
-        return "invalid_request", False
-    if item.uid is not None and verified.sub != item.uid:
-        return "invalid_request", False
-    item_dev = getattr(item, "device_public_key", None)
-    if item_dev is not None and normalize_wire_nodekey(item_dev) != device_key:
-        return "invalid_request", False
-    if item.nonce is not None and verified.nonce is not None and verified.nonce != item.nonce:
-        return "invalid_request", False
-    if (
-        type(verified.iat_ms) is not int
-        or type(verified.exp_ms) is not int
-        or verified.iat_ms <= 0
-        or verified.exp_ms <= verified.iat_ms
-    ):
-        return "invalid_request", False
-    if verified.iat_ms > now_ms + clock_skew_ms or verified.exp_ms <= now_ms:
-        return "proof_stale", True
-    return None, False
 
 
 def _is_authenticated_generation(gen: object | None) -> bool:
@@ -274,8 +169,9 @@ def _request_record(
     operation_id: str = "", sub: str = "", preferred_username: str = "", device_public_key: str = "",
     reply_ciphertext: str | None = None, grant_expires_at_ms: int | None = None,
     error_code: str | None = None, retry_after_ms: int | None = None,
+    existing_member: bool = False,
 ) -> dict[str, Any]:
-    return {
+    record: dict[str, Any] = {
         "spaceId": space_id, "mailboxId": mailbox_id, "requestId": request_id,
         "replyBindingVersion": REPLY_BINDING_VERSION,
         "operationId": operation_id, "sub": sub, "preferredUsername": preferred_username,
@@ -284,10 +180,13 @@ def _request_record(
         "errorCode": error_code, "retryAfterMs": retry_after_ms,
         "createdAtMs": now_ms, "updatedAtMs": now_ms,
     }
+    if existing_member:
+        record["existingMember"] = True
+    return record
 
 
 def _process_one_item(
-    *, home: Path, org: str, space_id: str, tailnet_id: str, target: PollTarget,
+    *, home: Path, fs: Any, org: str, space_id: str, tailnet_id: str, target: PollTarget,
     item: MailboxRequestItem, ports: RequestMailboxPorts, now_ms: int,
     expected_generation: object | None, generation_reader: Callable[[], object | None] | None,
     cancel_event: threading.Event | None, log: Callable[..., None],
@@ -346,6 +245,23 @@ def _process_one_item(
         if existing["state"] == "issued" and not _has_valid_device_binding(existing):
             return reject(ipc_errors.INVALID_REQUEST)
         if existing["state"] in {"issued", "rejected"}:
+            if (
+                existing["state"] == "issued"
+                and existing["decision"] in {"approve", "approved"}
+                and not target.invitation_only
+                and not existing.get("existingMember")
+                and not read_accept_requests(fs, space_id)
+            ):
+                op_id = str(existing.get("operationId", ""))
+                with mailbox_space_lock(home, space_id):
+                    issuance = read_issuance_state(home, space_id, op_id) if op_id else None
+                if issuance is None or issuance.get("seatVersion") is None:
+                    return reject(
+                        ipc_errors.ORG_REQUESTS_CLOSED,
+                        sub=str(existing.get("sub", "")),
+                        preferred_username=str(existing.get("preferredUsername", "")),
+                        device_public_key=str(existing.get("devicePublicKey", "")),
+                    )
             if not send_reply(existing):
                 return "deferred"
             return "approved" if existing["decision"] in {"approve", "approved"} else "rejected"
@@ -433,6 +349,9 @@ def _process_one_item(
         log("warn", "org", "org.request.precheck_unconfigured", org=org, spaceId=space_id)
         return "deferred"
 
+    existing_member = bool(
+        existing is not None and existing["state"] == "issuing" and existing.get("existingMember") is True
+    )
     if existing is None or existing["state"] != "issuing":
         if cancelled():
             return "deferred"
@@ -460,12 +379,48 @@ def _process_one_item(
                 device_public_key=verified.device_public_key,
             )
 
+        seat = None
+        if ports.seat_version is not None:
+            try:
+                seat_code, seat = ports.seat_version(
+                    space_id=space_id,
+                    tailnet_id=tailnet_id,
+                    owner=verified.preferred_username,
+                    verified_sub=verified.sub,
+                )
+            except Exception:  # noqa: BLE001
+                log("warn", "org", "org.request.seat_check_failed", org=org, spaceId=space_id)
+                return "deferred"
+            if cancelled():
+                return "deferred"
+            if seat_code == "AUTHORITY_UNREACHABLE":
+                log("warn", "org", "org.request.seat_check_unreachable", org=org, spaceId=space_id)
+                return "deferred"
+            if seat_code:
+                return reject(
+                    seat_code,
+                    sub=verified.sub,
+                    preferred_username=verified.preferred_username,
+                    device_public_key=verified.device_public_key,
+                )
+        existing_member = seat is not None
+        if not target.invitation_only and not existing_member and not read_accept_requests(fs, space_id):
+            return reject(
+                ipc_errors.ORG_REQUESTS_CLOSED,
+                sub=verified.sub,
+                preferred_username=verified.preferred_username,
+                device_public_key=verified.device_public_key,
+            )
+
         with mailbox_space_lock(home, space_id):
             if not target.active(home, space_id, now_ms):
                 return "deferred"
-            allowed, retry_after_ms = check_24h_quota(
-                home, space_id, now_ms=now_ms, limit=ports.max_approvals_per_24h
-            )
+            if existing_member:
+                allowed, retry_after_ms = True, None
+            else:
+                allowed, retry_after_ms = check_24h_quota(
+                    home, space_id, now_ms=now_ms, limit=ports.max_approvals_per_24h
+                )
             refusal = None
             if allowed and target.invitation_only:
                 deadline = resolve_proof(home, space_id, tailnet_id, verified, now_ms=now_ms, reserve=True)
@@ -492,6 +447,7 @@ def _process_one_item(
                         operation_id=operation_id, sub=verified.sub,
                         preferred_username=verified.preferred_username,
                         device_public_key=verified.device_public_key,
+                        existing_member=existing_member,
                     ),
                 )
         if quota_rec is not None:
@@ -503,6 +459,11 @@ def _process_one_item(
     if cancelled():
         return "deferred"
     try:
+        issue_kwargs: dict[str, Any] = {}
+        if invitation:
+            issue_kwargs["invitation"] = invitation
+        elif not target.invitation_only and existing_member:
+            issue_kwargs["existing_member"] = True
         issued = ports.issuer.issue_and_encrypt(
             operation_id=operation_id,
             org=org,
@@ -513,7 +474,7 @@ def _process_one_item(
             preferred_username=verified.preferred_username,
             device_public_key=verified.device_public_key,
             request_id=item.request_id,
-            **({"invitation": invitation} if invitation else {}),
+            **issue_kwargs,
         )
     except Exception as error:  # noqa: BLE001
         err_code = getattr(error, "code", None)
@@ -527,6 +488,8 @@ def _process_one_item(
 
     with mailbox_space_lock(home, space_id):
         still_active = target.active(home, space_id, now_ms)
+        issuance = read_issuance_state(home, space_id, operation_id)
+        is_seat_issuance = issuance is not None and issuance.get("seatVersion") is not None
         issued_record = write_request_record(
             home,
             _request_record(
@@ -537,11 +500,13 @@ def _process_one_item(
                 device_public_key=verified.device_public_key,
                 reply_ciphertext=issued.reply_ciphertext,
                 grant_expires_at_ms=issued.expires_at_ms,
+                existing_member=existing_member or is_seat_issuance,
             ),
         )
         if not still_active:
             return "deferred"
-        record_24h_approval(home, space_id, request_id=item.request_id, now_ms=now_ms)
+        if not (is_seat_issuance or existing_member):
+            record_24h_approval(home, space_id, request_id=item.request_id, now_ms=now_ms)
 
     if send_reply(issued_record):
         log("info", "org", "org.request.approved", org=org, spaceId=space_id)
@@ -609,7 +574,7 @@ def process_org_mailbox_once(
             if _is_cancelled(cancel_event, expected_gen, gen_reader):
                 break
             outcome = _process_one_item(
-                home=home, org=org, space_id=space_id, tailnet_id=tailnet_id, target=target, item=item,
+                home=home, fs=fs, org=org, space_id=space_id, tailnet_id=tailnet_id, target=target, item=item,
                 ports=ports, now_ms=_now_ms(now_ms), expected_generation=expected_gen, generation_reader=gen_reader,
                 cancel_event=cancel_event, log=log,
             )
