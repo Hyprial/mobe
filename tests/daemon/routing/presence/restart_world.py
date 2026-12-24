@@ -205,12 +205,20 @@ class World:
 
     def start_host(self) -> None:
         if self.host is None or not self.host.socket_alive:
+            self.endpoint.unlink(missing_ok=True)
             self.hosts.append(Host(self.endpoint, self.programs))
 
     def _end_host(self) -> None:
         if self.host is not None:
             self.host.close()
             self.endpoint.unlink(missing_ok=True)
+
+    def leave_only_the_socket_file(self) -> None:
+        """The host is gone without its clean-up, as after a power cut."""
+        if self.host.socket_alive:
+            self.host.close()
+        assert self.endpoint.exists()
+        self.host_starts = 0
 
     def put_host_in_state(self, state: str) -> None:
         """``absent``: none runs.  ``starting``: it answers after some seconds.  ``empty``: it has no terminal."""

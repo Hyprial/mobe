@@ -85,6 +85,22 @@ def test_an_agent_the_user_stopped_or_deleted_is_not_started(make_world, state, 
     assert seen["hostStarts"] == 0, seen
 
 
+@pytest.mark.parametrize("harness", PROGRAMS)
+def test_a_stopped_agent_starts_by_hand_after_a_power_cut(make_world, harness) -> None:
+    """The host left its socket file behind; nothing was restored, so nothing started a host."""
+    world = make_world(harness=harness)
+    _run_once(world)
+    world.save_the_conversation()
+    world.app.handle("agent.stop", {"name": "writer"})
+    world.leave_only_the_socket_file()
+    world.reopen()
+    world.restart_daemon()
+    answer = world.start_by_hand()
+    world.wait(world.running)
+    seen = world.measure("a start by hand, the socket file is old", answer=answer)
+    assert answer["ok"] and seen["running"] and seen["hostStarts"] == 1, seen
+
+
 def test_the_host_is_started_once_for_several_agents(make_world) -> None:
     world = make_world(others=("second", "third"))
     rows = {f"claude:{world.member}", world.add_agent("second"), world.add_agent("third")}
