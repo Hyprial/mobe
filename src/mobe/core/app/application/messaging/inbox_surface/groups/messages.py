@@ -60,6 +60,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+from dataclasses import replace
 from typing import Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
@@ -154,6 +155,11 @@ def _local_entry_line(entry: GroupEntry) -> str:
     return line
 
 
+def _bind_joins(entry: GroupEntry, state: GroupState) -> GroupEntry:
+    joins = dict(state.join_ids)
+    return replace(entry, sender_join=joins[entry.sender], mention_joins=tuple(joins[mid] for mid in entry.mentions))
+
+
 def append_message(
     app: Any, log: GroupLog, entry: GroupEntry, *, feed_block_id: str | None = None,
     validate_local: bool = False,
@@ -167,6 +173,8 @@ def append_message(
         read = _write_read(log, entry.conversation_id, [entry], feed_block_id=feed_block_id)
     except GroupLog.MembershipChanged:
         raise _not_member(entry.conversation_id) from None
+    except GroupLog.MemberConflict as error:
+        raise _invalid(str(error)) from None
     except FeedReplyUnavailable:
         raise DaemonRequestError(
             ipc_errors.BLOCK_NOT_FOUND, "this group has no matching published recap",
@@ -272,7 +280,7 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
                      overlays=read.overlays,
                      sender=sender, text=text, summary=summary, reply_to=reply_to,
                      mentions=mentions, kind=block.get("kind", "message"), tags=tuple(block.get("tags", ())))
-    append_message(app, log, entry, feed_block_id=feed_block_id, validate_local=True)
+    append_message(app, log, _bind_joins(entry, state), feed_block_id=feed_block_id, validate_local=True)
     return _send_answer(sender, operation_id, group_id, entry_id, duplicate=False)
 
 
@@ -353,7 +361,7 @@ def reply_in_group(
                      overlays=read.overlays,
                      sender=sender, text=text, summary=summary, reply_to=replied,
                      mentions=resolved_mentions)
-    return append_message(app, log, entry, validate_local=True)
+    return append_message(app, log, _bind_joins(entry, state), validate_local=True)
 
 
 def group_reply_answer(row_id: str, entry: GroupEntry, acknowledged: Any) -> dict[str, Any]:

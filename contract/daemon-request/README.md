@@ -1411,6 +1411,17 @@ whether to retry with the original key. A matching list proves the current
 state only. A definite failure before storage leaves no durable result.
 Recheck the intended member before resubmitting.
 
+For a group message or reply, the daemon checks the sender's and each
+mentioned member's original join again at commit. A sender who has left
+receives `CONVERSATION_NOT_MEMBER` if the root is visible. If the sender
+has rejoined or a mention no longer matches, the local check returns
+`INVALID_ARGUMENT`. Check the current members before sending a new message.
+An in-flight post cannot use a later join. A rejected post adds no message
+and wakes no Agent. A remote caller without a receipt still sees
+`SUBMIT_OUTCOME_UNKNOWN` if the request was sent. After withdrawal, an
+unavailable group view returns `CONVERSATION_NOT_FOUND`. Group removal
+leaves organization membership and ordinary direct messages unchanged.
+
 Group requests use a separate query key and versioned encrypted payload
 over the authenticated device transport. Replies bind the request digest,
 devices, users and nonce. A missing or revoked route cannot yield a receipt.
