@@ -1,8 +1,11 @@
 """Prepare one private Claude TUI generation from daemon-provided launch inputs.
 
 Decision record (hc-only step 2, #2463, 2026-12-24):
-- ``permissions`` (values in ``launch_spec/args.py``) is off by default and no
-  caller passes it.  Off, the argv, files and environment are unchanged.
+- ``permissions`` (values in ``launch_spec/args.py``) is off by default.  Off, the
+  argv, files and environment are unchanged.
+- ``auto`` is what mobe starts a member with (#2464).  The folder was chosen for the
+  member, so it is trusted ahead of time.  Where that cannot be done inside this
+  agent's home, or the folder holds a home, Claude asks the user as before.
 - ``--dangerously-skip-permissions`` makes Claude ignore allow rules.  Whether
   the user limited the tools is the caller's answer (t1rd, 2026-12-24): it
   passes ``no-ask-listed`` when the user changed the allow list or when that is
@@ -166,6 +169,14 @@ def _trust_ahead(
     return True
 
 
+def _auto_trust(cwd: Path, config_dir: Path | None, agent_home: Path | None) -> tuple[Path, bool] | None:
+    try:
+        config = _own_config_directory(config_dir, agent_home)
+        return config, _trust_ahead(cwd, agent_home, permissions="auto", mobe_workspace=False, workspace_root=None)
+    except _FILE_ERRORS:
+        return None
+
+
 def _json_object(path: Path) -> dict:
     if path.is_symlink():
         raise ValueError("Claude config file must be a regular file")
@@ -302,14 +313,16 @@ def _settle_trust(config: Path, workspace: Path, *, ahead: bool, required: bool)
             save(path, {**state, "projects": granted})
             projects = granted
         except _FILE_ERRORS as error:
+            found = None
             with contextlib.suppress(*_FILE_ERRORS):
                 found = _json_object(path).get("projects", {})
-                if isinstance(found, dict):
-                    projects = found
-                    if _trust_entry(found, key).get(_TRUST_KEY) is not True:
-                        save(notes_path, notes)
+                if isinstance(found, dict) and _trust_entry(found, key).get(_TRUST_KEY) is not True:
+                    save(notes_path, notes)
             if required:
                 raise _trust_refused(path, workspace, required=required) from error
+            if not isinstance(found, dict):
+                return None
+            projects = found
     root = _trust_root(workspace)
     return not any(holds(folder.as_posix()) for folder in (root, *root.parents))
 
@@ -358,8 +371,9 @@ def prepare_claude_terminal(
     trust = None
     if permissions is not None:
         cwd = cwd.resolve(strict=True)
-        trust = _own_config_directory(config_dir, agent_home), _trust_ahead(
-            cwd, agent_home, permissions=permissions, mobe_workspace=mobe_workspace, workspace_root=workspace_root)
+        trust = _auto_trust(cwd, config_dir, agent_home) if permissions == "auto" else (
+            _own_config_directory(config_dir, agent_home), _trust_ahead(
+                cwd, agent_home, permissions=permissions, mobe_workspace=mobe_workspace, workspace_root=workspace_root))
         if permissions == "no-ask-listed":
             _require_only_listed_tools(spec, trust[0])
     configs = tuple(str(_absolute(path)) for path in plugin_mcp_configs)
@@ -397,7 +411,7 @@ def prepare_claude_terminal(
         }
         question = None
         if trust is not None:
-            question = _settle_trust(trust[0], cwd, ahead=trust[1], required=permissions != "ask")
+            question = _settle_trust(trust[0], cwd, ahead=trust[1], required=permissions not in ("auto", "ask"))
         return PreparedClaudeTerminal(
             agent_id, member, session_ref, config_digest, argv, cwd, environment, directory,
             project_settings_read="--setting-sources" not in options, trust_question_expected=question,

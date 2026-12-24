@@ -145,6 +145,7 @@ def test_fresh_adopt_then_fenced_exit(rig):
     argv, kwargs = rig.host.launches[0]
     assert kwargs['agent_id'] == 'durable-id' and kwargs['member'] == 'editor' and kwargs['keep'] is False
     assert argv[argv.index('--session-id') + 1] == process.session_ref
+    assert argv[argv.index('--permission-mode') + 1] == 'auto' and kwargs['cwd'] == str(Path(rig.spec.cwd).resolve())
     assert kwargs['env']['MOBE_WORKER_ACTOR'] == 'agent:owner:node:worker'
     cfg = Path(argv[argv.index('--mcp-config') + 1])
     args = json.loads(cfg.read_bytes())['mcpServers']['mobe']['args']

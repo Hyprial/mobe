@@ -39,3 +39,34 @@ def test_a_message_starts_only_a_program_that_ended_by_itself(app, interactive_m
         assert len(supervisor.launches) == 2
         argv, _ = supervisor.launches[1]
         assert argv[argv.index('--resume') + 1] == native and resumed == [native]
+
+
+@pytest.mark.parametrize('saved', [None, 'same', 'moved-link'])
+def test_an_interactive_pi_trusts_the_folder_chosen_for_it(app, pinned_binary, lifecycle_host, tmp_path, saved):
+    from mobe.kernel import HarnessLaunchSpec
+    from tests.daemon.harnesses.actors.authority.support import _Process
+    from tests.daemon.ipc.contracts.agent.inventory.enumeration import _wire_af_unix
+
+    attempts = []
+
+    def launch(spec):
+        attempts.append(spec)
+        return _Process()
+
+    agent = app.agents.create('worker')
+    folder = tmp_path / 'folder'
+    folder.mkdir()
+    params = {'name': agent.actor, 'member': 'editor', 'harness': 'pi', 'mode': 'interactive'}
+    if saved is None:
+        params['cwd'] = str(folder)
+    else:
+        kept = folder.resolve() if saved == 'same' else tmp_path / 'link'
+        if saved == 'moved-link':
+            kept.symlink_to(folder, target_is_directory=True)
+        app.desired_state.upsert_harness(HarnessLaunchSpec(
+            'pi', agent.actor, False, member='editor', cwd=str(kept), args=('--offline',), status='stopped'))
+    lifecycle_host(launch)
+    response = _wire_af_unix(app, 'agent.start', params)
+    assert response.get('result', {}).get('running') is True, response
+    assert len(attempts) == 1 and attempts[0].cwd == str(folder.resolve())
+    assert ('--approve' in attempts[0].args) is (saved != 'moved-link')

@@ -16,6 +16,7 @@ class PiMemberLaunch:
     argv: tuple[str, ...]
     environment: dict[str, str]
     directory: Path
+    cwd: Path
 
     def cleanup(self):
         shutil.rmtree(self.directory)
@@ -37,7 +38,7 @@ def prepare_launch(spec, *, key, channel, context, environment, cwd, session_ref
             write_private_file_atomic(directory / 'session-ref', session_ref.encode(), exclusive=True)
             env = {name: launch.environment[name] for name in ('HOME', 'PI_CODING_AGENT_DIR', 'PI_OFFLINE') if name in launch.environment}
             env.update(channel.pi_environment(), MOBE_WORKER_SESSION_REF=session_ref, MOBE_PI_TERMINAL='1')
-            return PiMemberLaunch(launch.argv, env, directory)
+            return PiMemberLaunch(launch.argv, env, directory, cwd)
         except BaseException:
             shutil.rmtree(directory)
             raise
@@ -59,13 +60,16 @@ def prepare_launch(spec, *, key, channel, context, environment, cwd, session_ref
         from mobe.core.edge.adapters.harness.claude.interface import gateway_environment as project_gateway
         base, model_env = project_gateway(spec, gateway_launch, environment)
         gateway_environment = {**base, **model_env}
+    config_dir = {**environment, **gateway_environment}.get('CLAUDE_CONFIG_DIR')
+    agent_home = environment.get('MOBE_AGENT_DIR') if context is None else context.roots.agent_home
     prepared = prepare_claude_terminal(
         spec, agent_id=key.agent_id, actor=channel.actor, member=key.member,
         session_ref=session_ref, mode=mode, config_digest=digest,
         executable=Path(executable), cwd=cwd, mcp_module='mobe.core.edge.api.mcp.entry',
         mobe_home=channel.mobe_home, state_dir=channel.state_dir,
         launch_id=launch_id, allowed_tools=channel.allowed_tools, disallowed_tools=channel.disallowed_tools,
-        plugin_dirs=plugins, plugin_mcp_configs=configs,
+        plugin_dirs=plugins, plugin_mcp_configs=configs, permissions='auto',
+        config_dir=Path(config_dir) if config_dir else None, agent_home=Path(agent_home) if agent_home else None,
     )
     try:
         if plan.skill_dirs:

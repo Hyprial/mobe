@@ -73,6 +73,7 @@ def member(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("permissions,policy,allowed,extra", [
+    ("auto", ("--permission-mode", "auto"), BRIDGE, {}),
     ("ask", (), BRIDGE, {}),
     ("no-ask-listed", ("--permission-mode", "dontAsk", "--setting-sources", "user"), BRIDGE, {}),
     ("no-ask-any", ("--dangerously-skip-permissions",), BRIDGE, {"skipDangerousModePermissionPrompt": True}),
@@ -94,7 +95,7 @@ def test_the_caller_decides_and_deny_rules_hold_either_way(tmp_path, member, per
     assert settings["permissions"] == {"allow": list(allowed), "deny": ["Bash"]}
 
 
-@pytest.mark.parametrize("permissions", ["ask", "no-ask-listed", "no-ask-any"])
+@pytest.mark.parametrize("permissions", ["auto", "ask", "no-ask-listed", "no-ask-any"])
 @pytest.mark.parametrize("args", [("--dangerously-skip-permissions",), ("--permission-mode", "bypassPermissions")])
 def test_a_typed_flag_stays_refused_under_every_policy(tmp_path, member, permissions, args):
     with pytest.raises(ValueError, match="conflict"):
@@ -441,7 +442,7 @@ def test_the_note_names_only_a_trust_that_was_really_given(tmp_path, own, monkey
             raise OSError("disk is full")
 
     monkeypatch.setattr(claude_terminal, "write_private_file_atomic", failing)
-    assert prepare(tmp_path, permissions="ask", **own).trust_question_expected is not landed
+    assert prepare(tmp_path, permissions="ask", **own).trust_question_expected is (not landed)
     monkeypatch.setattr(claude_terminal, "write_private_file_atomic", write)
     assert json.loads(note.read_bytes()) == ({key: True} if landed else {})
     if not landed:
@@ -449,6 +450,35 @@ def test_the_note_names_only_a_trust_that_was_really_given(tmp_path, own, monkey
     (own["cwd"] / ".claude").mkdir()
     assert prepare(tmp_path, permissions="ask", **own).trust_question_expected is landed
     assert trusted(own) == (set() if landed else {key})
+
+
+def test_a_config_file_that_became_unreadable_gives_no_answer(tmp_path, own, monkeypatch):
+    write = claude_terminal.write_private_file_atomic
+
+    def failing(target, *args, **options):
+        if target.name != ".claude.json":
+            return write(target, *args, **options)
+        target.write_text("not json")
+        raise OSError("disk is full")
+
+    monkeypatch.setattr(claude_terminal, "write_private_file_atomic", failing)
+    assert prepare(tmp_path, permissions="ask", **own).trust_question_expected is None
+
+
+def test_auto_trusts_the_folder_chosen_for_the_member(tmp_path, member):
+    (member["cwd"] / ".claude").mkdir()
+    launch = prepare(tmp_path, permissions="auto", **member)
+    assert launch.trust_question_expected is False and launch.cwd == member["cwd"].resolve()
+    assert trusted(member) == {member["cwd"].resolve().as_posix()}
+
+
+@pytest.mark.parametrize("change", ["no-config", "outside", "home"])
+def test_auto_lets_claude_ask_where_mobe_may_not_answer(tmp_path, member, change):
+    options = member | {"no-config": {"config_dir": None}, "outside": {"config_dir": member["cwd"]},
+                        "home": {"cwd": member["agent_home"].parent.parent}}[change]
+    launch = prepare(tmp_path, permissions="auto", **options)
+    assert launch.trust_question_expected is None and "auto" in launch.argv
+    assert not list(member["config_dir"].iterdir()) and not (member["cwd"] / ".claude.json").exists()
 
 
 @pytest.mark.parametrize("content", ["[]", '{"/work":1}', "not json", "folder", "link"])
@@ -483,7 +513,7 @@ def test_an_unknown_policy_is_refused(tmp_path, member):
         prepare(tmp_path, permissions="bypassPermissions", **member)
 
 
-def test_no_caller_passes_a_permission_policy_yet():
+def test_only_the_claude_member_launch_passes_a_policy():
     inputs = ("permissions", "mobe_workspace", "trusted_workspace", "approve_mobe_tools")
     wrapper = SOURCE / "core/edge/adapters/harness/codex/interface/__init__.py"
     calls = []
@@ -495,5 +525,6 @@ def test_no_caller_passes_a_permission_policy_yet():
             name = getattr(node.func, "id", None) if isinstance(node, ast.Call) else None
             if name in BUILDERS or name == "build_codex_launch_inputs" and path != wrapper:
                 calls.append(name)
-                assert not [item for item in inputs if item in ast.unparse(node)], path
+                given = {word.arg: ast.unparse(word.value) for word in node.keywords if word.arg in inputs}
+                assert given == ({"permissions": "'auto'"} if name == "prepare_claude_terminal" else {}), path
     assert BUILDERS <= set(calls)

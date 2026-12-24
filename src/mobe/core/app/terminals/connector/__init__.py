@@ -141,7 +141,7 @@ class MemberTerminalConnector:
                 with custody:
                     terminal = supervisor.ensure_running_and_run_terminal(
                         prepared.argv, agent_id=key.agent_id, member=key.member, role=key.role,
-                        spec_digest=digest, launch_id=launch_id, cwd=str(cwd), keep=False,
+                        spec_digest=digest, launch_id=launch_id, cwd=str(prepared.cwd), keep=False,
                         env=terminal_environment,
                     )
             except BaseException:
