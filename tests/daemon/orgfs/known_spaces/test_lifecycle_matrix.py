@@ -146,7 +146,7 @@ def test_retry_join_after_abandon_only_registers_the_complete_replica(peers):
     runtime = member.runtime
     assert runtime is not None
     reclaim_until(runtime, lambda: sid in inventory(member.state_dir), attempt=lambda: runtime._maintain_spaces(0))
-    assert member.fs.read_text(sid, "original.md")[0] == "authoritative content"
+    assert runtime.await_text(sid, "original.md", timeout=10)[0] == "authoritative content"
 
 
 def test_purge_row_is_retired_before_the_replay_intent_is_removed(tmp_path, runtime, monkeypatch):
