@@ -376,3 +376,27 @@ fn a_full_queue_reports_how_many_events_were_dropped() {
         "the parked event and every queued event were delivered"
     );
 }
+
+#[test]
+fn a_sink_offered_after_the_end_is_dropped_with_no_lock_held() {
+    struct UsesTheHub(Arc<DiagnosticHub>);
+    impl Drop for UsesTheHub {
+        fn drop(&mut self) {
+            self.0
+                .transport_event("put", "zid".to_owned(), "peer".to_owned());
+        }
+    }
+    let hub = DiagnosticHub::new(None).unwrap();
+    assert!(hub.stop(Instant::now() + Duration::from_secs(5)));
+    let (done, dropped) = mpsc::channel();
+    thread::spawn(move || {
+        let guard = UsesTheHub(Arc::clone(&hub));
+        hub.set_sink(Arc::new(move |_| {
+            let _ = &guard;
+        }));
+        done.send(()).unwrap();
+    });
+    dropped
+        .recv_timeout(Duration::from_secs(5))
+        .expect("dropping the late sink must not hold the sender lock");
+}

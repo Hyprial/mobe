@@ -477,6 +477,7 @@ def test_close_skips_the_warning_while_the_worker_is_inside_the_logger(caplog) -
     )
     handler = ParkingHandler()
     logger.addHandler(handler)
+    caplog.set_level("INFO")
     native = build_native_transport(
         replace(_default_config(), listen=()), implementation="rust", event_sink=None
     )

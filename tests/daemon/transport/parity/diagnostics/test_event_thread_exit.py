@@ -12,7 +12,10 @@ compares it with its own clock when the child ends, so the measured exit time
 excludes the interpreter start, the imports and the two session opens. The
 30-second subprocess limit is only the child's overall budget. Every sink
 entry is appended to a file, which lets the parent assert that the second
-event queued behind the parked one was never delivered after the gate closed.
+event queued behind the parked one was never delivered after the gate closed,
+and that the parked delivery did end while the gate was still waiting. The
+releasing thread exists before the exit starts: Python 3.12 and later may
+refuse to start one from an exit handler.
 The child's Python version is printed for the report; a second interpreter
 version is UNKNOWN unless one is installed.
 """
@@ -41,6 +44,7 @@ def sink(event, fields):
     entries.write(str(event) + "\\n")
     entered.set()
     release.wait(60)
+    entries.write("left\\n")
 
 from contextlib import closing
 
@@ -59,10 +63,16 @@ RELEASE_AFTER_GATE = """
 import atexit
 import time
 
-def release_after_gate():
-    threading.Thread(target=lambda: (time.sleep(1.0), release.set()), daemon=True).start()
+exiting = threading.Event()
 
-atexit.register(release_after_gate)
+def release_after_gate():
+    exiting.wait()
+    time.sleep(1.0)
+    entries.write("released\\n")
+    release.set()
+
+threading.Thread(target=release_after_gate, daemon=True).start()
+atexit.register(exiting.set)
 """
 
 SCENARIOS = {
@@ -101,8 +111,8 @@ def test_a_parked_sink_does_not_hold_process_exit(scenario: str, tmp_path) -> No
     assert ended - stamp < 5.0, f"{scenario} took {ended - stamp:.1f}s to exit"
     if scenario == "second_event_after_gate_closed":
         delivered = entries.read_text().splitlines()
-        assert len(delivered) == 1, (
-            "an event queued behind the parked one was delivered after the "
-            f"exit gate closed: {delivered}"
+        assert delivered[1:] == ["released", "left"], (
+            "the parked delivery must end during the gate's grace and the "
+            f"event queued behind it must not be delivered: {delivered}"
         )
     print(f"exit scenario {scenario}: python {sys.version.split()[0]}, {ended - stamp:.2f}s")

@@ -286,7 +286,7 @@ impl Transport {
     /// Close follows Python: once the native session is closed the transport
     /// is Closed. The diagnostics sender is then taken and the closer waits
     /// at most one second or the rest of its deadline for the backlog. A
-    /// worker still busy is reported through ``diagnostics_still_running``
+    /// worker still busy is reported through ``take_diagnostics_still_running``
     /// and close succeeds; the worker drains by itself.
     pub fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
         if self.closed.load(Ordering::Acquire) {
@@ -303,15 +303,10 @@ impl Transport {
         result
     }
 
-    /// The event worker was still busy when the close stopped waiting. The
-    /// binding logs Python's ``zenoh.thread.still_running`` for it, unless
-    /// the worker sits inside that same logger.
-    pub fn diagnostics_still_running(&self) -> bool {
-        self.diagnostics_still_running.load(Ordering::Acquire)
-    }
-
-    /// Report and clear the flag, so a close logs its slow worker only once
-    /// even when the binding's close path runs again for the same transport.
+    /// Whether the event worker was still busy when close stopped waiting.
+    /// The binding logs Python's ``zenoh.thread.still_running`` for it, unless
+    /// the worker sits inside that same logger. Reading clears the answer, so
+    /// one close logs its slow worker once.
     pub fn take_diagnostics_still_running(&self) -> bool {
         self.diagnostics_still_running.swap(false, Ordering::AcqRel)
     }
@@ -530,7 +525,5 @@ pub type QueryReply<'a> = dyn FnMut(String, Vec<u8>) -> TransportResult<()> + Se
 pub type StreamingQueryHandler =
     dyn Fn(&str, Option<&[u8]>, &mut QueryReply<'_>) -> TransportResult<()> + Send + Sync;
 
-#[cfg(test)]
-mod second_round_tests;
 #[cfg(test)]
 mod test_support;

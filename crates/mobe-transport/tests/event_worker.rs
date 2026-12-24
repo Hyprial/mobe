@@ -1,11 +1,70 @@
+// The life of the ``mobe-zenoh-events`` thread, seen from the public API.
+//
+// These tests count threads of the whole process. They have a test binary of
+// their own and run one at a time, so no other test's worker is counted. Every
+// count of zero is preceded, in the fifty-times test, by a count of one with
+// the same reader: a counter that cannot see the thread fails there. Linux
+// keeps 15 bytes of a thread name. Elsewhere the count is not checked, only
+// the release of the sinks.
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::*;
-use crate::test_support::{diagnostic_workers, wait_for, TestFactory};
+use mobe_transport::{
+    EventSink, Session, SessionFactory, Transport, TransportConfig, TransportError, TransportEvent,
+    TransportResult,
+};
 
+static ALONE: Mutex<()> = Mutex::new(());
+
+fn alone() -> MutexGuard<'static, ()> {
+    ALONE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn wait_for(what: &str, condition: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while !condition() {
+        assert!(Instant::now() < end, "{what} was not reached in time");
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn wait_for_workers(expected: usize) {
+    if cfg!(target_os = "linux") {
+        wait_for(&format!("{expected} event workers"), || {
+            workers() == expected
+        });
+    }
+}
+
+fn workers() -> usize {
+    std::fs::read_dir("/proc/self/task")
+        .unwrap()
+        .filter_map(|entry| std::fs::read_to_string(entry.ok()?.path().join("comm")).ok())
+        .filter(|name| name.trim() == "mobe-zenoh-even")
+        .count()
+}
+
+struct TestSession;
+
+impl Session for TestSession {
+    fn close(&self, _deadline: Option<Duration>) -> TransportResult<()> {
+        Ok(())
+    }
+}
+
+struct TestFactory;
+
+impl SessionFactory for TestFactory {
+    fn open(&self, _config: &TransportConfig) -> TransportResult<Arc<dyn Session>> {
+        Ok(Arc::new(TestSession))
+    }
+
+    fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()> {
+        session.close(deadline)
+    }
+}
 
 struct FailingFactory;
 
@@ -15,17 +74,14 @@ impl SessionFactory for FailingFactory {
         Err(TransportError::Native("injected open failure".to_owned()))
     }
 
-    fn close(
-        &self,
-        session: Arc<dyn Session>,
-        deadline: Option<Duration>,
-    ) -> TransportResult<()> {
+    fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()> {
         session.close(deadline)
     }
 }
 
 #[test]
 fn a_failed_first_open_leaves_no_worker_and_no_sink() {
+    let _alone = alone();
     struct Marker;
     let marker = Arc::new(Marker);
     let weak = Arc::downgrade(&marker);
@@ -33,7 +89,6 @@ fn a_failed_first_open_leaves_no_worker_and_no_sink() {
     let sink: EventSink = Arc::new(move |_| {
         let _ = &sink_marker;
     });
-    let baseline = diagnostic_workers();
     let result = Transport::with_factory_and_sink(
         TransportConfig::default(),
         Arc::new(FailingFactory),
@@ -46,18 +101,14 @@ fn a_failed_first_open_leaves_no_worker_and_no_sink() {
         assert!(Instant::now() < end, "the failed open kept the sink alive");
         thread::sleep(Duration::from_millis(5));
     }
-    wait_for("no diagnostic worker after a failed open", || {
-        diagnostic_workers() == baseline
-    });
+    wait_for_workers(0);
 }
-
 
 #[test]
 fn fifty_opens_and_reopens_leave_no_worker_and_no_sink() {
     struct Marker;
-    let baseline = diagnostic_workers();
+    let _alone = alone();
     let mut markers = Vec::new();
-    let mut counter_proven = false;
     for _ in 0..50 {
         let marker = Arc::new(Marker);
         markers.push(Arc::downgrade(&marker));
@@ -70,14 +121,9 @@ fn fifty_opens_and_reopens_leave_no_worker_and_no_sink() {
             })),
         )
         .unwrap();
-        if !counter_proven {
-            assert!(
-                diagnostic_workers() > baseline,
-                "the counter must see the live worker of an open transport"
-            );
-            counter_proven = true;
-        }
+        wait_for_workers(1);
         transport.reconfigure_connect(Vec::new()).unwrap();
+        wait_for_workers(1);
         transport.close(Some(Duration::from_secs(5))).unwrap();
     }
     let end = Instant::now() + Duration::from_secs(5);
@@ -85,13 +131,12 @@ fn fifty_opens_and_reopens_leave_no_worker_and_no_sink() {
         assert!(Instant::now() < end, "a closed transport kept a sink");
         thread::sleep(Duration::from_millis(5));
     }
-    wait_for("no diagnostic workers left", || {
-        diagnostic_workers() == baseline
-    });
+    wait_for_workers(0);
 }
 
 #[test]
 fn close_returns_ok_while_the_last_event_is_parked_and_delivers_it_later() {
+    let _alone = alone();
     let parked = Arc::new(AtomicBool::new(false));
     let release = Arc::new(AtomicBool::new(false));
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -125,14 +170,12 @@ fn close_returns_ok_while_the_last_event_is_parked_and_delivers_it_later() {
         .unwrap()
         .expect("a parked sink must not fail the close");
     assert!(
-        transport.diagnostics_still_running(),
+        transport.take_diagnostics_still_running(),
         "close returned while the last event was still parked"
     );
     release.store(true, Ordering::SeqCst);
     wait_for("the parked closed event is delivered", || {
-        seen.lock()
-            .unwrap()
-            .contains(&"zenoh.session.closed")
+        seen.lock().unwrap().contains(&"zenoh.session.closed")
     });
     let names = seen.lock().unwrap().clone();
     assert_eq!(

@@ -6,7 +6,7 @@ use crate::diagnostics::DiagnosticHub;
 use crate::recovery::SessionOwner;
 use crate::{Session, SessionFactory, TransportConfig, TransportEvent, TransportResult};
 
-struct TestSession;
+pub(crate) struct TestSession;
 
 impl Session for TestSession {
     fn close(&self, _deadline: Option<Duration>) -> TransportResult<()> {
@@ -21,11 +21,7 @@ impl SessionFactory for TestFactory {
         Ok(Arc::new(TestSession))
     }
 
-    fn close(
-        &self,
-        session: Arc<dyn Session>,
-        deadline: Option<Duration>,
-    ) -> TransportResult<()> {
+    fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()> {
         session.close(deadline)
     }
 }
@@ -68,19 +64,24 @@ pub(crate) fn owner_with_events(factory: Arc<dyn SessionFactory>) -> (SessionOwn
     (owner, seen)
 }
 
-pub(crate) fn owner_with_names() -> (SessionOwner, NameLog) {
+pub(crate) fn hub_with_names() -> (Arc<DiagnosticHub>, NameLog) {
     let seen = NameLog::default();
     let sink_seen = Arc::clone(&seen);
-    let diagnostics = DiagnosticHub::new(Some(Arc::new(move |event| {
+    let hub = DiagnosticHub::new(Some(Arc::new(move |event| {
         if let TransportEvent::Diagnostic { name, .. } = event {
             sink_seen.lock().unwrap().push(name);
         }
     })))
     .unwrap();
+    (hub, seen)
+}
+
+pub(crate) fn owner_with_names() -> (SessionOwner, NameLog) {
+    let (hub, seen) = hub_with_names();
     let owner = SessionOwner::with_factory_and_diagnostics(
         TransportConfig::default(),
         Arc::new(TestFactory),
-        diagnostics,
+        hub,
     )
     .unwrap();
     (owner, seen)
@@ -94,21 +95,4 @@ pub(crate) fn stop(owner: &SessionOwner) {
 
 pub(crate) fn count(seen: &[&'static str], name: &str) -> usize {
     seen.iter().filter(|current| **current == name).count()
-}
-
-/// Count live diagnostic workers. Linux truncates a thread name to 15 bytes,
-/// so the worker's longer name is compared by that prefix.
-pub(crate) fn diagnostic_workers() -> usize {
-    std::fs::read_dir("/proc/self/task")
-        .map(|entries| {
-            entries
-                .filter_map(|entry| entry.ok())
-                .filter(|entry| {
-                    std::fs::read_to_string(entry.path().join("comm"))
-                        .map(|name| name.trim() == "mobe-zenoh-even")
-                        .unwrap_or(false)
-                })
-                .count()
-        })
-        .unwrap_or(0)
 }

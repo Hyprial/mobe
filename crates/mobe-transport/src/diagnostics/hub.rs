@@ -52,6 +52,8 @@ use crate::{DiagnosticValue, EventSink, LinkCounters, TransportError, TransportE
 const CAPACITY: usize = 1024;
 const JOIN: Duration = Duration::from_secs(1);
 
+type Fields = Vec<(&'static str, DiagnosticValue)>;
+
 enum Message {
     Event(TransportEvent, bool),
     SetSink(EventSink),
@@ -98,15 +100,17 @@ impl DiagnosticHub {
 
     /// A sink change is an entry in the queue, after a pending drop report.
     /// A sink offered after the end is dropped here, behind the same fence
-    /// the worker uses, because dropping it can run arbitrary Python.
+    /// the worker uses and with no lock held: its drop can run arbitrary code.
     pub(crate) fn set_sink(&self, sink: EventSink) {
-        let sender = lock(&self.sender);
-        let Some(sender) = sender.as_ref() else {
-            release_sink(Some(sink));
-            return;
-        };
-        self.flush_dropped(sender);
-        let _ = sender.send(Message::SetSink(sink));
+        {
+            let sender = lock(&self.sender);
+            if let Some(sender) = sender.as_ref() {
+                self.flush_dropped(sender);
+                let _ = sender.send(Message::SetSink(sink));
+                return;
+            }
+        }
+        release_sink(Some(sink));
     }
 
     pub(crate) fn counters(&self) -> LinkCounters {
@@ -140,110 +144,63 @@ impl DiagnosticHub {
     }
 
     pub(crate) fn transport_event(&self, kind: &'static str, zid: String, whatami: String) {
-        self.offer(
-            TransportEvent::Diagnostic {
-                name: "zenoh.transport.event",
-                fields: vec![
-                    ("kind", DiagnosticValue::Text(kind.to_owned())),
-                    ("zid", DiagnosticValue::Text(zid)),
-                    ("whatami", DiagnosticValue::Text(whatami)),
-                ],
-            },
-            true,
-        );
+        let fields = vec![
+            ("kind", text(kind)),
+            ("zid", text(zid)),
+            ("whatami", text(whatami)),
+        ];
+        self.offer(diagnostic("zenoh.transport.event", fields), true);
     }
 
     pub(crate) fn listener_failed(&self, error: &str) {
-        if !lock(&self.links).listener_failed() {
-            return;
+        if lock(&self.links).listener_failed() {
+            self.unavailable("declare_failed", error);
         }
-        self.offer(
-            TransportEvent::Diagnostic {
-                name: "zenoh.diagnostic.unavailable",
-                fields: vec![
-                    (
-                        "reason",
-                        DiagnosticValue::Text("declare_failed".to_owned()),
-                    ),
-                    ("error", DiagnosticValue::Text(error.to_owned())),
-                ],
-            },
-            false,
+    }
+
+    /// Something optional or already abandoned failed: a listener that could
+    /// not be declared, a rejected candidate that could not be closed.
+    pub(crate) fn unavailable(&self, reason: &str, error: &str) {
+        self.report(
+            "zenoh.diagnostic.unavailable",
+            vec![("reason", text(reason)), ("error", text(error))],
         );
     }
 
     pub(crate) fn session_opened(&self, zid: &str, config: &crate::TransportConfig, reason: &str) {
-        self.offer(
-            TransportEvent::Diagnostic {
-                name: "zenoh.session.opened",
-                fields: opened_fields(zid.to_owned(), config, reason),
-            },
-            false,
-        );
+        let mut fields = session_fields(zid, config);
+        fields.push(("reason", text(reason)));
+        self.report("zenoh.session.opened", fields);
     }
 
     pub(crate) fn session_rebuilt(&self, zid: &str, config: &crate::TransportConfig) {
-        self.offer(
-            TransportEvent::Diagnostic {
-                name: "zenoh.session.rebuilt",
-                fields: vec![
-                    ("zid", DiagnosticValue::Text(zid.to_owned())),
-                    (
-                        "listen",
-                        DiagnosticValue::Strings(config.listen.clone()),
-                    ),
-                    (
-                        "connect",
-                        DiagnosticValue::Strings(config.connect.clone()),
-                    ),
-                ],
-            },
-            false,
-        );
+        self.report("zenoh.session.rebuilt", session_fields(zid, config));
     }
 
     /// Claim this candidate's one ``closed`` report and send it in the same
     /// step. The flag belongs to the session candidate it describes, so no
     /// pointer, zid or generation can suppress another candidate's event.
     pub(crate) fn session_closed(&self, claimed: &AtomicBool, zid: &str, reason: &str) {
-        if claimed.swap(true, Ordering::AcqRel) {
-            return;
+        if !claimed.swap(true, Ordering::AcqRel) {
+            self.report(
+                "zenoh.session.closed",
+                vec![("zid", text(zid)), ("reason", text(reason))],
+            );
         }
-        self.offer(
-            TransportEvent::Diagnostic {
-                name: "zenoh.session.closed",
-                fields: vec![
-                    ("zid", DiagnosticValue::Text(zid.to_owned())),
-                    ("reason", DiagnosticValue::Text(reason.to_owned())),
-                ],
-            },
-            false,
-        );
     }
 
     pub(crate) fn session_reopened(&self, zid: &str, attempts: u64) {
-        self.offer(
-            TransportEvent::Diagnostic {
-                name: "zenoh.session.reopened",
-                fields: vec![
-                    ("zid", DiagnosticValue::Text(zid.to_owned())),
-                    ("attempts", DiagnosticValue::Integer(attempts as i64)),
-                ],
-            },
-            false,
+        let attempts = DiagnosticValue::Integer(attempts as i64);
+        self.report(
+            "zenoh.session.reopened",
+            vec![("zid", text(zid)), ("attempts", attempts)],
         );
     }
 
     pub(crate) fn session_replay_failed(&self, detail: String, error_type: &str) {
-        self.offer(
-            TransportEvent::Diagnostic {
-                name: "zenoh.session.replay_failed",
-                fields: vec![
-                    ("detail", DiagnosticValue::Text(detail)),
-                    ("errorType", DiagnosticValue::Text(error_type.to_owned())),
-                ],
-            },
-            false,
+        self.report(
+            "zenoh.session.replay_failed",
+            vec![("detail", text(detail)), ("errorType", text(error_type))],
         );
     }
 
@@ -280,6 +237,11 @@ impl DiagnosticHub {
         sender.take();
     }
 
+    /// An event that is never refused.
+    fn report(&self, name: &'static str, fields: Fields) {
+        self.offer(diagnostic(name, fields), false);
+    }
+
     pub(crate) fn offer(&self, event: TransportEvent, bounded: bool) {
         let sender = lock(&self.sender);
         let Some(sender) = sender.as_ref() else {
@@ -313,17 +275,14 @@ impl DiagnosticHub {
                 previous_endpoint,
                 current_endpoint,
                 count,
-            } => self.offer(
-                TransportEvent::Diagnostic {
-                    name: "zenoh.forwarding.map_peer_remap",
-                    fields: vec![
-                        ("peerNode", DiagnosticValue::Text(peer_node)),
-                        ("previousEndpoint", DiagnosticValue::Text(previous_endpoint)),
-                        ("currentEndpoint", DiagnosticValue::Text(current_endpoint)),
-                        ("mapPeerRemapCount", DiagnosticValue::Integer(count as i64)),
-                    ],
-                },
-                false,
+            } => self.report(
+                "zenoh.forwarding.map_peer_remap",
+                vec![
+                    ("peerNode", text(peer_node)),
+                    ("previousEndpoint", text(previous_endpoint)),
+                    ("currentEndpoint", text(current_endpoint)),
+                    ("mapPeerRemapCount", DiagnosticValue::Integer(count as i64)),
+                ],
             ),
         }
     }
@@ -335,22 +294,19 @@ impl Drop for DiagnosticHub {
     }
 }
 
-fn opened_fields(
-    zid: String,
-    config: &crate::TransportConfig,
-    reason: &str,
-) -> Vec<(&'static str, DiagnosticValue)> {
+fn diagnostic(name: &'static str, fields: Fields) -> TransportEvent {
+    TransportEvent::Diagnostic { name, fields }
+}
+
+fn text(value: impl Into<String>) -> DiagnosticValue {
+    DiagnosticValue::Text(value.into())
+}
+
+fn session_fields(zid: &str, config: &crate::TransportConfig) -> Fields {
     vec![
-        ("zid", DiagnosticValue::Text(zid)),
-        (
-            "listen",
-            DiagnosticValue::Strings(config.listen.clone()),
-        ),
-        (
-            "connect",
-            DiagnosticValue::Strings(config.connect.clone()),
-        ),
-        ("reason", DiagnosticValue::Text(reason.to_owned())),
+        ("zid", text(zid)),
+        ("listen", DiagnosticValue::Strings(config.listen.clone())),
+        ("connect", DiagnosticValue::Strings(config.connect.clone())),
     ]
 }
 
@@ -368,13 +324,10 @@ fn run(
                 let old = sink.replace(new);
                 release_sink(old);
             }
-            Message::Dropped(count) => deliver(
-                &sink,
-                TransportEvent::Diagnostic {
-                    name: "zenoh.diagnostic.dropped",
-                    fields: vec![("count", DiagnosticValue::Integer(count as i64))],
-                },
-            ),
+            Message::Dropped(count) => {
+                let fields = vec![("count", DiagnosticValue::Integer(count as i64))];
+                deliver(&sink, diagnostic("zenoh.diagnostic.dropped", fields));
+            }
             Message::Event(event, bounded) => {
                 if bounded {
                     pending.fetch_sub(1, Ordering::AcqRel);
@@ -409,17 +362,14 @@ fn link_event(event: LinkEvent) -> TransportEvent {
     let mut fields = vec![
         (
             "kind",
-            DiagnosticValue::Text(
-                match event.kind {
-                    LinkKind::Put => "put",
-                    LinkKind::Delete => "delete",
-                }
-                .to_owned(),
-            ),
+            text(match event.kind {
+                LinkKind::Put => "put",
+                LinkKind::Delete => "delete",
+            }),
         ),
-        ("zid", DiagnosticValue::Text(event.zid)),
-        ("src", DiagnosticValue::Text(event.src)),
-        ("dst", DiagnosticValue::Text(event.dst)),
+        ("zid", text(event.zid)),
+        ("src", text(event.src)),
+        ("dst", text(event.dst)),
         ("peerNode", text_or_missing(event.peer_node)),
         (
             "localEphemeralPort",
@@ -445,10 +395,7 @@ fn link_event(event: LinkEvent) -> TransportEvent {
             DiagnosticValue::Integer(event.map_peer_remap_count as i64),
         ));
     }
-    TransportEvent::Diagnostic {
-        name: "zenoh.link.event",
-        fields,
-    }
+    diagnostic("zenoh.link.event", fields)
 }
 
 fn text_or_missing(value: Option<String>) -> DiagnosticValue {
