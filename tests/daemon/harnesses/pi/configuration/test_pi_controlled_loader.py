@@ -38,10 +38,8 @@ from mobe.core.edge.adapters.harness.pi.rpc_client import PI_MOBE_EXTENSION, PiR
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
 from mobe.core.edge.adapters.provider.provider_auth import HelperOutcome, ProviderAuthCoordinator
 from mobe.identity import RuntimeCapabilityStore
-from mobe.core.engine.transfer.archive.session_files import (
-    locate_session_file,
-    session_target_path,
-)
+from mobe.core.app.composition.harness_conversations import conversation_locators
+from mobe.core.runtime.ports.interface import ConversationPlaces
 from tests.daemon.harnesses.pi.connections.support import sdk_root
 from tests.daemon.harnesses.pi.extension._pi_test_support import node_environment
 from tests.support.identity.tool_profile import TEST_TOOL_PROFILE
@@ -807,22 +805,8 @@ def test_t13_transfer_locator_consumes_p22_session_root(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     try:
-        assert locate_session_file(
-            "pi",
-            str(cwd),
-            session_ref,
-            home=tmp_path / "ambient-home",
-            runtime_context=context,
-        ) == session_file
-        target = session_target_path(
-            "pi",
-            str(cwd),
-            Path("/source") / session_file.name,
-            session_ref,
-            home=tmp_path / "ambient-home",
-            runtime_context=context,
-        )
-        assert target == session_file
+        places = ConversationPlaces(tmp_path / "ambient-home", session_root=context.roots.session_root)
+        assert conversation_locators()["pi"](str(cwd), session_ref, places) == session_file
     finally:
         registry.close()
 

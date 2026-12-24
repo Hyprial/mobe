@@ -8,10 +8,12 @@ fail these tests rather than silently cold-start a transferred worker.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
 
+from mobe.core.app.composition.harness_conversations import conversation_locators
 from mobe.core.engine.transfer.archive.session_files import (
     TRANSFERABLE_HARNESSES,
     SessionFileAmbiguous,
@@ -22,12 +24,11 @@ from mobe.core.engine.transfer.archive.session_files import (
     claude_session_target,
     codex_rollout_file,
     codex_rollout_target,
-    locate_session_file,
     pi_session_dir_name,
     pi_session_file,
     pi_session_target,
-    rewrite_pi_session_cwd,
-    session_target_path)
+    rewrite_pi_session_cwd)
+from mobe.core.runtime.ports.interface import ConversationPlaces
 
 # ---------------------------------------------------------------------------
 # Encoding rules (pinned to real observed directory names)
@@ -216,21 +217,44 @@ def test_codex_target_rejects_files_outside_sessions(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_locate_session_file_dispatches_with_default_homes(tmp_path: Path) -> None:
+def test_the_table_locates_a_conversation_with_default_homes(tmp_path: Path) -> None:
     expected = _write_jsonl(
         tmp_path / ".claude" / "projects" / "-work" / "s-1.jsonl", {"type": "session"}
     )
-    assert locate_session_file("claude", "/work", "s-1", home=tmp_path) == expected
-    with pytest.raises(SessionFileError, match="no transferable"):
-        locate_session_file("dsh", "/work", "s-1", home=tmp_path)
+    assert conversation_locators()["claude"]("/work", "s-1", ConversationPlaces(tmp_path)) == expected
 
 
-def test_session_target_path_dispatches_with_default_homes(tmp_path: Path) -> None:
-    assert session_target_path("claude", "/srv", Path("/x/s-1.jsonl"), "s-1", home=tmp_path) == (
-        tmp_path / ".claude" / "projects" / "-srv" / "s-1.jsonl"
-    )
-    with pytest.raises(SessionFileError, match="no transferable"):
-        session_target_path("lark", "/srv", Path("/x/s-1.jsonl"), "s-1", home=tmp_path)
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a folder the user cannot read")
+@pytest.mark.parametrize(("harness", "folder"), [
+    ("claude", "projects/-elsewhere"), ("codex", "sessions/2026/12"), ("pi", "sessions"),
+])
+def test_a_folder_that_cannot_be_read_is_not_a_missing_conversation(tmp_path: Path, harness, folder) -> None:
+    root = tmp_path / "claude" if harness == "claude" else tmp_path
+    closed = root / folder
+    closed.mkdir(parents=True)
+    places = ConversationPlaces(tmp_path / "unused", member_folder=tmp_path)
+    locate = conversation_locators()[harness]
+    with pytest.raises(SessionFileNotFound):
+        locate("/work", "s-1", places)
+    closed.chmod(0)
+    try:
+        with pytest.raises(SessionFileError, match=closed.name) as refused:
+            locate("/work", "s-1", places)
+    finally:
+        closed.chmod(0o700)
+    assert not isinstance(refused.value, SessionFileNotFound)
+
+
+def test_an_explicit_pi_folder_wins_over_the_folder_of_the_member(tmp_path: Path) -> None:
+    header = {"type": "session", "id": "s-1"}
+    expected = _write_jsonl(tmp_path / "agent/sessions" / pi_session_dir_name("/work") / "1_s-1.jsonl", header)
+    _write_jsonl(tmp_path / "member/sessions/1_s-1.jsonl", header)
+    places = ConversationPlaces(tmp_path, agent_dir=tmp_path / "agent", member_folder=tmp_path / "member")
+    assert conversation_locators()["pi"]("/work", "s-1", places) == expected
+
+
+def test_the_table_names_the_harnesses_that_continue_a_conversation() -> None:
+    assert set(conversation_locators()) == {"claude", "codex", "pi"}
 
 
 def test_transferable_harnesses_are_the_p0_set() -> None:
