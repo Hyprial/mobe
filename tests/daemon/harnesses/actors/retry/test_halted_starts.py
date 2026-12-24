@@ -164,15 +164,16 @@ def test_a_refused_start_is_answered_again_when_it_is_sent_again(rig) -> None:
         EnsureHarnessCommand("again:ensure", HarnessLaunchProjection("pi", "other", True)),
     )
 
-    for count in (1, 2):
-        rig.harness._admit(request)
-        _eventually(
-            lambda: sum(isinstance(item, LifecycleMutationFailed) for item in answers) == count,
-            f"answer {count}",
-        )
+    def failures() -> list[LifecycleMutationFailed]:
+        return [item for item in answers if isinstance(item, LifecycleMutationFailed)]
 
-    codes = {item.code for item in answers if isinstance(item, LifecycleMutationFailed)}
-    assert codes == {ipc_errors.HARNESS_RUNTIME_CLOSING}
+    asked = ["again", "again", "another-correlation"]
+    for count, correlation_id in enumerate(asked, start=1):
+        rig.harness._admit(replace(request, correlation_id=correlation_id))
+        _eventually(lambda: len(failures()) == count, f"answer {count}")
+
+    assert [item.correlation_id for item in failures()] == asked
+    assert {item.code for item in failures()} == {ipc_errors.HARNESS_RUNTIME_CLOSING}
 
 
 @pytest.mark.parametrize("told", [False, True], ids=["before-the-command", "after-the-command"])

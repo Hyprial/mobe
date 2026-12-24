@@ -663,9 +663,7 @@ class HarnessRuntimeActor(
                     command.attempt_token in self._settled_lifecycle_attempts
                     and durable_receipt is None
                 ):
-                    failure = self._settled_lifecycle_failure(
-                        command.attempt_token
-                    )
+                    failure = self._settled_lifecycle_failure(command)
                     if failure is not None:
                         self._emit_event(failure)
                     return True

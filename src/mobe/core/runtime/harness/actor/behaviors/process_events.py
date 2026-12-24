@@ -558,8 +558,11 @@ class _ProcessEventsBehavior:
         )
 
 
-    def _settled_lifecycle_failure(self, attempt_token: str) -> object | None:
-        return self._lifecycle_failures.get(attempt_token)
+    def _settled_lifecycle_failure(self, request: object) -> object | None:
+        """The stored failure, addressed to the request that asks for it now."""
+
+        failure = self._lifecycle_failures.get(request.attempt_token)
+        return failure and replace(failure, correlation_id=request.correlation_id)
 
 
     def _remember_settled_lifecycle(self, attempt_token: str) -> None:
