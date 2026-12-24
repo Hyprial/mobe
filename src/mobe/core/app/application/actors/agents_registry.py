@@ -726,8 +726,10 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         }
 
     def _new_session_field(self, agent: Agent) -> JsonObject:
+        snapshot = self._current_worker_snapshot()
         report = getattr(self._harnesses, "status", None)
-        for row in report() if callable(report) else ():
+        rows = snapshot.statuses if snapshot is not None else report() if callable(report) else ()
+        for row in rows:
             if row.get("name") == agent.actor and row.get("restoreStatus") == "new-session":
                 return {"restoreStatus": "new-session"}
         return {}
