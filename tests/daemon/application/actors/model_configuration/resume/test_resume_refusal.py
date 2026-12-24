@@ -19,7 +19,8 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.app.composition.cells.agents import attach_agent_cells
-from mobe.core.runtime.ports.interface import binding_directory
+from mobe.core.domain.cells.model import CellMember, thaw_json
+from mobe.core.runtime.ports.interface import LifecycleKind, binding_directory
 from mobe.core.runtime.ports.harness.session_files import claude_project_dir_name
 from mobe.kernel import DaemonRequestError
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import rig as rig
@@ -38,7 +39,9 @@ class Bound:
     def __init__(self, app, launcher, harness: str, member: str | None) -> None:
         self.app, self.launcher, self.harness, self.member = app, launcher, harness, member
         self.target = {"name": "chooser", **({"member": member} if member else {})}
-        app.handle("agent.create", {"name": "chooser", "harness": harness, **self.target})
+        app.handle("agent.create", {"name": "chooser", "harness": harness})
+        if member:
+            self.add(member)
         app.model_provider = Provider()
         self.revision = 0
         self.bind(FIRST)
@@ -49,6 +52,14 @@ class Bound:
         assert self.row.session_ref == OLD
         self.save_the_conversation()
         self.launch[2].running = False
+
+    def add(self, member: str) -> None:
+        cells = self.app._cell_runtime
+        cell = cells.lookup(self.app.agents.get("chooser").cell_id)
+        params = thaw_json(cell.params)
+        params.setdefault("cell.members", {})[member] = {"kind": self.harness}
+        cells.update(cell.cell_id, members=(*cell.members, CellMember(member, "harness")), params=params,
+                     expect_revision=cell.revision)
 
     @property
     def launch(self):
@@ -123,6 +134,16 @@ def commands(text: str) -> list[str]:
 @pytest.fixture
 def make(rig, tmp_path, monkeypatch):
     app, launcher = rig
+    submit = app._lifecycle_manager.submit
+
+    def carry_out(operation):
+        """The stand-in knows create and stop.  Taking up a saved conversation starts the program the same way."""
+        if operation.kind is LifecycleKind.RESUME:
+            assert operation.target.harness.to_payload().get("sessionRef")
+            operation = replace(operation, kind=LifecycleKind.CREATE)
+        return submit(operation)
+
+    monkeypatch.setattr(app._lifecycle_manager, "submit", carry_out)
     fs, _ = org_fs(f"user:{app.owner}")
     monkeypatch.setattr(app, "_require_orgfs_runtime", lambda: SimpleNamespace(facade=fs))
     app._cell_runtime, _ = runtime(tmp_path, fs)
