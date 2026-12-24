@@ -390,6 +390,7 @@
 | KP-428 | 三个升级跑者的候选端使用脚本轨道，旧版 CLI 自身仍使用 Git | E2E-005 本地 Linux 通过，部署连续性和自动重启待实测（2026-12-16） |
 | KP-429 | 没有 systemd 用户管理器或 launchd 的环境（容器、未启用 systemd 的 WSL）：脚本安装的定时升级装好新 wheel，但自动重启失败，daemon 仍运行旧版本 | 不修（2026-12-10：不新增无监管重启路径；手动停止再启动 daemon；真实 systemd 用户管理器的隔离测试通过；2026-12-11 正式版本间的真机验收待执行）；核实 2026-12-14 |
 | KP-486 | 发给另一节点上已创建但未启动的 agent，消息一直留在发送端，`run-dual-instance-roundtrip.py` 因此失败 | 待修（由[对话文件设计](../design/conversation-files-2026-12-24.md)的 C4 解决）；登记 2026-12-22 |
+| KP-506 | 复制的 home 同时改写同一个 Agent 的 cell 文档时，文档可能损坏，不会自动恢复 | 不修（不支持复制正在使用的 home；S5 之后不再出现），2026-12-25 |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -5740,3 +5741,18 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定。暂不修。第 1 种和第 3 种要登录服务配合才能彻底解决。
 - 依据。2026-12-25 读代码核对，规则写在 [request-mailbox.md](../../contract/org-network/request-mailbox.md)。没有在真实登录服务或多台真机上重现。
 - 负责人。由 agent t3v4@hq 跟踪。
+
+## KP-506 复制的 home 同时改写同一个 Agent 的 cell 文档时，文档可能损坏，不会自动恢复
+
+- 现象。组织里其他成员看不到这个 Agent 的最新信息。持有它的设备记录 `cell.document_rejected`（原因 `invalid-cell`）和 `cell.document_blocked`。重启或再改一次 Agent 都不能恢复。
+- 原因。cell 文档是纯文本，按字符合并。两台设备在互相同步之前都改了同一份，合并后可能不是合法的 JSON。持有设备只自动修复混入了别人的文档；这份只有本人写过，也可能是更新的版本写的，所以不覆盖。
+- 触发条件。两台设备登记着同一个 Agent 编号，目前只有复制 home 会这样。今天的 teleport 会生成新编号，不受影响；重做后编号不变，由 [#2840](https://github.com/Hyprial/mobe/issues/2840) 避免。
+- 规避。不要复制正在使用的 home，另一台机器用新的 home 登录。
+- 手动恢复。
+  1. 停掉复制出来的那一份，否则可能再次损坏。
+  2. 用 `mobe fs ls <spaceId> cells/agent/<本人用户名>` 找到日志点名的文档。只处理本人的文档。
+  3. 先用 `mobe fs read` 备份，再执行 `mobe fs rm <spaceId> <路径>`。
+  4. 持有设备约 5 秒后自动重建，并记录 `cell.document_unblocked`。
+- 决定。不修。#2840 完成后，剩下的来源基本只有复制 home，本来就不支持；S5 把文档改存为整份替换的格式后，不会再拼坏。S5 推迟很久，或有人真的遇到时，重新打开 [#2841](https://github.com/Hyprial/mobe/issues/2841)，设计草稿在 #2842。由协调者 t1rd 于 2026-12-25 决定。
+- 依据。2026-12-25 在 `0dee0b6848` 上，用同一进程里的两台设备复现，一次：模拟运行 20 分钟、重启两台设备、再改一次名称，都没有恢复。「删除后自动重建」由 `test_t_d1_4_moving_the_document_away_unblocks_the_next_write` 覆盖，用的是另一种不被采信的文档；这种拼坏的文档没有单独试过。
+- 负责人。Agent 清单线（#1684）。
