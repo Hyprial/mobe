@@ -3,6 +3,7 @@ package boundtest
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"path/filepath"
 	"testing"
@@ -15,8 +16,10 @@ func TestMemberRequestsComeFromTheirOwnDevice(t *testing.T) {
 	a, member, other := newIdentity(t, "alice", "a"), newIdentity(t, "bob", "b"), newIdentity(t, "carol", "c")
 	own, _ := member.derive(a.serverPub)
 	another, _ := other.derive(a.serverPub)
+	announcements := 0
 	announce := func(key string) any {
-		return membership.AnnounceParams{OperationID: "announce-" + key[len(key)-8:], TailnetID: "root", Address: member.addr, ClientPublicByServer: map[string]string{a.serverPub: key}}
+		announcements++
+		return membership.AnnounceParams{OperationID: fmt.Sprintf("announce-%d", announcements), TailnetID: "root", Address: member.addr, ClientPublicByServer: map[string]string{a.serverPub: key}}
 	}
 	leave := func(revision uint64) any {
 		return membership.RevokeParams{OperationID: "leave", TailnetID: "root", DeviceIDs: []string{"b"}, ExpectedRevision: revision, Confirmed: true, Reason: "left"}
