@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from threading import Lock
+from types import SimpleNamespace
+
 import pytest
 
 from mobe.identity import (
@@ -11,6 +14,7 @@ from mobe.identity import (
     OrgRegistryUnauthorized,
     OrgRegistryUnavailable,
 )
+from mobe.kernel import DaemonRequestError, ipc_errors
 
 from .test_org_registry_lifecycle import OTHER_ID, harness, record
 
@@ -100,3 +104,98 @@ def test_policy_committed_uses_ungated_locator_and_skips_when_none(monkeypatch):
     lifecycle.admission.locator = lambda _org: "new-locator"
     lifecycle.policy_committed("group-team", existing.org_id)
     assert ("locator", existing.org_id, "new-locator") in calls
+
+
+ORG = "group-team"
+
+
+def _unavailable(_org):
+    raise DaemonRequestError("MEMBERSHIP_NOT_INITIALIZED", "no authority key")
+
+
+def _created_default(lifecycle, registry, existing):
+    outcome = SimpleNamespace(org_id=existing.org_id, created={"org": ORG, "spaceId": existing.org_id})
+    lifecycle._created_default(lifecycle.admission.principal(), registry, outcome, existing, fresh=False)
+
+
+def _switch_off_setup(monkeypatch, *, accept, locator=_unavailable):
+    existing = record(default=True, address="existing-locator")
+    lifecycle, registry, calls = harness(monkeypatch, rows=[existing])
+    lifecycle.admission.accepts_requests = lambda _org: accept
+    lifecycle.admission.locator = locator
+    lifecycle.app._public_addresses = {ORG: (None, 0.0, True)}
+    return lifecycle, registry, calls, existing
+
+
+def test_discovery_with_the_switch_off_leaves_an_unreadable_address_for_later(monkeypatch):
+    lifecycle, registry, calls, existing = _switch_off_setup(monkeypatch, accept=False)
+
+    _created_default(lifecycle, registry, existing)
+
+    assert calls == [("upsert", existing.org_id)]
+    assert lifecycle.app._public_addresses == {}
+
+
+def test_discovery_with_the_switch_off_leaves_a_refused_address_write_for_later(monkeypatch):
+    lifecycle, registry, calls, existing = _switch_off_setup(
+        monkeypatch, accept=False, locator=lambda _org: "new-locator",
+    )
+
+    def refuse(*_args):
+        raise OrgRegistryUnavailable("server-error")
+
+    registry.set_join_address = refuse
+
+    _created_default(lifecycle, registry, existing)
+
+    assert calls == [("upsert", existing.org_id)]
+    assert lifecycle.app._public_addresses == {}
+
+
+@pytest.mark.parametrize(
+    "accept, code",
+    [(True, "MEMBERSHIP_NOT_INITIALIZED"), (False, ipc_errors.IDENTITY_CONFLICT)],
+    ids=["switch-on", "identity"],
+)
+def test_discovery_still_raises_an_address_failure(monkeypatch, accept, code):
+    def locator(_org):
+        raise DaemonRequestError(code, "refused")
+
+    lifecycle, registry, _, existing = _switch_off_setup(monkeypatch, accept=accept, locator=locator)
+
+    with pytest.raises(DaemonRequestError) as raised:
+        _created_default(lifecycle, registry, existing)
+    assert raised.value.code == code
+
+
+def _real_admission(monkeypatch, lifecycle, existing):
+    from mobe.core.app.daemon_wiring.onboarding import org_mailbox, org_registry
+    from mobe.core.domain.cells.kinds.org.network.request import operations
+
+    admission = lifecycle.admission
+    admission.registry_lifecycle = lifecycle
+    admission._registry_policy_lock = Lock()
+    monkeypatch.setattr(org_mailbox, "ipc_org_request_policy_set", lambda _app, params: params)
+    monkeypatch.setattr(operations, "registry_directory_id", lambda *_: existing.org_id)
+    monkeypatch.setattr(org_registry, "registry_directory_id", lambda *_: existing.org_id)
+    return org_mailbox.OrgRequestAdmission, admission
+
+
+def test_turning_the_switch_off_succeeds_and_the_address_is_published_again(monkeypatch):
+    lifecycle, _, calls, existing = _switch_off_setup(monkeypatch, accept=False)
+    real, admission = _real_admission(monkeypatch, lifecycle, existing)
+
+    assert real.set_policy(admission, ORG, False) == {"org": ORG, "accept": False}
+
+    assert calls == []
+    assert lifecycle.app._public_addresses == {}
+    with pytest.raises(DaemonRequestError):
+        real.publish_address(admission, ORG)
+
+
+def test_turning_the_switch_on_still_raises_an_address_failure(monkeypatch):
+    lifecycle, _, _, existing = _switch_off_setup(monkeypatch, accept=True)
+    real, admission = _real_admission(monkeypatch, lifecycle, existing)
+
+    with pytest.raises(DaemonRequestError):
+        real.set_policy(admission, ORG, True)
