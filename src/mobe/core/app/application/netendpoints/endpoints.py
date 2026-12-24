@@ -318,13 +318,10 @@ def compose_daemon_worker_launch(
     and jev -- receives its environment from here.  Module level so the
     wiring itself is testable without building a daemon.
 
-    ``app`` is the daemon that owns this launch; with it, the owner-key
-    authority (read per launch behind its settings gate) supplies the slots it
-    holds.  Without it the composition is the legacy one.
+    ``app`` is the daemon that owns this launch; a model binding needs it.
     """
 
     from mobe.identity import compose_worker_child_launch
-    from mobe.core.edge.adapters.provider.provider_key_management.launch import launch_resolver
     from mobe.core.runtime.agent.model_routes import route_environment
 
     from mobe.core.app.application.model_binding.admission import select
@@ -374,7 +371,6 @@ def compose_daemon_worker_launch(
             environ=environ,
             agent_name=spec.name,
             harness=spec.harness,
-            owner_secrets=None if app is None else launch_resolver(app, registry=registry),
             model_service_admission=admit,
         )
     except SecretResolutionError as error:

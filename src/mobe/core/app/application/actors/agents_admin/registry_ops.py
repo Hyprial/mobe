@@ -36,7 +36,6 @@ from mobe.core.edge.api.ipc.params import (
     _optional_string_param,
     _required_string,
 )
-from mobe.core.edge.adapters.provider.provider_key_management.legacy import LEGACY_SECRET_METHODS, NOT_HANDLED, dispatch as dispatch_legacy_secret
 
 from .policies import handle_restore_policy
 from .secret_fences import expected_secret_target
@@ -135,12 +134,6 @@ class _AgentRegistryOpsMixin:
                 return {"ok": True, "grants": [grant.to_json() for grant in grants]}
             except (ValueError, TypeError, AgentError) as error:
                 raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from error
-        if method in LEGACY_SECRET_METHODS:
-            secret_params = (dict(params, expectedAgent=expected_secret_agent)
-                             if expected_secret_agent is not None else params)
-            handled = dispatch_legacy_secret(self, method, secret_params)
-            if handled is not NOT_HANDLED:
-                return handled
         if method == "agent.secret.grant":
             from mobe.identity import SecretSource
             from mobe.identity import (

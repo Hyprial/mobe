@@ -12,7 +12,6 @@
     {"path":"src/mobe/core/domain/cells/kinds/org/network/member_agents/__init__.py","rule":"R2","count":1},
     {"path":"src/mobe/core/domain/cells/kinds/org/network/member_agents/__init__.py","rule":"R3","count":1},
     {"path":"src/mobe/core/domain/cells/kinds/org/orgfs_migration.py","rule":"R3","count":1},
-    {"path":"src/mobe/core/domain/cells/runtime/mirror.py","rule":"R2","count":2},
-    {"path":"src/mobe/core/edge/adapters/provider/provider_key_management/storage/orgfs.py","rule":"R2","count":1}
+    {"path":"src/mobe/core/domain/cells/runtime/mirror.py","rule":"R2","count":2}
   ]
 }

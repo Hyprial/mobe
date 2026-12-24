@@ -157,29 +157,10 @@ class Store:
                 raise Error(ipc_errors.USER_KEY_ABSENT)
             return exchange(record.private_key, peer_public_key)
 
-    def _require_custody(self, owner_key=None, *, check_owner: bool = True) -> None:
-        """Sealed custody is user-scoped: never a host key, never another sub's envelope."""
-        if self.kind != "user" or (check_owner and getattr(owner_key, "owner", None) != self.subject):
+    def _require_custody(self) -> None:
+        """Sealed custody is user-scoped: never a host key."""
+        if self.kind != "user":
             raise Error(ipc_errors.USER_KEY_UNBOUND)
-
-    def recipient(self):
-        """This device's public recipient; requires an active local key."""
-        from mobe.identity import ProviderKeys
-        self._require_custody(check_owner=False)
-        with self._fence.locked():
-            record = self._read()
-            self._require_local(record)
-            return ProviderKeys.Recipient(record.key_id, decode(record.public_key, 32))
-
-    def open_sealed(self, envelope: dict, *, owner_key) -> bytes:
-        """Verify and open a sealed envelope with this device's key, under the store lock."""
-        from mobe.identity import ProviderKeys
-        self._require_custody(owner_key)
-        with self._fence.locked():
-            record = self._read()
-            self._require_local(record)
-            return ProviderKeys.open_envelope(envelope, owner_key=owner_key, recipient_key_id=record.key_id,
-                                              private_key=decode(record.private_key, 32))
 
     def open_service_grant(
         self, envelope: dict, *, org: str, grant_id: str, grantor: str,
@@ -193,7 +174,7 @@ class Store:
         Custody stays user-scoped.
         """
         from ........kernel.impl.sealed_envelope import open_service_grant
-        self._require_custody(check_owner=False)
+        self._require_custody()
         with self._fence.locked():
             record = self._read()
             self._require_local(record)
@@ -203,28 +184,6 @@ class Store:
                 recipient_owner=recipient_owner, recipient_device=recipient_device,
                 encryption_key_id=record.key_id, private_key=decode(record.private_key, 32),
             )
-
-    def probe_sealed(self, envelope: dict, *, owner_key) -> bool:
-        """Verify and unwrap this device's DEK without decrypting the payload; raise on any refusal."""
-        from mobe.identity import ProviderKeys
-        self._require_custody(owner_key)
-        with self._fence.locked():
-            record = self._read()
-            self._require_local(record)
-            ProviderKeys.unwrap_check(envelope, owner_key=owner_key, recipient_key_id=record.key_id,
-                                      private_key=decode(record.private_key, 32))
-            return True
-
-    def reseal_sealed(self, envelope: dict, *, owner_key, signer, recipients, created_at: int) -> dict:
-        """Re-seal under a fresh DEK (dekVersion + 1) after opening with this device's key."""
-        from mobe.identity import ProviderKeys
-        self._require_custody(owner_key)
-        with self._fence.locked():
-            record = self._read()
-            self._require_local(record)
-            return ProviderKeys.reseal(envelope, owner_key=owner_key, recipient_key_id=record.key_id,
-                                       private_key=decode(record.private_key, 32), signer=signer,
-                                       recipients=recipients, created_at=created_at)
 
     def revoke(self) -> dict:
         """Local disable/scrub only; NOT remote revocation or provider rewrap.

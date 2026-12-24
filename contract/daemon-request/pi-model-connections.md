@@ -4,8 +4,8 @@ This stage implements the Pi runtime seam from [design PR #3134](https://code.hy
 Only a trusted daemon-built `PiModelBinding` can enter it. Public `agent.start`
 does not accept a connection reference. Stage 4a resolves internally persisted
 bindings and existing grants at the common launch seam; public configuration waits
-for stage 4b. Existing native auth and owner-key methods
-are unchanged. No new daemon-request method or HTTP endpoint is introduced.
+for stage 4b. Existing native auth is
+unchanged. No new daemon-request method or HTTP endpoint is introduced.
 
 ## Exact request
 

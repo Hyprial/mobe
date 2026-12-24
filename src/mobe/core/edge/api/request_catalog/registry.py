@@ -453,9 +453,6 @@ def _build_registry() -> MethodRegistry:
     from .agent.library import BINDINGS as AGENT_LIBRARY_BINDINGS
 
     from .user_key import USER_KEY_BINDINGS, preauthorize
-    from mobe.core.edge.adapters.provider.provider_key_management.interface import (
-        preauthorize as pk_preauthorize,
-    )
 
     user_keys = (
         BoundMethod(spec, handler, preauthorize=partial(preauthorize, spec.name))
@@ -465,7 +462,7 @@ def _build_registry() -> MethodRegistry:
     from .provider_accounts import BINDINGS as account_bindings
 
     owner_keys = (
-        BoundMethod(spec, handler, preauthorize=partial(pk_preauthorize, spec.name))
+        BoundMethod(spec, handler, preauthorize=model_admit)
         for spec, handler in account_bindings
     )
     from .worker_relay import build_worker_relay_binding
