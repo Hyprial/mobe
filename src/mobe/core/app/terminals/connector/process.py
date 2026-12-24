@@ -27,6 +27,7 @@ class MemberProcess:
         self._closed = False
         self._listening = False
         self.pid = observed.process_pid
+        self.startup_warnings: tuple[str, ...] = ()
         marker = process_birth_identity(self.pid) if self.pid else None
         if not marker:
             raise RuntimeError("Member terminal has no verifiable process identity")
