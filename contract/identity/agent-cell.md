@@ -288,9 +288,11 @@ Nothing in this step waits for the registry lock: not the list of cleanup
 records, not the check of one record and not the question whether an Agent is
 registered. While the registry is busy, the device asks again after a short
 pause, never under the runtime lock, until the limit: for the list, for each
-record and before the first step of a document. Without the list inside the
-limit it withdraws nothing. Inside a withdrawal that has begun it does not ask
-a second time: the documents of that Agent stay and the others continue. Until
+record whose Agent has a document or a pending withdrawal in the space, and
+before the first step of a document. It asks about no other record. Without
+the list inside the limit it withdraws nothing. Inside a withdrawal that has
+begun it does not ask a second time: the documents of that Agent stay and the
+others continue. Until
 the first pass after a start has read which Agents are registered, no cleanup
 record can be checked; a record whose Agent has a document or a pending
 withdrawal in the space is then kept and counted. The event names one reason,

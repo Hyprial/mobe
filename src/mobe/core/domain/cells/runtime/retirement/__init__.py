@@ -522,12 +522,12 @@ class Departure:
         named = listed.keys() | pending.keys()
         if not named:
             return 0, 0, None
-        found = self._records(deadline)
+        found = self._records(deadline, named)
         if found is None:
             return 0, len(named & (ours.keys() | pending.keys())), "registry-busy"
         records, held = found
-        why = {reason for cid, reason in held.items() if cid in named}
-        kept = len(held.keys() & named)
+        why = set(held.values())
+        kept = len(held)
         living = {cid for cid, retired in ours.items() if not retired}
         todo = (named & (living | records.keys() | pending.keys())) - held.keys()
         if self._now() >= deadline:
@@ -566,12 +566,14 @@ class Departure:
                 why.add("registry-busy" if busy else "storage")
         return len(withdrawn), kept, _why(why) if kept else None
 
-    def _records(self, deadline: int):
-        """Current records by cell and the reason for each cell whose record stays open.
+    def _records(self, deadline: int, named):
+        """Records of the *named* cells and the reason for each whose record stays open.
 
         None: the registry did not give the list inside the limit. A record stays open
         when the registry stayed busy for it, or while the membership of the first pass
-        is not known and the holder therefore answers for no record.
+        is not known and the holder therefore answers for no record. A record of a cell
+        that is not named, as one with a document in another space only, is passed over:
+        the registry is not asked about it.
         """
         if not self.copies.retirement.enabled:
             return {}, {}
@@ -589,6 +591,8 @@ class Departure:
             if not ours:
                 continue
             cid = subject_cell_id("agent", record.agent_id)
+            if cid not in named:
+                continue
             if self.copies._lookup(record.agent_id) is None:
                 held[cid] = "membership-unknown"
                 continue

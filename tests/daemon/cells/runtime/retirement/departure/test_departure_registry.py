@@ -13,10 +13,13 @@ from contextlib import ExitStack
 
 import pytest
 
+from mobe.identity import org_space_name
 from tests.daemon.cells.runtime.retirement.departure.test_departure import (
     INCOMPLETE,
     crew,
     incomplete,
+    passes,
+    present,
     warnings,
 )
 from tests.daemon.cells.runtime.retirement.test_retirement import missing, path, read
@@ -242,3 +245,67 @@ def test_inside_a_withdrawal_that_has_begun_a_busy_registry_is_not_asked_again(
         missing(fs, w.sid, path(first))
     assert not w.rt._cache.withdrawals() and len(incomplete(w.log)) == 1
     assert wait.owned == [False]
+
+
+@pytest.mark.parametrize("since", ["its-question", "the-list"])
+def test_a_record_of_another_space_costs_no_time_and_changes_no_reason(
+    world, waits, monkeypatch, since
+):
+    """The destroyed Agent has its document in the first space only; the second is left.
+
+    The registry lock is taken at the first question about a record, or once the list
+    of records was given, and is not given back inside the limit.
+    """
+    w = world
+    second = crew(w, "second-worker")[1]
+    assert w.reg.destroy("worker", cleanup_reason="destroyed")
+    (record,) = w.reg.cell_cleanups()
+    w.rt.run_once()
+    extra = w.fs.create_space(org_space_name("group-extra")).space_id
+    passes(w.rt, 2)
+    assert read(w.fs, w.sid, w.a).retired
+    assert present(w.fs, extra, path(second))
+    missing(w.fs, extra, path(w.a))
+    here = {a.cell_id: w.fs.read_text(w.sid, path(a))[0] for a in (w.a, second)}
+    noise = warnings(w.log)
+    wait = waits(w.rt, w.reg)
+    registry = w.rt._agents.departure.registry
+    cleanups, current = registry.cell_cleanups, registry.cleanup_current
+    listed, asked = [], []
+
+    def busy_after_the_list(**how):
+        found = cleanups(**how)
+        if since == "the-list" and not listed:
+            wait.hold()
+        listed.append(found)
+        return found
+
+    def busy_at_the_first_question(found, **how):
+        if since == "its-question" and not asked:
+            wait.hold()
+        asked.append(found.agent_id)
+        return current(found, **how)
+
+    with monkeypatch.context() as m:
+        m.setattr(registry, "cell_cleanups", busy_after_the_list)
+        m.setattr(registry, "cleanup_current", busy_at_the_first_question)
+        w.rt.leave_agent_space(extra)
+
+    busy = since == "the-list"
+    assert incomplete(w.log) == [
+        {"space": extra, "reason": "registry-busy", "withdrawn": 0, "kept": 1}
+    ] * busy
+    assert warnings(w.log) == noise + [INCOMPLETE] * busy
+    assert listed == [(record,)] and asked == []
+    assert wait.owned == [False] * (LIMIT * busy)
+    assert wait.now == LIMIT * SECOND * busy
+    assert not w.rt._pass_lock.locked() and not w.rt._lock._is_owned()
+    if busy:
+        assert present(w.fs, extra, path(second)) and not w.rt._cache.withdrawals()
+        wait.held.close()
+        w.rt.leave_agent_space(extra)
+        assert len(wait.owned) == LIMIT and len(incomplete(w.log)) == 1
+    missing(w.fs, extra, path(second))
+    for agent in (w.a, second):
+        assert w.fs.read_text(w.sid, path(agent))[0] == here[agent.cell_id]
+    assert w.reg.cell_cleanups() == (record,) and not w.rt._cache.withdrawals()
