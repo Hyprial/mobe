@@ -88,7 +88,7 @@ def pair(tmp_path, monkeypatch):
         app.dm.bind_receiver(app._inbox.receive)
         app.dm.start()
         apps.append(app)
-    monkeypatch.setattr(peer, "routes_for", lambda app, *, space_id=None: app.routes)
+    monkeypatch.setattr(peer, "routes_for", lambda app, **_: app.routes)
     try:
         yield *apps, session
     finally:
@@ -139,7 +139,7 @@ def test_receiver_only_rechecks_the_addressed_space(pair, monkeypatch):
         app._require_orgfs_runtime = lambda: SimpleNamespace(facade=fs)
         app._dm_roster = lambda network, space: None
 
-    def roster(app, facade, space, *, report_outage):
+    def roster(app, facade, space, *, report_outage, errors=None):
         reads.append((app.node_id, space))
         if space == "space":
             return app.routes[0].view
@@ -201,7 +201,7 @@ def people(golden_daemon, monkeypatch, request):
         app._direct_messages.start()
         app._local_delivery._direct_user = app._direct_messages.deliver
         apps.append(app)
-    monkeypatch.setattr(peer, "routes_for", lambda app, *, space_id=None: app._test_routes)
+    monkeypatch.setattr(peer, "routes_for", lambda app, **_: app._test_routes)
     yield apps
     for app in apps:
         app._direct_messages.close()
@@ -678,3 +678,44 @@ def test_newest_local_direct_origin_cannot_repin_existing_delivery(people, mark)
         answer["messageId"]: original.seat_pin,
         fresh["messageId"]: (other if mark == "valid" else original).seat_pin,
     }
+
+
+@pytest.mark.parametrize(("online", "wrote", "expected"), [
+    ({"other-device"}, True, "other"),
+    ({"other-device", "device-a"}, True, "original"),
+    ({"device-a"}, False, "original"),
+    (set(), True, "original"),
+    (set(), False, "other"),
+    (None, True, "original"),
+    (None, False, "other"),
+], ids=["last-writer-offline", "both-online", "no-history-first-offline", "all-offline", "all-offline-no-history",
+        "presence-fails", "presence-fails-no-history"])
+def test_user_message_prefers_an_online_device_and_keeps_queued_ones(people, monkeypatch, online, wrote, expected):
+    from mobe.core.app.application.messaging.status.presence import _LocalPresence
+    from tests.daemon.conversations.user_target.user_target_support import operator_send
+
+    first, second = people
+    if wrote:
+        operator_send(first, BOB, "question", sender=ALICE)
+        pending, = first._inbox.outbox_items()
+        first._inbox.retry_due(now_ms=pending.next_attempt_ms + 1)
+    original, = second._test_routes
+    other = replace(original, peer={**original.peer, "deviceId": "other-device"})
+    second._test_routes = (other, original)
+    routes = {"other": other, "original": original}
+    current = {"names": online}
+
+    def names():
+        if current["names"] is None:
+            raise RuntimeError("presence unavailable")
+        return tuple(current["names"])
+
+    directory = Mock(online_actors=names)
+    monkeypatch.setattr(second, "_presence", _LocalPresence(directory, second.node_id))
+    sent = operator_send(second, ALICE, "answer", sender=BOB)
+    queued, = second._inbox.outbox_items()
+    assert queued.message.reply_device == routes[expected].seat_pin
+    current["names"] = {"other-device"} if expected == "original" else {"device-a"}
+    assert operator_send(second, ALICE, "answer", sender=BOB)["messageId"] == sent["messageId"]
+    kept, = second._inbox.outbox_items()
+    assert kept.message.reply_device == queued.message.reply_device

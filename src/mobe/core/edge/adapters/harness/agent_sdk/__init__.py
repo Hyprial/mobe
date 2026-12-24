@@ -70,6 +70,7 @@ from mobe.core.runtime.harness.streaming.process  import (
     StreamingTurnProcess,
     )
 from .missing_session import RECORD_NAME, claude_answered_missing, replace_session, transcript_is_absent
+from .previous_cache import keep_previous_cache
 from .readiness import observe_readiness
 
 # The turn-client seam predates the shared pump under these names; retain
@@ -468,6 +469,7 @@ class IsolatedAgentSdkClient:
                 separators=(",", ":"),
             ),
         }
+        self.command = keep_previous_cache(self.command, self._env, AGENT_SDK_VERSION)
         self._startup_timeout_seconds = startup_timeout_seconds
         self._logger = logger
         self.last_ready: dict[str, object] | None = None

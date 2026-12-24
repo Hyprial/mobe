@@ -409,6 +409,10 @@ def test_application_destroy_reserves_launch_fence_before_side_effects() -> None
 
     class Agents:
         @staticmethod
+        def find_destroy_plan(_name):
+            return None
+
+        @staticmethod
         def require(_name):
             return agent
 

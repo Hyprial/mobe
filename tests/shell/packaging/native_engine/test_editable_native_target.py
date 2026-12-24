@@ -1,4 +1,9 @@
-"""The developer script stages the artefact cargo reports, never a guessed path."""
+"""The developer script stages the artefact cargo reports, never a guessed path.
+
+The fake artefact is text and cannot be imported, so a stand-in ``uv`` records the
+script's last step, the import check, instead of running it. Every other ``uv`` call
+goes to the real one.
+"""
 
 from __future__ import annotations
 
@@ -32,6 +37,16 @@ shift 2
 exec "$@"
 """
 
+FAKE_UV = """#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = -c ]; then
+    printf '%s\\n' "PYTHONPATH=$PYTHONPATH $*" >> "$IMPORT_CHECK_LOG"
+    exit 0
+  fi
+done
+exec "$REAL_UV" "$@"
+"""
+
 
 def _checkout(tmp_path: Path) -> Path:
     source_root = Path(__file__).parents[4]
@@ -58,7 +73,7 @@ def _checkout(tmp_path: Path) -> Path:
 def _fake_toolchain(tmp_path: Path) -> Path:
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
-    for name, text in (("rustup", FAKE_RUSTUP), ("cargo", FAKE_CARGO)):
+    for name, text in (("rustup", FAKE_RUSTUP), ("cargo", FAKE_CARGO), ("uv", FAKE_UV)):
         (fake_bin / name).write_text(text, encoding="utf-8")
         (fake_bin / name).chmod(0o755)
     return fake_bin
@@ -76,6 +91,11 @@ def test_script_stages_the_artefact_cargo_reports(tmp_path: Path, way: str) -> N
         for key, value in os.environ.items()
         if key not in ("CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR")
     }
+    real_uv = shutil.which("uv")
+    assert real_uv is not None
+    import_check = tmp_path / "import-check.log"
+    env["REAL_UV"] = real_uv
+    env["IMPORT_CHECK_LOG"] = str(import_check)
     env["PATH"] = f"{_fake_toolchain(tmp_path)}:{env['PATH']}"
     env["PYO3_PYTHON"] = sys.executable
     if way in ("CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR"):
@@ -103,3 +123,7 @@ def test_script_stages_the_artefact_cargo_reports(tmp_path: Path, way: str) -> N
         assert hashlib.sha256(decoy.read_bytes()).hexdigest() == decoy_before
     assert (root / "src/mobe/_core/actors.stamp.json").is_file()
     assert "staged src/mobe/_core/actors.abi3.so (from " in completed.stdout
+    (checked,) = import_check.read_text(encoding="utf-8").splitlines()
+    assert checked.startswith("PYTHONPATH=src ")
+    assert "from mobe._core import actors" in checked
+    assert "TRANSPORT_ABI_VERSION == 1" in checked

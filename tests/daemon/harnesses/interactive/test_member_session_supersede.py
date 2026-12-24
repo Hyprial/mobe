@@ -116,6 +116,9 @@ def _start_member(app: DaemonApplication, tmp_path, **extra: str) -> str:
 
 
 def _destroy_member(app: DaemonApplication) -> None:
+    from tests.identity.agents.registry.entity.support import enable_routines
+
+    enable_routines(app, app.state_dir)
     preview = app.handle("agent.destroy.preview", {"name": PI_NAME})
     destroyed = app.handle("agent.destroy", {"operationId": preview["operationId"]})
     assert destroyed["destroyed"] is True

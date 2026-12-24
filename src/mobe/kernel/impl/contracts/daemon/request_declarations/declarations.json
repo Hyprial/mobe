@@ -7135,6 +7135,20 @@
     }
    },
    {
+    "description": "Reread the conversation list",
+    "kind": "success",
+    "name": "groups",
+    "params": {
+     "groups": true
+    },
+    "result": {
+     "epoch": "example-epoch",
+     "phase": "serving",
+     "seq": 2,
+     "type": "groups"
+    }
+   },
+   {
     "description": "Check the pinned catalog",
     "kind": "success",
     "name": "catalog",
@@ -23753,6 +23767,29 @@
      "agent": {
       "additionalProperties": false,
       "properties": {
+       "activityHints": {
+        "additionalProperties": false,
+        "properties": {
+         "agentHomeMtimeMs": {
+          "type": [
+           "integer",
+           "null"
+          ]
+         },
+         "createdAtMs": {
+          "type": "integer"
+         },
+         "hasLastSessionId": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "createdAtMs",
+         "hasLastSessionId",
+         "agentHomeMtimeMs"
+        ],
+        "type": "object"
+       },
        "activityUnknown": {
         "type": "boolean"
        },
@@ -48569,6 +48606,10 @@
       "minLength": 1,
       "type": "string",
       "x-mobe-http-forbidden": true
+     },
+     "groups": {
+      "default": false,
+      "type": "boolean"
      }
     },
     "type": "object"
@@ -48732,6 +48773,40 @@
        "phase"
       ],
       "type": "object"
+     },
+     {
+      "additionalProperties": false,
+      "properties": {
+       "epoch": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "phase": {
+        "enum": [
+         "bootstrap",
+         "restoring",
+         "serving",
+         "reconciled"
+        ],
+        "type": "string"
+       },
+       "seq": {
+        "maximum": 9007199254740991,
+        "minimum": 1,
+        "type": "integer"
+       },
+       "type": {
+        "const": "groups",
+        "type": "string"
+       }
+      },
+      "required": [
+       "type",
+       "seq",
+       "epoch",
+       "phase"
+      ],
+      "type": "object"
      }
     ],
     "properties": {
@@ -48772,7 +48847,8 @@
        "reset",
        "catalog",
        "history",
-       "agents"
+       "agents",
+       "groups"
       ],
       "type": "string"
      },
@@ -56624,6 +56700,9 @@
        "messageId": {
         "type": "string"
        },
+       "reason": {
+        "const": "roster-updating"
+       },
        "target": {
         "type": "string"
        }
@@ -56633,7 +56712,7 @@
       ],
       "type": "object"
      },
-     "description": "With id-form minting on, a local id address with no live agent, or a local name nothing on this node claims, is refused (fatal).  From user delivery (the owner has no configured receiver) the data also carries the per-target messageId."
+     "description": "With id-form minting on, a local id address with no live agent, or a local name nothing on this node claims, is refused (fatal).  From user delivery (the owner has no configured receiver) the data also carries the per-target messageId.  reason roster-updating means an organization roster changed and is still loading; retry shortly."
     },
     {
      "code": "SENDER_NOT_AUTHENTICATED",
@@ -86318,6 +86397,46 @@
          "refreshState"
         ],
         "type": "object"
+       },
+       "transport": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "description": "Selected Zenoh transport implementation and runtime metadata.",
+        "properties": {
+         "impl": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "runtime": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "source": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "zenohVersion": {
+          "type": [
+           "string",
+           "null"
+          ]
+         }
+        },
+        "type": "object"
        }
       },
       "required": [
@@ -86325,7 +86444,8 @@
        "connect",
        "session",
        "isolated",
-       "isolation"
+       "isolation",
+       "transport"
       ],
       "type": "object"
      }
@@ -100552,6 +100672,9 @@
         "properties": {
          "messageId": {
           "type": "string"
+         },
+         "reason": {
+          "const": "roster-updating"
          },
          "target": {
           "type": "string"

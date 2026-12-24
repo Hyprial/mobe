@@ -127,7 +127,7 @@ test('long text stays inside the shell and page actions remain reachable', { tim
       page.on('response', response => {
         if (response.url() === subscription && response.status() === 200
           && response.headers()['content-type']?.startsWith('text/event-stream')
-          && response.request().postData() === '{"agents":true}') catalogStream = response.request();
+          && response.request().postData() === '{"agents":true,"groups":true}') catalogStream = response.request();
       });
       const failureDetails = request => {
         const url = new URL(request.url());

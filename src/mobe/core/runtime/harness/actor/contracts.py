@@ -232,6 +232,7 @@ class _EnsureFailureFence:
     unstopped: list[
         tuple[
             str,
+            str,
             int,
             ManagedHarnessProcess,
             ProcessIdentity | None,
@@ -308,6 +309,19 @@ class _Record:
     # this flag pins the verdict where the budget refuses to.
     restore_failed_terminal: bool = False
     suppress_failure_alarm: bool = False
+    previous_run: dict[str, object] | None = None
+    process_generation: int = 0
+    stuck_generation: int = -1
+    retiring: bool = False
+
+    @property
+    def usable_process(self) -> ManagedHarnessProcess | None:
+        """The owned process, unless a replacing start may have asked it to stop."""
+        return None if self.retiring or self.stuck_generation == self.process_generation else self.process
+
+    @property
+    def run_generation(self) -> int:
+        return self.generation if self.process is None else self.process_generation or self.generation
 
 
 @dataclass(frozen=True, slots=True)
@@ -410,7 +424,7 @@ class HarnessProjection:
         processes: dict[str, ManagedHarnessProcess] = {}
         delivery_sessions: dict[str, tuple[str, str, str]] = {}
         for key, record in sorted(records.items()):
-            process = record.process
+            process = None if record.starting else record.process
             if process is not None:
                 processes[key] = process
             running = bool(process is not None and process.running)
@@ -451,9 +465,9 @@ class HarnessProjection:
                 errors[key] = error
             if _failed(record):
                 failed.add(key)
-            if running and isinstance(process, StreamingHarnessProcess):
+            if running and isinstance(record.usable_process, StreamingHarnessProcess):
                 streaming.append(record.spec.name)
-                streaming_generations.append((record.spec.name, record.generation))
+                streaming_generations.append((record.spec.name, record.run_generation))
             ref = getattr(process, "session_ref", None) if process else None
             if isinstance(ref, str) and ref:
                 refs[(record.spec.harness, record.spec.name, record.spec.member or record.spec.name)] = ref
@@ -487,7 +501,7 @@ class HarnessProjection:
                 self.lifecycle_observations.publish(
                     key, record.incarnation, state=state, cause=cause,
                     available=state != "unknown",
-                    runtime_epoch=f"{record.incarnation}:{record.generation}",
+                    runtime_epoch=f"{record.incarnation}:{record.run_generation}",
                 )
             for key, incarnation in self._observation_sources.items():
                 if key not in records:
@@ -499,7 +513,7 @@ class HarnessProjection:
                 key: (record.observation_entity_token, record.observation_binding_revision,
                       record.incarnation) for key, record in records.items()
             }
-            self._run_epochs = {key: f"{record.incarnation}:{record.generation}" for key, record in records.items()}
+            self._run_epochs = {key: f"{record.incarnation}:{record.run_generation}" for key, record in records.items()}
             self._rows = tuple(rows)
             self._last_errors = errors
             self._failed = frozenset(failed)

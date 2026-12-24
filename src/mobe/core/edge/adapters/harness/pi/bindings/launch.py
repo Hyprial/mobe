@@ -25,7 +25,7 @@ def bind_launch(payload: dict[str, object], environment: dict[str, str], *,
     try:
         manifest = json.loads((Path(str(payload["piPackageRoot"])) / "package.json").read_text())
         version = manifest["version"]
-        proven = version in {"0.85.1", "1.2.0", "1.3.0"}
+        proven = version in {"0.85.1", "1.2.0", "1.3.0", "1.11.0"}
         if not proven or not pi_version_supported(version):
             raise ValueError
     except (OSError, KeyError, TypeError, ValueError):

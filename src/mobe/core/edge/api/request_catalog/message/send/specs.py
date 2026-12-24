@@ -211,11 +211,14 @@ _OUTCOME_UNKNOWN_SEND_ERROR = MethodError(
 # always present, messageId only on the user-delivery path.
 _TARGET_UNRESOLVED_SEND_ERROR = MethodError(
     ipc_errors.TARGET_UNRESOLVED,
-    _data({"target": _STRING, "messageId": _STRING}, ("target",)),
+    _data({
+        "target": _STRING, "messageId": _STRING, "reason": {"const": "roster-updating"},
+    }, ("target",)),
     description=(
         TARGET_UNRESOLVED_ERROR.description
         + "  From user delivery (the owner has no configured receiver) the "
-        "data also carries the per-target messageId."
+        "data also carries the per-target messageId.  reason roster-updating "
+        "means an organization roster changed and is still loading; retry shortly."
     ),
 )
 

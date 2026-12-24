@@ -38,11 +38,24 @@ any evidence, also `unknown` and never a synthetic `online` or `down` verdict.
 the remote endpoint is down.
 
 The Zenoh endpoint projection exposes the same freshness and refresh-settlement
-fields. This generation has no tailnet status producer, so `tailnet.supported`
+fields. `ps.zenoh.transport` reports the selected implementation through `impl`,
+its selection source through `source`, the native Zenoh version when available
+through `zenohVersion`, and the runtime through `runtime`. These fields describe
+selection and runtime facts only and do not add a health verdict. This generation has no tailnet status producer, so `tailnet.supported`
 is false with reason `TAILNET_STATUS_PRODUCER_UNAVAILABLE`; it does not return
 an empty snapshot as if a probe had succeeded. The legacy
 `refreshTailnetStatus: true` request returns `refresh.accepted: false`,
 `refresh.queued: false`, a null operation ID, and the same reason.
+
+A daemon rejects unsupported Zenoh endpoint locators before opening a session and
+logs `zenoh.endpoints.invalid`. The event carries one `invalidEndpoints` array
+with every rejected item, each containing its `source` (`env`, `flag`,
+`discovery`, or `generated`), the option-free `endpoint`, and a `reason` of
+`unsupported_protocol`, `options_not_allowed`, `invalid_address`, or
+`unsupported_platform`. `daemon start` includes this event in its bounded
+`daemonEvents` failure evidence. A runtime forwarding update with an invalid
+locator logs the same event once per distinct invalid set, keeps the current
+connect set, and logs again only when that set changes or clears.
 
 The independent storage watchdog writes `daemon-health.json` every 30 seconds,
 labelled with PID, daemon epoch and `checkedAtMs`. A stale timestamp is a stale

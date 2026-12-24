@@ -652,6 +652,7 @@ class HarnessProcessStarted:
     identity_marker: str | None = None
     error: BaseException | None = None
     processed_receipt: object | None = None
+    incumbent_stopped: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
