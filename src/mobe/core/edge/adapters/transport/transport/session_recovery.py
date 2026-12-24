@@ -46,7 +46,7 @@ logger = logging.getLogger(__name__)
 _FALLBACK_REOPEN_LOCK = threading.Lock()
 _RECOVERY_TIMER_KEY = "callback-history"
 _REOPEN_TIMER_KEY = "callback-history-reopen"
-SETTLE_SECONDS = 5.0
+ACCEPTED_TRAFFIC_WAIT_SECONDS = 5.0
 SEAL_SECONDS = 1.0
 _SEAL_RECHECK_SECONDS = 1.0
 _BARRIER_METHODS = ("validate_endpoints", "drain_queries", "resume_queries")
@@ -161,9 +161,9 @@ class Settle:
     running: tuple[threading.Event, ...]
 
     def run(self) -> None:
-        end = time.monotonic() + SETTLE_SECONDS
-        for ready in self.running:
-            ready.wait(max(0.0, end - time.monotonic()))
+        end = time.monotonic() + ACCEPTED_TRAFFIC_WAIT_SECONDS
+        for finished in self.running:
+            finished.wait(max(0.0, end - time.monotonic()))
 
 
 class SessionSeal:

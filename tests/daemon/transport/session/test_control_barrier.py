@@ -24,7 +24,7 @@ OVERLAPPED = "being replaced during the query"
 
 @pytest.fixture
 def short_waits(monkeypatch):
-    monkeypatch.setattr(session_recovery, "SETTLE_SECONDS", 0.3, raising=False)
+    monkeypatch.setattr(session_recovery, "ACCEPTED_TRAFFIC_WAIT_SECONDS", 0.3, raising=False)
     monkeypatch.setattr(session_recovery, "SEAL_SECONDS", 0.1, raising=False)
 
 
@@ -32,7 +32,7 @@ def short_waits(monkeypatch):
 def long_settle(monkeypatch):
     """Only the end of the traffic it waits for ends the first wait."""
 
-    monkeypatch.setattr(session_recovery, "SETTLE_SECONDS", 12.0 * WAIT, raising=False)
+    monkeypatch.setattr(session_recovery, "ACCEPTED_TRAFFIC_WAIT_SECONDS", 12.0 * WAIT, raising=False)
     monkeypatch.setattr(session_recovery, "SEAL_SECONDS", 0.1, raising=False)
 
 
@@ -70,7 +70,7 @@ def refreshes(rig, monkeypatch):
 
 
 def test_the_waits_are_five_seconds_and_one_second():
-    assert (session_recovery.SETTLE_SECONDS, session_recovery.SEAL_SECONDS) == (5.0, 1.0)
+    assert (session_recovery.ACCEPTED_TRAFFIC_WAIT_SECONDS, session_recovery.SEAL_SECONDS) == (5.0, 1.0)
 
 
 def test_registration_retirement_and_hooks_finish_while_a_query_runs(rig):
@@ -360,7 +360,7 @@ def test_the_second_of_two_reconfigures_has_its_whole_time(rig, short_waits):
     pairs.append(named(rig, gates, "between"))
     rebuilds.append(rig.admit(session.Reconfigure(("two",))))
     rig.wait_all(rebuilds)
-    assert replaced[1] - replaced[0] >= 0.9 * session_recovery.SETTLE_SECONDS
+    assert replaced[1] - replaced[0] >= 0.9 * session_recovery.ACCEPTED_TRAFFIC_WAIT_SECONDS
     release_all(gates.values())
     for pair in pairs:
         with pytest.raises(TimeoutError, match=REPLACED):

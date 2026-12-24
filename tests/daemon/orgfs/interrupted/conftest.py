@@ -21,7 +21,7 @@ from .support import Asker
 def short_waits(monkeypatch: pytest.MonkeyPatch) -> None:
     """The authority cuts at once, long before a search for holders ends by its own limit."""
 
-    monkeypatch.setattr(session_recovery, "SETTLE_SECONDS", 0.05)
+    monkeypatch.setattr(session_recovery, "ACCEPTED_TRAFFIC_WAIT_SECONDS", 0.05)
     monkeypatch.setattr(session_recovery, "SEAL_SECONDS", 0.05)
     monkeypatch.setattr(holders, "CANDIDATE_QUERY_SECONDS", 30.0, raising=False)
 

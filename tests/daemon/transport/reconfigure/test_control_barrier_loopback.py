@@ -163,7 +163,7 @@ def test_traffic_during_the_replay_reaches_the_new_session(mesh: Mesh) -> None:
 def test_a_query_asked_after_a_reconfigure_was_admitted(mesh: Mesh, monkeypatch, answers: bool) -> None:
     """``first`` keeps the reconfigure waiting until the later query is with its peer."""
 
-    monkeypatch.setattr(session_recovery, "SETTLE_SECONDS", 3.0 * WAIT, raising=False)
+    monkeypatch.setattr(session_recovery, "ACCEPTED_TRAFFIC_WAIT_SECONDS", 3.0 * WAIT, raising=False)
     holding, release, entered, never = (mesh.event() for _ in range(4))
 
     def first(selector: str, _payload: bytes | None):
@@ -198,7 +198,7 @@ def test_a_query_asked_after_a_reconfigure_was_admitted(mesh: Mesh, monkeypatch,
 
 @pytest.mark.parametrize("failing", [1, 2], ids=["back-to-the-old-endpoints", "both-opens-failed"])
 def test_a_query_is_cut_when_the_new_endpoints_do_not_open(mesh: Mesh, monkeypatch, failing: int) -> None:
-    monkeypatch.setattr(session_recovery, "SETTLE_SECONDS", 0.1, raising=False)
+    monkeypatch.setattr(session_recovery, "ACCEPTED_TRAFFIC_WAIT_SECONDS", 0.1, raising=False)
     entered, never = mesh.event(), mesh.event()
 
     def silent(selector: str, _payload: bytes | None):
