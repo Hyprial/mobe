@@ -610,6 +610,13 @@ toast 层级 `--ui-z-toast`（1100）高于对话框，对话框内触发的 toa
 
 ## 9. 业务参考样例
 
+平台接入页由 `features/connections` 的 `usePlatformsController`、`PlatformsView`、`PlatformRowDetail` 组成，
+样式归 `features/connections/impl/views/platforms.css`。
+`SecretField layout="inline"` 的布局/显隐按钮样式归共享 `components/forms/forms.css`。
+没有对应能力端口的模块、测试按钮、删除接入等控件不渲染；正式组合只在方法目录准入 `adapter.list`
+时下发平台接入端口；被拒绝的操作在用户操作时通知，主题为被操作控件的可见文案，页面不写说明。
+正式能力与操作旅程见统一[方法对账](../../docs/design/gui-v0.1-method-plan-2026-11-13.md)。
+
 开发工具的 `src/dev/archive/ArchivedScenarios.tsx` 复用历史 selector，位于浮动面板的“归档场景”页签。
 它仅维护选择草稿，并通过新标签页的既有场景 URL 注入同一个 `App`；不复制页面、不修改当前预览 store、不进入正式产物。
 页签支持方向键、Home/End，保留 Escape 关闭面板与焦点返回。
