@@ -18,7 +18,7 @@ from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from typing import Any
 
-from mobe.kernel import PageMethod, ipc_errors
+from mobe.kernel import PageMethod
 
 from .call import run_page_call
 from .sessions import PageSession, PageSessions
@@ -27,10 +27,8 @@ UNDECLARED_CALL_SECONDS = 90.0
 ANSWER_POLL_SECONDS = 0.1
 
 
-class PairedCallExpired(ipc_errors.IpcTimeoutError):
+class PairedCallExpired(TimeoutError):
     """The declared time is over; the call may still be carried out."""
-
-    CODE = ipc_errors.IPC_TIMEOUT
 
 
 class PairedPeerGone(ConnectionAbortedError):
