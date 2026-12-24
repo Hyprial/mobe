@@ -42,7 +42,7 @@ from .store_io import _DesiredStateStoreIoMixin
 from .services import ServiceConnection, ServiceGrantOrigin, ServiceRegistry
 from .settlements import _HarnessSettlementStoreMixin
 from .bindings.store import ModelBindingStore
-from .bindings.schema import migrate_launch_reference
+from .bindings.schema import drop_connection_bindings, migrate_launch_reference
 
 
 _STORES_BY_DB_PATH: "weakref.WeakValueDictionary[Path, DesiredStateStore]" = (
@@ -138,8 +138,9 @@ class DesiredStateStore(
             if self.state_db.exists():
                 self._sqlite_shadow.migrate_harness_status()
                 self._sqlite_shadow.drop_retired_session_tables()
-                self._sqlite_shadow.migrate_adapters()
                 migrate_launch_reference(self.state_db)
+                drop_connection_bindings(self.state_db)
+                self._sqlite_shadow.migrate_adapters()
                 self._end_retired_runs()
 
     def harness_spec(

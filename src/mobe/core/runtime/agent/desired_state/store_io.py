@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 from .documents import DesiredState
-from .bindings.schema import drop_connection_bindings
 from .retired_runs import remember_replaced_sessions
 import json
 import os
@@ -58,7 +57,6 @@ class _DesiredStateStoreIoMixin:
         rows, so an old unfinished receipt would stay in the database.
         """
 
-        drop_connection_bindings(self.state_db)
         if remember_replaced_sessions(self.state_db):
             self.save(self.load())
 
