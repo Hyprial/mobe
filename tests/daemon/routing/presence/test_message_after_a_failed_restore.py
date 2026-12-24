@@ -6,7 +6,8 @@ true when the user acts: the host answers again, or it is still absent but can b
 started.  The user sends a message, or starts the Agent by hand.
 
 Until then the Agent list says why the Agent does not run and names the exact
-command for it.
+command for it.  It speaks of the next message only for the member that reads the
+mail of its Agent; a message to another one is refused.
 
 Every case prints its ``MEASURED`` lines before it checks anything (use ``-rA`` to
 see them in a pass).
@@ -85,6 +86,21 @@ def test_the_list_says_why_it_does_not_run_and_how_to_start_it(not_restored, har
     logged = [fields["detail"] for event, fields in world.events if event == "member.terminal.not_restored"]
     assert logged == [failure["message"]], seen
     assert seen["hostStarts"] == 1, seen
+
+
+@pytest.mark.parametrize(("member", "entry"), [("editor", False), ("editor", True), ("writer", True)])
+def test_the_list_speaks_of_the_next_message_only_for_the_member_that_reads_it(not_restored, member, entry) -> None:
+    world = not_restored("claude", member)
+    if entry:
+        world.make_the_member_the_entry()
+    seen = world.measure("reason in the list")
+    text = seen["agentList"][0]["startupFailure"]["message"]
+    command = "mobe agent start claude --name writer" + (" --member editor" if member == "editor" else "")
+    assert f"`{command}`" in text, seen
+    assert ("next message" in text) is entry, seen
+    answer = world.send("hello", may_be_refused=True, to_the_entry=False)
+    assert answer["ok"] is entry, (answer, seen)
+    assert entry or answer["code"] == "UNSUPPORTED_TARGET", (answer, seen)
 
 
 def test_an_agent_stopped_afterwards_gives_no_reason_and_is_not_started_by_a_message(not_restored) -> None:

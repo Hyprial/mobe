@@ -289,16 +289,17 @@ class World:
         self.app._close_home_lease()
         self.app = self._daemon()
 
-    def send(self, text: str, *, may_be_refused: bool = False) -> dict:
+    def send(self, text: str, *, may_be_refused: bool = False, to_the_entry: bool = True) -> dict:
         """A message of the user to the Agent, on the path a client uses; a refused one ends the case."""
-        self._make_the_member_the_entry()
+        if to_the_entry:
+            self.make_the_member_the_entry()
         answer = self._answer("message.send", {
             "from": "user:owner", "to": [self.address], "message": text, "summary": text, "idempotencyKey": uuid4().hex,
         })
         assert may_be_refused or answer["ok"], self.measure(f"the message {text!r} was refused", answer=answer)
         return answer
 
-    def _make_the_member_the_entry(self) -> None:
+    def make_the_member_the_entry(self) -> None:
         registry = getattr(self.app, "_cell_actor_registry", None)
         if self.member == "writer" or registry is None:
             return
