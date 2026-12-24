@@ -143,8 +143,9 @@ def test_a_failed_landing_is_undone(devices):
     item, = devices.source.export(devices.old)
     body = json.loads(b"".join(item.blocks()))
     body["models"][-1]["harness"] = "agy"
-    with pytest.raises(MoveError):
+    with pytest.raises(MoveError) as refused:
         devices.target.land(devices.new, [made_entry(item.path, json.dumps(body).encode())])
+    assert "cannot be set up here" in str(refused.value) and "Error(" not in str(refused.value)
     devices.target.undo(devices.new)
     state = devices.stores[1].load()
     assert state.model_bindings == () and state.model_binding_operations == ()
