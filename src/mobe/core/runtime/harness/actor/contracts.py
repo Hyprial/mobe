@@ -232,6 +232,7 @@ class _EnsureFailureFence:
     unstopped: list[
         tuple[
             str,
+            str,
             int,
             ManagedHarnessProcess,
             ProcessIdentity | None,
@@ -444,6 +445,7 @@ class HarnessProjection:
                     in_flight=in_flight if isinstance(in_flight, int) else None,
                     queue_depth=queue_depth if isinstance(queue_depth, int) else None,
                     startup_warnings=tuple(getattr(process, "startup_warnings", ())),
+                    new_session=getattr(process, "replaced_session", None) is not None,
                 )
             )
             if error is not None:

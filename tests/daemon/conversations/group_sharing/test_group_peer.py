@@ -44,12 +44,12 @@ def _pair(boot, patch, guest=None, routes=None):
         row.update(masterPublic="k-" + row["deviceId"], serverPublic="s-" + row["deviceId"])
     route.view.update(tailnetRevision=1, revision="a" * 64)
     box, bus = Box(), Bus()
-    patch.setattr(boot.app, "_tailnet_service", box, raising=False)
+    patch.setattr(boot.app, "_device_keys", box)
     if guest is None:
-        guest = SimpleNamespace(owner="guest", node_id="node-b", _tailnet_service=box,
+        guest = SimpleNamespace(owner="guest", node_id="node-b", _device_keys=box,
                                 agents=SimpleNamespace(get=lambda key: None))
     else:
-        guest._tailnet_service = box
+        patch.setattr(guest, "_device_keys", box, raising=False)
     other = replace(route, local=route.peer, peer=route.local)
 
     def lookup(app, *, required_org=None, space_id=None):
@@ -95,11 +95,15 @@ def test_authenticated_group_projection_and_return_post(golden_daemon, monkeypat
     assert read.state.member("user:guest").manager is False
     assert not second.receive(route, cid, "snapshot", [row.to_line() for row in read.entries[:-2]])
     alpha = boot.agent_id("alpha")
-    entry = _message(second.app, read.timeline, created=read.state.created_at_ms, group_id=cid,
-                     entry_id="message-one", overlays=read.overlays, author="user:guest", sender="user:guest",
+    entry = _message(second.app, read, group_id=cid,
+                     entry_id="message-one", author="user:guest", sender="user:guest",
                      text="number two items", summary="两项更新 ✅", reply_to=None, mentions=(alpha,))
     joins = dict(read.state.join_ids)
+    assert entry.sender_join == joins[entry.sender] and entry.mention_joins == (joins[alpha],)
+    bound = entry.to_line()
+    entry = replace(entry, sender_join=None, mention_joins=())
     payload = dict(entry=entry.to_line(), join=joins[entry.sender], mentions=[joins[alpha]])
+    assert not second.channel.send(route, cid, "post", {**payload, "entry": bound})
     assert not second.channel.send(route, cid, "post", {**payload, "join": "stale"})
     assert not second.channel.send(route, cid, "post", {**payload, "mentions": ["old"]})
     forged = replace(entry, sender=read.state.created_by)
@@ -139,10 +143,11 @@ def test_receipt_keeps_valid_posts_when_others_are_refused(golden_daemon, monkey
     accepted, refused_posts = [], []
 
     def post(index, summary):
-        entry = _message(second.app, read.timeline, created=read.state.created_at_ms, group_id=cid,
-                         entry_id=f"receipt-{index}", overlays=read.overlays, author="user:guest",
+        entry = _message(second.app, read, group_id=cid,
+                         entry_id=f"receipt-{index}", author="user:guest",
                          sender="user:guest", text=f"note {index}", summary=summary, reply_to=None,
                          mentions=(alpha,))
+        entry = replace(entry, sender_join=None, mention_joins=())
         return second.channel.send(route, cid, "post", {
             "entry": entry.to_line(), "join": joins["user:guest"], "mentions": [joins[alpha]],
         })
@@ -239,6 +244,134 @@ def test_withdrawn_grant_clears_projection(golden_daemon, monkeypatch):
     assert cid not in second.current()
     first.close()
     second.close()
+
+
+AWAY = "a." + "s" * 26
+AWAY_ADDRESS = "agent:guest:node-c:" + AWAY
+
+
+def _group_with_agent_on_other_device(golden_daemon, monkeypatch):
+    """The guest reads on node-b; the group also lists the guest's agent on node-c."""
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    routes, targets = _routes(boot, monkeypatch)
+    routes.append(replace(routes[0], peer={**routes[0].peer, "deviceId": "node-c"}))
+    targets.append(dict(agentId=AWAY, targetUri=AWAY_ADDRESS, displayName="Away", orgs=["support"], deliverable=True))
+    boot.call(ADD, conversationId=cid, member="org/support/user:guest", idempotencyKey="add")
+    boot.call(ADD, conversationId=cid, member="org/support/" + AWAY_ADDRESS, idempotencyKey="away")
+    send(boot, cid, "hello", key="hello")
+    routes.pop()
+    return boot, cid, _pair(boot, monkeypatch, routes=routes)
+
+
+def test_a_device_opens_a_group_with_an_agent_on_the_owners_other_device(golden_daemon, monkeypatch):
+    from mobe.core.app.application.messaging.inbox_surface.groups.history import group_history
+    from mobe.core.app.application.messaging.inbox_surface.groups.messages import _message, append_message
+
+    boot, cid, (first, second, _route, _bus) = _group_with_agent_on_other_device(golden_daemon, monkeypatch)
+    log = requests.group_log(boot.app)
+    spoken = _message(boot.app, log.read_status(cid), group_id=cid, entry_id="from-away", author=AWAY,
+                      sender=AWAY_ADDRESS, text="done on the other device", summary="done", reply_to=None, mentions=())
+    append_message(boot.app, log, spoken)
+
+    first.sync()
+
+    assert cid in second.current()
+    read = second.current()[cid][2]
+    assert read.state.member(AWAY).address == AWAY_ADDRESS
+    assert [reader for reader, _ in read.projected_joins] == ["user:guest"]
+    guest = second.app
+    guest._conversation_placement = OwnerHomePlacement(guest, fs=LocalOrgFs(
+        author="user:guest",
+        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry),
+    ))
+    guest._direct_messages = SimpleNamespace(groups=second)
+    guest._history_caller = lambda *args: SimpleNamespace(subject="user:guest")
+    page = group_history(guest, "conversations.history", {"conversationId": cid, "mode": "tail"}, "ipc")
+    shown = [(row["from"], row["message"]) for row in page["entries"] if row["messageClass"] == "interaction"]
+    assert shown == [(read.state.created_by, "hello"), (AWAY, "done on the other device")]
+    assert page["memberNames"][AWAY] == "Away"
+    first.close()
+    second.close()
+
+
+def test_another_account_may_use_the_same_device_name(golden_daemon, monkeypatch):
+    from mobe.core.app.application.messaging.inbox_surface.groups.remote import exchange
+
+    boot, cid, (first, second, route, _bus) = _group_with_agent_on_other_device(golden_daemon, monkeypatch)
+    lines = exchange._project(requests.group_log(boot.app).read_status(cid),
+                              replace(route, local=route.peer, peer=route.local))
+    lines = [line.replace("agent:guest:node-c:", "agent:stranger:node-b:") for line in lines]
+
+    assert second.receive(route, cid, "snapshot", lines)
+    assert second.current()[cid][2].state.member(AWAY).address == "agent:stranger:node-b:" + AWAY
+    first.close()
+    second.close()
+
+
+@pytest.mark.parametrize("case", ["unadmitted-here", "local-id-other-device", "local-id-other-account", "old-seat"])
+def test_a_snapshot_is_refused_for_one_unverified_member(golden_daemon, monkeypatch, case):
+    """Each refused snapshot differs in one fact from a snapshot that the same device accepts."""
+    from mobe.core.app.application.messaging.inbox_surface.groups.remote import exchange
+
+    boot, cid, (first, second, route, _bus) = _group_with_agent_on_other_device(golden_daemon, monkeypatch)
+    owner_read = requests.group_log(boot.app).read_status(cid)
+    owner_route = replace(route, local=route.peer, peer=route.local)
+    lines = exchange._project(owner_read, owner_route)
+    address = {"unadmitted-here": "agent:guest:node-b:", "local-id-other-account": "agent:stranger:node-c:"}.get(
+        case, "agent:guest:node-c:")
+    lines = [line.replace("agent:guest:node-c:", address) for line in lines]
+    assert any(address + AWAY in line for line in lines)
+    assert second.receive(route, cid, "snapshot", lines)
+
+    if case == "unadmitted-here":
+        grant = next(entry.system.seat for entry in owner_read.entries if entry.system and entry.system.seat)
+        lines = [line.replace(grant, "0" * 64) if AWAY in line else line for line in lines]
+    elif case == "old-seat":
+        old = {**route.local, "addedAt": "0"}
+        route = replace(route, local=old)
+        assert exchange._project(owner_read, replace(owner_route, peer=old)) is None
+    else:
+        second.app.agents = SimpleNamespace(get=lambda key: object() if key == AWAY else None)
+    second.views.clear()
+
+    assert not second.receive(route, cid, "snapshot", lines)
+    assert cid not in second.current()
+    first.close()
+    second.close()
+
+
+def test_posts_made_while_a_device_has_no_route_arrive_when_the_route_is_back(golden_daemon, monkeypatch):
+    from mobe.core.app.application.messaging.inbox_surface.groups.remote import seats
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    first, second, _, _ = _pair(boot, monkeypatch)
+    lookup, routed = peer.routes_for, [True]
+
+    def current(app, **kwargs):
+        return lookup(app, **kwargs) if routed[0] else []
+
+    monkeypatch.setattr(peer, "routes_for", current)
+    monkeypatch.setattr(seats, "routes_for", current)
+
+    def texts():
+        return [row.body.decode() for row in second.current()[cid][2].entries if not row.system]
+
+    try:
+        boot.call(ADD, conversationId=cid, member="org/support/user:guest", idempotencyKey="add")
+        send(boot, cid, "before", key="before")
+        first.sync()
+        assert texts() == ["before"]
+        routed[0] = False
+        send(boot, cid, "meanwhile", key="meanwhile")
+        first.sync()
+        second.sync()
+        assert cid not in second.current()
+        routed[0] = True
+        first.sync()
+        assert texts() == ["before", "meanwhile"]
+    finally:
+        first.close()
+        second.close()
 
 
 UNREAD = "conversations.unread.list"

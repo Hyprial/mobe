@@ -12,13 +12,13 @@ from mobe.core.app.application.netendpoints.reconciliation import reconcile_invi
 from mobe.core.app.application.netendpoints import forwarding
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 from mobe.core.domain.cells.kinds.org.org_directory.invite import decode_invite
-from mobe.core.edge.adapters.transport.transport.zenoh.transport import ZenohTransport
+from mobe.core.edge.adapters.transport.transport.native import selection
 from mobe.core.edge.services.forwarding import ForwardingSidecarController, ForwardingSidecarSupervisor
 from mobe.core.edge.services.forwarding import membership, slots
 from mobe.core.edge.services.forwarding.authority import ForwardingControllerAuthority
 from mobe.core.edge.services.forwarding.membership.impl import network
 from mobe.core.edge.services.forwarding.slots import reconcile
-from mobe.core.edge.services.tailnet import DeviceKeyReader, TailnetService
+from mobe.core.edge.services.tailnet import DeviceKeyReader, DeviceKeys, TailnetService
 from mobe.core.edge.services.tailnet.sidecar.rpc import SidecarRpc
 from mobe.core.runtime.ports import AllLocal, AuthoritySeed, Binding, InviteGrant, Op, RedeemInvite, Scope
 from tests.daemon.orgfs.runtime_state.support import eventually
@@ -42,8 +42,8 @@ def _guard_network(monkeypatch):
         monkeypatch.setattr(component, name, reject)
         print(f"blocked={label}")
 
-    for adapter in (ZenohTransport, TailnetService, DeviceKeyReader, SidecarRpc, ForwardingControllerAuthority,
-                    ForwardingSidecarController, ForwardingSidecarSupervisor, slots.SlotAssignments):
+    for adapter in (selection.PythonTransport, selection.RustTransport, TailnetService, DeviceKeyReader, DeviceKeys, SidecarRpc,
+                    ForwardingControllerAuthority, ForwardingSidecarController, ForwardingSidecarSupervisor, slots.SlotAssignments):
         for name in dir(adapter):
             if name == "__init__" or (not name.startswith("__") and callable(getattr(adapter, name))):
                 block(adapter, name)

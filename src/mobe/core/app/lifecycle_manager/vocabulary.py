@@ -124,6 +124,7 @@ class _Step:
     forward: str
     inverse: str
     route_owner: str | None = None
+    cleanup_reason: str | None = None
 
 
 class LifecycleOperationConflict(RuntimeError):

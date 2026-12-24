@@ -13,10 +13,12 @@ import re
 import runpy
 import stat
 import struct
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[2]
 _SOURCE_REMOTE = runpy.run_path(str(Path(__file__).with_name("wheel_source_remote.py")))
 SourceRemoteError = _SOURCE_REMOTE["SourceRemoteError"]
 TARGETS = {
@@ -176,6 +178,26 @@ def verify_record(archive: zipfile.ZipFile, members: list[zipfile.ZipInfo], reco
         fail("RECORD does not include every wheel member")
 
 
+def source_has_no_transport_abi(commit: str | None) -> bool:
+    """Permit a missing marker only when the bound Rust source lacks it."""
+    if commit is None or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        return False
+    try:
+        search = subprocess.run(
+            [
+                "git", "--no-replace-objects", "grep", "-Fq", "-e", "TRANSPORT_ABI_VERSION",
+                f"{commit}^{{commit}}", "--", ":(glob)crates/**/*.rs",
+            ],
+            cwd=ROOT,
+            env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        return False
+    return search.returncode == 1
+
+
 def verify_wheel(path: Path, version: str, target: str, commit: str | None = None) -> None:
     platform_tag, binary_path, kind, machine = TARGETS[target]
     matching_abis = [
@@ -238,7 +260,10 @@ def verify_wheel(path: Path, version: str, target: str, commit: str | None = Non
                 actor_mode = (actors[0].external_attr >> 16) & 0xFFFF
                 if not stat.S_ISREG(actor_mode):
                     fail(f"{path.name} native actor module must be a regular file")
-                verify_binary(archive.read(actor_path), kind, machine, platform_tag)
+                actor_data = archive.read(actor_path)
+                verify_binary(actor_data, kind, machine, platform_tag)
+                if b"TRANSPORT_ABI_VERSION" not in actor_data and not source_has_no_transport_abi(commit):
+                    fail(f"{path.name} native actor lacks TRANSPORT_ABI_VERSION 1")
             info_dir = f"mobe-{version}.dist-info"
             if wheel_metadata[0].filename != info_dir + "/WHEEL" or package_metadata[0].filename != info_dir + "/METADATA":
                 fail(f"packaging metadata does not belong to {info_dir}")

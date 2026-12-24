@@ -34,6 +34,7 @@ from mobe.identity import (
     AgentError,
     HandoverNotice,
 )
+from mobe.core.runtime.ports.interface import mark_user_named_session
 from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonRequestError
 from mobe.kernel import PortAdmission
@@ -729,6 +730,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             )
         if resume_ref is not None and not spec.headless:
             self._supersede_earlier_member_refs(self._canonical_harness_uri(spec.name, spec), resume_ref)
+        mark_user_named_session(resume_ref)
         try:
             target = replace(
                 self._lifecycle_spec(spec), expected_entity_token=expected_entity_token,

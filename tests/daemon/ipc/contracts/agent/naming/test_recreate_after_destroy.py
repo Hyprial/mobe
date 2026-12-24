@@ -33,8 +33,11 @@ USER = f"user:{OWNER}"
 
 @pytest.fixture
 def app(tmp_path: Path) -> Iterator[DaemonApplication]:
+    from tests.identity.agents.registry.entity.support import enable_routines
+
     instance = application(tmp_path)
     try:
+        enable_routines(instance, tmp_path)
         instance.handle("agent.create", {"name": "driver"})
         yield instance
     finally:

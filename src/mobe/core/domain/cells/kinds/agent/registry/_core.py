@@ -29,6 +29,7 @@ from ._lifecycle import _RegistryLifecycleMixin
 from ._home_create import _RegistryHomeCreateMixin
 from ._home_destroy import _RegistryHomeDestroyMixin
 from ._records import _RegistryRecordsMixin
+from .cleanup import CleanupRecords
 from .config_binding import _RegistryConfigBindingMixin
 from .harness_args import _RegistryHarnessArgsMixin
 from .main_marker import _RegistryMainMarkerMixin, stored_is_main
@@ -36,7 +37,7 @@ from .naming import _RegistryNamingMixin
 from mobe.core.domain.cells.kinds.agent.secret_store.defaults import DefaultCredentialMixin
 
 
-class AgentRegistry(_RegistryMainMarkerMixin, DefaultCredentialMixin, _RegistryHarnessArgsMixin, _RegistryConfigBindingMixin, _RegistryNamingMixin, _RegistryLifecycleMixin, _RegistryHomeCreateMixin, _RegistryHomeDestroyMixin, _RegistryRecordsMixin):
+class AgentRegistry(CleanupRecords, _RegistryMainMarkerMixin, DefaultCredentialMixin, _RegistryHarnessArgsMixin, _RegistryConfigBindingMixin, _RegistryNamingMixin, _RegistryLifecycleMixin, _RegistryHomeCreateMixin, _RegistryHomeDestroyMixin, _RegistryRecordsMixin):
     """Every agent on this machine, in one real SQLite database.
 
     The database path is a constructor argument so tests (and a second daemon
@@ -104,6 +105,7 @@ class AgentRegistry(_RegistryMainMarkerMixin, DefaultCredentialMixin, _RegistryH
 
         initialize(self._db)
         self._retired_session_refs: dict[str, set[tuple[str, str]]] = {}
+        self._logged_invalid_destroy_plans: set[str] = set()
         from mobe.core.domain.cells.kinds.agent.addressing import id_form_minting
 
         if id_form_minting():
@@ -435,7 +437,7 @@ class AgentRegistry(_RegistryMainMarkerMixin, DefaultCredentialMixin, _RegistryH
                 )
                 if not exists:
                     with self._db:
-                        self._db.execute(*self._insert_statement(record))
+                        self._insert_agent_locked(record)
             path.rename(path.with_name(path.name + ".imported"))
             imported.append(path.name)
         self.imported_legacy = tuple(imported)

@@ -3,7 +3,6 @@
 The browser session contract between the GUI client (`gui/src/app/backend/browser-session.ts`)
 and the same-origin Python host (`src/mobe/gui/host/`). Release packages ship the
 host and page together. Development combinations from different commits are unsupported.
-Version 2 may be tightened until the HTTP consolidation is complete without a version 3 bump.
 This file is normative prose. `gui-session.v2.json` is the machine corpus for routes, headers,
 limits, check order, errors and response schemas. It is tested from both sides: the conformance suite in
 `gui/tests/daemon-request-host/` drives the Python host over HTTP, `session-contract.test.ts`
@@ -61,7 +60,11 @@ Every request MUST satisfy, in this order:
    for example, `HEAD /__gui/healthz` is 200 and `OPTIONS /__gui/healthz` is 405.
 3. **Fetch Metadata.** `Sec-Fetch-Site`, when present, MUST be `same-origin` or `none`
    (case-sensitive, as browsers send them); `same-site`, `cross-site`, any other value and the
-   empty value are 403 `ORIGIN_REJECTED`.
+   empty value are 403 `ORIGIN_REJECTED`. One exception, because the launcher opens the page
+   from a private local file and browsers mark that step `cross-site`: a `GET` whose path is
+   exactly `/`, with `Sec-Fetch-Site: cross-site`, `Sec-Fetch-Mode: navigate` and
+   `Sec-Fetch-Dest: document`, is served. Host and Origin are still checked; an embedded page,
+   any other path and every `/daemon/*` request stay refused.
 
 The rule applies to every path the origin serves. A host MUST NOT answer CORS: it adds no
 `Access-Control-*` header to any response and treats `OPTIONS` like any other method (the
@@ -83,11 +86,14 @@ as absent (section 6).
   reason, including a failed upstream probe (503, 502), does not consume it and the same grant
   may be presented again. Consumption happens after the probe and the authority re-check
   (section 11).
-- The only other carrier is the 0600 handoff file (`launch.url`) written for `--no-open`. The
-  host removes `launch.url` and `launch.ready` on grant consumption, on expiry and on close,
+- The only other carrier is one file only the user can read (POSIX 0600, on Windows an
+  access list for the user alone): `launch.url` for `--no-open`, otherwise
+  `mobe-open-<random>.html` in the user's home, a page that goes to the launch URL. The
+  launcher opens the browser on that file, never on the URL itself. The
+  host removes the file and `launch.ready` on grant consumption, on expiry and on close,
   regular files only, never through a symlink.
 - `mobe gui --json` never contains the grant, the upstream bearer or a URL that carries a
-  credential; `handoff_path` names the 0600 file.
+  credential; `handoff_path` names `launch.url` for `--no-open` and is null otherwise.
 
 ## 4. Session model
 
@@ -159,7 +165,8 @@ stream to release its slot. This wait opens no upstream connection. The host ret
 It rechecks the session before forwarding each event and closes
 on disconnect, logout, eviction or authority change. Only errors before the first validated
 frame use JSON. Stream responses carry no content length and use `Cache-Control: no-store`.
-A browser may send `agents: true` to receive `agents` notices. The host relays them like any
+A browser may send `agents: true` to receive `agents` notices and `groups: true` to receive
+`groups` notices. The host relays them like any
 other notice and never adds the parameter. The host's own internal stream, which is outside
 the per-generation and per-host limits above, does not ask for them.
 See the [subscription contract](../daemon-request/README.md).
@@ -608,3 +615,6 @@ the reference host's choice there is the contract, so that a later host does not
 
 - 2026-12-23, version 2: per-tab sessions, view credentials, bounded LRU eviction and an
   independent developer documentation session replace the v1 cookie scheme.
+- 2026-12-24, the launcher opens the browser on a private local page (section 3), so a window
+  may enter `/` from it (section 2). The remaining HTTP consolidation is stopped; version 2
+  stays as it is until the page service is retired.

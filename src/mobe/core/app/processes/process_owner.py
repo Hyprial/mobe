@@ -117,6 +117,7 @@ class ProcessFacts:
     startup_warnings: tuple[str, ...] = ()
     run_facts: RunFacts = field(default_factory=RunFacts)
     run_observed_monotonic_ms: int = 0
+    replaced_session: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,6 +231,7 @@ class ProcessOwner:
             tuple(getattr(process, "startup_warnings", ())),
             self._read_run_observation(),
             time.monotonic_ns() // 1_000_000,
+            string("replaced_session"),
         )
 
     @property
@@ -498,6 +500,10 @@ class ProcessOwner:
     @property
     def start_precondition_failure(self):
         return self.facts().start_precondition_failure
+
+    @property
+    def replaced_session(self):
+        return self.facts().replaced_session
 
     @property
     def session_ref(self):

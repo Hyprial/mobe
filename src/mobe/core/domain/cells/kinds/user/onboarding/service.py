@@ -46,6 +46,10 @@
 #   requests, ``skipped``/``refused``/``unreachable`` keep their meaning, and
 #   logout still completes whatever the answer is.  A caller may pass a shorter
 #   ``timeout``.
+# Decision record (stop during a refresh, #2557, t1rd and t3bc 2026-12-24):
+# - settle_login_refresh is for a stop that ends the process.  It hands over
+#   to credentials/refresh.py, whose header has the rules, and touches neither
+#   the credential nor the identity lock, which the running refresh holds.
 """In-process identity-credential service behind the public onboarding port."""
 
 from __future__ import annotations
@@ -303,6 +307,14 @@ class IdentityCredentialService(IdentityCredentialPort):
             if self._op is not None:
                 self._op.clear_secrets()
 
+    @staticmethod
+    def settle_login_refresh(home: Path, timeout: float) -> None:
+        """Before the process ends: send no new refresh, wait at most ``timeout`` for the running one."""
+
+        from .credentials.refresh import settle_login_refresh
+
+        settle_login_refresh(home, timeout)
+
     def mint_org_join_proof(
         self,
         home: Path,
@@ -436,9 +448,7 @@ class IdentityCredentialService(IdentityCredentialPort):
                 issuer=issuer,
                 client_id=client_id,
                 fetch_endpoints=lambda wait: client.fetch_endpoints(profile, timeout=wait),
-                post_token=lambda url, data, wait: client.request_json(
-                    url, data=data, timeout=wait
-                ),
+                post_token=client.post_refresh,
                 write_credential=write_login_credential,
                 now=lambda: datetime.now(UTC),
                 remaining=remaining,

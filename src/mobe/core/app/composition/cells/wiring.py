@@ -212,6 +212,9 @@ class _RegistryHolder:
         self._agents = agents
         self._ids: set[str] | None = None
         self._subjects: dict[str, str] | None = None
+        if callable(getattr(agents, "cell_cleanups", None)):
+            self.cell_cleanups = agents.cell_cleanups
+            self.cleanup_current = lambda record: self._ids is not None and agents.cleanup_current(record)
         if home is not None:
             store = OrgAgentExclusionStore(home)
             self.excluded_spaces = store.excluded_spaces
@@ -249,6 +252,9 @@ class _RegistryHolder:
         return None if self._ids is None else agent_id in self._ids
 
     def live(self, agent_id: str) -> bool:
+        registered = getattr(self._agents, "registered_agent_id", None)
+        if callable(registered):
+            return registered(agent_id)
         lookup = getattr(self._agents, "by_agent_id", None)
         if callable(lookup):
             return lookup(agent_id) is not None

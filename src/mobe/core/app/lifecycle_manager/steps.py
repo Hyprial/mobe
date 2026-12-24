@@ -107,7 +107,9 @@ def _create_steps(spec: LifecycleSpec, prefix: str = "") -> tuple[_Step, ...]:
     return tuple(steps)
 
 
-def _remove_steps(spec: LifecycleSpec, prefix: str = "") -> tuple[_Step, ...]:
+def _remove_steps(
+    spec: LifecycleSpec, prefix: str = "", cleanup_reason: str | None = None
+) -> tuple[_Step, ...]:
     return tuple(
         _Step(
             f"{prefix}{step.name.split('.', 1)[1]}.{step.inverse}",
@@ -116,6 +118,7 @@ def _remove_steps(spec: LifecycleSpec, prefix: str = "") -> tuple[_Step, ...]:
             step.inverse,
             step.forward,
             step.route_owner,
+            cleanup_reason,
         )
         for step in reversed(_create_steps(spec))
     )
@@ -163,11 +166,11 @@ def _plan(operation: LifecycleOperation) -> tuple[_Step, ...]:
             raise ValueError("fenced deactivation must start with harness removal")
         return tuple(by_domain[domain] for domain, _ in fences)
     if operation.kind is LifecycleKind.REMOVE:
-        return _remove_steps(operation.target)
+        return _remove_steps(operation.target, cleanup_reason=operation.cleanup_reason)
     if operation.source is None:
         raise ValueError("transfer requires a source spec")
     return (
-        *_remove_steps(operation.source, "source."),
+        *_remove_steps(operation.source, "source.", operation.cleanup_reason),
         *_create_steps(operation.target, "target."),
     )
 
@@ -190,7 +193,10 @@ def _command(
                 launch_harness=spec.harness.harness,
             )
         if operation == "destroy":
-            return DestroyAgentCommand(correlation, spec.agent_name)
+            return DestroyAgentCommand(
+                correlation, spec.agent_name,
+                cleanup_reason=step.cleanup_reason if direction == "forward" else "landing-rolled-back",
+            )
         if operation == "bind":
             runtime = "headless" if spec.harness.headless else "interactive"
             return BindAgentCommand(
@@ -297,6 +303,7 @@ def _operation_json(operation: LifecycleOperation) -> str:
             "operationId": operation.operation_id,
             "kind": operation.kind.value,
             "target": _spec_payload(operation.target),
+            **({"cleanupReason": operation.cleanup_reason} if operation.cleanup_reason else {}),
             **({"observedEntityToken": operation.observed_entity_token}
                if operation.observed_entity_token is not None else {}),
             "source": None
@@ -317,6 +324,7 @@ def _operation_from_json(payload: str) -> LifecycleOperation:
             _spec_from_payload(raw["target"]),
             None if raw["source"] is None else _spec_from_payload(raw["source"]),
             observed_entity_token=_optional_str(raw.get("observedEntityToken")),
+            cleanup_reason=_optional_str(raw.get("cleanupReason")),
         )
     except (KeyError, TypeError, ValueError) as error:
         raise LegacyLifecycleOperationError(

@@ -83,6 +83,17 @@ continue to work. An authority that has the parameter answers a remote read with
 proof would have given `BAD_REQUEST`. All other codes stay as they are, and so
 do local reads and reads without the parameter.
 
+## A newer revision at the authority
+
+A member can only verify a roster against its own copy of the same tailnet
+revision. When the authority answers with a newer one, the local sidecar loads
+that roster at once and then checks the same answer again. It does not send a
+second read. Readers that meet the same revision share one load. If the roster
+does not arrive within five seconds, or the loaded one is newer than the
+answer, the read fails with `ROSTER_ROLLBACK`, as before. The read and the wait
+share the 30-second limit of one read. An older revision from the authority is
+refused without a load.
+
 ## Publication
 
 1. The authority checks the registered sender, both public keys and the
@@ -104,7 +115,11 @@ do local reads and reads without the parameter.
    stored issuance, exact generation, peer, device and completed v2
    redemption must match both current membership rows. An additional device
    needs an exact existing-seat grant and current proof of that seat, or the
-   founder's own proven seat. A pending or withdrawn grant cannot establish
+   founder's own proven seat. The completed redemption on record at the
+   authority proves the seat also after the device that redeemed it was
+   removed. A record that cannot be read proves nothing and refuses only the
+   devices that need it; one that names a seat but is damaged refuses that
+   seat even beside a sound record. A pending or withdrawn grant cannot establish
    membership. Active directory access requires write permission and the
    bound ACL requires read or write permission. Both rows must have been
    added by the authority.

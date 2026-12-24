@@ -78,7 +78,6 @@ def test_same_uid_second_device_org_join_returns_member_conflict_without_mutatio
     ) as (node_a, node_b, modules):
         probes = modules["probes"]
         auth = modules["auth"]
-        tailcat = modules["tailcat"]
 
         created = node_a.daemon.command("org", "create", name, "--json")
         assert created.get("ok") is True and created.get("name") == name
@@ -87,7 +86,7 @@ def test_same_uid_second_device_org_join_returns_member_conflict_without_mutatio
         assert org == f"group-{space_id}"
         acl_space_id = str(created["aclSpaceId"])
 
-        invited = tailcat["_invite_command"](node_a.daemon, "invite", org)
+        invited = probes.daemon_request(node_a.daemon, "org.invite", {"org": org})
         link = str(invited["link"])
         assert link.startswith("mobe://join#v3.")
 

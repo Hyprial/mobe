@@ -50,6 +50,7 @@ from .harness import (
     TurnCompletedObserver, TurnFailureSpecObserver, TurnStartedObserver,
     WorkerAuthorityPolicy, WorkerChannel, claude_project_dir_name, concurrency,
     resolve_turn_timeout_seconds, summarize_stderr, worker_mcp_server_config,
+    is_user_named_session, mark_user_named_session,
 )
 from .model_provider import (
     AGY_EFFORTS, ANTHROPIC_BASE_URL_ENV, CLAUDE_AUTO_COMPACT_WINDOW_ENV,
@@ -787,6 +788,7 @@ __all__ = [
     "SessionFileOutsideCwd", "SteerRejected", "SteerUnknown", "TurnClient", "TurnClientFactory",
     "TurnCompletedObserver", "TurnFailureSpecObserver", "TurnStartedObserver",
     "WorkerAuthorityPolicy", "WorkerChannel", "claude_project_dir_name", "concurrency",
+    "is_user_named_session", "mark_user_named_session",
     "resolve_turn_timeout_seconds", "summarize_stderr", "worker_mcp_server_config",
     "AGY_EFFORTS", "ANTHROPIC_BASE_URL_ENV", "CLAUDE_AUTO_COMPACT_WINDOW_ENV",
     "CLAUDE_CONTEXT_WINDOWS", "CLAUDE_CONTEXT_WINDOW_ENV", "CLAUDE_EFFORTS", "CODEX_EFFORTS",

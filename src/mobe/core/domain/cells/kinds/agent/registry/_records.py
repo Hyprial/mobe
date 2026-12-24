@@ -183,7 +183,13 @@ class _RegistryRecordsMixin(_RegistrySecretGrantMixin):
                 ),
                 values,
             )
+            self._forget_cleanup_locked(agent)
         return agent
+
+    def _insert_agent_locked(self, agent: Agent) -> None:
+        self._db.execute(*self._insert_statement(agent))
+        self._forget_cleanup_locked(agent)
+
     def _insert_statement(self, agent: Agent) -> tuple[str, tuple[Any, ...]]:
         self._refuse_planned_names(agent.actor, agent.display)
         return (
@@ -507,7 +513,7 @@ class _RegistryRecordsMixin(_RegistrySecretGrantMixin):
             preserve_harness_args=True,
         )
         return notice
-    def destroy(self, actor: str) -> bool:
+    def destroy(self, actor: str, *, cleanup_reason: str | None = None) -> bool:
         """Delete the record outright.  No tombstone, no revival (A6).
 
         Accepted cost, recorded here so nobody rediscovers it as a bug: after
@@ -521,6 +527,7 @@ class _RegistryRecordsMixin(_RegistrySecretGrantMixin):
             return False
         revoked: HomeReceipt | None = None
         with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
             previous = self._db.execute(
                 "SELECT * FROM agents WHERE actor = ?", (name,)
             ).fetchone()
@@ -529,6 +536,7 @@ class _RegistryRecordsMixin(_RegistrySecretGrantMixin):
             )
             if previous is not None:
                 prior_agent = self._row_agent(previous)
+                self._record_cleanup_locked(prior_agent, cleanup_reason)
                 revoked = self._revoke_home_locked(prior_agent)
                 self._record_external_resource_locked(
                     f"agent-record:{name}", False, prior_agent.to_json()
@@ -778,14 +786,14 @@ class _RegistryRecordsMixin(_RegistrySecretGrantMixin):
         commit, after both sides moved.
         """
 
-        agent = self.require(actor)
-        token = uuid.uuid4().hex
-        replacement = replace(agent, entity_token=token, uri=(
-            mint_record_uri(agent.owner, agent.machine, agent.actor, token)
-            if id_form_minting() else agent.uri
-        ))
         with self._lock, self._db:
             self._db.execute("BEGIN IMMEDIATE")
+            agent = self.require(actor)
+            token = uuid.uuid4().hex
+            replacement = replace(agent, entity_token=token, uri=(
+                mint_record_uri(agent.owner, agent.machine, agent.actor, token)
+                if id_form_minting() else agent.uri
+            ))
             self._revoke_home_locked(agent)
             self._db.execute(
                 "DELETE FROM agent_secret_grants WHERE agent = ?", (agent.actor,)
@@ -796,6 +804,8 @@ class _RegistryRecordsMixin(_RegistrySecretGrantMixin):
             self._db.execute("PRAGMA defer_foreign_keys = ON")
             self._db.execute("UPDATE agents SET entity_token = ?, agent_id = ?, uri = ? WHERE actor = ?",
                              (token, replacement.agent_id, replacement.uri, agent.actor))
+            self._record_cleanup_locked(agent, "changed-id")
+            self._forget_cleanup_locked(replacement)
             self._db.execute(
                 "UPDATE agent_session_ref_history SET entity_token = ? "
                 "WHERE actor = ? AND entity_token = ?",

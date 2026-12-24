@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -50,8 +51,7 @@ def sandbox(tmp_path):
         "curl": 'exec "$SYSTEM_CURL" "$@"',
         "uname": 'case "$1" in -s) echo "$TEST_OS";; -m) echo "$TEST_ARCH";; esac',
         "uv": ('printf "%s\\n" "$@" >> "$RECORD"; '
-               'if [ "$1 $2" = "tool list" ]; then '
-               'echo "mobe v${TEST_INSTALLED_VERSION:-0.0.1+gabcdef0}"; fi; '
+               'if [ "$1 $2" = "tool list" ]; then exit 2; fi; '
                'if [ "$1 $2" = "tool dir" ]; then '
                'printf "%s\\n" "${TEST_TOOL_DIR:-$UV_TOOL_DIR}"; fi; '
                'exit "${UV_EXIT:-0}"'),
@@ -61,7 +61,10 @@ def sandbox(tmp_path):
         path.chmod(0o755)
     tool_python = home / "tools/mobe/bin/python"
     tool_python.parent.mkdir(parents=True)
-    tool_python.write_text("#!/bin/sh\n", newline="\n")
+    tool_python.write_text(
+        '#!/bin/sh\nprintf "%s\\n" "${TEST_INSTALLED_VERSION:-0.0.1+gabcdef0}"\n',
+        newline="\n",
+    )
     tool_python.chmod(0o755)
     yield web, env
     server.shutdown()
@@ -171,12 +174,11 @@ def test_verified_install_and_rerun(sandbox, system, arch, tag, track):
     args = Path(env["RECORD"]).read_text().splitlines()
     assert args[:3] == ["tool", "install", "--force"]
     assert Path(args[3]).name == name
-    assert args[4:6] == ["tool", "list"]
-    assert args[6:8] == ["tool", "dir"]
-    assert args[8:11] == args[:3]
-    assert args[12:14] == ["tool", "list"]
-    assert args[14:16] == ["tool", "dir"]
-    assert len(args) == 16
+    assert args[4:6] == ["tool", "dir"]
+    assert args[6:9] == args[:3]
+    assert args[10:12] == ["tool", "dir"]
+    assert len(args) == 12
+    assert "list" not in args
     directory = Path(env["TMPDIR"])
     temporary_wheel = PurePosixPath(args[3]).relative_to(shell_root(directory))
     assert not (directory / temporary_wheel).exists(), "temporary wheel must be removed"
@@ -352,9 +354,15 @@ def test_powershell_static_contract():
     for token in ["MOBE_TRACK", "MOBE_DL_BASE", "SHA256SUMS", "win_amd64",
                   "Get-FileHash", "SHA256", "tool install --force", "finally",
                   "SHA-256 mismatch", "Expected exactly one wheel", "$LASTEXITCODE",
-                  "tool list", "ConvertTo-Json", "install.json", "installed_version",
+                  "importlib.metadata", "ConvertTo-Json", "install.json", "installed_version",
                   "https://astral.sh/uv/install.ps1", "UV_UNMANAGED_INSTALL"]:
         assert token in text
+    ps_code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    sh_text = (ROOT / "install.sh").read_text()
+    sh_code = "\n".join(line for line in sh_text.splitlines() if not line.lstrip().startswith("#"))
+    assert "tool list" not in ps_code
+    assert "tool list" not in sh_code
+    assert "importlib.metadata" in sh_code
     assert "Invoke-Expression" not in text
     assert "https://dl.hyprial.com" in text
 
@@ -381,14 +389,50 @@ def test_powershell_installer_matches_track_wheel_names(version):
     assert match and match.group(2) == name
 
 
+def _populate_fake_mobe_venv(mobe_dir: Path, version: str) -> None:
+    import stat
+
+    if mobe_dir.exists():
+        for item in mobe_dir.rglob("*"):
+            if item.is_file():
+                os.chmod(item, stat.S_IWRITE | stat.S_IREAD)
+        shutil.rmtree(mobe_dir)
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(mobe_dir)], check=True, timeout=60)
+    dist = mobe_dir / "Lib" / "site-packages" / f"mobe-{version}.dist-info"
+    dist.mkdir(parents=True, exist_ok=True)
+    (dist / "METADATA").write_text(f"Metadata-Version: 2.1\nName: mobe\nVersion: {version}\n", encoding="utf-8")
+
+
+def _write_fake_install_helper(path: Path, mobe_dir: Path, version: str) -> None:
+    path.write_text(
+        "import os, pathlib, shutil, stat, subprocess, sys\n"
+        f"d = pathlib.Path({str(mobe_dir)!r})\n"
+        "if d.exists():\n"
+        "    for p in d.rglob('*'):\n"
+        "        if p.is_file(): os.chmod(p, stat.S_IWRITE | stat.S_IREAD)\n"
+        "    shutil.rmtree(d)\n"
+        "subprocess.run([sys.executable, '-m', 'venv', '--without-pip', str(d)], check=True)\n"
+        f"m = d / 'Lib' / 'site-packages' / 'mobe-{version}.dist-info'\n"
+        "m.mkdir(parents=True, exist_ok=True)\n"
+        f"(m / 'METADATA').write_text('Metadata-Version: 2.1\\nName: mobe\\nVersion: {version}\\n', encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="install.ps1 requires Windows amd64")
 @pytest.mark.parametrize(("track", "version"), [("stable", "0.5.5.5"), ("nightly", "0.5.5.5+g1234567")])
 def test_powershell_verified_install_and_receipt(sandbox, tmp_path, track, version):
     web, isolated = sandbox
     name, line = wheel(web, "win_amd64", track=track, version=version, abi="cp312-abi3")
     sums(web, line, track)
+    tool_dir = tmp_path / "tools"
+    _populate_fake_mobe_venv(tool_dir / "mobe", version)
     stub = tmp_path / "bin" / "uv.cmd"
-    stub.write_text('@echo off\nif "%2"=="list" echo mobe v%TEST_VERSION%\nexit /b 0\n')
+    stub.parent.mkdir(parents=True, exist_ok=True)
+    stub.write_text(
+        f'@echo off\r\nif "%2"=="list" exit /b 2\r\n'
+        f'if "%2"=="dir" echo {tool_dir}\r\nexit /b 0\r\n'
+    )
     env = {
         **os.environ, **isolated, "USERPROFILE": isolated["HOME"],
         "XDG_CONFIG_HOME": str(tmp_path / "config"), "TEMP": str(tmp_path),
@@ -406,3 +450,477 @@ def test_powershell_verified_install_and_receipt(sandbox, tmp_path, track, versi
     assert receipt["installed_version"] == version
     assert receipt["wheel_asset_name"] == name
     assert receipt["wheel_sha256"] == line.split()[0]
+
+
+def test_powershell_in_use_guard_static_contract():
+    text = (ROOT / "install.ps1").read_text(encoding="utf-8")
+    verify_idx = text.index("SHA-256 mismatch")
+    install_idx = text.index("& uv tool install --force")
+    guard_idx = text.index("[IO.FileShare]::None")
+    assert verify_idx < guard_idx < install_idx
+    for token in (
+        "Get-CimInstance Win32_Process",
+        "ExecutablePath",
+        "CommandLine",
+        "'.exe', '.dll', '.pyd'",
+        "[IO.FileAttributes]::ReadOnly",
+        "[IO.FileAccess]::Read",
+        "[IO.FileAccess]::ReadWrite",
+        "[IO.File]::Open",
+        "daemon stop --json",
+        "WaitForExit",
+        "mobe is still running; nothing was changed.",
+        "Installed files were not changed, but the mobe daemon was stopped.",
+        "Another program may be using the same file.",
+        "Restart the computer, do not start mobe first",
+        "Close agents and the mobe window",
+        "PID $($_.ProcessId)",
+        "[Console]::Error.WriteLine($stopCmd)",
+        'Write-Error "mobe install: $($_.Exception.Message)" -ErrorAction Continue',
+        "mobe daemon start",
+    ):
+        assert token in text, token
+    assert "[\\/]tools[\\/]mobe[\\/]" not in text
+    assert text.count("Stop-Process") == 1
+    assert "&&" not in text
+    assert "||" not in text
+    assert "??" not in text
+    assert "-Include" not in text
+    for line in text.splitlines():
+        if "mobe daemon start" in line:
+            assert "Write-Output" in line or "to resume" in line
+    assert "Get-CimInstance" not in (ROOT / "install.sh").read_text(encoding="utf-8")
+
+
+def test_powershell_stop_command_holds_only_process_identities():
+    text = (ROOT / "install.ps1").read_text(encoding="utf-8")
+    command = next(line for line in text.splitlines() if "return 'Get-CimInstance Win32_Process" in line)
+    assert "$_.CreationDate.Ticks" in command and "' + $targets + '" in command
+    for token in ("$_.Name", "ExecutablePath", "CommandLine", "-match"):
+        assert token not in command, token
+    assert "mobe\\.cli" not in text
+
+
+def test_powershell_daemon_stop_waits_follow_the_teardown_budget():
+    budget = runpy.run_path(str(ROOT / "src/mobe/kernel/impl/contracts/daemon/daemon_teardown.py"))
+    text = (ROOT / "install.ps1").read_text(encoding="utf-8")
+    stop_wait = int(re.search(r"(?m)^\s*\$daemonStopWaitSeconds = (\d+)$", text).group(1))
+    exit_wait = int(re.search(r"(?m)^\s*\$daemonExitWaitSeconds = (\d+)$", text).group(1))
+    assert stop_wait == budget["TEARDOWN_BUDGETED_SECONDS"] + 30
+    assert exit_wait == budget["DAEMON_EXIT_BACKSTOP_SECONDS"] + 5
+    assert "WaitForExit($daemonStopWaitSeconds * 1000)" in text
+    assert "This can take up to $daemonStopWaitSeconds seconds." in text
+
+
+def test_powershell_stop_command_ends_only_the_listed_processes(tmp_path):
+    shells = [s for s in (shutil.which("pwsh"), shutil.which("powershell")) if s]
+    if not shells:
+        return
+    text = (ROOT / "install.ps1").read_text(encoding="utf-8")
+    blocks = "".join(
+        re.search(rf"(?ms)^    \${name} = \{{\n.*?^    \}}\n", text).group(0)
+        for name in ("formatDirRegex", "inspectMobeInUse", "formatStopCommand")
+    )
+    mobe_dir = tmp_path / "o'brien \u5de5\u5177 dir" / "mobe"
+    mobe_dir.mkdir(parents=True)
+    quoted = str(mobe_dir).replace("'", "''")
+    script = tmp_path / "stop-command.ps1"
+    script.write_text(f"""Set-StrictMode -Version Latest
+$dir = '{quoted}'
+function New-Row($id, $name, $exe, $line, $created) {{
+    [PSCustomObject]@{{ ProcessId = $id; Name = $name; ExecutablePath = $exe; CommandLine = $line; CreationDate = $created }}
+}}
+function Get-CimInstance {{ $script:rows }}
+function Stop-Process {{ param($Id) Write-Output "ended:$Id" }}
+{blocks}
+$then = [DateTime]'2026-01-02T03:04:05.123456'
+$ours = New-Row 900101 'python.exe' $null "python $dir/x.py" $then
+$undated = New-Row 900102 'pythonw.exe' $null "pythonw $dir/y.py" $null
+$versioned = New-Row 900103 'python3.12.exe' "$dir\\Scripts\\python3.12.exe" 'python3.12' $then
+$reused = New-Row 900104 'mobe.exe' $null "mobe $dir/z" $then
+$gone = New-Row 900105 'python.exe' $null "python $dir/w.py" $then
+$other = New-Row 900201 'python.exe' 'C:\\other\\python.exe' 'python -m mobe.cli daemon run' $then
+$rows = @($ours, $undated, $versioned, $reused, $gone, $other)
+$state = & $inspectMobeInUse $dir
+Write-Output ('listed:' + ((@($state.Processes) | ForEach-Object {{ $_.ProcessId }}) -join ','))
+$command = & $formatStopCommand $state.Processes
+$later = New-Row 900104 'python.exe' $null "python $dir/z" $then.AddSeconds(1)
+$rows = @($ours, $undated, $versioned, $later, $other)
+Set-StrictMode -Off
+& ([ScriptBlock]::Create($command))
+""", encoding="utf-8-sig")
+    expected = [900101, 900102, *([900103] if sys.platform == "win32" else []), 900104, 900105]
+    for shell in shells:
+        result = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                                 "-File", str(script)], capture_output=True, text=True, timeout=60,
+                                env={**os.environ, "HOME": str(tmp_path)})
+        assert result.returncode == 0, result.stderr
+        lines = result.stdout.splitlines()
+        assert lines[0] == "listed:" + ",".join(map(str, expected))
+        assert lines[1:] == [f"ended:{pid}" for pid in expected if pid not in (900104, 900105)]
+
+
+def _snapshot_tree(root: Path) -> dict[str, tuple[bytes, int]]:
+    if not root.exists():
+        return {}
+    return {
+        path.relative_to(root).as_posix(): (path.read_bytes(), path.stat().st_mode)
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="install.ps1 requires Windows amd64")
+@pytest.mark.parametrize("case", [
+    "no-install",
+    "free-folder",
+    "readonly-unused",
+    "held-by-process",
+    "damaged-install-held",
+    "freed-by-stop",
+    "slow-stop",
+    "slow-exit",
+    "not-freed-by-stop",
+    "broken-mobe",
+    "file-locked-other-program",
+    "file-locked-other-program-after-stop",
+])
+def test_powershell_in_use_guard_runtime(tmp_path, case):
+    import stat
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    web = tmp_path / "web"
+    version = "0.5.6.3"
+    whl_name, whl_line = wheel(web, "win_amd64", track="stable", version=version, abi="cp312-abi3")
+    whl_body = (web / "wheel/stable" / whl_name).read_bytes()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/wheel/stable/SHA256SUMS":
+                body = whl_line.encode()
+            elif self.path == f"/wheel/stable/{whl_name}":
+                body = whl_body
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    holder = None
+    try:
+        shells = [s for s in dict.fromkeys((shutil.which("powershell"), shutil.which("pwsh"))) if s]
+        assert shells
+        for idx, shell in enumerate(shells):
+            run_dir = (tmp_path / f"run-{idx}").resolve()
+            tool_dir = run_dir / "custom-uv-dir"
+            mobe_dir = tool_dir / "mobe"
+            bin_dir = run_dir / "bin"
+            bin_dir.mkdir(parents=True)
+            uv_log = run_dir / "uv.log"
+            mobe_log = run_dir / "mobe.log"
+            stop_flag = run_dir / "stop.flag"
+            ready_flag = run_dir / "ready.flag"
+            held_file = mobe_dir / "Scripts" / "python.exe" if case == "damaged-install-held" else mobe_dir / "Lib" / "native.pyd"
+
+            if case == "damaged-install-held":
+                (mobe_dir / "Scripts").mkdir(parents=True)
+                held_file.write_bytes(b"damaged-leftover-python")
+            elif case != "no-install":
+                (mobe_dir / "Scripts").mkdir(parents=True)
+                (mobe_dir / "Lib").mkdir(parents=True)
+                (mobe_dir / "Scripts" / "python.exe").write_bytes(b"old-python")
+                (mobe_dir / "Lib" / "helper.dll").write_bytes(b"old-dll")
+                held_file.write_bytes(b"old-pyd")
+                if case == "readonly-unused":
+                    for target in (mobe_dir / "Scripts" / "python.exe", mobe_dir / "Lib" / "helper.dll", held_file):
+                        os.chmod(target, stat.S_IREAD)
+
+            fake_install = run_dir / "fake_install.py"
+            _write_fake_install_helper(fake_install, mobe_dir, version)
+            (bin_dir / "uv.cmd").write_text(
+                f'@echo off\r\necho %*>>"{uv_log}"\r\n'
+                f'if "%2"=="dir" (echo {tool_dir}& exit /b 0)\r\n'
+                f'if "%2"=="list" exit /b 2\r\n'
+                f'if "%2"=="install" goto do_install\r\n'
+                f'exit /b 0\r\n'
+                f':do_install\r\n'
+                f'"{sys.executable}" "{fake_install}"\r\n'
+                f'exit /b %ERRORLEVEL%\r\n'
+            )
+
+            if case in ("freed-by-stop", "slow-stop", "slow-exit"):
+                delay = f'"{sys.executable}" -c "import time; time.sleep(20)"\r\n' if case == "slow-stop" else ""
+                (bin_dir / "mobe.cmd").write_text(
+                    f'@echo off\r\necho %*>>"{mobe_log}"\r\n{delay}'
+                    f'echo stop>"{stop_flag}"\r\necho {{"ok":true}}\r\nexit /b 0\r\n'
+                )
+            elif case in ("not-freed-by-stop", "file-locked-other-program-after-stop"):
+                (bin_dir / "mobe.cmd").write_text(
+                    f'@echo off\r\necho %*>>"{mobe_log}"\r\necho {{"ok":true}}\r\nexit /b 0\r\n'
+                )
+            elif case == "broken-mobe":
+                (bin_dir / "mobe.cmd").write_text(
+                    f'@echo off\r\necho %*>>"{mobe_log}"\r\necho broken 1>&2\r\nexit /b 1\r\n'
+                )
+
+            holder_pid = None
+            file_only_cases = ("file-locked-other-program", "file-locked-other-program-after-stop")
+            process_cases = ("held-by-process", "damaged-install-held", "not-freed-by-stop", "broken-mobe")
+            if case in (*process_cases, "freed-by-stop", "slow-stop", "slow-exit", *file_only_cases):
+                if case in file_only_cases:
+                    holder_env = {
+                        **os.environ,
+                        "LOCK_TARGET": str(held_file),
+                        "LOCK_READY": str(ready_flag),
+                        "LOCK_STOP": str(stop_flag),
+                    }
+                    holder = subprocess.Popen(
+                        [
+                            sys.executable, "-c",
+                            "import os, pathlib, time; "
+                            "f = open(os.environ['LOCK_TARGET'], 'rb'); "
+                            "pathlib.Path(os.environ['LOCK_READY']).write_text('ok'); "
+                            "stop = pathlib.Path(os.environ['LOCK_STOP']); "
+                            "deadline = time.monotonic() + 90; "
+                            "\nwhile not stop.exists() and time.monotonic() < deadline: time.sleep(0.05)\n"
+                            "f.close()",
+                        ],
+                        env=holder_env,
+                    )
+                else:
+                    holder = subprocess.Popen([
+                        sys.executable, "-c",
+                        "import pathlib, time; "
+                        f"f = open(r'{held_file}', 'rb'); "
+                        f"pathlib.Path(r'{ready_flag}').write_text('ok'); "
+                        f"stop = pathlib.Path(r'{stop_flag}'); "
+                        "deadline = time.monotonic() + 90; "
+                        "\nwhile not stop.exists() and time.monotonic() < deadline: time.sleep(0.05)\n"
+                        f"time.sleep({17 if case == 'slow-exit' else 0}); f.close()",
+                    ])
+                holder_pid = holder.pid
+                deadline = time.monotonic() + 10
+                while not ready_flag.exists() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                assert ready_flag.exists()
+
+            before = _snapshot_tree(mobe_dir)
+            home = run_dir / "home"
+            home.mkdir()
+            clean_path = os.pathsep.join(
+                p for p in os.environ["PATH"].split(os.pathsep)
+                if p and not (Path(p) / "mobe.exe").exists() and not (Path(p) / "mobe.cmd").exists()
+            )
+            env = {
+                **os.environ,
+                "HOME": str(home), "USERPROFILE": str(home),
+                "XDG_CONFIG_HOME": str(run_dir / "config"), "TEMP": str(run_dir), "TMP": str(run_dir),
+                "MOBE_TRACK": "stable", "MOBE_DL_BASE": f"http://127.0.0.1:{server.server_port}",
+                "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1",
+                "PATH": str(bin_dir) + os.pathsep + clean_path,
+            }
+            try:
+                result = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
+                                         "Bypass", "-File", str(ROOT / "install.ps1")],
+                                        capture_output=True, text=True, env=env, timeout=120)
+            finally:
+                if holder is not None:
+                    stop_flag.write_text("cleanup")
+                    holder.wait(timeout=30)
+                    holder = None
+                if case == "readonly-unused":
+                    for target in (mobe_dir / "Scripts" / "python.exe", mobe_dir / "Lib" / "helper.dll", held_file):
+                        if target.exists():
+                            os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
+
+            if case in (*process_cases, *file_only_cases):
+                assert result.returncode != 0
+                assert _snapshot_tree(mobe_dir) == before
+                assert not uv_log.exists() or "tool install" not in uv_log.read_text()
+                assert not (run_dir / "config/mobe/install.json").exists()
+                if case in ("not-freed-by-stop", "file-locked-other-program-after-stop"):
+                    assert "Installed files were not changed, but the mobe daemon was stopped." in result.stderr
+                    assert "nothing was changed" not in result.stderr
+                    assert "mobe daemon start" in result.stderr
+                    assert mobe_log.read_text().splitlines() == ["daemon stop --json"]
+                else:
+                    assert "nothing was changed" in result.stderr
+                    assert "mobe daemon was stopped" not in result.stderr
+                    if case == "broken-mobe":
+                        assert mobe_log.read_text().splitlines() == ["daemon stop --json"]
+                    else:
+                        assert not mobe_log.exists()
+                if case in file_only_cases:
+                    assert "Another program may be using the same file." in result.stderr
+                    assert "Restart the computer, do not start mobe first" in result.stderr
+                    assert "Get-CimInstance Win32_Process" not in result.stderr
+                else:
+                    assert f"(PID {holder_pid})" in result.stderr
+                    assert "ready.flag" not in result.stderr
+                    cmd_lines = [
+                        line for line in result.stderr.splitlines()
+                        if line.startswith("Get-CimInstance Win32_Process")
+                    ]
+                    assert len(cmd_lines) == 1
+                    assert cmd_lines[0].endswith("-ErrorAction SilentlyContinue }")
+                    assert f"'{holder_pid}:" in cmd_lines[0]
+                    assert "custom-uv-dir" not in cmd_lines[0]
+            else:
+                assert result.returncode == 0, result.stderr
+                assert "tool install" in uv_log.read_text()
+                assert (run_dir / "config/mobe/install.json").exists()
+                if case in ("freed-by-stop", "slow-stop", "slow-exit"):
+                    assert "This can take up to 135 seconds." in result.stdout
+                    assert mobe_log.read_text().splitlines() == ["daemon stop --json"]
+                    assert "mobe daemon start" in result.stdout
+                else:
+                    assert not mobe_log.exists()
+                    assert "mobe daemon start" not in result.stdout
+    finally:
+        if holder is not None:
+            holder.kill()
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="install.ps1 requires Windows amd64")
+@pytest.mark.parametrize("shell_name", ["powershell", "pwsh"])
+def test_powershell_printed_stop_command_frees_install_and_rerun_succeeds(tmp_path, shell_name):
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    web = tmp_path / "web"
+    version = "0.5.6.3"
+    whl_name, whl_line = wheel(web, "win_amd64", track="stable", version=version, abi="cp312-abi3")
+    whl_body = (web / "wheel/stable" / whl_name).read_bytes()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/wheel/stable/SHA256SUMS":
+                body = whl_line.encode()
+            elif self.path == f"/wheel/stable/{whl_name}":
+                body = whl_body
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    holder = None
+    unrelated = None
+    versioned = None
+    try:
+        shell = shutil.which(shell_name)
+        if not shell:
+            return
+        run_dir = (tmp_path / "ps51-recover").resolve()
+        tool_dir = run_dir / "custom-uv-dir"
+        mobe_dir = tool_dir / "mobe"
+        bin_dir = run_dir / "bin"
+        bin_dir.mkdir(parents=True)
+        (mobe_dir / "Scripts").mkdir(parents=True)
+        (mobe_dir / "Lib").mkdir(parents=True)
+        (mobe_dir / "Scripts" / "python.exe").write_bytes(b"old-python")
+        held_file = mobe_dir / "Lib" / "native.pyd"
+        held_file.write_bytes(b"old-pyd")
+        uv_log = run_dir / "uv.log"
+        ready_flag = run_dir / "ready.flag"
+        fake_install = run_dir / "fake_install.py"
+        _write_fake_install_helper(fake_install, mobe_dir, version)
+        (bin_dir / "uv.cmd").write_text(
+            f'@echo off\r\necho %*>>"{uv_log}"\r\n'
+            f'if "%2"=="dir" (echo {tool_dir}& exit /b 0)\r\n'
+            f'if "%2"=="list" exit /b 2\r\n'
+            f'if "%2"=="install" goto do_install\r\n'
+            f'exit /b 0\r\n'
+            f':do_install\r\n'
+            f'"{sys.executable}" "{fake_install}"\r\n'
+            f'exit /b %ERRORLEVEL%\r\n'
+        )
+        holder = subprocess.Popen([
+            sys.executable, "-c",
+            "import pathlib, time; "
+            f"f = open(r'{held_file}', 'rb'); "
+            f"pathlib.Path(r'{ready_flag}').write_text('ok'); "
+            "time.sleep(60); f.close()",
+        ])
+        unrelated = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "mobe.cli"])
+        odd_exe = mobe_dir / "Scripts" / "python3.12.exe"
+        shutil.copyfile(Path(os.environ["SystemRoot"]) / "System32" / "PING.EXE", odd_exe)
+        versioned = subprocess.Popen([str(odd_exe), "-n", "120", "localhost"], stdout=subprocess.DEVNULL)
+        deadline = time.monotonic() + 10
+        while not ready_flag.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert ready_flag.exists()
+
+        before = _snapshot_tree(mobe_dir)
+        home = run_dir / "home"
+        home.mkdir()
+        clean_path = os.pathsep.join(
+            p for p in os.environ["PATH"].split(os.pathsep)
+            if p and not (Path(p) / "mobe.exe").exists() and not (Path(p) / "mobe.cmd").exists()
+        )
+        env = {
+            **os.environ,
+            "HOME": str(home), "USERPROFILE": str(home),
+            "XDG_CONFIG_HOME": str(run_dir / "config"), "TEMP": str(run_dir), "TMP": str(run_dir),
+            "MOBE_TRACK": "stable", "MOBE_DL_BASE": f"http://127.0.0.1:{server.server_port}",
+            "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1",
+            "PATH": str(bin_dir) + os.pathsep + clean_path,
+        }
+        first = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
+                                "Bypass", "-File", str(ROOT / "install.ps1")],
+                               capture_output=True, text=True, env=env, timeout=45)
+        assert first.returncode == 1
+        assert _snapshot_tree(mobe_dir) == before
+        cmd_lines = [line for line in first.stderr.splitlines() if line.startswith("Get-CimInstance Win32_Process")]
+        assert len(cmd_lines) == 1, first.stderr
+        stop_command = cmd_lines[0]
+        assert stop_command.endswith("-ErrorAction SilentlyContinue }")
+        assert versioned.poll() is None
+        assert f"python3.12.exe (PID {versioned.pid})" in first.stderr
+        assert set(re.findall(r"'(\d+):\d*'", stop_command)) == set(re.findall(r"\(PID (\d+)\)", first.stderr))
+
+        subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", stop_command],
+                       check=True, capture_output=True, text=True, timeout=30)
+        holder.wait(timeout=10)
+        versioned.wait(timeout=10)
+        assert unrelated.poll() is None
+
+        second = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
+                                 "Bypass", "-File", str(ROOT / "install.ps1")],
+                                capture_output=True, text=True, env=env, timeout=45)
+        assert second.returncode == 0, second.stderr
+        assert "tool install" in uv_log.read_text()
+        receipt = json.loads((run_dir / "config/mobe/install.json").read_text())["install"]
+        assert receipt["installed_version"] == version
+    finally:
+        for proc in (holder, unrelated, versioned):
+            if proc is not None and proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)

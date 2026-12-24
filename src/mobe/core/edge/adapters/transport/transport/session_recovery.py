@@ -7,6 +7,14 @@ callback-refresh backoff (1, 2, 4, 5, 5 ... s), native reopen wake-up via
 single-notice mailbox coalescing via ``_recovery_queued`` (with timer re-arm
 when a full mailbox refuses ``tell``), and close-time cancellation.
 
+``SessionRecoveryMixin`` also carries the generation-aware declaration and
+close calls to the native transport. S6 removes the signature-based
+compatibility shim (``_supports_generation`` / ``_supports_deadline``) and
+the defaults in ``transport_info``, ``set_endpoint_peers``,
+``link_diagnostic_counters`` and ``session_health`` together after updating
+the minimal test doubles that need them. The capability check runs once at
+construction without requiring ``close``; teardown still requires it.
+
 Retire or close can fence the callback pool after the first generation check.
 A late native invocation refused in that window never transferred custody and
 needs no replay.
@@ -14,6 +22,7 @@ needs no replay.
 
 from __future__ import annotations
 
+import inspect
 import logging
 import threading
 import time
@@ -24,7 +33,7 @@ from typing import TYPE_CHECKING, Any
 
 import zenoh
 
-from mobe.core.edge.adapters.transport.transport.api import TransportSample
+from mobe.core.runtime.ports import TransportSample
 from mobe.kernel import AdmissionResult, capped_exponential
 
 if TYPE_CHECKING:
@@ -140,7 +149,20 @@ class CallbackObserved:
 
 
 class SessionRecoveryMixin:
-    """Small recovery operations mixed into the session authority."""
+    """Small recovery operations mixed into the session authority.
+
+    Status reads tolerate a native without the optional probe, so a minimal
+    session double stays usable.
+    """
+
+    def transport_info(self) -> dict[str, object]:
+        implementation = getattr(self._native, "implementation", "python")
+        return {
+            "impl": implementation,
+            "source": getattr(self._native, "implementation_source", "default"),
+            "zenohVersion": getattr(self._native, "zenoh_version", None),
+            "runtime": getattr(self._native, "zenoh_runtime", None),
+        }
 
     _REFRESH_BACKOFF_INITIAL_SECONDS = 1.0
     _REFRESH_BACKOFF_MAX_SECONDS = 5.0
@@ -335,10 +357,71 @@ class SessionRecoveryMixin:
             return True
         return not (isinstance(state, dict) and state.get("state") != "open")
 
+    @staticmethod
+    def _supports_generation(native) -> bool:
+        methods = [
+            getattr(native, name, None)
+            for name in (
+                "subscribe",
+                "observe_liveliness",
+                "declare_queryable",
+                "declare_query_handler",
+                "declare_liveliness",
+            )
+        ]
+        methods = [method for method in methods if method is not None]
+        if not methods:
+            return False
+        for method in methods:
+            try:
+                parameters = inspect.signature(method).parameters.values()
+            except (TypeError, ValueError):
+                return False
+            if not any(
+                (
+                    parameter.name == "generation"
+                    and parameter.kind
+                    in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+                )
+                or parameter.kind is inspect.Parameter.VAR_KEYWORD
+                for parameter in parameters
+            ):
+                return False
+        return True
+
+    @staticmethod
+    def _supports_deadline(native) -> bool:
+        close = getattr(native, "close", None)
+        if not callable(close):
+            return False
+        try:
+            parameters = inspect.signature(close).parameters.values()
+        except (TypeError, ValueError):
+            return False
+        return any(
+            parameter.name == "deadline"
+            and parameter.kind
+            in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+            for parameter in parameters
+        ) or any(
+            parameter.kind is inspect.Parameter.VAR_POSITIONAL
+            for parameter in parameters
+        )
+
+    def _declare_with_generation(self, method, args, generation, kwargs=None):
+        values = {} if kwargs is None else kwargs
+        if self._native_accepts_generation:
+            return method(*args, generation=generation, **values)
+        return method(*args, **values)
+
+    def _close_native(self, native, remaining_seconds):
+        if self._native_accepts_deadline:
+            return native.close(remaining_seconds)
+        return native.close()
+
     def _declare_native(self, payload, generation):
         token, key = payload.token, payload.key
         if payload.kind in {"subscribe", "liveliness"}:
-
             def observed(sample):
                 if self._current_callback(token, generation) is None:
                     return
@@ -369,26 +452,27 @@ class SessionRecoveryMixin:
                     self._schedule_recovery()
 
             if payload.kind == "subscribe":
-                return self._native.subscribe(key, observed)
-            return self._native.observe_liveliness(
-                key, observed, history=payload.history
+                return self._declare_with_generation(
+                    self._native.subscribe, (key, observed), generation
+                )
+            return self._declare_with_generation(
+                self._native.observe_liveliness,
+                (key, observed),
+                generation,
+                {"history": payload.history},
             )
         if payload.kind == "queryable":
-
             def answer(selector):
                 callback = self._current_callback(token, generation)
                 if callback is None:
                     return None
                 result = callback(selector)
-                return (
-                    result
-                    if self._current_callback(token, generation) is not None
-                    else None
-                )
+                return result if self._current_callback(token, generation) is not None else None
 
-            return self._native.declare_queryable(key, answer)
+            return self._declare_with_generation(
+                self._native.declare_queryable, (key, answer), generation
+            )
         if payload.kind == "query_handler":
-
             def answer_many(selector, value):
                 callback = self._current_callback(token, generation)
                 if callback is not None:
@@ -397,9 +481,13 @@ class SessionRecoveryMixin:
                             return
                         yield item
 
-            return self._native.declare_query_handler(key, answer_many)
+            return self._declare_with_generation(
+                self._native.declare_query_handler, (key, answer_many), generation
+            )
         if payload.kind == "token":
-            return self._native.declare_liveliness(key)
+            return self._declare_with_generation(
+                self._native.declare_liveliness, (key,), generation
+            )
         raise TypeError("unsupported declaration kind")
 
     def _replay_declarations(self, effect, error):
@@ -422,7 +510,6 @@ class SessionRecoveryMixin:
                     error.add_note(f"declaration replay failed: {replay_error}")
                 break
         return error
-
 
 
 class TransportRecoveryMixin:

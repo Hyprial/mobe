@@ -10,6 +10,11 @@
  *   response fails validation, the state stays `'unknown'`（「结果未知。」）with
  *   the original key retained so explicit retry replays the exact same key.
  *   Add operations are tracked per group and retain the selected member's display identity across panel mounts.
+ * - Removals (#2433) are tracked per group like adds, and a group runs one member operation at a time: an add or a
+ *   removal that is pending or unknown refuses the next one. When the outcome of a removal is unknown the members are
+ *   read back before it is shown. Any answer without the member turns the removal into `absent`, which says that the
+ *   member is not in the group, not that this request removed them. A member still listed stays `unknown`, because
+ *   the request may take effect later; only an explicit retry resends it, with the same key.
  * - Member mutations update the cached member list directly from the response
  *   without issuing a follow-up `conversations.get` read (1 action = 1 request).
  * - Group creation does not auto-open the new group (owner decision D4); instead
@@ -125,11 +130,17 @@ export type GroupAddMemberState =
   | { readonly status: 'rejected'; readonly code?: string; readonly message: string }
   | (GroupAddMemberOperation & { readonly status: 'unknown'; readonly message: string });
 
+interface GroupRemoveMemberOperation {
+  readonly memberId: string;
+  readonly name: string;
+  readonly idempotencyKey: string;
+}
+
 export type GroupRemoveMemberState =
-  | { readonly status: 'idle' }
-  | { readonly status: 'pending'; readonly groupId: string; readonly memberId: string; readonly idempotencyKey: string }
-  | { readonly status: 'rejected'; readonly groupId: string; readonly memberId: string; readonly code?: string; readonly message: string }
-  | { readonly status: 'unknown'; readonly groupId: string; readonly memberId: string; readonly idempotencyKey: string; readonly message: string };
+  | (GroupRemoveMemberOperation & { readonly status: 'pending' })
+  | { readonly status: 'rejected'; readonly memberId: string; readonly name: string; readonly code?: string; readonly message: string }
+  | (GroupRemoveMemberOperation & { readonly status: 'unknown'; readonly message: string })
+  | { readonly status: 'absent'; readonly memberId: string; readonly name: string };
 
 export type GroupMembersEntryState =
   | { readonly status: 'loading'; readonly detail?: GroupDetail }
@@ -139,7 +150,7 @@ export type GroupMembersEntryState =
 export interface GroupAdminSnapshot {
   readonly create: GroupCreateMutationState;
   readonly addMembers: Readonly<Partial<Record<string, GroupAddMemberState>>>;
-  readonly removeMember: GroupRemoveMemberState;
+  readonly removeMembers: Readonly<Partial<Record<string, GroupRemoveMemberState>>>;
   readonly publishPending: Readonly<Record<string, boolean>>;
   readonly publishError: { readonly groupId: string; readonly memberId: string; readonly message: string } | null;
   readonly groups: Readonly<Record<string, GroupMembersEntryState>>;
@@ -151,7 +162,7 @@ export interface GroupAdminSnapshot {
 export const EMPTY_GROUP_ADMIN_SNAPSHOT: GroupAdminSnapshot = {
   create: { status: 'idle' },
   addMembers: {},
-  removeMember: { status: 'idle' },
+  removeMembers: {},
   publishPending: {},
   publishError: null,
   groups: {},
@@ -491,6 +502,7 @@ export class GroupAdminController {
       createdGroups: nextCreatedGroups,
       memberCountOverrides: { ...this.snapshot.memberCountOverrides, [groupId]: members.length },
     });
+    this.settleRemoval(groupId, members);
     this.port.onGroupMembersUpdated?.(groupId, members);
   }
 
@@ -517,9 +529,27 @@ export class GroupAdminController {
     if (state?.status === 'unknown' || state?.status === 'rejected') this.setAddMemberState(groupId);
   }
 
-  dismissRemoveMemberState(): void {
-    if (this.snapshot.removeMember.status === 'pending' || this.snapshot.removeMember.status === 'idle') return;
-    this.update({ removeMember: { status: 'idle' } });
+  private setRemoveMemberState(groupId: string, state?: GroupRemoveMemberState): void {
+    const removeMembers = { ...this.snapshot.removeMembers };
+    if (state) removeMembers[groupId] = state;
+    else delete removeMembers[groupId];
+    this.update({ removeMembers });
+  }
+
+  dismissRemoveMemberState(groupId: string): void {
+    const state = this.snapshot.removeMembers[groupId];
+    if (state && state.status !== 'pending') this.setRemoveMemberState(groupId);
+  }
+
+  private settleRemoval(groupId: string, members: readonly GroupMember[]): void {
+    const state = this.snapshot.removeMembers[groupId];
+    if (state?.status !== 'unknown' || members.some(row => row.memberId === state.memberId)) return;
+    this.setRemoveMemberState(groupId, { status: 'absent', memberId: state.memberId, name: state.name });
+  }
+
+  private memberOperationOpen(groupId: string): boolean {
+    return [this.snapshot.addMembers[groupId], this.snapshot.removeMembers[groupId]]
+      .some(state => state?.status === 'pending' || state?.status === 'unknown');
   }
 
   async createGroup(title: string, members: readonly string[]): Promise<GroupDetail | null> {
@@ -621,6 +651,7 @@ export class GroupAdminController {
       this.update({
         memberCountOverrides: { ...this.snapshot.memberCountOverrides, [groupId]: detail.members.length },
       });
+      this.settleRemoval(groupId, detail.members);
       this.port.onGroupMembersUpdated?.(groupId, detail.members);
       return detail;
     } catch (error) {
@@ -653,8 +684,7 @@ export class GroupAdminController {
     member: string,
     identity?: GroupAddMemberOperation['identity'],
   ): Promise<GroupMembersMutationResult | null> {
-    const state = this.snapshot.addMembers[groupId];
-    if (!groupId || state?.status === 'pending' || state?.status === 'unknown') return null;
+    if (!groupId || this.memberOperationOpen(groupId)) return null;
     if (!member.trim()) {
       this.setAddMemberState(groupId, { status: 'rejected', message: '请选择要添加的成员。' });
       return null;
@@ -698,47 +728,44 @@ export class GroupAdminController {
     }
   }
 
-  async removeMember(groupId: string, memberId: string): Promise<GroupMembersMutationResult | null> {
-    if (this.snapshot.removeMember.status === 'pending' || !groupId || !memberId) return null;
+  async removeMember(groupId: string, memberId: string, name = memberId): Promise<GroupMembersMutationResult | null> {
+    if (!groupId || !memberId || this.memberOperationOpen(groupId)) return null;
     const idempotencyKey = createGroupIdempotencyKey(this.port.randomBytes);
-    return this.executeRemoveMember(groupId, memberId, idempotencyKey);
+    return this.executeRemoveMember(groupId, { memberId, name, idempotencyKey });
   }
 
-  async retryRemoveMember(): Promise<GroupMembersMutationResult | null> {
-    if (this.snapshot.removeMember.status !== 'unknown') return null;
-    const { groupId, memberId, idempotencyKey } = this.snapshot.removeMember;
-    return this.executeRemoveMember(groupId, memberId, idempotencyKey);
+  async retryRemoveMember(groupId: string): Promise<GroupMembersMutationResult | null> {
+    const state = this.snapshot.removeMembers[groupId];
+    return state?.status === 'unknown' ? this.executeRemoveMember(groupId, state) : null;
   }
 
   private async executeRemoveMember(
     groupId: string,
-    memberId: string,
-    idempotencyKey: string,
+    { memberId, name, idempotencyKey }: GroupRemoveMemberOperation,
   ): Promise<GroupMembersMutationResult | null> {
-    this.update({
-      removeMember: { status: 'pending', groupId, memberId, idempotencyKey },
-    });
+    const previous = this.snapshot.removeMembers[groupId];
+    const pending = { status: 'pending', memberId, name, idempotencyKey } as const;
+    this.setRemoveMemberState(groupId, pending);
     try {
       const result = await this.port.api.removeMember({ conversationId: groupId, memberId, idempotencyKey });
       this.applyMembersMutation(groupId, result.members);
-      this.update({ removeMember: { status: 'idle' } });
+      this.setRemoveMemberState(groupId);
       return result;
     } catch (error) {
       const classified = classifyGroupAdminWriteError(error, '移除成员失败');
       if (classified.kind === 'refused-before-dispatch') {
-        this.update({ removeMember: { status: 'idle' } });
+        this.setRemoveMemberState(groupId, previous?.status === 'unknown' ? previous : undefined);
         this.port.reportUnavailable?.('移除群成员', classified.refusal);
         return null;
       }
       if (classified.kind === 'unknown') {
-        this.update({
-          removeMember: { status: 'unknown', groupId, memberId, idempotencyKey, message: classified.message },
-        });
+        await this.loadMembers(groupId, { background: true });
+        this.setRemoveMemberState(groupId, { ...pending, status: 'unknown', message: classified.message });
+        const entry = this.snapshot.groups[groupId];
+        if (entry?.status === 'ready') this.settleRemoval(groupId, entry.detail.members);
         return null;
       }
-      this.update({
-        removeMember: { status: 'rejected', groupId, memberId, code: classified.code, message: classified.message },
-      });
+      this.setRemoveMemberState(groupId, { status: 'rejected', memberId, name, code: classified.code, message: classified.message });
       return null;
     }
   }

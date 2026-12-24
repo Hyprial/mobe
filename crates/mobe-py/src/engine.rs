@@ -368,7 +368,7 @@ impl Engine {
                     .unwrap_or(4),
             )
             .on_thread_start(crate::gate::mark_engine_thread)
-            .enable_all()
+            .enable_time()
             .build()
             .map_err(|e| PyRuntimeError::new_err(format!("tokio runtime: {e}")))?;
 

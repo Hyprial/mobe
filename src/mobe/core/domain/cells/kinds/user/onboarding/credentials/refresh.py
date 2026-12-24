@@ -17,6 +17,26 @@ Decisions recorded here instead of inline:
 * ``RefreshError`` is an ``IdentityError`` whose codes and messages equal the
   former ``LoginError`` ones; ``status`` and ``oauth_refused`` tell an OAuth
   4xx refusal from an unproven answer, both of which are ``REFRESH_FAILED``.
+* The sign-in service's own busy answer (``LoginServiceBusy``) is the one
+  non-OAuth answer that proves the token was not spent (#2504; t1rd ruling
+  2026-12-24, which leaves the KP-271 rule for unknown outcomes as it is).
+  The intent is cleared, ``RefreshBusy`` is raised, and this home sends no
+  refresh before the wait is over.  The wait is kept here, in memory per home,
+  because every refresh passes here under the identity lock, so all callers
+  share it.  A usable hint from the service is followed up to a limit;
+  otherwise the wait doubles up to the same limit.  A random part keeps
+  devices from returning together, and an accepted refresh forgets the wait.
+  The wait belongs to the login that was turned away: its identity generation
+  survives a rotation, while every sign-in reserves a new one, so a new login
+  is not held by the wait of the one it replaced (t3bc 2026-12-24).
+* A process that ends must not lose the answer to a refresh it already sent
+  (#2557).  ``settle_login_refresh`` belongs to such a stop: from its first
+  call on this home sends no refresh, and each call waits, within the
+  caller's limit, until the running one has stored its result.  A refresh that has not
+  been sent is refused before its intent is written, so the login stays
+  usable.  When the service does not answer in time the process leaves and
+  the intent stays, as KP-271 requires.  Nothing reopens the gate because the
+  process is about to end; a close that keeps the process does not call this.
 * ``TokenSet`` returns the access token and the answer's ``id_token``; neither
   is persisted nor shown in ``repr``.
 
@@ -59,13 +79,18 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
-from collections.abc import Callable, Mapping
+import math
+import random
+import threading
+import time
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from mobe.kernel import write_private_file_atomic
+from mobe.kernel import ipc_errors, write_private_file_atomic
 
 from ..ports import AuthProfile, HttpTransport, IdentityError
 from .credential_store import (
@@ -74,10 +99,18 @@ from .credential_store import (
     credential_path,
     read_login_credential,
 )
-from .oidc import OidcClient, _token_error
+from .oidc import LoginServiceBusy, OidcClient, _token_error
 
 REFRESH_GRANT_TYPE = "refresh_token"
 REFRESH_INTENT_FILENAME = "refresh-intent.json"
+_BUSY_FIRST_WAIT_S = 15.0
+_BUSY_LONGEST_WAIT_S = 300.0
+_BUSY_SPREAD_S = 10.0
+_clock = time.monotonic
+_busy_homes: dict[Path, _BusyWait] = {}
+_traffic = threading.Condition()
+_sending: set[Path] = set()
+_stopping: set[Path] = set()
 
 
 class RefreshError(IdentityError):
@@ -95,6 +128,25 @@ class RefreshError(IdentityError):
         super().__init__(code, message, data)
         self.status = status
         self.oauth_refused = oauth_refused
+
+
+class RefreshBusy(RefreshError):
+    """The sign-in service is busy; the login is intact and ``wait`` seconds remain."""
+
+    def __init__(self, wait: float) -> None:
+        super().__init__(
+            ipc_errors.RATE_LIMITED,
+            "the sign-in service is busy; the login is kept, try again later",
+            data={"retryAfterMs": math.ceil(wait * 1000)},
+        )
+        self.wait = wait
+
+
+@dataclass(frozen=True, slots=True)
+class _BusyWait:
+    generation: int | None
+    until: float
+    times: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,64 +184,124 @@ def refresh_locked(
                 data={"identityGeneration": credential.identity_generation},
             )
         _clear_intent(intent)
+    _require_not_busy(home, credential.identity_generation)
+    _require_not_stopping(home)
     endpoints = fetch_endpoints(remaining())
-    _record_intent(intent, credential, now)
-    status, payload = post_token(
-        endpoints.token_endpoint,
-        {
-            "grant_type": REFRESH_GRANT_TYPE,
-            "client_id": client_id,
-            "refresh_token": credential.refresh_token,
-        },
-        remaining(),
-    )
-    error = _token_error(status, payload, where="refresh token")
-    if error is not None:
-        refused = 400 <= status < 500 and isinstance(payload, dict) and isinstance(
-            payload.get("error"), str
-        )
-        if refused:
+    with _sending_refresh(home):
+        _record_intent(intent, credential, now)
+        try:
+            status, payload = post_token(
+                endpoints.token_endpoint,
+                {
+                    "grant_type": REFRESH_GRANT_TYPE,
+                    "client_id": client_id,
+                    "refresh_token": credential.refresh_token,
+                },
+                remaining(),
+            )
+        except LoginServiceBusy as busy:
             _clear_intent(intent)
-        raise RefreshError(
-            "REFRESH_FAILED",
-            f"refreshing the access token failed ({error}); re-run mobe login",
-            data=error.data,
-            status=status,
-            oauth_refused=refused,
+            raise RefreshBusy(_begin_wait(home, credential.identity_generation, busy.wait)) from None
+        error = _token_error(status, payload, where="refresh token")
+        if error is not None:
+            refused = 400 <= status < 500 and isinstance(payload, dict) and isinstance(
+                payload.get("error"), str
+            )
+            if refused:
+                _clear_intent(intent)
+            raise RefreshError(
+                "REFRESH_FAILED",
+                f"refreshing the access token failed ({error}); re-run mobe login",
+                data=error.data,
+                status=status,
+                oauth_refused=refused,
+            )
+        if not isinstance(payload, dict):
+            raise RefreshError("REFRESH_FAILED", "refresh response invalid", status=status)
+        _busy_homes.pop(home.resolve(), None)
+        rotated = payload.get("refresh_token")
+        if isinstance(rotated, str) and rotated and rotated != credential.refresh_token:
+            _write_rotated_credential(
+                home,
+                credential,
+                IdentityCredential(
+                    version=CREDENTIAL_VERSION,
+                    issuer=issuer,
+                    refresh_token=rotated,
+                    obtained_at=now().isoformat(),
+                    identity_generation=credential.identity_generation,
+                ),
+                intent,
+                write_credential,
+            )
+        _clear_intent(intent)
+        access = payload.get("access_token")
+        if not isinstance(access, str) or not access:
+            raise RefreshError(
+                "REFRESH_FAILED",
+                "refresh response has no usable access_token; re-run mobe login",
+                status=status,
+            )
+        id_token = payload.get("id_token")
+        raw_expires = payload.get("expires_in")
+        expires_in = raw_expires if type(raw_expires) is int and raw_expires > 0 else None
+        return TokenSet(
+            access_token=access,
+            id_token=id_token if isinstance(id_token, str) and id_token else None,
+            expires_in=expires_in,
         )
-    if not isinstance(payload, dict):
-        raise RefreshError("REFRESH_FAILED", "refresh response invalid", status=status)
-    rotated = payload.get("refresh_token")
-    if isinstance(rotated, str) and rotated and rotated != credential.refresh_token:
-        _write_rotated_credential(
-            home,
-            credential,
-            IdentityCredential(
-                version=CREDENTIAL_VERSION,
-                issuer=issuer,
-                refresh_token=rotated,
-                obtained_at=now().isoformat(),
-                identity_generation=credential.identity_generation,
-            ),
-            intent,
-            write_credential,
-        )
-    _clear_intent(intent)
-    access = payload.get("access_token")
-    if not isinstance(access, str) or not access:
-        raise RefreshError(
-            "REFRESH_FAILED",
-            "refresh response has no usable access_token; re-run mobe login",
-            status=status,
-        )
-    id_token = payload.get("id_token")
-    raw_expires = payload.get("expires_in")
-    expires_in = raw_expires if type(raw_expires) is int and raw_expires > 0 else None
-    return TokenSet(
-        access_token=access,
-        id_token=id_token if isinstance(id_token, str) and id_token else None,
-        expires_in=expires_in,
-    )
+
+
+def _require_not_stopping(home: Path) -> None:
+    with _traffic:
+        if home.resolve() in _stopping:
+            raise RefreshError("REFRESH_STOPPED", "the daemon is stopping; the login is kept")
+
+
+@contextmanager
+def _sending_refresh(home: Path) -> Iterator[None]:
+    key = home.resolve()
+    with _traffic:
+        _require_not_stopping(home)
+        _sending.add(key)
+    try:
+        yield
+    finally:
+        with _traffic:
+            _sending.discard(key)
+            _traffic.notify_all()
+
+
+def settle_login_refresh(home: Path, timeout: float) -> None:
+    """Send no further refresh for this home and wait for the running one, at most ``timeout`` seconds."""
+
+    key = Path(home).resolve()
+    with _traffic:
+        _stopping.add(key)
+        _traffic.wait_for(lambda: key not in _sending, timeout)
+
+
+def _busy_wait(home: Path, generation: int | None) -> _BusyWait | None:
+    state = _busy_homes.get(home.resolve())
+    return state if state is not None and state.generation == generation else None
+
+
+def _require_not_busy(home: Path, generation: int | None) -> None:
+    state = _busy_wait(home, generation)
+    left = 0.0 if state is None else state.until - _clock()
+    if left > 0:
+        raise RefreshBusy(left)
+
+
+def _begin_wait(home: Path, generation: int | None, hint: int | None) -> float:
+    """Start this login's next wait and return its length; the caller holds the identity lock."""
+
+    previous = _busy_wait(home, generation)
+    times = 0 if previous is None else previous.times + 1
+    wait = min(_BUSY_LONGEST_WAIT_S, _BUSY_FIRST_WAIT_S * 2 ** min(times, 10) if hint is None else float(hint))
+    wait += random.random() * max(_BUSY_SPREAD_S, wait / 2)
+    _busy_homes[home.resolve()] = _BusyWait(generation, _clock() + wait, times)
+    return wait
 
 
 def revoke_locked(
@@ -375,6 +487,7 @@ def _write_rotated_credential(
 __all__ = [
     "REFRESH_GRANT_TYPE",
     "REFRESH_INTENT_FILENAME",
+    "RefreshBusy",
     "RefreshError",
     "TokenSet",
     "refresh_intent_pending",
@@ -382,4 +495,5 @@ __all__ = [
     "require_issuer",
     "revoke_locked",
     "revoke_refresh_token",
+    "settle_login_refresh",
 ]

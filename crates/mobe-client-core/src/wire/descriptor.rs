@@ -54,6 +54,8 @@ pub struct HelloOk {
     pub interface_version: u32,
     pub generation: u64,
     pub owner_scope: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
     pub daemon_version: String,
     pub catalog_digest: String,
     #[serde(default)]
@@ -102,6 +104,7 @@ pub struct BackendConnectionProjection {
 pub struct ValidatedDescriptor {
     generation: u64,
     owner_scope: String,
+    owner_name: Option<String>,
     daemon_version: String,
     catalog_digest: String,
     methods: BTreeMap<String, MethodDescriptor>,
@@ -245,6 +248,7 @@ impl ValidatedDescriptor {
         Ok(Self {
             generation: hello.generation,
             owner_scope: hello.owner_scope,
+            owner_name: hello.owner_name.filter(|name| !name.trim().is_empty()),
             daemon_version: hello.daemon_version,
             catalog_digest: hello.catalog_digest,
             methods,
@@ -262,6 +266,10 @@ impl ValidatedDescriptor {
 
     pub fn owner_scope(&self) -> &str {
         &self.owner_scope
+    }
+
+    pub fn owner_name(&self) -> Option<&str> {
+        self.owner_name.as_deref()
     }
 
     pub fn daemon_version(&self) -> &str {

@@ -35,10 +35,14 @@ def write_pending_restart(state_dir: Path, record: dict[str, Any]) -> None:
         _replace_atomically(state_dir / PENDING_RESTART_FILE, record)
 
 
-def clear_pending_restart(state_dir: Path, expected: dict[str, Any]) -> None:
+def clear_pending_restart(state_dir: Path, expected: dict[str, Any]) -> bool:
+    """Remove the record only while it is still ``expected``; say whether it was removed."""
+
     with restart_state_lock(state_dir):
-        if read_pending_restart(state_dir) == expected:
-            (state_dir / PENDING_RESTART_FILE).unlink(missing_ok=True)
+        if read_pending_restart(state_dir) != expected:
+            return False
+        (state_dir / PENDING_RESTART_FILE).unlink(missing_ok=True)
+        return True
 
 
 def running_target_matches(pending: dict[str, Any], running: dict[str, Any]) -> bool:

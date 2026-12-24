@@ -4,9 +4,7 @@ from __future__ import annotations
 
 from mobe.cli.commands.common.services import get_services
 
-import sys
 from collections.abc import Mapping
-from pathlib import Path
 from typing import Any
 from mobe.cli.output import CliResult
 from mobe.kernel import ipc_errors
@@ -16,6 +14,7 @@ from mobe.cli.commands.common.groups import group
 from mobe.cli.commands.common.pending_restart import (
     _install_channel_wheel,
     _restart_daemon_onto_install,
+    _restart_state,
     _write_pending_restart,
 )
 from mobe.cli.commands.common.support import JsonObject, _RESTORE_FOLLOWUP_POLL_INTERVAL_SECONDS, _utc_now
@@ -127,7 +126,8 @@ def _restart_line(result: Mapping[str, Any]) -> str | None:
     """One line on the background service, in ``_action_for``'s order of truth."""
 
     restart = result.get("restart")
-    if not isinstance(restart, Mapping) or not result.get("upgraded"):
+    owed_on_decline = result.get("declinedDowngrade") and result.get("restartRequired")
+    if not isinstance(restart, Mapping) or not (result.get("upgraded") or owed_on_decline):
         return None
     after = restart.get("after")
     version = after.get("version") if isinstance(after, Mapping) else None
@@ -145,13 +145,58 @@ def _restart_line(result: Mapping[str, Any]) -> str | None:
     if restart.get("restarted") is True:
         return f"Background service restarted{on_version}."
     if result.get("restartRequired") is True:
-        return (
-            "Background service still runs the previous version; "
-            "restart it with: mobe daemon restart"
+        state = (
+            "may still run the previous version"
+            if result.get("daemonVersionUnreadable")
+            else "still runs the previous version"
         )
+        hint = result.get("restartHint") or "mobe daemon restart"
+        return f"Background service {state}; restart it with: {hint}"
     if restart.get("reason"):
         return f"Background service: {restart.get('reason')}."
     return None
+
+
+def _current_install_summary_lines(result: Mapping[str, Any], on_track: str) -> list[str]:
+    installed = result.get("installedVersion") or result.get("resolvedVersion") or "unknown"
+    restart = result.get("restart")
+    restart = restart if isinstance(restart, Mapping) else {}
+    hint = result.get("restartHint") or restart.get("hint")
+    if result.get("daemonVersionUnreadable") is True:
+        what = (
+            "the background service did not respond"
+            if result.get("daemonUnreachable") is True
+            else "the running daemon version could not be read"
+        )
+        return [
+            f"mobe {installed} is already installed{on_track}, but {what}.",
+            "Cannot confirm which version it runs; a restart is recommended.",
+            f"Restart with: {hint}",
+        ]
+    if result.get("restartRequired") is True:
+        running = result.get("daemonVersion") or restart.get("runningVersion")
+        if restart.get("sameVersionProcess") is True:
+            running_desc = "is still the process started before the install"
+        elif isinstance(running, str) and running:
+            running_desc = f"is still on {running}"
+        else:
+            running_desc = "is still running an older version"
+        why = restart.get("reason") or "reason could not be determined"
+        lines = [
+            f"mobe {installed} is already installed{on_track}, but the running daemon {running_desc}.",
+            f"Background service has not restarted yet: {why}.",
+        ]
+        if isinstance(hint, str) and hint:
+            lines.append(f"Apply the update with: {hint}")
+        return lines
+    lines = [f"mobe {installed} is already up to date{on_track}."]
+    if result.get("daemonRunning") is False:
+        lines.append(
+            "Background service is not running; the next start will use the installed version."
+        )
+    elif isinstance(result.get("daemonVersion"), str) and result["daemonVersion"]:
+        lines.append(f"Background service is already running {result['daemonVersion']}.")
+    return lines
 
 
 def render_upgrade_summary(result: Mapping[str, Any]) -> str:
@@ -171,7 +216,7 @@ def render_upgrade_summary(result: Mapping[str, Any]) -> str:
     elif result.get("declinedDowngrade"):
         lines = [f"Not upgraded: {result.get('reason')}."]
     else:
-        lines = [f"mobe {result.get('installedVersion')} is already up to date{on_track}."]
+        lines = _current_install_summary_lines(result, on_track)
     restart_line = _restart_line(result)
     if restart_line:
         lines.append(restart_line)
@@ -226,6 +271,126 @@ def _no_restart(reason: str) -> JsonObject:
     }
 
 
+def _deferred_restart_explanation(
+    last_run: Mapping[str, Any] | None, *, installed_version: str | None
+) -> str:
+    if not isinstance(last_run, Mapping):
+        return "reason could not be determined"
+    last_version = last_run.get("resolvedVersion")
+    if (
+        isinstance(last_version, str)
+        and last_version
+        and installed_version
+        and last_version != installed_version
+    ):
+        return "reason could not be determined"
+    auto_restart = last_run.get("autoRestart")
+    if not isinstance(auto_restart, Mapping) or auto_restart.get("scheduled") is not False:
+        return "reason could not be determined"
+    raw_busy = auto_restart.get("busy")
+    if isinstance(raw_busy, list):
+        busy_rows = [row for row in raw_busy if isinstance(row, Mapping)]
+        if busy_rows:
+            open_turns = sum(1 for row in busy_rows if row.get("openTurnStartedAtMs") is not None)
+            unread = sum(
+                1
+                for row in busy_rows
+                if isinstance(row.get("pendingCount"), int)
+                and not isinstance(row.get("pendingCount"), bool)
+                and row["pendingCount"] > 0
+            )
+            if open_turns and unread:
+                return (
+                    f"automatic restart was deferred because {len(busy_rows)} agent(s) are busy "
+                    f"({open_turns} handling a turn, {unread} with unread messages)"
+                )
+            if open_turns:
+                return (
+                    f"automatic restart was deferred because {open_turns} agent(s) "
+                    "are currently handling a turn"
+                )
+            if unread:
+                return (
+                    f"automatic restart was deferred because {unread} agent(s) "
+                    "have unread messages"
+                )
+            return f"automatic restart was deferred because {len(busy_rows)} agent(s) are busy"
+    raw_reason = auto_restart.get("reason")
+    if isinstance(raw_reason, str) and raw_reason.strip():
+        lowered = raw_reason.lower()
+        if "unreadable" in lowered or "top.snapshot" in lowered:
+            return "automatic restart was deferred because agent activity could not be checked"
+        if "could not start" in lowered:
+            return "automatic restart could not be started"
+    return "reason could not be determined"
+
+
+def _current_wheel_result(services: Any, *, resolved: JsonObject) -> JsonObject:
+    """Nothing newer to install: report whether the daemon runs what is on disk."""
+    from mobe.cli.commands.common.pending_restart import (
+        _installed_build,
+        _probe_restart_state,
+        _read_pending_restart,
+    )
+    from mobe.cli.commands.upgrade.autoupdate import read_last_upgrade_run
+
+    pending = _read_pending_restart()
+    installed = _installed_build()
+    state, daemon = _probe_restart_state(pending, installed)
+    version = daemon.get("version") if daemon is not None else None
+    running = version if isinstance(version, str) and version else None
+    label = installed or "the installed version"
+    result: JsonObject = {
+        "ok": True,
+        "upgraded": False,
+        "reason": "already at the track's wheel",
+        **resolved,
+        "restartRequired": state in ("waiting", "unverified"),
+        **({"daemonRunning": True} if daemon else {}),
+        **({"daemonVersion": running} if running is not None else {}),
+        **({"pendingRestart": pending} if pending is not None else {}),
+    }
+    if state == "stopped":
+        result["daemonRunning"] = False
+        result["restart"] = _no_restart(
+            "daemon is not running; the next start will use the installed version"
+            if pending is not None
+            else "daemon is not running; restart not needed"
+        )
+        return result
+    if state == "applied":
+        result["restart"] = _no_restart(f"daemon is already running {running}; restart not needed")
+        return result
+    hint = "mobe daemon restart"
+    if state == "waiting":
+        if pending is not None and pending.get("version") == installed:
+            hint = "mobe daemon upgrade apply"
+        same_version = running is None or running == installed
+        result["reason"] = f"{label} is already installed, but the running daemon is " + (
+            "still the process started before the install" if same_version else f"still on {running}"
+        )
+        why = _deferred_restart_explanation(
+            read_last_upgrade_run(services._state_dir()), installed_version=installed
+        )
+        details: JsonObject = {
+            "installedVersion": label,
+            **({"runningVersion": running} if running is not None else {}),
+            **({"sameVersionProcess": True} if same_version else {}),
+        }
+    else:
+        why = "could not confirm which version the daemon runs; a restart is recommended"
+        details = {"versionUnreadable": True}
+        result["daemonVersionUnreadable"] = True
+        problem = "the running daemon version could not be read"
+        if daemon is None:
+            result["daemonUnreachable"] = details["unreachable"] = True
+            problem = "the background service did not respond"
+        result["reason"] = f"{label} is already installed, but {problem}"
+    result["restartHint"] = hint
+    result["restart"] = {**_no_restart(why), "hint": hint, **details}
+    return result
+
+
 def _perform_upgrade(
     force: bool,
     *,
@@ -248,34 +413,21 @@ def _perform_upgrade(
     if kind != updates.INSTALL_KIND_SCRIPT:
         return _developer_install_skip(kind, updates.DEVELOPER_UPGRADE_HINTS[kind])
     services.require_initialized_mobe_home()
-    prefix = Path(sys.prefix)
-    if prefix.name == "mobe":
-        updates.staging.prune_staging(prefix.parent)
+    updates.staging.prune_current_installation_staging()
     uv, wheel, resolved = _resolve_channel_target(installation, receipt)
     decision = updates.channel_decision(installation, receipt, wheel)
     if decision == updates.DECISION_DOWNGRADE and not allow_downgrade:
         return {
-            "ok": True,
-            "upgraded": False,
+            **_current_wheel_result(services, resolved=resolved),
             "declinedDowngrade": True,
             "reason": (
                 f"track {wheel.track} offers {wheel.version}, older than the installed "
                 f"{installation.version}; refusing to move backwards "
                 "(mobe daemon upgrade --allow-downgrade installs it)"
             ),
-            **resolved,
-            "restartRequired": False,
-            "restart": _no_restart("upgrade was a no-op; restart not needed"),
         }
     if decision == updates.DECISION_CURRENT and not force:
-        return {
-            "ok": True,
-            "upgraded": False,
-            "reason": "already at the track's wheel",
-            **resolved,
-            "restartRequired": False,
-            "restart": _no_restart("upgrade was a no-op; restart not needed"),
-        }
+        return _current_wheel_result(services, resolved=resolved)
     changed = decision != updates.DECISION_CURRENT or receipt.wheel_sha256 != wheel.sha256
     before = (
         services._running_daemon_before_upgrade(installation.version or "unknown")
@@ -304,20 +456,27 @@ def _perform_upgrade(
         "output": completed.stdout.strip(),
     }
     if not changed:
-        result.update(
-            {
-                "restartRequired": False,
-                "restart": _no_restart("reinstalled the same wheel; restart not needed"),
-            }
-        )
-        return result
+        current = _current_wheel_result(services, resolved=resolved)
+        del current["reason"]
+        return {**current, **result}
     if before is None:
+        silent = _restart_state(None, None, installed_version) == "unverified"
         result.update(
             {
-                "restartRequired": False,
-                "restart": _no_restart("daemon was not running; restart skipped"),
+                "restartRequired": silent,
+                "restart": _no_restart(
+                    "background service did not respond; a restart is recommended"
+                    if silent
+                    else "daemon was not running; restart skipped"
+                ),
             }
         )
+        if silent:
+            result.update(
+                restartHint="mobe daemon restart",
+                daemonVersionUnreadable=True,
+                daemonUnreachable=True,
+            )
         return result
     if awaiting_confirmation:
         pending = {
@@ -348,6 +507,7 @@ def _perform_upgrade(
         result.update(
             {
                 "restartRequired": True,
+                "restartHint": "mobe daemon restart",
                 "restart": {
                     **_no_restart("restart disabled by --no-restart"),
                     "before": before,
