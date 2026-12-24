@@ -167,16 +167,24 @@ def _registered(app, author):
     return agent is not None and agent.uri == author and (agent.owner, agent.machine, agent.agent_id) == address
 
 
+def _entry_agent(app, author):
+    """The Agent a named member writes for: only the current entry member of its cell has one."""
+    cell = app._terminal_member_cell(author)
+    if cell is not None:
+        return cell[0].uri if cell[1] == cell[2] else None
+    scope = app._entry_reply_scope(author)
+    return scope[0] if scope is not None else None
+
+
 def agent_author(app, caller):
     author = caller.sender
     address = parse_agent_uri(author)
     if caller.via not in ("session", "daemon") or caller.on_behalf_of is not None or address is None:
         raise app._sender_not_authenticated(author)
     if member_actor_parts(address[2]) is not None:
-        scope = app._entry_reply_scope(author) if caller.via == "session" else None
-        if scope is None:
-            raise app._sender_not_authenticated(author)
-        author = scope[0]
+        author = _entry_agent(app, author) if caller.via == "session" else None
+        if author is None:
+            raise app._sender_not_authenticated(caller.sender)
     if not _registered(app, author):
         raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "a registered Agent ID is required")
     return author

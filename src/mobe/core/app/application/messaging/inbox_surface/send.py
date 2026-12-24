@@ -424,11 +424,15 @@ class _MessageSendMixin(_SendReceiptsMixin):
                     )
         direct_pins = {}
         if agent_direct:
-            from ..direct_users.peer import recipient_pin
+            from ..direct_users.peer import agent_author, recipient_pin
 
             for target in user_targets:
                 if target != local_target:
                     direct_pins[target] = recipient_pin(self, target, agent=source)
+            if source != caller.sender:
+                self._fence_live_principal_session(caller.subject, params)
+                if agent_author(self, caller) != source:
+                    raise self._sender_not_authenticated(caller.sender)
         elif user_targets and source.startswith("user:"):
             from ..direct_users.peer import recipient_pin
 
