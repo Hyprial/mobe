@@ -69,6 +69,7 @@ def test_upgrade_no_restart_is_an_explicit_escape_hatch(
     payload = json.loads(result.stdout)
     assert payload["upgraded"] is True
     assert payload["restartRequired"] is True
+    assert payload["restartHint"] == "mobe daemon restart"
     assert payload["restart"] == {
         "attempted": False,
         "restarted": False,

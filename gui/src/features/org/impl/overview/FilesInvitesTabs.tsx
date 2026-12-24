@@ -5,6 +5,7 @@
  *   are not drawn; a member reads that only owners can invite.
  */
 import { Button, ErrorState, ListRow } from '../../../../components/primitives';
+import { InviteCard } from '../dialogs/InviteDialog';
 import type { InviteModel, SpaceRow } from './org-overview-view-model';
 
 export function FilesTab({ spaces, failed, onRefresh }: {
@@ -35,18 +36,18 @@ export function FilesTab({ spaces, failed, onRefresh }: {
   );
 }
 
-export function InvitesTab({ invite, onGenerate, onManageRequests }: {
+export function InvitesTab({ invite, orgId, orgName, onManageRequests }: {
   readonly invite: InviteModel;
-  readonly onGenerate?: () => void;
+  readonly orgId: string;
+  readonly orgName: string;
   readonly onManageRequests?: () => void;
 }) {
-  if (invite === 'owner-only' || !onGenerate) {
+  if (invite !== 'owner') {
     return <p className="org-overview__empty">只有所有者可以邀请成员</p>;
   }
   return (
     <div className="org-overview__invite">
-      <p className="org-overview__hint">单人邀请链接只能使用一次，请私发给受邀人。</p>
-      <Button variant="primary" onClick={onGenerate}>生成邀请链接</Button>
+      <InviteCard orgId={orgId} orgName={orgName} />
       {onManageRequests ? (
         <>
           <p className="org-overview__hint">多人申请时，开启「接受申请」，把同一个组织地址发给受邀人。通过核验后自动加入。</p>
