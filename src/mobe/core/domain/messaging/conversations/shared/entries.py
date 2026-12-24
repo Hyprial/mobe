@@ -4,6 +4,17 @@
 #   label and is the only entry whose value its writer replaces.
 # - A key is derived from author, writing device and operation ID, so a repeated
 #   call finds its own entry again instead of adding a second one.
+# - A message carries ``writer``, a token of the device that wrote it and this
+#   file, and ``n``, its number among that writer's messages here: 1, 2, 3 and
+#   so on, whoever the author is.  A repeated operation keeps its first number.
+#   They let a reader store "handled up to n of each writer".  Accepted cost: a
+#   device restored from an old backup may give a number a second time.
+# - A mark carries the last ``MARK_OPERATIONS`` operations that set it, as
+#   digests, so that repeating an old one is recognised without the local index
+#   (``index``) and does not undo a newer one.  Not recognised once the index is
+#   lost as well: an operation with that many newer ones on the same mark, or
+#   one whose value lost against another device of the same person.  Such a
+#   repeat sets the mark again.
 # - ``at`` is the sender's clock in milliseconds.  It orders the history, never
 #   what is new on this device (``index``).
 # - An entry this version cannot read is ``Unknown``: it is shown as such and
@@ -27,6 +38,7 @@ RECALL = "recall"
 MARK = "mark"
 OVERLAYS = (EDIT, RECALL, MARK)
 MAX_AT = 2**53
+MARK_OPERATIONS = 20
 OWN = "entry"
 
 
@@ -90,14 +102,24 @@ def entry_key(kind: str, *parts: str) -> str:
     return f"{kind}." + base64.b32encode(digest).decode("ascii").lower()
 
 
+def token(*parts: str) -> str:
+    """A short stable name for the parts that does not show them."""
+
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:24]
+
+
 def encode(fields: Mapping[str, Any]) -> str:
     return json.dumps(fields, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
 
 def same_content(first: Mapping[str, Any], second: Mapping[str, Any]) -> bool:
-    """Whether two entries say the same, whenever each was written."""
+    """Whether two entries say the same, whenever each was written and numbered."""
 
-    return {**first, "at": 0} == {**second, "at": 0}
+    return {**first, "at": 0, "n": 0} == {**second, "at": 0, "n": 0}
+
+
+def _number(value: object) -> bool:
+    return type(value) is int and 0 < value < MAX_AT
 
 
 def _text(value: object) -> bool:
@@ -105,13 +127,14 @@ def _text(value: object) -> bool:
 
 
 _FIELDS = {
-    MESSAGE: lambda f: _text(f.get("text"))
+    MESSAGE: lambda f: _text(f.get("text")) and _text(f.get("writer")) and _number(f.get("n"))
     and all(f.get(name) is None or _text(f[name]) for name in ("replyTo", "to"))
     and isinstance(f.get("mentions", []), list)
     and all(_text(item) for item in f.get("mentions", [])),
     EDIT: lambda f: _text(f.get("target")) and _text(f.get("text")),
     RECALL: lambda f: _text(f.get("target")) and type(f.get("recalled")) is bool,
-    MARK: lambda f: _text(f.get("target")) and _text(f.get("label")) and type(f.get("on")) is bool,
+    MARK: lambda f: _text(f.get("target")) and _text(f.get("label")) and type(f.get("on")) is bool
+    and isinstance(f.get("operations"), list) and all(_text(item) for item in f["operations"]),
 }
 
 

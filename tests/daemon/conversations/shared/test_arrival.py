@@ -208,9 +208,7 @@ def test_a_position_of_a_lost_index_is_refused_and_nothing_is_skipped(devices) -
     mac.talk.send(ANN, BOB, "one", operation="1")
     mac.talk.send(ANN, BOB, "two", operation="2")
     position = mac.talk.updates(BOB)[1].position
-    mac._close()
-    (mac.path / "mac.sqlite3").unlink()
-    mac._start()
+    mac.lose_index()
     with pytest.raises(NotFound):
         mac.talk.done(BOB, position, operation="1")
     assert take(mac, BOB) == ["one", "two"]

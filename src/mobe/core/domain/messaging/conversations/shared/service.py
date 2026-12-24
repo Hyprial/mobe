@@ -11,10 +11,22 @@
 #   entry itself is the record of its operation, also after a crash, and two
 #   devices that were offline never write the same key: a chosen ID used on both
 #   gives two entries, and the merge keeps both.  ``done`` and ``mark`` leave no
-#   such entry; theirs are in the ``operations`` table.
+#   such entry; theirs are in the ``operations`` table, and a mark carries its
+#   latest ones in the file too (``entries``).
+# - Writes run one at a time (``_write``): the check of the operation, the number
+#   of a message, the save and the record are one step.  The lock is held while
+#   the store writes, and the store returns only after its notifications ran.
+#   A watch callback may therefore read but not write; trying is an error at
+#   once instead of a wait that never ends.
+# - The next number of a message is taken from the file: the index is compared
+#   with it before the first write of a process.  From then on the last number
+#   saved is remembered, so a failed index does not stop writing; it moves only
+#   when a write is saved, so a failed one leaves no gap.
 # - New content is told to watchers only after its arrival is recorded on disk
 #   (``index``).  When recording fails, the next comparison records it and tells
-#   them then.
+#   them then.  Whoever records an entry tells of it, so each is told once; a
+#   mark that is set again has its entry already and is told from the store's
+#   own notice.
 # - An Agent address names a device.  Only the reader at that address has the
 #   message to handle; the same Agent elsewhere just stores the conversation.
 # - Transitional: a conversation may also be named by its old ``c.`` id, which
@@ -23,15 +35,15 @@
 #   every private message; a missing row is added when the file is compared.
 #   ``_shared_id``, ``_link`` and ``old_ids`` go away once the page uses the
 #   shared ID.  Neither the authority nor an old id is put into an error.
-# - No lock is held while the store writes: its notifications come back on
-#   another thread before the write returns.
+# - ``_lock`` is never held while the store writes: its notifications need it, on
+#   another thread, before the write returns.
 """The conversation interface: nine verbs over conversation files."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
-import hashlib
 from pathlib import Path
 import sqlite3
 import threading
@@ -122,6 +134,9 @@ class Conversations:
         self._clock_ms = clock_ms
         self._files = ConversationFiles(placement, self._changed)
         self._lock = threading.Lock()
+        self._write = threading.Lock()
+        self._telling = threading.local()
+        self._numbers: dict[str, int] = {}
         self._changes: dict[str, int] = {}
         self._compared: dict[str, int] = {}
         self._ends: dict[str, frozenset[str]] = {}
@@ -134,7 +149,7 @@ class Conversations:
     ) -> Written:
         """Add a message to a conversation; ``to`` is an address or a conversation ID."""
 
-        with storage_failures():
+        with self._writing():
             name = self._name(sender, to)
             fields: dict[str, Any] = {"kind": stored.MESSAGE, "text": _nonempty(text, "text")}
             if not is_group_id_segment(name):
@@ -151,34 +166,37 @@ class Conversations:
     def edit(self, author: str, message: str, text: str, *, operation: str) -> Written:
         """Replace the text of the author's own message; every version is kept."""
 
-        with storage_failures():
+        with self._writing():
             fields = {"kind": stored.EDIT, "target": message, "text": _nonempty(text, "text")}
             return self._change_own(author, message, fields, operation)
 
     def recall(self, author: str, message: str, *, operation: str, recalled: bool = True) -> Written:
         """Take back the author's own message, or with ``recalled=False`` restore it."""
 
-        with storage_failures():
+        with self._writing():
             fields = {"kind": stored.RECALL, "target": message, "recalled": bool(recalled)}
             return self._change_own(author, message, fields, operation)
 
     def mark(self, person: str, message: str, label: str, on: bool = True, *, operation: str) -> Written:
         """Set or clear a like or label of this person on a message."""
 
-        with storage_failures():
+        with self._writing():
             name, entry = self._reach(person, message)
-            who, _ = endpoint_key(person), _nonempty(label, "label")
-            key = stored.entry_key(stored.MARK, who, entry.key, label)
-            fields = {
-                "kind": stored.MARK, "target": entry.key, "label": label, "on": bool(on), "operation": operation,
-            }
-            known, content = self._operation(person, name, fields, operation)
-            before = None if known else self._entries(name, (key,)).get(key)
+            key = stored.entry_key(stored.MARK, endpoint_key(person), entry.key, _nonempty(label, "label"))
+            before = self._entries(name, (key,)).get(key)
+            earlier: list[str] = []
             if before is not None and before.kind == stored.MARK:
-                known = self._keep_mark_operation(person, name, before, operation, content)
-            if not known:
-                self._put(name, key, {**fields, "by": person, "at": self._after(before)}, replace=True)
-                self._remember(self._scope(person, operation), content)
+                self._index.adopt(before)
+                earlier = before.fields["operations"]
+            said = stored.token("mark", name, entry.key, label, str(bool(on)))
+            if not self._known(person, operation, said):
+                self._put(name, key, {
+                    "kind": stored.MARK, "target": entry.key, "label": label, "on": bool(on),
+                    "operations": [
+                        *earlier, f"{self._operation_id(person, operation)}.{said}",
+                    ][-stored.MARK_OPERATIONS:],
+                    "by": person, "at": self._after(before),
+                }, replace=True)
             return Written(entry.key, name)
 
     def history(
@@ -202,13 +220,18 @@ class Conversations:
             return tuple(self._folded(name, keys))
 
     def find(self, reader: str, id: str) -> Found:
-        """One message by its ID, or by the operation ID the reader sent or changed it with here."""
+        """One message by its ID, or by an operation ID the reader used for it on this device.
+
+        That is the ID of a ``send``, ``edit``, ``recall`` or ``mark``.  A
+        ``done`` belongs to a position, not to a message: its ID is not found.
+        """
 
         with storage_failures():
             try:
                 name, entry = self._reach(reader, id)
             except NotFound:
-                name, entry = self._reach(reader, self._own_key(reader, id))
+                marked = self._index.operation(self._operation_id(reader, id))
+                name, entry = self._reach(reader, (marked and marked[1]) or self._own_key(reader, id))
             replies = self._index.replies(name, entry.key)
             keys = [entry.key, *replies, *([entry.target] if entry.target else [])]
             shown = {item.id: item for item in self._folded(name, keys) if isinstance(item, Message)}
@@ -257,22 +280,23 @@ class Conversations:
     def done(self, reader: str, position: str, *, operation: str) -> Written:
         """The reader has processed its conversation up to this position; it never moves back."""
 
-        with storage_failures():
-            fields = {"kind": "done", "position": _nonempty(position, "position")}
-            known, content = self._operation(reader, "", fields, operation)
+        with self._writing():
+            said = stored.token("done", _nonempty(position, "position"))
+            known = self._known(reader, operation, said)
             place = self._index.place(position)
             if place is None:
                 raise NotFound("this device did not give out that position")
             name, key = place
             if not known:
                 self._name(reader, name)
-                self._index.advance(reader, position, self._scope(reader, operation), content)
+                self._index.advance(reader, position, self._operation_id(reader, operation), said)
             return Written(key, name)
 
     def watch(self, callback: Callable[[str], None]) -> Watch:
         """Call back with the conversation ID after each recorded change.
 
-        The callback runs on the store's thread and must return quickly.
+        The callback runs on the store's thread and must return quickly.  It may
+        read; it must not write or wait for a write, which raises RuntimeError.
         """
 
         with storage_failures():
@@ -403,33 +427,32 @@ class Conversations:
         self._add(author, name, fields, operation, last=(earlier or [entry])[-1])
         return Written(message, name)
 
-    def _keep_mark_operation(
-        self, person: str, name: str, before: Entry, operation: str, content: str
-    ) -> bool:
-        """Record the operation a mark was last set with; True when it is this one."""
-
-        fields = {field: value for field, value in before.fields.items() if field not in ("at", "by")}
-        previous = fields.get("operation")
-        if not isinstance(previous, str):
-            return False
-        scope, earlier = self._fingerprint(person, name, fields, previous)
-        if previous == operation and earlier != content:
-            raise InvalidContent("the operation ID was used for other content")
-        self._index.remember(scope, earlier)
-        return previous == operation
-
     def _add(
         self, by: str, name: str, fields: dict[str, Any], operation: str, *, last: Entry | None = None
     ) -> Written:
         """Save one new entry under the key of its author and operation."""
 
         key = self._own_key(by, _nonempty(operation, "operation"))
-        if self._index.operation(self._scope(by, operation)) or self._index.locate(key) not in (None, name):
+        if self._index.operation(self._operation_id(by, operation)) or self._index.locate(key) not in (None, name):
             raise InvalidContent("the operation ID was used for other content")
-        self._put(name, key, {**fields, "by": by, "at": self._after(last)})
+        fields = {**fields, "by": by, "at": self._after(last)}
+        if fields["kind"] == stored.MESSAGE:
+            writer = stored.token("writer", self._device, name)
+            fields.update(writer=writer, n=self._last_number(name, writer) + 1)
+        if self._put(name, key, fields) and fields["kind"] == stored.MESSAGE:
+            self._numbers[name] = fields["n"]
         return Written(key, name)
 
-    def _put(self, name: str, key: str, fields: dict[str, Any], *, replace: bool = False) -> None:
+    def _last_number(self, name: str, writer: str) -> int:
+        """The number of this device's last message in the file, 0 before the first."""
+
+        if name not in self._numbers:
+            self._compare(name)
+        return max(self._numbers.get(name, 0), self._index.last_number(name, writer))
+
+    def _put(self, name: str, key: str, fields: dict[str, Any], *, replace: bool = False) -> bool:
+        """Save one entry; False when this device had saved the same before."""
+
         value = stored.encode(fields)
         try:
             size = len(value.encode())
@@ -441,12 +464,16 @@ class Conversations:
             self._files.put(name, key, value, replace=replace)
         except StorageError as error:
             if error.details.get("reason") != "entry-exists":
+                self._numbers.pop(name, None)
+                self._stale(name)
                 raise
             there = self._entries(name, (key,)).get(key)
             if there is None or not stored.same_content(there.fields, fields):
                 raise InvalidContent("the operation ID was used for other content") from error
-            return
-        self._arrived(name, {key: value})
+            return False
+        if self._arrived(name, {key: value}):
+            self._tell(name)
+        return True
 
     def _after(self, last: Entry | None) -> int:
         """Now, or just after the entry this one follows when its clock was ahead."""
@@ -457,33 +484,27 @@ class Conversations:
     def _own_key(self, by: str, operation: str) -> str:
         return stored.entry_key(stored.OWN, endpoint_key(by), self._device, operation)
 
-    def _scope(self, by: str, operation: str) -> str:
-        return f"{endpoint_key(by)}\0{operation}"
+    def _operation_id(self, by: str, operation: str) -> str:
+        """The record name of a ``done`` or ``mark`` of this device."""
 
-    def _fingerprint(
-        self, by: str, name: str, fields: Mapping[str, Any], operation: str
-    ) -> tuple[str, str]:
-        """The record of an operation: whose it is, and a digest of what it said."""
+        return stored.token("operation", endpoint_key(by), self._device, operation)
 
-        content = f"{name}\0{stored.encode(fields)}".encode("utf-8", "surrogatepass")
-        return self._scope(by, operation), hashlib.sha256(content).hexdigest()
-
-    def _operation(
-        self, by: str, name: str, fields: Mapping[str, Any], operation: str
-    ) -> tuple[bool, str]:
+    def _known(self, by: str, operation: str, said: str) -> bool:
         """Whether a ``done`` or ``mark`` is finished; other content under its ID is refused."""
 
-        scope, content = self._fingerprint(by, name, fields, _nonempty(operation, "operation"))
-        earlier = self._index.operation(scope)
-        if self._index.locate(self._own_key(by, operation)) is not None or earlier not in (None, content):
+        earlier = self._index.operation(self._operation_id(by, _nonempty(operation, "operation")))
+        if self._index.locate(self._own_key(by, operation)) is not None or (earlier and earlier[0] != said):
             raise InvalidContent("the operation ID was used for other content")
-        return earlier is not None, content
+        return earlier is not None
 
-    def _remember(self, scope: str, content: str) -> None:
-        try:
-            self._index.remember(scope, content)
-        except sqlite3.Error:
-            pass
+    @contextmanager
+    def _writing(self) -> Iterator[None]:
+        """One write at a time, from the check of its operation to its record."""
+
+        if getattr(self._telling, "depth", 0):
+            raise RuntimeError("a watch callback must not write to a conversation")
+        with self._write, storage_failures():
+            yield
 
     def _compare(self, name: str) -> bool:
         """Record every entry of the file; looks at all keys once, at values only when new."""
@@ -492,27 +513,27 @@ class Conversations:
         if self._compared.get(name) == change:
             return True
         keys = self._files.keys(name)
-        missing = self._index.missing(name, keys)
-        if missing:
-            self._index.add(name, self._entries(name, missing).values())
+        added: list[str] = []
+        if missing := self._index.missing(name, keys):
+            added = self._index.add(name, self._entries(name, missing).values())
         self._link(name, self._index.ends(name))
         if keys:
             self._compared[name] = change
-        if missing:
+        if added:
             self._tell(name)
         return bool(keys)
 
-    def _arrived(self, name: str, values: Mapping[str, str]) -> bool:
-        """Record saved entries; when that fails the next comparison does it."""
+    def _arrived(self, name: str, values: Mapping[str, str]) -> list[str]:
+        """Record saved entries, return the new ones; when it fails the next comparison does it."""
 
         entries = [stored.decode(key, raw) for key, raw in values.items()]
         try:
-            self._index.add(name, entries)
+            added = self._index.add(name, entries)
         except sqlite3.Error:
             self._stale(name)
-            return False
+            return []
         self._link(name, [(entry.by, entry.fields.get("to")) for entry in entries if entry.kind == stored.MESSAGE])
-        return True
+        return added
 
     def _stale(self, name: str) -> None:
         with self._lock:
@@ -525,17 +546,25 @@ class Conversations:
             if keys is None:
                 self._stale(name)
                 self._compare(name)
-            elif self._arrived(name, self._files.read(name, keys)):
-                self._tell(name)
+            else:
+                values = self._files.read(name, keys)
+                if self._arrived(name, values) or any(
+                    stored.decode(key, raw).kind == stored.MARK for key, raw in values.items()
+                ):
+                    self._tell(name)
         except Exception:
             self._stale(name)
 
     def _tell(self, name: str) -> None:
-        for callback in tuple(self._watches.values()):
-            try:
-                callback(name)
-            except Exception:
-                continue
+        self._telling.depth = getattr(self._telling, "depth", 0) + 1
+        try:
+            for callback in tuple(self._watches.values()):
+                try:
+                    callback(name)
+                except Exception:
+                    continue
+        finally:
+            self._telling.depth -= 1
 
 
 def _is_pair(name: str, first: str, second: str) -> bool:

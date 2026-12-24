@@ -35,21 +35,23 @@ import sqlite3
 import threading
 
 from mobe.core.domain.messaging.conversations.ids import endpoint_key
-from mobe.core.domain.messaging.conversations.shared.entries import MESSAGE, OVERLAYS, Entry
+from mobe.core.domain.messaging.conversations.shared.entries import MARK, MESSAGE, OVERLAYS, Entry
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS entries (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, mark TEXT NOT NULL,
     file TEXT NOT NULL, key TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL,
     author TEXT NOT NULL, author_key TEXT NOT NULL, peer TEXT, target TEXT, mentions TEXT NOT NULL,
+    writer TEXT, n INTEGER,
     UNIQUE (file, key));
 CREATE INDEX IF NOT EXISTS entries_key ON entries(key);
 CREATE INDEX IF NOT EXISTS entries_time ON entries(file, at, key);
 CREATE INDEX IF NOT EXISTS entries_target ON entries(file, target) WHERE target IS NOT NULL;
+CREATE INDEX IF NOT EXISTS entries_writer ON entries(file, writer, n) WHERE writer IS NOT NULL;
 CREATE TABLE IF NOT EXISTS positions (
     reader TEXT NOT NULL, file TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (reader, file));
 CREATE TABLE IF NOT EXISTS old_ids (old TEXT PRIMARY KEY, file TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, content TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, content TEXT NOT NULL, message TEXT);
 """
 _OVERLAY = "({})".format(", ".join(f"'{kind}'" for kind in OVERLAYS))
 
@@ -92,25 +94,50 @@ class ArrivalIndex:
         known = {key for (key,) in self._rows("SELECT key FROM entries WHERE file = ?", (file,))}
         return [key for key in keys if key not in known]
 
-    def add(self, file: str, entries: Iterable[Entry]) -> None:
-        """Give each entry not seen before the next place in the order.
+    def add(self, file: str, entries: Iterable[Entry]) -> list[str]:
+        """Give each entry not seen before the next place; return the keys that got one.
 
-        Entries found at the same moment take their places by message time.
+        Entries found at the same moment take their places by message time.  The
+        operations a mark carries are recorded with it.
         """
 
-        rows = [
-            (
-                secrets.token_hex(8), file, entry.key, entry.kind, entry.at, entry.by, endpoint_key(entry.by),
-                entry.fields.get("to") if entry.kind == MESSAGE else None, entry.target,
-                "\n".join(entry.fields.get("mentions", ())) if entry.kind == MESSAGE else "",
-            )
-            for entry in sorted(entries, key=lambda entry: (entry.at, entry.key))
-        ]
+        ordered = sorted(entries, key=lambda entry: (entry.at, entry.key))
+        added: list[str] = []
         with self._transaction() as db:
-            db.executemany(
-                "INSERT INTO entries(mark, file, key, kind, at, author, author_key, peer, target, mentions) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(file, key) DO NOTHING", rows,
-            )
+            for entry in ordered:
+                message = entry.kind == MESSAGE
+                found = db.execute(
+                    "INSERT INTO entries"
+                    "(mark, file, key, kind, at, author, author_key, peer, target, mentions, writer, n) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(file, key) DO NOTHING",
+                    (
+                        secrets.token_hex(8), file, entry.key, entry.kind, entry.at, entry.by,
+                        endpoint_key(entry.by), entry.fields.get("to") if message else None, entry.target,
+                        "\n".join(entry.fields.get("mentions", ())) if message else "",
+                        entry.fields["writer"] if message else None, entry.fields["n"] if message else None,
+                    ),
+                )
+                if found.rowcount == 1:
+                    added.append(entry.key)
+                if entry.kind == MARK:
+                    self._adopt(db, entry)
+        return added
+
+    def adopt(self, mark: Entry) -> None:
+        """Record the operations a mark in the file was set with."""
+
+        with self._transaction() as db:
+            self._adopt(db, mark)
+
+    def _adopt(self, db: sqlite3.Connection, mark: Entry) -> None:
+        for item in mark.fields["operations"]:
+            operation, _, content = item.partition(".")
+            db.execute("INSERT OR IGNORE INTO operations VALUES (?, ?, ?)", (operation, content, mark.target))
+
+    def last_number(self, file: str, writer: str) -> int:
+        """The highest number this writer gave a message of the file, or 0."""
+
+        return self._rows("SELECT COALESCE(MAX(n), 0) FROM entries WHERE file = ? AND writer = ?", (file, writer))[0][0]
 
     def ends(self, file: str) -> list[tuple[str, str]]:
         """The two ends each message of a private conversation names."""
@@ -211,17 +238,13 @@ class ArrivalIndex:
                 "ON CONFLICT(reader, file) DO UPDATE SET seq = MAX(seq, excluded.seq)",
                 (endpoint_key(reader), seq),
             )
-            db.execute("INSERT OR IGNORE INTO operations VALUES (?, ?)", (operation, content))
+            db.execute("INSERT OR IGNORE INTO operations VALUES (?, ?, NULL)", (operation, content))
 
-    def operation(self, operation: str) -> str | None:
-        """The content an operation was used for, or None."""
+    def operation(self, operation: str) -> tuple[str, str | None] | None:
+        """What a ``done`` or ``mark`` said and the message it marked, or None."""
 
-        found = self._rows("SELECT content FROM operations WHERE id = ?", (operation,))
-        return found[0][0] if found else None
-
-    def remember(self, operation: str, content: str) -> None:
-        with self._transaction() as db:
-            db.execute("INSERT OR IGNORE INTO operations VALUES (?, ?)", (operation, content))
+        found = self._rows("SELECT content, message FROM operations WHERE id = ?", (operation,))
+        return found[0] if found else None
 
     def close(self) -> None:
         with self._lock:

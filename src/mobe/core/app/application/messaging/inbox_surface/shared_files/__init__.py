@@ -118,10 +118,7 @@ def history_from_file(app: Any, params: JsonObject, participant: str, document: 
             shared = newest[0].conversation if newest else None
             break
         else:
-            raise DaemonRequestError(
-                ipc_errors.CONVERSATION_NOT_MEMBER, "the caller is not in this conversation",
-                {"conversationId": document},
-            )
+            raise DaemonRequestError(ipc_errors.CONVERSATION_NOT_MEMBER, "the caller is not in this conversation")
     if shared is None:
         return None
 

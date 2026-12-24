@@ -89,7 +89,7 @@ def test_history_keeps_its_answers_for_strangers_and_unknown_ids(booted) -> None
     sent = say(booted, FRIEND, "private", "k1")
     with pytest.raises(DaemonRequestError) as refused:
         handle(booted, "conversations.history", "alpha", conversationId=cell(booted, sent, BOUND_TARGET, FRIEND))
-    assert refused.value.code == "CONVERSATION_NOT_MEMBER"
+    assert (refused.value.code, refused.value.data) == ("CONVERSATION_NOT_MEMBER", None)
     unknown = cell(booted, sent, BOUND_TARGET, alpha)
     assert shared_files.history_from_file(booted.app, {}, BOUND_TARGET, unknown) is None
 

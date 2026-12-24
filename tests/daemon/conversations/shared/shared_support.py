@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -58,6 +59,19 @@ class Device:
         self.node = clone_node(before, self.space, before.author, before.node_id)
         before.close()
         self._start()
+
+    def lose_index(self) -> None:
+        """Start again without the local index; the files stay."""
+
+        self._close()
+        (self.path / f"{self.name}.sqlite3").unlink()
+        self._start()
+
+    def stored(self, conversation: str) -> list[dict[str, Any]]:
+        """Every entry of the file as it is written."""
+
+        fs, path = self.node.fs, self.file(conversation)
+        return [json.loads(raw) for raw in fs.read_entries(self.space, path, fs.entry_keys(self.space, path)).values()]
 
     def file(self, conversation: str) -> str:
         return f"conversations/{conversation}.conversation"

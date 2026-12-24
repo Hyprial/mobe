@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import sqlite3
+import threading
 
 import pytest
 
@@ -19,6 +20,7 @@ from mobe.core.domain.messaging.conversations.interface import (
 from mobe.core.domain.messaging.conversations.keys import direct_key
 from mobe.core.domain.messaging.conversations.read import row_conversation
 from mobe.core.domain.messaging.conversations.record.contracts import conversation_cell_id
+from mobe.core.domain.messaging.conversations.shared import entries
 from mobe.core.domain.messaging.conversations.shared.index import ArrivalIndex
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 from tests.daemon.conversations.shared.shared_support import ANN, BOB, GROUP, HELPER, Device, texts
@@ -113,27 +115,65 @@ def test_every_write_counts_once_per_operation(device) -> None:
 
 def test_operations_hold_without_the_local_index(device) -> None:
     sent = device.talk.send(ANN, BOB, "hello", operation="send")
-    device._close()
-    (device.path / "mac.sqlite3").unlink()
-    device._start()
+    device.lose_index()
     assert device.talk.send(ANN, BOB, "hello", operation="send") == sent
     with pytest.raises(InvalidContent):
         device.talk.send(ANN, BOB, "other", operation="send")
     assert texts(device.talk.history(ANN, BOB)) == ["hello"]
 
 
-def test_a_repeated_mark_does_not_undo_a_later_one(device) -> None:
+@pytest.mark.parametrize("lost", [False, True])
+def test_a_repeated_mark_does_not_undo_a_later_one(device, lost) -> None:
     sent = device.talk.send(ANN, BOB, "hello", operation="1")
-    remember = device.talk._remember
-    device.talk._remember = lambda scope, content: None
     device.talk.mark(BOB, sent.id, "like", operation="on")
-    device.talk._remember = remember
     device.talk.mark(BOB, sent.id, "like", False, operation="off")
+    if lost:
+        device.lose_index()
     device.talk.mark(BOB, sent.id, "like", operation="on")
     assert device.talk.find(ANN, sent.id).message.marks == ()
+    with pytest.raises(InvalidContent):
+        device.talk.mark(BOB, sent.id, "like", operation="off")
     device.talk.mark(BOB, sent.id, "like", operation="on again")
     device.talk.mark(ANN, sent.id, "todo", operation="todo")
     assert device.talk.find(ANN, sent.id).message.marks == (("like", BOB), ("todo", ANN))
+
+
+def test_a_mark_carries_a_bounded_number_of_operations(device) -> None:
+    sent = device.talk.send(ANN, BOB, "hello", operation="1")
+    for index in range(entries.MARK_OPERATIONS + 5):
+        device.talk.mark(BOB, sent.id, "like", index % 2 == 0, operation=f"m{index}")
+    stored = [entry for entry in device.stored(sent.conversation) if entry["kind"] == "mark"]
+    assert [len(entry["operations"]) for entry in stored] == [entries.MARK_OPERATIONS]
+    device.lose_index()
+    device.talk.mark(BOB, sent.id, "like", False, operation="m5")
+    assert device.talk.find(ANN, sent.id).message.marks == (("like", BOB),)
+
+
+def test_one_operation_used_by_two_threads_at_once_is_saved_once(device, monkeypatch) -> None:
+    device.talk.send(ANN, BOB, "earlier", operation="0")
+    device.talk.send(ANN, HELPER, "earlier", operation="00")
+    ready, outcomes = threading.Barrier(2), []
+    put = device.talk._files.put
+
+    def slow(*arguments, **options) -> None:
+        threading.Event().wait(0.1)
+        put(*arguments, **options)
+
+    monkeypatch.setattr(device.talk._files, "put", slow)
+
+    def send(to: str) -> None:
+        ready.wait(10)
+        try:
+            outcomes.append(device.talk.send(ANN, to, "hello", operation="same").state)
+        except InvalidContent:
+            outcomes.append("refused")
+
+    threads = [threading.Thread(target=send, args=(to,), daemon=True) for to in (BOB, HELPER)]
+    [thread.start() for thread in threads]
+    [thread.join(30) for thread in threads]
+    assert sorted(outcomes) == ["refused", "saved"]
+    assert sorted(texts(device.talk.history(ANN, BOB)) + texts(device.talk.history(ANN, HELPER))) == [
+        "earlier", "earlier", "hello"]
 
 
 def test_bad_content_is_refused_and_saves_nothing(device) -> None:
@@ -183,6 +223,14 @@ def test_find_by_message_or_operation(device) -> None:
     assert device.talk.find(ANN, answer.id).reply_to.id == sent.id
     with pytest.raises(NotFound):
         device.talk.find(BOB, "ask")
+    device.talk.mark(BOB, sent.id, "like", operation="mine")
+    device.talk.done(ANN, device.talk.updates(ANN)[0].position, operation="read")
+    for _ in range(2):
+        assert device.talk.find(BOB, "mine").message.id == sent.id
+        for person, operation in ((ANN, "mine"), (ANN, "read")):
+            with pytest.raises(NotFound):
+                device.talk.find(person, operation)
+        device.lose_index()
 
 
 def test_history_pages(device) -> None:
@@ -301,6 +349,7 @@ def test_entries_of_a_later_version_are_kept_and_shown_as_unknown(device) -> Non
     sent = device.talk.send(ANN, BOB, "hello", operation="1")
     odd = {
         "entry.later": '{"kind":"poll","at":1500,"by":"user:u.bob","question":"?"}',
+        "entry.unnumbered": '{"kind":"message","at":1500,"by":"user:u.bob","to":"user:u.ann","text":"x"}',
         "entry.text": "not json", "entry.list": "[1]", "entry.at": '{"kind":"message","at":true}',
         "entry.deep": "[" * 100_000,
     }
@@ -322,26 +371,31 @@ def test_watch_tells_of_every_change_until_closed(device) -> None:
     broken = device.talk.watch(lambda conversation: 1 / 0)
     sent = device.talk.send(ANN, BOB, "hello", operation="1")
     device.talk.mark(BOB, sent.id, "like", operation="1")
-    assert seen == [sent.conversation] * 2
+    device.talk.mark(BOB, sent.id, "like", False, operation="2")
+    assert seen == [sent.conversation] * 3
     watch.close()
     device.talk.send(ANN, BOB, "more", operation="2")
-    assert len(seen) == 2
+    assert len(seen) == 3
     broken.close()
 
 
-def test_a_callback_may_read_and_write(device) -> None:
-    answered: list[str] = []
+def test_a_callback_may_read_but_a_write_is_refused_at_once(device) -> None:
+    seen: list[str] = []
 
     def answer(conversation: str) -> None:
-        for update in device.talk.updates(HELPER):
-            answered.append(update.message.text)
-            device.talk.done(HELPER, update.position, operation=update.message.id)
-            device.talk.send(HELPER, conversation, "got it", operation=update.message.id + "a")
+        seen.extend(texts(device.talk.updates(HELPER)))
+        for write in (
+            lambda: device.talk.send(HELPER, conversation, "got it", operation="answer"),
+            lambda: device.talk.done(HELPER, device.talk.updates(HELPER)[0].position, operation="done"),
+        ):
+            with pytest.raises(RuntimeError, match="must not write"):
+                write()
+            seen.append("refused")
 
     device.talk.watch(answer)
     device.talk.send(ANN, HELPER, "hello", operation="1")
-    assert answered == ["hello"]
-    assert texts(device.talk.updates(ANN)) == ["got it"]
+    assert seen == ["hello", "refused", "refused"]
+    assert device.talk.send(HELPER, ANN, "got it", operation="answer").state == "saved"
 
 
 @pytest.mark.parametrize(("code", "failure"), [
@@ -373,7 +427,6 @@ def test_saved_stays_saved_when_the_index_fails(device, monkeypatch) -> None:
         raise sqlite3.OperationalError("disk I/O error")
 
     monkeypatch.setattr(ArrivalIndex, "add", fail)
-    monkeypatch.setattr(ArrivalIndex, "remember", fail)
     assert device.talk.send(ANN, BOB, "more", operation="2").state == "saved"
     with pytest.raises(Unavailable):
         device.talk.history(ANN, BOB)
