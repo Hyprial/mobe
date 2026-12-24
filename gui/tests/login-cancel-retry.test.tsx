@@ -99,7 +99,8 @@ async function startInviteLogin(join: () => unknown = () => joinResult('group-' 
   };
 }
 
-const QUESTION = `当前账号 ${OWNER}。加入会向组织提供当前账号和设备证明。`;
+const questionFor = (account: string) => `当前账号 ${account}。加入会向组织提供当前账号和设备证明。`;
+const QUESTION = questionFor(OWNER);
 const question = (_text: string, element: Element | null) => element?.tagName === 'SPAN' && element.textContent === QUESTION;
 const OLD_QUESTION = /用此账号加入组织？/;
 const authenticated: AccountActionResult = { status: 'authenticated', owner: OWNER };
@@ -252,7 +253,7 @@ it('asks with the name once the first session had an account without one', async
   expect(screen.queryByRole('button', { name: '加入组织' })).toBeNull();
   await attempt.switch(named());
   await act(async () => {});
-  expect(screen.getByRole('dialog').textContent).toMatch(/当前账号 Named Owner。加入会向组织提供当前账号和设备证明。/);
+  expect(screen.getByRole('dialog').textContent).toContain(questionFor('Named Owner'));
   fireEvent.click(screen.getByRole('button', { name: '加入组织' }));
   await waitFor(() => expect(attempt.joins()).toEqual([JOIN]));
 });
@@ -261,7 +262,7 @@ it('prefers the username to the owner when naming the account for confirmation',
   const attempt = await startInviteLogin();
   await attempt.finish(replaced, signedOut);
   await attempt.switch({ ...ready(OWNER), account: { status: 'authenticated', owner: OWNER, username: 'Display Name' } });
-  expect(screen.getByRole('dialog').textContent).toContain('当前账号 Display Name。加入会向组织提供当前账号和设备证明。');
+  expect(screen.getByRole('dialog').textContent).toContain(questionFor('Display Name'));
   expect(screen.queryByText(question)).toBeNull();
   expect(attempt.joins()).toEqual([]);
 });
@@ -452,6 +453,56 @@ function connectedLoginFixture() {
   const port = createConnectedAccountPort(client as unknown as Pick<GeneratedClient, 'onboarding' | 'auth'>, () => ({ available: true }));
   return { client, port, status };
 }
+
+it('reopens paste after a failed authorization start without an id and joins only the replacement', async () => {
+  const { client, port, status } = connectedLoginFixture();
+  client.auth.login.begin.mockReset().mockImplementationOnce(async () => {
+    client.onboarding.status.mockResolvedValue({ ...status, operations: [loginFixture('111', 'failed')] });
+    throw domainError('IDENTITY_SOURCE_UNAVAILABLE', 'auth.login.begin', 'dispatched');
+  }).mockImplementationOnce(async () => {
+    client.onboarding.status.mockResolvedValue({ ...status, authenticated: true, deviceReady: true, initialized: true, owner: OWNER, phase: 'serving' });
+    return loginFixture('222', 'pending');
+  });
+  client.auth.operation.get.mockResolvedValue({ operation: { ...loginFixture('222', 'authenticated'), owner: OWNER } });
+  const attempt = await startInviteLogin(undefined, { actions: port.actions });
+  await act(async () => {});
+  expect(attempt.inviteLogin.get()).toBeNull();
+  expect(screen.getByText(/未能获取授权页.*未提交加入申请/)).toBeVisible();
+  const input = screen.getByLabelText('邀请码或邀请链接');
+  expect(input).toHaveValue('');
+  expect(client.auth.login.begin).toHaveBeenCalledTimes(1);
+  expect(client.auth.operation.get).not.toHaveBeenCalled();
+  expect(attempt.joins()).toEqual([]);
+  fireEvent.change(input, { target: { value: SECOND_INVITATION } });
+  fireEvent.click(screen.getByRole('button', { name: '登录后加入组织' }));
+  const submit = await screen.findByRole('button', { name: '加入组织' });
+  expect(client.auth.login.begin).toHaveBeenCalledTimes(2);
+  expect(attempt.joins()).toEqual([]);
+  fireEvent.click(submit);
+  await waitFor(() => expect(attempt.joins()).toEqual([{ ...JOIN, params: { link: SECOND_INVITATION } }]));
+});
+
+it.each([
+  ['unknown delivery', 'SUBMIT_OUTCOME_UNKNOWN', [loginFixture('111', 'failed')]],
+  ['ambiguous receipts', 'IDENTITY_SOURCE_UNAVAILABLE', [loginFixture('111', 'failed'), loginFixture('222', 'failed')]],
+  ['unresolved login', 'IDENTITY_SOURCE_UNAVAILABLE', [loginFixture('111', 'failed'), loginFixture('222', 'unknown')]],
+  ['reordered old failure', 'IDENTITY_SOURCE_UNAVAILABLE', [loginFixture('333', 'cancelled'), loginFixture('111', 'failed')]],
+] as const)('does not discard an invitation on %s without an operation id', async (_case, code, operations) => {
+  const { client, port, status } = connectedLoginFixture();
+  if (_case === 'reordered old failure') {
+    client.onboarding.status.mockResolvedValue({ ...status, operations: [loginFixture('111', 'failed'), loginFixture('222', 'cancelled')] });
+  }
+  client.auth.login.begin.mockReset().mockImplementationOnce(async () => {
+    client.onboarding.status.mockResolvedValue({ ...status, operations });
+    throw domainError(code, 'auth.login.begin', code === 'SUBMIT_OUTCOME_UNKNOWN' ? 'unknown' : 'dispatched');
+  });
+  client.auth.operation.get.mockResolvedValue({ operation: loginFixture('222', 'unknown') });
+  const attempt = await startInviteLogin(undefined, { actions: port.actions });
+  await act(async () => {});
+  expect(attempt.inviteLogin.get()?.kind).toBe('login');
+  expect(client.auth.login.begin).toHaveBeenCalledTimes(1);
+  expect(attempt.joins()).toEqual([]);
+});
 
 it.each([true, false])('keeps other login endings distinct from this round (this round ended: %s)', async sameRound => {
   const { client, port, status } = connectedLoginFixture();

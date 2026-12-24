@@ -9,7 +9,7 @@ import type { MethodRefusal } from '../../../client';
 import type { AccountCredentialValues } from '../../../components/forms';
 import type { AuthCancelResult, AuthOpenResult } from '../../../platform/auth';
 
-export type LoginEnding = 'failed' | 'denied' | 'expired' | 'cancelled' | 'stopped';
+export type LoginEnding = 'failed' | 'denied' | 'expired' | 'cancelled' | 'stopped' | 'start-failed';
 
 export type AccountActionResult =
   | { readonly status: 'unauthenticated'; readonly message?: string }
