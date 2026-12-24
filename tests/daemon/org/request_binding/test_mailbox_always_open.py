@@ -755,3 +755,33 @@ def test_waiting_authority_address_follows_the_switch(tmp_path: Path) -> None:
     finally:
         app._org_waiting_authorities = {}
         _close_app(app)
+
+
+def test_a_finished_replacement_is_not_committed_again_when_the_old_mailbox_returns(tmp_path: Path) -> None:
+    state, _mailbox, service = _replacing_state(tmp_path)
+    app = state["app"]
+    try:
+        app.org_request_admission.open_mailbox(state["org"])
+        assert _published(state) == "mbx-replacement-1"
+        assert "replaces" not in read_private_mailbox(app.mobe_home, state["directory"])
+
+        commit_request_policy_set(service, state["org"], None, issuer=app.user_issuer, mailbox_id=MAILBOX_ID)
+
+        assert state["directory"] not in _candidates(app)
+    finally:
+        _close_app(app)
+
+
+def test_backfill_forgets_the_replaced_mailbox_of_a_commit_that_was_interrupted_late(tmp_path: Path) -> None:
+    state, _mailbox, service = _replacing_state(tmp_path)
+    app = state["app"]
+    try:
+        _interrupt_replacement(state, service)
+        commit_request_policy_set(
+            service, state["org"], None, issuer=app.user_issuer, mailbox_id="mbx-replacement-1",
+        )
+
+        assert state["directory"] not in _candidates(app)
+        assert "replaces" not in read_private_mailbox(app.mobe_home, state["directory"])
+    finally:
+        _close_app(app)
