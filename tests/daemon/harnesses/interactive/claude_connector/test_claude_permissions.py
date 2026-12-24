@@ -156,7 +156,7 @@ def trusted(member):
 def own(member):
     workspace = member["agent_home"] / "workspace"
     (workspace / ".git").mkdir(mode=0o700, parents=True)
-    return member | {"cwd": workspace, "mobe_workspace": True}
+    return member | {"cwd": workspace, "workspace_root": workspace, "mobe_workspace": True}
 
 
 def test_trust_is_one_key_in_the_agents_own_config(tmp_path, own):
@@ -247,9 +247,30 @@ def test_a_link_is_followed_once_and_only_under_a_policy(tmp_path, member, permi
     assert server[server.index("--cwd") + 1] == str(folder)
 
 
-def test_a_folder_outside_the_agents_home_is_not_mobes_workspace(tmp_path, member):
-    with pytest.raises(ValueError, match="not made by mobe"):
-        prepare(tmp_path, permissions="ask", mobe_workspace=True, **member)
+@pytest.mark.parametrize("permissions", ["ask", "no-ask-listed", "no-ask-any"])
+def test_only_the_agents_workspace_folder_is_mobes_workspace(tmp_path, own, permissions):
+    root, link = own["cwd"], tmp_path / "link"
+    link.symlink_to(root)
+    beside, below = root.parent / "beside", root / "below"
+    beside.mkdir()
+    below.mkdir()
+    for folder in (root, link):
+        assert prepare(tmp_path, permissions=permissions, **(own | {"cwd": folder})).cwd == root.resolve()
+    for folder in (beside, below, root.parent, tmp_path / "user" / "work"):
+        with pytest.raises(ValueError, match="not made by mobe"):
+            prepare(tmp_path, permissions=permissions, **(own | {"cwd": folder}))
+    with pytest.raises(ValueError, match="needs this agent's workspace folder"):
+        prepare(tmp_path, permissions=permissions, **(own | {"workspace_root": None}))
+
+
+def test_a_workspace_replaced_by_a_link_does_not_vouch_for_its_target(tmp_path, own):
+    root = own["cwd"]
+    (root / ".git").rmdir()
+    root.rmdir()
+    root.symlink_to(tmp_path / "user" / "work")
+    for folder in (root, tmp_path / "user" / "work"):
+        with pytest.raises(ValueError, match="not made by mobe"):
+            prepare(tmp_path, permissions="ask", **(own | {"cwd": folder}))
 
 
 def test_without_a_policy_nothing_is_judged(tmp_path):

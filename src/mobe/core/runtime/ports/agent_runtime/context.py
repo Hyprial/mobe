@@ -13,7 +13,10 @@
 #   launches.  A file that cannot be read or names no Git folder raises, because
 #   its callers differ: a forecast goes on, a refusal has to refuse.
 # - require_agent_workspace is the one proof, for every harness, that a folder a
-#   launch calls mobe's own lies inside this agent's home once links are followed.
+#   launch calls mobe's own is this agent's workspace folder once links are
+#   followed.  Any other folder in the agent's home counts as named by the user.
+#   A workspace that was itself replaced by a link is refused, because it would
+#   vouch for the folder it leads to.
 """Agent runtime context, roots, notices, receipts, and credential validators."""
 
 from __future__ import annotations
@@ -254,11 +257,11 @@ def derive_runtime_roots(
     )
 
 
-def require_agent_workspace(cwd: Path, agent_home: Path) -> Path:
-    """The resolved *cwd*, refused unless it lies inside *agent_home*."""
+def require_agent_workspace(cwd: Path, workspace_root: Path) -> Path:
+    """The resolved *cwd*, refused unless it is *workspace_root*, a real folder of this agent."""
 
-    workspace, home = Path(cwd).resolve(strict=True), Path(agent_home).resolve(strict=True)
-    if workspace == home or not workspace.is_relative_to(home):
+    workspace, root = Path(cwd).resolve(strict=True), Path(workspace_root)
+    if workspace != root.parent.resolve(strict=True) / root.name:
         raise ValueError(f"{cwd} was not made by mobe for this agent")
     return workspace
 

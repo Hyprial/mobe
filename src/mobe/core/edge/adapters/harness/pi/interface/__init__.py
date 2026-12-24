@@ -63,7 +63,7 @@ def prepare_pi_terminal(
     if permissions is not None:
         folder, typed = Path(cwd).resolve(strict=True), '--approve' in args
         if mobe_workspace:
-            require_agent_workspace(folder, context.roots.agent_home)
+            require_agent_workspace(folder, context.roots.workspace_root)
         if typed or _trust_ahead(folder, permissions, mobe_workspace):
             trust = resolve_approved_pi_project(
                 cwd=str(cwd), runtime_args=args if typed else (*args, '--approve'),

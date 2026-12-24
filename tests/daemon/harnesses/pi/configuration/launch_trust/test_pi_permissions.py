@@ -34,7 +34,6 @@ def without_approval(spec):
 def workspace(launch_inputs, monkeypatch):
     kwargs = launch_inputs[1]
     monkeypatch.setattr(Path, "home", staticmethod(lambda: kwargs["cwd"].parent / "someone"))
-    kwargs["context"].roots.agent_home = kwargs["cwd"].parent
     return launch_inputs
 
 
@@ -74,7 +73,6 @@ def test_a_link_is_followed_once_and_named_only_under_a_policy(workspace, permis
 def test_a_workspace_outside_git_starts_as_with_a_typed_approval(workspace, permissions):
     spec, kwargs = workspace
     roots = kwargs["context"].roots
-    roots.agent_home = roots.agent_home / "home"
     own = roots.workspace_root = roots.agent_home / "workspace"
     own.mkdir(mode=0o700)
     kwargs = kwargs | {"cwd": own}
@@ -85,15 +83,26 @@ def test_a_workspace_outside_git_starts_as_with_a_typed_approval(workspace, perm
 
 
 @pytest.mark.parametrize("permissions", ["ask", "no-ask-any"])
-def test_a_folder_outside_the_agents_home_is_not_mobes_workspace(workspace, permissions):
+def test_only_the_agents_workspace_folder_is_mobes_workspace(workspace, permissions):
     spec, kwargs = workspace
-    roots = kwargs["context"].roots
-    roots.agent_home = roots.agent_home / "home"
-    link = roots.agent_home / "workspace"
-    link.symlink_to(kwargs["cwd"])
-    for cwd in (kwargs["cwd"], roots.agent_home, link):
+    own, roots = kwargs["cwd"], kwargs["context"].roots
+    beside, below, link = own.parent / "beside", own / "below", own.parent / "link"
+    beside.mkdir()
+    below.mkdir()
+    link.symlink_to(own)
+
+    def launch(cwd):
+        return prepare_pi_terminal(spec, permissions=permissions, mobe_workspace=True, **(kwargs | {"cwd": cwd}))
+
+    for cwd in (own, link):
+        assert launch(cwd).cwd == own.resolve()
+    for cwd in (beside, below, own.parent):
         with pytest.raises(ValueError, match="not made by mobe"):
-            prepare_pi_terminal(spec, permissions=permissions, mobe_workspace=True, **(kwargs | {"cwd": cwd}))
+            launch(cwd)
+    roots.workspace_root = link
+    for cwd in (own, link):
+        with pytest.raises(ValueError, match="not made by mobe"):
+            launch(cwd)
     assert prepare_pi_terminal(spec, mobe_workspace=True, **kwargs)
 
 

@@ -67,7 +67,7 @@ def prepare_codex_terminals(
     if permissions is not None:
         cwd = Path(cwd).resolve(strict=True)
         if mobe_workspace:
-            require_agent_workspace(cwd, context.roots.agent_home)
+            require_agent_workspace(cwd, context.roots.workspace_root)
     ahead = trust_ahead(cwd, permissions=permissions, mobe_workspace=mobe_workspace)
     if ahead:
         trust_args = _config_argv(workspace_trust(cwd))

@@ -139,11 +139,15 @@ def _own_config_directory(config_dir: Path | None, agent_home: Path | None) -> P
     return resolved
 
 
-def _trust_ahead(cwd: Path, agent_home: Path, *, permissions: str, mobe_workspace: bool) -> bool:
+def _trust_ahead(
+    cwd: Path, agent_home: Path, *, permissions: str, mobe_workspace: bool, workspace_root: Path | None
+) -> bool:
     """Whether this launch may answer Claude's trust question for the user."""
 
     if mobe_workspace:
-        require_agent_workspace(cwd, agent_home)
+        if workspace_root is None:
+            raise ValueError("Claude needs this agent's workspace folder to prove that mobe made it")
+        require_agent_workspace(cwd, _absolute(workspace_root))
     workspace, home = cwd.resolve(strict=True), agent_home.resolve(strict=True)
     if permissions == "ask" and (not mobe_workspace or os.path.lexists(workspace / ".claude")):
         return False
@@ -325,11 +329,13 @@ def prepare_claude_terminal(
     config_dir: Path | None = None,
     agent_home: Path | None = None,
     mobe_workspace: bool = False,
+    workspace_root: Path | None = None,
 ) -> PreparedClaudeTerminal:
     """Prepare a launch. The caller owns relay lifetime and retains live generations on adoption.
 
     *mobe_workspace* says that mobe made *cwd* for this agent; leave it False
-    when the user named the folder or when that is unknown.  Without
+    when the user named the folder or when that is unknown.  It needs
+    *workspace_root*, this agent's own workspace folder, as proof.  Without
     *permissions* the trust question is not judged and stays None.
     """
     if spec.harness != "claude" or spec.headless or not agent_id or not member or member != spec.member:
@@ -345,7 +351,7 @@ def prepare_claude_terminal(
     if permissions is not None:
         cwd = cwd.resolve(strict=True)
         trust = _own_config_directory(config_dir, agent_home), _trust_ahead(
-            cwd, agent_home, permissions=permissions, mobe_workspace=mobe_workspace)
+            cwd, agent_home, permissions=permissions, mobe_workspace=mobe_workspace, workspace_root=workspace_root)
         if permissions == "no-ask-listed":
             _require_only_listed_tools(spec, trust[0])
     configs = tuple(str(_absolute(path)) for path in plugin_mcp_configs)

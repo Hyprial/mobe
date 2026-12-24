@@ -46,11 +46,11 @@ def config(argv):
     return tomllib.loads("\n".join(values))
 
 
-def member(root, *, cwd=None, agent_home=None, args=(), resume=None, **options):
-    """The launch ``prepare`` makes, for an agent whose home is the parent of *root* unless given."""
+def member(root, *, cwd=None, workspace_root=None, args=(), resume=None, **options):
+    """The launch ``prepare`` makes, for an agent whose workspace is *root* unless given."""
 
     roots = SimpleNamespace(native_root=root / "native", projection_root=root / "projection",
-                            session_root=root / "sessions", tool_home=root / "home", agent_home=agent_home or root.parent)
+                            session_root=root / "sessions", tool_home=root / "home", workspace_root=workspace_root or root)
     for name in ("native", "projection", "sessions", "home"):
         (root / name).mkdir(mode=0o700, exist_ok=True)
     return prepare_codex_terminals(
@@ -146,7 +146,7 @@ def test_a_workspace_below_a_project_with_settings_is_not_trusted_ahead(tmp_path
     inner.mkdir(parents=True)
     (main / ".git" / "worktrees" / "w").mkdir(parents=True)
     (tmp_path / "root" / ".git").write_text(f"gitdir: {main / '.git' / 'worktrees' / 'w'}\n")
-    own = dict(cwd=inner, permissions="ask", mobe_workspace=True)
+    own = dict(cwd=inner, workspace_root=inner, permissions="ask", mobe_workspace=True)
     assert "projects" in config(member(tmp_path, **own).server_argv)
     (tmp_path / place / ".codex").mkdir()
     pair = member(tmp_path, **own)
@@ -155,15 +155,24 @@ def test_a_workspace_below_a_project_with_settings_is_not_trusted_ahead(tmp_path
 
 
 @pytest.mark.parametrize("permissions", ["ask", "no-ask-any"])
-def test_a_folder_outside_the_agents_home_is_not_mobes_workspace(root, permissions):
+def test_only_the_agents_workspace_folder_is_mobes_workspace(root, permissions):
     home = root / "agent"
-    link = home / "workspace"
-    home.mkdir()
-    link.symlink_to(root)
-    for cwd in (root, home, link):
+    own, beside, below, link, replaced = (
+        home / name for name in ("workspace", "beside", "workspace/below", "link", "replaced"))
+    for folder in (home, own, beside, below):
+        folder.mkdir()
+    link.symlink_to(own)
+    replaced.symlink_to(beside)
+
+    def launch(cwd, workspace_root=own, **options):
+        return member(root, cwd=cwd, workspace_root=workspace_root, mobe_workspace=True, **options)
+
+    for cwd in (own, link):
+        assert launch(cwd, permissions=permissions).cwd == own.resolve()
+    for cwd, workspace_root in ((beside, own), (below, own), (home, own), (replaced, replaced), (beside, replaced)):
         with pytest.raises(ValueError, match="not made by mobe"):
-            member(root, cwd=cwd, agent_home=home, permissions=permissions, mobe_workspace=True)
-        assert member(root, cwd=cwd, agent_home=home, mobe_workspace=True)
+            launch(cwd, workspace_root, permissions=permissions)
+        assert launch(cwd, workspace_root)
 
 
 @pytest.mark.parametrize("mobe_workspace", [False, True])
