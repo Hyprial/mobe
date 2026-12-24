@@ -86,7 +86,7 @@ func digestFrom(t *testing.T, signer string) func(net.Conn, *device) {
 		if err != nil || json.Unmarshal([]byte(line), &hello) != nil || hello.Op != "roster-exchange" {
 			return
 		}
-		if c.reply(hello, "roster-challenge", map[string]any{"nonce": make([]byte, 32)}) != nil {
+		if c.reply(hello, "roster-challenge", nonce()) != nil {
 			return
 		}
 		if _, err := c.line(); err != nil {
@@ -157,7 +157,7 @@ func TestListThatChangesBetweenPagesIsNotAdopted(t *testing.T) {
 				if err != nil || json.Unmarshal([]byte(line), &hello) != nil || hello.Op != "roster-exchange" {
 					return
 				}
-				if tap.reply(hello, "roster-challenge", map[string]any{"nonce": make([]byte, 32)}) != nil {
+				if tap.reply(hello, "roster-challenge", nonce()) != nil {
 					return
 				}
 				if _, err := tap.line(); err != nil {

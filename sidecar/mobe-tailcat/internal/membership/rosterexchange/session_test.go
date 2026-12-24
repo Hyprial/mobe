@@ -10,6 +10,8 @@
 package rosterexchange
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
@@ -25,6 +27,7 @@ import (
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/connproof"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/signedroster"
 	"tailscale.com/types/key"
 )
@@ -245,7 +248,8 @@ func (p *pinned) Dial(context.Context, Org, Member) (net.Conn, error) {
 func (*pinned) Unknown(string) {}
 
 func TestNoKeyOfTheEarlierManagingDeviceAfterARelease(t *testing.T) {
-	earlier, later, self := member("earlier"), member("later"), member("self")
+	earlier, later, self, master := member("earlier"), member("later"), member("self"), key.NewNode()
+	self.MasterPublic = master.Public().String()
 	earlier.Address = "somewhere"
 	rows := []Row{sign(earlier, signedroster.StateActive, 1, 1), sign(self, signedroster.StateActive, 1, 1)}
 	theirs, _ := signedroster.NewList("root").Merge(signed(rows), []string{public()})
@@ -259,7 +263,7 @@ func TestNoKeyOfTheEarlierManagingDeviceAfterARelease(t *testing.T) {
 			x := open(t)
 			start(t, x)
 			released := false
-			p := &pinned{org: Org{ID: "root", Self: self, Master: key.NewNode(), Server: key.NewNode(), Manager: earlier, Sole: true, Members: []Member{earlier, later}}}
+			p := &pinned{org: Org{ID: "root", Self: self, Master: master, Server: key.NewNode(), Manager: earlier, Sole: true, Members: []Member{earlier, later}}}
 			if late {
 				p.late, had = []net.Conn{}, had+", closed late"
 			}
@@ -283,7 +287,7 @@ func TestNoKeyOfTheEarlierManagingDeviceAfterARelease(t *testing.T) {
 					l.id = r.RequestID
 					switch r.Op {
 					case "roster-exchange":
-						_ = l.tell(challengeEvent, challenge{make([]byte, 32)})
+						_ = l.tell(challengeEvent, challenge{bytes.Repeat([]byte{1}, 32)})
 					case "roster-proof":
 						_ = l.tell(digestEvent, digest{(list{rows: theirs}).digest(), &name, []Row{}})
 					case "roster-pull":
@@ -347,6 +351,45 @@ func TestLastPageIsNotSentAfterARelease(t *testing.T) {
 		if size := <-sent; released != (moment > 0) || (err != nil) != released || (size == 0) != released {
 			t.Errorf("released at %d (%v): %d bytes sent, %v", moment, released, size, err)
 		}
+	}
+}
+
+func TestEmptyListsAreNotWrittenAsNull(t *testing.T) {
+	x, self, peer := open(t), member("self"), member("peer")
+	if err := x.apply("root", nil, func(*list) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	empty := `{"schemaVersion":1,"tailnets":{"root":{"signer":null,"older":[],"changes":[],"offered":null,"rows":[],"proven":[]}}}`
+	if data, err := os.ReadFile(x.store.path); err != nil || string(data) != empty {
+		t.Errorf("a list with nothing in it: %s %v", data, err)
+	}
+	if again := load(x.store.path); again.damaged || len(again.lists) != 1 {
+		t.Error("it cannot be read after a restart")
+	}
+	begin(t, x, sign(self, signedroster.StateActive, 1, 1), sign(peer, signedroster.StateActive, 1, 1))
+	if data, err := os.ReadFile(x.store.path); err != nil || !strings.Contains(string(data), `"older":[],"changes":[]`) {
+		t.Errorf("a list with a first key: %s %v", data, err)
+	}
+	again := load(x.store.path)
+	if l, _ := again.get("root"); again.damaged || l.signer != public() || len(l.rows.Rows()) != 2 {
+		t.Errorf("after a restart: damaged %v, key %q, %d rows", again.damaged, l.signer, len(l.rows.Rows()))
+	}
+	x.host = &pinned{org: Org{ID: "root", Self: self, Members: []Member{peer}}, before: func(int) {}}
+	for event, say := range map[string]func(*link, *session){
+		digestEvent:   func(l *link, s *session) { x.share(l, s) },
+		"roster-push": func(l *link, s *session) { _ = x.give(l, s, nil) },
+	} {
+		near, far := net.Pipe()
+		s := &session{org: "root", conn: near, dialed: &peer, peer: proven{Device: peer.Device}}
+		x.store.enter(s)
+		done := make(chan struct{})
+		go func() { defer close(done); say(newLink(near, "q", nil), s) }()
+		line, err := bufio.NewReader(far).ReadString('\n')
+		if err != nil || !strings.Contains(line, `"`+event+`"`) || !strings.Contains(line, `"changes":[]`) {
+			t.Errorf("%s: %s %v", event, line, err)
+		}
+		far.Close()
+		<-done
 	}
 }
 
@@ -605,7 +648,12 @@ func TestForgottenWhileTheFileIsDamaged(t *testing.T) {
 }
 
 func TestFirstFrameCounts(t *testing.T) {
-	master, server, connection := key.NewNode(), key.NewNode(), key.NewNode().Public().String()
+	master, server := key.NewNode(), key.NewNode()
+	derived, err := keys.DeriveClientPrivate(master, server.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection := derived.Public().String()
 	peer, self := member("peer"), member("self")
 	peer.MasterPublic, self.ServerPublic = master.Public().String(), server.Public().String()
 	x := open(t)
