@@ -96,6 +96,7 @@ class _DestroyRefusal(DaemonRequestError):
 _STARTING = "The Agent was not deleted: it is still starting. Wait until the start has ended, then delete it again."
 _UNCONFIRMED = "The Agent was not deleted: it is not confirmed that its program has stopped. If it still runs, end it, then delete the Agent again. If that is still refused, restart the daemon."
 _TERMINAL = "The Agent was not deleted: the terminal service cannot be checked. Make sure it works, then delete the Agent again."
+_UNLISTED = "The Agent was not deleted: process {0} is still running, but the terminal service no longer lists it. End process {0}, then delete the Agent again."
 
 
 def _destroy_failure(spec: MethodSpec, error: BaseException) -> DaemonRequestError:
@@ -421,7 +422,7 @@ class _AgentDestroyMixin:
                         supervisor.stop_member_terminal(role)
                 else:
                     from mobe.core.app.terminals.members import revive_terminal_service
-                    revive_terminal_service(self, spec, _DestroyRefusal, _TERMINAL)
+                    revive_terminal_service(self, spec, _DestroyRefusal, _TERMINAL, _UNLISTED)
             target = self._lifecycle_spec(spec)
             if destroying is not None and (deleting or target.actor != actor):
                 target = replace(target, expected_entity_token=destroying.entity_token)

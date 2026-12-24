@@ -16,6 +16,7 @@ from .supervisor.pair import observe_pair
 _supervisor_lock = Lock()
 
 _NOT_STOPPED = "Not stopped: the terminal service cannot be checked. Make sure it works, then stop it again."
+_UNLISTED = "Not stopped: process {0} is still running, but the terminal service no longer lists it. End process {0}, then stop it again."
 
 
 def _active_members(app):
@@ -47,18 +48,19 @@ def member_supervisor(app):
         return supervisor
 
 
-def unlisted_program_alive(supervisor, key, identities) -> bool:
-    """Whether a program the service does not list may still run; only a surely gone one has ended."""
+def unlisted_program_alive(supervisor, key, identities) -> int | None:
+    """The pid of a program the service does not list that may still run; only a surely gone one has ended."""
     from mobe.core.edge.api.mcp.channel.ownership import _OwnerProcessStatus, _owner_process_status
 
     gone = (_OwnerProcessStatus.PID_MISSING, _OwnerProcessStatus.IDENTITY_MISMATCH)
     rows = supervisor.member_roles_snapshot((key, replace(key, role="app-server"))) or ()
     listed = {row.process_pid for row in rows}
-    return any(pid and pid not in listed and _owner_process_status(pid, marker or "") not in gone
-               and not process_exited_unreaped(pid, marker or "") for pid, marker in identities)
+    return next((pid for pid, marker in identities if pid and pid not in listed
+                 and _owner_process_status(pid, marker or "") not in gone
+                 and not process_exited_unreaped(pid, marker or "")), None)
 
 
-def revive_terminal_service(app, spec, refusal=DaemonRequestError, text=_NOT_STOPPED) -> None:
+def revive_terminal_service(app, spec, refusal=DaemonRequestError, text=_NOT_STOPPED, unlisted=_UNLISTED) -> None:
     """Before a stop, start the terminal service once; refuse, keeping the record, if it still cannot be read."""
     supervisor = getattr(app, "_member_terminal_supervisor", None)
     actor, member = getattr(app._harnesses, "actor", None), spec.member or spec.name
@@ -70,12 +72,14 @@ def revive_terminal_service(app, spec, refusal=DaemonRequestError, text=_NOT_STO
     try:
         if supervisor.member_snapshot(key) is None:
             supervisor.ensure_running()
-        if supervisor.member_snapshot(key) is None or unlisted_program_alive(
-                supervisor, key, ((status.pid, status.identity_marker),)):
+        if supervisor.member_snapshot(key) is None:
             raise RuntimeError("Cannot verify member terminal")
+        pid = unlisted_program_alive(supervisor, key, ((status.pid, status.identity_marker),))
     except Exception as error:
         app._log("warn", "daemon", "member.terminal.restart_failed", member=member, error=str(error))
         raise refusal(ipc_errors.HARNESS_IO_FAILED, text) from error
+    if pid:
+        raise refusal(ipc_errors.HARNESS_IO_FAILED, unlisted.format(pid))
 
 
 def launch_resource_token(state, row):
