@@ -67,14 +67,28 @@ export function seeReasonText(target?: StartTarget, what = '可以看到具体�
 }
 
 export function terminalKeyText(target?: StartTarget): string {
-  return 'mobe 不会把 key 交给终端里的程序，启动未完成。请给这个成员选 Magpie 模型，或用程序自己的登录；带有服务秘钥的，还要先撤掉。'
-    + seeReasonText(target, '可以看到具体原因和要做的事');
+  const steps = target?.harness === 'agy'
+    ? 'agy 用不了 Magpie 模型：请先撤掉它的 key 和服务秘钥，再用 agy 自己的登录。'
+    : '请给这个成员选 Magpie 模型，或撤掉它的 key，用程序自己的登录；带有服务秘钥的，还要先撤掉。'
+      + (target?.harness ? '' : 'agy 用不了 Magpie 模型，只能用自己的登录。');
+  return `mobe 不会把 key 交给终端里的程序，启动未完成。${steps}${seeReasonText(target, '可以看到具体原因和要做的事')}`;
+}
+
+function clearArgsCommand({ harness, name }: StartTarget): string {
+  return `mobe agent args clear ${name ? argument(name) : '名字'} ${harness && PROGRAMS.includes(harness) ? harness : '程序'}`;
+}
+
+/** Saved arguments come back at every start, so the text names the command that removes them, and its cost. */
+export function startArgsText(target: StartTarget = {}): string {
+  return '启动参数未通过校验，启动未执行。如果这次没有填参数，就是保存在这个 Agent 上的参数有问题：'
+    + `在命令行运行 ${clearArgsCommand(target)}，会清掉它为这个程序保存的全部启动参数，然后再启动。`;
 }
 
 export function terminalProviderText(target?: StartTarget): string {
   const head = '终端里的程序用不了指定的模型供应商，启动未完成。';
   if (!target) return head + ON_THE_AGENT_PAGE;
   if (target.harness === 'claude') return `${head}请给这个成员选一个 Magpie 模型，再启动。`;
-  if (target.harness === 'agy') return `${head}agy 只能用自己的登录，请在命令行运行 ${startCommand(target)}，不要带 --provider。`;
+  if (target.harness === 'agy') return `${head}agy 只能用自己的登录，请在命令行运行 ${startCommand(target)}，不要带 --provider。`
+    + `如果还是这样，是保存的启动参数里带了供应商：先运行 ${clearArgsCommand(target)}，会清掉保存的全部启动参数。`;
   return `${head}请给这个成员换一个模型，再启动。`;
 }
