@@ -240,7 +240,7 @@ def test_default_interactive_member_handover(app, pinned_binary, lifecycle_host,
 
 
 @pytest.mark.parametrize("target", ["worker", "editor"])
-def test_stopped_member_is_confirmed_running_then_explicitly_stopped(app, lifecycle_host, tmp_path, target):
+def test_stopped_member_is_confirmed_running_then_explicitly_stopped(app, pinned_binary, lifecycle_host, tmp_path, target):
     from mobe.kernel import HarnessLaunchSpec
     from tests.daemon.harnesses.actors.authority.support import _Process
 
@@ -267,7 +267,7 @@ def test_stopped_member_is_confirmed_running_then_explicitly_stopped(app, lifecy
 
 
 @pytest.mark.parametrize("member", ["worker", "harness-2"])
-def test_an_ended_agy_member_starts_again_with_its_session(app, lifecycle_host, tmp_path, member):
+def test_an_ended_agy_member_starts_again_with_its_session(app, pinned_binary, lifecycle_host, tmp_path, member):
     from mobe.kernel import HarnessLaunchSpec
     from tests.daemon.harnesses.actors.authority.support import _Process
 

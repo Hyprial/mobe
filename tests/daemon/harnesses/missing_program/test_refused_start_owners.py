@@ -22,7 +22,7 @@ from tests.daemon.ipc.contracts.agent.inventory.conftest import (
     managed_lifecycle as managed_lifecycle,
     pinned_binary as pinned_binary,
 )
-from tests.daemon.ipc.contracts.agent.inventory.handover_window.test_message_start import _end_program, _listed
+from tests.daemon.ipc.contracts.agent.inventory.handover_window.test_message_start import _end_program, _journal_rows, _listed
 from tests.daemon.ipc.contracts.agent.inventory.handover_window.test_shelve_release_window import (
     interactive_member as interactive_member,
 )
@@ -159,3 +159,15 @@ def test_only_a_new_message_starts_a_wake_that_missed_its_program_again(app, lif
     assert not launched
     assert app._wake_dormant_agent("worker", reason="pending-work", new_message=True)
     assert len(launched) == 1
+
+
+def test_the_row_never_names_the_program_of_another_member(app, interactive_member):
+    from mobe.core.app.lifecycle.program_check import record_refused_start
+
+    stored, = app.desired_state.load().harnesses
+    other = HarnessLaunchSpec(harness="codex", name="worker", headless=True, member="review", cwd=stored.cwd)
+    app.desired_state.upsert_harness(other)
+    before = _journal_rows(app)
+    record_refused_start(app, other, DaemonRequestError(ipc_errors.HARNESS_BINARY_MISSING, "codex was not found."))
+    assert _journal_rows(app) == before + 1
+    assert "startupFailure" not in _listed(app)

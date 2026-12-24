@@ -914,7 +914,7 @@ it.each([
   ['HARNESS_BINARY_MISSING', '没找到 pi，请先安装'],
   ['A_CODE_FROM_A_NEWER_DAEMON', '启动失败。在命令行运行 mobe agent start'],
   ['INTERACTIVE_KEY_CONNECTION_UNSUPPORTED', '带有服务秘钥的，还要先撤掉'],
-  ['INTERACTIVE_PROVIDER_UNSUPPORTED', '指定的模型供应商'],
+  ['INTERACTIVE_PROVIDER_UNSUPPORTED', '用不了指定的模型供应商'],
 ])('reads the startup failure code %s', async (code, words) => {
   const { port } = portWith([{ ...AGENTS_LIST_ROW_NO_RUNSTATE[0],
     preferredHarness: 'pi',
