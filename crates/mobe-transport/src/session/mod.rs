@@ -348,8 +348,9 @@ impl ZenohSessionFactory {
         }
         let query_pool = Arc::clone(shared_pool.as_ref().expect("query pool installed"));
         drop(shared_pool);
-        let query_admission = Arc::new(crate::query::QueryAdmission::new(
+        let query_admission = Arc::new(crate::query::QueryAdmission::with_shared(
             config.query_queue_capacity + crate::query::QUERY_WORKER_COUNT,
+            query_pool.shared_outstanding(),
         ));
         let diagnostics = self
             .diagnostics

@@ -51,6 +51,7 @@ pub(crate) enum Admission {
 
 pub struct QueryAdmission {
     limit: usize,
+    shared_outstanding: Arc<AtomicUsize>,
     state: Mutex<AdmissionState>,
     changed: Condvar,
 }
@@ -63,8 +64,13 @@ struct AdmissionState {
 
 impl QueryAdmission {
     pub(crate) fn new(limit: usize) -> Self {
+        Self::with_shared(limit, Arc::new(AtomicUsize::new(0)))
+    }
+
+    pub(crate) fn with_shared(limit: usize, shared_outstanding: Arc<AtomicUsize>) -> Self {
         Self {
             limit,
+            shared_outstanding,
             state: Mutex::default(),
             changed: Condvar::new(),
         }
@@ -81,14 +87,23 @@ impl QueryAdmission {
     fn reserve(self: &Arc<Self>) -> TransportResult<QueryPlace> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         match state.mode {
-            Admission::Closed => Err(TransportError::Closed),
-            Admission::Paused => Err(TransportError::Overloaded),
-            Admission::Open if state.outstanding < self.limit => {
-                state.outstanding += 1;
-                Ok(QueryPlace(self.clone()))
+            Admission::Closed => return Err(TransportError::Closed),
+            Admission::Paused => return Err(TransportError::Overloaded),
+            Admission::Open if state.outstanding >= self.limit => {
+                return Err(TransportError::Overloaded);
             }
-            Admission::Open => Err(TransportError::Overloaded),
+            Admission::Open => {}
         }
+        self.shared_outstanding
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                (count < self.limit).then_some(count + 1)
+            })
+            .map_err(|_| TransportError::Overloaded)?;
+        state.outstanding += 1;
+        Ok(QueryPlace {
+            admission: self.clone(),
+            shared_outstanding: Arc::clone(&self.shared_outstanding),
+        })
     }
 
     pub(crate) fn drain(&self, deadline: Instant, rebuilding: bool) -> TransportResult<()> {
@@ -115,15 +130,23 @@ impl QueryAdmission {
     }
 }
 
-struct QueryPlace(Arc<QueryAdmission>);
+struct QueryPlace {
+    admission: Arc<QueryAdmission>,
+    shared_outstanding: Arc<AtomicUsize>,
+}
 
 impl Drop for QueryPlace {
     fn drop(&mut self) {
-        let mut state = self.0.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = self
+            .admission
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         state.outstanding -= 1;
         if state.outstanding == 0 {
-            self.0.changed.notify_all();
+            self.admission.changed.notify_all();
         }
+        self.shared_outstanding.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -159,6 +182,7 @@ impl QueryTask {
 
 pub(crate) struct QueryPool {
     capacity: usize,
+    shared_outstanding: Arc<AtomicUsize>,
     sender: Mutex<Option<SyncSender<QueryTask>>>,
     workers: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -179,9 +203,14 @@ impl QueryPool {
         }
         Ok(Self {
             capacity,
+            shared_outstanding: Arc::new(AtomicUsize::new(0)),
             sender: Mutex::new(Some(sender)),
             workers: Mutex::new(workers),
         })
+    }
+
+    pub(crate) fn shared_outstanding(&self) -> Arc<AtomicUsize> {
+        Arc::clone(&self.shared_outstanding)
     }
 
     fn sender(&self) -> TransportResult<SyncSender<QueryTask>> {
@@ -524,7 +553,8 @@ impl Session for ZenohSession {
         let drained = if self.session.is_closed() {
             Ok(())
         } else {
-            self.query_admission.drain(Instant::now() + budget / 2, false)
+            self.query_admission
+                .drain(Instant::now() + budget / 2, false)
         };
         let closed = self.close_native(end);
         match (drained, closed) {

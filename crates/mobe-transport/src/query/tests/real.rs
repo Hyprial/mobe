@@ -174,3 +174,39 @@ fn close_without_a_session_times_out_while_an_old_query_runs() {
     assert_eq!(native.query_pool.status(), [(0, 512)]);
     assert_eq!(owner.health().state, SessionState::Closed);
 }
+
+#[test]
+fn the_query_limit_is_shared_by_old_and_new_sessions() {
+    let factory = RealFactory::new();
+    let owner = SessionOwner::with_factory(TransportConfig::default(), factory.clone()).unwrap();
+    let first = factory.real(0);
+    let held = hold_workers(&first, 4);
+    first.session.close().wait().unwrap();
+    owner.put("query/reopen", b"reopens").unwrap();
+    let current = factory.real(1);
+    let mut registrations = Vec::new();
+    for key in ["shared-a", "shared-b", "shared-c", "shared-d"] {
+        registrations.push(
+            current
+                .declare_queryable(key, Box::new(|_| Ok(None)), 0)
+                .unwrap(),
+        );
+    }
+
+    let mut replies = Vec::new();
+    for key in ["shared-a", "shared-b", "shared-c", "shared-d"] {
+        replies.extend((0..128).map(|_| submit(&current.session, key)));
+    }
+    let rejected = submit(&current.session, "shared-a");
+    expect_drop(rejected);
+    assert_eq!(current.query_overflow_count(), 1);
+
+    held.release_without_reply();
+    for reply in replies {
+        expect_drop(reply);
+    }
+    for mut registration in registrations {
+        registration.close();
+    }
+    owner.close(Some(WAIT)).unwrap();
+}
