@@ -308,13 +308,17 @@ it.each([1, 2])('still hears groups when %i refusals were about the caller, not 
   expect(listed(view)).toContain('Added now');
 });
 
-it('hears groups again after leaving a conversation whose stream was a bad request', async () => {
-  const { d, view } = await open({ refuse: params => params.conversationId === DIRECT });
-  expect(asked(d)).toContain('agents');
-  view.rerender({ route: { page: 'chat', conversationId: GROUP } });
-  d.world.rows = [direct, group(GROUP, 'Fine')];
-  void d.connection.watchHistory?.(GROUP, () => {});
-  await pass(1000);
+it('asks for groups again for the next conversation when the first one was the bad request', async () => {
+  const d = daemon({ refuse: params => params.conversationId === DIRECT });
+  askForChangeFrames(d.connection);
+  d.connection.watchHistory?.(DIRECT, () => {});
+  await pass(100);
+  expect(d.streams.map(({ params }) => params)).toEqual([{ conversationId: DIRECT, agents: true, groups: true }]);
+  d.connection.watchHistory?.(GROUP, () => {});
+  await pass(3000);
+  expect(d.last().params).toEqual({ conversationId: GROUP, agents: true, groups: true });
+  d.last().end();
+  await pass(3000);
   expect(d.last().params).toEqual({ conversationId: GROUP, agents: true, groups: true });
 });
 
