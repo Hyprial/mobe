@@ -1,70 +1,21 @@
 # Decision record (file header; no inline comments by repository rule):
-# - The command wraps exactly one ``teleport.run`` request and chooses no
-#   step of the move; the daemon owns the sequence (docs/design/
-#   agent-teleport-protocol.md §4).  It never imports the daemon's teleport
-#   package (architecture test ``test_teleport_import_fence``).
-# - ``--to`` is the target node id (``MOBE_NODE_ID``); there is no host
-#   resolver.  There is no peer authentication beyond the transport (KP-047).
-# - Confirmation mirrors ``agent destroy``: ``--yes`` skips it, ``--json`` or a
-#   non-terminal stdin without ``--yes`` is ``CONFIRMATION_REQUIRED`` and sends
-#   nothing, declining is ``CANCELLED``.  ``--dry-run`` changes nothing, needs
-#   no confirmation and cannot be combined with ``--yes``.
-# - The IPC wait must stay strictly above the daemon's ``teleport.run``
-#   deadline (``TELEPORT_BUDGET.ipc_seconds`` in the kernel,
-#   560 s: step budgets 535 s plus 25 s), so a legal slow move is answered by
-#   the daemon with a ``TELEPORT_*`` verdict and not cut short here.
-# - The registered ``INVALID_ARGUMENT`` code comes from ``output.errors``,
-#   which already owns the CLI's kernel import: the import ratchet forbids a
-#   new CLI->kernel edge.
-"""``mobe agent teleport``: move a local agent to another node."""
+# - While teleport is being rebuilt (#2717) the daemon refuses, and the command
+#   refuses whatever the daemon answers.  An upgraded CLI may still talk to a
+#   daemon that was not restarted and would really move the agent, so the one
+#   request always carries ``dryRun``: that daemon then checks and moves nothing.
+#   Only a daemon that is not running is reported as usual.
+# - The arguments and options stay, so scripts get the refusal and not a usage
+#   error, and the rebuilt command can take them over.
+"""``mobe agent teleport``: refused while moving agents is being rebuilt."""
 
 from __future__ import annotations
-
-from collections.abc import Mapping
-from typing import Any
 
 import typer
 
 from mobe.cli.commands.agent.admin import agent_app
 from mobe.cli.commands.common.services import get_services
-from mobe.cli.output import CliResult, confirm
-from mobe.cli.output.errors import TELEPORT_INVALID_ARGUMENT
-
-TELEPORT_IPC_TIMEOUT_SECONDS = 600.0
-
-
-def _render(result: Mapping[str, Any]) -> str:
-    source = result["from"]
-    target = result["to"]
-    agent = result["agent"]
-    if result["dryRun"]:
-        lines = [
-            f"Dry run: agent {agent} on {source['node']} can move to "
-            f"{target['node']}. Nothing was changed."
-        ]
-    else:
-        lines = [
-            f"Teleported agent {agent}: {source['node']} -> {target['node']}",
-            f"  stopped at {target['uri']}",
-            f"  {result['bytes']} bytes sent",
-        ]
-    routines = result["routines"]
-    if routines:
-        lines.append(
-            "  routines: "
-            + ", ".join(
-                f"{item['name']} ({'enabled' if item['enabled'] else 'disabled'})"
-                for item in routines
-            )
-        )
-    commit = result.get("commit")
-    if commit is not None and not commit["ok"]:
-        paused = ", ".join(commit["pausedRoutines"]) or "none listed"
-        lines.append(
-            f"  warning: the target did not confirm the final step; routines "
-            f"still paused on {target['node']}: {paused}"
-        )
-    return "\n".join(lines)
+from mobe.cli.commands.common.support import DaemonDisconnectedError, DaemonRestoringError, IpcTimeoutError
+from mobe.cli.output import CliResult
 
 
 @agent_app.command("teleport")
@@ -73,52 +24,27 @@ def agent_teleport(
     to: str = typer.Option(
         ..., "--to", help="Target node id (MOBE_NODE_ID of the other machine)."
     ),
-    dry_run: bool = typer.Option(
-        False, "--dry-run", help="Check the move and show the plan; change nothing."
-    ),
-    yes: bool = typer.Option(
-        False, "--yes", help="Skip the confirmation and move the agent."
-    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Refused for now."),
+    yes: bool = typer.Option(False, "--yes", help="Refused for now."),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
-    """Move an agent, its home and its session to another node.
+    """Move an agent to another node (temporarily unavailable).
 
-    The target daemon saves the session and logical model selection in a
-    stopped agent. After confirmation the source copy is removed. The target
-    must be a node id reachable through the daemon network.  If the outcome on
-    the target cannot be confirmed the command fails with
-    TELEPORT_UNRESOLVED, the source agent stays stopped, and the error lists
-    the manual check.  The peer is not authenticated beyond the transport.
+    While this command is being rebuilt it always refuses, with or without
+    --dry-run and --yes: it asks nothing and changes nothing.
+    The agent stays on this device.
     """
     services = get_services()
 
     def operation() -> CliResult:
-        if dry_run and yes:
-            raise services.CliError(
-                TELEPORT_INVALID_ARGUMENT, "--dry-run cannot be combined with --yes"
-            )
-        if not dry_run and not yes:
-            if json_output or not services._stdin_isatty():
-                raise services.CliError(
-                    "CONFIRMATION_REQUIRED",
-                    f"teleporting agent {agent!r} from a non-interactive command "
-                    "requires --yes",
-                )
-            question = (
-                f"Stop agent {agent!r}, move it to node {to!r} and remove it "
-                "from this node. Continue?"
-            )
-            if not confirm(question):
-                raise services.CliError("CANCELLED", "agent teleport cancelled")
-        result = services.runtime.request(
-            "teleport.run",
-            {"agent": agent, "to": to, "dryRun": dry_run},
-            timeout=TELEPORT_IPC_TIMEOUT_SECONDS,
+        try:
+            services.runtime.request("teleport.run", {"agent": agent, "to": to, "dryRun": True})
+        except (services.CliError, DaemonDisconnectedError, DaemonRestoringError, IpcTimeoutError):
+            pass
+        raise services.CliError(
+            "TELEPORT_RUNTIME_UNSUPPORTED",
+            "Moving agents to another device is being rebuilt. "
+            f"Agent {agent!r} was not changed; it stays on this device.",
         )
-        if not isinstance(result, dict) or "from" not in result or "to" not in result:
-            raise services.CliError(
-                "INVALID_RESPONSE", "daemon teleport.run result is malformed"
-            )
-        return CliResult(result, render=_render)
 
     services.runtime.execute(operation, json_output=json_output)

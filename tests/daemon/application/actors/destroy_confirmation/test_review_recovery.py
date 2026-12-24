@@ -70,7 +70,7 @@ def test_startup_skips_binding_planned_agents_and_continues_deletion(tmp_path, m
     assert not app._seeded_member_routes
     assert all(agent.uri not in app._routes.registered() for agent in agents)
     assert all(app._agent_liveness.binding(agent.uri) is None for agent in agents)
-    app._restore_then_open_gate(
+    app._open_gate_then_restore(
         lambda restore, phase: restore() if phase is DaemonStartupPhase.RESTORE_HARNESSES else None
     )
     assert app._restore_done.is_set()
@@ -318,7 +318,7 @@ def test_returned_restart_is_released_by_the_next_command(real_rig, monkeypatch,
         client.reconcile()
         wait_until(lambda: harness._records[key].completed_start is not None, timeout=3)
     assert len(returned) == (restart == "succeeded") and all(process.running for process in returned)
-    assert list(harness._start_inflight.values()) == ["worker"]
+    assert len(harness._start_inflight) == 1 and harness.has_inflight_start("worker")
 
     if command == "agent.stop":
         assert app.handle("agent.stop", {"name": "worker"})["ok"]

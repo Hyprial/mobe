@@ -1,7 +1,8 @@
 //! Dedicated read-only server-stream connection for mobile SSE subscriptions.
 //!
 //! Opens an isolated tunnel client and stream, performs an independent `hello`
-//! handshake negotiating `server-stream`, sends one `stream-request`, verifies
+//! handshake negotiating `server-stream` and `method-metadata-v1` (the daemon's catalog, and so
+//! its digest, depends on both; it must equal the session's), sends one `stream-request`, verifies
 //! the `stream-open` confirmation, and yields raw SSE bytes without exposing
 //! any write method on the active stream. Sticky trailing bytes captured right
 //! after `stream-open` are drained first via `MobileEventStream::read_chunk`.
@@ -19,8 +20,8 @@ use crate::wire::frame::{FramedStream, MAX_REQUEST_PARAMS_BYTES};
 use crate::wire::rpc::FORBIDDEN_IDENTITY_FIELDS;
 use crate::wire::session::SessionTimeouts;
 use crate::wire::{
-    parse_wire_error_object, DispatchState, CAPABILITY_SERVER_STREAM, INTERFACE_VERSION,
-    WIRE_VERSION,
+    parse_wire_error_object, DispatchState, CAPABILITY_METHOD_METADATA, CAPABILITY_SERVER_STREAM,
+    INTERFACE_VERSION, WIRE_VERSION,
 };
 use crate::ClientError;
 
@@ -240,7 +241,7 @@ pub fn open_event_stream<T: TunnelTransport>(
             interface_version: INTERFACE_VERSION,
             target_host: &intro.target_host,
             bearer,
-            capabilities: &[CAPABILITY_SERVER_STREAM],
+            capabilities: &[CAPABILITY_SERVER_STREAM, CAPABILITY_METHOD_METADATA],
         };
         let hello_bytes = serde_json::to_vec(&hello_req)
             .map_err(|e| ClientError::InvalidRequest(e.to_string()))?;

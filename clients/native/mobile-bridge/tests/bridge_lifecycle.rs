@@ -190,11 +190,9 @@ impl TunnelStream for ScriptedStream {
         Ok(())
     }
 }
-
 fn server_pub(byte: u8) -> String {
     format!("nodekey:{:064x}", byte)
 }
-
 fn intro_json(owner_uid: &str, byte: u8, addr: &str) -> (String, String, String) {
     let sp = server_pub(byte);
     let host = derive_target_host(owner_uid, &sp).unwrap();
@@ -209,7 +207,6 @@ fn intro_json(owner_uid: &str, byte: u8, addr: &str) -> (String, String, String)
     .to_string();
     (host, sp, raw)
 }
-
 fn whitelist_methods(corrupt_send_revision: bool) -> (Vec<MethodDescriptor>, String) {
     let defs = [
         ("conversations.history", false),
@@ -231,7 +228,14 @@ fn whitelist_methods(corrupt_send_revision: bool) -> (Vec<MethodDescriptor>, Str
                 revision: String::new(),
                 params_schema: json!({"type": "object"}),
                 result_schema: json!({"type": "object"}),
+                confirmation: None,
+                preview: None,
+                preview_of: None,
+                timeout_ms: None,
             };
+            if matches!(name, "message.send" | "conversations.post") {
+                desc.params_schema["properties"] = json!({"idempotencyKey": {"type": "string"}});
+            }
             let (rev, _) = compute_method_revision(&desc).unwrap();
             desc.revision = if corrupt_send_revision && name == "message.send" {
                 format!("sha256:{}", "f".repeat(64))
@@ -245,7 +249,6 @@ fn whitelist_methods(corrupt_send_revision: bool) -> (Vec<MethodDescriptor>, Str
     let digest = compute_catalog_digest(&methods).unwrap();
     (methods, digest)
 }
-
 fn hello_ok_reply(req: &Value, owner: &str, generation: u64, corrupt_send_revision: bool) -> Value {
     let (methods, digest) = whitelist_methods(corrupt_send_revision);
     json!({
@@ -262,7 +265,6 @@ fn hello_ok_reply(req: &Value, owner: &str, generation: u64, corrupt_send_revisi
         "verifiedWrites": ["conversations.post", "message.send"]
     })
 }
-
 fn push_hello(
     transport: &ScriptedTransport,
     sp: &str,
@@ -278,7 +280,6 @@ fn push_hello(
         }),
     );
 }
-
 #[test]
 fn pairing_vault_protection_host_switch_and_disconnect_never_logout() {
     let dir = TempDir::new().unwrap();

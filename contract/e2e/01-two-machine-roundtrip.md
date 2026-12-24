@@ -74,9 +74,9 @@ The runner covers:
    stop); reconnecting rebuilds presence in both directions, flushes the
    backlog exactly once, and a fresh roundtrip succeeds;
 6. delivery terminal state across containers: every message ends in one
-   durable, after-the-fact verdict — `fetched` (the recipient took it) or
-   `expired` (a holder evicted it) — and that verdict is pulled both by the
-   sender and by a container that never held the message. When the
+   durable, after-the-fact verdict — `fetched` (it is in the recipient's inbox; this does
+   not mean it was processed) or `expired` (a holder evicted it) — and that
+   verdict is pulled both by the sender and by a container that never held the message. When the
    recipient's node never answers that pull, the verdict remains `expired`;
    the missing recipient holder is reported only under diagnostics (6e).
 

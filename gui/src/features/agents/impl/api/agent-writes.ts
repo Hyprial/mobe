@@ -218,7 +218,7 @@ const STOP_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   AGENT_INCARNATION_MISMATCH: 'Agent 代次不匹配，停止未执行。',
   LIFECYCLE_INCARNATION_UNSUPPORTED: '该 Agent 生命周期形态不支持此停止操作。',
   HARNESS_RUNTIME_CLOSING: '目标 harness 正在关闭，停止未执行。',
-  HARNESS_LIFECYCLE_IN_PROGRESS: 'harness 生命周期操作进行中，停止未执行。',
+  HARNESS_LIFECYCLE_IN_PROGRESS: '还没停下：这个 Agent 的上一次启动还没结束，结束后通常会自动停下。请稍后查看，如果还在运行，再停止一次。',
   LIFECYCLE_ATTEMPT_SETTLED: '停止尝试已结算，未发起新的停止。',
   HARNESS_LIFECYCLE_RECEIPT_MISMATCH: 'harness 生命周期回执不匹配，停止未完成。',
   HARNESS_LIFECYCLE_STORE_MISSING: 'harness 生命周期记录缺失，停止未完成。',
@@ -531,6 +531,12 @@ function asNonEmptyString(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null;
 }
 
+/** The daemon refused terminal mode (#2772). The code is shared with other refusals; the wording needs no entry in the unavailable-copy ledger, which may not grow. */
+export function terminalUnsupportedText(error: AgentRequestError): string | null {
+  return error.code === 'MODEL_COMBINATION_UNSUPPORTED' && error.message.startsWith('Windows does not support terminal Agents')
+    ? 'Windows 上的 Agent 只能用后台方式运行。请在成员页签把运行方式改成 headless（后台）。' : null;
+}
+
 /**
  * agent.start 的失败文案：声明码专属映射 + AGENT_ALREADY_RUNNING 的运行
  * 绑定结构化透出；dispatch=unknown 一律「结果未知」，绝不自动重试。
@@ -553,7 +559,7 @@ export function startFailureMessage(error: unknown): AgentStartFailureMessage {
     declaredErrorText(error, START_DECLARED_ERROR_TEXT, '启动') ??
     TRANSPORT_ERROR_TEXT[error.code];
   const harness = asNonEmptyString((error.data as { harness?: unknown } | null)?.harness);
-  let text = specific ?? `启动未完成（${error.code}）。`;
+  let text = terminalUnsupportedText(error) ?? specific ?? `启动未完成（${error.code}）。`;
   if (harness && error.code === 'HARNESS_CREDENTIAL_MISSING') {
     text = `${harness} 凭据缺失，启动未完成。`;
   } else if (harness && error.code === 'HARNESS_LAUNCH_UNTRUSTED') {

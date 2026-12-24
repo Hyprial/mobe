@@ -22,15 +22,17 @@ _PUBLIC_ERRORS = {
 }
 
 
-def ipc_request_metadata(line: bytes) -> tuple[object, str | None]:
+def ipc_request_metadata(line: bytes) -> tuple[object, str | None, dict[str, Any] | None]:
+    """The id, the method and the decoded request, so nobody decodes the line to classify it."""
+
     try:
         request = json.loads(line)
     except (RecursionError, ValueError):
-        return None, None
+        return None, None, None
     if not isinstance(request, dict):
-        return None, None
+        return None, None, None
     method = request.get("method")
-    return request.get("id"), method if isinstance(method, str) else None
+    return request.get("id"), method if isinstance(method, str) else None, request
 
 
 def same_user_peer(peer: LocalIpcPeer | None) -> bool:

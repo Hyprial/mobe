@@ -77,8 +77,8 @@ daemon 重启后按 restore 策略复活离线 agent；**重试风暴本身会�
 - **默认 TTL ≈ 30 分钟**：`accepted+queued` 不等于必达。关键报告不要依赖单次入队，
   用**可见性触发重发 + `fetched` 终态确认**的状态机兜底：轮询 `mobe host list`，
   目标可见且上一副本非 `pending` 即发新副本，`fetched` 后停。
-- `mobe message status` 四态（`pending / fetched / expired / unknown`）是唯一可信送达判据；
-  "发出去过"不算数。
+- `mobe message status` 四态（`pending / fetched / expired / unknown`）是送达与否的唯一可信依据；
+  "发出去过"不算数。其中 `fetched` 能证明已进入对方的收件箱，不能证明已经处理。
 - **直连用户通道（Lark adapter，公网）不受 mesh 分区影响**：分区期间用于向 owner 同步与请求人工介入。
 - **时钟疑报纪律**：shell 日期与文件 mtime / daemon epoch 相差"整天级"时，先排除
   daemon 管理的 worker session 跨天空闲（真实流逝），再用 ≥3 次程序化解析对照权威 HTTP Date
@@ -90,7 +90,7 @@ daemon 重启后按 restore 策略复活离线 agent；**重试风暴本身会�
 
 - [ ] doctor 全绿（含 `tailcat-sidecar verified`）
 - [ ] `mobe host list` 骨干全员在线且稳定 ≥ 2 个连续读数窗口
-- [ ] 关键消息 `delivery status = fetched`（逐条核对，不以发送动作为准）
+- [ ] 关键消息 `delivery status = fetched`（逐条核对，不以发送动作为准；`fetched` 表示已进入对方的收件箱，不表示已经处理）
 - [ ] workflow in-flight / routine IN-FLIGHT 与实际作业一致，无复活悬置回合
 - [ ] 注册表条目数恢复增长前的合理水位，无持续 orphan 增长
 - [ ] 事故时间线与读数落档（notes 证据文件），根因立案
