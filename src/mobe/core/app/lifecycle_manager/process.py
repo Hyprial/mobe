@@ -33,7 +33,6 @@ from mobe.core.edge.adapters.transport.network.route_ports  import (
 )
 
 from .steps import (
-    _spec_payload,
     _command,
     _completion_provenance,
     _plan,
@@ -198,19 +197,6 @@ class LifecycleProcessManager:
         # Durable reserve is the custody transfer.  Queue saturation cannot
         # turn it back into an ephemeral rejection; recover/scanning retries.
         return PortAdmission.ACCEPTED
-
-    def record_refusal(self, operation: LifecycleOperation, cause: str, error_code: str) -> None:
-        """Keep a start refused before any step ran, so the Agent's row can show it.
-
-        Nothing is added while the Agent already shows this refusal for the same target.
-        """
-
-        shown = self._store.read_runtime_receipts()[0].get(operation.target.actor)
-        if (shown is not None and error_code in shown[1]
-                and _spec_payload(shown[0].target) == _spec_payload(operation.target)):
-            return
-        self._store.reserve(operation)
-        self._store.set_state(operation.operation_id, LifecycleState.COMPENSATED, cause, error_code)
 
     def recover(self) -> None:
         for operation_id in self._store.pending():

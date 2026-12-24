@@ -393,6 +393,7 @@ _INVENTORY: tuple[_CodeFact, ...] = (
     _CodeFact("ACTOR_QUARANTINED_UNDELIVERED", "guardian undelivered sink via agent actor _undelivered", "none"),
     _CodeFact("USE_ADAPTER_COMMAND", "agent_start.start_agent/lifecycle_ops._ipc_lifecycle_start adapter-harness refusal", "none"),
     _CodeFact("INTERACTIVE_KEY_CONNECTION_UNSUPPORTED", "unified member start admission and recovery", "launch"),
+    _CodeFact("INTERACTIVE_PROVIDER_UNSUPPORTED", "unified member start admission and recovery", "launch"),
     _CodeFact("TERMINAL_STILL_FINISHING", "unified member start admission and recovery", "launch"),
     _CodeFact("TERMINAL_HOST_UNAVAILABLE", "unified member start admission and recovery", "launch"),
     _CodeFact("TERMINAL_SOCKET_PATH_TOO_LONG", "unified member start admission and recovery", "launch"),
@@ -587,6 +588,7 @@ _START_ONLY_CODES = frozenset(
     {
         "USE_ADAPTER_COMMAND",
         "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED",
+        "INTERACTIVE_PROVIDER_UNSUPPORTED",
         "TERMINAL_STILL_FINISHING",
         "TERMINAL_HOST_UNAVAILABLE",
         "TERMINAL_SOCKET_PATH_TOO_LONG",

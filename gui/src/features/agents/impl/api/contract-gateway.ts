@@ -157,7 +157,7 @@ export function createRuntimeActionHandler(
           return { tone: 'error', text: '', dispatched: false, refusal };
         }
         const failure = toAgentRequestError(error);
-        const message = startFailureMessage(failure);
+        const message = startFailureMessage(failure, options?.harness);
         if (message.dispatch !== 'not-dispatched') {
           afterSettled?.();
         }

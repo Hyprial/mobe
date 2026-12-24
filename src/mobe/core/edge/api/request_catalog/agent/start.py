@@ -412,6 +412,7 @@ _START_ERRORS = _WRITE_ERRORS + (
         ),
     ),
     MethodError(ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED, data_schema=_START_ERROR_DATA, description="Interactive launches require native authentication or a gateway without injected credentials."),
+    MethodError(ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED, data_schema=_START_ERROR_DATA, description="The terminal program cannot use the Agent's model provider."),
     MethodError(ipc_errors.TERMINAL_STILL_FINISHING, data_schema=_START_ERROR_DATA, description="The previous member terminal is still exiting."),
     MethodError(ipc_errors.TERMINAL_HOST_UNAVAILABLE, data_schema=_START_ERROR_DATA, description="The private terminal host could not serve the launch."),
     MethodError(ipc_errors.TERMINAL_SOCKET_PATH_TOO_LONG, data_schema=_START_ERROR_DATA, description="The terminal socket path exceeds the platform limit."),

@@ -9273,7 +9273,12 @@
                           "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
                           "properties": {
                             "code": {
-                              "const": "HARNESS_START_FAILED"
+                              "enum": [
+                                "HARNESS_START_FAILED",
+                                "HARNESS_BINARY_MISSING",
+                                "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED",
+                                "INTERACTIVE_PROVIDER_UNSUPPORTED"
+                              ]
                             },
                             "failedAtMs": {
                               "type": "integer"
@@ -13670,7 +13675,12 @@
                             "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
                             "properties": {
                               "code": {
-                                "const": "HARNESS_START_FAILED"
+                                "enum": [
+                                  "HARNESS_START_FAILED",
+                                  "HARNESS_BINARY_MISSING",
+                                  "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED",
+                                  "INTERACTIVE_PROVIDER_UNSUPPORTED"
+                                ]
                               },
                               "failedAtMs": {
                                 "type": "integer"
@@ -20228,7 +20238,12 @@
                           "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
                           "properties": {
                             "code": {
-                              "const": "HARNESS_START_FAILED"
+                              "enum": [
+                                "HARNESS_START_FAILED",
+                                "HARNESS_BINARY_MISSING",
+                                "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED",
+                                "INTERACTIVE_PROVIDER_UNSUPPORTED"
+                              ]
                             },
                             "failedAtMs": {
                               "type": "integer"
@@ -24573,6 +24588,50 @@
                       "properties": {
                         "code": {
                           "const": "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "lastError": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "restoreError": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "code": {
+                                  "const": "RESUME_AGENT_RESTORE_FAILED"
+                                },
+                                "message": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "code",
+                                "message"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INTERACTIVE_PROVIDER_UNSUPPORTED"
                         },
                         "data": {
                           "additionalProperties": false,
@@ -128339,7 +128398,12 @@
                 "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
                 "properties": {
                   "code": {
-                    "const": "HARNESS_START_FAILED"
+                    "enum": [
+                      "HARNESS_START_FAILED",
+                      "HARNESS_BINARY_MISSING",
+                      "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED",
+                      "INTERACTIVE_PROVIDER_UNSUPPORTED"
+                    ]
                   },
                   "failedAtMs": {
                     "type": "integer"
@@ -130545,7 +130609,12 @@
                 "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
                 "properties": {
                   "code": {
-                    "const": "HARNESS_START_FAILED"
+                    "enum": [
+                      "HARNESS_START_FAILED",
+                      "HARNESS_BINARY_MISSING",
+                      "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED",
+                      "INTERACTIVE_PROVIDER_UNSUPPORTED"
+                    ]
                   },
                   "failedAtMs": {
                     "type": "integer"
@@ -132234,7 +132303,12 @@
                 "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
                 "properties": {
                   "code": {
-                    "const": "HARNESS_START_FAILED"
+                    "enum": [
+                      "HARNESS_START_FAILED",
+                      "HARNESS_BINARY_MISSING",
+                      "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED",
+                      "INTERACTIVE_PROVIDER_UNSUPPORTED"
+                    ]
                   },
                   "failedAtMs": {
                     "type": "integer"
@@ -132935,7 +133009,12 @@
                 "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
                 "properties": {
                   "code": {
-                    "const": "HARNESS_START_FAILED"
+                    "enum": [
+                      "HARNESS_START_FAILED",
+                      "HARNESS_BINARY_MISSING",
+                      "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED",
+                      "INTERACTIVE_PROVIDER_UNSUPPORTED"
+                    ]
                   },
                   "failedAtMs": {
                     "type": "integer"
@@ -133869,7 +133948,12 @@
                 "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
                 "properties": {
                   "code": {
-                    "const": "HARNESS_START_FAILED"
+                    "enum": [
+                      "HARNESS_START_FAILED",
+                      "HARNESS_BINARY_MISSING",
+                      "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED",
+                      "INTERACTIVE_PROVIDER_UNSUPPORTED"
+                    ]
                   },
                   "failedAtMs": {
                     "type": "integer"
@@ -135378,7 +135462,12 @@
                   "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
                   "properties": {
                     "code": {
-                      "const": "HARNESS_START_FAILED"
+                      "enum": [
+                        "HARNESS_START_FAILED",
+                        "HARNESS_BINARY_MISSING",
+                        "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED",
+                        "INTERACTIVE_PROVIDER_UNSUPPORTED"
+                      ]
                     },
                     "failedAtMs": {
                       "type": "integer"
@@ -140669,7 +140758,12 @@
                 "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
                 "properties": {
                   "code": {
-                    "const": "HARNESS_START_FAILED"
+                    "enum": [
+                      "HARNESS_START_FAILED",
+                      "HARNESS_BINARY_MISSING",
+                      "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED",
+                      "INTERACTIVE_PROVIDER_UNSUPPORTED"
+                    ]
                   },
                   "failedAtMs": {
                     "type": "integer"
@@ -143357,7 +143451,7 @@
             },
             "type": "object"
           },
-          "description": "The selected Claude, Codex or Pi executable was not found on the daemon's PATH. Start was refused before Agent record or launch intent mutation; no error data or private paths are exposed. Install the executable or fix the daemon launch environment."
+          "description": "The selected Claude, Codex, Pi or Agy executable, stored or on the daemon's PATH, was not found. Start was refused before Agent record or launch intent mutation; no error data or private paths are exposed. Install the executable or fix the daemon launch environment."
         },
         {
           "code": "HARNESS_ARGS_INVALID",
@@ -143480,6 +143574,38 @@
             "type": "object"
           },
           "description": "Interactive launches require native authentication or a gateway without injected credentials."
+        },
+        {
+          "code": "INTERACTIVE_PROVIDER_UNSUPPORTED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "lastError": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "restoreError": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "const": "RESUME_AGENT_RESTORE_FAILED"
+                  },
+                  "message": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "message"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "The terminal program cannot use the Agent's model provider."
         },
         {
           "code": "TERMINAL_STILL_FINISHING",

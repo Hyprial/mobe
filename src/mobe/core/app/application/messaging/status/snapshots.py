@@ -118,6 +118,12 @@ class _WorkerSnapshotMixin:
         message = "Harness did not become ready; check its configuration."
         if ipc_errors.HARNESS_BINARY_MISSING in error:
             code, message = ipc_errors.HARNESS_BINARY_MISSING, f"{target.harness.harness} was not found."
+        elif ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED in error:
+            code = ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED
+            message = "mobe does not pass keys or tokens to a terminal."
+        elif ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED in error:
+            code = ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED
+            message = "The terminal program cannot use the Agent's model provider."
         elif "configured Pi model is unavailable" in error:
             message = "configured Pi model is unavailable; check the selected model configuration"
         return {"startupFailure": {"operationId": operation.operation_id,

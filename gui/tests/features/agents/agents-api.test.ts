@@ -911,11 +911,14 @@ it('projects a current startup refusal without inventing a stopped process', asy
 });
 
 it.each([
-  ['HARNESS_BINARY_MISSING', '没找到 claude，请先安装'],
-  ['A_CODE_FROM_A_NEWER_DAEMON', '启动失败：运行程序未就绪'],
+  ['HARNESS_BINARY_MISSING', '没找到 pi，请先安装'],
+  ['A_CODE_FROM_A_NEWER_DAEMON', '启动失败。在命令行运行 mobe agent start'],
+  ['INTERACTIVE_KEY_CONNECTION_UNSUPPORTED', '带有服务秘钥的，还要先撤掉'],
+  ['INTERACTIVE_PROVIDER_UNSUPPORTED', '指定的模型供应商'],
 ])('reads the startup failure code %s', async (code, words) => {
   const { port } = portWith([{ ...AGENTS_LIST_ROW_NO_RUNSTATE[0],
-    startupFailure: { operationId: 'failed-start', code, message: 'claude was not found.', failedAtMs: 1 },
+    preferredHarness: 'pi',
+    startupFailure: { operationId: 'failed-start', code, message: 'the daemon refused the request', failedAtMs: 1 },
   }]);
   const [row] = await createAgentsApi(port).list();
   expect(row.startupFailure?.message).toContain(words);

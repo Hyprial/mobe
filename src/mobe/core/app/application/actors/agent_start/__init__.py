@@ -207,9 +207,11 @@ class _AgentStartMixin:
         prior = next((item for item in members if item.harness == harness), None)
         pinned_binary: str | None = None
         stored = prior.command if prior is not None else None
-        require_program(harness, stored or (harness,), partial(member_may_run, self, selected))
+        require_program(harness, stored, partial(member_may_run, self, selected))
         if harness in {"claude", "pi", "codex", "agy"} and not stored:
             pinned_binary = shutil.which(harness)
+            if pinned_binary is None and harness == "claude":
+                pinned_binary = shutil.which(os.environ.get("MOBE_CLAUDE_EXECUTABLE") or harness)
         if prior is not None:
             cwd = prior.cwd
             command = list(prior.command) if prior.command else None

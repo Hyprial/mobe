@@ -6,6 +6,9 @@ lifecycle). The install addresses live only in `mobe/error/install_pages.json`; 
 The text never names a stored path: a stored command that is gone reads like a missing program, and it is never
 replaced by another program here. Nothing retries after an install, so the next step says to start by hand.
 
+A start in a terminal is also refused when keys would have to be passed to it. These refusals carry their own codes,
+and a message start and a restore record them like a missing program.
+
 A start a message asked for is refused by `agent.start` before anything is written, so nothing would show on the
 Agent. `record_refused_start` writes a settled failed start, without running any step, for `startupFailure`; one is
 kept while it is what the Agent shows. At daemon start, `restorable` does the same and marks that one row failed,
@@ -28,6 +31,9 @@ from uuid import uuid4
 
 from mobe.core.app.lifecycle_manager import LifecycleOperation
 from mobe.kernel import DaemonRequestError, ipc_errors
+
+_RECORDED = (ipc_errors.HARNESS_BINARY_MISSING, ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
+             ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED)
 
 INSTALL_PAGES: dict[str, str] = json.loads(files("mobe.error").joinpath("install_pages.json").read_text("utf-8"))
 
@@ -53,28 +59,33 @@ def require_program(harness: str, command: object, running: Callable[[], bool] =
 
 
 def record_refused_start(app, row, error: Exception) -> None:
-    if getattr(error, "code", None) != ipc_errors.HARNESS_BINARY_MISSING:
+    if getattr(error, "code", None) not in _RECORDED:
         return
     manager, agent = app._lifecycle_manager, app.agents.get(row.name)
     if manager is None or agent is None:
         return
-    target = replace(app._lifecycle_spec(row), expected_entity_token=agent.entity_token)
-    operation = replace(LifecycleOperation.resume(f"start-refused:{uuid4().hex}", target),
-                        observed_entity_token=agent.entity_token)
-    manager.record_refusal(operation, f"{error.code}: {error}", error.code)
-    if (directory := getattr(app, "_agent_directory", None)) is not None:
-        directory.notice()
+    try:
+        target = replace(app._lifecycle_spec(row), expected_entity_token=agent.entity_token)
+        operation = replace(LifecycleOperation.resume(f"start-refused:{uuid4().hex}", target),
+                            observed_entity_token=agent.entity_token)
+        manager.record_refusal(operation, f"{error.code}: {error}", error.code)
+    except Exception as failure:  # noqa: BLE001 - the refusal itself stands whether or not it can be kept
+        app._log("warn", "daemon", "harness.start.refusal_unrecorded", actor=row.name,
+                 errorType=type(failure).__name__)
 
 
 def restorable(app, row) -> bool:
     text = missing_program(row.harness, row.command)
-    if text is None:
+    refusal = (DaemonRequestError(ipc_errors.HARNESS_BINARY_MISSING, text) if text is not None
+               else app._terminal_secret_refusal(row))
+    if refusal is None:
         return True
-    app._log("warn", "daemon", "harness.restore.program_missing", actor=row.name, harness=row.harness)
+    app._log("warn", "daemon", "harness.restore.start_refused", actor=row.name, harness=row.harness,
+             code=refusal.code)
+    record_refused_start(app, row, refusal)
     try:
-        record_refused_start(app, row, DaemonRequestError(ipc_errors.HARNESS_BINARY_MISSING, text))
         app.desired_state.mark_harness_failed(row.harness, row.name, row.member)
     except Exception as error:  # noqa: BLE001 - one row's bookkeeping must not stop the other restores
-        app._log("warn", "daemon", "harness.restore.refusal_unrecorded", actor=row.name,
+        app._log("warn", "daemon", "harness.restore.mark_failed_failed", actor=row.name,
                  errorType=type(error).__name__)
     return False

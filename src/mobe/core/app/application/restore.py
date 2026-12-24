@@ -6,6 +6,7 @@ from __future__ import annotations
 import threading
 from dataclasses import replace
 import time
+from uuid import uuid4
 from collections.abc import Callable
 from typing import Any, TYPE_CHECKING
 from mobe.kernel import AdmissionResult
@@ -22,6 +23,7 @@ from mobe.identity import (
 )
 from mobe.kernel import DaemonStartupPhase
 from mobe.kernel import PortAdmission
+from mobe.kernel import ipc_errors
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.app.composition  import (
     DomainCommandError,
@@ -471,7 +473,16 @@ class _RestoreMixin:
             return None
         return running
 
-    def _wake_dormant_agent(self, actor: str, *, reason: str) -> bool:
+    def _wake_missed_program(self, operation_id):
+        """Whether this wake already failed for a missing program; reading it back would never start it."""
+        try:
+            receipt = self._lifecycle_manager.result(operation_id)
+        except KeyError:
+            return False
+        return (receipt.state is LifecycleState.COMPENSATED
+                and receipt.error_code == ipc_errors.HARNESS_BINARY_MISSING)
+
+    def _wake_dormant_agent(self, actor: str, *, reason: str, new_message: bool = False) -> bool:
         agent = self.agents.get(actor)
         projection = self.agents.projection(actor)
         if (
@@ -519,8 +530,11 @@ class _RestoreMixin:
                 if legacy_running is None:
                     return False
                 if not legacy_running:
+                    wake_id = f"resume-wake:{suffix}"
+                    if new_message and self._wake_missed_program(wake_id):
+                        wake_id = f"{wake_id}:{uuid4().hex}"
                     wake = LifecycleOperation.resume(
-                        f"resume-wake:{suffix}",
+                        wake_id,
                         replace(self._lifecycle_spec(spec), expected_entity_token=agent.entity_token),
                     )
                     self._run_lifecycle_operation(replace(wake, observed_entity_token=agent.entity_token))

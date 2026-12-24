@@ -36,7 +36,7 @@ from mobe.core.app.lifecycle_manager  import (
     LifecycleStepFailed, LifecycleStepUnresolved,
     _LifecycleReservation, _LifecycleStore, _Step, _operation_json, _plan, _reservation_digest,
 )
-from mobe.core.app.lifecycle_manager.steps import _command
+from mobe.core.app.lifecycle_manager.steps import _command, _spec_payload
 from mobe.core.app.lifecycle_manager.store import (
     _ReservationRowMissing,
     _ReservationTiming,
@@ -615,6 +615,25 @@ class LifecycleCoordinator:
 
     def read_runtime_receipts(self):
         return self._store.read_runtime_receipts()
+
+    def record_refusal(self, operation: LifecycleOperation, cause: str, error_code: str) -> None:
+        """Keep a start refused before any step ran, so the Agent's row can show it.
+
+        Nothing is added while the Agent already shows this refusal for the same target.
+        """
+        shown = self._store.read_runtime_receipts()[0].get(operation.target.actor)
+        if (shown is not None and error_code in shown[1]
+                and _spec_payload(shown[0].target) == _spec_payload(operation.target)):
+            return
+        with self._condition:
+            self._owned.add(operation.operation_id)
+        try:
+            self._store.reserve(operation)
+            self._store.set_state(operation.operation_id, LifecycleState.COMPENSATED, cause, error_code)
+        finally:
+            with self._condition:
+                self._owned.discard(operation.operation_id)
+        self.directory_notice()
 
     def read_start_failures(self):
         """Read compensated startup failures from the existing lifecycle journal."""

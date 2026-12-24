@@ -42,7 +42,7 @@
  *   新创建页只传名字与工作目录（空 cell），省略的键不发送；旧调用方照旧传入。
  */
 
-import { missingProgramText } from './missing-program';
+import { missingProgramText, SEE_REASON_TEXT, TERMINAL_KEY_TEXT, TERMINAL_PROVIDER_TEXT } from './missing-program';
 import { secretProviderActions } from './secret-keys';
 import { callAgentMethod, withPresentHandlers, type AgentsClient } from './client';
 import type {
@@ -451,7 +451,8 @@ function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
       && typeof (row.startupFailure as { operationId?: unknown }).operationId === 'string'
       ? { startupFailure: {
         operationId: (row.startupFailure as { operationId: string }).operationId,
-        message: startupFailureText(row.startupFailure as { code?: unknown; message?: unknown }),
+        message: startupFailureText(row.startupFailure as { code?: unknown; message?: unknown },
+          row.preferredHarness || row.lastHarness),
       } } : {}),
     cwd: asNullableString(row.cwd),
     homeMtimeMs: activityHintNumber(row.activityHints, 'agentHomeMtimeMs'),
@@ -461,12 +462,14 @@ function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
   };
 }
 
-function startupFailureText(failure: { code?: unknown; message?: unknown }): string {
+function startupFailureText(failure: { code?: unknown; message?: unknown }, harness: unknown): string {
+  if (failure.code === 'HARNESS_BINARY_MISSING') return missingProgramText(harness);
+  if (failure.code === 'INTERACTIVE_KEY_CONNECTION_UNSUPPORTED') return TERMINAL_KEY_TEXT;
+  if (failure.code === 'INTERACTIVE_PROVIDER_UNSUPPORTED') return TERMINAL_PROVIDER_TEXT;
   const message = String(failure.message ?? '');
-  if (failure.code === 'HARNESS_BINARY_MISSING') return missingProgramText(message);
   return message.includes('configured Pi model')
     ? '启动失败：未找到所选模型，请修改模型配置后重新启动。'
-    : '启动失败：运行程序未就绪，请检查配置后重新启动。';
+    : `启动失败。${SEE_REASON_TEXT}`;
 }
 
 function activityHintNumber(hints: unknown, key: string): number | null {
