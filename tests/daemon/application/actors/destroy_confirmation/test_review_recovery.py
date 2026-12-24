@@ -538,6 +538,32 @@ def _revoke_then_interrupt_cleanup(app, monkeypatch, name):
     assert app.agents.find_destroy_plan(name)[0].step == "4"
 
 
+@pytest.mark.parametrize("interrupted", ["4", "5"])
+def test_deletion_after_revocation_needs_no_routine_service(app, monkeypatch, interrupted):
+    workspace = Path(app.agents.resolve_workspace_path("worker"))
+    if interrupted == "4":
+        _revoke_then_interrupt_cleanup(app, monkeypatch, "worker")
+        assert workspace.is_dir()
+    else:
+        def fail_removal(plan):
+            raise OSError("synthetic plan removal failure")
+
+        with monkeypatch.context() as fault:
+            fault.setattr(app.agents, "remove_destroy_plan", fail_removal)
+            with pytest.raises(OSError, match="synthetic plan removal"):
+                destroy_agent(app, "worker")
+    assert app.agents.get("worker") is None
+    assert app.agents.find_destroy_plan("worker")[0].step == interrupted
+
+    with monkeypatch.context() as fault:
+        fault.setattr(app, "_routine_service", None)
+        preview = call(app, "agent.destroy.preview", {"name": "worker"})
+        assert preview["routines"] == []
+        assert call(app, "agent.destroy", {"operationId": preview["operationId"]})["destroyed"] is True
+    assert app.agents.find_destroy_plan("worker") is None
+    assert not workspace.exists()
+
+
 def test_continued_preview_warns_about_unverified_files_after_revocation(app, monkeypatch):
     workspace = Path(app.agents.resolve_workspace_path("worker"))
     probe = workspace / "still-here.txt"
