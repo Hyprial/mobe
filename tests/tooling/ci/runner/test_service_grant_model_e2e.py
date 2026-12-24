@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import http.client
 import importlib
 import json
@@ -251,6 +252,7 @@ def test_a_local_provider_is_checked_before_every_send(gateway, tmp_path):
     fixture, magpie = guarded(tmp_path / "bob", gateway.port, [LOCAL])
     magpie.chat("p/m", "one")
     fixture.StreamWatch(magpie, "p/m", "two").join(10)
+    getattr(magpie, "allow_absent", lambda name: None)("p")
     store(tmp_path / "bob", [])
     magpie.chat("p/m", "withdrawn")
     assert len(gateway.posts) == 3
@@ -404,6 +406,7 @@ def prepare_recipient(scenario, provider: dict[str, object], *, ledger_mode: int
     branch.expected = {}
     branch.magpies["b"] = SimpleNamespace(
         expect=branch.expected.__setitem__,
+        refuse=lambda reason: None,
         models=lambda: [f"{ident}/mobe-e2e-local/e2e-model"],
         providers=lambda token: rows if token == ADMIN else {},
     )
@@ -453,3 +456,178 @@ def test_recipient_phase_fails_a_ledger_others_can_read(scenario, monkeypatch):
     prepare_recipient(scenario, {"chat": "http://127.0.0.1:30001/v1", "keyList": None, "preset": ""}, ledger_mode=0o644)
     row = recipient_phase(scenario, monkeypatch)
     assert (row["status"], row["ledgerMode"]) == ("FAIL", "0o644")
+
+
+SHAPE_MISMATCHES = [
+    ("nameIsId", {"name": "another"}),
+    ("chatIsMapping", {"chat": "http://127.0.0.1:30002/v1"}),
+    ("noKey", {"keyList": [{"id": "k"}]}),
+    ("noPreset", {"preset": "openai"}),
+]
+
+
+def assert_no_send(fixture, magpie, model: str, posts: list[str]) -> None:
+    before = len(posts)
+    with contextlib.suppress(fixture.UnsafeProvider):
+        magpie.chat(model, "later")
+    with contextlib.suppress(fixture.UnsafeProvider):
+        fixture.StreamWatch(magpie, model, "later").join(10)
+    assert len(posts) == before
+
+
+@pytest.mark.parametrize(("check", "change"), SHAPE_MISMATCHES)
+def test_recipient_phase_mismatch_ends_every_later_send(scenario, gateway, monkeypatch, tmp_path, check, change):
+    ident = prepare_recipient(scenario, {})
+    fixture, bob = guarded(tmp_path / "bob", gateway.port, [{"id": "p", "chat": "http://127.0.0.1:30001/v1"}])
+    store(tmp_path / "bob", [{"id": ident, "chat": "http://127.0.0.1:30001/v1"}])
+    bob.ports.clear()
+    provider = {"name": ident, "chat": "http://127.0.0.1:30001/v1", "keyList": None, "preset": "", **change}
+    monkeypatch.setattr(bob, "providers", lambda token: {ident: provider})
+    monkeypatch.setattr(bob, "models", lambda: [f"{ident}/mobe-e2e-local/e2e-model"])
+    scenario.model_branch.magpies["b"] = bob
+    row = recipient_phase(scenario, monkeypatch)
+    assert (row["status"], row["providerChecks"][check]) == ("FAIL", False)
+    assert_no_send(fixture, bob, f"{ident}/mobe-e2e-local/e2e-model", gateway.posts)
+
+
+@pytest.mark.parametrize(("check", "change"), SHAPE_MISMATCHES)
+def test_smoke_mismatch_ends_every_later_send(runner, gateway, monkeypatch, tmp_path, check, change):
+    smoke = runpy.run_path(str(RUNNER.parent / "run-service-grant-model-smoke.py"))["smoke"]
+    fixture = importlib.import_module("_model_gateway_fixture")
+    mapping: dict[str, object] = {}
+
+    def reconcile(env, root, grant_id, port):
+        ident = fixture.provider_id("group-demo", "mobe:e2e-033-smoke-alice", grant_id)
+        mapping.update(ident=ident, port=port)
+        rows = [] if port is None else [{"id": ident, "chat": f"http://127.0.0.1:{port}/v1"}]
+        config = Path(env["XDG_CONFIG_HOME"]) / "magpie"
+        (config / "providers.json").write_text(json.dumps({"providers": rows}))
+        ledger = root / "state/service-grants/gateway-ledger.json"
+        ledger.write_text(json.dumps({"version": 1, "owned": []}))
+        return {"states": [["group-demo", "g", grant_id, "ready"]]}
+
+    class Magpie(fixture.IsolatedMagpie):
+        made: list["Magpie"] = []
+
+        def __init__(self, binary, env, log):
+            super().__init__(binary, env, log, proxy=False)
+            self.presets = frozenset()
+            Magpie.made.append(self)
+
+        def start(self, timeout: float = 30):
+            return {}
+
+        def models(self):
+            return [f"{mapping['ident']}/mobe-e2e-local/e2e-model"]
+
+        def providers(self, token):
+            chat = f"http://127.0.0.1:{mapping['port']}/v1"
+            return {mapping["ident"]: {"name": mapping["ident"], "chat": chat, "keyList": None, "preset": "", **change}}
+
+    def add_local_provider(magpie, url, key):
+        config = Path(magpie.env["XDG_CONFIG_HOME"]) / "magpie"
+        (config / "providers.json").write_text(json.dumps({"providers": [{"id": "mobe-e2e-local", "chat": url}]}))
+        magpie.expect("mobe-e2e-local", int(url.removesuffix("/v1").rsplit(":", 1)[1]))
+
+    for name, value in {
+        "IsolatedMagpie": Magpie, "add_local_provider": add_local_provider, "reconcile": reconcile,
+        "admin_token": lambda root: ADMIN, "magpie_version": lambda binary, env: "0.0.0",
+        "proxy_v2_answer": lambda port: "400", "free_port": lambda: gateway.port,
+    }.items():
+        monkeypatch.setitem(smoke.__globals__, name, value)
+    checks: dict[str, object] = {}
+    with contextlib.suppress(AssertionError):
+        smoke(tmp_path / "smoke", fake_binary(tmp_path), checks, set())
+    assert checks["providerShape"][check] is False
+    assert len(gateway.posts) == 1
+    assert_no_send(fixture, Magpie.made[1], f"{mapping['ident']}/mobe-e2e-local/e2e-model", gateway.posts)
+
+
+def test_a_missing_provider_of_bob_is_refused_before_any_withdrawal(gateway, tmp_path):
+    fixture, bob = guarded(tmp_path / "bob", gateway.port, [])
+    assert_no_send(fixture, bob, "p/m", gateway.posts)
+
+
+def test_a_missing_provider_of_alice_is_always_refused(gateway, tmp_path):
+    fixture, alice = guarded(tmp_path / "alice", gateway.port, [])
+    assert_no_send(fixture, alice, "p/m", gateway.posts)
+    _, bob = guarded(tmp_path / "bob", gateway.port, [LOCAL])
+    _, bob.behind = guarded(tmp_path / "behind", gateway.port, [])
+    assert_no_send(fixture, bob, "p/m", gateway.posts)
+
+
+def answering(monkeypatch, fixture, root: Path) -> list[str]:
+    """Answer chats like a gateway that serves only while a provider is stored."""
+
+    prompts: list[str] = []
+
+    def request(port, method, path, body=None, **_kwargs):
+        prompt = body["messages"][0]["content"]
+        prompts.append(prompt)
+        rows = json.loads((root / "config/magpie/providers.json").read_text())["providers"]
+        message = {"content": f"e2e-033:{prompt}"}
+        return (200, json.dumps({"choices": [{"message": message}]}).encode()) if rows else (404, b"{}")
+
+    monkeypatch.setattr(fixture, "_request", request)
+    return prompts
+
+
+def withdrawing_branch(scenario, monkeypatch, tmp_path, ident: str):
+    """Bob serving ``ident``; a wait for its withdrawal empties his store first."""
+
+    model = importlib.import_module("_service_grant_model")
+    root = tmp_path / "bob"
+    fixture, bob = guarded(root, 1, [{"id": ident, "chat": "http://127.0.0.1:30001/v1"}])
+    bob.ports.clear()
+    bob.expect(ident, 30001)
+    branch = scenario.model_branch
+    branch.magpies["b"], branch.ident, branch.model, branch.token = bob, ident, f"{ident}/m", ADMIN
+    branch.upstream = SimpleNamespace(calls=[])
+    scenario.devices["a"] = SimpleNamespace(owner=GRANTOR)
+
+    def wait(label, probe, accepted, timeout=0):
+        if "withdrawn after expiry" in label:
+            store(root, [])
+        value = probe()
+        assert accepted(value), label
+        return value
+
+    monkeypatch.setattr(branch, "wait", wait)
+    monkeypatch.setattr(bob, "providers", lambda token: {})
+    monkeypatch.setattr(model, "gateway_states", lambda *args: ["removed"])
+    return model, branch, answering(monkeypatch, fixture, root), root
+
+
+def test_bob_may_miss_the_provider_once_the_grant_is_revoked(scenario, monkeypatch, tmp_path):
+    model, branch, prompts, root = withdrawing_branch(scenario, monkeypatch, tmp_path, "p")
+
+    def revoke(*args, **kwargs):
+        store(root, [])
+        return {"revoked": True}
+
+    held = SimpleNamespace(chunks=2, outcome="closed-before-done", ended_at=None, join=lambda timeout: None)
+    monkeypatch.setattr(model, "StreamWatch", lambda *args: held)
+    monkeypatch.setattr(scenario.a, "command", revoke)
+    monkeypatch.setattr(scenario, "_service_row", lambda daemon, name: None)
+    monkeypatch.setattr(branch.magpies["b"], "models", lambda: [])
+    ledger = scenario.b.root / "state/service-grants/gateway-ledger.json"
+    ledger.parent.mkdir(parents=True)
+    ledger.write_text(json.dumps({"owned": []}))
+    scenario._run_phase("16-model-revoke-withdraws", branch.phase_revoke)
+    assert scenario.results[-1]["status"] == "PASS", scenario.results[-1]
+    assert prompts == ["after-revoke"]
+
+
+def test_bob_may_miss_the_provider_once_the_grant_expired(scenario, monkeypatch, tmp_path):
+    fixture = importlib.import_module("_model_gateway_fixture")
+    ident = fixture.provider_id("group-demo", GRANTOR, GRANT)
+    model, branch, prompts, _root = withdrawing_branch(scenario, monkeypatch, tmp_path, ident)
+    monkeypatch.setattr(model, "EXPIRY_SECONDS", 0)
+    monkeypatch.setattr(scenario.a, "command", lambda *args, **kwargs: {"grant": {"grantId": GRANT}})
+    monkeypatch.setattr(scenario, "_device_target", lambda role: role)
+    monkeypatch.setattr(scenario, "_received", lambda daemon, grant: {"effective": True})
+    monkeypatch.setattr(scenario, "_connect", lambda daemon, name: 30001)
+    monkeypatch.setattr(branch.magpies["b"], "models", lambda: [f"{ident}/m"])
+    scenario._run_phase("17-model-expiry-withdraws", branch.phase_expiry)
+    assert scenario.results[-1]["status"] == "PASS", scenario.results[-1]
+    assert prompts[-1] == "after-expiry" and len(prompts) == 2
