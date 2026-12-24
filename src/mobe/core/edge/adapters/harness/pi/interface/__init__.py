@@ -52,7 +52,7 @@ def prepare_pi_terminal(
     spec: HarnessLaunchSpec, *, context: AgentRuntimeContext, command: tuple[str, ...],
     cwd: Path, session_ref: str, mode: Literal['fresh', 'resume'], environment: Mapping[str, str],
     extensions: tuple[Path, ...] = (), skill_dirs: tuple[Path, ...] = (), gateway_launch=None,
-    permissions: str | None = None, mobe_workspace: bool = False,
+    permissions: str | None = None, mobe_workspace: bool = False, start_text: str | None = None,
 ) -> PiSdkLaunch:
     """Translate the member's raw session ref once at the Pi SDK boundary."""
     if spec.harness != 'pi' or spec.headless or context is None or context.harness != 'pi':
@@ -82,7 +82,7 @@ def prepare_pi_terminal(
         context, admitted,
         mode='tui', session_id=pi_session_id(session_ref), require_existing_session=resume, gateway_launch=gateway_launch,
         command=command, environment=environment, additional_extension_paths=(PI_TERMINAL_EXTENSION, *extensions),
-        additional_skill_paths=skill_dirs, append_system_prompt=(_CHANNEL_PROMPT,), session_name=spec.nickname or spec.name,
+        additional_skill_paths=skill_dirs, append_system_prompt=tuple(filter(None, (_CHANNEL_PROMPT, start_text))), session_name=spec.nickname or spec.name,
         trust=trust,
     )
     if folder is not None:

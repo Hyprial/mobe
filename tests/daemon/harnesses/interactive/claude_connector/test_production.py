@@ -259,6 +259,32 @@ def test_pi_member_launch_survives_adoption(rig, tmp_path):
     assert not directory.exists()
 
 
+@pytest.mark.parametrize('text', ["You are member 'editor'.", None])
+@pytest.mark.parametrize('harness', ['claude', 'pi'])
+def test_the_start_text_follows_the_channel_text(rig, tmp_path, monkeypatch, harness, text):
+    from mobe.core.app.terminals import connector as module
+
+    asked = []
+
+    def start_text(app, agent, member):
+        asked.append((agent.agent_id, member))
+        return text
+
+    monkeypatch.setattr(module, 'member_start_text', start_text)
+    spec, context = _pi_launch_inputs(rig, tmp_path) if harness == 'pi' else (rig.spec, None)
+    spec = replace(spec, session_ref=str(uuid4()))
+    rig.desired.upsert_harness(spec)
+    _, launcher = rig.boot(harness, context)
+    launcher.start(spec)
+    argv, _ = rig.host.launches[0]
+    if harness == 'pi':
+        first, *rest = json.loads(argv[-1])['appendSystemPrompt']
+    else:
+        first, *rest = argv[argv.index('--append-system-prompt') + 1].split('\n\n')
+    assert 'harness_read' in first and rest == ([text] if text else [])
+    assert asked == [('durable-id', 'editor')]
+
+
 @pytest.mark.parametrize('harness', ['claude', 'pi'])
 def test_a_member_with_unread_messages_gets_one_line_after_its_first_state(rig, tmp_path, harness):
     from mobe.core.app.terminals.notices import NOTICE

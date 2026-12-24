@@ -8,7 +8,7 @@ from threading import Lock
 from uuid import UUID, uuid4
 
 from mobe.core.app.application.messaging.subscription import notify_agent_directory
-from mobe.core.app.composition.cells.member_rows.rows import live_member_digest
+from mobe.core.app.composition.cells.member_rows import live_member_digest, member_start_text
 from mobe.core.app.composition.cells.reconcile import AppLocalMemberFacts, launch_member_name
 from mobe.core.app.plugins import selects_operator_skill
 from mobe.core.domain.cells.ports import MemberTurnSet
@@ -132,6 +132,7 @@ class MemberTerminalConnector:
                 launch_id=launch_id, directory=directory,
                 gateway_launch=launch if getattr(launch, 'model_execution', None) is not None else None,
                 operator_skill=selects_operator_skill(agent),
+                start_text=member_start_text(app, agent, launch_member_name(agent, spec)),
             )
             terminal_environment = {**environment, **prepared.environment}
             if 'MOBE_WORKER_SESSION_REF_FILE' in prepared.environment:

@@ -23,7 +23,7 @@ class PiMemberLaunch:
 
 
 def prepare_launch(spec, *, key, channel, context, environment, cwd, session_ref, mode, digest, launch_id, directory,
-                   gateway_launch=None, operator_skill=False):
+                   gateway_launch=None, operator_skill=False, start_text=None):
     manifest = load_manifest(channel.mobe_home)
     if spec.harness == 'pi':
         plan = pi_plan(manifest, operator_skill=operator_skill)
@@ -31,6 +31,7 @@ def prepare_launch(spec, *, key, channel, context, environment, cwd, session_ref
         launch = prepare_pi_terminal(
             spec, context=context, command=command, cwd=cwd, session_ref=session_ref, mode=mode,
             environment=environment, extensions=plan.extensions, skill_dirs=plan.skill_dirs, gateway_launch=gateway_launch,
+            start_text=start_text,
         )
         secure_private_directory(directory.parent, create=True)
         directory.mkdir(mode=0o700)
@@ -68,7 +69,7 @@ def prepare_launch(spec, *, key, channel, context, environment, cwd, session_ref
         executable=Path(executable), cwd=cwd, mcp_module='mobe.core.edge.api.mcp.entry',
         mobe_home=channel.mobe_home, state_dir=channel.state_dir,
         launch_id=launch_id, allowed_tools=channel.allowed_tools, disallowed_tools=channel.disallowed_tools,
-        plugin_dirs=plugins, plugin_mcp_configs=configs, permissions='auto',
+        plugin_dirs=plugins, plugin_mcp_configs=configs, permissions='auto', start_text=start_text,
         config_dir=Path(config_dir) if config_dir else None, agent_home=Path(agent_home) if agent_home else None,
     )
     try:

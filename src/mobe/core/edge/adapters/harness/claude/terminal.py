@@ -351,6 +351,7 @@ def prepare_claude_terminal(
     agent_home: Path | None = None,
     mobe_workspace: bool = False,
     workspace_root: Path | None = None,
+    start_text: str | None = None,
 ) -> PreparedClaudeTerminal:
     """Prepare a launch. The caller retains live generations on adoption.
 
@@ -403,7 +404,8 @@ def prepare_claude_terminal(
         argv = (
             str(executable), *options, "--resume" if mode == "resume" else "--session-id", session_ref,
             "--name", spec.nickname or member, "--strict-mcp-config", "--mcp-config", *configs,
-            str(config), *plugins, "--settings", str(settings), "--append-system-prompt", _CHANNEL_PROMPT,
+            str(config), *plugins, "--settings", str(settings), "--append-system-prompt",
+            "\n\n".join(filter(None, (_CHANNEL_PROMPT, start_text))),
         )
         environment = {
             **state_env, "MOBE_MANAGED_WORKER": "1", "MOBE_WORKER_ACTOR": actor or agent_id,
