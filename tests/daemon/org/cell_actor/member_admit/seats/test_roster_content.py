@@ -1,38 +1,45 @@
-"""The authority device assembles organization roster content from its own evidence."""
+"""The authority device assembles organization roster rows from its own evidence."""
 
 from copy import deepcopy
+from dataclasses import asdict
+import json
 
 import pytest
 
 from mobe.core.app.application.netendpoints.org_admission import _AdmitFailure
 from mobe.core.app.application.netendpoints.reconciliation import roster_content
 from mobe.core.edge.services.forwarding import ForwardingSidecarError
+from mobe.identity import ORG_META_DOC
 from tests.daemon.forwarding.membership.budgets.test_timeouts import fake_wire
 from tests.daemon.org.cell_actor.test_org_cell_actor import ALICE_OWNER, ALICE_UID
 from tests.support.tailnet_membership import key, member
 
-from ..test_dm_roster import _grant, _identity, _read, authority  # noqa: F401
-from ..test_member_admit_callback import BOB_UID, _create_bound_org, _row
+from .. import test_dm_roster as dm_tests
+from ..test_member_admit_callback import BOB_UID, _create_bound_org
+
+authority = dm_tests.authority
 
 
 def _signing(device):
     return {"deviceId": device, "deviceUid": "du-" + device, "publicKey": key("signing-" + device)}
 
 
-def _member_row(device):
+def _member_row(device, state="active"):
     return {**{k: device[k] for k in ("deviceId", "owner", "masterPublic", "serverPublic")},
-            "state": "active", "revision": 1}
+            "state": state, "revision": 1}
 
 
-def _evidence(app, root, space, query, *, extra=(), signing=("node-b",)):
+def _evidence(app, root, query, *, extra=(), removed=(), signing=("node-b",)):
     local = member(ALICE_OWNER, app.node_id)
     devices = {app.node_id: local}
     devices |= {g["decision"]["deviceId"]: g["decision"] for g in query["grants"]}
-    devices |= {device: member("carol", device) for device in extra}
+    devices |= {device: member("carol", device) for device in (*extra, *removed)}
     return {
-        "tailnetId": root, "spaceId": space, "role": "authority", "revision": query["tailnetRevision"],
-        "leaseRemainingSeconds": None, "authority": _identity(local),
-        "members": [_member_row(devices[node]) for node in sorted(devices)],
+        "tailnetId": root, "spaceId": root, "role": "authority", "revision": query["tailnetRevision"],
+        "leaseRemainingSeconds": None, "authority": dm_tests._identity(local),
+        "members": [
+            _member_row(devices[node], "tombstone" if node in removed else "active") for node in sorted(devices)
+        ],
         "query": deepcopy(query), "signingKeys": [_signing(node) for node in sorted(signing)],
     }
 
@@ -48,77 +55,165 @@ def _answer(app, *replies):
     return calls
 
 
-def _content(app, root, space):
-    return roster_content.org_roster_content(app, root, space)
+def _devices(app, root):
+    return {entry.row.device: entry for entry in roster_content.org_roster_devices(app, root)}
 
 
-def test_content_lists_every_seat_with_its_signing_key(authority):
+def _child(app, root, name="group-child"):
+    return _create_bound_org(app, name, parent="group-dm", parent_space_id=root, tailnet_id=root)
+
+
+def _join_child(app, root, query, child):
+    remote = member("bob", "node-b")
+    remote["clientPublicByServer"][query["authority"]["serverPublic"]] = key("peer")
+    dm_tests._grant(app, query, root, child, remote)
+
+
+def _set_meta(app, space, **changes):
+    fs = app._orgfs_runtime.facade
+    raw = fs.read_text(space, ORG_META_DOC)
+    meta = json.loads(raw[0] if isinstance(raw, tuple) else raw)
+    fs.write_text(space, ORG_META_DOC, json.dumps({**meta, **changes}, sort_keys=True))
+
+
+def test_one_row_per_device(authority):
     app, root, acl, query = authority
     fs = app._orgfs_runtime.facade
     before = [fs.read_space_members(space) for space in (root, acl)]
-    evidence = _evidence(app, root, root, query, extra=("node-z",), signing=("node-b", "node-z"))
-    calls = _answer(app, evidence)
-    content = _content(app, root, root)
-    assert len(content.pop("scopeRevision")) == 64
-    local, remote = member(ALICE_OWNER, app.node_id), member("bob", "node-b")
-    assert content == {
-        "tailnetId": root, "spaceId": root, "authorityDeviceId": app.node_id, "tailnetRevision": 1,
-        "members": [
-            {
-                "uid": uid, **_identity(device), "addedAt": _row(fs, root, principal).added_at,
-                "aclAddedAt": _row(fs, acl, principal).added_at, "signingPublic": signing,
-            }
-            for uid, device, principal, signing in (
-                (f"u.{ALICE_UID}", local, f"user:{ALICE_OWNER}", None),
-                (BOB_UID, remote, "user:bob", _signing("node-b")["publicKey"]),
-            )
-        ],
-    }
+    calls = _answer(app, _evidence(app, root, query, extra=("node-z",), removed=("node-r",)))
+    entries = roster_content.org_roster_devices(app, root)
+
+    def row(node, owner, **fields):
+        device = member(owner, node)
+        return {
+            "v": 1, "org": root, "device": node, "uid": None, "deviceUid": None,
+            "masterPublic": device["masterPublic"], "serverPublic": device["serverPublic"],
+            "signingPublic": None, "spaces": (), "state": "active",
+        } | fields
+
+    assert [(asdict(entry.row), entry.admission) for entry in entries] == [
+        (row(app.node_id, ALICE_OWNER, uid=f"u.{ALICE_UID}", spaces=(root,)), None),
+        (row("node-b", "bob", uid=BOB_UID, spaces=(root,), deviceUid="du-node-b",
+             signingPublic=_signing("node-b")["publicKey"]), "i-node-b" + root),
+        (row("node-r", "carol", state="removed"), None),
+        (row("node-z", "carol"), None),
+    ]
     assert calls == [("org-roster-evidence", {"tailnetId": root, "spaceId": root})] * 2
     assert before == [fs.read_space_members(space) for space in (root, acl)]
 
 
-def test_old_roster_and_content_agree_on_the_seats(authority):
+def test_admission_follows_the_root_invitation_even_without_a_seat(authority):
     app, root, _, query = authority
-    child, _ = _create_bound_org(app, "group-child", parent="group-dm", parent_space_id=root, tailnet_id=root)
+    query["grants"][0]["decision"]["inviteId"] = "i-again"
+    _answer(app, _evidence(app, root, query))
+    entry = _devices(app, root)["node-b"]
+    assert (entry.admission, entry.row.uid, entry.row.spaces) == ("i-again", None, ())
 
-    def compare(space):
-        old = _read(app, root, space, query, app.node_id)
-        _answer(app, _evidence(app, root, space, query))
-        content = _content(app, root, space)
-        assert content["scopeRevision"] == old["scopeRevision"]
-        assert [
-            {k: row[k] for k in ("deviceId", "uid", "addedAt", "aclAddedAt")} for row in content["members"]
-        ] == old["seats"]
-        return content
 
-    assert len(compare(root)["members"]) == 2
-    assert [row["deviceId"] for row in compare(child)["members"]] == [app.node_id]
-    remote = member("bob", "node-b")
-    remote["clientPublicByServer"][query["authority"]["serverPublic"]] = key("peer")
-    _grant(app, query, root, child, remote)
-    assert len(compare(child)["members"]) == 2
+def test_two_root_grants_for_a_device_refuse(authority):
+    app, root, _, query = authority
+    again = deepcopy(query["grants"][0])
+    again["decision"]["inviteId"] = "i-again"
+    query["grants"].append(again)
+    _answer(app, _evidence(app, root, query))
+    with pytest.raises(_AdmitFailure):
+        _devices(app, root)
+
+
+def test_spaces_match_the_old_roster_across_the_network(authority):
+    app, root, _, query = authority
+    child, _ = _child(app, root)
+
+    def compare():
+        _answer(app, _evidence(app, root, query))
+        entries = _devices(app, root)
+        for space in (root, child):
+            old = dm_tests._read(app, root, space, query, app.node_id)["seats"]
+            assert {(e.row.device, e.row.uid) for e in entries.values() if space in e.row.spaces} == {
+                (seat["deviceId"], seat["uid"]) for seat in old
+            }
+        return entries
+
+    both = tuple(sorted((root, child)))
+    before = compare()
+    assert (before[app.node_id].row.spaces, before["node-b"].row.spaces) == (both, (root,))
+    _join_child(app, root, query, child)
+    assert compare()["node-b"].row.spaces == both
+    query["grants"].pop(0)
+    after = compare()["node-b"]
+    assert (after.row.uid, after.row.spaces, after.admission) == (None, (), None)
+
+
+def test_one_device_cannot_belong_to_two_accounts(authority):
+    app, root, _, query = authority
+    child, _ = _child(app, root)
+    other = deepcopy(query["grants"][0])
+    other["decision"].update(spaceId=child, inviteId="i-other", boundSubject="someone-else")
+    query["grants"].append(other)
+    _answer(app, _evidence(app, root, query))
+    with pytest.raises(_AdmitFailure):
+        _devices(app, root)
+
+
+def test_a_deleted_child_organization_and_its_grants_are_left_out(authority):
+    app, root, _, query = authority
+    child, _ = _child(app, root)
+    _join_child(app, root, query, child)
+    _set_meta(app, child, state="deleted")
+    _answer(app, _evidence(app, root, query))
+    assert {e.row.spaces for e in _devices(app, root).values()} == {(root,)}
+
+
+def test_an_organization_of_another_network_is_left_out(authority):
+    app, root, _, query = authority
+    _create_bound_org(app, "group-other")
+    _answer(app, _evidence(app, root, query))
+    assert {e.row.spaces for e in _devices(app, root).values()} == {(root,)}
+
+
+@pytest.mark.parametrize("damage", ["partial", "unreadable", "no-network", "wrong-parent", "refused", "unknown-grant"])
+def test_a_space_that_cannot_be_proven_refuses_the_whole_call(authority, monkeypatch, damage):
+    app, root, _, query = authority
+    child, _ = _child(app, root)
+    fs = app._orgfs_runtime.facade
+    if damage == "partial":
+        _set_meta(app, child, state="partial")
+    elif damage == "unreadable":
+        fs.write_text(child, ORG_META_DOC, "{")
+    elif damage == "no-network":
+        _set_meta(app, child, tailnetId=None)
+    elif damage == "wrong-parent":
+        _set_meta(app, child, parentSpaceId="missing")
+    elif damage == "refused":
+        monkeypatch.setattr(fs, "has_refused_space", lambda space_id=None: True)
+    else:
+        lost = deepcopy(query["grants"][0])
+        lost["decision"].update(spaceId="missing", inviteId="i-lost")
+        query["grants"].append(lost)
+    _answer(app, _evidence(app, root, query))
+    with pytest.raises(_AdmitFailure):
+        _devices(app, root)
 
 
 @pytest.mark.parametrize("change", ["member-role", "other-authority"])
-def test_only_the_authority_device_assembles_content(authority, change):
+def test_only_the_authority_device_assembles_rows(authority, change):
     app, root, _, query = authority
-    evidence = _evidence(app, root, root, query)
+    evidence = _evidence(app, root, query)
     if change == "member-role":
         evidence.update(role="member", leaseRemainingSeconds=290)
         del evidence["query"], evidence["signingKeys"]
     else:
-        evidence["authority"] = evidence["query"]["authority"] = _identity(member("bob", "node-b"))
+        evidence["authority"] = evidence["query"]["authority"] = dm_tests._identity(member("bob", "node-b"))
     _answer(app, evidence)
     with pytest.raises(_AdmitFailure) as refused:
-        _content(app, root, root)
+        _devices(app, root)
     assert refused.value.code == "MEMBER_CONFLICT"
 
 
 @pytest.mark.parametrize("change", ["revision", "members", "signingKeys", "query"])
 def test_evidence_that_changes_between_readings_refuses(authority, change):
     app, root, _, query = authority
-    first = _evidence(app, root, root, query)
+    first = _evidence(app, root, query)
     second = deepcopy(first)
     if change == "revision":
         second["revision"] = second["query"]["tailnetRevision"] = 2
@@ -130,19 +225,19 @@ def test_evidence_that_changes_between_readings_refuses(authority, change):
         second["query"]["grants"] = []
     _answer(app, first, second)
     with pytest.raises(_AdmitFailure):
-        _content(app, root, root)
+        _devices(app, root)
 
 
 def test_the_lease_is_not_part_of_the_comparison(authority):
     app, root, _, query = authority
-    first = _evidence(app, root, root, query)
+    first = _evidence(app, root, query)
     _answer(app, first, first | {"leaseRemainingSeconds": 5})
-    assert len(_content(app, root, root)["members"]) == 2
+    assert len(_devices(app, root)) == 2
 
 
 def test_seats_that_change_between_readings_refuse(authority, monkeypatch):
     app, root, acl, query = authority
-    _answer(app, _evidence(app, root, root, query))
+    _answer(app, _evidence(app, root, query))
     publish, readings = roster_content.published_seats, []
 
     def removed_after_the_first(*args):
@@ -153,30 +248,41 @@ def test_seats_that_change_between_readings_refuse(authority, monkeypatch):
 
     monkeypatch.setattr(roster_content, "published_seats", removed_after_the_first)
     with pytest.raises(_AdmitFailure):
-        _content(app, root, root)
+        _devices(app, root)
     assert len(readings) == 2
 
 
 @pytest.mark.parametrize("rows", [
     [_signing("node-b"), _signing("node-a") | {"publicKey": _signing("node-b")["publicKey"]}],
-    [_signing("node-b"), _signing("node-b") | {"publicKey": key("second")}],
-    [_signing("node-b"), _signing("node-z") | {"publicKey": _signing("node-b")["publicKey"]}],
+    [_signing("node-b"), _signing("node-a") | {"deviceUid": "du-node-b"}],
+    [_signing("node-b"), _signing("node-b") | {"publicKey": key("second"), "deviceUid": "du-second"}],
+    [_signing("node-unknown")],
+    [_signing("node-r")],
     [{"deviceId": "node-b", "publicKey": key("signing-node-b")}],
-], ids=["shared-key", "repeated-device", "shared-with-unseated", "malformed"])
-def test_ambiguous_signing_keys_refuse_the_whole_content(authority, rows):
+], ids=["shared-key", "shared-device-uid", "repeated-device", "unknown-device", "removed-device", "malformed"])
+def test_ambiguous_signing_keys_refuse_the_whole_call(authority, rows):
     app, root, _, query = authority
-    _answer(app, _evidence(app, root, root, query, extra=("node-z",)) | {"signingKeys": rows})
+    _answer(app, _evidence(app, root, query, removed=("node-r",)) | {"signingKeys": rows})
     with pytest.raises(_AdmitFailure):
-        _content(app, root, root)
+        _devices(app, root)
 
 
-def test_a_seat_without_an_active_network_member_refuses(authority):
+@pytest.mark.parametrize("damage", ["seated-device-removed", "repeated-member", "unknown-state", "no-public-key"])
+def test_inconsistent_members_refuse(authority, damage):
     app, root, _, query = authority
-    evidence = _evidence(app, root, root, query)
-    evidence["members"][1]["state"] = "tombstone"
+    evidence = _evidence(app, root, query, extra=("node-z",))
+    if damage == "seated-device-removed":
+        evidence["members"][1]["state"] = "tombstone"
+        evidence["signingKeys"] = []
+    elif damage == "repeated-member":
+        evidence["members"].append(evidence["members"][1])
+    elif damage == "unknown-state":
+        evidence["members"][2]["state"] = "pending"
+    else:
+        evidence["members"][2]["serverPublic"] = ""
     _answer(app, evidence)
     with pytest.raises(_AdmitFailure):
-        _content(app, root, root)
+        _devices(app, root)
 
 
 def test_a_sidecar_without_local_evidence_asks_for_an_upgrade(authority, monkeypatch):
@@ -186,6 +292,6 @@ def test_a_sidecar_without_local_evidence_asks_for_an_upgrade(authority, monkeyp
     client._send = sent.append
     app._forwarding_supervisor = client
     with pytest.raises(ForwardingSidecarError) as refused:
-        _content(app, root, root)
+        _devices(app, root)
     assert refused.value.code == "PEER_UPGRADE_REQUIRED"
     assert sent == []

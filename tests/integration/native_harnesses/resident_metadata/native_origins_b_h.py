@@ -512,7 +512,7 @@ NATIVE_ORIGINS_PART = {
     "core/app/application/netendpoints/reconciliation/dm_roster.py": ("resident", ("new-module: verify current organization seats and device bindings for direct messages",)),
     "core/app/application/netendpoints/reconciliation/signing_keys.py": ("resident", ("new-module: hand the device public signing key to the sidecar",)),
     "core/app/application/netendpoints/reconciliation/seats.py": ("resident", ("new-module: validate bound device grants against the exact organization seat versions",)),
-    "core/app/application/netendpoints/reconciliation/roster_content.py": ("resident", ("new-module: assemble organization roster content at the authority device",)),
+    "core/app/application/netendpoints/reconciliation/roster_content.py": ("resident", ("new-module: assemble organization roster rows at the authority device",)),
     "core/app/application/netendpoints/org_admission.py": ("resident", ("new-module: serve and install OrgFS admission descriptions over the fixed Tailcat authority",)),
     "core/domain/cells/kinds/org/network/tailnet/seat_fence.py": ("resident", ("new-module: order existing-seat withdrawal against bound invitation consumption",)),
 
