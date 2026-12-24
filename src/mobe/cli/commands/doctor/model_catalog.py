@@ -91,11 +91,12 @@ _GATEWAY_DOWN = {
 _GATEWAY_CLOSED = {
     "command": "magpie serve",
     "description": (
-        "The model gateway (magpie) did not answer, so saved model selections "
-        "cannot be checked. mobe cannot start it on this system. Open the "
-        "Magpie app, or run this command in a terminal and keep it open, then "
-        "rerun doctor. To open the app at every sign-in, run "
-        "`magpie autostart on`."
+        "The model gateway (magpie) could not be read, so saved model "
+        "selections cannot be checked. mobe cannot start it on this system. "
+        "If it is not open, open the Magpie app, or run this command in a "
+        "terminal and keep it open, then rerun doctor. To open the app at "
+        "every sign-in, run `magpie autostart on`. If it is already open, "
+        "close it and open it again."
     ),
 }
 
