@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.app.composition.cell_delivery.approval import local_device_state, owner_pairing
-from mobe.core.runtime.ports.interface import HandoffError
+from mobe.core.runtime.ports.interface import HandoffError, KeySpace
 from tests.daemon.cells.user.devices import test_receiver_operator as operator
 from tests.daemon.cells.user.devices.test_receiver_operator import LAPTOP, PHONE, pair
 
@@ -41,7 +41,7 @@ def homes(request):
     pairing = pair(a, first, second)
     owner_pairing(b, "join", {**pairing, "loginGeneration": 1})
     wire = Wire()
-    keys = SimpleNamespace(prefix="unit", encode_identity=str)
+    keys = KeySpace()
     reads = []
 
     def read(peer):
