@@ -33,7 +33,6 @@ from mobe.core.runtime.ports import HarnessDelivery
 from mobe.kernel import member_actor_parts, parse_agent_uri
 from mobe.core.domain.cells.actor.contracts import (
     CellDispatchEnvelope,
-    CellActorState,
     CellDispatchStamp,
     DISPATCH_STEER,
     DISPATCH_TURN,
@@ -41,7 +40,6 @@ from mobe.core.domain.cells.actor.contracts import (
 from mobe.core.domain.cells.actor.routing import (
     CellTerminalAction,
     OUTCOME_DONE,
-    OUTCOME_NEXT,
     OUTCOME_REFUSED,
     resolve_terminal_routing,
 )
@@ -206,7 +204,7 @@ class HeadlessCellDelivery:
             return None
         if (
             snapshot is None
-            or snapshot.state is not CellActorState.ACTIVE
+            or not headless_admission(snapshot).admitted
             or all(item.name != member for item in snapshot.members)
         ):
             return None
@@ -232,7 +230,7 @@ class HeadlessCellDelivery:
         decision = resolve_terminal_routing(
             snapshot,
             from_member=member,
-            outcome=OUTCOME_NEXT,
+            outcome="next",
             label=label,
             hop_index=hop_index,
         )
