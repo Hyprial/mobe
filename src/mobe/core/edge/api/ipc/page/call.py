@@ -5,6 +5,7 @@ belongs to a window.  ``handle`` runs the method and is never reached by a refus
 
 An operation belongs to the window that started it: confirming a preview, joining with a
 checked invitation, and reading or cancelling a sign-in are refused to every other window.
+A sign-in nobody remembers, as after a restart of the daemon, is reported as unknown.
 Other ``operationId`` parameters are chosen by the caller and stay as they are.
 """
 
@@ -22,6 +23,8 @@ _OWNED_OPERATIONS = {
     "auth.operation.cancel": ipc_errors.AUTH_OPERATION_NOT_FOUND,
     "org.join.confirm": ipc_errors.INVALID_ARGUMENT,
 }
+_SIGN_IN_STARTS = {"auth.login.begin", "auth.relogin", "auth.logout"}
+_SIGN_IN_READS = {"auth.operation.get", "auth.operation.cancel"}
 _REFUSALS = {
     "identity": ipc_errors.SENDER_NOT_AUTHENTICATED,
     "selector": ipc_errors.CALLER_NOT_AUTHORIZED,
@@ -49,6 +52,10 @@ def run_page_call(
         ) from refused
     foreign = ipc_errors.INVALID_ARGUMENT if method.confirmation == "execute" else _OWNED_OPERATIONS.get(name)
     if foreign is not None and not sessions.owns(session, bound.get("operationId")):
+        if name in _SIGN_IN_READS and not sessions.remembered(bound.get("operationId")):
+            raise DaemonRequestError(
+                ipc_errors.PAGE_OPERATION_UNKNOWN, "the outcome is unknown; look at who is signed in",
+            )
         raise DaemonRequestError(foreign, "this window did not start that operation")
     target = method.user_target(bound)
     if target is not None and not _known_user(methods.get("targets"), target, handle):
@@ -58,8 +65,9 @@ def run_page_call(
     except DaemonRequestError as error:
         raise _published_error(method, error) from error
     operation = result.get("operationId") if isinstance(result, Mapping) else None
-    if isinstance(operation, str):
-        sessions.started(session, operation)
+    sign_in = name in _SIGN_IN_STARTS
+    if isinstance(operation, str) and (sign_in or method.confirmation == "preview" or name == "org.join.preview"):
+        sessions.started(session, operation, sign_in=sign_in)
     try:
         return method.publish(result)
     except PageAccessError as refused:
