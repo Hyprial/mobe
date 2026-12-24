@@ -170,11 +170,12 @@ def _current_install_summary_lines(result: Mapping[str, Any], on_track: str) -> 
         return lines
     if result.get("restartRequired") is True:
         running = result.get("daemonVersion") or restart.get("runningVersion")
-        running_desc = (
-            f"is still on {running}"
-            if isinstance(running, str) and running
-            else "is still running an older version"
-        )
+        if restart.get("sameVersionProcess") is True:
+            running_desc = "is still the process started before the install"
+        elif isinstance(running, str) and running:
+            running_desc = f"is still on {running}"
+        else:
+            running_desc = "is still running an older version"
         why = restart.get("reason") or "reason could not be determined"
         lines = [
             f"mobe {installed} is already installed{on_track}, but the running daemon {running_desc}.",
@@ -319,6 +320,21 @@ def _deferred_restart_explanation(
     return "reason could not be determined"
 
 
+def _pending_matches_installed(
+    pending: Mapping[str, Any] | None, installed_version: str | None
+) -> bool:
+    if not isinstance(pending, Mapping):
+        return False
+    target = pending.get("version")
+    return (
+        isinstance(target, str)
+        and bool(target)
+        and isinstance(installed_version, str)
+        and bool(installed_version)
+        and target == installed_version
+    )
+
+
 def _unreadable_daemon_result(
     *,
     installed_version: str | None,
@@ -327,12 +343,18 @@ def _unreadable_daemon_result(
     last_run: Mapping[str, Any] | None,
 ) -> JsonObject:
     installed_label = installed_version or str(resolved.get("resolvedVersion") or "the installed version")
+    apply_valid = _pending_matches_installed(pending, installed_version)
     why = (
         _deferred_restart_explanation(last_run, installed_version=installed_version)
-        if pending is not None
+        if apply_valid
         else "could not read the running daemon version"
     )
-    restart_hint = "mobe daemon upgrade apply" if pending is not None else "mobe daemon status"
+    if apply_valid:
+        restart_hint = "mobe daemon upgrade apply"
+    elif pending is not None:
+        restart_hint = "mobe daemon restart"
+    else:
+        restart_hint = "mobe daemon status"
     return {
         "ok": True,
         "upgraded": False,
@@ -350,12 +372,55 @@ def _unreadable_daemon_result(
     }
 
 
+def _waiting_restart_result(
+    *,
+    installed_version: str | None,
+    running_version: str | None,
+    resolved: JsonObject,
+    pending: JsonObject | None,
+    last_run: Mapping[str, Any] | None,
+) -> JsonObject:
+    installed_label = installed_version or str(resolved.get("resolvedVersion") or "the installed version")
+    apply_valid = _pending_matches_installed(pending, installed_version)
+    restart_hint = "mobe daemon upgrade apply" if apply_valid else "mobe daemon restart"
+    why = _deferred_restart_explanation(last_run, installed_version=installed_version)
+    same_version_process = running_version is None or (
+        installed_version is not None and running_version == installed_version
+    )
+    if same_version_process:
+        reason = (
+            f"{installed_label} is already installed, "
+            "but the running daemon is still the process started before the install"
+        )
+    else:
+        reason = f"{installed_label} is already installed, but the running daemon is still on {running_version}"
+    restart_body: JsonObject = {
+        **_no_restart(why),
+        "installedVersion": installed_label,
+        "hint": restart_hint,
+        **({"runningVersion": running_version} if running_version is not None else {}),
+        **({"sameVersionProcess": True} if same_version_process else {}),
+    }
+    return {
+        "ok": True,
+        "upgraded": False,
+        "reason": reason,
+        **resolved,
+        "daemonRunning": True,
+        **({"daemonVersion": running_version} if running_version is not None else {}),
+        "restartRequired": True,
+        "restartHint": restart_hint,
+        "restart": restart_body,
+        **({"pendingRestart": pending} if pending is not None else {}),
+    }
+
+
 def _current_wheel_result(
     services: Any, *, installed_version: str | None, resolved: JsonObject
 ) -> JsonObject:
     from mobe.cli.commands.common.pending_restart import (
+        _pending_restart_verdict,
         _read_pending_restart,
-        _running_target_matches,
     )
     from mobe.cli.commands.common.support import _probe_reports_running
     from mobe.cli.commands.upgrade.autoupdate import read_last_upgrade_run
@@ -406,8 +471,33 @@ def _current_wheel_result(
         }
 
     daemon = probe.get("daemon") if isinstance(probe.get("daemon"), dict) else probe
-    running_version = daemon.get("version")
-    if not isinstance(running_version, str) or not running_version:
+    raw_version = daemon.get("version")
+    running_version = raw_version if isinstance(raw_version, str) and raw_version else None
+
+    if _pending_matches_installed(pending, installed_version):
+        assert isinstance(pending, dict)
+        verdict = _pending_restart_verdict(pending, probe)
+        if verdict == "applied":
+            return {
+                "ok": True,
+                "upgraded": False,
+                "reason": "already at the track's wheel",
+                **resolved,
+                "daemonRunning": True,
+                **({"daemonVersion": running_version} if running_version is not None else {}),
+                "restartRequired": False,
+                "restart": _no_restart(
+                    f"daemon is already running {running_version}; restart not needed"
+                ),
+            }
+        if verdict == "waiting":
+            return _waiting_restart_result(
+                installed_version=installed_version,
+                running_version=running_version,
+                resolved=resolved,
+                pending=pending,
+                last_run=last_run,
+            )
         return _unreadable_daemon_result(
             installed_version=installed_version,
             resolved=resolved,
@@ -415,20 +505,15 @@ def _current_wheel_result(
             last_run=last_run,
         )
 
-    pending_waiting = False
-    if isinstance(pending, dict):
-        if _running_target_matches(pending, daemon):
-            pending_waiting = False
-        else:
-            recorded = pending.get("before") if isinstance(pending.get("before"), dict) else {}
-            pid = daemon.get("pid")
-            epoch = daemon.get("epoch")
-            recorded_epoch = recorded.get("epoch")
-            same_pid = isinstance(pid, int) and not isinstance(pid, bool) and pid == recorded.get("pid")
-            same_epoch = isinstance(epoch, str) and bool(epoch) and epoch == recorded_epoch
-            pending_waiting = same_pid or same_epoch
+    if running_version is None:
+        return _unreadable_daemon_result(
+            installed_version=installed_version,
+            resolved=resolved,
+            pending=pending,
+            last_run=last_run,
+        )
 
-    if installed_version and running_version == installed_version and not pending_waiting:
+    if installed_version and running_version == installed_version:
         return {
             "ok": True,
             "upgraded": False,
@@ -442,26 +527,13 @@ def _current_wheel_result(
             ),
         }
 
-    why = _deferred_restart_explanation(last_run, installed_version=installed_version)
-    restart_hint = "mobe daemon upgrade apply" if pending is not None else "mobe daemon restart"
-    installed_label = installed_version or str(resolved.get("resolvedVersion") or "the installed version")
-    return {
-        "ok": True,
-        "upgraded": False,
-        "reason": f"{installed_label} is already installed, but the running daemon is still on {running_version}",
-        **resolved,
-        "daemonRunning": True,
-        "daemonVersion": running_version,
-        "restartRequired": True,
-        "restartHint": restart_hint,
-        "restart": {
-            **_no_restart(why),
-            "runningVersion": running_version,
-            "installedVersion": installed_label,
-            "hint": restart_hint,
-        },
-        **({"pendingRestart": pending} if pending is not None else {}),
-    }
+    return _waiting_restart_result(
+        installed_version=installed_version,
+        running_version=running_version,
+        resolved=resolved,
+        pending=pending,
+        last_run=last_run,
+    )
 
 
 def _perform_upgrade(

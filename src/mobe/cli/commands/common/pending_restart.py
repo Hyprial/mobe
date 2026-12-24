@@ -57,6 +57,41 @@ def _running_target_matches(pending: JsonObject, running: JsonObject) -> bool:
     return _updates().pending.running_target_matches(pending, running)
 
 
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _pending_restart_verdict(pending: JsonObject, probe: JsonObject) -> str:
+    """Judge one daemon answer against the pending record; shared by status, apply, and upgrade.
+
+    * ``applied``: the shared running-target rule daemon startup also uses --
+      the daemon reports the target version from a generation other than the
+      recorded one (a new epoch; a new pid only for a record without epoch);
+    * ``waiting``: the recorded generation still answers (same pid or epoch),
+      or a daemon reports a version other than the target;
+    * ``unverified``: anything else -- a missing version, epoch or target.
+      A new pid alone is never enough.
+    """
+
+    daemon = probe.get("daemon") if isinstance(probe.get("daemon"), dict) else probe
+    if _running_target_matches(pending, daemon):
+        return "applied"
+    recorded = pending.get("before") if isinstance(pending.get("before"), dict) else {}
+    recorded_epoch = _text(recorded.get("epoch"))
+    target = _text(pending.get("version"))
+    pid = daemon.get("pid")
+    epoch = _text(daemon.get("epoch"))
+    version = _text(daemon.get("version"))
+    if target is None:
+        return "unverified"
+    same_pid = isinstance(pid, int) and not isinstance(pid, bool) and pid == recorded.get("pid")
+    if same_pid or (epoch is not None and epoch == recorded_epoch):
+        return "waiting"
+    if version is not None and version != target:
+        return "waiting"
+    return "unverified"
+
+
 def _install_channel_wheel(
     *,
     uv: str,

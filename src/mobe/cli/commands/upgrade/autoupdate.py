@@ -16,7 +16,12 @@ import typer
 from mobe.cli.commands.common.groups import group
 
 from mobe.cli.commands.upgrade.auto_restart import apply_pending_restart_when_idle
-from mobe.cli.commands.common.pending_restart import _clear_pending_restart, _read_pending_restart, _restart_daemon_onto_install, _running_target_matches
+from mobe.cli.commands.common.pending_restart import (
+    _clear_pending_restart,
+    _pending_restart_verdict,
+    _read_pending_restart,
+    _restart_daemon_onto_install,
+)
 from mobe.cli.commands.daemon.restart import _record_autoupdate_restart_confirmation, _record_autoupdate_restart_not_required
 from mobe.cli.commands.common.support import JsonObject, _probe_reports_running, _utc_now
 from mobe.cli.commands.upgrade.commands import _developer_install_skip, upgrade_app
@@ -140,41 +145,6 @@ def _channel_status(home: Path) -> JsonObject:
     status["availableWheel"] = wheel.name
     status["availableDecision"] = updates.channel_decision(installation, receipt, wheel)
     return status
-
-
-def _text(value: object) -> str | None:
-    return value if isinstance(value, str) and value else None
-
-
-def _pending_restart_verdict(pending: JsonObject, probe: JsonObject) -> str:
-    """Judge one daemon answer against the pending record; shared by status and apply.
-
-    * ``applied``: the shared running-target rule daemon startup also uses --
-      the daemon reports the target version from a generation other than the
-      recorded one (a new epoch; a new pid only for a record without epoch);
-    * ``waiting``: the recorded generation still answers (same pid or epoch),
-      or a daemon reports a version other than the target;
-    * ``unverified``: anything else -- a missing version, epoch or target.
-      A new pid alone is never enough.
-    """
-
-    daemon = probe.get("daemon") if isinstance(probe.get("daemon"), dict) else probe
-    if _running_target_matches(pending, daemon):
-        return "applied"
-    recorded = pending.get("before") if isinstance(pending.get("before"), dict) else {}
-    recorded_epoch = _text(recorded.get("epoch"))
-    target = _text(pending.get("version"))
-    pid = daemon.get("pid")
-    epoch = _text(daemon.get("epoch"))
-    version = _text(daemon.get("version"))
-    if target is None:
-        return "unverified"
-    same_pid = isinstance(pid, int) and not isinstance(pid, bool) and pid == recorded.get("pid")
-    if same_pid or (epoch is not None and epoch == recorded_epoch):
-        return "waiting"
-    if version is not None and version != target:
-        return "waiting"
-    return "unverified"
 
 
 def _pending_restart_state(pending: JsonObject | None) -> str | None:
