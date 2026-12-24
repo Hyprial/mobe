@@ -786,6 +786,7 @@ class _LifecycleBehavior:
         self._end_restore_claim(harness_id, record)
         record.generation += 1
         process = record.process
+        self._let_go(harness_id, record)
         binding = record.liveness_binding
         if process is None and binding is None:
             self._emit_event(

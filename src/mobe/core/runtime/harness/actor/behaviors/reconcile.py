@@ -237,19 +237,9 @@ class _ReconcileBehavior:
                 else:
                     record.early_exits = 0
                 record.started_at = None
-                old_identity = record.identity
-                record.process = None
-                record.identity = None
                 record.generation += 1
-                assert self._io is not None
-                self._io.stop(
-                    uuid.uuid4().hex,
-                    key,
-                    record.generation,
-                    self._version,
-                    process,
-                    old_identity,
-                )
+                self._stop_late_process(self._let_go(key, record))
+                record.identity = None
                 old_binding = record.liveness_binding
                 record.liveness_binding = None
                 if old_binding is not None:

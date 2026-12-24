@@ -17,6 +17,7 @@ Undoing a failed start ends only a process of that same start (launch_attempt_to
 
 _late_processes holds each late process until a stop of it worked, see ProcessOwner.ended.
 Nothing else counts as its end: a pid can name an earlier child of the same process.
+A process that a record loses joins them (_let_go), but blocks only a deletion.
 """
 
 import uuid
@@ -53,6 +54,7 @@ class _IncarnationBehavior:
     def _init_start_tracking(self) -> None:
         self._start_inflight: dict[str, tuple[str, str, str]] = {}
         self._late_processes: dict[str, HarnessProcessStarted] = {}
+        self._let_go_names: dict[str, str] = {}
         self._start_stops: dict[str, str] = {}
         self._starts_being_saved: dict[str, list[FailHarnessLifecycleCommand]] = {}
         self._starts_being_applied: dict[
@@ -77,12 +79,24 @@ class _IncarnationBehavior:
         """The late process, or None while the launcher has not returned, of each open start."""
 
         late = self._late_processes.copy()
-        starts = [late.get(start) for start, (_, name, _) in self._start_inflight.copy().items() if name == actor]
+        names = {start: name for start, (_, name, _) in self._start_inflight.copy().items()} | self._let_go_names.copy()
+        starts = [late.get(start) for start, name in names.items() if name == actor]
         return [event for event in starts if event is None or not self._has_ended(event.process)]
 
     @staticmethod
     def _has_ended(process) -> bool:
         return isinstance(process, OwnedHarnessProcess) and process.ended()
+
+    def _let_go(self, key: str, record) -> HarnessProcessStarted | None:
+        if record is None or record.process is None:
+            return None
+        identity = record.identity or ProcessIdentity(None, None)
+        late = HarnessProcessStarted(
+            uuid.uuid4().hex, record.generation, self._version, key, identity.pid, record.process, identity.marker)
+        self._late_processes[late.correlation_id] = late
+        self._let_go_names[late.correlation_id] = record.spec.name
+        record.process = None
+        return late
 
     def _release_ended(self) -> None:
         for start, late in tuple(self._late_processes.items()):
@@ -179,6 +193,7 @@ class _IncarnationBehavior:
     def _finish_start(self, correlation: str) -> None:
         self._start_inflight.pop(correlation, None)
         self._restore_starts.pop(correlation, None)
+        self._let_go_names.pop(correlation, None)
 
     def _remember_run(self, record) -> None:
         if record.process is not None and record.previous_run is None:
@@ -201,7 +216,8 @@ class _IncarnationBehavior:
         if not event.incumbent_stopped:
             record.last_error = str(event.error)
             return self._keep_run(record)
-        record.process = record.identity = record.previous_run = None
+        self._let_go(event.harness_id, record)
+        record.identity = record.previous_run = None
         return False
 
     def _redeliver_completed_start(self, record) -> None:
