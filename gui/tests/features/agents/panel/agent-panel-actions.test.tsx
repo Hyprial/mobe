@@ -52,6 +52,12 @@ function cell(harness: readonly string[], entry: string | null = null): AgentCel
   } as AgentCellGetResult;
 }
 
+const NOT_WOKEN = 'This Agent runs in a terminal with a Magpie model, so new messages do not wake it by themselves: '
+  + 'type in the terminal. To receive messages automatically, run it in the background.';
+const NOT_WOKEN_NOTICE = {
+  tone: 'warning', text: '这个 Agent 在终端里用 Magpie 模型，新消息不会自动叫醒它，需要在终端里输入；要自动收消息，请用后台方式。',
+};
+
 const head = (container: HTMLElement) => container.querySelector('.agent-panel__head') as HTMLElement;
 const bar = (container: HTMLElement) => container.querySelector('.ui-object-panel__bar') as HTMLElement;
 
@@ -144,5 +150,34 @@ describe('Agent panel 启用 reason in place', () => {
     expect(screen.getByText(/刷新/).closest('.agent-panel__reason')).not.toBeNull();
     expect(shell.notify).not.toHaveBeenCalled();
     expect(runtime).not.toHaveBeenCalled();
+  });
+});
+
+describe('Agent panel start warnings (#2874)', () => {
+  const start = async (warnings?: readonly string[]) => {
+    const runtime = vi.fn<RuntimeActionHandler>(async () => ({
+      tone: 'status', text: '启动已受理，运行中。', dispatched: true, ...(warnings ? { warnings } : {}),
+    }));
+    const { shell } = mount({
+      list: async () => [row('offline')], runtime, cellGet: async () => cell(['lead']),
+      readMember: async () => ({
+        agentId: 'a.worker', member: 'lead', binding: null, operation: null, cleanupPending: false,
+        cell: { revision: 3, intentMatches: null },
+      }),
+    });
+    const toggle = await screen.findByRole('switch', { name: '启用' });
+    await act(async () => { fireEvent.click(toggle); });
+    await waitFor(() => expect(shell.toast).toHaveBeenCalledExactlyOnceWith('启动已受理，运行中。'));
+    return shell;
+  };
+
+  it('says once that new messages do not wake the Agent, next to the usual result', async () => {
+    const shell = await start(['other warning', NOT_WOKEN]);
+    expect(shell.notify).toHaveBeenCalledExactlyOnceWith(NOT_WOKEN_NOTICE);
+  });
+
+  it.each([[undefined], [[]], [['other warning']]])('shows only the usual result for %o', async (warnings) => {
+    const shell = await start(warnings);
+    expect(shell.notify).not.toHaveBeenCalled();
   });
 });
