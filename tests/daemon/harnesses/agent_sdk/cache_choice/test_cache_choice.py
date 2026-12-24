@@ -16,7 +16,8 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.edge.adapters.harness.agent_sdk import sdk_cache
+from mobe.core.edge.adapters.harness.agent_sdk import ClaudeAgentSdkProcess, sdk_cache
+from mobe.kernel import START_TIMEOUT_SECONDS_DEFAULT
 from tests.daemon.harnesses.agent_sdk.cache_choice.support import ExitedCheck, Index, Log, Rig, SlowToStop, write_wheel
 
 pytestmark = pytest.mark.anyio
@@ -43,8 +44,8 @@ def _cached_file(rig: Rig, relative: str, *, shared: bool = False) -> Path:
     return found[0]
 
 
-def _remove_cached_file(rig: Rig, relative: str) -> list[Path]:
-    found = list(rig.own("a1").glob(f"archive-v*/**/{relative}"))
+def _remove_cached_file(rig: Rig, relative: str, *, shared: bool = False) -> list[Path]:
+    found = list((rig.shared if shared else rig.own("a1")).glob(f"archive-v*/**/{relative}"))
     assert len(found) >= 2
     for path in found:
         path.unlink()
@@ -95,10 +96,92 @@ async def test_a_truncated_claude_executable_makes_the_old_cache_unusable(rig: R
     assert "--offline" in client.command
 
 
-async def _choose(spawn, group: SlowToStop, log: Log) -> tuple[str, ...]:
+@pytest.mark.parametrize("change", ["truncated", "missing"])
+async def test_a_damaged_shared_cache_is_downloaded_again_once(rig: Rig, change: str) -> None:
+    rig.fill(shared=True)
+    if change == "truncated":
+        _cached_file(rig, "claude_agent_sdk/_bundled/claude", shared=True).write_bytes(b"")
+    else:
+        _remove_cached_file(rig, "claude_agent_sdk/_bundled/claude", shared=True)
+
+    client = rig.client()
+    await _start(client)
+
+    fresh = rig.shared.with_name("uv-2")
+    assert rig.log.sources == ["network"]
+    assert rig.index.downloads == 1
+    assert client.command[client.command.index("--cache-dir") + 1] == str(fresh)
+    assert len(list(fresh.glob("archive-v*/*/claude_agent_sdk/_bundled/claude"))) == 1
+    assert rig.shared.is_dir()
+
+    rig.index.requests.clear()
+    await _start(rig.client("a2"))
+    assert rig.log.sources == ["shared"]
+    assert rig.index.requests == []
+
+
+def test_the_shared_cache_is_replaced_a_limited_number_of_times(tmp_path: Path) -> None:
+    command = ("uv", "run", "--cache-dir", str(tmp_path / "uv"), "worker")
+    for name in ("uv", "uv-2", "uv-3", "uv-3"):
+        (tmp_path / name).mkdir(exist_ok=True)
+        assert sdk_cache._in_shared_cache(command)[3] == str(tmp_path / name)
+        command = sdk_cache._in_shared_cache(command)[:3] + (str(tmp_path / "uv"), "worker")
+
+
+async def test_a_copy_that_does_not_get_ready_is_not_tried_again(rig: Rig, actor_host) -> None:
+    rig.fill()
+    rig.fill(shared=True)
+    broken = _cached_file(rig, "claude_agent_sdk/__init__.py")
+    broken.write_bytes(b"!" * broken.stat().st_size)
+    os.utime(broken, (0, 0))  # else Python may still take the bytecode of the sound file
+    sources: list[object] = []
+
+    class Process(ClaudeAgentSdkProcess):
+        def _build_client(self):
+            sources.extend(rig.log.sources)
+            client = rig.client(process_group=self._process_group)
+            client.failed_caches = self._failed_caches
+            return client
+
+    process = Process(rig.client().spec, actor_host=actor_host)
+    try:
+        assert await asyncio.to_thread(process.wait_ready, timeout=30)
+    finally:
+        await asyncio.to_thread(process.stop)
+
+    assert [*sources, *rig.log.sources] == ["agent", "shared"]
+    assert rig.index.requests == []
+
+
+def test_every_connection_of_a_process_knows_the_failed_copies(rig: Rig, actor_host) -> None:
+    process = ClaudeAgentSdkProcess(rig.client().spec, actor_host=actor_host)
+    try:
+        assert process._build_client().failed_caches is process._build_client().failed_caches
+    finally:
+        process.stop()
+
+
+async def test_failed_copies_are_tried_again_after_a_start_with_the_network() -> None:
+    failed: set[tuple[str, ...]] = set()
+
+    async def spawn(command: tuple[str, ...], **options: object) -> ExitedCheck:
+        return ExitedCheck(0)
+
+    sources = []
+    for _ in range(4):
+        log = Log()
+        failed.add(await _choose(spawn, SlowToStop(seconds=0.0), log, failed))
+        sources += log.sources
+
+    assert sources == ["agent", "shared", "network", "agent"]
+
+
+async def _choose(
+    spawn, group: SlowToStop, log: Log, failed: set[tuple[str, ...]] | None = None
+) -> tuple[str, ...]:
     return await sdk_cache.choose_sdk_cache(
         ("uv", "run", "--cache-dir", "shared", "worker"),
-        spawn=spawn, started=lambda process: None, group=group, env={}, logger=log,
+        spawn=spawn, started=lambda process: None, group=group, env={}, logger=log, failed=failed,
     )
 
 
@@ -171,10 +254,10 @@ async def test_an_incomplete_old_cache_is_not_used(rig: Rig, lost: str) -> None:
 _HANG = "sleep 60 & wait"
 
 
-def _hanging_uv(rig: Rig, own: str = _HANG) -> tuple[str, Path]:
+def _hanging_uv(rig: Rig, own: str = _HANG, shared: str = _HANG) -> tuple[str, Path]:
     """A uv whose offline checks hang with a child of their own; every run records its process group.
 
-    ``own`` replaces what an offline run with the Agent's own cache does.
+    ``own`` and ``shared`` replace what an offline run with that cache does.
     """
 
     runs = rig.root / "runs"
@@ -182,7 +265,7 @@ def _hanging_uv(rig: Rig, own: str = _HANG) -> tuple[str, Path]:
     slow.write_text(
         "#!/bin/sh\n"
         f'echo $$ >> "{runs}"\n'
-        f'case " $* " in *" --offline "*" --cache-dir "*) {_HANG};; *" --offline "*) {own};; esac\n'
+        f'case " $* " in *" --offline "*" --cache-dir "*) {shared};; *" --offline "*) {own};; esac\n'
         f'exec "{rig.uv}" "$@"\n',
         encoding="utf-8",
     )
@@ -199,13 +282,12 @@ def _assert_ended(runs: Path, count: int) -> None:
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the stand-in uv is a POSIX script")
-@pytest.mark.parametrize(("own", "count"), [(_HANG, 2), ("sleep 1; exit 1", 3)], ids=["both-hang", "slow-then-hang"])
-async def test_the_checks_together_delay_the_worker_by_one_limit_and_leave_no_process(
-    rig: Rig, monkeypatch: pytest.MonkeyPatch, own: str, count: int
+async def test_two_checks_that_hang_delay_the_worker_by_their_limits_and_leave_no_process(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     rig.fill(shared=True)
-    uv, runs = _hanging_uv(rig, own)
-    monkeypatch.setattr(sdk_cache, "OFFLINE_CHECK_SECONDS", 5.0)
+    uv, runs = _hanging_uv(rig)
+    monkeypatch.setattr(sdk_cache, "CHECK_SECONDS", {"agent": 1.5, "shared": 2.5})
     client = rig.client(uv=uv)
     spawn, spawned = client._spawn, []
 
@@ -219,16 +301,36 @@ async def test_the_checks_together_delay_the_worker_by_one_limit_and_leave_no_pr
 
     worker_began, offline = spawned[-1]
     assert not offline
-    assert worker_began - began <= sdk_cache.OFFLINE_CHECK_SECONDS + 0.5
+    assert worker_began - began <= 4.0 + 4 * sdk_cache._REAP_SECONDS
     assert rig.log.sources == ["network"]
-    _assert_ended(runs, count)
+    _assert_ended(runs, 3)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in uv is a POSIX script")
+async def test_an_old_cache_that_hangs_leaves_time_for_the_shared_one(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.fill(shared=True)
+    uv, runs = _hanging_uv(rig, shared=":")
+    monkeypatch.setattr(sdk_cache, "CHECK_SECONDS", {"agent": 1.5, "shared": 22.0})
+
+    await _start(rig.client(uv=uv))
+
+    assert rig.log.sources == ["shared"]
+    assert rig.index.requests == []
+    _assert_ended(runs, 3)
+
+
+def test_two_hanging_checks_leave_the_real_start_twenty_seconds() -> None:
+    assert sum(sdk_cache.CHECK_SECONDS.values()) + 4 * sdk_cache._REAP_SECONDS <= START_TIMEOUT_SECONDS_DEFAULT - 20
+    assert sdk_cache.CHECK_SECONDS["shared"] > 21
 
 
 @pytest.mark.parametrize(("code", "source"), [(0, "agent"), (1, "network")], ids=["passed", "failed"])
 async def test_cleanup_that_crosses_the_limit_is_finished_and_keeps_the_result(
     monkeypatch: pytest.MonkeyPatch, code: int, source: str
 ) -> None:
-    monkeypatch.setattr(sdk_cache, "OFFLINE_CHECK_SECONDS", 2.5)
+    monkeypatch.setattr(sdk_cache, "CHECK_SECONDS", {"agent": 0.5, "shared": 0.5})
     group, log = SlowToStop(seconds=0.8), Log()
     spawned: list[tuple[str, ...]] = []
 
@@ -241,7 +343,7 @@ async def test_cleanup_that_crosses_the_limit_is_finished_and_keeps_the_result(
     assert group.seen_stopped
     assert log.sources == [source]
     assert ("--offline" in chosen) == (code == 0)
-    assert len(spawned) == 1
+    assert len(spawned) == (1 if code == 0 else 2)
 
 
 @pytest.mark.parametrize("code", [-15, -9, 143, 137])

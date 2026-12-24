@@ -404,6 +404,7 @@ class IsolatedAgentSdkClient:
             ),
         }
         self._startup_timeout_seconds = startup_timeout_seconds
+        self.failed_caches: set[tuple[str, ...]] = set()
         self._logger = logger
         self.last_ready: dict[str, object] | None = None
         self._process: asyncio.subprocess.Process | None = None
@@ -458,7 +459,15 @@ class IsolatedAgentSdkClient:
             group=self._process_group,
             env=self._env,
             logger=self._logger,
+            failed=self.failed_caches,
         )
+        try:
+            return await self._start_session()
+        except Exception:
+            self.failed_caches.add(self.command)
+            raise
+
+    async def _start_session(self) -> Self:
         try:
             return await self._start_worker()
         except ConnectionError as refusal:
@@ -767,7 +776,7 @@ def create_claude_sdk_client(
     runtime_launch_custody: (
         Callable[[AgentRuntimeContext], AbstractContextManager[None]] | None
     ) = None,
-) -> AgentSdkClient:
+) -> IsolatedAgentSdkClient:
     logger = (
         Logger.worker(worker_channel.state_dir, runtime="claude", name=spec.name)
         if worker_channel is not None
@@ -825,6 +834,7 @@ class ClaudeAgentSdkProcess(StreamingTurnProcess):
         self._complete_launch = complete_launch
         self._runtime_launch_custody = runtime_launch_custody
         self._on_created = on_created
+        self._failed_caches: set[tuple[str, ...]] = set()
         _validated_claude_launch_environment(
             spec,
             env=env,
@@ -932,7 +942,7 @@ class ClaudeAgentSdkProcess(StreamingTurnProcess):
         return option, session_id
 
     def _build_client(self) -> AgentSdkClient:
-        return create_claude_sdk_client(
+        client = create_claude_sdk_client(
             self.spec,
             env=self._env,
             worker_channel=self.worker_channel,
@@ -946,3 +956,5 @@ class ClaudeAgentSdkProcess(StreamingTurnProcess):
             complete_launch=self._complete_launch,
             runtime_launch_custody=self._runtime_launch_custody,
         )
+        client.failed_caches = self._failed_caches
+        return client
