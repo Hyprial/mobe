@@ -218,7 +218,7 @@ const STOP_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   AGENT_INCARNATION_MISMATCH: 'Agent 代次不匹配，停止未执行。',
   LIFECYCLE_INCARNATION_UNSUPPORTED: '该 Agent 生命周期形态不支持此停止操作。',
   HARNESS_RUNTIME_CLOSING: '目标 harness 正在关闭，停止未执行。',
-  HARNESS_LIFECYCLE_IN_PROGRESS: 'harness 生命周期操作进行中，停止未执行。',
+  HARNESS_LIFECYCLE_IN_PROGRESS: '还没停下：这个 Agent 的上一次启动还没结束，结束后通常会自动停下。请稍后查看，如果还在运行，再停止一次。',
   LIFECYCLE_ATTEMPT_SETTLED: '停止尝试已结算，未发起新的停止。',
   HARNESS_LIFECYCLE_RECEIPT_MISMATCH: 'harness 生命周期回执不匹配，停止未完成。',
   HARNESS_LIFECYCLE_STORE_MISSING: 'harness 生命周期记录缺失，停止未完成。',

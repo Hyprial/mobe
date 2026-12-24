@@ -56,6 +56,12 @@ the org methods that call them refuse a space the transport has no room for.
 Decision (#2308 Step 2, design docs/design/im-common-interface-2026-12-23.md §3):
 ADAPTER_OPERATION_FAILED joins the frozen set for declared platform operation
 failures (first batch: ``kind=unsupported``) on ``adapter.routes.send``.
+
+Decision (#2493, design docs/design/desktop-direct-2026-12-24.md): the three
+``PAGE_*`` codes join the frozen set. The daemon answers them only to a page window
+on its local entry; contract/daemon-request/desktop-page.md says for each whether
+the call was executed. A sign-in the daemon no longer remembers is reported with
+the existing SUBMIT_OUTCOME_UNKNOWN.
 """
 
 from __future__ import annotations
@@ -293,6 +299,9 @@ FROZEN_CODES = frozenset(
         "ORG_MAILBOX_LIMIT_REACHED",
         "ORG_REQUEST_OWNER_UNSUPPORTED",
         "ORG_REQUEST_AUTHORITY_CHANGED",
+        "PAGE_INCOMPATIBLE",
+        "PAGE_SESSION_ENDED",
+        "PAGE_SESSION_LIMIT",
     }
 )
 

@@ -38,6 +38,7 @@ describe('METHOD_REFUSAL_CODES', () => {
     expect([...METHOD_REFUSAL_CODES].sort()).toEqual([
       'GUI_CAPABILITY_UNAVAILABLE',
       'M1_WRITE_UNAVAILABLE',
+      'METHOD_INCOMPATIBLE',
       'METHOD_NOT_AVAILABLE',
       'METHOD_NOT_CALLABLE',
       'METHOD_NOT_FOUND',
@@ -99,6 +100,14 @@ describe('methodRefusal', () => {
     for (const code of METHOD_REFUSAL_CODES) {
       expect(methodRefusal(new MethodRefusedError('m', code))?.code).toBe(code);
     }
+  });
+
+  it('classifies METHOD_INCOMPATIBLE only when it was not dispatched', () => {
+    const error = { code: 'METHOD_INCOMPATIBLE', data: { method: 'message.send' } };
+    expect(methodRefusal({ ...error, dispatch: 'not-dispatched' }))
+      .toEqual({ code: 'METHOD_INCOMPATIBLE', source: 'message.send' });
+    expect(methodRefusal({ ...error, dispatch: 'dispatched' })).toBeNull();
+    expect(methodRefusal({ ...error, dispatch: 'unknown' })).toBeNull();
   });
 
   it('returns null for anything that is not a refusal before dispatch', () => {

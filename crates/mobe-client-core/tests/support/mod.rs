@@ -28,6 +28,8 @@ pub struct StreamTranscript {
     pub closed: bool,
     pub unread_actions: usize,
     pub unread_bytes: usize,
+    pub read_timeouts: Vec<u64>,
+    pub write_timeouts: Vec<u64>,
 }
 
 #[derive(Clone)]
@@ -78,7 +80,8 @@ impl FakeStream {
 }
 
 impl TunnelStream for FakeStream {
-    fn read(&mut self, buf: &mut [u8], _timeout_ms: u64) -> Result<usize, TransportError> {
+    fn read(&mut self, buf: &mut [u8], timeout_ms: u64) -> Result<usize, TransportError> {
+        self.tx.lock().unwrap().read_timeouts.push(timeout_ms);
         let mut q = self.reads.lock().unwrap();
         let Some(front) = q.front_mut() else {
             return Ok(0);
@@ -114,8 +117,9 @@ impl TunnelStream for FakeStream {
         res
     }
 
-    fn write(&mut self, buf: &[u8], _timeout_ms: u64) -> Result<usize, TransportError> {
+    fn write(&mut self, buf: &[u8], timeout_ms: u64) -> Result<usize, TransportError> {
         let mut tx = self.tx.lock().unwrap();
+        tx.write_timeouts.push(timeout_ms);
         let start = tx.written.len();
         tx.written.extend_from_slice(buf);
         let (mut off, mut decoded) = (0, None);
@@ -296,7 +300,14 @@ pub fn whitelist_methods() -> Vec<MethodDescriptor> {
                 revision: String::new(),
                 params_schema,
                 result_schema,
+                confirmation: None,
+                preview: None,
+                preview_of: None,
+                timeout_ms: None,
             };
+            if matches!(m.name.as_str(), "message.send" | "conversations.post") {
+                m.params_schema["properties"] = json!({"idempotencyKey": {"type": "string"}});
+            }
             m.revision = compute_method_revision(&m).unwrap().0;
             m
         })

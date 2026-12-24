@@ -381,8 +381,8 @@ def test_jwt_contract_24h_offline_lifetime_precheck_and_fail_closed_cell(tmp_pat
                 "req-sig-exp": _verified("req-sig-exp", iat_ms=NOW_MS - 360_000, exp_ms=NOW_MS - 1),
                 "req-item-exp": _verified("req-item-exp"),
                 "req-skew": _verified("req-skew", iat_ms=NOW_MS + 45_000, exp_ms=NOW_MS + 345_000),
-                "req-conflict-user": _verified(
-                    "req-conflict-user",
+                "req-unrecorded-seat": _verified(
+                    "req-unrecorded-seat",
                     sub=CAROL_SUB,
                     preferred_username=CAROL_USER,
                     device_public_key=CAROL_PUB,
@@ -443,7 +443,7 @@ def test_jwt_contract_24h_offline_lifetime_precheck_and_fail_closed_cell(tmp_pat
             _item("req-sig-exp"),
             _item("req-item-exp", expires_at_ms=NOW_MS - 10),
             _item("req-skew"),
-            _item("req-conflict-user"),
+            _item("req-unrecorded-seat"),
             _item("req-conflict-sub"),
             _item("req-offline-18h", uid=BOB_SUB),
             _item("req-nanoid-sub"),
@@ -459,16 +459,18 @@ def test_jwt_contract_24h_offline_lifetime_precheck_and_fail_closed_cell(tmp_pat
             now_ms=NOW_MS,
             logger=lambda lvl, area, ev, **fields: logs.append((lvl, area, ev, fields)),
         )
-        assert summary["approved"] == 2
+        assert summary["approved"] == 3
         assert summary["deferred"] == 4
         assert summary["skipped"] == 2
-        assert len(issuer_port.calls) == 2
-        assert issuer_port.calls[0]["mailboxId"] == "mbx-1"
-        assert issuer_port.calls[0]["sub"] == BOB_SUB
-        assert issuer_port.calls[0]["preferredUsername"] == BOB_USER
-        assert issuer_port.calls[0]["devicePublicKey"] == BOB_PUB
-        assert issuer_port.calls[1]["sub"] == DAVE_SUB
-        assert issuer_port.calls[1]["preferredUsername"] == DAVE_USER
+        assert len(issuer_port.calls) == 3
+        assert issuer_port.calls[0]["sub"] == CAROL_SUB
+        assert issuer_port.calls[0]["preferredUsername"] == CAROL_USER
+        assert issuer_port.calls[1]["mailboxId"] == "mbx-1"
+        assert issuer_port.calls[1]["sub"] == BOB_SUB
+        assert issuer_port.calls[1]["preferredUsername"] == BOB_USER
+        assert issuer_port.calls[1]["devicePublicKey"] == BOB_PUB
+        assert issuer_port.calls[2]["sub"] == DAVE_SUB
+        assert issuer_port.calls[2]["preferredUsername"] == DAVE_USER
         rec = read_request_record(app.mobe_home, root_dir, "mbx-1", "req-offline-18h")
         assert rec is not None and rec["sub"] == BOB_SUB and rec["preferredUsername"] == BOB_USER
         assert all(m.user != f"user:{BOB_USER}" for m in fs.members(root_dir))
@@ -487,7 +489,7 @@ def test_jwt_contract_24h_offline_lifetime_precheck_and_fail_closed_cell(tmp_pat
         assert by_req["req-missing-sub"]["errorCode"] == "invalid_request"
         assert by_req["req-missing-user"]["errorCode"] == "invalid_request"
         assert by_req["req-bad-nonce"]["errorCode"] == "invalid_request"
-        assert by_req["req-conflict-user"]["errorCode"] == "member_conflict"
+        assert by_req["req-unrecorded-seat"]["decision"] == "approve"
         assert by_req["req-conflict-sub"]["errorCode"] == "member_conflict"
         assert by_req["req-offline-18h"]["decision"] == "approve"
         assert by_req["req-offline-18h"]["replyCiphertext"].startswith("sealed-")

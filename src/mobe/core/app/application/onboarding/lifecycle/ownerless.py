@@ -326,6 +326,7 @@ def _construct_promoted_application(
     signals: _LoopSignals,
 ) -> Any:
     application = application_factory(runtime.state_dir, runtime.socket_path)
+    application._page_sessions = host.page_sessions
     owner = runtime.verified_owner()
     if owner is None:
         raise BootstrapLaunchError(
