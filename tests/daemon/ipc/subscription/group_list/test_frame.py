@@ -56,13 +56,26 @@ def test_agents_and_groups_are_asked_for_and_delivered_separately():
         assert (frame["type"], frame["seq"]) == ("history", 2)
 
 
-def test_a_reset_absorbs_a_pending_groups_frame():
+@pytest.mark.parametrize("list_first", [True, False])
+def test_a_resync_of_the_open_conversation_keeps_a_pending_groups_frame(list_first):
+    hub = SubscriptionHub()
+    with ExitStack() as stack:
+        stream = opened(hub, stack, document=DOCUMENT, agents=True, groups=True)
+        hub.agents_changed()
+        for change in (hub.groups_changed, lambda: hub.history(DOCUMENT, reset=True))[::1 if list_first else -1]:
+            change()
+        assert stream.next_frame(within(1))["result"]["reason"] == "resync"
+        assert kinds(stream) == ["groups"]
+
+
+def test_a_reader_far_behind_still_gets_the_groups_frame():
     hub = SubscriptionHub()
     with ExitStack() as stack:
         stream = opened(hub, stack, document=DOCUMENT, groups=True)
         hub.groups_changed()
-        hub.history(DOCUMENT, reset=True)
-        assert kinds(stream) == ["reset"]
+        for _ in range(5000):
+            hub.history(DOCUMENT, reset=True)
+        assert kinds(stream) == ["reset", "groups"]
 
 
 @pytest.mark.parametrize("value", [True, False])

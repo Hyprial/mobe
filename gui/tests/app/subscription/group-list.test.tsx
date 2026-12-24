@@ -186,14 +186,27 @@ it('reads nothing for agents frames, messages or time', async () => {
   expect(d.count()).toBe(0);
 });
 
-it('reads once after a reset, because a reset stands for a waiting groups frame', async () => {
+it('reads no list for a resync of the open conversation, and once for the groups frame behind it', async () => {
   const { d, view } = await open();
   d.calls.length = 0;
-  d.world.rows = [direct, group(GROUP, 'Absorbed')];
-  d.last().emit('reset', { reason: 'resync' });
+  d.world.rows = [direct, group(GROUP, 'Behind')];
+  for (let i = 0; i < 20; i += 1) d.last().emit('reset', { reason: 'resync' });
+  await pass(60_000);
+  expect(d.count()).toBe(0);
+  d.last().emit('groups');
   await pass(500);
   expect(d.count()).toBe(1);
-  expect(listed(view)).toContain('Absorbed');
+  expect(listed(view)).toContain('Behind');
+});
+
+it.each(['gap', 'overflow'] as const)('reads once after a reset for %s, which may stand for a lost groups frame', async reason => {
+  const { d, view } = await open();
+  d.calls.length = 0;
+  d.world.rows = [direct, group(GROUP, 'Lost')];
+  d.last().emit('reset', { reason });
+  await pass(500);
+  expect(d.count()).toBe(1);
+  expect(listed(view)).toContain('Lost');
 });
 
 it.each(['reconnect', 'return'] as const)('reads once after a %s and sees the change made meanwhile', async how => {

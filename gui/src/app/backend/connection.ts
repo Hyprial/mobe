@@ -42,7 +42,10 @@ import type { BackendDescriptor, BackendMethod, ManagedBackendConnection } from 
  * nothing: the agent directory polls, the group list is read as it was before
  * the frame. If the form without any is refused too, the parameters were not the
  * reason and the next reopen asks for all of them again.
- * A reset stands for any hint still waiting, so it notifies every asked list.
+ * A reset stands for an agents hint still waiting. The daemon keeps a waiting groups
+ * hint across a resync, which speaks of the open conversation only and comes with
+ * every message of a group another account hosts, so a resync rereads no group list;
+ * any other reset does, because a stream that opened or lost frames proves nothing.
  */
 type StreamCheck = () => Promise<boolean>;
 /** The hint frames a stream may be asked for, oldest first. */
@@ -362,7 +365,7 @@ function createHistoryWatcher(
             parameters[hint] = 'supported';
             if (event.type !== 'reset' && event.type !== hint) continue;
             if (hint === 'agents') agentsNotice('changed');
-            else groupsNotice();
+            else if (event.type !== 'reset' || event.reason !== 'resync') groupsNotice();
           }
         },
         interrupted() {

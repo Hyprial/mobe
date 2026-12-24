@@ -117,7 +117,9 @@ same way for the groups `conversations.list` shows the caller, and is asked for 
 `agents`. A `groups` notice of exactly `type`, `seq`, `epoch` and `phase` means a group appeared
 or disappeared, or its name, its number of members or the caller's own membership changed; reread
 `conversations.list`. It names no group. Messages never send one. A `reset` also stands for any
-`groups` or `agents` notice still waiting, so reread on `reset` as well. Only a caller that may
+`agents` notice still waiting, so reread the directory on `reset` as well. It never stands for a
+waiting `groups` notice, which still follows. Reread the group list on every `reset` except
+`reason=resync`, which speaks of the open conversation only. Only a caller that may
 use `conversations.list` as the local owner receives them: bootstrap and mobile streams never
 do, whatever they send. `: ping` comments have no sequence number. Read history
 again after reconnect. A notice never confirms a write. See the [wire and lifecycle rules](../../docs/design/gui-sse-2026-12-18.md).

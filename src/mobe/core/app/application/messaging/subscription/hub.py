@@ -13,6 +13,8 @@ way ``history`` does.  Others are never marked, so their ``seq`` stays contiguou
 A reset absorbs a pending ``agents`` mark because the client rereads on reset.
 ``groups_changed()`` and ``groups=True`` are the same for the group list (design
 group-list-notice-2026-12-23 §3); the two hints are asked for and delivered separately.
+A reset leaves a pending ``groups`` mark: ``resync`` speaks of the open conversation only, and one comes with
+every message of a group another account hosts.  Marks are flags, not a queue, so a slow reader loses none.
 ``agents_demand`` and ``groups_demand`` are called without the hub lock after such a subscription is admitted,
 before its first frame, and after it closed, so either list is followed only on demand.
 """
@@ -248,7 +250,7 @@ class Subscription:
         elif self._reset is not None:
             event = {"type": "reset", "reason": self._reset}
             self._reset = None
-            self._dirty = self._agents_dirty = self._groups_dirty = False
+            self._dirty = self._agents_dirty = False
         elif self._dirty:
             event = {"type": "history", "conversationId": self.document,
                      "version": f"{self._nonce}.{self._seq + 1}"}
