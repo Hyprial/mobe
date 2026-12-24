@@ -1,1 +1,1 @@
-- Windows 上可以使用已经打开的 Magpie 来调用模型。mobe 不会替你启动它：没有打开时，命令、`mobe doctor` 和界面会提示怎样打开，以及怎样设成登录时自动打开。Windows 版已编译，未完整测试（#PRNUM）。
+- Windows 上可以使用已经打开的 Magpie 来调用模型。mobe 不会替你启动它：没有打开时，命令、`mobe doctor` 和界面会提示怎样打开，以及怎样设成登录时自动打开。Windows 版已编译，未完整测试（#2871）。
