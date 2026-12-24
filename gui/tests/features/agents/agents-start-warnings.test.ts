@@ -3,13 +3,15 @@
  * so that a change on either side fails here; it reads the Python source like tests/app/mobile-boundary.test.tsx does.
  */
 import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { CLAUDE_NOT_WOKEN_NOTICE, notifyStartWarnings } from '../../../src/features/agents/impl/launch/start-warnings';
 
-const DAEMON = fileURLToPath(new URL(
-  '../../../../src/mobe/core/app/application/actors/agent_start/orchestrator.py', import.meta.url,
-));
+const DAEMON = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  '../../../../src/mobe/core/app/application/actors/agent_start/orchestrator.py',
+);
 
 describe('start warnings', () => {
   it('matches the text the daemon sends, character for character', () => {
