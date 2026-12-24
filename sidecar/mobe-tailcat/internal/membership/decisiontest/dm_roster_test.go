@@ -190,19 +190,22 @@ func TestDMRosterAdmitsAnUnboundDeviceOnlyWithTheAccountMark(t *testing.T) {
 	requireCode(t, err, "MEMBER_UNKNOWN")
 }
 
-func TestDMRosterBoundGrantDecidesBesideAnUnboundOne(t *testing.T) {
+func TestDMRosterMarkDoesNotOverrideABoundGrant(t *testing.T) {
 	f := newPeerFixture(t, false)
 	f.exchange(t)
-	f.issue(t, "root", "bound-issue", true)
+	f.issue(t, "child", "child-issue", true)
 	server, client := dmServe(t, f, f.exchange(t))
-	for _, claim := range []struct{ uid, code string }{{"u.uid123", ""}, {"u.somebody", "MEMBER_UNKNOWN"}} {
+	const mark = `,"accountVerified":true`
+	for _, claim := range []struct{ uid, mark, code string }{
+		{"u.uid123", mark, ""}, {"u.uid123", "", "MEMBER_UNKNOWN"}, {"u.somebody", mark, "MEMBER_UNKNOWN"},
+	} {
 		server.SetAdmissionDescriptionProvider(func(_ context.Context, read membership.AdmissionRead, _ membership.Sender) (json.RawMessage, error) {
 			if len(read.Query.Grants) != 2 {
 				t.Errorf("got %d grants", len(read.Query.Grants))
 			}
-			return bytes.Replace(markProof(f, `,"accountVerified":true`), []byte("u.uid123"), []byte(claim.uid), 1), nil
+			return bytes.Replace(markProof(f, claim.mark), []byte("u.uid123"), []byte(claim.uid), 1), nil
 		})
-		_, err := client.Execute(t.Context(), dmRequest(t, "root"))
+		_, err := client.Execute(t.Context(), dmRequest(t, "child"))
 		if claim.code == "" && err != nil {
 			t.Fatal(err)
 		}
