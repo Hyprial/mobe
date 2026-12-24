@@ -194,6 +194,7 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
         self._results: queue.Queue[HarnessResult] = queue.Queue()
         self._stderr = bytearray()
         self._stopping = threading.Event()
+        self._stop_lock = threading.Lock()
         self._ready = threading.Event()
         self._ready_error: str | None = None
         self._started = False
@@ -363,6 +364,10 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
 
     def stop(self) -> None:
         self._stopping.set()
+        with self._stop_lock:
+            self._stop_program()
+
+    def _stop_program(self) -> None:
         process = self._process
         if process is None:
             return

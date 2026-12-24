@@ -190,6 +190,34 @@ def test_custody_observer_failure_stops_the_worker_and_preserves_the_error(actor
         assert port.close(time.monotonic() + 5.0)
 
 
+def test_a_state_that_cannot_be_read_after_a_stop_is_no_end(tmp_path, actor_host):
+    class Unclear(_WatchedProcess):
+        def liveness(self) -> ProcessLiveness:
+            return ProcessLiveness(ProcessLivenessState.UNKNOWN, observed=True, pid=self.pid)
+
+        def wait_ready(self, *, timeout) -> bool:
+            return False
+
+    process = Unclear(44007)
+    launcher = HarnessLauncher(
+        codex_app_server_factory=lambda _spec: process,
+        actor_host=actor_host,
+        python_delivery_gate=python_worker_delivery_gate,
+        recorded_codex_versions=recorded_codex_versions,
+    )
+    completions: list[object] = []
+    port, _registry = _real_registry_port(tmp_path, launcher, actor_host, lambda _pid: "birth:own", completions)
+    try:
+        port.start("correlation", "harness", 0, 0, _spec())
+        _wait_for(lambda: port.in_flight == 0, timeout=5.0)
+        assert completions[0].error is not None and completions[0].process is not None
+        port.stop("stop", "harness", 0, 0, process, None)
+        _wait_for(lambda: port.in_flight == 0, timeout=5.0)
+        assert not process.running and completions[1].stopped is False
+    finally:
+        assert port.close(time.monotonic() + 5.0)
+
+
 def test_pid_appears_during_launch_reaches_completion_and_registry(
     tmp_path, actor_host
 ) -> None:

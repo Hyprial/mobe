@@ -72,13 +72,18 @@ def _halt_reconnect(process: object) -> None:
 
 
 def _ended(process: ManagedHarnessProcess) -> bool:
-    """After a stop that worked: whether nothing of the program was seen alive."""
+    """After a stop that worked: whether nothing of the program may still run.
+
+    An observed state that cannot be read is no end.  Without a liveness
+    interface, or before anything was observed, the stop is all there is to ask.
+    """
 
     if isinstance(process, OwnedHarnessProcess):
         return process.ended()
     liveness = getattr(process, "liveness", None)
-    state = getattr(liveness() if callable(liveness) else None, "state", None)
-    return not process.running and state is not ProcessLivenessState.ALIVE
+    seen = liveness() if callable(liveness) else None
+    unclear = seen is not None and seen.observed and seen.state is ProcessLivenessState.UNKNOWN
+    return not process.running and not unclear and getattr(seen, "state", None) is not ProcessLivenessState.ALIVE
 
 
 class ProcessIoPort:
@@ -240,6 +245,7 @@ class ProcessIoPort:
                 created_process: ManagedHarnessProcess | None = None
                 watcher_thread: threading.Thread | None = None
                 watcher_state: list[ProcessIdentity] | None = None
+                unread: set[int | None] = set()
                 custody_started = False
                 watch_done = threading.Event()
                 identity = ProcessIdentity(None, None)
@@ -259,27 +265,28 @@ class ProcessIoPort:
 
                 def observe_created(raw: ManagedHarnessProcess) -> None:
                     nonlocal created_process, custody_started, watcher_thread, watcher_state
-                    if not validated_spec.headless:
-                        return
                     created_process = raw
                     if launch_error is not None:
                         raise HarnessRuntimeClosed(f"{harness_id} was not started: its start has failed")
+                    if not validated_spec.headless:
+                        return
                     self._track_launch(correlation_id, raw)
                     watcher_state = [self._capture_identity(raw)]
-                    watcher_thread = self._observe_created_process(harness_id, raw, watch_done, watcher_state)
+                    if watcher_state[0].marker is None:
+                        unread.add(watcher_state[0].pid)
+                    watcher_thread = self._observe_created_process(harness_id, raw, watch_done, watcher_state, unread)
                     custody_started = True
 
                 try:
-                    start_with_observer = getattr(self._launcher, "start_with_observer", None)
-                    if validated_spec.headless and callable(start_with_observer):
-                        raw_process = start_with_observer(validated_spec, observe_created)
-                    elif validated_spec.headless:
-                        raw_process = self._launcher.start(validated_spec)
+                    observed = getattr(self._launcher, "start_with_observer", None)
+                    launch = (lambda spec: observed(spec, observe_created)) if callable(observed) else self._launcher.start
+                    if validated_spec.headless:
+                        raw_process = launch(validated_spec)
                     else:
                         from mobe.core.app.interface import terminal_errors
 
                         with terminal_errors():
-                            raw_process = self._launcher.start(validated_spec)
+                            raw_process = launch(validated_spec)
                 except BaseException as error:
                     launch_error = error
                     raise
@@ -352,7 +359,7 @@ class ProcessIoPort:
                     harness_id=harness_id,
                     pid=identity.pid,
                     process=left,
-                    identity_marker=identity.marker,
+                    identity_marker=None if identity.pid in unread else identity.marker,
                     error=error,
                     incumbent_stopped=incumbent_stopped,
                 )
@@ -618,7 +625,10 @@ class ProcessIoPort:
         process: ManagedHarnessProcess,
         watch_done: threading.Event,
         watcher_state: list[ProcessIdentity],
+        unread: set[int | None],
     ) -> threading.Thread:
+        """``unread`` collects the pids whose first marker could not be read."""
+
         identity = watcher_state[0]
         self._orphan_processes.observe_start(
             harness_id,
@@ -639,6 +649,8 @@ class ProcessIoPort:
                 if pid is not None and (pid != marker_pid or marker is None):
                     marker = self._identity_reader(pid)
                     marker_pid = pid
+                    if marker is None:
+                        unread.add(pid)
                 if (
                     pid is not None
                     and marker is not None

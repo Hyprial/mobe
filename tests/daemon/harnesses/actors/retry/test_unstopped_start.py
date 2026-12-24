@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import threading
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
@@ -190,6 +191,39 @@ def test_a_pid_that_now_names_another_program_is_not_shown(rigs, monkeypatch):
         taken.setattr(actor._io, "_identity_reader", lambda _pid: "another program")
         text = actor.left_by_start("pi:worker")
     assert "close that program if you still see it" in text and pid not in text
+
+
+def test_a_pid_whose_identity_was_read_only_later_is_not_shown(rigs, monkeypatch):
+    rig = rigs("pi")
+    actor, reads = rig.runtime._actor, []
+    read = actor._io._identity_reader
+
+    def later(pid):
+        reads.append(pid)
+        return None if len(reads) == 1 else read(pid)
+
+    with monkeypatch.context() as first:
+        first.setattr(actor._io, "_identity_reader", later)
+        rig.start_fails()
+    text = actor.left_by_start("pi:worker")
+    assert len(reads) > 1 and "close that program if you still see it" in text
+    assert str(rig.children[0].pid) not in text
+
+
+def test_a_terminal_program_whose_registration_fails_is_kept(rigs, monkeypatch):
+    rig = rigs("pi")
+    launcher = rig.runtime._actor._io._launcher
+    rig.spec, rig.ready = HarnessLaunchSpec("pi", "worker", False), True
+    launcher._dispatch["pi", "interactive"] = partial(launcher._start_interactive, lambda *_launch: _Client(rig))
+
+    def refuse(*_registration):
+        raise RuntimeError("no registration for it")
+
+    with monkeypatch.context() as full:
+        full.setattr(launcher, "_process_observer", refuse)
+        assert "no registration for it" in str(rig.start_fails())
+    rig.nothing_starts_beside_it()
+    rig.ends_and_starts_again()
 
 
 def test_a_stop_gives_the_same_way_out(real_rig, monkeypatch):
