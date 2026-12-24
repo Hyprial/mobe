@@ -69,6 +69,12 @@ def _has_ended(process: object) -> bool:
     return isinstance(process, OwnedHarnessProcess) and process.ended()
 
 
+def _client_pid(process: object) -> int | None:
+    """The pid the client itself names now, never an older reading; None also when it cannot be read."""
+
+    return getattr(getattr(process, "custody_source", process), "pid", None)
+
+
 class ProcessIoPort:
     """Bounded blocking-I/O pool returning typed, generation-fenced events."""
 
@@ -336,7 +342,7 @@ class ProcessIoPort:
                 harness_id=harness_id,
                 stopped=stopped,
                 detail=detail,
-                ended=stopped or _has_ended(process),
+                ended=stopped or _has_ended(process) or self._ended_by_reuse(process, identity),
             )
 
         self._submit(
@@ -653,6 +659,21 @@ class ProcessIoPort:
             return "dead"
         return "alive"
 
+    def _ended_by_reuse(self, process: object, identity: ProcessIdentity | None) -> bool:
+        """Another program has the recorded pid, and the client still names that pid.
+
+        Its one child has ended then.  A client that names another pid or none
+        may have a newer child: it stops what it owns, and only that answer
+        shows the end.
+        """
+
+        return (
+            identity is not None
+            and None not in (identity.pid, identity.marker)
+            and _client_pid(process) == identity.pid
+            and self._recorded_identity_verdict(identity) == "reused"
+        )
+
     def _stop_checked(
         self,
         process: ManagedHarnessProcess,
@@ -666,15 +687,14 @@ class ProcessIoPort:
             and identity.pid is not None
             and identity.marker is not None
         ):
-            verdict = self._recorded_identity_verdict(identity)
-            current = getattr(getattr(process, "custody_source", process), "pid", None) if verdict == "reused" else None
-            if verdict == "reused" and current == identity.pid:
+            if self._ended_by_reuse(process, identity):
                 if isinstance(process, OwnedHarnessProcess):
                     if process.detach(1.0, ended=True):
                         with self._lock:
                             self._process_owners.discard(process)
                 return False, _PID_REUSED
-            if current is not None:
+            verdict, current = self._recorded_identity_verdict(identity), _client_pid(process)
+            if verdict == "reused" and current not in (None, identity.pid):
                 identity = ProcessIdentity(current, self._identity_reader(current))
             if verdict == "dead":
                 # The recorded generation is gone (it may have been replaced by
@@ -688,9 +708,6 @@ class ProcessIoPort:
             # fence treats as fail-safe-do-not-act; proceeding is safe only
             # because OwnedProcessGroup.signal() re-checks the birth identity
             # before killpg (see _recorded_identity_verdict).
-            # "reused" ends here too unless the client itself still names the
-            # recorded pid.  Its child is another one or cannot be read: the
-            # client stops what it owns, and only that answer shows the end.
         self._orphan_processes.observe_stop(
             harness_id,
             process,
