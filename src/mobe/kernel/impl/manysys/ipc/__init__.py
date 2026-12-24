@@ -43,6 +43,7 @@ __all__ = [
     "LocalIpcPeer",
     "LocalIpcStream",
     "active_local_ipc_backend",
+    "connect_foreign_local_ipc",
     "connect_local_ipc",
     "listen_local_ipc",
     "local_ipc_backend",
@@ -152,6 +153,17 @@ def connect_local_ipc(
 ) -> LocalIpcStream:
     """Connect to the listener at ``endpoint`` within ``timeout``."""
     return active_local_ipc_backend().connect(endpoint, timeout, clock=clock)
+
+
+def connect_foreign_local_ipc(
+    endpoint: Path | str, timeout: float, *, clock: Any | None = None
+) -> LocalIpcStream:
+    """Connect to a foreign current-user local byte-stream endpoint within ``timeout``."""
+    from mobe.kernel.impl.manysys.ipc.foreign import (
+        connect_foreign_local_ipc as _connect_foreign,
+    )
+
+    return _connect_foreign(endpoint, timeout, clock=clock)
 
 
 def local_ipc_listen_supported() -> bool:

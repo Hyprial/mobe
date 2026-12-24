@@ -64,6 +64,7 @@ from mobe.kernel.interface import (
     CommandSink as CommandSink,
     configured_mobe_home as configured_mobe_home,
     configured_harness_state_dir as configured_harness_state_dir,
+    connect_foreign_local_ipc as connect_foreign_local_ipc,
     connect_local_ipc as connect_local_ipc,
     create_relative_file_symlink as create_relative_file_symlink,
     LocalIpcListener as LocalIpcListener,
