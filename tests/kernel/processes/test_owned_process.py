@@ -379,3 +379,26 @@ def test_an_identity_that_is_readable_again_is_not_the_end(monkeypatch: pytest.M
     finally:
         _reap_group(child)
     assert group.stopped()
+
+
+def test_a_group_registered_without_an_identity_ends_only_with_its_last_member(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The identity cannot be read at first and the forced end fails; later it is readable."""
+
+    _require_darwin_process_probe()
+    child = _spawn_sleeping_group()
+    group = OwnedProcessGroup(label="test")
+    try:
+        with monkeypatch.context() as at_registration:
+            at_registration.setattr(OwnedProcessGroup, "_process_birth_identity", staticmethod(lambda pid: None))
+            at_registration.setattr(OwnedProcessGroup, "_signal_unregistered_group", staticmethod(lambda pid, sig: None))
+            at_registration.setattr(owned_process, "PROCESS_FORCE_TERM_SECONDS", 0.05)
+            at_registration.setattr(owned_process, "PROCESS_FORCE_KILL_SECONDS", 0.05)
+            with pytest.raises(ConnectionError, match="cannot establish test process identity"):
+                group.register(child.pid)
+        assert OwnedProcessGroup._process_birth_identity(child.pid) is not None
+        for _ in range(2):
+            assert not group.stopped() and child.poll() is None
+        assert group.liveness().state is ProcessLivenessState.UNKNOWN
+    finally:
+        _reap_group(child)
+    assert group.stopped()
