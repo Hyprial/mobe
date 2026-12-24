@@ -351,6 +351,25 @@ def test_replica_activation_still_raises_an_address_write_failure(tmp_path, acce
             state.activate()
 
 
+@pytest.mark.parametrize("accept", [True, False], ids=["switch-on", "switch-off"])
+def test_replica_activation_keeps_a_mailbox_published_in_the_meantime(tmp_path, monkeypatch, accept):
+    from mobe.core.domain.cells.kinds.org.network.authorities import login
+
+    with _replica_activation(tmp_path, accept=accept, failure=None) as state:
+        fs, public_key = state.app._runtime.facade, login.authority_server_public
+
+        def another_device_publishes(service, root):
+            meta = json.loads(fs.read_text(root, "directory/org.json")[0])
+            meta["requestMailbox"] = {"issuer": ISSUER, "mailboxId": "other-device"}
+            fs.write_text(root, "directory/org.json", json.dumps(meta))
+            return public_key(service, root)
+
+        monkeypatch.setattr(login, "authority_server_public", another_device_publishes)
+        assert state.activate() is True
+        assert state.published() == (ISSUER, "other-device")
+        assert state.addresses == []
+
+
 def test_activation_without_a_replica_still_raises_a_refused_mailbox(tmp_path):
     app = IsolatedOrgApp(tmp_path, node_id="new", user_issuer=ISSUER)
     app.stop_event = Event()

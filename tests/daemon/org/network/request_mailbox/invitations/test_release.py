@@ -140,7 +140,7 @@ class Authority:
                     ISSUER if current else None, current, "enable",
                 )
 
-            def org_request_policy_commit(self, accept, *, issuer=None, mailbox_id=None):
+            def org_request_policy_commit(self, accept, *, issuer=None, mailbox_id=None, plan=None):
                 outer.public[outer.space] = mailbox_id
                 return {"org": outer.org, "accept": accept}
 

@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from mobe.core.app.composition.actors import ActorHostRegistry
-from mobe.core.domain.cells.kinds.user.interface import LocalMailbox
+from mobe.core.domain.cells.kinds.user.interface import LocalMailbox, MailboxCapabilityMissing
 from mobe.core.domain.cells.kinds.org import interface as org_interface
 from mobe.core.domain.cells.kinds.org.cell_actor.registry import close_org_cell_actors
 from mobe.core.domain.cells.kinds.org.network import ipc as org_ipc
@@ -148,6 +148,8 @@ class _FakeMailboxPort:
     def list_requests(
         self, mailbox_id: str, *, cursor: str | None = None, limit: int | None = None, timeout: float | None = None
     ) -> MailboxRequestPage:
+        if mailbox_id not in {row.mailbox_id for row in self._by_org_id.values()}:
+            raise MailboxCapabilityMissing("capability-missing")
         return MailboxRequestPage(items=(), next_cursor=cursor)
 
     def reply_request(

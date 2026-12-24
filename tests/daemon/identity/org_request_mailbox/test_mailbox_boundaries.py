@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 
 from mobe.core.app.daemon_wiring import org_request_mailbox_factory
+from mobe.core.domain.cells.kinds.user.interface import MailboxCapabilityMissing
+from mobe.core.domain.cells.kinds.user.onboarding.credentials.mailbox import capability
 from mobe.identity import (
     IdentityCredentialPort,
     IdentityCredentialService,
@@ -42,6 +44,7 @@ def test_resident_port_methods_accept_no_url_transport_or_credentials() -> None:
         "create_mailbox",
         "lookup_mailbox_for_org",
         "local_mailboxes",
+        "holds_mailbox",
         "post_request",
         "read_request",
         "list_requests",
@@ -75,7 +78,7 @@ def test_identity_credential_port_keeps_refresh_hidden_and_requires_transport(
 
 
 def test_composition_root_factory_holds_transport_and_builds_working_port(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     with FakeBetterAuthMailboxServer() as server:
         home = seed_bound_home(tmp_path, server.issuer, owner=OWNER, uid=UID)
@@ -90,6 +93,20 @@ def test_composition_root_factory_holds_transport_and_builds_working_port(
         assert created.mailbox_id == "mbx-1"
         assert created.issuer == server.issuer
         assert port.lookup_mailbox_for_org(ORG_ID) == created
+        assert port.holds_mailbox("mbx-1") is True
+        assert port.holds_mailbox("mbx-other") is False
+        [credential] = (home / "secrets" / "org-mailboxes").glob("*.json")
+        with monkeypatch.context() as patched:
+            patched.setattr(capability, "read_private_file", _temporarily_unreadable)
+            with pytest.raises(MailboxCapabilityMissing) as unknown:
+                port.holds_mailbox("mbx-1")
+            assert unknown.value.detail == "capability-unreadable"
+        credential.write_text("{broken", encoding="utf-8")
+        assert port.holds_mailbox("mbx-1") is False
+
+
+def _temporarily_unreadable(*_args: object, **_options: object) -> object:
+    raise PermissionError("temporarily unreadable")
 
 
 def test_t11_resident_scan_remains_clean_with_mailbox_wiring() -> None:

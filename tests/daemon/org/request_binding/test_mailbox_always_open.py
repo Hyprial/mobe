@@ -10,13 +10,11 @@ from typing import Any
 
 import pytest
 
-from mobe.core.app.daemon_wiring.onboarding.org_mailbox import OrgRequestAdmission
 from mobe.core.domain.cells.kinds.org.network.authorities.login import WaitingAuthority
 from mobe.core.domain.cells.kinds.org.network.request import (
     deterministic_operation_id,
     process_org_mailbox_once,
     read_accept_requests,
-    read_private_mailbox,
     write_issuance_state,
     read_issuance_state,
     read_request_mailbox_ref,
@@ -27,22 +25,17 @@ from mobe.core.domain.cells.kinds.org.network.request import (
 )
 from mobe.core.domain.cells.kinds.org.network.request.invitations.polling import poll_targets
 from mobe.core.domain.cells.kinds.org.network.request.address import OrgAddressV2
-from mobe.core.domain.cells.kinds.org.network.request.invitations.upkeep import (
-    _backfill_candidates,
-    mailbox_backfill,
-)
+from mobe.core.domain.cells.kinds.org.network.request.invitations.upkeep import mailbox_backfill
 from mobe.core.domain.cells.kinds.org.network.request.issuer import issue_bound_credential
 from mobe.core.domain.cells.kinds.org.network.request.operations import ipc_org_address, ipc_org_mailbox_locator
 from mobe.core.domain.cells.kinds.org.network.request.policy import (
     commit_request_policy_set,
-    execute_mailbox_create,
     org_address,
     org_mailbox_locator,
     prepare_request_policy_set,
 )
 from mobe.core.domain.cells.kinds.org.network.request.store import check_24h_quota
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
-from mobe.core.domain.cells.kinds.user.interface import MailboxClosedError
 from mobe.identity import ORG_META_DOC
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.org.cell_actor.member_admit.test_member_admit_callback import (
@@ -478,124 +471,6 @@ def test_backfill_stops_quietly_on_mailbox_limit_and_preserves_active_invitation
     assert not releasing(tmp_path, "mbx-inv-active")
 
 
-class _ReplacingMailbox:
-    def __init__(self, inner: Any, issuer: str) -> None:
-        self.inner = inner
-        self.issuer = issuer
-        self.saved = MAILBOX_ID
-        self.closed = {MAILBOX_ID}
-        self.created: list[str] = []
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self.inner, name)
-
-    def create_mailbox(self, _org_id: str, **_: Any) -> Any:
-        self.saved = f"mbx-replacement-{len(self.created) + 1}"
-        self.created.append(self.saved)
-        return SimpleNamespace(mailbox_id=self.saved, issuer=self.issuer)
-
-    def lookup_mailbox_for_org(self, _org_id: str) -> Any:
-        return SimpleNamespace(mailbox_id=self.saved, issuer=self.issuer)
-
-    def local_mailboxes(self) -> tuple[Any, ...]:
-        return ()
-
-    def forget_mailbox_capability(self, _mailbox_id: str) -> None:
-        return None
-
-    def list_requests(self, mailbox_id: str, **options: Any) -> Any:
-        if mailbox_id in self.closed:
-            raise MailboxClosedError(remote_error="mailbox_closed")
-        return self.inner.list_requests(mailbox_id, **options)
-
-
-def _replacing_state(tmp_path: Path) -> tuple[dict[str, Any], _ReplacingMailbox, Any]:
-    state = _prepare(tmp_path, org_stem="group-unfinished", member_case="owner", scope="root")
-    app = state["app"]
-    mailbox = _ReplacingMailbox(state["mailbox"], app.user_issuer)
-    admission = OrgRequestAdmission(app, lambda *_: mailbox, None)
-    app.org_request_admission = admission
-    app._request_mailbox_ports = admission.authority_ports
-    return state, mailbox, admission.authority_service()
-
-
-def _candidates(app: Any) -> list[str]:
-    return [space_id for space_id, _ in _backfill_candidates(app, set(), lambda _tailnet: True)]
-
-
-def _published(state: dict[str, Any]) -> str:
-    ref = read_request_mailbox_ref(state["app"]._orgfs_runtime.facade, state["directory"])
-    assert ref is not None
-    return ref[1]
-
-
-def _backfill_once(app: Any) -> None:
-    now = [0.0]
-    step = mailbox_backfill(app, clock=lambda: now[0], rng=_FixedRandom(), is_live_authority=lambda _tid: True)
-    now[0] = 60.0
-    step()
-
-
-def _interrupt_replacement(state: dict[str, Any], service: Any) -> None:
-    plan = prepare_request_policy_set(service, state["org"], None)
-    execute_mailbox_create(service, plan)
-
-
-def test_backfill_commits_a_replacement_saved_before_an_interruption(tmp_path: Path) -> None:
-    state, mailbox, service = _replacing_state(tmp_path)
-    app = state["app"]
-    try:
-        _interrupt_replacement(state, service)
-        assert _published(state) == MAILBOX_ID
-        assert read_private_mailbox(app.mobe_home, state["directory"])["replaces"] == MAILBOX_ID
-        assert state["directory"] in _candidates(app)
-
-        _backfill_once(app)
-
-        assert _published(state) == "mbx-replacement-1"
-        assert mailbox.created == ["mbx-replacement-1"]
-        assert state["directory"] not in _candidates(app)
-    finally:
-        _close_app(app)
-
-
-def test_backfill_leaves_a_mailbox_published_by_another_device(tmp_path: Path) -> None:
-    state, _mailbox, service = _replacing_state(tmp_path)
-    app = state["app"]
-    try:
-        _interrupt_replacement(state, service)
-        commit_request_policy_set(
-            service, state["org"], None, issuer=app.user_issuer, mailbox_id="mbx-other-device",
-        )
-
-        assert state["directory"] not in _candidates(app)
-    finally:
-        _close_app(app)
-
-
-def test_backfill_recovers_a_failed_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    state, mailbox, service = _replacing_state(tmp_path)
-    app = state["app"]
-    try:
-        store = type(service._store)
-
-        def refuse(*_args: Any, **_kwargs: Any) -> None:
-            raise OSError("write refused")
-
-        with monkeypatch.context() as patched:
-            patched.setattr(store, "put_org_meta", refuse)
-            with pytest.raises(DaemonRequestError):
-                app.org_request_admission.open_mailbox(state["org"])
-        assert _published(state) == MAILBOX_ID
-
-        _backfill_once(app)
-
-        assert _published(state) == "mbx-replacement-1"
-        assert mailbox.created == ["mbx-replacement-1"]
-    finally:
-        _close_app(app)
-
-
 def test_capped_organization_is_retried_after_six_hours(tmp_path: Path) -> None:
     space_id = "66666666-6666-4666-8666-666666666666"
     org = f"group-{space_id}"
@@ -754,34 +629,4 @@ def test_waiting_authority_address_follows_the_switch(tmp_path: Path) -> None:
         assert syncing.value.code == "AUTHORITY_UNREACHABLE"
     finally:
         app._org_waiting_authorities = {}
-        _close_app(app)
-
-
-def test_a_finished_replacement_is_not_committed_again_when_the_old_mailbox_returns(tmp_path: Path) -> None:
-    state, _mailbox, service = _replacing_state(tmp_path)
-    app = state["app"]
-    try:
-        app.org_request_admission.open_mailbox(state["org"])
-        assert _published(state) == "mbx-replacement-1"
-        assert "replaces" not in read_private_mailbox(app.mobe_home, state["directory"])
-
-        commit_request_policy_set(service, state["org"], None, issuer=app.user_issuer, mailbox_id=MAILBOX_ID)
-
-        assert state["directory"] not in _candidates(app)
-    finally:
-        _close_app(app)
-
-
-def test_backfill_forgets_the_replaced_mailbox_of_a_commit_that_was_interrupted_late(tmp_path: Path) -> None:
-    state, _mailbox, service = _replacing_state(tmp_path)
-    app = state["app"]
-    try:
-        _interrupt_replacement(state, service)
-        commit_request_policy_set(
-            service, state["org"], None, issuer=app.user_issuer, mailbox_id="mbx-replacement-1",
-        )
-
-        assert state["directory"] not in _candidates(app)
-        assert "replaces" not in read_private_mailbox(app.mobe_home, state["directory"])
-    finally:
         _close_app(app)
