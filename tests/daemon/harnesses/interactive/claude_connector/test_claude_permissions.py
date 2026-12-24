@@ -441,6 +441,28 @@ def test_a_trust_that_cannot_be_written_away_stops_the_launch(tmp_path, member, 
     assert trusted(member) == {member["cwd"].resolve().as_posix()}
 
 
+@pytest.mark.parametrize("landed", [False, True])
+def test_the_note_names_only_a_trust_that_was_really_given(tmp_path, own, monkeypatch, landed):
+    write, key = claude_terminal.write_private_file_atomic, own["cwd"].resolve().as_posix()
+    path, note = own["config_dir"] / ".claude.json", own["config_dir"] / "mobe-folder-trust.json"
+
+    def failing(target, *args, **options):
+        if target.name != path.name or landed:
+            write(target, *args, **options)
+        if target.name == path.name:
+            raise OSError("disk is full")
+
+    monkeypatch.setattr(claude_terminal, "write_private_file_atomic", failing)
+    assert prepare(tmp_path, permissions="ask", **own)
+    monkeypatch.setattr(claude_terminal, "write_private_file_atomic", write)
+    assert json.loads(note.read_bytes()) == ({key: True} if landed else {})
+    if not landed:
+        path.write_text(json.dumps({"projects": {key: {"hasTrustDialogAccepted": True}}}))
+    (own["cwd"] / ".claude").mkdir()
+    assert prepare(tmp_path, permissions="ask", **own).trust_question_expected is landed
+    assert trusted(own) == (set() if landed else {key})
+
+
 @pytest.mark.parametrize("content", ["[]", '{"/work":1}', "not json", "folder", "link"])
 def test_a_damaged_note_counts_as_a_trust_mobe_gave(tmp_path, own, content):
     named = own | {"mobe_workspace": False}

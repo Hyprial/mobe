@@ -23,7 +23,11 @@ Decision record (hc-only step 2, #2463, 2026-12-24):
   This is judged at every launch.  Elsewhere Claude asks the user once.
 - Trust outlives a launch, so a trust given here is noted beside the config file
   and taken back when a later launch may not give it.  A trust without a note is
-  the user's own and is never removed.
+  the user's own and is never removed.  The note is written first; when the trust
+  cannot be written after it, the old note is put back, but only when the config
+  file shows no trust, because a write can fail after the file was replaced.  When
+  a trust was taken back and its note cannot be removed, a trust the user gives
+  later is taken back once, which costs one more question.
 - A trust covers the folders below it, and for a worktree the main checkout's
   trust counts, so a launch that asks takes back every noted trust that covers
   the folder, not only the folder's own.  All members of an agent share the config file: when
@@ -300,6 +304,10 @@ def _settle_trust(config: Path, workspace: Path, *, ahead: bool, required: bool)
             save(path, {**state, "projects": granted})
             projects = granted
         except _FILE_ERRORS as error:
+            with contextlib.suppress(*_FILE_ERRORS):
+                found = _json_object(path).get("projects", {})
+                if isinstance(found, dict) and _trust_entry(found, key).get(_TRUST_KEY) is not True:
+                    save(notes_path, notes)
             if required:
                 raise _trust_refused(path, workspace, required=required) from error
     root = _trust_root(workspace)
