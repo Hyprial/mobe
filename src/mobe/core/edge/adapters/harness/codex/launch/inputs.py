@@ -1,4 +1,13 @@
-"""Typed Codex process launch inputs shared by attended and headless paths."""
+"""Typed Codex process launch inputs shared by attended and headless paths.
+
+Decision record (hc-only step 2, #2463, 2026-12-24):
+- ``trusted_workspace`` trusts one folder through the launch's own ``-c`` value,
+  so no config file is written.  ``approve_mobe_tools`` approves the tools of
+  mobe's own server only.  Both default to off and belong to member terminals.
+- Under ``never`` Codex refuses MCP calls that need approval.  codex-cli 0.162.1
+  was measured to refuse them even with this key set to ``approve``; the current
+  upstream source accepts them.  Measure the installed version before use.
+"""
 
 from __future__ import annotations
 
@@ -72,7 +81,19 @@ def _config_argv(flags: Mapping[str, object]) -> tuple[str, ...]:
             prefix = f"mcp_servers.{_toml_key(str(server_name))}"
             for field in ("command", "args", "env"):
                 pairs.append(f"{prefix}.{field}={_toml_value(raw_server[field])}")
+            if "default_tools_approval_mode" in raw_server:
+                mode = raw_server["default_tools_approval_mode"]
+                pairs.append(f"{prefix}.default_tools_approval_mode={_toml_value(mode)}")
     return tuple(part for pair in pairs for part in ("-c", pair))
+
+
+def workspace_trust(cwd: Path) -> dict[str, object]:
+    """The Codex setting that trusts exactly *cwd*."""
+
+    workspace = Path(cwd).resolve(strict=True)
+    if not workspace.is_dir() or Path.home().resolve().is_relative_to(workspace):
+        raise ValueError("Codex folder trust is limited to the member's workspace")
+    return {"projects": {str(workspace): {"trust_level": "trusted"}}}
 
 
 def _interactive_server(
@@ -118,6 +139,8 @@ def build_codex_launch_inputs(
     provider_session_flags: bool = False,
     interactive_channel: Mapping[str, object] | None = None,
     allow_legacy_home_fallback: bool = True,
+    trusted_workspace: Path | None = None,
+    approve_mobe_tools: bool = False,
 ) -> CodexLaunchInputs:
     """Build process ``-c`` args and the exact config/read layer they imply.
 
@@ -131,6 +154,8 @@ def build_codex_launch_inputs(
 
     if member_terminal and spec.headless:
         raise ValueError('Codex member terminal must be attended')
+    if (trusted_workspace is not None or approve_mobe_tools) and not member_terminal:
+        raise ValueError('Codex permission policy requires a member terminal')
     if interactive_channel is not None and spec.headless:
         raise ValueError("interactive Codex channel requires an attended launch")
     if interactive_channel is not None and provider_session_flags:
@@ -178,6 +203,10 @@ def build_codex_launch_inputs(
                 state_dir=Path(interactive_channel["state_dir"]),
             )
         }
+        if approve_mobe_tools:
+            flags["mcp_servers"][MOBE_MCP_SERVER_NAME]["default_tools_approval_mode"] = "approve"
+    if trusted_workspace is not None:
+        flags.update(workspace_trust(trusted_workspace))
     if tool_profile:
         flags.update(
             {

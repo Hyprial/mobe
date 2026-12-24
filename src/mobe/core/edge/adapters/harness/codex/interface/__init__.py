@@ -18,7 +18,7 @@ from ..app_server import (
 from ..carrier import create_member_carrier
 from ..launch import build_codex_launch_inputs
 from ..native_env import preflight_member_credential as preflight_member_credential
-from ..launch.inputs import _config_argv, parse_session_flags
+from ..launch.inputs import _config_argv, parse_session_flags, workspace_trust
 from .member import CodexMemberClient, connect_codex_member, generation_socket
 
 if TYPE_CHECKING:
@@ -42,7 +42,7 @@ def prepare_codex_terminals(
     generation_dir: Path, environment: Mapping[str, str], session_ref: str | None = None,
     config_args: tuple[str, ...] = (), interactive_channel: Mapping[str, object] | None = None,
     secret_environment_names: tuple[str, ...] = (), gateway_launch=None, extra_skill_roots: tuple[Path, ...] = (),
-    full_access: bool = False,
+    full_access: bool = False, permissions: str | None = None,
 ) -> CodexTerminalPair:
     """Build both programs for a private generation. The caller owns the directory and process lifetime."""
     socket = generation_socket(generation_dir)
@@ -57,11 +57,19 @@ def prepare_codex_terminals(
         raise ValueError('Codex terminal environment disagrees with managed roots')
     if interactive_channel is not None and Path(interactive_channel['session_ref_file']) != generation_dir / 'session-ref':
         raise ValueError('Codex member MCP bridge requires this generation’s session-ref file')
-    args = interactive_codex_runtime_args(validate_harness_launch_args('codex', spec.args))
+    args = interactive_codex_runtime_args(validate_harness_launch_args('codex', spec.args), permissions=permissions)
     if full_access:
         args = full_access_args(args)
+    trust_args: tuple[str, ...] = ()
+    if permissions is not None:
+        trust_args = _config_argv(workspace_trust(cwd))
+        if 'sandbox' not in _thread_execution_params(args):
+            args = (*args, '--sandbox', 'workspace-write')
     inputs = build_codex_launch_inputs(spec, environment, tool_profile=True, member_terminal=True, interactive_channel=interactive_channel,
-                                       allow_legacy_home_fallback=False)
+                                       allow_legacy_home_fallback=False,
+                                       trusted_workspace=cwd if permissions is not None else None,
+                                       approve_mobe_tools=permissions is not None
+                                       and _thread_execution_params(args).get('approvalPolicy') == 'never')
     plugins = validate_codex_member_plugins(config_args)
     server_config = (*config_args, *inputs.argv)
     model_args = ('--model', spec.model) if spec.model else ()
@@ -102,5 +110,5 @@ def prepare_codex_terminals(
     )
     endpoint = f'unix://{socket}'
     return CodexTerminalPair((*command, '--no-daemon', 'app-server', *server_config, '--listen', endpoint),
-                             (*command, *tui_args, '--no-alt-screen', '-c', 'check_for_update_on_startup=false',
+                             (*command, *tui_args, *trust_args, '--no-alt-screen', '-c', 'check_for_update_on_startup=false',
                               '--remote', endpoint), env, client)

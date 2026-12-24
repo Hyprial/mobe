@@ -1,13 +1,18 @@
 """What a Claude member terminal may do without asking, and what today's launch is, word for word."""
 
+import ast
 import json
 import sys
+from pathlib import Path
 
 import pytest
 
 from mobe.kernel import child_state_environment
 from tests.daemon.harnesses.interactive.claude_connector.test_launch import prepare
 
+SOURCE = Path(__file__).resolve().parents[5] / "src" / "mobe"
+BUILDERS = {"prepare_claude_terminal", "prepare_codex_terminals", "prepare_pi_terminal"}
+BRIDGE = ("mcp__mobe__harness_read",)
 PROMPT = (
     "Harness Network is connected through the mobe MCP server. When a Harness channel "
     "notification arrives, call harness_read and handle pending messages in FIFO order. "
@@ -64,3 +69,96 @@ def test_a_typed_permission_flag_is_refused(tmp_path, args):
     with pytest.raises(ValueError):
         prepare(tmp_path, args=args)
     assert not (tmp_path / "state").exists()
+
+
+@pytest.fixture
+def member(tmp_path, monkeypatch):
+    user = tmp_path / "user"
+    agent, workspace = user / "agents" / "a", user / "work"
+    config = agent / "native"
+    for directory in (user, agent.parent, agent, config, workspace):
+        directory.mkdir(mode=0o700)
+    (user / ".claude.json").write_text("{}")
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: user))
+    return dict(cwd=workspace, agent_home=agent, config_dir=config, disallowed_tools=("Bash",))
+
+
+@pytest.mark.parametrize("permissions,policy,allowed,extra", [
+    ("ask", ("--setting-sources", "user"), BRIDGE, {}),
+    ("no-ask-listed", ("--permission-mode", "dontAsk", "--setting-sources", "user"), BRIDGE, {}),
+    ("no-ask-any", ("--dangerously-skip-permissions",), BRIDGE, {"skipDangerousModePermissionPrompt": True}),
+])
+def test_a_policy_adds_only_its_own_flags_and_keeps_deny_rules(tmp_path, member, permissions, policy, allowed, extra):
+    launch = prepare(tmp_path, permissions=permissions, allowed_tools=allowed, **member)
+    assert launch.argv == expected_argv(launch, tmp_path, *policy)
+    assert (launch.directory / "settings.json").read_bytes() == expected_settings(launch, **extra)
+
+
+@pytest.mark.parametrize("allowed", [(), ("Read",), (*BRIDGE, "Bash(mobe:*)")])
+def test_tool_rules_are_never_widened_to_every_tool(tmp_path, member, allowed):
+    with pytest.raises(ValueError, match="widened"):
+        prepare(tmp_path, permissions="no-ask-any", allowed_tools=allowed, **member)
+    assert not (tmp_path / "state").exists()
+    listed = prepare(tmp_path, permissions="no-ask-listed", allowed_tools=allowed, **member)
+    assert "--dangerously-skip-permissions" not in listed.argv
+    settings = json.loads((listed.directory / "settings.json").read_bytes())
+    assert settings["permissions"] == {"allow": list(allowed), "deny": ["Bash"]}
+
+
+@pytest.mark.parametrize("permissions", ["ask", "no-ask-listed", "no-ask-any"])
+@pytest.mark.parametrize("args", [("--dangerously-skip-permissions",), ("--permission-mode", "bypassPermissions")])
+def test_a_typed_flag_stays_refused_under_every_policy(tmp_path, member, permissions, args):
+    with pytest.raises(ValueError, match="conflict"):
+        prepare(tmp_path, args=args, permissions=permissions, **member)
+
+
+def test_trust_is_one_key_in_the_agents_own_config(tmp_path, member):
+    path = member["config_dir"] / ".claude.json"
+    path.write_text(json.dumps({"theme": "dark", "projects": {"/other": {"x": 1}}}))
+    prepare(tmp_path, permissions="ask", **member)
+    assert json.loads(path.read_bytes()) == {"theme": "dark", "projects": {
+        "/other": {"x": 1}, member["cwd"].resolve().as_posix(): {"hasTrustDialogAccepted": True}}}
+    written = path.read_bytes()
+    prepare(tmp_path, permissions="ask", **member)
+    assert path.read_bytes() == written
+    assert (tmp_path / "user" / ".claude.json").read_text() == "{}"
+
+
+@pytest.mark.parametrize("changes", [
+    {"config_dir": None}, {"agent_home": None}, {"config_dir": "user"}, {"config_dir": "user/agents/a"},
+    {"cwd": "user"}, {"cwd": "."}, {"cwd": "user/agents/a"},
+])
+def test_a_foreign_config_or_a_wider_folder_is_refused(tmp_path, member, changes):
+    paths = {name: value and tmp_path / value for name, value in changes.items()}
+    with pytest.raises(ValueError):
+        prepare(tmp_path, permissions="ask", **(member | paths))
+    assert (tmp_path / "user" / ".claude.json").read_text() == "{}"
+    assert not (member["config_dir"] / ".claude.json").exists()
+
+
+@pytest.mark.parametrize("content", ["[]", '{"projects":[]}', "not json"])
+def test_an_unreadable_config_is_left_alone(tmp_path, member, content):
+    path = member["config_dir"] / ".claude.json"
+    path.write_text(content)
+    with pytest.raises(ValueError):
+        prepare(tmp_path, permissions="ask", **member)
+    assert path.read_text() == content
+    assert not list((tmp_path / "state").iterdir())
+
+
+def test_an_unknown_policy_is_refused(tmp_path, member):
+    with pytest.raises(ValueError, match="unknown"):
+        prepare(tmp_path, permissions="bypassPermissions", **member)
+
+
+def test_no_caller_passes_a_permission_policy_yet():
+    calls = []
+    for path in SOURCE.rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        if not any(name in text for name in BUILDERS):
+            continue
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", None) in BUILDERS:
+                calls.append(node.func.id)
+                assert "permissions" not in ast.unparse(node), path
+    assert set(calls) == BUILDERS
