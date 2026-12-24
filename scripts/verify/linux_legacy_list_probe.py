@@ -4,7 +4,8 @@
 #   internal release before pushing (or pass --baseline-version /
 #   --baseline-sha256). The baseline wheel is downloaded from the public
 #   internal track, SHA-256 verified before install, and installed into an
-#   isolated HOME / MOBE_HOME with MOBE_NETWORK_ISOLATED=1 and
+#   the account HOME (mobe refuses to restart when HOME differs from it),
+#   isolated XDG directories and MOBE_HOME with MOBE_NETWORK_ISOLATED=1 and
 #   MOBE_SERVICE_AUTOINSTALL=0.
 # - Target is the live public internal track SHA256SUMS. If the live internal
 #   version equals the pinned baseline version, reports BLOCKED (never PASS).
@@ -35,7 +36,9 @@ import hashlib
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import os
 import platform
+import pwd
 import re
 import shutil
 import sys
@@ -338,7 +341,7 @@ def _build_isolated_case_env(uv_bin: Path, case_root: Path) -> tuple[dict[str, s
     for key in _STRIP_ENV_KEYS:
         env.pop(key, None)
     env.update({
-        "HOME": str(isolated_home), "XDG_CONFIG_HOME": str(xdg_config),
+        "HOME": pwd.getpwuid(os.getuid()).pw_dir, "XDG_CONFIG_HOME": str(xdg_config),
         "XDG_DATA_HOME": str(xdg_data), "XDG_BIN_HOME": str(xdg_bin), "XDG_CACHE_HOME": str(xdg_cache),
         "MOBE_HOME": str(mobe_home), "MOBE_NETWORK_ISOLATED": "1",
         "MOBE_SERVICE_AUTOINSTALL": "0", "MOBE_USAGE_DISABLE": "1", "MOBE_OWNER": "probe",
@@ -833,6 +836,8 @@ def _abort_item(case_id: str, status: str, step: str, reason: str, **extra: Any)
 def main(argv: list[str] | None = None) -> int:
     if not sys.platform.startswith("linux"):
         raise RuntimeError(f"linux_legacy_list_probe.py only runs on Linux; got {sys.platform}")
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        raise RuntimeError("uses the account HOME: only runs on a disposable hosted runner")
     args = _parse_args(argv)
     repo_root, out_dir = Path(__file__).resolve().parents[2], args.out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
