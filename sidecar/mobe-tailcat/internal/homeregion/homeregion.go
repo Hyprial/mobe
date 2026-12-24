@@ -6,6 +6,7 @@
 // fastest region again on every start therefore moved an authority out of its
 // members' reach. The previous region comes from, in order: the organizations
 // this device is the authority of, then the address file the last start wrote.
+// An address with another server key is ignored: nobody holds it.
 // Both already exist in 0.5.6.2 homes, so the first start after an upgrade
 // keeps the region too.
 //
@@ -16,7 +17,11 @@
 // ConnectAttempts real relay connections and a latency measurement got an
 // answer from another region. Both run at once because the daemon allows ten
 // seconds for the whole start: a dead region costs no more than the measurement
-// every start used to wait for, and a live one no longer waits for it.
+// every start used to wait for, and a live one no longer waits for it. StartBudget
+// bounds fetching the default list and choosing together. Each connection attempt
+// starts at another node of the region, so one dead node does not condemn it, and
+// the order that worked is the one the new address carries. A list with a single
+// region leaves nothing to choose.
 //
 // Previous returns those relays as "host:port", or nil on a first start. When
 // organizations recorded different regions, the last used one wins if it is among
@@ -55,6 +60,7 @@ import (
 const (
 	ConnectAttempts = 2
 	ConnectTimeout  = 2 * time.Second
+	StartBudget     = 8 * time.Second
 )
 
 const (
@@ -81,9 +87,9 @@ func endpoint(node *tailcfg.DERPNode) string {
 	return net.JoinHostPort(node.HostName, strconv.Itoa(cmp.Or(node.DERPPort, 443)))
 }
 
-func relays(address string) []string {
+func relays(address, serverPublic string) []string {
 	info, err := tailcat.ParseAddr(tailcat.Addr(strings.TrimSpace(address)))
-	if err != nil {
+	if err != nil || info.ServerPublic.NodePublic.String() != serverPublic {
 		return nil
 	}
 	var found []string
@@ -104,7 +110,7 @@ func overlap(a, b []string) bool {
 func Previous(storePath, addressFile, serverPublic string) []string {
 	var last []string
 	if data, err := os.ReadFile(addressFile); err == nil {
-		last = relays(string(data))
+		last = relays(string(data), serverPublic)
 	}
 	var store storedOrgs
 	if data, err := os.ReadFile(storePath); err != nil || json.Unmarshal(data, &store) != nil {
@@ -122,7 +128,7 @@ func Previous(storePath, addressFile, serverPublic string) []string {
 		if org.Closed || org.Authority.ServerPublic != serverPublic {
 			continue
 		}
-		known := relays(org.Authority.Address)
+		known := relays(org.Authority.Address, serverPublic)
 		if len(known) == 0 {
 			continue
 		}
@@ -146,17 +152,18 @@ func Previous(storePath, addressFile, serverPublic string) []string {
 }
 
 type Chooser struct {
+	Fetch   func(context.Context) (*tailcfg.DERPMap, error)
 	Connect func(context.Context, *tailcfg.DERPRegion) error
 	Fastest func(context.Context, *tailcfg.DERPMap) (tailcfg.DERPRegionID, error)
 }
 
-var Default = Chooser{Connect: connect, Fastest: tailcat.PickBestRegion}
+var Default = Chooser{Fetch: fetch, Connect: connect, Fastest: tailcat.PickBestRegion}
 
 func (c Chooser) Choose(ctx context.Context, dm *tailcfg.DERPMap, previous []string) (*tailcfg.DERPRegion, string) {
 	var home *tailcfg.DERPRegion
 	for _, region := range dm.Regions {
-		if slices.ContainsFunc(region.Nodes, func(node *tailcfg.DERPNode) bool {
-			return slices.Contains(previous, endpoint(node))
+		if region != nil && slices.ContainsFunc(region.Nodes, func(node *tailcfg.DERPNode) bool {
+			return node != nil && slices.Contains(previous, endpoint(node))
 		}) {
 			home = region
 			break
@@ -165,28 +172,41 @@ func (c Chooser) Choose(ctx context.Context, dm *tailcfg.DERPMap, previous []str
 	if home == nil {
 		return nil, ReasonRetired
 	}
+	if len(dm.Regions) == 1 {
+		return home, ReasonKept
+	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	fastest := make(chan *tailcfg.DERPRegion, 1)
 	go func() {
 		id, err := c.Fastest(ctx, dm)
 		if err != nil {
-			id = 0
+			fastest <- nil
+			return
 		}
 		fastest <- dm.Regions[id]
 	}()
-	for range ConnectAttempts {
+	for try := range ConnectAttempts {
+		candidate, first := home.Clone(), try%len(home.Nodes)
+		candidate.Nodes = append(candidate.Nodes[first:], candidate.Nodes[:first]...)
 		attempt, cancel := context.WithTimeout(ctx, ConnectTimeout)
-		err := c.Connect(attempt, home)
+		err := c.Connect(attempt, candidate)
 		cancel()
 		if err == nil {
-			return home, ReasonKept
+			return candidate, ReasonKept
+		}
+		if ctx.Err() != nil {
+			break
 		}
 	}
 	if other := <-fastest; other != nil && other != home {
 		return other, ReasonMoved
 	}
 	return home, ReasonKeptDown
+}
+
+func fetch(ctx context.Context) (*tailcfg.DERPMap, error) {
+	return tailcat.FetchDERPMap(ctx, tailcat.ExpandForServer)
 }
 
 func connect(ctx context.Context, region *tailcfg.DERPRegion) error {

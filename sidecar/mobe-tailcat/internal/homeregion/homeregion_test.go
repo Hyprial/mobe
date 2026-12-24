@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -29,6 +30,8 @@ import (
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/homeregion"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/labrelay"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/proto"
 )
 
 func region(id tailcfg.DERPRegionID, host string) *tailcfg.DERPRegion {
@@ -152,10 +155,46 @@ func TestChooseMovesOnlyWhenAnotherRegionAnswers(t *testing.T) {
 				},
 			}
 			got, reason := chooser.Choose(t.Context(), relayMap(a, b), []string{tt.previous})
-			if got != tt.want || reason != tt.reason || tries != len(tt.connect) {
+			if (got == nil) != (tt.want == nil) || got != nil && got.RegionID != tt.want.RegionID || reason != tt.reason || tries != len(tt.connect) {
 				t.Fatalf("got %v %q tries=%d", got, reason, tries)
 			}
 		})
+	}
+}
+
+func TestChooseStartsEachAttemptAtAnotherNode(t *testing.T) {
+	home := region(1, "dead.example")
+	home.Nodes = append(home.Nodes, region(1, "alive.example").Nodes...)
+	chooser := homeregion.Chooser{
+		Connect: func(_ context.Context, r *tailcfg.DERPRegion) error {
+			if r.Nodes[0].HostName == "dead.example" {
+				return errors.New("no time left for the second node")
+			}
+			return nil
+		},
+		Fastest: func(context.Context, *tailcfg.DERPMap) (tailcfg.DERPRegionID, error) { return 2, nil },
+	}
+	got, reason := chooser.Choose(t.Context(), relayMap(home, region(2, "b.example")), []string{"dead.example:443"})
+	if reason != homeregion.ReasonKept || got.Nodes[0].HostName != "alive.example" || len(got.Nodes) != 2 {
+		t.Fatalf("got %v %q", got, reason)
+	}
+	if home.Nodes[0].HostName != "dead.example" {
+		t.Fatal("the shared relay list was modified")
+	}
+}
+
+func TestChooseDoesNotProbeTheOnlyRegion(t *testing.T) {
+	a := region(1, "a.example")
+	if got, reason := (homeregion.Chooser{}).Choose(t.Context(), relayMap(a), []string{"a.example:443"}); got != a || reason != homeregion.ReasonKept {
+		t.Fatalf("got %v %q", got, reason)
+	}
+}
+
+func TestPreviousIgnoresAnAddressOfAnotherKey(t *testing.T) {
+	self, replaced := key.NewNode().Public(), key.NewNode().Public()
+	store, file := home(t, address(replaced, region(2, "b.example")), nil)
+	if got := homeregion.Previous(store, file, self.String()); got != nil {
+		t.Fatalf("previous = %v", got)
 	}
 }
 
@@ -171,15 +210,17 @@ func TestDefaultProbesRealRelays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	stop := sync.OnceFunc(stopped.Close)
+	defer stop()
 	old, other := lab(1, stopped), lab(2, labrelay.Start(t))
 	self := key.NewNode().Public()
 	store, file := home(t, address(self, old), nil)
 	previous := homeregion.Previous(store, file, self.String())
-	if got, reason := homeregion.Default.Choose(t.Context(), relayMap(old, other), previous); got != old || reason != homeregion.ReasonKept {
+	if got, reason := homeregion.Default.Choose(t.Context(), relayMap(old, other), previous); got.RegionID != old.RegionID || reason != homeregion.ReasonKept {
 		t.Fatalf("live relay: %v %q", got, reason)
 	}
-	stopped.Close()
-	if got, reason := homeregion.Default.Choose(t.Context(), relayMap(old, other), previous); got != other || reason != homeregion.ReasonMoved {
+	stop()
+	if got, reason := homeregion.Default.Choose(t.Context(), relayMap(old, other), previous); got.RegionID != other.RegionID || reason != homeregion.ReasonMoved {
 		t.Fatalf("stopped relay: %v %q", got, reason)
 	}
 }
@@ -203,40 +244,100 @@ func TestEngineKeepsItsRelayAcrossARestart(t *testing.T) {
 	}
 	old, other := pinned(1, false), pinned(2, true)
 	var offered atomic.Pointer[tailcfg.DERPMap]
-	offered.Store(relayMap(old))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(offered.Load())
 	}))
 	defer server.Close()
-	dir := t.TempDir()
-	keyFile, addressFile := filepath.Join(dir, "key"), filepath.Join(dir, "address")
-	if _, err := keys.Generate(keyFile, false); err != nil {
-		t.Fatal(err)
-	}
-	start := func() (int, []string) {
-		var logged []string
-		eng := &engine.Engine{Logf: func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }}
-		if _, _, err := eng.Up(t.Context(), engine.UpConfig{KeyFile: keyFile, PeerPort: 7447, AddressFile: addressFile,
-			DERPMapURL: server.URL, DERPMapCacheDir: filepath.Join(t.TempDir(), "cache")}); err != nil {
-			t.Fatal(err)
-		}
-		defer eng.Down()
-		data, err := os.ReadFile(addressFile)
-		if err != nil {
-			t.Fatal(err)
-		}
-		info, err := tailcat.ParseAddr(tailcat.Addr(strings.TrimSpace(string(data))))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return info.Region[0].Nodes[0].DERPPort, logged
-	}
-	if port, _ := start(); port != old.Nodes[0].DERPPort {
-		t.Fatalf("first start used port %d", port)
-	}
-	offered.Store(relayMap(old, other))
-	port, logged := start()
-	if port != old.Nodes[0].DERPPort || !slices.Contains(logged, homeregion.ReasonKept) {
-		t.Fatalf("restart moved to port %d, log %q", port, logged)
+	fetch := homeregion.Default.Fetch
+	defer func() { homeregion.Default.Fetch = fetch }()
+	homeregion.Default.Fetch = func(context.Context) (*tailcfg.DERPMap, error) { return offered.Load(), nil }
+	for name, tt := range map[string]struct {
+		mapURL       string
+		organization bool
+	}{
+		"own relay list":     {server.URL, false},
+		"default relay list": {"", false},
+		"already moved, but the organization recorded the old region": {"", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, err := os.MkdirTemp("", "hr")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer os.RemoveAll(dir)
+			keyFile, addressFile := filepath.Join(dir, "key"), filepath.Join(dir, "address")
+			if _, err := keys.Generate(keyFile, false); err != nil {
+				t.Fatal(err)
+			}
+			offered.Store(relayMap(old))
+			start := func(mapURL string, then func(*engine.Engine, string, string, string)) (int, []string) {
+				var lock sync.Mutex
+				var logged []string
+				eng := &engine.Engine{Logf: func(format string, args ...any) {
+					lock.Lock()
+					defer lock.Unlock()
+					logged = append(logged, fmt.Sprintf(format, args...))
+				}}
+				cfg := engine.UpConfig{KeyFile: keyFile, PeerPort: 7447, AddressFile: addressFile, DERPMapURL: mapURL}
+				if mapURL != "" {
+					cfg.DERPMapCacheDir = filepath.Join(t.TempDir(), "cache")
+				}
+				if tt.organization {
+					cfg.MembershipStore, cfg.Owner, cfg.DeviceID = filepath.Join(dir, "membership.json"), "o", "d"
+					cfg.ControlPort, cfg.InboundTarget = 7448, "unix:"+filepath.Join(dir, "z.sock")
+				}
+				serverPublic, clientPublic, err := eng.Up(t.Context(), cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer eng.Down()
+				data, err := os.ReadFile(addressFile)
+				if err != nil {
+					t.Fatal(err)
+				}
+				current := strings.TrimSpace(string(data))
+				info, err := tailcat.ParseAddr(tailcat.Addr(current))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if then != nil {
+					then(eng, serverPublic, clientPublic, current)
+				}
+				lock.Lock()
+				defer lock.Unlock()
+				return info.Region[0].Nodes[0].DERPPort, slices.Clone(logged)
+			}
+			found, _ := start(server.URL, func(eng *engine.Engine, serverPublic, clientPublic, current string) {
+				if !tt.organization {
+					return
+				}
+				authority := membership.Authority{Owner: "o", DeviceID: "d", MasterPublic: clientPublic, ServerPublic: serverPublic, Address: current, ControlPort: 7448}
+				params, err := json.Marshal(membership.InitParams{OperationID: "i", TailnetID: "t", Authority: authority,
+					Members: []membership.Member{{Owner: "o", DeviceID: "d", MasterPublic: clientPublic, ServerPublic: serverPublic,
+						ClientPublicByServer: map[string]string{}, Address: current, State: "active", Revision: 1}},
+					Migration: membership.Migration{Source: "directory-0.5.5", SourceDigest: "x", Completed: true}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := eng.Membership(t.Context(), membership.Request{V: proto.Version, Op: "membership-init", RequestID: "i", Params: params}); err != nil {
+					t.Fatal(err)
+				}
+				var self key.NodePublic
+				if err := self.UnmarshalText([]byte(serverPublic)); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(addressFile, []byte(address(self, other)), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if found != old.Nodes[0].DERPPort {
+				t.Fatalf("first start used port %d", found)
+			}
+			offered.Store(relayMap(old, other))
+			port, logged := start(tt.mapURL, nil)
+			if port != old.Nodes[0].DERPPort || !slices.Contains(logged, homeregion.ReasonKept) {
+				t.Fatalf("restart moved to port %d, log %q", port, logged)
+			}
+		})
 	}
 }

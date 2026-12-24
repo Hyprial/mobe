@@ -14,8 +14,8 @@
 //
 // keepRegion pins the server to the relay region peers already know (package
 // homeregion). It runs before Start, which overwrites the address file. Without a
-// previous region, or when the default relay list cannot be fetched, Start selects
-// and reports errors as before.
+// previous region, Start selects as before. A failed fetch of the default list ends
+// Up here: Start would only fetch it a second time.
 package engine
 
 import (
@@ -218,15 +218,15 @@ func regionFromOverride(d *DERPOverride) *tailcfg.DERPRegion {
 	}
 }
 
-func (e *Engine) keepRegion(ctx context.Context, cfg UpConfig, server *tailcat.Server, dm *tailcfg.DERPMap) {
+func (e *Engine) keepRegion(ctx context.Context, cfg UpConfig, server *tailcat.Server, dm *tailcfg.DERPMap) error {
 	previous := homeregion.Previous(cfg.MembershipStore, cfg.AddressFile, server.Key.Public().String())
 	if len(previous) == 0 {
-		return
+		return nil
 	}
 	if dm == nil {
-		fetched, err := tailcat.FetchDERPMap(ctx, tailcat.ExpandForServer)
-		if err != nil || validateDERPMap(fetched) != nil {
-			return
+		fetched, err := homeregion.Default.Fetch(ctx)
+		if err != nil {
+			return fmt.Errorf("fetch DERP map: %w", err)
 		}
 		dm = fetched
 	}
@@ -235,6 +235,7 @@ func (e *Engine) keepRegion(ctx context.Context, cfg UpConfig, server *tailcat.S
 	if e.Logf != nil {
 		e.Logf("%s", reason)
 	}
+	return nil
 }
 
 // Up starts the Tailcat server from the key file, installs the admission
@@ -277,6 +278,8 @@ func (e *Engine) Up(ctx context.Context, cfg UpConfig) (serverPublic, clientPubl
 		PresharedKey: material.PresharedKey,
 		Logf:         logger.Logf(e.network.Logf),
 	}
+	budget, stop := context.WithTimeout(ctx, homeregion.StartBudget)
+	defer stop()
 	if cfg.DERPMapURL != "" {
 		var cache tailcat.DERPMapCache
 		if cfg.DERPMapCacheDir != "" {
@@ -297,11 +300,13 @@ func (e *Engine) Up(ctx context.Context, cfg UpConfig) (serverPublic, clientPubl
 		server.RegionID = 0
 		server.DERPMapURL = cfg.DERPMapURL
 		server.DERPMapCache = cache
-		e.keepRegion(ctx, cfg, server, fetched)
+		if err := e.keepRegion(budget, cfg, server, fetched); err != nil {
+			return "", "", err
+		}
 	} else if cfg.DERP != nil {
 		server.Region = regionFromOverride(cfg.DERP)
-	} else {
-		e.keepRegion(ctx, cfg, server, nil)
+	} else if err := e.keepRegion(budget, cfg, server, nil); err != nil {
+		return "", "", err
 	}
 	engineCtx, cancel := context.WithCancel(context.Background())
 
