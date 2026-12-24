@@ -1,0 +1,91 @@
+"""One call from a page window: what it may ask, who it acts as, what it gets back.
+
+The rules are the page's own (``mobe.kernel.PageMethod``); this module adds only what
+belongs to a window.  ``handle`` runs the method and is never reached by a refused call.
+
+An operation belongs to the window that started it: confirming a preview, joining with a
+checked invitation, and reading or cancelling a sign-in are refused to every other window.
+Other ``operationId`` parameters are chosen by the caller and stay as they are.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from mobe.kernel import DaemonRequestError, PageAccessError, PageMethod, ipc_errors
+
+from .sessions import PageSession, PageSessions
+
+_OWNED_OPERATIONS = {
+    "auth.operation.get": ipc_errors.AUTH_OPERATION_NOT_FOUND,
+    "auth.operation.cancel": ipc_errors.AUTH_OPERATION_NOT_FOUND,
+    "org.join.confirm": ipc_errors.INVALID_ARGUMENT,
+}
+_REFUSALS = {
+    "identity": ipc_errors.SENDER_NOT_AUTHENTICATED,
+    "selector": ipc_errors.CALLER_NOT_AUTHORIZED,
+}
+
+
+def run_page_call(
+    name: str, params: Mapping[str, Any], *, session: PageSession, sessions: PageSessions,
+    methods: Mapping[str, PageMethod], owner: str | None, actor: str | None,
+    handle: Callable[[str, dict[str, Any]], Any],
+) -> Any:
+    method = methods.get(name)
+    if method is None or method.mode != "unary":
+        raise DaemonRequestError(ipc_errors.METHOD_NOT_FOUND, "unknown or unexposed method")
+    if not method.ready:
+        raise DaemonRequestError(
+            ipc_errors.DAEMON_NOT_READY, "method is not ready", {"reason": method.reason or "HTTP_NOT_READY"},
+        )
+    try:
+        bound = method.bind_params(params, owner=owner, actor=actor)
+    except PageAccessError as refused:
+        raise DaemonRequestError(
+            _REFUSALS.get(refused.kind, ipc_errors.INVALID_ARGUMENT),
+            f"{name} was refused ({refused.kind}): {'/'.join(refused.fields) or '<root>'}",
+        ) from refused
+    foreign = ipc_errors.INVALID_ARGUMENT if method.confirmation == "execute" else _OWNED_OPERATIONS.get(name)
+    if foreign is not None and not sessions.owns(session, bound.get("operationId")):
+        raise DaemonRequestError(foreign, "this window did not start that operation")
+    target = method.user_target(bound)
+    if target is not None and not _known_user(methods.get("targets"), target, handle):
+        raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "no verified remote user target")
+    try:
+        result = handle(name, bound)
+    except DaemonRequestError as error:
+        raise _published_error(method, error) from error
+    operation = result.get("operationId") if isinstance(result, Mapping) else None
+    if isinstance(operation, str):
+        sessions.started(session, operation)
+    try:
+        return method.publish(result)
+    except PageAccessError as refused:
+        raise DaemonRequestError(
+            ipc_errors.DAEMON_ERROR, "the daemon returned a result outside its declared shape; it may have been carried out",
+        ) from refused
+
+
+def _known_user(targets: PageMethod | None, target: str, handle: Callable[[str, dict[str, Any]], Any]) -> bool:
+    if targets is None or not targets.ready:
+        return False
+    try:
+        return targets.names_remote_user(handle("targets", {"kind": "user"}), target)
+    except DaemonRequestError:
+        return False
+
+
+def _published_error(method: PageMethod, error: DaemonRequestError) -> DaemonRequestError:
+    """Only a declared code and declared details reach a page."""
+
+    code = str(error.code)
+    if not any(item.get("code") == code for item in method.errors):
+        return DaemonRequestError(ipc_errors.DAEMON_ERROR, "the daemon did not return a usable result")
+    return DaemonRequestError(
+        code, "the daemon refused the request", method.error_data(code, getattr(error, "data", None)),
+    )
+
+
+__all__ = ["run_page_call"]
