@@ -7,9 +7,9 @@
 #   from "ready on another ref" without parsing text.
 # - ``require_resumable_session`` reads no process environment and no real
 #   home: the daemon passes ``Path.home()`` and ``PI_CODING_AGENT_DIR``.
-# - Session-file helpers are imported inside the function: importing the
-#   ``transfer`` package at module load pulls the archive dependencies, which
-#   the activation module (same package) must stay free of.
+# - The table of harnesses is imported inside the functions: the composition
+#   package pulls the whole daemon, which the activation module (same package)
+#   must stay free of.
 """Strict resume verification and the resumable-transcript pre-check."""
 
 from __future__ import annotations
@@ -22,8 +22,6 @@ from mobe.kernel import DaemonRequestError, ipc_errors
 
 if TYPE_CHECKING:
     from mobe.identity import AgentRuntimeContext
-
-RESUMABLE_HARNESSES = ("claude", "codex", "pi")
 
 
 class ResumeHarnesses(Protocol):
@@ -107,11 +105,13 @@ def strict_resume(
 def require_resumable_harness(harness: str, headless: bool) -> None:
     """Refuse a harness or entrypoint that cannot resume a session."""
 
-    if harness not in RESUMABLE_HARNESSES:
+    from mobe.core.app.composition.harness_conversations import conversation_locators
+
+    if harness not in conversation_locators():
         raise DaemonRequestError(
             ipc_errors.INVALID_ARGUMENT,
             f"resuming a session is supported for "
-            f"{', '.join(sorted(RESUMABLE_HARNESSES))} only, not "
+            f"{', '.join(sorted(conversation_locators()))} only, not "
             f"{harness}{'' if headless else ' (interactive)'}",
         )
 
@@ -126,7 +126,7 @@ def require_resumable_session(
     home: Path,
     pi_agent_dir: str | Path | None = None,
     runtime_context: AgentRuntimeContext | None = None,
-    config_home: Path | None = None,
+    member_folder: Path | None = None,
 ) -> Path:
     """Return the transcript of ``session_ref`` or refuse before anything starts.
 
@@ -135,26 +135,21 @@ def require_resumable_session(
     for pi this file check is the gate that holds.
     """
 
-    from mobe.core.engine.transfer.archive.session_files import (
-        SessionFileError,
-        SessionFileNotFound,
-        locate_session_file,
-        pi_session_file,
-    )
+    from mobe.core.app.composition.harness_conversations import conversation_locators
+    from mobe.core.runtime.ports.interface import ConversationPlaces, SessionFileError, SessionFileNotFound
 
     require_resumable_harness(harness, headless)
     try:
-        if runtime_context is None and harness == "pi" and pi_agent_dir:
-            located = pi_session_file(Path(pi_agent_dir).expanduser(), cwd, session_ref)
-        else:
-            located = locate_session_file(
-                harness,
-                cwd,
-                session_ref,
-                home=home,
-                runtime_context=runtime_context,
-                config_home=config_home,
+        if runtime_context is not None and runtime_context.harness != harness:
+            raise SessionFileError(
+                f"{harness} session locator received runtime context for {runtime_context.harness}"
             )
+        located = conversation_locators()[harness](cwd, session_ref, ConversationPlaces(
+            home,
+            session_root=None if runtime_context is None else runtime_context.roots.session_root,
+            agent_dir=Path(pi_agent_dir).expanduser() if pi_agent_dir else None,
+            member_folder=member_folder,
+        ))
         if not located.is_file():
             raise SessionFileNotFound(f"not a regular session file: {located}")
     except (SessionFileError, OSError) as error:

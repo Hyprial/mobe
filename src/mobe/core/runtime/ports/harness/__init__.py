@@ -9,6 +9,7 @@ from .diagnostics import (
     summarize_stderr,
 )
 from .session_files import (
+    ConversationPlaces,
     SessionFileAmbiguous,
     SessionFileError,
     SessionFileNotFound,
@@ -16,6 +17,7 @@ from .session_files import (
     claude_project_dir_name,
     is_user_named_session,
     mark_user_named_session,
+    scan_session_files,
 )
 from .streaming import (
     PROCESS_FORCE_JOIN_SECONDS,
@@ -47,6 +49,8 @@ from .worker_channel import (
 )
 
 __all__ = [
+    "ConversationPlaces",
+    "scan_session_files",
     "PROCESS_FORCE_JOIN_SECONDS",
     "STDERR_TAIL_BYTES",
     "STDERR_TAIL_LINES",

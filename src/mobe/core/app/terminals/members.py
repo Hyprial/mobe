@@ -82,7 +82,9 @@ def shelve_member_launch(app, row, token, *, launch_binding=None):
 
 
 def restore_member(app, state, row):
-    if row.headless or row.harness not in {"claude", "pi", "codex"}:
+    from mobe.core.app.composition.harness_conversations import conversation_locators
+
+    if row.headless or row.harness not in conversation_locators():
         return True
     agent = app.agents.get(row.name)
     token = launch_resource_token(state, row)
@@ -124,13 +126,15 @@ def live_terminal_digest(app, agent_id, member, *, paired=False):
 
 
 def _resolve_attach(app, params):
+    from mobe.core.app.composition.harness_conversations import conversation_locators
+
     agent = app.agents.get(params["name"])
     if agent is None:
         raise DaemonRequestError(ipc_errors.AGENT_NOT_FOUND, "Agent does not exist.")
     member = params.get("member", agent.actor)
     state = app.desired_state.load()
     rows = [row for row in state.harnesses if row.name == agent.actor and (row.member or row.name) == member
-            and not row.headless and row.harness in {"claude", "pi", "codex"} and row.status == "running"]
+            and not row.headless and row.harness in conversation_locators() and row.status == "running"]
     if not rows:
         return {"state": "ended"}, None
     if len(rows) != 1:

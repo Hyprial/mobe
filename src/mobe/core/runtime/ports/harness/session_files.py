@@ -3,14 +3,22 @@
 #   core/engine/transfer/archive/session_files into core/runtime/ports/harness
 #   so harness adapters consume them via the runtime.ports public face without
 #   importing core/engine.
-"""Session-file error hierarchy and Claude project directory encoding."""
+# - ``glob`` skips a directory it cannot read, so an empty result would prove nothing.
+#   ``scan_session_files`` is one pass that returns the files and raises on the first
+#   directory it cannot read; a second look could succeed where the first one failed.
+"""Session-file error hierarchy, search places and Claude project directory encoding."""
 
 from __future__ import annotations
 
+import errno
+import os
 import re
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 __all__ = [
+    "ConversationPlaces",
     "SessionFileAmbiguous",
     "SessionFileError",
     "SessionFileNotFound",
@@ -18,6 +26,7 @@ __all__ = [
     "claude_project_dir_name",
     "is_user_named_session",
     "mark_user_named_session",
+    "scan_session_files",
 ]
 
 _USER_NAMED: set[str] = set()
@@ -62,6 +71,60 @@ class SessionFileOutsideCwd(SessionFileError):
     """The exact native session exists, but not for the requested project."""
 
     reason = "outside-cwd"
+
+
+@dataclass(frozen=True, slots=True)
+class ConversationPlaces:
+    """Where one launch may keep its conversations; the first that is set wins."""
+
+    home: Path
+    session_root: Path | None = None
+    agent_dir: Path | None = None
+    member_folder: Path | None = None
+
+
+class SessionFileBehindLink(SessionFileError):
+    """Nothing was found, and a link that may lead to it could not be followed."""
+
+    reason = "closed-link"
+
+
+def scan_session_files(searched: Path, matches: Callable[[str], bool], *, depth: int | None) -> list[Path]:
+    """List the matching files *depth* folders below *searched* (None: at any depth) in one pass.
+
+    A link that leads nowhere holds nothing. One that cannot be followed for another
+    reason matters only if nothing was found.
+    """
+
+    found: list[Path] = []
+    closed: OSError | None = None
+    pending = [(Path(searched), 0)]
+    while pending:
+        folder, level = pending.pop()
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    try:
+                        inside = (depth is None or level < depth) and entry.is_dir(follow_symlinks=depth is not None)
+                    except OSError as error:
+                        if not entry.is_symlink():
+                            raise
+                        if error.errno not in (errno.ELOOP, errno.ENOENT, errno.ENOTDIR):
+                            closed = error
+                        continue
+                    if inside:
+                        pending.append((Path(entry.path), level + 1))
+                    elif depth in (None, level) and matches(entry.name):
+                        found.append(Path(entry.path))
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            raise SessionFileError(
+                f"cannot read {error.filename or folder}: {error.strerror or error}"
+            ) from error
+    if closed is not None and not found:
+        raise SessionFileBehindLink(f"cannot read {closed.filename}: {closed.strerror or closed}") from closed
+    return sorted(found)
 
 
 def claude_project_dir_name(cwd: str) -> str:

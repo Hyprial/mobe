@@ -771,4 +771,11 @@ NATIVE_ORIGINS_PART = {
     "core/domain/messaging/conversations/groups/membership.py": ("resident", ("new-module: commit manual group member changes and record retries (#2133)",)),
     "core/domain/cells/kinds/org/signed_roster/__init__.py": ("resident", ("new-module: signed device list rows (#2629)",)),
     "core/edge/adapters/harness/codex/launch/saved_paths.py": ("resident", ("new-module: correct the conversation paths Codex remembers (#2718)",)),
+    "core/app/composition/harness_conversations/__init__.py": ("resident", ("new-module: the table of harnesses that can continue a conversation (#2719)",)),
+    "core/edge/adapters/harness/claude/home/__init__.py": ("resident", ("new-module: what mobe knows about the files Claude keeps (#2719)",)),
+    "core/edge/adapters/harness/claude/home/conversations.py": ("resident", ("relocated from core/engine/transfer/archive/session_files.py: where Claude keeps its conversations (#2719)",)),
+    "core/edge/adapters/harness/codex/home/__init__.py": ("resident", ("new-module: what mobe knows about the files Codex keeps (#2719)",)),
+    "core/edge/adapters/harness/codex/home/conversations.py": ("resident", ("relocated from core/engine/transfer/archive/session_files.py: where Codex keeps its conversations (#2719)",)),
+    "core/edge/adapters/harness/pi/home/__init__.py": ("resident", ("new-module: what mobe knows about the files Pi keeps (#2719)",)),
+    "core/edge/adapters/harness/pi/home/conversations.py": ("resident", ("relocated from core/engine/transfer/archive/session_files.py: where Pi keeps its conversations (#2719)",)),
 }

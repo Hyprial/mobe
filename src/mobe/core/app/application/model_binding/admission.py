@@ -191,16 +191,17 @@ def _unreadable(spec, session_ref, error):
 
 
 def _require_session(spec, session_ref, root):
+    from mobe.core.app.composition.harness_conversations import conversation_locators
     from mobe.core.app.lifecycle.primitives import require_resumable_session
 
     if not root.is_dir():
         raise DaemonRequestError(codes.RESUME_SESSION_NOT_FOUND, 'Private model session is missing.', {
             'harness': spec.harness, 'name': spec.name, 'sessionRef': session_ref, 'reason': 'not-found'})
-    if spec.harness in {'claude', 'codex', 'pi'}:
+    if spec.harness in conversation_locators():
         require_resumable_session(
             harness=spec.harness, name=spec.name, headless=spec.headless,
             cwd=spec.cwd or '', session_ref=session_ref, home=root,
-            config_home=root / 'claude' if spec.harness == 'claude' else root,
+            member_folder=root,
         )
 
 

@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from mobe.core.app.composition.cells.member_rows.rows import live_member_digest
 from mobe.core.app.composition.cells.reconcile import AppLocalMemberFacts, launch_member_name
+from mobe.core.app.composition.harness_conversations import conversation_locators
 from mobe.core.app.plugins import selects_operator_skill
 from mobe.core.domain.cells.ports import MemberTurnSet
 from mobe.core.runtime.harness import reconcile_snapshot
@@ -51,7 +52,7 @@ class MemberTerminalConnector:
     def automatic_restore_allowed(self, spec):
         if self.app.agents.find_destroy_plan(self.app._agent_address(spec.name, spec.pinned_owner)) is not None:
             return False
-        if spec.headless or spec.harness not in {'claude', 'pi', 'codex'}:
+        if spec.headless or spec.harness not in conversation_locators():
             return True
         try:
             row = _row(self.desired.load(), spec)
