@@ -2,6 +2,9 @@
 // evidence harness in docs/evidence/tailcat-casdoor-2026-10-02/. It exists
 // so engine and serve tests exercise real Tailcat data-plane I/O without
 // touching Tailscale's production DERP relays.
+//
+// MonitorDuplicates samples the duplicate-key gauges until the returned function is
+// called, which reports the first sample that was not zero.
 package labrelay
 
 import (
@@ -170,8 +173,6 @@ func (r *Relay) DuplicateClientCounts() (keys, connections int, err error) {
 	return int(keysValue), int(connectionsValue), nil
 }
 
-// MonitorDuplicates samples the gauges until the returned function is called, which
-// reports the first sample that was not zero.
 func (r *Relay) MonitorDuplicates() func() (int, int, error) {
 	stop := make(chan struct{})
 	done := make(chan struct{})
