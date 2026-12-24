@@ -19,6 +19,7 @@ import hashlib
 import json
 from pathlib import Path
 import platform
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -34,6 +35,7 @@ from .seed_fixture import (
     create_real_seed_bundle,
     make_tree_writable,
     run_local_seed_installer,
+    seal_seed,
 )
 
 
@@ -272,6 +274,69 @@ def test_real_offline_install_preserves_preexisting_uv_binary(
     )
     assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
     assert sha256(sentinel_uv.read_bytes()).hexdigest() == expected_digest
+
+
+def _signature_flags(executable: Path) -> str:
+    shown = subprocess.run(
+        ["/usr/bin/codesign", "-dv", str(executable)], capture_output=True, text=True, check=True
+    ).stderr
+    return shown.split(" flags=", 1)[1].split(" ", 1)[0]
+
+
+def test_installed_python_is_signed_again_without_the_hardened_runtime(tmp_path: Path) -> None:
+    """The hardened runtime refuses the SDK and updated dependencies (#2237).
+
+    A test has no Team ID, and without one the hardened runtime refuses even the
+    packaged libraries, so the packaged Python gets an entitlement here.
+    """
+
+    bundle = create_real_seed_bundle(tmp_path)
+    packaged = bundle.seed_dir / "python/bin/python3.12"
+    packaged.chmod(0o755)
+    entitlements = tmp_path / "entitlements.plist"
+    entitlements.write_bytes(
+        plistlib.dumps({"com.apple.security.cs.disable-library-validation": True})
+    )
+    subprocess.run(
+        ["/usr/bin/codesign", "--force", "--options", "runtime", "--entitlements",
+         str(entitlements), "--sign", "-", str(packaged)],
+        check=True, capture_output=True,
+    )
+    seal_seed(bundle.seed_dir)
+    subprocess.run(
+        ["/usr/bin/codesign", "--force", "--sign", "-", str(bundle.app_bundle)],
+        check=True, capture_output=True,
+    )
+    assert "runtime" in _signature_flags(packaged)
+    before = sha256(packaged.read_bytes()).hexdigest()
+
+    home = tmp_path / "home"
+    home.mkdir()
+    result = run_local_seed_installer(bundle.seed_dir, home=home, deny_network=True)
+    assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
+    installed = (home / "uv-tools/mobe/bin/python").resolve()
+    assert _signature_flags(installed) == "0x2(adhoc)"
+
+    signed = installed.read_bytes()
+    subprocess.run(
+        ["/usr/bin/codesign", "--force", "--identifier", "other", "--sign", "-", str(installed)],
+        check=True, capture_output=True,
+    )
+    assert installed.read_bytes() != signed
+    result = run_local_seed_installer(bundle.seed_dir, home=home, deny_network=True)
+    assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
+    assert installed.read_bytes() == signed
+    assert [path.name for path in installed.parents[2].iterdir()] == [installed.parents[1].name]
+
+    (installed.parents[1] / "lib/python3.12/abc.py").write_text("changed = True\n", encoding="utf-8")
+    result = run_local_seed_installer(bundle.seed_dir, home=home, deny_network=True)
+    assert result.returncode != 0
+    assert b"failed integrity verification" in result.stderr
+
+    assert sha256(packaged.read_bytes()).hexdigest() == before
+    subprocess.run(
+        ["/usr/bin/codesign", "--verify", "--deep", "--strict", str(bundle.app_bundle)], check=True
+    )
 
 
 def test_persisted_runtime_reinstalls_after_stdlib_pycache_and_rejects_tampering(
