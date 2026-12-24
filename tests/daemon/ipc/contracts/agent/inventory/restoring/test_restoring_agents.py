@@ -1,0 +1,152 @@
+"""What a user can do to an Agent the restarted daemon has not brought back yet.
+
+The daemon application, its lifecycle manager and the harness actor are real;
+the launcher is a double that counts starts and can hold them.  ``held`` means
+registered and not decided, ``starting`` means its start has not returned.
+Whatever the user does, one Agent never has two live processes.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any
+
+import pytest
+
+from mobe.core.engine.teleport.errors import TeleportError
+from mobe.core.engine.teleport.wiring.source import AppSourceHost
+from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.daemon.harnesses.actors.authority.support import _Process
+
+from ..enumeration import _application
+
+_WAIT = 20.0
+
+
+class _Launches:
+    def __init__(self) -> None:
+        self.starts = 0
+        self.processes: list[_Process] = []
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def start(self, _spec: Any) -> _Process:
+        self.starts += 1
+        self.entered.set()
+        self.release.wait()
+        process = _Process()
+        self.processes.append(process)
+        return process
+
+    def live(self) -> int:
+        return sum(process.running for process in self.processes)
+
+
+def _eventually(predicate: Callable[[], object], what: str) -> None:
+    deadline = time.monotonic() + _WAIT
+    while not predicate():
+        assert time.monotonic() < deadline, f"{what} never happened"
+        time.sleep(0.02)
+
+
+@pytest.fixture
+def restarted(pinned_binary, managed_lifecycle, tmp_path) -> Iterator[tuple[Any, _Launches]]:
+    """A daemon whose Agent ``foo`` ran before the restart and is now held."""
+
+    home, cwd = tmp_path / "home", tmp_path / "work"
+    home.mkdir(mode=0o700)
+    cwd.mkdir()
+    with managed_lifecycle(_application(home), lambda _spec: _Process()) as app:
+        assert app.handle("agent.start", {"name": "foo", "harness": "pi", "cwd": str(cwd)})["running"]
+    launches = _Launches()
+    with managed_lifecycle(_application(home), launches.start) as app:
+        app._inbox.pending_messages = lambda _actor: ()
+        app._register_restore_targets()
+        try:
+            yield app, launches
+        finally:
+            launches.release.set()
+
+
+def _begin(app: Any, launches: _Launches) -> None:
+    app._restore_harnesses()
+    assert launches.entered.wait(_WAIT), "the restore start never began"
+
+
+def _destroy(app: Any) -> Any:
+    preview = app.handle("agent.destroy.preview", {"name": "foo"})
+    return app.handle("agent.destroy", {"operationId": preview["operationId"]})
+
+
+def _start(app: Any) -> Any:
+    return app.handle("agent.start", {"name": "foo", "harness": "pi"})
+
+
+def test_starting_a_held_agent_replaces_its_restore(restarted) -> None:
+    app, launches = restarted
+    launches.release.set()
+
+    assert _start(app)["running"]
+    app._restore_harnesses()
+    app._settle_harness_restore()
+
+    assert (launches.starts, launches.live()) == (1, 1)
+
+
+def test_starting_an_agent_twice_is_refused_while_its_restore_starts(restarted) -> None:
+    app, launches = restarted
+    _begin(app, launches)
+
+    with pytest.raises(DaemonRequestError) as refused:
+        _start(app)
+    launches.release.set()
+    app._settle_harness_restore()
+
+    assert refused.value.code == ipc_errors.HARNESS_LIFECYCLE_IN_PROGRESS
+    assert (launches.starts, launches.live()) == (1, 1)
+
+
+@pytest.mark.parametrize("end", [_destroy, lambda app: app.handle("agent.stop", {"name": "foo"})])
+def test_ending_a_held_agent_starts_nothing(restarted, end) -> None:
+    app, launches = restarted
+
+    assert end(app)["ok"]
+    app._restore_harnesses()
+    app._settle_harness_restore()
+
+    assert launches.starts == 0
+    assert app.desired_state.load().harnesses == ()
+
+
+@pytest.mark.parametrize("end", [_destroy, lambda app: app.handle("agent.stop", {"name": "foo"})])
+def test_ending_a_starting_agent_leaves_no_process(restarted, end) -> None:
+    app, launches = restarted
+    _begin(app, launches)
+
+    with ThreadPoolExecutor(1) as pool:
+        ended = pool.submit(end, app)
+        try:
+            time.sleep(0.2)
+        finally:
+            launches.release.set()
+        assert ended.result(_WAIT)["ok"]
+
+    _eventually(lambda: launches.processes and not launches.live(), "the late process's stop")
+    assert launches.starts == 1
+    assert app.desired_state.load().harnesses == ()
+
+
+@pytest.mark.parametrize("begun", [False, True])
+def test_an_agent_that_is_not_back_yet_cannot_move_to_another_machine(restarted, begun) -> None:
+    app, launches = restarted
+    if begun:
+        _begin(app, launches)
+
+    with pytest.raises(TeleportError, match="still starting") as refused:
+        AppSourceHost(app).describe("foo")
+
+    assert refused.value.code == "TELEPORT_RUNTIME_UNSUPPORTED"
+    assert [row.name for row in app.desired_state.load().harnesses] == ["foo"]

@@ -276,6 +276,7 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/application/start_backoff.py": ("resident", ("new-module: 0.5.5.1.1 daemon start-failure backoff",)),
     "daemon/impl/application/netendpoints/services.py": ("resident", ("service-connect-v0.4: new resident implementation",)),
     "daemon/impl/application/ports.py": ("resident", ("src/mobe/daemon/application.py",)),
+    "daemon/impl/application/initialization/restore_round.py": ("resident", ("new-module: background restore round of the daemon",)),
     "daemon/impl/application/restore.py": ("resident", ("src/mobe/daemon/application.py",)),
     "daemon/impl/application/shutdown.py": ("resident", ("src/mobe/daemon/application.py",)),
     "daemon/impl/application/startup.py": ("resident", ("src/mobe/daemon/application.py",)),

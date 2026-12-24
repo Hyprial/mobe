@@ -68,6 +68,9 @@ class Harnesses:
         self.reconciled += 1
         return {}
 
+    def status(self) -> tuple:
+        return ()
+
 
 def record(**overrides: Any) -> Any:
     values = {"actor": NAME, "uri": URI, "adapter_bindings": (), "entity_token": "tok"}
