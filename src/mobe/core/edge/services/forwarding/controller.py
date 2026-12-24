@@ -344,7 +344,9 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
     def _forwarding_error(event: Mapping[str, object]) -> ForwardingSidecarError:
         code = str(event.get("code") or "FORWARD_PROTOCOL")
         message = f"{code}: {str(event.get('message') or 'forwarding sidecar error')}"
-        return ForwardingSidecarError(message, code=code, cause=remote_cause(code))
+        host = event.get("relayMapHost")
+        details = {"relayMapHost": host} if isinstance(host, str) else None
+        return ForwardingSidecarError(message, code=code, cause=remote_cause(code), details=details)
 
     def _start(self, waiter: ReplyWaiter) -> None:
         deadline = time.monotonic() + self._timeout
@@ -383,6 +385,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
                 "forwarding-request-id-v1",
             } <= capability_set
             self._send(self._up)
+            deadline = time.monotonic() + self._timeout
             while True:
                 event = self._next(waiter, deadline=deadline, startup_stage="running")
                 if event.get("event") == "error":

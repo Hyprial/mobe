@@ -7,10 +7,11 @@ generator.  It reads no home, socket, identity or clock.
 
 from __future__ import annotations
 
-from .confirmation import (
+from mobe.kernel import (
     confirmation_fields as confirmation_fields,
     missing_preview_pairs as missing_preview_pairs,
 )
+
 from .envelope import (
     BEARER_SCHEME as BEARER_SCHEME,
     DESCRIPTION as DESCRIPTION,

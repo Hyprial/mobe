@@ -159,12 +159,12 @@ def test_a_slow_start_keeps_the_folder(slow, managed, desired, outcome):
     starter.start()
     try:
         assert slow.held.wait(5)
-        assert list(slow.harness._start_inflight.values()) == ["worker"]
+        assert len(slow.harness._start_inflight) == 1 and slow.harness.has_inflight_start("worker")
         with pytest.raises(DaemonRequestError) as failure:
             destroy_agent(slow.app, "worker")
         assert failure.value.code == "LIFECYCLE_OPERATION_UNSETTLED"
         assert slow.step() == "1" and slow.sentinel.is_file()
-        assert list(slow.harness._start_inflight.values()) == ["worker"]
+        assert len(slow.harness._start_inflight) == 1 and slow.harness.has_inflight_start("worker")
     finally:
         slow.release.set()
         starter.join(20)
@@ -292,7 +292,7 @@ def test_a_restart_admitted_before_the_plan_keeps_the_folder(slow, early, phase,
         assert early or asked == [False]
         assert failure.value.code == "LIFECYCLE_OPERATION_UNSETTLED"
         assert slow.step() == "1" and slow.sentinel.is_file()
-        assert list(slow.harness._start_inflight.values()) == ["worker"]
+        assert len(slow.harness._start_inflight) == 1 and slow.harness.has_inflight_start("worker")
     finally:
         proceed.set()
         slow.release.set()
@@ -396,7 +396,7 @@ def test_a_pending_start_that_times_out_in_the_deletion_keeps_the_folder(slow, d
 
     def observe():
         wait_until(lambda: slow.record is None or not slow.record.starting, timeout=5)
-        kept.append((slow.sentinel.is_file(), list(slow.harness._start_inflight.values())))
+        kept.append((slow.sentinel.is_file(), len(slow.harness._start_inflight) == 1 and slow.harness.has_inflight_start("worker")))
         slow.release.set()
 
     observer = Thread(target=observe)
@@ -413,7 +413,7 @@ def test_a_pending_start_that_times_out_in_the_deletion_keeps_the_folder(slow, d
         slow.release.set()
         starter.join(20)
     observer.join(20)
-    assert asked == [False] and kept == [(True, ["worker"])]
+    assert asked == [False] and kept == [(True, True)]
     assert failures == [refused.value.code]
     assert slow.step() == "1" and slow.sentinel.is_file()
     wait_until(lambda: not slow.harness._start_inflight, timeout=3)

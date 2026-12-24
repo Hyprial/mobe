@@ -1,9 +1,10 @@
 """The target service over two real loopback transport sessions.
 
 prepare, receive, commit and abort travel as raw protocol-encoded queries; the
-stream is sent with the slice 2 ``send_stream``.  The target binds with
-``bind_target_service``.  Ports are dynamic and peer discovery is disabled, so
-the test never reaches a daily daemon; every query carries a bounded timeout.
+stream is sent with the slice 2 ``send_stream``.  The target binds
+``handle_query`` itself, because the bound handler refuses while teleport is
+rebuilt.  Ports are dynamic and peer discovery is disabled, so the test never
+reaches a daily daemon; every query carries a bounded timeout.
 
 Decision record (S6 slice A3, 2026-12-22):
 - ``mesh`` runs on python, rust, and both mixed python/rust directions through
@@ -18,6 +19,7 @@ import time
 
 import pytest
 
+from mobe.core.edge.adapters.transport.transport import KeySpace
 from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
 from tests.support.runtime.native_transport import warm_native_transport_runtime
 from tests.support.runtime.native_transport.sessions import (
@@ -39,7 +41,6 @@ from .support import (
     prepare_request,
     protocol,
     receive_request,
-    target,
 )
 
 QUERY_TIMEOUT = 10.0
@@ -96,7 +97,9 @@ def mesh(
 def bound(mesh, tmp_path: Path):
     source, target_transport = mesh
     service, host, receiver = make_service(tmp_path)
-    registration = target().bind_target_service(target_transport, service)
+    registration = target_transport.declare_query_handler(
+        KeySpace().agent_teleport_all(NODE), service.handle_query
+    )
     try:
         _wait_until_served(source)
         yield source, service, host, receiver

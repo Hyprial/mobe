@@ -6,7 +6,7 @@ from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 from mobe.core.domain.messaging.alarm import AlarmDelivery, AlarmEmitter
-from mobe.kernel import Logger
+from mobe.kernel import Logger, parse_agent_uri
 from mobe.core.domain.messaging.inbox.contracts.api  import (
     DeliveryLifecycle,
     DeliveryTransport,
@@ -939,17 +939,17 @@ class InboxServiceCoreMixin:
     def wake_outbox_recipient(
         self, recipient: str, *, now_ms: int | None = None
     ) -> bool:
-        """Make one recipient's live delayed rows eligible for the next pump."""
+        """Make one recipient's live delayed rows eligible for the next pump; a device wakes all rows pinned to a device key."""
 
         now = self._now_ms() if now_ms is None else now_ms
         with self._db:
             outbox = self._db.execute(
                 """UPDATE outbox
                       SET next_attempt_ms = ?
-                    WHERE COALESCE(reply_device, recipient) = ?
+                    WHERE (COALESCE(reply_device, recipient) = ? OR (? AND reply_device IS NOT NULL))
                       AND expires_at_ms > ?
                       AND next_attempt_ms > ?""",
-                (now, recipient, now, now),
+                (now, recipient, parse_agent_uri(recipient) is None, now, now),
             )
             custody = self._db.execute(
                 """UPDATE custody

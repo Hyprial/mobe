@@ -13,6 +13,11 @@ Decisions:
   (receive) or ``commit_timeout_seconds`` (commit); past that it returns no
   reply while the work finishes and its outcome is kept in the service, so a
   repeated query returns the stored reply.
+- While teleport is being rebuilt (#2717) the bound handler, the only one the
+  daemon declares, answers every op but abort with an ``ok:false`` refusal and
+  never reaches the service.  Silence is not an option: a source reads silence
+  on receive as unresolved and leaves its agent stopped.  ``handle_query`` and
+  the service are unchanged.
 """
 
 from __future__ import annotations
@@ -23,7 +28,11 @@ from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from typing import TYPE_CHECKING, Any
 
-from mobe.core.engine.teleport.errors import TeleportError
+from mobe.core.engine.teleport.errors import (
+    TELEPORT_REBUILDING_CODE,
+    TELEPORT_REBUILDING_MESSAGE,
+    TeleportError,
+)
 from mobe.core.engine.teleport.frames import (
     decode_chunk_request,
     decode_frame,
@@ -120,6 +129,19 @@ def _serve(target: "TeleportTargetService", key: TeleportKey, payload: bytes | N
     return encode_abort_reply(target.abort(abort))
 
 
+def _answer_while_rebuilding(
+    service: "TeleportTargetService", request_key: str, payload: bytes | None
+) -> list[tuple[str, bytes]]:
+    try:
+        key = parse_teleport_key(request_key)
+    except ValueError:
+        return []
+    if key.op == "abort":
+        return handle_query(service, request_key, payload)
+    refusal = TeleportError(TELEPORT_REBUILDING_CODE, TELEPORT_REBUILDING_MESSAGE)
+    return [(request_key, encode_error_reply(key.op, key.operation_id, refusal))]
+
+
 def bind_target_service(
     session: TransportSession,
     service: "TeleportTargetService",
@@ -129,5 +151,5 @@ def bind_target_service(
     keys = key_space or service.key_space
     return session.declare_query_handler(
         keys.agent_teleport_all(service.node_id),
-        lambda request_key, payload: handle_query(service, request_key, payload),
+        lambda request_key, payload: _answer_while_rebuilding(service, request_key, payload),
     )

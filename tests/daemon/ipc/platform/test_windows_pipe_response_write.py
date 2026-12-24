@@ -283,6 +283,39 @@ def test_non_daemon_io_holder_finishes_recorded_close_without_context(windows, o
         worker.join(1)
 
 
+def test_stop_check_may_probe_the_client_while_its_write_is_pending(windows, monkeypatch):
+    """The probe neither waits for the write's own lock nor closes the handle under it."""
+    module, io, stream = windows
+    probes, closing = [], []
+    monkeypatch.setattr(module.win32pipe, "PeekNamedPipe", lambda *_: (b"", 0, 0), raising=False)
+
+    def close_elsewhere():
+        try:
+            stream.close()
+        except BlockingIOError as error:
+            closing.append(error)
+
+    def stopped():
+        if io.operations and not closing:
+            closer = threading.Thread(target=close_elsewhere)
+            closer.start()
+            closer.join(1)
+        probes.append(stream.peer_disconnected())
+        assert io.handle_closed == 0
+        return probes[-1]
+
+    outcomes = []
+    io.results.append(WinError(995))
+    worker = threading.Thread(target=lambda: outcomes.append(send(stream, should_stop=stopped)), daemon=True)
+    worker.start()
+    worker.join(2)
+    assert not worker.is_alive(), "the response write is blocked on its own stream"
+    assert outcomes == [False]
+    assert probes == [False, True] and len(closing) == 1
+    assert len(io.writes) == 1 and io.operations[0].closed
+    assert io.handle_closed == 1 and stream.handle is None
+
+
 def test_idle_close_is_idempotent_and_later_io_is_refused(windows):
     _module, io, stream = windows
     stream.close()
