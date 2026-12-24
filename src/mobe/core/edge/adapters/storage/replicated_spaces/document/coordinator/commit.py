@@ -81,6 +81,15 @@
 # - ``_commit_error``: an ``Exception`` with its own code keeps it, a
 #   ``ValueError``/``TypeError`` is ``invalid-argument``, and every other one
 #   (``OSError``, an interrupt, a native panic) is ``unavailable``.
+# Decision record (#2202, design org-agent-list-from-cells §2.3.1):
+# - A document whose nodes are all deleted is compacted as soon as its delta
+#   holds a record, so overwritten text leaves the disk.  The body is not looked
+#   at: compaction keeps it, and the trash only ever holds the last state.
+# - ``DocRegistry.deleted_docs`` collects candidates from written rows, remote
+#   tree changes and the opening of a space.  Each is checked again when its
+#   turn comes, so a restored document or a failed command costs nothing.
+# - At most ``DELETED_COMPACTIONS`` are tried per commit or opening, failed ones
+#   included; what is left has records and is found again at the next opening.
 """Local commit path of the state host (design §2.5, §3.3)."""
 
 from __future__ import annotations
@@ -117,6 +126,9 @@ from mobe.kernel import ipc_errors
 from pycrdt import merge_updates
 
 
+DELETED_COMPACTIONS = 100
+
+
 @dataclass(frozen=True, slots=True)
 class _Publish:
     space_id: str
@@ -148,6 +160,9 @@ class BatchStore:
             self._updates.setdefault(doc_id, []).append(update)
 
     def needs_compaction(self, doc_id: str) -> bool:
+        return False
+
+    def has_records(self, doc_id: str) -> bool:
         return False
 
     def compact(self, doc_id: str, state: bytes | None = None) -> None:
@@ -473,6 +488,8 @@ class StateCommit:
             wire = tree_row_wire(value, author=row_author(existing), via=row_via(existing))
         space.tree.nodes[node.node_id] = wire
         self._note_node(space, node)
+        if node.deleted and node.doc_id:
+            registry.deleted_docs[node.doc_id] = None
 
     def _write_tree(
         self,
@@ -556,7 +573,7 @@ class StateCommit:
         except BaseException as exc:
             self._log_after_commit(space, "publication", exc)
         try:
-            self._maybe_compact(registry, doc_ids)
+            self._maybe_compact(space, registry, doc_ids)
         except BaseException as exc:
             registry.suspect = True
             self._log_after_commit(space, "compaction", exc)
@@ -645,20 +662,36 @@ class StateCommit:
         )
         self._defer_effect(_Publish(space.info.space_id, items))
 
-    def _maybe_compact(self, registry: DocRegistry, doc_ids: list[str]) -> None:
+    def _maybe_compact(self, space: _Space, registry: DocRegistry, doc_ids: list[str]) -> None:
+        candidates, registry.deleted_docs = registry.deleted_docs, {}
         for doc_id in doc_ids:
-            try:
-                if registry.store.needs_compaction(doc_id):
-                    state = registry.export_and_swap(doc_id)
-                    registry.store.compact(doc_id, state)
-            except Exception as exc:
-                self._log(
-                    "warn",
-                    "orgfs.state.compact-failed",
-                    spaceId=registry.space_id,
-                    docId=doc_id,
-                    error=str(exc),
-                )
+            self._compact_when(registry, doc_id, registry.store.needs_compaction)
+        left = DELETED_COMPACTIONS
+        candidates.update((doc_id, None) for doc_id in doc_ids if doc_kind(doc_id) == "content")
+        for doc_id in candidates:
+            if not left:
+                break
+            node = self._doc_node(space, doc_id)
+            if node is not None and node.deleted:
+                left -= self._compact_when(registry, doc_id, registry.store.has_records)
+
+    def _compact_when(self, registry: DocRegistry, doc_id: str, due: Callable[[str], bool]) -> bool:
+        """Compact ``doc_id`` if ``due``; whether it was tried, successfully or not."""
+
+        try:
+            if not due(doc_id):
+                return False
+            state = registry.export_and_swap(doc_id)
+            registry.store.compact(doc_id, state)
+        except Exception as exc:
+            self._log(
+                "warn",
+                "orgfs.state.compact-failed",
+                spaceId=registry.space_id,
+                docId=doc_id,
+                error=str(exc),
+            )
+        return True
 
     def _log(self, level: str, event: str, **fields: object) -> None:
         try:

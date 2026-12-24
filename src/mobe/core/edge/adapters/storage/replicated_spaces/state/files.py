@@ -419,6 +419,17 @@ class FileStateStore:
             return False
         return len(scan.records) >= COMPACTION_RECORDS or scan.payload_bytes >= COMPACTION_BYTES
 
+    def has_records(self, doc_id: str) -> bool:
+        """Whether the delta holds anything, from its size alone."""
+
+        self._check_usable()
+        require_doc_id(doc_id)
+        _state_path, delta_path = document_paths(self._dir, doc_id)
+        try:
+            return delta_path.stat().st_size > MAGIC_BYTES
+        except FileNotFoundError:
+            return False
+
     def compact(self, doc_id: str, state: bytes | None = None) -> None:
         self._check_writable()
         require_doc_id(doc_id)
