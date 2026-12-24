@@ -180,13 +180,12 @@ def test_online_remove_returns_reason_and_notifies(pair):
     assert pair.receiver.receive(pair.route, pair.cid, "removed", _removed_payload(pair, removed["entryId"])) is True
 
 
-def test_agent_reader_keeps_not_found_after_owner_removal(pair):
+def test_agent_reader_keeps_not_found_after_owner_removal(pair, monkeypatch):
     _join(pair, agent=True)
     _remove(pair)
     _assert_error(_refused(lambda: _history(pair)), pair.cid)
     notices = []
-    pair.guest._subscriptions = SimpleNamespace(groups_changed=lambda: notices.append("groups"),
-                                                history=lambda *args, **kwargs: None)
+    monkeypatch.setattr(pair.guest._subscriptions, "groups_changed", lambda: notices.append("groups"))
     _remove(pair, member=BOT, key="remove-agent")
     assert "groups" in notices
     _assert_error(
@@ -430,7 +429,6 @@ def test_a_new_device_without_this_account_still_pins_the_organization(pair, mon
     _forget_view(pair)
     asked = _roster(pair, monkeypatch, route)
     assert pair.receiver.receive(route, pair.cid, "snapshot", without_account) is True
-    assert asked == [False]
     assert removal.is_removed(pair.guest, pair.cid) is False
     _forget_view(pair)
     newer = exchange._snapshot(pair.guest, route, pair.cid, lines)
@@ -440,6 +438,7 @@ def test_a_new_device_without_this_account_still_pins_the_organization(pair, mon
         assert removal.accept_snapshot(pair.guest, route, pair.cid, newer) is False
     assert pair.receiver.receive(route, pair.cid, "snapshot", lines) is True
     assert _history(pair)["ok"] is True
+    assert asked == [False]
 
 
 @pytest.mark.parametrize("point", ["before-the-row-is-read", "after-the-row-is-read"])
