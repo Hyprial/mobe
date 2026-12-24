@@ -1,4 +1,4 @@
-"""The first step of ``mobe`` repairs the Python of a macOS app install (#2237)."""
+"""The first step of ``mobe`` repairs the Python of a macOS app install (#2502)."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Make the Python of a macOS app install usable before anything else loads (#2237).
+"""Make the Python of a macOS app install usable before anything else loads (#2502).
 
 The signed app contains a Python with our Team ID and the hardened runtime.
 macOS lets such a process load only libraries that we signed.  ``install.sh``
@@ -66,8 +66,8 @@ def _accepts_only_our_libraries() -> bool:
     import ctypes
 
     status = ctypes.c_uint32()
-    csops = ctypes.CDLL(None, use_errno=True).csops
-    if csops(os.getpid(), _CS_OPS_STATUS, ctypes.byref(status), ctypes.sizeof(status)):
+    csops = getattr(ctypes.CDLL(None, use_errno=True), "csops", None)
+    if csops is None or csops(os.getpid(), _CS_OPS_STATUS, ctypes.byref(status), ctypes.sizeof(status)):
         return False
     return bool(status.value & (_CS_RUNTIME | _CS_REQUIRE_LV))
 

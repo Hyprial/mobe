@@ -95,7 +95,11 @@ repair_persisted_python() {
     [ -z "$bad_py" ] || return 1
     /usr/bin/find -P "$candidate" -type f -path '*/__pycache__/*.pyc' -delete || return 1
     /usr/bin/find -P "$candidate" -depth -type d -name '__pycache__' -exec /bin/rmdir {} \; 2>/dev/null || true
-    /bin/cp "$tmp/python3.12" "$candidate.python" && /bin/mv -f "$candidate.python" "$candidate/bin/python3.12" || return 1
+    py_file=$(/usr/bin/mktemp "$runtime_root/.python.XXXXXXXX") || return 1
+    /bin/cp "$tmp/python3.12" "$py_file" || return 1
+    /bin/chmod 0755 "$py_file" || return 1
+    /bin/mv -f "$py_file" "$candidate/bin/python3.12" || return 1
+    py_file=''
     verify_persisted_python "$candidate"
 }
 
@@ -160,10 +164,12 @@ fi
 umask 077
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/mobe-install.XXXXXXXX")
 py_stage=''
+py_file=''
 uv_stage=''
 cleanup() {
     rm -rf "$tmp"
     if [ -n "$py_stage" ]; then rm -rf "$py_stage"; fi
+    if [ -n "$py_file" ]; then rm -f "$py_file"; fi
     if [ -n "$uv_stage" ]; then rm -f "$uv_stage"; fi
 }
 trap cleanup 0

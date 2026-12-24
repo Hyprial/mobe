@@ -544,7 +544,7 @@ def _check(prefix: Path, version: str) -> None:
     """Require the version answer, then load the native libraries the daemon needs.
 
     ``mobe version`` does not promise to load them.  macOS can refuse every
-    library of an update, and then the daemon could not start (#2237).  The error
+    library of an update, and then the daemon could not start (#2502).  The error
     names the library, so that a person can see why the old version stays.
     """
 

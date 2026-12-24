@@ -284,7 +284,7 @@ def _signature_flags(executable: Path) -> str:
 
 
 def test_installed_python_is_signed_again_without_the_hardened_runtime(tmp_path: Path) -> None:
-    """The hardened runtime refuses the SDK and updated dependencies (#2237).
+    """The hardened runtime refuses the SDK and updated dependencies (#2502).
 
     A test has no Team ID, and without one the hardened runtime refuses even the
     packaged libraries, so the packaged Python gets an entitlement here.
@@ -326,6 +326,7 @@ def test_installed_python_is_signed_again_without_the_hardened_runtime(tmp_path:
     result = run_local_seed_installer(bundle.seed_dir, home=home, deny_network=True)
     assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
     assert installed.read_bytes() == signed
+    assert installed.stat().st_mode & 0o777 == 0o755
     assert [path.name for path in installed.parents[2].iterdir()] == [installed.parents[1].name]
 
     (installed.parents[1] / "lib/python3.12/abc.py").write_text("changed = True\n", encoding="utf-8")
