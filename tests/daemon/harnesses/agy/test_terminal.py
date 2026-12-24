@@ -325,10 +325,30 @@ def test_the_started_folder_is_trusted_and_other_settings_stay(tmp_path: Path) -
     assert written["trustedWorkspaces"] == list(dict.fromkeys(
         ("/mine", str(tmp_path / "work"), str((tmp_path / "work").resolve()))
     ))
-    assert set(written) == {"trustedWorkspaces", "theme"}
+    assert set(written) == {"trustedWorkspaces", "theme", "permissions"}
 
 
-@pytest.mark.parametrize("content", ["not json", "[]", json.dumps({"trustedWorkspaces": "x"})])
+def test_only_the_named_tools_are_allowed_and_rules_of_the_user_stay(tmp_path: Path) -> None:
+    settings = tmp_path / "home" / ".gemini" / "antigravity-cli" / "settings.json"
+    _inputs(tmp_path)
+    own = {"allow": ["command(git)"], "ask": ["command(*)"], "deny": ["mcp(mobe/harness_send)"]}
+    _private_file(settings, json.dumps({"permissions": own}).encode())
+
+    for _ in range(2):
+        _prepare(tmp_path, allowed_tools=("harness_read", "harness_send"))
+    both = json.loads(settings.read_text())["permissions"]
+    _prepare(tmp_path, allowed_tools=("harness_send",), denied_tools=("harness_read",))
+    one = json.loads(settings.read_text())["permissions"]
+
+    assert both == own | {"allow": ["command(git)", "mcp(mobe/harness_read)", "mcp(mobe/harness_send)"]}
+    assert one == own | {"allow": ["command(git)", "mcp(mobe/harness_send)"]}
+
+
+@pytest.mark.parametrize("content", [
+    "not json", "[]", *map(json.dumps, (
+        {"trustedWorkspaces": "x"}, {"permissions": []}, {"permissions": {"allow": "x"}},
+    )),
+])
 def test_unreadable_settings_are_refused_and_left_alone(tmp_path: Path, content: str) -> None:
     settings = tmp_path / "home" / ".gemini" / "antigravity-cli" / "settings.json"
     _inputs(tmp_path)

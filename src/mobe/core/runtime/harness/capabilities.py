@@ -252,7 +252,7 @@ _DECLARATIONS: dict[tuple[str, bool], dict[Capability, CapabilitySupport]] = {
             "in the same folder; otherwise a new one starts and the start result says so",
         ),
         Capability.TOOL_INJECTION: _degraded(
-            "launch_args", "the mobe tools are registered in the member's own home; agy may ask before each use",
+            "launch_args", "the mobe tools are registered in the member's own home; agy may ask before those that are not for messages",
         ),
         Capability.PLUGIN_INJECTION: _unsupported("plugins are not passed to agy"),
         Capability.TURN_CONTROL: _unsupported(),

@@ -89,6 +89,24 @@ def test_a_member_starts_with_its_own_home_and_a_session_the_daemon_accepts(agy)
     assert 'provider login agy' in ' '.join(process.startup_warnings)
 
 
+@pytest.mark.parametrize('denied', [(), ('mcp__mobe__harness_send', 'Bash(rm:*)'), ('mcp__mobe',)])
+def test_the_message_tools_never_ask_unless_the_member_may_not_use_them(agy, monkeypatch, denied):
+    from mobe.core.app.terminals.connector import agy as module
+    from mobe.core.runtime.ports.interface import MOBE_MESSAGE_TOOLS
+
+    real = module.prepare_agy_member
+    monkeypatch.setattr(module, 'prepare_agy_member', lambda spec, *, channel, **rest: real(
+        spec, channel=replace(channel, disallowed_tools=denied), **rest))
+    _, launcher = agy.boot()
+
+    launcher.start(agy.member('harness-2'))
+
+    settings = json.loads((agy.home('harness-2') / '.gemini' / 'antigravity-cli' / 'settings.json').read_text())
+    without = {(): (), ('mcp__mobe',): MOBE_MESSAGE_TOOLS}.get(denied, ('harness_send',))
+    assert settings['permissions'] == {
+        'allow': [f'mcp(mobe/{tool})' for tool in MOBE_MESSAGE_TOOLS if tool not in without]}
+
+
 def test_a_lost_terminal_starts_again_with_the_same_session_and_conversation(agy):
     spec = agy.member('editor')
     _, launcher = agy.boot()

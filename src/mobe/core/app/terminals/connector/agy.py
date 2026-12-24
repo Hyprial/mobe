@@ -9,6 +9,8 @@
 # - agy reports nothing to mobe itself; hc reports its state. The adoption and
 #   relay code still reads a session file and a report verifier, so both are
 #   written. The verifier is random and nobody holds a matching token.
+# - mobe's message tools must never wait at a permission dialog, so agy gets a rule
+#   for each of them by name. One that the member's own rules deny gets none.
 """Prepare one agy member: its home, its private launch files and its command."""
 
 import secrets
@@ -17,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mobe.core.edge.adapters.harness.agy.interface import prepare_agy_terminal
+from mobe.core.runtime.ports.interface import MOBE_MESSAGE_TOOLS
 from mobe.kernel import secure_private_directory, write_private_file_atomic
 
 
@@ -46,13 +49,17 @@ def prepare_agy_member(spec, *, member, channel, context, environment, cwd, sess
     home = secure_private_directory(Path(agent_home) / 'state' / 'agy' / member, create=True)
     server = dict(channel.mcp_server)
     server['env'] = {**server.get('env', {}), 'MOBE_WORKER_SESSION_REF': session_ref}
+    refused = set(channel.disallowed_tools)
+    denied = tuple(tool for tool in MOBE_MESSAGE_TOOLS
+                   if refused & {'mcp__mobe', 'mcp__mobe__*', f'mcp__mobe__{tool}'})
     shared = getattr(context, 'shared_credential', None)
     launch = prepare_agy_terminal(
         spec, actor=channel.actor, session_ref=session_ref, executable=Path(executable), cwd=cwd, home=home,
         native_root=Path(agent_home) / 'secrets' / 'native' / 'agy',
         shared_token=None if shared is None else shared.target_path,
         mobe_home=channel.mobe_home, state_dir=channel.state_dir, mcp_server=server,
-        start_text=start_text,
+        start_text=start_text, denied_tools=denied,
+        allowed_tools=tuple(tool for tool in MOBE_MESSAGE_TOOLS if tool not in denied),
     )
     secure_private_directory(directory.parent, create=True)
     directory.mkdir(mode=0o700)

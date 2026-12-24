@@ -15,12 +15,18 @@
 #     folder trust. That agy accepts an entry it did not write is assumed.
 # - Starting an agent in a folder is the user's decision to trust it, so the
 #   folder is added to trustedWorkspaces, as given and with links followed. agy
-#   writes settings.json too: only this one list is changed, the rest is kept.
+#   writes settings.json too: only this list and the rules below are changed.
 # - agy starts with its own automatic approval, --mode auto. A stored --mode
 #   default or plan asks more often and wins. The argument is added here because
-#   stored arguments may not choose it. No permission rule is written: agy is
-#   documented to ask before MCP tools also in auto mode, and hc then reports
-#   "blocked".
+#   stored arguments may not choose it.
+# - agy asks before MCP tools also in auto mode (measured with 1.6.4: it stopped at
+#   the first read of a message). So the tools the caller names, and only those,
+#   get an allow rule each, mcp(<server>/<tool>), in the member's settings.json.
+#   The form is from the vendor docs. There a deny or ask rule beats an allow rule,
+#   so rules of the user win. A tool the member may not use loses its rule again.
+# - auto is documented to need agy's terminal sandbox and to turn it on by itself.
+#   Without one (no user namespaces, business accounts) agy starts in its default
+#   mode and asks more; the allow rules count there too. Nothing is written for it.
 # - Stored arguments that only the ACP driver understands, the flag that skips
 #   all permission checks, --mode accept-edits (it edits without asking) and
 #   --log-file (it writes any host file) are refused. Model or effort given
@@ -63,7 +69,7 @@ import json
 import os
 import re
 import stat
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID
@@ -93,6 +99,7 @@ _TERMINAL_MODES = frozenset({"default", "plan"})
 _MCP_SERVER_KEYS = frozenset({"type", "command", "args", "env"})
 _GEMINI_DIRNAME = ".gemini"
 _MCP_SERVER_NAME = "mobe"
+_ALLOW_RULE = "mcp({server}/{tool})"
 _START_TEXT = re.compile(r"\n*<!-- mobe start -->\n.*?<!-- mobe end -->", re.DOTALL)
 _NEW_CONVERSATION = (
     "agy started a new conversation: mobe could not tell which of the stored conversations is the last one. "
@@ -275,12 +282,24 @@ def _tool_config(path: Path, server: dict[str, object]) -> bytes:
     return json.dumps(document).encode()
 
 
-def _trust(path: Path, cwd: Path) -> bytes:
-    document = _document("settings", path)
-    known = document.get("trustedWorkspaces", [])
-    if not isinstance(known, list) or not all(isinstance(item, str) for item in known):
+def _strings(holder: dict[str, object], key: str) -> list[str]:
+    value = holder.get(key, [])
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise ValueError("existing agy settings have an unexpected shape")
+    return value
+
+
+def _settings(path: Path, cwd: Path, allowed: Iterable[str], denied: Iterable[str]) -> bytes:
+    """The member's settings with this folder trusted and exactly these mobe tools allowed or not."""
+    document = _document("settings", path)
+    known = _strings(document, "trustedWorkspaces")
     document["trustedWorkspaces"] = list(dict.fromkeys((*known, str(cwd), str(cwd.resolve()))))
+    permissions = document.get("permissions", {})
+    if not isinstance(permissions, dict):
+        raise ValueError("existing agy settings have an unexpected shape")
+    add, drop = ([_ALLOW_RULE.format(server=_MCP_SERVER_NAME, tool=tool) for tool in tools] for tools in (allowed, denied))
+    rules = [rule for rule in _strings(permissions, "allow") if rule not in drop]
+    document["permissions"] = {**permissions, "allow": list(dict.fromkeys((*rules, *add)))}
     return json.dumps(document).encode()
 
 
@@ -341,6 +360,8 @@ def prepare_agy_terminal(
     mcp_server: Mapping[str, object],
     shared_token: Path | None = None,
     start_text: str | None = None,
+    allowed_tools: tuple[str, ...] = (),
+    denied_tools: tuple[str, ...] = (),
 ) -> PreparedAgyTerminal:
     """Validate everything, then write the member's sign-in copy, trust and tool config."""
     if spec.harness != "agy" or spec.headless or not actor or not session_ref:
@@ -367,7 +388,7 @@ def prepare_agy_terminal(
     _make_private("token folder", gemini / AGY_CLI_STATE_DIRNAME)
     _check_sign_in(home, native_root, token)
     settings = gemini / AGY_CLI_STATE_DIRNAME / "settings.json"
-    trust = _trust(settings, cwd)
+    trust = _settings(settings, cwd, allowed_tools, denied_tools)
     noted = home / "mobe-conversation.json"
     opened, note = _conversation(noted, list_agy_conversations(home), session_ref, cwd)
     resume = () if note else ("--conversation", *opened)
