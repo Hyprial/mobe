@@ -54,9 +54,12 @@ class JoinBudget:
         """Details of the lifecycle wait timeout, for an attempt with no time left."""
         return {"message": "OrgFS lifecycle wait timed out", "leg": leg, "budgetSeconds": SEAT_WAIT_SECONDS}
 
-    def kept_refusal(self, roster: RefusalT | None, seat: RefusalT | None) -> RefusalT | None:
-        """The refusal to report when the join budget ends, rather than its timeout."""
-        return roster or (seat if _not_invited(seat) else None)
+    def kept_refusal(self, unready: RefusalT | None, seat: RefusalT | None) -> RefusalT | None:
+        """The refusal to report when the join budget ends, rather than its timeout.
+
+        ``unready`` is an unreadable roster or a holder that is not ready yet.
+        """
+        return unready or (seat if _not_invited(seat) else None)
 
     def refusal_to_report(self, kept: RefusalT | None, error: RefusalT) -> RefusalT:
         """``kept`` while it is ``not-invited`` and its attempt is still cleaning up."""
