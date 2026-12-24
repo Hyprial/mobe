@@ -24,6 +24,7 @@ function positiveMs(value: unknown): number | undefined {
 export function errorMetadata(error: unknown): {
   readonly requestId?: string;
   readonly retryAfterMs?: number;
+  readonly reason?: string;
 } {
   if (!(error instanceof DomainError) || !isRecord(error.data)) return {};
   const requestId =
@@ -31,9 +32,14 @@ export function errorMetadata(error: unknown): {
       ? error.data.requestId
       : undefined;
   const retryAfterMs = positiveMs(error.data.retryAfterMs);
+  const reason =
+    typeof error.data.reason === 'string' && error.data.reason.length > 0
+      ? error.data.reason
+      : undefined;
   return {
     ...(requestId === undefined ? {} : { requestId }),
     ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+    ...(reason === undefined ? {} : { reason }),
   };
 }
 
