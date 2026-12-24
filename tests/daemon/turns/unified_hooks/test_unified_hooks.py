@@ -408,7 +408,7 @@ def test_no_hooks_config_preserves_turn_result_record_resolver_and_threads_exact
     monkeypatch.setattr(process_module.time, "time_ns", lambda: 10_000_000)
     baseline_results, baseline_records = _run_turn(None)
     handler_threads_before = {
-        thread.ident
+        thread
         for thread in threading.enumerate()
         if thread.name.startswith("hook-lane-agent-handlers-")
     }
@@ -454,7 +454,7 @@ def test_no_hooks_config_preserves_turn_result_record_resolver_and_threads_exact
         assert payload_calls == []
         assert sum(row.accepted for row in bus.projection()) == 0
         assert {
-            thread.ident
+            thread
             for thread in threading.enumerate()
             if thread.name.startswith("hook-lane-agent-handlers-")
         } == handler_threads_before
