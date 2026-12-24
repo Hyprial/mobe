@@ -6,7 +6,9 @@
 // and becomes it again when it wakes up.
 use std::time::{Duration, Instant};
 
-use super::{ensure_accepting, ensure_not_closing, lock_poison, Inner, SessionOwner};
+use super::{
+    ensure_accepting, ensure_not_closing, lock_poison, rebuild_close_deadline, Inner, SessionOwner,
+};
 use crate::deadline::{lock_before, remaining, TrackedGuard};
 use crate::{SessionState, TransportEvent, TransportResult};
 
@@ -96,18 +98,21 @@ impl SessionOwner {
         }
     }
 
-    pub(super) fn lock_drained_for_reconfigure(&self) -> TransportResult<TrackedGuard<'_, Inner>> {
+    pub(super) fn lock_drained_for_reconfigure(
+        &self,
+    ) -> TransportResult<(TrackedGuard<'_, Inner>, Instant)> {
         let end = self.lock_wait_deadline()?;
         let mut inner = self.lock_for_reconfigure(end)?;
         while inner.draining_for_reconfigure {
             drop(self.wait_for_reconfigure_drain(inner, end)?);
             inner = self.lock_for_reconfigure(end)?;
         }
+        let rebuild_end = rebuild_close_deadline(&self.shared);
         let Some(opened) = inner.session.clone() else {
-            return Ok(inner);
+            return Ok((inner, rebuild_end));
         };
         if opened.session.is_closed() {
-            return Ok(inner);
+            return Ok((inner, rebuild_end));
         }
         inner.draining_for_reconfigure = true;
         opened.session.pause_query_admission();
@@ -115,7 +120,7 @@ impl SessionOwner {
 
         let drained = opened
             .session
-            .wait_for_rebuild_queries(Instant::now() + REBUILD_QUERY_DRAIN_BUDGET);
+            .wait_for_rebuild_queries(rebuild_end.min(Instant::now() + REBUILD_QUERY_DRAIN_BUDGET));
         let mut inner = self.shared.inner.lock_poison();
         inner.draining_for_reconfigure = false;
         self.shared.query_changed.notify_all();
@@ -124,7 +129,7 @@ impl SessionOwner {
             inner.resume_query_admission();
             return Err(error);
         }
-        Ok(inner)
+        Ok((inner, rebuild_end))
     }
 }
 

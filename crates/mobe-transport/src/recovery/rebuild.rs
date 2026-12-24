@@ -46,10 +46,10 @@ use crate::{
 };
 
 const SESSION_CLOSE_BUDGET: Duration = Duration::from_secs(5);
-const REBUILD_CLOSE_BUDGET: Duration = Duration::from_secs(11);
+pub(super) const REBUILD_CLOSE_BUDGET: Duration = Duration::from_secs(11);
 
-pub(super) fn rebuild_close_deadline() -> Instant {
-    Instant::now() + REBUILD_CLOSE_BUDGET
+pub(super) fn rebuild_close_deadline(shared: &Shared) -> Instant {
+    Instant::now() + *lock_poison(&shared.rebuild_close_budget)
 }
 
 /// What others see of a rebuild. Operations wait for ``answer``, and only for
@@ -211,7 +211,7 @@ impl RebuildGuard {
     /// Retire the old session, open its configuration again and install that.
     pub(super) fn reopen(mut self, reason: &str, announce: Announce) -> TransportResult<()> {
         let config = self.config.clone();
-        let close_error = match self.retire(reason, rebuild_close_deadline()) {
+        let close_error = match self.retire(reason, rebuild_close_deadline(&self.shared)) {
             Ok(close_error) => close_error,
             Err(error) => {
                 let foreground = self.reservation.foreground;

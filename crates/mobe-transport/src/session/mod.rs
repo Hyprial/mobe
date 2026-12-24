@@ -302,7 +302,10 @@ pub struct ZenohSessionFactory {
 }
 
 impl ZenohSessionFactory {
-    fn open_native(&self, config: &TransportConfig) -> TransportResult<Arc<ZenohSession>> {
+    pub(crate) fn open_native(
+        &self,
+        config: &TransportConfig,
+    ) -> TransportResult<Arc<ZenohSession>> {
         use zenoh::Wait;
 
         let native_config = zenoh::config::Config::from_json5(&config.to_json5()?)

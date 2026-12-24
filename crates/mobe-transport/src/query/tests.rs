@@ -11,6 +11,7 @@ use crate::session::ZenohSessionFactory;
 use crate::{SessionFactory, SessionState, TransportConfig, TransportEvent};
 
 mod control;
+mod real;
 
 const WAIT: Duration = Duration::from_secs(10);
 const QUERY_LIFETIME: Duration = Duration::from_secs(60);

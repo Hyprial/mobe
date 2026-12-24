@@ -1,0 +1,135 @@
+use std::sync::atomic::AtomicBool;
+
+use crate::diagnostics::DiagnosticHub;
+use crate::recovery::RecoveryClock;
+use crate::session::{CallbackDrops, ZenohSessionFactory};
+
+use super::*;
+
+pub(crate) struct RealFactory {
+    real: ZenohSessionFactory,
+    calls: AtomicUsize,
+    fail_opens: AtomicUsize,
+    pause_open: Mutex<Option<(usize, Sender<()>, Receiver<()>)>>,
+    opened: Mutex<Vec<Arc<ZenohSession>>>,
+}
+
+impl RealFactory {
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            real: ZenohSessionFactory::default(),
+            calls: AtomicUsize::new(0),
+            fail_opens: AtomicUsize::new(0),
+            pause_open: Mutex::new(None),
+            opened: Mutex::new(Vec::new()),
+        })
+    }
+
+    pub(crate) fn real(&self, index: usize) -> Arc<ZenohSession> {
+        self.opened.lock().unwrap()[index].clone()
+    }
+
+    pub(crate) fn fail_next(&self, count: usize) {
+        self.fail_opens.store(count, Ordering::Release);
+    }
+
+    pub(crate) fn hold_open(&self, index: usize) -> (Receiver<()>, Sender<()>) {
+        let (entered, opening) = channel();
+        let (release, held) = channel();
+        *self.pause_open.lock().unwrap() = Some((index, entered, held));
+        (opening, release)
+    }
+}
+
+impl SessionFactory for RealFactory {
+    fn open(&self, config: &TransportConfig) -> TransportResult<Arc<dyn Session>> {
+        let index = self.calls.fetch_add(1, Ordering::Relaxed);
+        if let Some((paused, entered, held)) = self.pause_open.lock().unwrap().take() {
+            if paused == index {
+                entered.send(()).unwrap();
+                let _ = held.recv();
+            }
+        }
+        if self
+            .fail_opens
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok()
+        {
+            return Err(TransportError::Native("open failed".to_owned()));
+        }
+        let session = self.real.open_native(config)?;
+        self.opened.lock().unwrap().push(session.clone());
+        Ok(session)
+    }
+
+    fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()> {
+        session.close(deadline)
+    }
+
+    fn close_for_rebuild(
+        &self,
+        session: Arc<dyn Session>,
+        deadline: Option<Duration>,
+        force_native: bool,
+    ) -> TransportResult<Option<TransportError>> {
+        self.real.close_for_rebuild(session, deadline, force_native)
+    }
+
+    fn close_candidate(
+        &self,
+        session: Arc<dyn Session>,
+        deadline: Option<Duration>,
+    ) -> TransportResult<()> {
+        self.real.close_candidate(session, deadline)
+    }
+
+    fn share_drops(&self, drops: Arc<CallbackDrops>) {
+        self.real.share_drops(drops);
+    }
+
+    fn share_diagnostics(&self, diagnostics: Arc<DiagnosticHub>) {
+        self.real.share_diagnostics(diagnostics);
+    }
+}
+
+struct ImmediateClock;
+
+impl RecoveryClock for ImmediateClock {
+    fn wait(&self, _: Duration, _: &AtomicBool) -> bool {
+        true
+    }
+}
+
+#[test]
+fn reconfigure_starts_its_close_budget_after_background_recovery() {
+    let factory = RealFactory::new();
+    let owner = SessionOwner::with_factory_and_clock(
+        TransportConfig::default(),
+        factory.clone(),
+        Arc::new(ImmediateClock),
+    )
+    .unwrap();
+    owner.set_rebuild_close_budget_for_test(Duration::from_millis(200));
+    factory.fail_next(2);
+    let (opening, release) = factory.hold_open(3);
+    owner.reconfigure(TransportConfig::default()).unwrap_err();
+    opening.recv_timeout(WAIT).unwrap();
+    let reconfiguring = owner.clone();
+    let (ready, started) = channel();
+    let second = thread::spawn(move || {
+        ready.send(()).unwrap();
+        reconfiguring.reconfigure(TransportConfig::default())
+    });
+    started.recv_timeout(WAIT).unwrap();
+
+    thread::sleep(Duration::from_millis(250));
+    release.send(()).unwrap();
+
+    second.join().unwrap().unwrap();
+    assert!(factory.real(1).session.is_closed());
+    assert!(!factory.real(2).session.is_closed());
+    assert_eq!(owner.health().generation, 2);
+    owner.close(Some(WAIT)).unwrap();
+}

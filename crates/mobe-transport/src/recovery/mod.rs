@@ -20,7 +20,7 @@ mod replay;
 mod tests;
 
 pub(crate) use data::still_before;
-use rebuild::{rebuild_close_deadline, with_close_note, RebuildGuard, Reservation};
+use rebuild::{with_close_note, RebuildGuard, Reservation, REBUILD_CLOSE_BUDGET};
 
 const INITIAL_SESSION_GENERATION: u64 = 1;
 
@@ -140,6 +140,7 @@ struct Shared {
     inner: TrackedMutex<Inner>,
     rebuild: std::sync::Arc<crate::deadline::RebuildRecord>,
     lock_wait_seconds: AtomicU64,
+    rebuild_close_budget: Mutex<Duration>,
     closing: Mutex<()>,
     query_changed: Condvar,
     recovery: Arc<RecoveryControl>,
@@ -206,6 +207,7 @@ impl SessionOwner {
             shared: Arc::new(Shared {
                 diagnostics,
                 lock_wait_seconds: AtomicU64::new(config.lock_wait_seconds.to_bits()),
+                rebuild_close_budget: Mutex::new(REBUILD_CLOSE_BUDGET),
                 rebuild: crate::deadline::RebuildRecord::new(),
                 inner: TrackedMutex::new(Inner {
                     config,
@@ -241,6 +243,11 @@ impl SessionOwner {
 
     pub fn config(&self) -> TransportConfig {
         self.shared.inner.lock_poison().config.clone()
+    }
+
+    #[doc(hidden)]
+    pub fn set_rebuild_close_budget_for_test(&self, budget: Duration) {
+        *lock_poison(&self.shared.rebuild_close_budget) = budget;
     }
 
     pub fn health(&self) -> HealthSnapshot {
@@ -318,10 +325,11 @@ impl SessionOwner {
 
     pub fn reconfigure(&self, config: TransportConfig) -> TransportResult<()> {
         config.lock_wait_duration()?;
-        let rebuild_end = rebuild_close_deadline();
         let _attempt;
+        let rebuild_end;
         let mut guard = {
-            let mut inner = self.lock_drained_for_reconfigure()?;
+            let (mut inner, end) = self.lock_drained_for_reconfigure()?;
+            rebuild_end = end;
             _attempt = self.shared.rebuild.begin();
             RebuildGuard::begin(&self.shared, &mut inner, true)
         };
