@@ -1,0 +1,628 @@
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use crate::session::{Registration, Session, ZenohSession};
+use crate::{
+    QueryHandler, QueryableHandler, StreamingQueryHandler, TransportError, TransportResult,
+    TransportSample,
+};
+
+const QUERY_WORKER_COUNT: usize = 4;
+const QUERY_QUEUE_CAPACITY: usize = 512;
+const QUERY_HANDLER_CAPACITY: usize = 256;
+
+type SingleHandler = Arc<dyn Fn(&str) -> TransportResult<Option<Vec<u8>>> + Send + Sync>;
+
+#[derive(Clone)]
+enum Handler {
+    Single(SingleHandler),
+    Multi(Arc<StreamingQueryHandler>),
+}
+
+struct HandlerPlace(Arc<AtomicUsize>);
+
+impl HandlerPlace {
+    fn acquire(outstanding: &Arc<AtomicUsize>) -> Option<Self> {
+        outstanding
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                (count < QUERY_HANDLER_CAPACITY).then_some(count + 1)
+            })
+            .ok()?;
+        Some(Self(Arc::clone(outstanding)))
+    }
+}
+
+impl Drop for HandlerPlace {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Admission {
+    #[default]
+    Open,
+    Paused,
+    Closed,
+}
+
+#[derive(Default)]
+pub struct QueryAdmission {
+    state: Mutex<AdmissionState>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct AdmissionState {
+    mode: Admission,
+    outstanding: usize,
+}
+
+impl QueryAdmission {
+    pub(crate) fn set_mode(&self, mode: Admission) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.mode != Admission::Closed {
+            state.mode = mode;
+            self.changed.notify_all();
+        }
+    }
+
+    fn reserve(self: &Arc<Self>) -> TransportResult<QueryPlace> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        match state.mode {
+            Admission::Closed => Err(TransportError::Closed),
+            Admission::Paused => Err(TransportError::Overloaded),
+            Admission::Open => {
+                state.outstanding += 1;
+                Ok(QueryPlace(self.clone()))
+            }
+        }
+    }
+
+    pub(crate) fn drain(&self, deadline: Instant) -> TransportResult<()> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let (state, _) = self
+            .changed
+            .wait_timeout_while(
+                state,
+                deadline.saturating_duration_since(Instant::now()),
+                |state| state.outstanding > 0 && state.mode != Admission::Closed,
+            )
+            .unwrap_or_else(PoisonError::into_inner);
+        if state.mode == Admission::Closed {
+            return Err(TransportError::Closed);
+        }
+        if state.outstanding == 0 {
+            return Ok(());
+        }
+        Err(TransportError::RebuildQueryDrainTimeout)
+    }
+}
+
+struct QueryPlace(Arc<QueryAdmission>);
+
+impl Drop for QueryPlace {
+    fn drop(&mut self) {
+        let mut state = self.0.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.outstanding -= 1;
+        if state.outstanding == 0 {
+            self.0.changed.notify_all();
+        }
+    }
+}
+
+struct QueryTask {
+    query: zenoh::query::Query,
+    handler: Handler,
+    events: crate::events::EventRecorder,
+    place: HandlerPlace,
+    pool_place: QueryPlace,
+}
+
+impl QueryTask {
+    fn process(self) {
+        let Self {
+            query,
+            handler,
+            events,
+            pool_place: _pool_place,
+            place: _place,
+        } = self;
+        match handler {
+            Handler::Single(handler) => process_single(query, handler, events),
+            Handler::Multi(handler) => process_multi(query, handler, events),
+        }
+    }
+}
+
+pub(crate) struct QueryPool {
+    admission: Arc<QueryAdmission>,
+    sender: Mutex<Option<SyncSender<QueryTask>>>,
+    workers: Mutex<Vec<JoinHandle<()>>>,
+}
+
+impl QueryPool {
+    pub(crate) fn new() -> TransportResult<Self> {
+        let (sender, receiver) = sync_channel::<QueryTask>(QUERY_QUEUE_CAPACITY);
+        let receiver = Arc::new(Mutex::new(receiver));
+        let mut workers = Vec::with_capacity(QUERY_WORKER_COUNT);
+        for worker in 0..QUERY_WORKER_COUNT {
+            let receiver = Arc::clone(&receiver);
+            let handle = thread::Builder::new()
+                .name(format!("mobe-transport-query-{worker}"))
+                .spawn(move || query_worker(receiver))
+                .map_err(|error| TransportError::Native(error.to_string()))?;
+            workers.push(handle);
+        }
+        Ok(Self {
+            admission: Arc::default(),
+            sender: Mutex::new(Some(sender)),
+            workers: Mutex::new(workers),
+        })
+    }
+
+    fn sender(&self) -> TransportResult<SyncSender<QueryTask>> {
+        self.sender
+            .lock()
+            .map_err(|_| TransportError::Native("query pool lock poisoned".to_owned()))?
+            .as_ref()
+            .cloned()
+            .ok_or(TransportError::Closed)
+    }
+
+    pub(crate) fn status(&self) -> Vec<(usize, usize)> {
+        let workers = self
+            .workers
+            .lock()
+            .map(|workers| workers.len())
+            .unwrap_or(0);
+        vec![(workers, QUERY_QUEUE_CAPACITY)]
+    }
+
+    pub(crate) fn shutdown(&self, deadline: Duration) -> bool {
+        if let Ok(mut sender) = self.sender.lock() {
+            sender.take();
+        } else {
+            return false;
+        }
+        let end = Instant::now() + deadline;
+        loop {
+            let mut workers = match self.workers.lock() {
+                Ok(workers) => workers,
+                Err(_) => return false,
+            };
+            let mut remaining = Vec::with_capacity(workers.len());
+            for worker in workers.drain(..) {
+                if worker.is_finished() {
+                    let _ = worker.join();
+                } else {
+                    remaining.push(worker);
+                }
+            }
+            *workers = remaining;
+            if workers.is_empty() {
+                return true;
+            }
+            if Instant::now() >= end {
+                return false;
+            }
+            drop(workers);
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+fn query_worker(receiver: Arc<Mutex<Receiver<QueryTask>>>) {
+    loop {
+        let task = match receiver.lock() {
+            Ok(receiver) => receiver.recv(),
+            Err(_) => return,
+        };
+        match task {
+            Ok(task) => task.process(),
+            Err(_) => return,
+        }
+    }
+}
+
+fn declare_handler(
+    session: &ZenohSession,
+    key_expr: &str,
+    handler: Handler,
+) -> TransportResult<Registration> {
+    use zenoh::Wait;
+
+    let sender = session.query_pool.sender()?;
+    let admission = session.query_pool.admission.clone();
+    let outstanding = Arc::new(AtomicUsize::new(0));
+    let overflow_count = Arc::clone(&session.overflow_count);
+    let events = session.events.clone();
+    let overflow_key = key_expr.to_owned();
+    let queryable = session
+        .session
+        .declare_queryable(key_expr)
+        .complete(true)
+        .callback(move |query| {
+            let submit = || -> TransportResult<()> {
+                let pool_place = admission.reserve()?;
+                let place =
+                    HandlerPlace::acquire(&outstanding).ok_or(TransportError::Overloaded)?;
+                let task = QueryTask {
+                    query,
+                    handler: handler.clone(),
+                    events: events.clone(),
+                    place,
+                    pool_place,
+                };
+                match sender.try_send(task) {
+                    Err(TrySendError::Full(_)) => Err(TransportError::Overloaded),
+                    Ok(()) | Err(TrySendError::Disconnected(_)) => Ok(()),
+                }
+            };
+            if submit() == Err(TransportError::Overloaded) {
+                overflow_count.fetch_add(1, Ordering::Relaxed);
+                events.record_query_overflow(&overflow_key);
+            }
+        })
+        .wait()
+        .map_err(|error| TransportError::Native(error.to_string()))?;
+    Ok(Registration::with_close_action(move || {
+        let _ = queryable.undeclare().wait();
+    }))
+}
+
+struct QueryGuard {
+    query: Option<zenoh::query::Query>,
+    complete: bool,
+    events: crate::events::EventRecorder,
+}
+
+impl QueryGuard {
+    fn new(query: zenoh::query::Query, events: crate::events::EventRecorder) -> Self {
+        Self {
+            query: Some(query),
+            complete: false,
+            events,
+        }
+    }
+
+    fn query(&self) -> &zenoh::query::Query {
+        self.query.as_ref().expect("query guard owns a query")
+    }
+
+    fn finish(&mut self) {
+        self.complete = true;
+    }
+
+    fn reply_error(&self) -> bool {
+        use zenoh::Wait;
+
+        self.query()
+            .reply_err(b"QUERY_HANDLER_FAILED")
+            .wait()
+            .is_ok()
+    }
+}
+
+impl Drop for QueryGuard {
+    fn drop(&mut self) {
+        if self.complete {
+            return;
+        }
+        for _ in 0..2 {
+            if self.reply_error() {
+                self.complete = true;
+                return;
+            }
+        }
+        self.events
+            .record(crate::TransportEvent::QueryableDropFailed);
+    }
+}
+
+fn fail_query(guard: &mut QueryGuard) {
+    guard
+        .events
+        .record(crate::TransportEvent::QueryableCallbackFailed);
+    if guard.reply_error() {
+        guard.finish();
+    }
+}
+
+fn process_single(
+    query: zenoh::query::Query,
+    handler: SingleHandler,
+    events: crate::events::EventRecorder,
+) {
+    use zenoh::Wait;
+
+    let mut guard = QueryGuard::new(query, events);
+    let reply_key = guard.query().key_expr().as_str().to_owned();
+    let selector = guard.query().selector().to_string();
+    match catch_unwind(AssertUnwindSafe(|| handler(&selector))) {
+        Ok(Ok(Some(payload))) => {
+            if guard
+                .query()
+                .reply(reply_key, payload)
+                .encoding(zenoh::bytes::Encoding::APPLICATION_OCTET_STREAM)
+                .wait()
+                .is_ok()
+            {
+                guard.finish();
+            } else {
+                fail_query(&mut guard);
+            }
+        }
+        Ok(Ok(None)) => guard.finish(),
+        Ok(Err(_)) | Err(_) => fail_query(&mut guard),
+    }
+}
+
+fn process_multi(
+    query: zenoh::query::Query,
+    handler: Arc<StreamingQueryHandler>,
+    events: crate::events::EventRecorder,
+) {
+    use zenoh::Wait;
+
+    let mut guard = QueryGuard::new(query, events);
+    let query = guard.query();
+    let selector = query.selector().to_string();
+    let payload = query.payload().map(|value| value.to_bytes());
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        handler(&selector, payload.as_deref(), &mut |key, bytes| {
+            let reply_expr = zenoh::key_expr::KeyExpr::new(key.as_str())
+                .map_err(|_| TransportError::KeyRejected)?;
+            if !query.key_expr().intersects(&reply_expr) {
+                return Err(TransportError::KeyRejected);
+            }
+            query
+                .reply(reply_expr, bytes)
+                .encoding(zenoh::bytes::Encoding::APPLICATION_OCTET_STREAM)
+                .wait()
+                .map_err(|error| TransportError::Native(error.to_string()))
+        })
+    }));
+    match result {
+        Ok(Ok(())) => guard.finish(),
+        Ok(Err(_)) | Err(_) => fail_query(&mut guard),
+    }
+}
+
+impl Session for ZenohSession {
+    fn is_closed(&self) -> bool {
+        self.session.is_closed()
+    }
+
+    fn pause_query_admission(&self) {
+        self.query_pool.admission.set_mode(Admission::Paused);
+    }
+
+    fn resume_query_admission(&self) {
+        self.query_pool.admission.set_mode(Admission::Open);
+    }
+
+    fn stop_query_admission(&self) {
+        self.query_pool.admission.set_mode(Admission::Closed);
+    }
+
+    fn query_admission(&self) -> Option<Arc<QueryAdmission>> {
+        Some(self.query_pool.admission.clone())
+    }
+
+    fn wait_for_rebuild_queries(&self, deadline: Instant) -> TransportResult<()> {
+        self.query_pool.admission.drain(deadline)
+    }
+
+    fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
+        let end = Instant::now() + deadline.unwrap_or(Duration::from_secs(5));
+        self.close_native(end)?;
+        if !self
+            .query_pool
+            .shutdown(end.saturating_duration_since(Instant::now()))
+        {
+            return Err(TransportError::Timeout);
+        }
+        if !self
+            .callback_lanes
+            .shutdown(end.saturating_duration_since(Instant::now()))
+        {
+            return Err(TransportError::Timeout);
+        }
+        Ok(())
+    }
+
+    fn callback_overflow_count(&self) -> u64 {
+        self.overflow_count
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    fn query_status(&self) -> Vec<(usize, usize)> {
+        self.query_pool.status()
+    }
+
+    fn event_count(&self, event: crate::TransportEvent) -> usize {
+        self.events.count(event)
+    }
+
+    fn set_event_sink(&self, sink: Arc<dyn Fn(crate::TransportEvent) + Send + Sync>) {
+        self.events.set_sink(sink);
+    }
+
+    fn set_endpoint_peers(&self, _peers: Vec<(String, String)>) {}
+
+    fn link_diagnostic_counters(&self) -> crate::LinkCounters {
+        self.link_counters
+            .lock()
+            .map(|counters| counters.clone())
+            .unwrap_or_default()
+    }
+
+    fn put(&self, key: &str, payload: &[u8]) -> TransportResult<()> {
+        use zenoh::Wait;
+
+        self.session
+            .put(key, payload.to_vec())
+            .encoding(zenoh::bytes::Encoding::APPLICATION_OCTET_STREAM)
+            .wait()
+            .map_err(|error| TransportError::Native(error.to_string()))
+    }
+
+    fn get(
+        &self,
+        key_expr: &str,
+        timeout: Duration,
+        all_replies: bool,
+        errors: Option<&mut Vec<String>>,
+    ) -> TransportResult<Vec<TransportSample>> {
+        use zenoh::query::{ConsolidationMode, QueryTarget};
+        use zenoh::Wait;
+
+        let consolidation = if all_replies {
+            ConsolidationMode::None
+        } else {
+            ConsolidationMode::Auto
+        };
+        let replies = self
+            .session
+            .get(key_expr)
+            .target(QueryTarget::All)
+            .consolidation(consolidation)
+            .timeout(timeout)
+            .wait()
+            .map_err(|error| TransportError::Native(error.to_string()))?;
+        collect_replies(replies, errors)
+    }
+
+    fn query(
+        &self,
+        key_expr: &str,
+        payload: &[u8],
+        timeout: Duration,
+        all_replies: bool,
+        errors: Option<&mut Vec<String>>,
+    ) -> TransportResult<Vec<TransportSample>> {
+        use zenoh::query::{ConsolidationMode, QueryTarget};
+        use zenoh::Wait;
+
+        let consolidation = if all_replies {
+            ConsolidationMode::None
+        } else {
+            ConsolidationMode::Auto
+        };
+        let replies = self
+            .session
+            .get(key_expr)
+            .payload(payload.to_vec())
+            .target(QueryTarget::All)
+            .consolidation(consolidation)
+            .timeout(timeout)
+            .wait()
+            .map_err(|error| TransportError::Native(error.to_string()))?;
+        collect_replies(replies, errors)
+    }
+
+    fn subscribe(
+        &self,
+        key_expr: &str,
+        sink: Arc<dyn crate::Sink>,
+        generation: u64,
+    ) -> TransportResult<Registration> {
+        crate::lanes::subscribe(self, key_expr, sink, generation)
+    }
+
+    fn declare_queryable(
+        &self,
+        key_expr: &str,
+        handler: QueryableHandler,
+        _generation: u64,
+    ) -> TransportResult<Registration> {
+        declare_handler(self, key_expr, Handler::Single(handler.into()))
+    }
+
+    fn declare_query_handler(
+        &self,
+        key_expr: &str,
+        handler: QueryHandler,
+        generation: u64,
+    ) -> TransportResult<Registration> {
+        self.declare_streaming_query_handler(
+            key_expr,
+            Box::new(move |selector, payload, reply| {
+                for (key, bytes) in handler(selector, payload)? {
+                    reply(key, bytes)?;
+                }
+                Ok(())
+            }),
+            generation,
+        )
+    }
+
+    fn declare_streaming_query_handler(
+        &self,
+        key_expr: &str,
+        handler: Box<StreamingQueryHandler>,
+        _generation: u64,
+    ) -> TransportResult<Registration> {
+        declare_handler(self, key_expr, Handler::Multi(handler.into()))
+    }
+
+    fn get_liveliness(
+        &self,
+        key_expr: &str,
+        timeout: Duration,
+    ) -> TransportResult<Vec<TransportSample>> {
+        crate::lanes::get_liveliness(self, key_expr, timeout)
+    }
+
+    fn declare_liveliness(&self, key: &str, _generation: u64) -> TransportResult<Registration> {
+        crate::lanes::declare_liveliness(self, key)
+    }
+
+    fn observe_liveliness(
+        &self,
+        key_expr: &str,
+        sink: Arc<dyn crate::Sink>,
+        history: bool,
+        generation: u64,
+    ) -> TransportResult<Registration> {
+        crate::lanes::observe_liveliness(self, key_expr, sink, history, generation)
+    }
+}
+
+fn collect_replies(
+    replies: zenoh::handlers::FifoChannelHandler<zenoh::query::Reply>,
+    mut errors: Option<&mut Vec<String>>,
+) -> TransportResult<Vec<TransportSample>> {
+    let mut samples = Vec::new();
+    for reply in replies {
+        match reply.into_result() {
+            Ok(sample) => {
+                let kind = match sample.kind() {
+                    zenoh::sample::SampleKind::Put => crate::SampleKind::Put,
+                    zenoh::sample::SampleKind::Delete => crate::SampleKind::Delete,
+                };
+                samples.push(TransportSample {
+                    key: sample.key_expr().as_str().to_owned(),
+                    payload: sample.payload().to_bytes().to_vec(),
+                    kind,
+                    generation: 0,
+                });
+            }
+            Err(error) => {
+                let payload = error.payload().to_bytes();
+                if let Some(errors) = &mut errors {
+                    errors.push(String::from_utf8_lossy(&payload).into_owned());
+                }
+            }
+        }
+    }
+    Ok(samples)
+}

@@ -1,4 +1,9 @@
-"""Deliver an Agent's local answer to the device that owns its original request."""
+"""Deliver an Agent's local answer to the device that owns its original request.
+
+The other device reads the roster several times before each answer, so one answer
+may take many seconds. Every device therefore has its own short-lived job, and
+one that never answers cannot hold back the others or the history repair.
+"""
 
 from __future__ import annotations
 
@@ -31,6 +36,10 @@ FAILURES = (
     OrgFsError, InboxAuthorityUnavailable, DaemonRequestError, UserKey.Error, OSError,
     ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error, RecordUnavailable, OverflowError,
 )
+ANSWER_SECONDS = MEMBERSHIP_BUDGETS["dm-roster"].seconds
+TURN_SECONDS = 2 * ANSWER_SECONDS
+MAX_RETURN_JOBS = 4
+_HISTORY = "history"
 
 
 def _device(devices, seat):
@@ -151,6 +160,7 @@ class _Waiting:
     """
 
     space: str
+    remote: str
     cursor: int
     seen: int
     rows: dict = field(default_factory=dict)
@@ -180,7 +190,11 @@ class OwnerExchange:
         self.scans = {}
         self.returns = {}
         self.delivered = {}
-        self._returns_generation = None
+        self._returns_generation = 0
+        self._turn_ends = {}
+        self._failures = {}
+        self._jobs = {}
+        self._last_start = {}
         self._spaces = {}
         self._spaces_lock = threading.Lock()
         self._progress = None
@@ -194,8 +208,12 @@ class OwnerExchange:
         self.stop.set()
         self.endpoint.close()
         self.challenges.close()
+        deadline = time.monotonic() + 5
         if self.worker.is_alive():
-            self.worker.join(timeout=5)
+            self.worker.join(timeout=max(0, deadline - time.monotonic()))
+        for job in list(self._jobs.values()):
+            if job.is_alive():
+                job.join(timeout=max(0, deadline - time.monotonic()))
 
     def _key(self, device):
         keys = self.direct.keys
@@ -263,7 +281,9 @@ class OwnerExchange:
         return {"committed": digest(canonical(request))}
 
     def _ask(self, link, request):
-        timeout = MEMBERSHIP_BUDGETS["dm-roster"].seconds if request["offer"]["purpose"] == owner_history.OFFER else 4.0
+        timeout = ANSWER_SECONDS
+        if request["offer"]["purpose"] != owner_history.OFFER:
+            timeout = max(4.0, min(timeout, self._turn_ends.get(link.remote, 0) - time.monotonic()))
         payload = link.seal(request)
         require(not self.stop.is_set())
         samples = self.direct.session.query(
@@ -338,7 +358,8 @@ class OwnerExchange:
             raise ReturnRefused("reply_invalid") from error
         return item, encode_delivery_frame(reply)
 
-    def _returns(self, route):
+    def _collect(self, route):
+        """Read what still has to go to this device. Nothing here waits for the network."""
         app = self.app
         remote = route.peer["deviceId"]
         with self.direct.access.login() as generation:
@@ -358,14 +379,19 @@ class OwnerExchange:
                     rows.put("owner_progress", scope, cursor, None)
                     state = (cursor, None)
             cursor, pending = state or (0, None)
-        if generation != self._returns_generation:
+        if generation > self._returns_generation:
             self.returns, self.delivered, self._returns_generation = {}, {}, generation
         waiting = self.returns.get(scope)
         if waiting is None or waiting.cursor != cursor:
-            waiting = self.returns[scope] = _Waiting(route.view["spaceId"], cursor, cursor)
+            waiting = self.returns[scope] = _Waiting(route.view["spaceId"], remote, cursor, cursor)
         self._read_returns(route, waiting)
-        pending = self._advance_returns(scope, waiting, pending)
         waiting.link_failure = None
+        return scope, waiting, self._advance_returns(scope, waiting, pending)
+
+    def _returns(self, route):
+        remote = route.peer["deviceId"]
+        turn_ends = self._turn_ends[remote] = time.monotonic() + TURN_SECONDS
+        scope, waiting, pending = self._collect(route)
         if not waiting.rows:
             return waiting
         try:
@@ -375,7 +401,7 @@ class OwnerExchange:
             return waiting
         waiting.turn += 1
         for position in waiting.next_turn():
-            if self.stop.is_set():
+            if self.stop.is_set() or time.monotonic() >= turn_ends:
                 break
             waiting.tried[position] = waiting.turn
             mid, original, sender_digest, created = waiting.rows[position]
@@ -413,7 +439,9 @@ class OwnerExchange:
         delivered = self.delivered.get(remote, {})
         for position in [position for position in waiting.rows if position in delivered]:
             waiting.drop(position)
-        held = {position for known in self.returns.values() for position in known.rows}
+        held = {
+            position for known in list(self.returns.values()) if known.remote == remote for position in known.rows
+        }
         self.delivered[remote] = {
             position: created for position, created in delivered.items() if created >= since or position in held
         }
@@ -430,9 +458,14 @@ class OwnerExchange:
                 delivered = self.delivered.get(remote, {})
                 reasons = {reason for position, reason in waiting.failed.items() if position not in delivered}
                 failure = waiting.link_failure or ",".join(sorted(reasons))
+            key = ("owner-route", space, remote)
+            reason, count = self._failures.pop(key, (None, 0))
+            if failure:
+                count += 1
+                self._failures[key] = (failure, count)
             _trace_route(
-                self.app, failure or "clear", key=("owner-route", space, remote),
-                peer_device=remote, deduplicate=True,
+                self.app, failure or "clear", key=key, peer_device=remote, count=count or None,
+                deduplicate=not failure or reason != failure or count & (count - 1) != 0,
             )
 
     def _forget_removed_spaces(self):
@@ -440,33 +473,73 @@ class OwnerExchange:
             spaces = {space.space_id for space in self.app._require_orgfs_runtime().facade.spaces()}
         except (DaemonRequestError, OrgFsError, OSError, RuntimeError, ValueError):
             return
-        self.returns = {scope: waiting for scope, waiting in self.returns.items() if waiting.space in spaces}
+        for scope, waiting in list(self.returns.items()):
+            if waiting.space not in spaces:
+                self.returns.pop(scope, None)
+        for key in list(self._failures):
+            if key[1] not in spaces:
+                self._failures.pop(key, None)
         _prune_owner_route_state(self.app, spaces)
 
-    def sync(self):
-        outcomes = []
-        for route in routes_for(self.app, owner_devices=True):
+    def _outcomes(self, routes, read):
+        for route in routes:
             if self.stop.is_set():
                 return
             waiting = failure = None
             try:
-                waiting = self._returns(route)
+                waiting = read(route)
             except FAILURES as error:
                 failure = self._return_reason(error)
-            outcomes.append((route.view["spaceId"], route.peer["deviceId"], waiting, failure))
-            if getattr(self.app, "_conversation_recorder", None) is None or self.stop.is_set():
-                continue
+            yield route.view["spaceId"], route.peer["deviceId"], waiting, failure
+
+    def _return_all(self, routes):
+        outcomes = list(self._outcomes(routes, self._returns))
+        if not self.stop.is_set():
+            self._trace_returns(outcomes)
+
+    def _repair_history(self, routes):
+        for route in routes:
+            if self.stop.is_set():
+                return
             try:
                 owner_history.sync(self, _link(self.direct, route))
             except FAILURES:
                 continue
-        self._trace_returns(outcomes)
+
+    def _start(self, name, work, routes):
+        self._last_start[name] = time.monotonic()
+        self._jobs[name] = threading.Thread(target=work, args=(routes,), name="mobe-owner-return-job", daemon=True)
+        self._jobs[name].start()
+
+    def _start_pass(self):
+        """Give each device with waiting replies its own job; the device served longest ago goes first."""
+        self._jobs = {name: job for name, job in self._jobs.items() if job.is_alive()}
+        devices = {}
+        for route in routes_for(self.app, owner_devices=True):
+            devices.setdefault(route.peer["deviceId"], []).append(route)
+        for device in sorted(devices, key=lambda name: self._last_start.get(name, 0)):
+            if device in self._jobs or self.stop.is_set():
+                continue
+            outcomes = list(self._outcomes(devices[device], lambda route: self._collect(route)[1]))
+            if not any(waiting is not None and waiting.rows for _, _, waiting, _ in outcomes):
+                self._trace_returns(outcomes)
+            elif len(self._jobs.keys() - {_HISTORY}) < MAX_RETURN_JOBS:
+                self._start(device, self._return_all, devices[device])
+        recorder = getattr(self.app, "_conversation_recorder", None)
+        if devices and recorder is not None and _HISTORY not in self._jobs and not self.stop.is_set():
+            self._start(_HISTORY, self._repair_history, [route for routes in devices.values() for route in routes])
         self._forget_removed_spaces()
+
+    def sync(self):
+        """Start one pass and wait for all of it."""
+        self._start_pass()
+        for job in list(self._jobs.values()):
+            job.join(timeout=2 * TURN_SECONDS)
 
     def _run(self):
         while not self.stop.is_set():
             try:
-                self.sync()
+                self._start_pass()
             except FAILURES as error:
                 self.app._log("warn", "owner.delivery", "sync.delayed", errorType=type(error).__name__)
             self.stop.wait(5)

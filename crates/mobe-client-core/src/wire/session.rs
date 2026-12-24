@@ -22,8 +22,9 @@ use crate::wire::descriptor::{HelloOk, ValidatedDescriptor};
 use crate::wire::frame::FramedStream;
 use crate::wire::rpc::{build_read_request, build_write_request, parse_rpc_response};
 use crate::wire::{
-    parse_wire_error_object, DispatchState, WireError, CAPABILITY_SERVER_STREAM,
-    DEFAULT_HANDSHAKE_TIMEOUT_MS, DEFAULT_REQUEST_TIMEOUT_MS, INTERFACE_VERSION, WIRE_VERSION,
+    parse_wire_error_object, DispatchState, WireError, CAPABILITY_OWNER_NAME,
+    CAPABILITY_SERVER_STREAM, DEFAULT_HANDSHAKE_TIMEOUT_MS, DEFAULT_REQUEST_TIMEOUT_MS,
+    INTERFACE_VERSION, WIRE_VERSION,
 };
 use crate::ClientError;
 
@@ -164,7 +165,8 @@ impl<T: TunnelTransport> MobileSession<T> {
     /// Open a tunnel stream, complete `hello`/`hello-ok`, and validate descriptor.
     pub fn connect(&mut self) -> Result<&ValidatedDescriptor, ClientError> {
         self.disconnect();
-        let capabilities: Option<&[&str]> = Some(&[CAPABILITY_SERVER_STREAM]);
+        let capabilities: Option<&[&str]> =
+            Some(&[CAPABILITY_SERVER_STREAM, CAPABILITY_OWNER_NAME]);
         match self.connect_with_capabilities(capabilities) {
             Ok(()) => Ok(&self.active.as_ref().unwrap().descriptor),
             Err(ClientError::Wire(ref err))

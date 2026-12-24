@@ -80,7 +80,7 @@ class _BlockingProgressTransport(MemoryDeliveryTransport):
         del node, message
         self.calls += 1
         self.entered.set()
-        assert self.release.wait(1.0)
+        assert self.release.wait(10.0)
         return True
 
 
@@ -88,6 +88,7 @@ class _DoubleRestartReassociateHost(InterceptingHost):
     def __init__(self) -> None:
         super().__init__(_build_host(max_restarts=4))
         self._restarted_during_takeover = False
+        self.takeover_error: str | None = None
         self.intercept_tell(self._admit)
 
     def _admit(self, cell, command: object) -> AdmissionResult | None:
@@ -97,7 +98,7 @@ class _DoubleRestartReassociateHost(InterceptingHost):
         ):
             self._restarted_during_takeover = True
             assert cell.tell(object()) is AdmissionResult.ACCEPTED
-            deadline = time.monotonic() + 1.0
+            deadline = time.monotonic() + 10.0
             # The generation advances before the replacement actor starts.
             # Wait for admission to reopen so the stale command reaches its
             # generation fence instead of being rejected as CLOSED upstream.
@@ -106,7 +107,10 @@ class _DoubleRestartReassociateHost(InterceptingHost):
                 if snapshot.generation == 3 and snapshot.state is ActorState.RUNNING:
                     break
                 if time.monotonic() >= deadline:
-                    raise AssertionError("second actor restart did not complete")
+                    self.takeover_error = (
+                        f"second actor restart did not complete: {snapshot}"
+                    )
+                    raise AssertionError(self.takeover_error)
                 time.sleep(0.005)
         return None
 

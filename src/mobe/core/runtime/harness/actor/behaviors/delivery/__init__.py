@@ -79,7 +79,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
         processes = tuple(
             cast(StreamingHarnessProcess, record.process)
             for record in self._records.values()
-            if isinstance(record.process, StreamingHarnessProcess)
+            if isinstance(record.usable_process, StreamingHarnessProcess)
         )
         correlation = self._register_call(
             command.correlation_id,
@@ -138,9 +138,9 @@ class _DeliveryBehavior(_DeliveryGateMixin):
             self._result_claim_capacity - len(self._claimed_results),
         )
         processes = tuple(
-            (harness_id, record.generation, cast(StreamingHarnessProcess, record.process))
+            (harness_id, record.run_generation, cast(StreamingHarnessProcess, record.process))
             for harness_id, record in self._records.items()
-            if isinstance(record.process, StreamingHarnessProcess)
+            if isinstance(record.usable_process, StreamingHarnessProcess)
         )
         if available <= 0 or not processes or self._closing:
             self._emit_event(HarnessResultsClaimed(
@@ -302,7 +302,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
         processes = tuple(
             cast(StreamingHarnessProcess, record.process)
             for record in self._records.values()
-            if isinstance(record.process, StreamingHarnessProcess)
+            if isinstance(record.usable_process, StreamingHarnessProcess)
         )
         correlation = self._register_call(
             command.correlation_id,
@@ -440,6 +440,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
 
 
     def _on_start_completed(self, event: HarnessProcessStarted) -> None:
+        kept = self._settle_incumbent(self._records.get(event.harness_id), event)
         tracked = self._lifecycle_ensure_io.pop(event.correlation_id, None)
         if (
             tracked is not None
@@ -494,6 +495,9 @@ class _DeliveryBehavior(_DeliveryGateMixin):
             record.starting = True
             record.completed_start = event
             return
+        if kept:
+            self._finish_start_attempt(event.harness_id, record, False, event.error)
+            return
         if event.error is not None:
             self._record_failure(
                 event.harness_id,
@@ -514,6 +518,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
         assert event.process is not None
         record.process = cast(ManagedHarnessProcess, event.process)
         record.identity = ProcessIdentity(event.pid, event.identity_marker)
+        record.process_generation = record.generation
         record.last_error = None
         record.failures = 0
         record.started_at = self._clock()
@@ -531,6 +536,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
             or record.generation != event.generation
             or record.attempt_correlation_id != event.correlation_id
             or not record.starting
+            or record.process is not None and event.correlation_id in self._lifecycle_ensure_io
         ):
             return
         record.starting = False
@@ -539,7 +545,10 @@ class _DeliveryBehavior(_DeliveryGateMixin):
             "harness start did not complete within "
             f"{self._start_timeout_seconds:g}s"
         )
-        self._record_failure(event.harness_id, record, str(error))
+        if self._keep_run(record):
+            record.last_error = str(error)
+        else:
+            self._record_failure(event.harness_id, record, str(error))
         self._finish_start_attempt(event.harness_id, record, False, error)
 
 
@@ -554,7 +563,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
                 return
             if not event.stopped:
                 fence.unstopped.append(
-                    (harness_id, generation, process, identity)
+                    (event.correlation_id, harness_id, generation, process, identity)
                 )
             self._maybe_finish_ensure_failure_fence(attempt_token)
             return
@@ -652,10 +661,10 @@ class _DeliveryBehavior(_DeliveryGateMixin):
                 record is None
                 or record.incarnation != item.incarnation
                 or record.generation != item.generation
-                or getattr(record.process, "process_token", None)
+                or getattr(record.usable_process, "process_token", None)
                 != item.process_token
                 or (
-                    isinstance(record.process, OwnedHarnessProcess)
+                    isinstance(record.usable_process, OwnedHarnessProcess)
                     and record.process.facts().session_ref != item.session_ref
                 )
             ):

@@ -613,7 +613,7 @@ def org_leave(
     yes: bool = typer.Option(False, "--yes", help="Confirm local departure."),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
-    """Leave an org on this machine and remove its local replicas."""
+    """Leave an org on this machine and permanently delete its files here."""
     services = get_services()
 
     def operation() -> JsonObject:
@@ -625,7 +625,9 @@ def org_leave(
             question=f"Leave {name!r} on this machine?",
             unconfirmed=("CONFIRMATION_REQUIRED", "Re-run with --yes to confirm this local departure."),
             describe=lambda _: (
-                f"Leave {name!r} on this machine and remove its local directory and ACL replicas. "
+                f"Leave {name!r} on this machine. This permanently deletes this organization's files "
+                "on this device and cannot be undone; copy the files you need elsewhere first. "
+                "Files on other members' devices are not affected. "
                 "An administrator can remove the remote membership separately. "
                 "After leaving, this device currently cannot rejoin this organization."
             ),

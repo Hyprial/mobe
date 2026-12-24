@@ -1746,7 +1746,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.message.observe.status",
-      "help": "Show the persisted terminal state of messages you sent.\n\nEvery persisted outcome is ``fetched`` (the recipient took it) or\n``expired`` (the holder TTL elapsed).  Holder response health remains in\n``diagnostics`` and never changes that terminal outcome.  ``pending`` means\na holder still has it and no verdict exists yet; ``unknown`` means no\nreachable holder has a record.",
+      "help": "Show the persisted terminal state of messages you sent.\n\nEvery persisted outcome is ``fetched`` (it is in the recipient's inbox;\nthis does not mean it was processed) or ``expired`` (the holder TTL\nelapsed).  For a reply into a messaging app, ``fetched`` means that\nthe app accepted it.\nHolder response health remains in ``diagnostics`` and never changes that\nterminal outcome.  ``pending`` means a holder still has it and no verdict\nexists yet; ``unknown`` means no reachable holder has a record.",
       "params": [
         {
           "opts": [
@@ -2044,7 +2044,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.message.delivery",
-      "help": "Show the persisted terminal state of messages you sent.\n\nEvery persisted outcome is ``fetched`` (the recipient took it) or\n``expired`` (the holder TTL elapsed).  Holder response health remains in\n``diagnostics`` and never changes that terminal outcome.  ``pending`` means\na holder still has it and no verdict exists yet; ``unknown`` means no\nreachable holder has a record.",
+      "help": "Show the persisted terminal state of messages you sent.\n\nEvery persisted outcome is ``fetched`` (it is in the recipient's inbox;\nthis does not mean it was processed) or ``expired`` (the holder TTL\nelapsed).  For a reply into a messaging app, ``fetched`` means that\nthe app accepted it.\nHolder response health remains in ``diagnostics`` and never changes that\nterminal outcome.  ``pending`` means a holder still has it and no verdict\nexists yet; ``unknown`` means no reachable holder has a record.",
       "params": [
         {
           "opts": [
@@ -10315,7 +10315,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.org.member.commands",
-      "help": "Leave an org on this machine and remove its local replicas.",
+      "help": "Leave an org on this machine and permanently delete its files here.",
       "params": [
         {
           "opts": [

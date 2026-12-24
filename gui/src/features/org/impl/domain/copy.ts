@@ -48,6 +48,7 @@ export const ORG_COPY = {
     configuration: '请求配置有误。',
   },
   submitted: '已提交，等待处理',
+  removalUnfinished: '移除还没有完成，对方暂时仍在组织里',
   currentOrg: '当前组织',
   setCurrent: '设为当前组织',
   switching: '切换中…',
@@ -183,7 +184,7 @@ export const ORG_COPY = {
     '双方至少共享一个允许通信的组织，才能互相通信。',
   leaveOrg: '离开组织',
   leaveImpact:
-    '只在这台电脑上离开：删除本机的组织目录与权限副本，并记为已离开；tailnet 与成员席位都不变。确认后提交，不自动重试。',
+    '退出会永久删除这台设备上的这个组织的文件，不能恢复；需要的文件请先复制到别处。其他成员设备上的文件不受影响。只在这台设备上离开并记为已离开；tailnet 与成员席位都不变。确认后提交，不自动重试。',
   leaveImpactLabel: '离开影响',
   removalImpactLabel: '断连影响',
   leaveRejoinWarning: '目前退出后不能用这台设备重新加入，请先确认',

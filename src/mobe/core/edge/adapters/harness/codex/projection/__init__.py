@@ -4,6 +4,7 @@ from .config import (
     codex_projection_body_for_model_vendor,
     codex_projection_item_matches,
     codex_projection_item_reconcilable,
+    is_codex_written_config,
     resolve_codex_p2_resume_model,
 )
 from .errors import CodexAgentHomeError
@@ -15,6 +16,7 @@ __all__ = [
     "codex_projection_body_for_model_vendor",
     "codex_projection_item_matches",
     "codex_projection_item_reconcilable",
+    "is_codex_written_config",
     "private_directory",
     "resolve_codex_p2_resume_model",
     "warn_if_unrecorded_codex_version",

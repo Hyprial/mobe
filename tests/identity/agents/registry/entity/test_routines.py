@@ -16,8 +16,179 @@ from .support import (
     add_bound_routine,
     address,
     application,
+    enable_routine_coordinator,
     enable_routines,
 )
+
+
+def test_agent_destroy_skips_registration_replaced_before_its_reservation(tmp_path, monkeypatch):
+    app = application(tmp_path)
+    enable_routine_coordinator(app, tmp_path)
+    app.handle("agent.create", {"name": "foo"})
+    agent = app.agents.require("foo")
+    add_bound_routine(app, "first", "foo")
+    original, = app.routines_bound_to_agent(agent)
+    service = app._routine_service.service
+    coordinator = app._routine_coordinator
+    begin_remove = coordinator.begin_remove
+    replacement_ids = []
+
+    def replace_before_reserve(**kwargs):
+        assert kwargs["expected_registration_id"] == original["registrationId"]
+        assert service.remove(name="first", enforce_last=False)["removed"]
+        add_bound_routine(app, "first", "foo")
+        replacement, = app.routines_bound_to_agent(agent)
+        replacement_ids.append(replacement["registrationId"])
+        return begin_remove(**kwargs)
+
+    monkeypatch.setattr(coordinator, "begin_remove", replace_before_reserve)
+    preview = app.handle("agent.destroy.preview", {"name": "foo"})
+    result = app.handle("agent.destroy", {"operationId": preview["operationId"]})
+    assert result["destroyed"] is True and result["removedRoutines"] == []
+    assert len(replacement_ids) == 1 and replacement_ids[0] != original["registrationId"]
+    assert service.status(name="first")["registrationId"] == replacement_ids[0]
+
+
+def test_destroy_completes_after_five_definite_routine_failures(tmp_path, monkeypatch):
+    from mobe.error.routine import RoutinePortError
+
+    app = application(tmp_path)
+    enable_routine_coordinator(app, tmp_path)
+    app.handle("agent.create", {"name": "foo"})
+    add_bound_routine(app, "first", "foo")
+    coordinator = app._routine_coordinator.coordinator
+    failures = []
+
+    def fail_retirement(routine):
+        failures.append(routine["registrationId"])
+        raise RuntimeError("injected routine retirement refusal")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(coordinator, "retire_coordinator", fail_retirement)
+        for _ in range(5):
+            with pytest.raises(RoutinePortError, match="injected routine retirement refusal"):
+                app._destroy_agent("foo")
+            assert app.agents.find_destroy_plan("foo")[0].step == "2"
+
+    preview = app.handle("agent.destroy.preview", {"name": "foo"})
+    result = app.handle("agent.destroy", {"operationId": preview["operationId"]})
+    assert result["destroyed"] and result["removedRoutines"] == ["first"]
+    assert len(failures) == 5 and len(set(failures)) == 1
+    assert app.agents.find_destroy_plan("foo") is None
+
+
+@pytest.mark.parametrize("fenced", [True, False], ids=["agent-deletion", "plain-removal"])
+def test_pause_failure_releases_routine_removal(tmp_path, monkeypatch, fenced):
+    from mobe.core.domain.pac.interface import render_template
+    from mobe.error.routine import RoutinePortError
+    from tests.support.identity.cell_runtime import registry_cell_runtime
+    from tests.support.pac import TIER_LAUNCHES
+
+    app = application(tmp_path)
+    enable_routine_coordinator(app, tmp_path)
+    registry_cell_runtime(app)
+    app.handle("agent.create", {"name": "foo"})
+    agent = app.agents.require("foo")
+    app.handle("agent.create", {"name": "other"})
+    add_bound_routine(app, "second", "other")
+    port = app._routine_coordinator
+    service = app._routine_service.service
+    text = render_template("selfdrive", owner=agent.uri, escalate_to="user:op", tier_launches=TIER_LAUNCHES)
+    service.add(yaml_text=text, owner="user:op")
+    row = service.status(name="selfdrive")
+    assert row["enabled"] and row["produces"] == agent.uri
+    app._restore_done.set()
+    app._cell_reconcile_barrier.open()
+    pause, wait = service.pause, port.wait
+    restored = []
+
+    def fail_once(**kwargs):
+        monkeypatch.setattr(service, "pause", pause)
+        raise OSError("transient pause failure")
+
+    def ensure(routine):
+        restored.append(routine["name"])
+        return app._ensure_added_routine_coordinator(routine)
+
+    def bounded_wait(operation_id, *, timeout):
+        return wait(operation_id, timeout=min(timeout, 3.0))
+
+    monkeypatch.setattr(service, "pause", fail_once)
+    monkeypatch.setattr(port.coordinator, "ensure_coordinator", ensure)
+    monkeypatch.setattr(port, "wait", bounded_wait)
+    if fenced:
+        with pytest.raises(RoutinePortError, match="transient pause failure"):
+            app._destroy_agent("foo")
+        assert app.agents.find_destroy_plan("foo")[0].step == "2"
+        assert restored == []
+        assert service._projection.removal_reservation("selfdrive") is None
+        assert app._destroy_agent("foo")["removedRoutines"] == ["selfdrive"]
+        assert restored == []
+    else:
+        params = {"operationId": "remove-first", "name": "selfdrive", "actor": "user:op"}
+        with pytest.raises(DaemonRequestError, match="transient pause failure"):
+            app.routine_remove(params)
+        assert restored == ["selfdrive"]
+        assert service.status(name="selfdrive")["enabled"] is True
+        assert service._projection.removal_reservation("selfdrive") is None
+        assert app.handle("routine.remove", params | {"operationId": "remove-second"})["removed"]
+
+
+def test_unknown_fresh_routine_removal_fences_another_attempt(tmp_path, monkeypatch):
+    from threading import Event
+
+    from mobe.core.domain.pac.routine.execution.service import RoutineServiceError
+    from mobe.error.routine import RoutinePortError, RoutinePortTimeout
+
+    app = application(tmp_path)
+    enable_routine_coordinator(app, tmp_path)
+    app.handle("agent.create", {"name": "foo"})
+    add_bound_routine(app, "first", "foo")
+    registration = app._routine_service.service.status(name="first")["registrationId"]
+    port = app._routine_coordinator
+    begin, wait = port.begin_remove, port.wait
+    operations = []
+    entered, release = Event(), Event()
+
+    def observe_begin(**kwargs):
+        operations.append(kwargs["operation_id"])
+        return begin(**kwargs)
+
+    def hold_retirement(_routine):
+        if len(operations) == 1:
+            raise RuntimeError("stable operation failed")
+        entered.set()
+        assert release.wait(10), "test did not release the reserved removal"
+
+    def timeout_fresh(operation_id, *, timeout):
+        if timeout and len(operations) >= 2 and operation_id == operations[1]:
+            assert entered.wait(3)
+            timeout = 0.0
+        return wait(operation_id, timeout=timeout)
+
+    monkeypatch.setattr(port, "begin_remove", observe_begin)
+    monkeypatch.setattr(port, "wait", timeout_fresh)
+    monkeypatch.setattr(port.coordinator, "retire_coordinator", hold_retirement)
+    with pytest.raises(RoutinePortError, match="stable operation failed"):
+        app._destroy_agent("foo")
+    try:
+        with pytest.raises(RoutinePortTimeout):
+            app._destroy_agent("foo")
+        with pytest.raises(RoutinePortError) as blocked:
+            app._destroy_agent("foo")
+        assert blocked.value.code == "ROUTINE_COORDINATOR_BUSY"
+        with pytest.raises(RoutineServiceError) as reserved:
+            port.coordinator.routines.reserve_remove(
+                name="first", reservation_id="other-attempt", enforce_last=False, expected_registration_id=registration,
+            )
+        assert reserved.value.code == "ROUTINE_BUSY"
+        assert len(operations) == len(set(operations)) == 3
+        assert app.agents.current("foo") is not None
+        assert app.agents.find_destroy_plan("foo")[0].step == "2"
+    finally:
+        release.set()
+    assert wait(operations[1], timeout=5.0)["removed"] is True
+    assert app._destroy_agent("foo")["destroyed"] is True
 
 
 def test_agent_create_reuse_and_restart_preserve_home_and_zero_routines(

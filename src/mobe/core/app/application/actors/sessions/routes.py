@@ -43,8 +43,10 @@ class _SessionRoutesMixin(_SessionRouteMaintenanceMixin):
     def _restore_persona_routes(self) -> None:
         """(Re)declare daemon-backed presence for every registered agent."""
 
+        planned = {(plan.name, plan.entity_token) for plan, _ in self.agents.list_destroy_plans()}
         for agent in self.agents.list():
-            self._declare_persona_route(agent.uri)
+            if (agent.actor, agent.entity_token) not in planned:
+                self._declare_persona_route(agent.uri)
 
     def _declare_persona_route(self, actor_uri: str) -> None:
         """Acquire the durable persona lease on the one physical route."""
@@ -86,7 +88,7 @@ class _SessionRoutesMixin(_SessionRouteMaintenanceMixin):
         try:
             return coordinator.call(
                 kind, actor=actor, session_ref=session_ref,
-                retirement=retirement, timeout=65.0,
+                retirement=retirement, timeout=None if kind is SessionRouteKind.RETIRE else 65.0,
             )
         except SessionRouteOverloaded as error:
             raise ipc_errors.DaemonUnavailableError(str(error)) from error
@@ -98,31 +100,12 @@ class _SessionRoutesMixin(_SessionRouteMaintenanceMixin):
         retirement = request.retirement
         if retirement is None:
             raise TypeError("session retirement requires its destroy fence")
-        reservation = self._reserve_agent_destroy(actor)
-        try:
-            current_agent = self.agents.get(actor)
-            if (
-                current_agent is None
-                or current_agent.entity_token != retirement.entity_token
-            ):
-                return reservation
-            refs = set(retirement.session_refs)
-            worker_session_ref = self._worker_session_ref(actor)
-            if worker_session_ref is not None:
-                refs.add(worker_session_ref)
-            self.agents.retire_session_refs(
-                actor,
-                retirement.entity_token,
-                tuple(sorted(refs)),
-                reason=retirement.reason,
-                destroy_attempt=reservation.reservation_token,
-            )
-        except BaseException:
-            self._release_agent_destroy_reservation(
-                reservation.reservation_token
-            )
-            raise
-        return reservation
+        read_refs = getattr(self._harnesses, "projected_worker_session_refs", None)
+        refs = read_refs() if callable(read_refs) else {}
+        held = {self._worker_session_ref(actor)}
+        for spec in self._destroy_launch_specs(self.agents.require(actor)):
+            held.update((spec.session_ref, refs.get((spec.harness, spec.name, spec.member or spec.name))))
+        return retirement.commit(tuple(sorted(ref for ref in held if ref)))
 
     @contextlib.contextmanager
     def _interactive_route_effect(self, actor: str) -> Iterator[None]:

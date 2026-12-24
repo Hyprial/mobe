@@ -55,6 +55,8 @@ src/mobe/
         storage/         replicated_spaces（原 OrgFS 存储部分）、sqlite
         transport/       zenoh、tailcat
         platform/        lark 等外部平台
+        teleport/        Agent 搬迁：核对本人设备、加密分块和收发；只依赖 runtime/ports 和 kernel，
+                         只由 app/composition 接入（架构边界 3.1、A9）
       services/          服务暴露、跨设备转发、连接建立
     app/                 composition root：组装 daemon 进程、进程生命周期、升级
   cli/                 命令行：只依赖 kernel 和 Daemon Request 契约
@@ -69,6 +71,7 @@ src/mobe/
 cli, gui ──> kernel + Daemon Request 契约
 core/edge/api ──> core/domain ──> core/runtime/ports <── core/edge/adapters
 core/domain ──> core/engine ──> kernel
+core/engine/teleport ──> core/runtime/ports
 core/app ──> 全部（唯一选择具体实现的地方）
 ```
 
@@ -78,6 +81,7 @@ core/app ──> 全部（唯一选择具体实现的地方）
 | M2 | `domain` 不 import `edge`；只依赖 `runtime` 公共面、`engine` 公共面和 `kernel` | A1、A2、A3 |
 | M3 | `runtime` 不 import `domain` 实现；Port 用到的类型由 `runtime/ports` 定义 | A1、A4 |
 | M4 | `edge/adapters` 只依赖 `runtime/ports` 与 `kernel`，不 import `domain` | A4 |
+| M4a | `edge/adapters/teleport` 只由 `core/app/composition` 引用 | A7、A9 |
 | M5 | `domain` 内 `pac` 只经 Cell 地址、`messaging` 和公开能力与 `cells` 协作 | A5 |
 | M6 | 领域数据只由所属领域读写；`edge/adapters/storage` 不解释领域数据 | A6 |
 | M7 | 具体实现只在 `core/app` 选择和组装 | A7 |
@@ -166,7 +170,7 @@ CLI 和 GUI host 目前用到 kernel 的本机 IPC、`ProcessFileLock`、`Method
 | `transport`（zenoh、presence）、`network`（路由、可达性、tailcat） | `edge/adapters/transport`；Port 定义在 `runtime/ports` | 中 |
 | `service_grants` | `domain/cells`（能力） | 高 |
 | `service_connect`、`services`、`forwarding` | `edge/services` | 中 |
-| `teleport`、`transfer` | 迁移语义归 `core/engine`，打包与传输归 `edge/adapters` | 中 |
+| `teleport`、`transfer` | 迁移语义归 `core/engine/teleport`，打包与传输归 `edge/adapters/teleport`，harness 数据的导出和落地归各 `edge/adapters/harness`，Cell 的归 `domain/cells`；`transfer` 删除。见[架构边界 3.1](architecture-boundaries-2026-12-03.md) | 高 |
 | `request_catalog`、`ipc`、`facade`、`mcp`、`path_authz` | `edge/api` | 中 |
 | `agent_templates`、`user_agent` | `domain/cells`（类型声明与数据） | 中 |
 | `application`、`composition`、`bootstrap`、`configuration`、`lifecycle`、`lifecycle_manager`、`processes`、`operations`、`upgrade`、`autoupdate`、`updates`、`status`、`actor_custody`、`hooks`、`state_persistence`、`route_registration`、`runtime`、`correlation`、`identity`、`user_key` | 以 `core/app` 为主，逐项确认后拆到所属圈 | 中 |
