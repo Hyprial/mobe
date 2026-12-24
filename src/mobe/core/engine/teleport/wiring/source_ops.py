@@ -35,6 +35,7 @@ from typing import Any
 
 import mobe.core.engine.teleport as _teleport_switch
 from mobe.core.engine.teleport.source import SourceRefusal
+from mobe.core.engine.teleport.wiring import source_proof
 from mobe.core.engine.teleport.wiring.source_proof import TerminalProof, start_command
 from mobe.kernel import HarnessLaunchSpec
 
@@ -192,7 +193,12 @@ def quiesce(
         )
 
     def prove(spec: HarnessLaunchSpec) -> dict[str, bool]:
-        return {"quiescent": spec.headless or (proof is not None and proof.wait())}
+        if spec.headless:
+            return {"quiescent": True}
+        return {
+            "quiescent": proof is not None
+            and proof.wait(source_proof.TERMINAL_QUIESCE_SECONDS)
+        }
 
     with nullcontext() if proof is None else proof.watching():
         quiescence = quiesce_agent(

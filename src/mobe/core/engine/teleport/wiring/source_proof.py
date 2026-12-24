@@ -16,7 +16,8 @@
 #   group empty.  A live program that does not lead its group is unidentified.
 # - ``*_group_has_live_members`` answers ``None`` for an unreadable table and
 #   for an empty group alike; the existence probe runs first to tell the empty
-#   group apart, and after it ``None`` means no.
+#   group apart, and after it ``None`` means no.  Both readers are asked in
+#   turn; the one whose process table this machine lacks has no answer.
 # - Known escape: a child that moved itself to another group or session is not
 #   seen.  It can outlive a yes.
 # - A lost or ended row is removed only after its program is proven ended, so a
@@ -27,7 +28,6 @@
 
 from __future__ import annotations
 
-import sys
 import time
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager, nullcontext
@@ -77,10 +77,13 @@ def _group_ended(pid: int) -> bool:
             return True
     except ProcessLivenessProbeError:
         pass
-    if sys.platform.startswith("linux"):
-        return linux_group_has_live_members(pid) is False
-    if sys.platform == "darwin":
-        return darwin_group_has_live_members(pid) is False
+    for has_live_members in (linux_group_has_live_members, darwin_group_has_live_members):
+        try:
+            live = has_live_members(pid)
+        except OSError:
+            continue
+        if live is not None:
+            return not live
     return False
 
 
@@ -273,10 +276,10 @@ class TerminalProof:
         except Exception:
             return
 
-    def wait(self) -> bool:
-        """Clear what the stop left and wait, within the budget, for the proof."""
+    def wait(self, timeout: float) -> bool:
+        """Clear what the stop left and wait, at most ``timeout`` seconds, for the proof."""
 
-        deadline = time.monotonic() + TERMINAL_QUIESCE_SECONDS
+        deadline = time.monotonic() + timeout
         while True:
             rows = self.observe()
             for row in rows or ():
