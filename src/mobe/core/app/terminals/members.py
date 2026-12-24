@@ -133,23 +133,26 @@ def member_launch_binding(app, state, spec, token):
 def shelve_member_launch(app, row, token, *, launch_binding=None):
     if not app.desired_state.shelve_terminal_launch(row, token):
         return False
+    ended = launch_resource_token(app.desired_state.load(), row)
+    Thread(target=_confirm_end, args=(app, ended), name="mobe-terminal-end", daemon=True).start()
     recovered = app._member_terminal_bindings.pop(token, None)
     if recovered is not None and recovered.session_id == row.session_ref:
         launch_binding = recovered
     if launch_binding is not None:
         app._agent_liveness.release(launch_binding.actor, expected_revision=launch_binding.revision)
-    ended = launch_resource_token(app.desired_state.load(), row)
-    Thread(target=_confirm_end, args=(app, ended), name="mobe-terminal-end", daemon=True).start()
     return True
 
 
 def _confirm_end(app, token):
-    if app.stop_event.wait(END_IS_FINAL_SECONDS):
-        return
-    try:
-        app.desired_state.confirm_terminal_end(token)
-    except Exception as error:  # noqa: BLE001 - the end stays open, so the next daemon restores the Agent
-        app._log("warn", "daemon", "member.terminal.end_not_confirmed", errorType=type(error).__name__)
+    told = False
+    while not app.stop_event.wait(END_IS_FINAL_SECONDS):
+        try:
+            app.desired_state.confirm_terminal_end(token)
+            return
+        except Exception as error:  # noqa: BLE001 - tried again until it is stored or the daemon stops
+            if not told:
+                app._log("warn", "daemon", "member.terminal.end_not_confirmed", errorType=type(error).__name__)
+            told = True
 
 
 @dataclass(slots=True, eq=False)
