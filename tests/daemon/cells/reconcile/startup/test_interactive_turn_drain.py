@@ -291,7 +291,7 @@ def test_terminal_loss_releases_drift_but_missing_observation_does_not(member_la
     replacement = connector.open_turns(world.worker.agent_id, "worker")
     assert replacement.launch_id == host.rows[0].launch_id and not replacement.complete
     assert world.member().waiting_for_restart_turn and not host.removed
-    monkeypatch.setattr("mobe.core.app.terminals.connector.process.unlisted_program_alive", lambda *_: False)
+    monkeypatch.setattr("mobe.core.app.terminals.connector.process.unlisted_program_alive", lambda *_: None)
     host.rows = ()
     wait_until(lambda: len(host.launches) == 2 and world.member_phase(ReconcileMemberPhase.READY))
     assert world.persisted_row().model == "opus"

@@ -369,7 +369,8 @@ def test_actor_confirmed_session_stays_stopped_across_ticks(rig, tmp_path, harne
         assert actor.close_runtime(3)
 
 
-def test_explicit_stop_only_addresses_its_own_live_generation(rig):
+def test_explicit_stop_only_addresses_its_own_live_generation(rig, monkeypatch):
+    monkeypatch.setattr("mobe.core.app.terminals.connector.process.unlisted_program_alive", lambda *_: None)
     _, launcher = rig.boot()
     process = launcher.start(rig.spec)
     live = rig.host.rows[0]

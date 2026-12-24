@@ -401,7 +401,6 @@ class PrivateCoreSupervisor:
             if self._closed:
                 return
             self._closed = True
-        with self._lifecycle_lock, self._state_lock:
             subscription = self._subscription
             self._subscription = None
         if subscription is not None:
@@ -426,6 +425,8 @@ class PrivateCoreSupervisor:
                 self._generation_incompatible = True
                 self._start_subscription(client)
                 return
+        if self._closed:
+            raise RuntimeError("private hc supervisor is closed")
         self._restart_runner(
             (str(executable), "server", "restart"),
             self._environment,
@@ -484,6 +485,9 @@ class PrivateCoreSupervisor:
             old.close()
         subscription, core_id = self._open_subscription(client)
         with self._state_lock:
+            if self._closed:
+                subscription.close()
+                return
             self._subscription = subscription
             self._status_core_id = core_id
             self._tracked = {item.address: item for item in subscription.snapshot.terminals}
