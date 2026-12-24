@@ -1,7 +1,7 @@
 """The authority device assembles organization roster rows from its own evidence."""
 
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import json
 
 import pytest
@@ -16,7 +16,7 @@ from tests.daemon.org.cell_actor.test_org_cell_actor import ALICE_OWNER, ALICE_U
 from tests.support.tailnet_membership import key, member
 
 from .. import test_dm_roster as dm_tests
-from ..test_member_admit_callback import BOB_UID, _create_bound_org
+from ..test_member_admit_callback import BOB_UID, CAROL_UID, _create_bound_org
 
 authority = dm_tests.authority
 
@@ -393,3 +393,115 @@ def test_a_sidecar_without_local_evidence_asks_for_an_upgrade(authority, monkeyp
         _devices(app, root)
     assert refused.value.code == "PEER_UPGRADE_REQUIRED"
     assert sent == []
+
+
+def _owned(app, root, query, owners, *, removed=()):
+    """Evidence with one device per entry, owned by the named account."""
+    evidence = _evidence(app, root, query, extra=tuple(owners), removed=removed, signing=())
+    for row in evidence["members"]:
+        row["owner"] = owners.get(row["deviceId"], row["owner"])
+    return evidence
+
+
+def _seats(content):
+    return {entry.row.device: entry.root_seat for entry in content.devices}
+
+
+def test_root_seat_follows_the_username_of_active_and_removed_devices(authority):
+    app, root, _, query = authority
+    query["grants"] = []
+    _answer(app, _owned(app, root, query, {"node-r": "bob", "node-s": "bob", "node-z": "carol"},
+                        removed=("node-r", "node-s")))
+    assert _seats(_content(app, root)) == {
+        app.node_id: "held", "node-r": "held", "node-s": "held", "node-z": "none",
+    }
+    _answer(app, _owned(app, root, query, {"node-b": "bob"}))
+    assert _seats(_content(app, root)) == {app.node_id: "held", "node-b": "held"}
+
+
+@pytest.mark.parametrize("account", ["recorded", "unrecorded"])
+def test_a_removed_person_holds_no_root_seat(authority, account):
+    app, root, _, query = authority
+    fs = app._orgfs_runtime.facade
+    name = "bob" if account == "recorded" else "dave"
+    if account == "unrecorded":
+        fs.invite(root, "user:dave", "rw")
+    query["grants"] = []
+    _answer(app, _owned(app, root, query, {"node-r": name}, removed=("node-r",)))
+    assert _seats(_content(app, root))["node-r"] == "held"
+    fs.remove_member(root, f"user:{name}")
+    assert _seats(_content(app, root))["node-r"] == "none"
+
+
+def test_a_damaged_root_record_does_not_hide_the_root_seats(authority):
+    app, root, _, query = authority
+    app._orgfs_runtime.facade.write_text(root, ORG_META_DOC, "{")
+    _answer(app, _evidence(app, root, query, extra=("node-z",)))
+    content = _content(app, root)
+    assert content.read == ()
+    assert _seats(content) == {app.node_id: "held", "node-b": "held", "node-z": "none"}
+
+
+@pytest.mark.parametrize("damage", ["unreadable", "not-ours", "uncommitted"])
+def test_a_root_directory_that_cannot_be_trusted_leaves_every_seat_unknown(authority, monkeypatch, damage):
+    app, root, _, query = authority
+    fs = app._orgfs_runtime.facade
+    read = fs.read_space_members
+
+    def damaged(space_id):
+        snapshot = read(space_id)
+        if space_id != root:
+            return snapshot
+        if damage == "unreadable":
+            raise OrgFsError("unavailable", {"spaceId": space_id})
+        if damage == "not-ours":
+            return replace(snapshot, owner="user:someone")
+        return replace(snapshot, revision="")
+
+    monkeypatch.setattr(fs, "read_space_members", damaged)
+    _answer(app, _evidence(app, root, query))
+    assert _seats(_content(app, root)) == {app.node_id: "unknown", "node-b": "unknown"}
+
+
+def test_a_root_seat_that_differs_between_the_readings_is_unknown(authority, monkeypatch):
+    app, root, _, query = authority
+    fs = app._orgfs_runtime.facade
+    read, removed = fs.read_space_members, []
+
+    def removing(space_id):
+        snapshot = read(space_id)
+        if space_id == root and not removed:
+            removed.append(True)
+            fs.remove_member(root, "user:bob")
+        return snapshot
+
+    monkeypatch.setattr(fs, "read_space_members", removing)
+    _answer(app, _evidence(app, root, query))
+    assert _seats(_content(app, root)) == {app.node_id: "held", "node-b": "unknown"}
+
+
+def test_a_leftover_uid_row_keeps_an_unmatched_username_unknown(authority):
+    app, root, _, query = authority
+    app._orgfs_runtime.facade.invite(root, f"user:{CAROL_UID}", "rw")
+    _answer(app, _evidence(app, root, query, extra=("node-z",)))
+    assert _seats(_content(app, root)) == {app.node_id: "held", "node-b": "held", "node-z": "unknown"}
+
+
+@pytest.mark.parametrize("owner", ["", " carol", "user:carol", None])
+def test_an_owner_that_is_not_a_username_is_unknown(authority, owner):
+    app, root, _, query = authority
+    _answer(app, _owned(app, root, query, {"node-z": owner}))
+    assert _seats(_content(app, root))["node-z"] == "unknown"
+
+
+def test_a_root_space_that_is_not_listed_still_yields_every_device(authority, monkeypatch):
+    app, root, _, query = authority
+    fs = app._orgfs_runtime.facade
+    listed = fs.spaces
+    monkeypatch.setattr(fs, "spaces", lambda: tuple(s for s in listed() if s.space_id != root))
+    _answer(app, _evidence(app, root, query, extra=("node-z",), removed=("node-r",)))
+    content = _content(app, root)
+    assert root not in content.read
+    assert [(e.row.device, e.row.uid, e.row.spaces) for e in content.devices] == [
+        (app.node_id, None, ()), ("node-b", None, ()), ("node-r", None, ()), ("node-z", None, ()),
+    ]

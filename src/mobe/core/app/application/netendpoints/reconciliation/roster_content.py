@@ -4,7 +4,10 @@ One row per device of one root network, the same for every requester. The
 device identity, state, signing key and ``admission`` come from the sidecar
 evidence alone and are always present. ``RosterDevice.admission`` is not part of
 the row: it is the invitation of the device's root grant, kept beside the row as
-evidence for the signer. Nothing here versions, signs, stores or sends anything.
+evidence for the signer. So is ``RosterDevice.root_seat``: "held", "none" or
+"unknown", whether the username of the device still has a seat in the root
+directory, independent of ``read``, so that a removed device and a removed
+person can be told apart. Nothing here versions, signs, stores or sends anything.
 
 ``RosterContent.read`` holds the organization spaces whose seats were fully
 proven in both readings, ``deleted`` those recorded as deleted, and
@@ -25,7 +28,7 @@ from pathlib import Path
 
 from mobe.core.runtime.ports import Scope, StorageError
 from mobe.identity import org_from_space_name
-from mobe.kernel import canonical_user_uri
+from mobe.kernel import canonical_user_uri, is_user_id_segment
 
 from ..org_admission import _read_org_meta_strict
 from .dm_roster import _Admissions, _local, _require, published_seats
@@ -54,6 +57,7 @@ class RosterRow:
 class RosterDevice:
     row: RosterRow
     admission: str | None
+    root_seat: str
 
 
 @dataclass(frozen=True)
@@ -113,6 +117,32 @@ def _network_spaces(app, fs, root: str) -> tuple[tuple[str, ...], frozenset[str]
     return tuple(sorted(candidates - deleted)), frozenset(deleted)
 
 
+def _root_directory(app, fs, root: str) -> tuple[frozenset[str], bool] | None:
+    """Principals with a root seat and whether a uid-form row remains; None if unread or not ours."""
+    try:
+        directory = fs.read_space_members(root)
+    except _SPACE_UNREADABLE:
+        return None
+    if directory.owner != canonical_user_uri(app.owner.removeprefix("user:")) or not directory.revision:
+        return None
+    active = {row.principal for row in directory.rows if row.removed_at is None}
+    older = any(is_user_id_segment(principal.removeprefix("user:")) for principal in active)
+    return frozenset(active | {directory.owner}), older
+
+
+def _root_seat(owner: object, directory: tuple[frozenset[str], bool] | None) -> str:
+    if directory is None or not isinstance(owner, str):
+        return "unknown"
+    try:
+        principal = canonical_user_uri(owner)
+    except ValueError:
+        return "unknown"
+    holders, older = directory
+    if principal in holders:
+        return "held"
+    return "unknown" if older else "none"
+
+
 def _signing_keys(rows) -> dict[str, tuple[str, str]]:
     fields = {"deviceId", "deviceUid", "publicKey"}
     _require(all(
@@ -125,7 +155,7 @@ def _signing_keys(rows) -> dict[str, tuple[str, str]]:
     return keys
 
 
-def _devices(root: str, evidence: dict, published: dict) -> tuple[RosterDevice, ...]:
+def _devices(root: str, evidence: dict, published: dict, directories: tuple) -> tuple[RosterDevice, ...]:
     members = {row["deviceId"]: row for row in evidence["members"]}
     _require(
         len(members) == len(evidence["members"])
@@ -161,7 +191,11 @@ def _devices(root: str, evidence: dict, published: dict) -> tuple[RosterDevice, 
             spaces=tuple(spaces.get(device, ())), state="active" if live else "removed",
         )
         own = device == evidence["authority"]["deviceId"]
-        result.append(RosterDevice(row, admissions.get(device) if live and not own else None))
+        seats = {_root_seat(member.get("owner"), directory) for directory in directories}
+        result.append(RosterDevice(
+            row, admissions.get(device) if live and not own else None,
+            seats.pop() if len(seats) == 1 else "unknown",
+        ))
     return tuple(result)
 
 
@@ -178,7 +212,7 @@ def _publication(app, home, root: str, space_id: str, query: dict) -> dict | Non
     return publication
 
 
-def _reading(app, home, service, target) -> tuple[dict, dict, frozenset[str]]:
+def _reading(app, home, service, target) -> tuple[dict, dict, frozenset[str], tuple | None]:
     evidence = dict(service.read_org_evidence(target))
     evidence.pop("leaseRemainingSeconds", None)
     root = target.tailnet_id
@@ -193,12 +227,14 @@ def _reading(app, home, service, target) -> tuple[dict, dict, frozenset[str]]:
         and 0 < query["tailnetRevision"] < 2**53 and evidence["revision"] == query["tailnetRevision"]
         and all(grant["decision"]["tailnetId"] == root for grant in query["grants"])
     )
-    candidates, deleted = _network_spaces(app, app._orgfs_runtime.facade, root)
+    fs = app._orgfs_runtime.facade
+    directory = _root_directory(app, fs, root)
+    candidates, deleted = _network_spaces(app, fs, root)
     published = {
         space_id: publication for space_id in candidates
         if (publication := _publication(app, home, root, space_id, query)) is not None
     }
-    return evidence, published, deleted
+    return evidence, published, deleted, directory
 
 
 def org_roster_devices(app, tailnet_id: str) -> RosterContent:
@@ -206,8 +242,8 @@ def org_roster_devices(app, tailnet_id: str) -> RosterContent:
     home = Path(app.mobe_home)
     service = app._tailnet_service
     target = service.bind(Scope(local_scope_id=tailnet_id, tailnet_id=tailnet_id, owns_network=True))
-    evidence, published, deleted = _reading(app, home, service, target)
-    again, republished, still_deleted = _reading(app, home, service, target)
+    evidence, published, deleted, directory = _reading(app, home, service, target)
+    again, republished, still_deleted, directory_again = _reading(app, home, service, target)
     _require(evidence == again)
     agreed = {
         space_id: publication for space_id, publication in published.items()
@@ -215,6 +251,6 @@ def org_roster_devices(app, tailnet_id: str) -> RosterContent:
     }
     app.__dict__.get("_unreadable_roster_spaces", set()).difference_update(agreed)
     return RosterContent(
-        _devices(tailnet_id, evidence, agreed),
+        _devices(tailnet_id, evidence, agreed, (directory, directory_again)),
         tuple(sorted(agreed)), tuple(sorted(deleted & still_deleted)),
     )
