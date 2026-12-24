@@ -175,6 +175,8 @@ func validMembershipResult(op string, data json.RawMessage) bool {
 		purpose := "body"
 		if *w.Payload == "" {
 			purpose = "receipt"
+		} else if w.Binding.SenderUID == w.Binding.RecipientUID {
+			purpose = keys.DeviceMove
 		}
 		return w.message().Valid(purpose)
 	default:

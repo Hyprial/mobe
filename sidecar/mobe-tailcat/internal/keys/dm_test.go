@@ -315,3 +315,105 @@ func TestDMRejectsMalformedAuthenticatedPlaintext(t *testing.T) {
 		}
 	}
 }
+
+func deviceMoveMessage() DMMessage {
+	msg := dmMessage(bytes.Repeat([]byte{9}, 32))
+	msg.Binding.RecipientUID = msg.Binding.SenderUID
+	msg.Binding.MessageID, msg.Binding.ConversationID = "operation-1", "operation-1"
+	return msg
+}
+
+func TestDMDeviceMoveRoundTrip(t *testing.T) {
+	a, b := dmKeys(1), dmKeys(3)
+	want := deviceMoveMessage()
+	out, in := dmContext(a, b, "b", DeviceMove), dmContext(b, a, "a", DeviceMove)
+	box, err := a.SealDM("a", out, want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.OpenDM("b", in, box)
+	if err != nil || got != want {
+		t.Fatal("key message changed", err)
+	}
+	reject := func(name string, self Material, device string, c DMContext) {
+		t.Helper()
+		if got, err := self.OpenDM(device, c, box); err == nil || got != (DMMessage{}) {
+			t.Error("accepted", name)
+		}
+	}
+	other := dmKeys(5)
+	reject("reflection", a, "a", out)
+	reject("another device", other, "c", dmContext(other, a, "a", DeviceMove))
+	for _, purpose := range []string{"body", "receipt"} {
+		c := in
+		c.Purpose = purpose
+		reject(purpose, b, "b", c)
+	}
+	stale := in
+	stale.Revision = "r0"
+	reject("another roster", b, "b", stale)
+}
+
+func TestDMDeviceMoveRejects(t *testing.T) {
+	a, b := dmKeys(1), dmKeys(3)
+	for name, edit := range map[string]func(*DMMessage){
+		"two users":         func(m *DMMessage) { m.Binding.RecipientUID = "u.b" },
+		"no operation":      func(m *DMMessage) { m.Binding.MessageID, m.Binding.ConversationID = "", "" },
+		"two operations":    func(m *DMMessage) { m.Binding.ConversationID = "operation-2" },
+		"another recipient": func(m *DMMessage) { m.Binding.RecipientDeviceID = "c" },
+		"another sender":    func(m *DMMessage) { m.Binding.SenderDeviceID = "c" },
+		"empty payload":     func(m *DMMessage) { m.Payload = "" },
+		"digest of another": func(m *DMMessage) { m.Binding.Digest = strings.Repeat("a", 64) },
+		"short payload": func(m *DMMessage) {
+			short := dmMessage(make([]byte, 31))
+			m.Payload, m.Binding.Digest = short.Payload, short.Binding.Digest
+		},
+		"payload is a body": func(m *DMMessage) {
+			long := dmMessage(make([]byte, 33))
+			m.Payload, m.Binding.Digest = long.Payload, long.Binding.Digest
+		},
+	} {
+		msg := deviceMoveMessage()
+		edit(&msg)
+		if box, err := a.SealDM("a", dmContext(a, b, "b", DeviceMove), msg); err == nil || box != "" {
+			t.Error("sealed", name)
+		}
+	}
+}
+
+func TestDMOldPurposesStillNeedTwoUsers(t *testing.T) {
+	a, b := dmKeys(1), dmKeys(3)
+	body := deviceMoveMessage()
+	if box, err := a.SealDM("a", dmContext(a, b, "b", "body"), body); err == nil || box != "" {
+		t.Error("body between devices of one user")
+	}
+	receipt := body
+	receipt.Payload = ""
+	if box, err := b.SealDM("b", dmContext(b, a, "a", "receipt"), receipt); err == nil || box != "" {
+		t.Error("receipt between devices of one user")
+	}
+	for purpose, msg := range map[string]DMMessage{"body": body, "receipt": receipt} {
+		if msg.Valid(purpose) {
+			t.Error("valid", purpose)
+		}
+		self, peer, from, to := a, b, "a", "b"
+		if purpose == "receipt" {
+			self, peer, from, to = b, a, "b", "a"
+		}
+		c := dmContext(self, peer, to, purpose)
+		salt := make([]byte, dmSaltSize)
+		aead, err := self.dmAEAD(from, c, salt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plain := msg.Binding.encode()
+		if purpose == "body" {
+			plain = append(plain, bytes.Repeat([]byte{9}, 32)...)
+		}
+		ct := aead.Seal(salt, nil, plain, c.aad(from, false))
+		got, err := peer.OpenDM(to, dmContext(peer, self, from, purpose), base64.RawURLEncoding.EncodeToString(ct))
+		if err == nil || got != (DMMessage{}) {
+			t.Error("opened", purpose, "between devices of one user")
+		}
+	}
+}

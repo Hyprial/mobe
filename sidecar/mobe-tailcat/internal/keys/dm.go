@@ -1,4 +1,5 @@
 // The v8 local DM contract, framing and independent vectors are in contract/sidecar-tailcat/dm-seal.md.
+// DeviceMove carries one 32-byte key between two devices of the same user. The other purposes still need two users.
 package keys
 
 import (
@@ -22,6 +23,9 @@ const (
 	maxDMBody  = 720 * 1024
 	maxDMBox   = 1000000
 	dmSaltSize = 32
+
+	DeviceMove    = "device-move"
+	deviceMoveKey = 32
 )
 
 var errDM = errors.New("invalid direct message")
@@ -64,7 +68,7 @@ func dmID(s string) bool {
 
 func (c DMContext) Valid() bool {
 	if !dmID(c.TailnetID) || !dmID(c.SpaceID) || !dmID(c.Revision) || !dmID(c.PeerDeviceID) ||
-		c.TailnetRevision == 0 || c.TailnetRevision > uint64(maxSafeJSONInt) || (c.Purpose != "body" && c.Purpose != "receipt") {
+		c.TailnetRevision == 0 || c.TailnetRevision > uint64(maxSafeJSONInt) || (c.Purpose != "body" && c.Purpose != "receipt" && c.Purpose != DeviceMove) {
 		return false
 	}
 	return validDeviceKeys(c.SelfMasterPublic, c.SelfServerPublic, c.PeerMasterPublic, c.PeerServerPublic)
@@ -99,7 +103,7 @@ func (b DMBinding) valid(purpose string, body []byte) bool {
 	uid := func(s string) bool {
 		return dmID(s) && strings.HasPrefix(s, "u.") && len(s) > 2 && strings.TrimSpace(s[2:]) == s[2:]
 	}
-	if !uid(b.SenderUID) || !uid(b.RecipientUID) || b.SenderUID == b.RecipientUID ||
+	if !uid(b.SenderUID) || !uid(b.RecipientUID) || (b.SenderUID == b.RecipientUID) != (purpose == DeviceMove) ||
 		!dmID(b.SenderDeviceID) || !dmID(b.RecipientDeviceID) || b.SenderDeviceID == b.RecipientDeviceID ||
 		!dmID(b.MessageID) || !dmID(b.ConversationID) || len(b.Digest) != sha256.Size*2 {
 		return false
@@ -109,8 +113,13 @@ func (b DMBinding) valid(purpose string, body []byte) bool {
 		return len(body) == 0 && err == nil && b.Digest == strings.ToLower(b.Digest)
 	}
 	digest := sha256.Sum256(body)
-	return purpose == "body" &&
-		len(body) > 0 && len(body) <= maxDMBody && b.Digest == hex.EncodeToString(digest[:])
+	if b.Digest != hex.EncodeToString(digest[:]) {
+		return false
+	}
+	if purpose == DeviceMove {
+		return len(body) == deviceMoveKey && b.ConversationID == b.MessageID
+	}
+	return purpose == "body" && len(body) > 0 && len(body) <= maxDMBody
 }
 
 func (b DMBinding) matches(from, to, purpose string) bool {

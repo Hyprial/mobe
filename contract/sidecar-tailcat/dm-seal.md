@@ -26,6 +26,7 @@ match the roster. It must verify opened bindings before acting on them.
 | --- | --- | --- | --- |
 | `body` | Original sender | Original recipient | Exact body bytes |
 | `receipt` | Original recipient | Original sender | Empty |
+| `device-move` | Source device | Target device | One 32-byte key |
 
 The recipient seals a receipt only after durable acceptance. It repeats the
 original binding unchanged, including the sender's conversation ID and the
@@ -33,6 +34,19 @@ body digest. The sender compares every field with the outstanding delivery.
 Authentication alone does not establish freshness or prevent replay. The
 daemon owns duplicate suppression and delivery state. A bare transport ACK
 cannot settle a direct message.
+
+`device-move` hands the content key of one Agent move to another device of the
+same user. Both UIDs are therefore equal, while `body` and `receipt` still
+require two different UIDs. `messageId` and `conversationId` both hold the
+operation ID of the move. The payload is exactly 32 bytes and `digest` covers
+it. The daemon takes the target from its own rows of a fresh roster and the
+target does the same for the source. The daemon refuses an operation ID that
+was used before.
+
+A sidecar that knows this purpose lists `device-move-v1` in
+`hello.capabilities`. The daemon checks that before it writes the command and
+otherwise reports `PEER_UPGRADE_REQUIRED`. A sidecar without the purpose
+rejects the command with `BAD_REQUEST`, the same code as other invalid input.
 
 ## Frames
 
@@ -46,7 +60,7 @@ fields. Common `params` are as follows.
 | `tailnetId`, `spaceId` | Root network and selected organization space |
 | `revision` | Opaque string identifying the exact roster snapshot |
 | `tailnetRevision` | JSON integer in 1..9007199254740991 |
-| `purpose` | `body` or `receipt` |
+| `purpose` | `body`, `receipt` or `device-move` |
 | `peerDeviceId` | The other device for this operation |
 | `selfMasterPublic`, `selfServerPublic` | Local roster row |
 | `peerMasterPublic`, `peerServerPublic` | Other roster row |
@@ -60,12 +74,13 @@ Binary strings use canonical unpadded base64url, without whitespace.
   `data` contains only `ciphertext`.
 * `dm-open` additionally requires only `ciphertext`. Its result `data`
   contains only the authenticated `binding` and `payload`.
-* `binding` contains exactly `senderUid`, `recipientUid` (distinct
-  `u.<sub>` strings), `senderDeviceId`, `recipientDeviceId` (distinct),
+* `binding` contains exactly `senderUid`, `recipientUid` (`u.<sub>` strings,
+  equal for `device-move` and distinct otherwise), `senderDeviceId`, `recipientDeviceId` (distinct),
   `messageId`, `conversationId`, and `digest` (64 lowercase hex digits).
 * Body `payload` decodes to 1–737280 bytes. The sidecar verifies SHA-256
   of those bytes against `digest` on both seal and open. Receipt `payload`
-  is always the JSON string `""`. Limit `ciphertext` to 1000000 characters.
+  is always the JSON string `""`. A `device-move` payload decodes to exactly
+  32 bytes and follows the same digest rule as a body. Limit `ciphertext` to 1000000 characters.
 
 A successful event contains exactly `v` (8), `event` (`membership-result`),
 `requestId`, `op` and `data`. Both identifiers echo the request. On failure
@@ -84,8 +99,8 @@ secrecy after both private keys of an endpoint are compromised.
 1. Compute `ikm = X25519(selfMasterPrivate, peerMasterPublic) || X25519(selfServerPrivate, peerServerPublic)`.
    Each term is 32 bytes. Reject all-zero shared secrets.
 2. Generate a fresh random 32-byte salt. Derive 32 bytes with HKDF-SHA256
-   using `ikm`, salt and the exact UTF-8 info `mobe-tailcat/dm/v1/body` or
-   `mobe-tailcat/dm/v1/receipt`. Never try the other purpose on failure.
+   using `ikm`, salt and the exact UTF-8 info `mobe-tailcat/dm/v1/` followed
+   by the purpose. Never try another purpose on failure.
 3. Encode each string as a four-byte unsigned big-endian byte count followed
    by its UTF-8 bytes. GCM associated data starts with the concatenation
    of `tailnetId`, `spaceId`, `revision` and canonical decimal

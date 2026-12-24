@@ -1,6 +1,9 @@
 package proto
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"slices"
 	"strings"
 	"testing"
@@ -202,4 +205,36 @@ func TestDMStdioOnly(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestDMDeviceMoveFrames(t *testing.T) {
+	key := func(s string) string { return "nodekey:" + strings.Repeat(s, 32) }
+	digest := sha256.Sum256(make([]byte, 32))
+	frame := func(purpose, recipient string) string {
+		return vFrame(`"op":"dm-seal","requestId":"s","params":{"tailnetId":"tn","spaceId":"org","revision":"r1","tailnetRevision":1,"purpose":"` + purpose +
+			`","peerDeviceId":"b","selfMasterPublic":"` + key("11") + `","selfServerPublic":"` + key("22") + `","peerMasterPublic":"` + key("33") + `","peerServerPublic":"` + key("44") + `",` + deviceMoveData(recipient, digest) + "}")
+	}
+	event := func(recipient string) string {
+		return vFrame(`"event":"membership-result","requestId":"r","op":"dm-open","data":{` + deviceMoveData(recipient, digest) + "}")
+	}
+	if _, err := ParseCommand([]byte(frame("device-move", "u.a"))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseEvent([]byte(event("u.a"))); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{frame("device-move", "u.b"), frame("body", "u.a"), frame("receipt", "u.a"), frame("device-moved", "u.a")} {
+		if _, err := ParseCommand([]byte(bad)); err == nil {
+			t.Error("accepted", bad)
+		}
+	}
+	oneUser := strings.Replace(event("u.a"), `"conversationId":"op"`, `"conversationId":"other"`, 1)
+	if _, err := ParseEvent([]byte(oneUser)); err == nil || oneUser == event("u.a") {
+		t.Error("accepted a body between devices of one user")
+	}
+}
+
+func deviceMoveData(recipient string, digest [32]byte) string {
+	return `"binding":{"senderUid":"u.a","recipientUid":"` + recipient + `","senderDeviceId":"a","recipientDeviceId":"b","messageId":"op","conversationId":"op","digest":"` +
+		hex.EncodeToString(digest[:]) + `"},"payload":"` + base64.RawURLEncoding.EncodeToString(make([]byte, 32)) + `"`
 }

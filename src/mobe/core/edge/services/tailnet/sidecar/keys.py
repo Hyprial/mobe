@@ -1,6 +1,8 @@
 # Decision record (tailnet-module-unification slice 1, 2026-12-12):
 # - Read-only device key port for the unified tailnet service: reads existing
 #   DeviceRecord and Tailcat address without writing records or invoking genkey.
+# - The two move-key operations fix the purpose here, so their caller can hand one content key to another device of
+#   the same user and cannot send a message with them.
 """Local public identity, network address and device operations."""
 
 from __future__ import annotations
@@ -78,6 +80,12 @@ class DeviceKeys:
 
     def dm_open(self, params: Mapping[str, Any], *, deadline: float | None = None) -> dict[str, Any]:
         return self._rpc.request("dm-open", params, deadline=deadline)
+
+    def seal_move_key(self, params: Mapping[str, Any], *, deadline: float | None = None) -> dict[str, Any]:
+        return self._rpc.request("dm-seal", {**params, "purpose": "device-move"}, deadline=deadline)
+
+    def open_move_key(self, params: Mapping[str, Any], *, deadline: float | None = None) -> dict[str, Any]:
+        return self._rpc.request("dm-open", {**params, "purpose": "device-move"}, deadline=deadline)
 
 
 __all__ = ["DeviceKeyReader", "DeviceKeys", "NetworkIdentity"]

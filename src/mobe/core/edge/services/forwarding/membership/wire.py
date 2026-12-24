@@ -38,6 +38,7 @@ from ..replies import ReplyWaiter
 PREVIEW_OPERATIONS = frozenset({
     "invite-preview-v1", "invite-confirm-v1", "invite-project-v1", "invite-invalidate-v1",
 })
+DEVICE_MOVE = "device-move"
 LOCAL_ROSTER_OPS = frozenset({'org-roster-evidence', 'org-roster-seal', 'org-roster-open'})
 OPERATIONS = PREVIEW_OPERATIONS | LOCAL_ROSTER_OPS | frozenset({
     "membership-init", "roster-fetch", "member-announce", "member-revoke",
@@ -269,6 +270,8 @@ class MembershipWireMixin:
             raise SidecarCapabilityMissing('Local roster operations unavailable.', code='PEER_UPGRADE_REQUIRED')
         if op not in OPERATIONS or not isinstance(params, Mapping):
             raise ForwardingSidecarError("Invalid membership command.", code="BAD_REQUEST")
+        if params.get("purpose") == DEVICE_MOVE and getattr(self, "_device_move_capable", False) is not True:
+            raise SidecarCapabilityMissing("This sidecar cannot move Agents.", code="PEER_UPGRADE_REQUIRED")
         request_id = uuid.uuid4().hex
         request = {"v": FORWARD_PROTOCOL_VERSION, "op": op,
                    "requestId": request_id, "params": dict(params)}
