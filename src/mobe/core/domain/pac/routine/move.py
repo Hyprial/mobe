@@ -6,7 +6,8 @@ checked for names that are taken. The step that registers the
 agent adds the routines.
 
 The service has no way to take over what already happened: runs in progress, cycles,
-outcomes and the next time stay behind. A routine starts its schedule anew.
+outcomes and the next time stay behind, and ``check`` names the routines that have any.
+A routine starts its schedule anew.
 
 Whether a routine is enabled is sent as it is stored at that moment. A caller that
 paused the routines first has to remember which ones it paused.
@@ -29,6 +30,7 @@ if TYPE_CHECKING:
     from .execution.service import RoutineService
 
 LANDED_ROUTINES = "state/arrived/routines.json"
+_HISTORY = ("outcomes", "inFlight", "scheduleEvents")
 
 
 class RoutineMovePart:
@@ -43,8 +45,12 @@ class RoutineMovePart:
         except MoveError as error:
             return (Problem(str(error)),)
         others = [self._service.export(name=item["name"]) for item in self._service.list()["routines"] if item["name"] not in own]
-        return tuple(Problem(f"Routine {row['name']} stays and names {address}, which will not answer here any more", blocks=False)
-                     for row in others if rewritten_routine(row["yaml"], {address: "moved"}.get) != row["yaml"])
+        problems = [Problem(f"Routine {row['name']} stays and names {address}, which will not answer here any more", blocks=False)
+                    for row in others if rewritten_routine(row["yaml"], {address: "moved"}.get) != row["yaml"]]
+        past = [name for name in own if any(map(self._service.status(name=name).get, _HISTORY))]
+        if past:
+            problems.append(Problem(f"Not carried: the history of the routines {', '.join(past)}", blocks=False))
+        return tuple(problems)
 
     def owns(self, cell: MovingCell) -> tuple[Owned, ...]:
         return (Owned(LANDED_ROUTINES, Fate.STAYS),) if (cell.home / LANDED_ROUTINES).is_file() else ()
@@ -63,7 +69,7 @@ class RoutineMovePart:
             rows = [{"name": row["name"], "enabled": row["enabled"], "owner": addresses.get(row["owner"], row["owner"]),
                      "yaml": rewritten_routine(row["yaml"], addresses.get)} for row in json.loads(place.read_bytes())]
         except (ValueError, KeyError, TypeError) as error:
-            raise MoveError(f"The routines cannot be used here: {error!r}") from error
+            raise MoveError(f"The routines cannot be used here: {error}") from error
         taken = {row["name"] for row in rows} & {item["name"] for item in self._service.list()["routines"]}
         if taken:
             self.undo(cell)
