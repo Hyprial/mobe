@@ -213,6 +213,30 @@ def test_stop_then_start_never_leaves_two_processes(fleet) -> None:
     assert held.launcher.live("a") == 1
 
 
+@pytest.mark.parametrize("kind", ["start", "restore"])
+def test_a_start_the_full_io_port_refuses_is_settled(fleet, kind) -> None:
+    rows = {("pi", name, None): "running" for name in "ab"}
+    held = fleet(_Launcher(), desired_state=_StubDesiredState(set(), rows))
+    held.register("a", "b")
+    port, slots = held.facade._actor._io, 0
+    while port._start_slots.acquire(blocking=False):
+        slots += 1
+    try:
+        if kind == "restore":
+            held.release("a", "b")
+            assert held.summary() == (2, 0, 2, 0)
+        else:
+            with pytest.raises(RuntimeError, match="overloaded"):
+                held.facade.start(_spec("a"))
+        assert not held.row("a").get("starting")
+    finally:
+        port._start_slots.release(slots)
+    assert not held.launcher.calls
+
+    assert held.facade.start(_spec("a"))
+    assert (held.launcher.calls["a"], held.launcher.live("a")) == (1, 1)
+
+
 def test_a_decision_during_a_user_start_starts_nothing(fleet) -> None:
     held = fleet(_Launcher("a"))
     held.register("a")

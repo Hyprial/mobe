@@ -141,7 +141,7 @@ class _ProcessEventsBehavior:
             replace=replace,
             begun=begun,
         )
-        if correlation_id not in self._start_inflight and record.restore_batch is None:
+        if correlation_id not in self._start_inflight:
             record.explicit_correlation_id = None
             self._on_start_completed(HarnessProcessStarted(
                 correlation_id, generation, scheduled_version, key, None,
