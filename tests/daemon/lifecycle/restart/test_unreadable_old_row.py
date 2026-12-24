@@ -1,8 +1,9 @@
 """One unfinished lifecycle row of an old release must not stop the lifecycle work of every other Agent.
 
 Releases 0.5.1 to 0.5.5.3.4 wrote ``executionRuntime`` into the row of a start in a virtual machine. Such a row is
-refused when it is read. The row here has the keys and the order those releases wrote; no start succeeded, so there is
-no saved harness row beside it. The daemon is the real application with its real lifecycle coordinator and journal
+refused when it is read. mobe does not read the data folder of those releases, so no user has this row from them: it
+only stands for a row that cannot be read. It has the keys and the order those releases wrote; no start succeeded, so
+there is no saved harness row beside it. The daemon is the real application with its real lifecycle coordinator and journal
 port; only the network, the inbox and the program are stand-ins.
 """
 
