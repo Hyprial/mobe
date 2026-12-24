@@ -206,7 +206,7 @@ def _replica_activation(tmp_path, *, accept, failure, write_failure=None):
             )
 
         yield SimpleNamespace(
-            app=app, activate=activate, opened=opened, addresses=addresses,
+            app=app, activate=activate, opened=opened, addresses=addresses, org=created["org"],
             published=lambda: read_request_mailbox_ref(fs, root),
         )
     finally:
@@ -330,8 +330,10 @@ def test_replica_activation_with_the_switch_off_survives_a_refused_address_write
     with _replica_activation(
         tmp_path, accept=False, failure=None, write_failure=OrgRegistryUnavailable("server-error"),
     ) as state:
+        state.app._public_addresses = dict.fromkeys([state.org], (None, 0.0, True))
         assert state.activate() is True
         assert state.published() == (ISSUER, "new-mailbox")
+        assert state.app._public_addresses == {}
 
 
 @pytest.mark.parametrize(
