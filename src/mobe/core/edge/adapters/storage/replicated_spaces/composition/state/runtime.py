@@ -68,6 +68,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores 
     ScanEntry,
     StateStoreRegistry,
     classify_spaces,
+    unfinished_join_message,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.sync import StateLifecycle, _JoinLock, _join_incomplete
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding import RuntimeBinding, WindowTimer
@@ -753,12 +754,7 @@ class OrgFsRuntime(
             if reason == "kept-join-incomplete":
                 details = {**details, "message": "local data was kept. Restore the catalog or join from an online holder"}
             elif reason == "join-incomplete":
-                details = {**details, "message": (
-                    "local data was kept, but an unfinished join was found, so the space was not opened. Join again: while "
-                    f"another member is online, run `mobe org fs space join {space_id}`; a current member needs no new "
-                    "invitation. Only as a last resort, when no other member can come online: stop the daemon, back up the "
-                    f"directory orgfs/spaces/{space_id}, and delete only the file join.pending in it"
-                )}
+                details = {**details, "message": unfinished_join_message(path, self.author)}
             self.facade.refuse_space(space_id, ipc_errors.ORGFS_CONTENT_PENDING, details)
             self._log("warn", "orgfs.space.kept-join-refused", spaceId=space_id, detail=str(exc))
             return

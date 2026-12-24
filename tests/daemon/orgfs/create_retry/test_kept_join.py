@@ -14,6 +14,7 @@ import pytest
 
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.runtime import OrgFsRuntime
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import UNFINISHED_JOIN_GUIDE
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.registry import DocRegistry
 from mobe.core.edge.adapters.storage.replicated_spaces.state import Batch, FileStateStore, has_document_payload
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import document_authors, row_author
@@ -301,7 +302,7 @@ def test_process_kill_mid_pull_with_only_remote_rows_is_discarded(tmp_path):
         peers.close()
 
 
-def _refused_with_local_data(peer, sid, before):
+def _refused_with_local_data(peer, sid, before, *, opens_without_marker=True, joinable=True):
     path = space_path(peer.state_dir, sid)
     assert sid not in {info.space_id for info in peer.fs.spaces()}
     with pytest.raises(OrgFsError) as refused:
@@ -309,10 +310,17 @@ def _refused_with_local_data(peer, sid, before):
     assert refused.value.code == "content-pending"
     assert refused.value.details["reason"] == "kept-join-incomplete"
     assert "local data was kept" in refused.value.message
-    assert f"mobe org fs space join {sid}" in refused.value.message
+    assert (f"mobe org fs space join {sid}" in refused.value.message) is joinable
     message = refused.value.message
-    assert message.index("Join again") < message.index("last resort") < message.index("back up")
-    assert message.index("back up") < message.index("delete only the file join.pending")
+    assert "join.pending" not in message
+    assert "orgfs/spaces" not in message
+    assert (UNFINISHED_JOIN_GUIDE in message) is opens_without_marker
+    if not opens_without_marker:
+        assert snapshot(path) == before
+        return
+    assert message.index("Join again") < message.index("last resort") < message.index(UNFINISHED_JOIN_GUIDE)
+    guide = Path(__file__).parents[4] / UNFINISHED_JOIN_GUIDE
+    assert "join.pending" in guide.read_text(encoding="utf-8")
     assert snapshot(path) == before
 
 
@@ -698,7 +706,7 @@ def test_old_join_marker_preserves_local_writes(tmp_path, joined, monkeypatch, k
     with monkeypatch.context() as fault:
         fault.setattr(Path, "read_bytes", unreadable)
         writer.open()
-    _refused_with_local_data(writer, sid, before)
+    _refused_with_local_data(writer, sid, before, opens_without_marker=kind != "unreadable-tree")
     with pytest.raises(OrgFsError) as offline:
         writer.fs.join(sid)
     assert offline.value.code == "no-holder-online"
@@ -790,3 +798,61 @@ def test_marked_replica_opens_without_other_members_after_the_marker_is_deleted(
         a.sync(sid).sync_from(b.node_id)
         assert a.fs.read_text(sid, "only-here.md")[0] == "only copy"
     eventually(synced)
+
+
+@pytest.mark.parametrize("lost", ["tree-missing", "tree-older", "space-file", "catalog", "owner", "admission", "tree-corrupt"])
+def test_marked_replica_with_a_damaged_catalog_is_kept_without_the_last_resort(joined, tmp_path, lost):
+    a, b, sid = joined
+    path = space_path(b.state_dir, sid)
+    b.fs.remove(sid, "local.md", permanent=True)
+    b.close()
+    older = tmp_path / "older"
+    older.mkdir()
+    for file in path.glob("tree.*"):
+        shutil.copy2(file, older)
+    b.open()
+    b.fs.write_text(sid, "only-here.md", "only copy")
+    a.close()
+    b.close()
+    if lost in ("tree-missing", "tree-older", "catalog"):
+        for file in path.glob("tree.*"):
+            file.unlink()
+    if lost == "tree-older":
+        for file in older.iterdir():
+            shutil.copy2(file, path)
+    if lost in ("space-file", "catalog"):
+        (path / "space.json").unlink()
+    if lost == "catalog":
+        shutil.rmtree(path / "docs")
+    if lost == "owner":
+        for file in path.glob("meta.*"):
+            file.unlink()
+    if lost == "admission":
+        (path / "admission.json").write_bytes(b"not a record")
+    if lost == "tree-corrupt":
+        (path / "tree.delta").write_bytes(b"not a tree")
+    (path / "join.pending").write_text("{}")
+    before = snapshot(path)
+    joinable = lost in ("tree-missing", "tree-older", "owner")
+    expected = {"opens_without_marker": lost == "tree-older", "joinable": joinable}
+    b.open()
+    _refused_with_local_data(b, sid, before, **expected)
+    b.reopen()
+    _refused_with_local_data(b, sid, before, **expected)
+    documents = {name for name in before if name.startswith("docs/")}
+    if lost == "tree-older":
+        b.close()
+        (path / "join.pending").unlink()
+        b.open()
+        assert b.fs.read_text(sid, "from-a.md")[0] == "A"
+    elif expected["joinable"]:
+        a.open()
+        b.fs.join(sid)
+        assert eventually(lambda: b.fs.read_text(sid, "from-a.md")[0]) == "A"
+        assert not (path / "join.pending").exists()
+    else:
+        a.open()
+        with pytest.raises(OrgFsError):
+            b.fs.join(sid)
+        assert snapshot(path) == before
+    assert documents <= set(snapshot(path))
