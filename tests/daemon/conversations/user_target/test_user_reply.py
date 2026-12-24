@@ -8,6 +8,11 @@ never-fetched control row (ALPHA to BETA) and never for the acked reply
 (item 10b).  A pass whose acknowledgement failed reports itself failed for
 the recorder's backoff, so the retry test drives passes itself instead of
 ``settle`` (item 5).
+
+The entry of a cell answers for its Agent in every conversation (ruling of
+2026-12-25).  An answer always goes to one message that was sent to this Agent
+and is not processed yet; it goes only to the original sender or the original
+group; the Agents in a terminal already had this scope.
 """
 
 from __future__ import annotations
@@ -234,6 +239,8 @@ def test_a_message_from_the_owner_to_the_owner_is_recorded_and_acked(
 
 REMOTE_USER = "user:u.ou_" + "c" * 32
 REMOTE_DEVICE = "d." + "d" * 32
+OTHER_USER = "user:u.ou_" + "e" * 32
+OTHER_DEVICE = "d." + "f" * 32
 
 
 @pytest.mark.parametrize("late", [False, True])
@@ -268,7 +275,7 @@ def test_remote_user_reply_returns_to_question_device(golden_daemon, monkeypatch
     assert network.delivered.count(expected) == 1
 
 @pytest.mark.parametrize("replacement", [False, True])
-def test_cell_entry_replies_as_agent_only_in_the_active_conversation(
+def test_cell_entry_answers_each_unprocessed_message_of_its_agent(
     golden_daemon, monkeypatch, replacement,
 ):
     from dataclasses import replace
@@ -290,7 +297,7 @@ def test_cell_entry_replies_as_agent_only_in_the_active_conversation(
     monkeypatch.setattr(app, "_cell_actor_registry", registry, raising=False)
     members = {
         name: bring_member_online(
-            app, "alpha", f"ref-{name}", harness="pi", member=name, headless=True, create=False,
+            app, "alpha", f"ref-{name}", harness="pi", member=name, create=False,
         )
         for name in ("first", "second")
     }
@@ -316,44 +323,40 @@ def test_cell_entry_replies_as_agent_only_in_the_active_conversation(
     ):
         assert app._inbox.receive(item).accepted
 
-    active = {"first": (question_id,), "second": ()}
-
-    def deliveries(cell, member, ref):
-        assert (cell, ref) == (agent.cell_id, f"ref-{member}")
-        return active[member]
-
-    monkeypatch.setattr(app._harnesses, "active_delivery_ids", deliveries, raising=False)
-    monkeypatch.setattr(app._harnesses, "pending_result_delivery_ids", lambda: frozenset({question_id}), raising=False)
     entry = "first"
     refuse("second", question_id)
     with pytest.raises(DaemonRequestError) as superseded:
         _reply(app, question_id)
     assert superseded.value.code == ipc_errors.MESSAGE_REPLY_UNAVAILABLE
     if replacement:
-        def switch_entry(*args):
+        pending = app._inbox.pending_messages
+
+        def found_then_switched(key, **options):
             nonlocal current
-            current = replace(current, entry_member="second", revision=2, effective_revision=2)
-            return deliveries(*args)
+            rows = pending(key, **options)
+            if key == ALPHA:
+                current = replace(current, entry_member="second", revision=2, effective_revision=2)
+            return rows
 
         with monkeypatch.context() as scope:
-            scope.setattr(app._harnesses, "active_delivery_ids", switch_entry)
+            scope.setattr(app._inbox, "pending_messages", found_then_switched)
             refuse("first", question_id)
+        assert current.entry_member == "second"
         entry = "second"
-        refuse("second", question_id)
         followup = operator_send(app, ALPHA, "followup", sender=BOUND_TARGET)["messageId"]
-        active["second"] = (followup,)
         refuse("first", question_id)
         assert reply("second", followup)["acknowledged"]
         assert followup not in {item.message_id for item in app._inbox.pending_messages(ALPHA)}
 
     later = operator_send(app, ALPHA, "later", sender=BOUND_TARGET)["messageId"]
-    for other in ("different", "foreign", "peer", later):
-        refuse(entry, other)
-    assert app._consumer_read_keys(members[entry]) == (members[entry],)
+    refuse(entry, "foreign")
+    processed = operator_send(app, ALPHA, "processed", sender=BOUND_TARGET)["messageId"]
+    assert app._inbox.ack(ALPHA, processed).acknowledged
+    refuse(entry, processed)
+    assert app._consumer_read_keys(members[entry]) == (members[entry], ALPHA)
     assert {m.message_id for m in app._inbox.pending_messages(ALPHA)} >= {question_id, "different", "peer"}
     answer = reply(entry, question_id)
     assert answer["replied"] and answer["acknowledged"]
-    active[entry] = ()
     assert reply(entry, question_id)["replyMessageId"] == answer["replyMessageId"]
     conflict = app.handle("message.reply", {
         "from": members[entry], "sessionRef": f"ref-{entry}",
@@ -364,11 +367,20 @@ def test_cell_entry_replies_as_agent_only_in_the_active_conversation(
              if item.message_id == answer["replyMessageId"])
     assert (sent.sender, sent.recipient, sent.conversation_id) == (ALPHA, BOUND_TARGET, original.conversation_id)
     assert json.loads(sent.payload)["replyTo"] == question_id
-    assert {m.message_id for m in app._inbox.pending_messages(ALPHA)} >= {"different", "peer"}
+    assert {m.message_id for m in app._inbox.pending_messages(ALPHA)} >= {"different", "peer", later}
+    for other, conversation in (("different", "another"), (later, original.conversation_id)):
+        before = {item.message_id for item in app._inbox.pending_messages(BOUND_TARGET)}
+        elsewhere = reply(entry, other)
+        assert elsewhere["acknowledged"]
+        row, = (item for item in app._inbox.pending_messages(BOUND_TARGET) if item.message_id not in before)
+        assert (row.message_id, row.sender, row.conversation_id) == (elsewhere["replyMessageId"], ALPHA, conversation)
+        assert json.loads(row.payload)["replyTo"] == other
+        assert row.message_id not in _outbox_ids(app)
+    assert {"different", later}.isdisjoint(m.message_id for m in app._inbox.pending_messages(ALPHA))
+    assert "peer" in {m.message_id for m in app._inbox.pending_messages(ALPHA)}
     assert [m.message_id for m in app._inbox.pending_messages(BETA)] == [booted.control, "foreign"]
     personal = replace(original, recipient=members["first"], message_id="personal", idempotency_key="private")
     assert app._inbox.receive(personal).accepted
-    active[entry] = ("personal",)
     if replacement:
         refuse(entry, "personal")
     else:
@@ -380,7 +392,7 @@ def test_cell_entry_replies_as_agent_only_in_the_active_conversation(
 
 
 @pytest.mark.parametrize("entry", ["alpha", "reviewer"])
-def test_registered_cell_reply_preserves_device_return_and_refuses_another_conversation(
+def test_registered_cell_reply_returns_to_the_sender_and_device_of_each_message(
     golden_daemon, monkeypatch, entry,
 ):
     from dataclasses import replace
@@ -395,7 +407,7 @@ def test_registered_cell_reply_preserves_device_return_and_refuses_another_conve
     agent = app.agents.require("alpha")
     assert agent.uri.endswith(agent.agent_id)
     actor = bring_member_online(
-        app, "alpha", "ref", harness="claude", member=entry, headless=True, create=False,
+        app, "alpha", "ref", harness="claude", member=entry, create=False,
     )
     current = CellActorSnapshot(
         cell_id=agent.cell_id, epoch="current", revision=1, effective_revision=1,
@@ -410,10 +422,9 @@ def test_registered_cell_reply_preserves_device_return_and_refuses_another_conve
         origin_node=REMOTE_DEVICE,
     )
     assert app._inbox.receive(original).accepted
-    assert app._inbox.receive(replace(original, message_id="other", conversation_id="another")).accepted
-    active = ("remote",)
-    monkeypatch.setattr(app._harnesses, "active_delivery_ids", lambda *args: active, raising=False)
-    monkeypatch.setattr(app._harnesses, "pending_result_delivery_ids", lambda: frozenset({"remote", "other"}), raising=False)
+    assert app._inbox.receive(replace(
+        original, message_id="other", conversation_id="another", sender=OTHER_USER, origin_node=OTHER_DEVICE,
+    )).accepted
 
     def reply(message_id):
         return app.handle("message.reply", {
@@ -421,16 +432,23 @@ def test_registered_cell_reply_preserves_device_return_and_refuses_another_conve
             "message": "answer", "summary": "answer",
         })
 
-    with pytest.raises(DaemonRequestError) as exc:
-        reply("other")
-    assert exc.value.code == ipc_errors.MESSAGE_REPLY_UNAVAILABLE
-    daemon.transport.set_online(REMOTE_DEVICE, False)
+    for device in (REMOTE_DEVICE, OTHER_DEVICE):
+        daemon.transport.set_online(device, False)
     result = reply("remote")
     assert result["acknowledged"] and result["queued"]
-    active = ()
     assert reply("remote") == result
     pending, = app._inbox.outbox_items()
     assert pending.message.sender == agent.uri
     assert pending.message.recipient == REMOTE_USER
     assert pending.message.reply_device == REMOTE_DEVICE
     assert [item.message_id for item in app._inbox.pending_messages(agent.uri)] == ["other"]
+    second = reply("other")
+    assert second["acknowledged"] and second["queued"]
+    waiting = {item.message.message_id: item.message for item in app._inbox.outbox_items()}
+    assert {
+        key: (row.sender, row.recipient, row.reply_device, row.conversation_id) for key, row in waiting.items()
+    } == {
+        result["replyMessageId"]: (agent.uri, REMOTE_USER, REMOTE_DEVICE, "remote-question"),
+        second["replyMessageId"]: (agent.uri, OTHER_USER, OTHER_DEVICE, "another"),
+    }
+    assert app._inbox.pending_messages(agent.uri) == ()
