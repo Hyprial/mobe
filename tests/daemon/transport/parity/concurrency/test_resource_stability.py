@@ -13,11 +13,12 @@ Decision record (file header; no inline comments by repository rule):
   counted alongside Python's ``threading.active_count()``.
 - zenoh's runtime threads that become idle end by themselves after 10 seconds.
   A cycle may use one more of them than the cycles before it, so a reading right
-  after a cycle can differ by one without a leak. The baseline is therefore read
-  12 seconds after cycle 2, when only lasting threads are left. The last reading
-  waits up to 13 seconds for exactly that count: a leaked thread never ends, so
-  the counts then never become equal. "At most the baseline" is not enough: the
-  idle threads that end would hide a leak from a baseline that still has them.
+  after a cycle can differ by one without a leak. Both readings are therefore
+  taken when those threads have ended: at least 10.5 seconds after the cycle and
+  once the counts have not changed for 2 seconds, after 20 seconds at the latest.
+  Unchanged counts alone prove nothing, because an idle thread stays for its 10
+  seconds. The two readings must be equal. "At most the baseline" is not enough:
+  the idle threads that end would hide a leak.
 """
 
 from __future__ import annotations
@@ -35,7 +36,9 @@ from ..support import Collector, free_endpoint, unique_actor
 
 CYCLES = 5
 BASELINE_CYCLE = 2
-IDLE_THREADS_GONE = 12.0
+IDLE_THREADS_GONE = 10.5
+UNCHANGED = 2.0
+LATEST = 20.0
 
 
 def _fd_count() -> int:
@@ -68,19 +71,17 @@ def _snapshot() -> tuple[int, int, int | None]:
     return (_fd_count(), threading.active_count(), _os_thread_count())
 
 
-def _settled_baseline() -> tuple[int, int, int | None]:
-    time.sleep(0.15 if _os_thread_count() is None else IDLE_THREADS_GONE)
-    return _snapshot()
-
-
-def _settled_snapshot(
-    expected: tuple[int, int, int | None], *, timeout: float = IDLE_THREADS_GONE + 1.0
-) -> tuple[int, int, int | None]:
-    deadline = time.monotonic() + timeout
+def _settled_snapshot() -> tuple[int, int, int | None]:
+    started = changed = time.monotonic()
     current = _snapshot()
-    while current != expected and time.monotonic() < deadline:
+    earliest = started + (0.0 if current[2] is None else IDLE_THREADS_GONE)
+    while (now := time.monotonic()) < started + LATEST:
+        if now >= earliest and now - changed >= UNCHANGED:
+            break
         time.sleep(0.05)
-        current = _snapshot()
+        latest = _snapshot()
+        if latest != current:
+            current, changed = latest, time.monotonic()
     return current
 
 
@@ -135,9 +136,9 @@ def test_repeated_open_query_reconfigure_close_keeps_fd_and_thread_counts_flat(
     for index in range(1, CYCLES + 1):
         _run_lifecycle_cycle(impl, index)
         if index == BASELINE_CYCLE:
-            baseline = _settled_baseline()
+            baseline = _settled_snapshot()
     assert baseline is not None
-    final = _settled_snapshot(baseline)
+    final = _settled_snapshot()
     assert final == baseline, (
         f"{impl} resource counts drifted between cycle {BASELINE_CYCLE} "
         f"({baseline}) and cycle {CYCLES} ({final})"
