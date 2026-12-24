@@ -164,7 +164,7 @@ describe('agent.start declared error codes have honest UI wording (implS2)', () 
       'MODEL_COMBINATION_UNSUPPORTED', message, 'dispatched', { phase: 'admission', reason: 'mode' }, true,
     )).text;
     expect(refused('Windows does not support terminal Agents yet. Use background (headless) mode.'))
-      .toBe('Windows 上的 Agent 只能用后台方式运行，请改用后台方式。');
+      .toBe('Windows 上的 Agent 只能用后台方式运行。请在成员页签把运行方式改成 headless（后台）。');
     expect(refused('MODEL_COMBINATION_UNSUPPORTED: admission/mode')).toMatch(/组合不受支持/);
   });
 
