@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { afterEach, test, vi } from 'vitest';
-import { aliases, inOrder, maskPage, openingCard, parseInput, run } from '../../../scripts/group-members-acceptance.mjs';
+import { aliases, inOrder, maskPage, openingCard, parseInput, run, safeError } from '../../../scripts/group-members-acceptance.mjs';
 
 const script = fileURLToPath(new URL('../../../scripts/group-members-acceptance.mjs', import.meta.url));
 const input = {
@@ -13,7 +13,7 @@ const input = {
   emailA: 'first-private@mail.example.test', emailB: 'second-private@mail.example.test', host: 'runner-private', orgId: 'group-private', groupId: 'g.example00',
   groupTitle: '示例服务群', agentId: 'a.example00', agentName: 'Code', firstItem: '茶杯', secondItem: '雨伞',
   protected: ['first-private', 'second-private', 'issuer.example.test'], video: null, answers: true,
-  commit: '0123456789abcdef0123456789abcdef01234567', signInStandIn: true,
+  commit: '0123456789abcdef0123456789abcdef01234567', signInStandIn: true, lateTexts: ['旧页面', '重新打开'],
 };
 
 afterEach(() => vi.unstubAllGlobals());
@@ -55,7 +55,7 @@ test('input needs two local hosts, two accounts, two items and something to prot
   assert.equal(parseInput(JSON.stringify(input) + '\n').nameA, input.nameA);
   for (const patch of [{ urlB: input.urlA }, { urlA: input.urlA.replace('localhost', 'example.invalid') },
     { nameB: input.nameA }, { secondItem: input.firstItem }, { protected: [] }, { protected: ['ab'] },
-    { video: 'relative' }, { answers: 'yes' }, { signInStandIn: 'yes' }, { commit: '0123456' }, { groupId: 'group' }, { agentId: 'Code' }]) {
+    { video: 'relative' }, { answers: 'yes' }, { signInStandIn: 'yes' }, { lateTexts: ['一条'] }, { commit: '0123456' }, { groupId: 'group' }, { agentId: 'Code' }]) {
     assert.throws(() => parseInput(JSON.stringify({ ...input, ...patch })));
   }
 });
@@ -102,6 +102,12 @@ test('text, titles and field values that show a protected string are reported', 
   view.state.scan();
   assert.equal(view.state.leaks, 3);
   assert.equal(window.__scan(), true);
+});
+
+test('a written error holds no grant and no protected string', () => {
+  const text = safeError(new Error(`goto ${input.urlA} First-Private`), input.protected);
+  assert.doesNotMatch(text, /grant|aaaa|first-private/i);
+  assert.match(text, /goto http/);
 });
 
 test('the answer must name both items in the order asked', () => {

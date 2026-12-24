@@ -14,8 +14,9 @@ Really checked:
 * mailboxes: the capability, closed mailboxes, the requester of a request and one reply per request.
 
 Simplified: two fixed accounts and no sign-up, mail, password reset, rate limit, persistence, key revocation, token
-revocation or mailbox idle expiry; any signed-in account may add itself to a group organization; request and mailbox
-lifetimes and every unspecified limit are this file's own choice.
+revocation or mailbox idle expiry; any signed-in account may add itself to a group organization; a device code can be
+looked up without a session; the lifetime an invitation address states is not enforced; request and mailbox lifetimes
+and every unspecified limit are this file's own choice. Any of these can hide a problem that the real service shows.
 
 The log holds the method, the route template and the status. It never holds a path value, a query, a header or a body.
 """

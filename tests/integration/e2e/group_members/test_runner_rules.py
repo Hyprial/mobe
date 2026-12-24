@@ -145,6 +145,9 @@ def test_recording_leaves_only_encrypted_bytes(scene, monkeypatch, tmp_path):
     assert b"plain-video-" not in output.read_bytes()
     opened = subprocess.run(["openssl", "cms", "-decrypt", "-binary", "-inform", "DER", "-in", str(output),
                              "-inkey", str(key), "-recip", str(certificate)], check=True, capture_output=True).stdout
+    (tmp_path / "opened.tar").write_bytes(opened)
+    with scene.tarfile.open(tmp_path / "opened.tar") as archive:
+        assert {(row.uid, row.gid, row.uname, row.gname, row.mtime) for row in archive} == {(0, 0, "", "", 0)}
     assert scene.hashlib.sha256(opened).hexdigest() == facts["sha256"] and len(opened) == facts["bytes"]
 
 
@@ -169,3 +172,52 @@ def test_a_message_after_the_removal_must_be_refused(scene, monkeypatch):
 def test_the_removal_notice_is_recorded_and_does_not_decide(scene, notice):
     verdict, facts = scene.parse_report(json.dumps(full_report(scene, removedNotice=notice)), segment="group-members", exit_code=0)
     assert verdict.status == "PASS" and facts["removedNotice"] is notice
+
+
+def test_the_artifact_directory_is_empty_and_outside_every_mobe_home(scene, monkeypatch, tmp_path):
+    monkeypatch.setattr(scene.Path, "home", lambda: tmp_path / "me")
+    monkeypatch.setenv("MOBE_HOME", str(tmp_path / "other-home"))
+    (tmp_path / "me/.mobe").mkdir(parents=True)
+    (tmp_path / "link").symlink_to(tmp_path / "me/.mobe")
+    (tmp_path / "used").mkdir()
+    (tmp_path / "used/file").touch()
+    for bad in ("me/.mobe", "me/.mobe/evidence", "link", "link/evidence", "other-home/x", "used", "used/file"):
+        with pytest.raises(scene.PrerequisiteUnavailable):
+            scene.evidence_folder(str(tmp_path / bad))
+    assert not (tmp_path / "me/.mobe/evidence").exists()
+    assert scene.evidence_folder(str(tmp_path / "fresh")).is_dir() and scene.evidence_folder(str(tmp_path / "fresh"))
+
+
+def test_plain_videos_are_copied_only_without_a_leak(scene, tmp_path, capsys):
+    videos = tmp_path / "videos"
+    videos.mkdir()
+    for name in ("A.webm", "B.webm", "raw.webm"):
+        (videos / name).write_bytes(b"v")
+    (videos / "error.txt").write_text("goto http://localhost:1/#grant=abc for First-Private")
+    for facts, kept in (({"video": False, "leak": True}, None), ({"video": True, "leak": True}, None),
+                        ({"video": True, "leak": False}, ["A.webm", "B.webm"])):
+        output = tmp_path / f"out-{facts['video']}-{facts['leak']}"
+        output.mkdir()
+        scene.keep_plain(videos, output, facts, {"first-private"})
+        assert (sorted(item.name for item in (output / "videos").iterdir()) if kept else list(output.iterdir())) == (kept or [])
+    printed = capsys.readouterr().err
+    assert "goto http" in printed and "abc" not in printed and "First-Private" not in printed
+
+
+def test_the_group_may_not_hold_a_message_sent_after_the_removal(scene, monkeypatch):
+    rows = [{"messageId": "m1", "message": "hello"}]
+    monkeypatch.setattr(scene, "daemon_request", lambda *_: {"entries": rows, "nextCursor": None})
+    assert scene.entries(None, "zhou", "g.example00") == [("m1", "hello")]
+    for late in (scene.LATE, *scene.LATE_PAGES):
+        rows[1:] = [{"messageId": "m2", "message": late}]
+        with pytest.raises(AssertionError):
+            scene.entries(None, "zhou", "g.example00")
+
+
+@pytest.mark.parametrize("argv, stand_in", [(["--plain-vide"], "1"), ([], "yes"), ([], "")])
+def test_unknown_arguments_are_refused(scene, monkeypatch, tmp_path, capsys, argv, stand_in):
+    monkeypatch.setenv("MOBE_E2E_ARTIFACTS", str(tmp_path / "out"))
+    monkeypatch.setenv(scene.STAND_IN_ENV, stand_in)
+    monkeypatch.setattr(scene, "run", lambda *_: pytest.fail("started"))
+    assert scene.main(argv) == 2
+    assert json.loads(capsys.readouterr().out)["code"] == "ARGUMENTS_INVALID"

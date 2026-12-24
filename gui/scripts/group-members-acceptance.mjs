@@ -18,7 +18,9 @@
  * - After the removal B tries to write from the page that stayed open and again after a reload. `lateSends` records how
  *   each try ended; REMOVE fails when the daemon accepted one or A's page shows its text. A private message must still pass.
  * - `removedNotice` records whether B's open page says that B was removed (#2693). It does not decide the verdict.
- * - A failure leaves its error next to the plain videos, never in the report.
+ * - A failure leaves its error next to the plain videos, without address fragments and protected strings, never in the
+ *   report.
+ * - The search covers the names, addresses and secrets the runner passes in. It does not recognise other private text.
  * - No write is retried. Counts of add and remove requests prove that choosing and cancelling submit nothing.
  */
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -29,7 +31,7 @@ import { fileURLToPath } from 'node:url';
 const LIMIT = 65536;
 const SIZE = { width: 1366, height: 900 };
 const FIELDS = ['urlA', 'urlB', 'nameA', 'nameB', 'emailA', 'emailB', 'host', 'orgId', 'groupId', 'groupTitle', 'agentId', 'agentName',
-  'firstItem', 'secondItem', 'commit', 'protected', 'video', 'answers', 'signInStandIn'];
+  'firstItem', 'secondItem', 'commit', 'protected', 'video', 'answers', 'signInStandIn', 'lateTexts'];
 export const ALIASES = { A: 'zhou', B: 'alice' };
 export const ITEMS = ['04', '05', '06', '07', '09', '10', '10B', 'T5', 'R1', 'R2', 'REMOVE'];
 
@@ -53,11 +55,19 @@ export function parseInput(text) {
     && value.protected.every(item => typeof item === 'string' && item.length >= 3));
   requireFact(value.video === null || isAbsolute(value.video));
   requireFact(typeof value.answers === 'boolean' && typeof value.signInStandIn === 'boolean' && /^[0-9a-f]{40}$/.test(value.commit));
+  requireFact(Array.isArray(value.lateTexts) && value.lateTexts.length === 2 && value.lateTexts.every(item => typeof item === 'string' && item));
   for (const key of FIELDS.slice(0, 15)) requireFact(typeof value[key] === 'string' && value[key].trim() === value[key] && value[key]);
   requireFact(handoff(value.urlA).port !== handoff(value.urlB).port);
   requireFact(value.nameA !== value.nameB && value.emailA !== value.emailB && value.firstItem !== value.secondItem);
   requireFact(/^g\.[a-z0-9]{8,64}$/.test(value.groupId) && /^a\.[a-z0-9]{8,64}$/.test(value.agentId));
   return value;
+}
+
+/** An error as it may be written down: no address fragment, no protected string. */
+export function safeError(error, hidden) {
+  const text = String(error?.stack ?? error).replace(/#[^\s"')]+/g, '#…');
+  return [...hidden].sort((a, b) => b.length - a.length)
+    .reduce((value, item) => value.replace(new RegExp(item.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), () => '…'), text);
 }
 
 export function inOrder(text, first, second) {
@@ -172,6 +182,7 @@ async function open(browser, input, side, facts) {
   const page = await context.newPage();
   const started = performance.now();
   const calls = [];
+  const posts = [];
   page.setDefaultTimeout(30000);
   page.on('response', async response => {
     const { pathname } = new URL(response.url());
@@ -183,6 +194,7 @@ async function open(browser, input, side, facts) {
     call.answer = await response.json().catch(() => null);
   });
   page.on('request', request => {
+    if (request.url().endsWith('/daemon/request/conversations.post')) posts.push(request.url());
     if (request.url().endsWith('/daemon/request/conversations.members.add')) facts.addRequests += 1;
     if (request.url().endsWith('/daemon/request/conversations.members.remove')) facts.removeRequests += 1;
   });
@@ -192,7 +204,7 @@ async function open(browser, input, side, facts) {
   }
   await page.goto(raw, { waitUntil: 'domcontentloaded' });
   await page.locator('.app-frame').waitFor();
-  const view = { side, page, context, calls, clock: () => Number(((performance.now() - started) / 1000).toFixed(1)) };
+  const view = { side, page, context, calls, posts, clock: () => Number(((performance.now() - started) / 1000).toFixed(1)) };
   view.pause = () => delay(input.video ? 1200 : 0);
   view.click = async locator => { await locator.click(); await view.pause(); };
   return view;
@@ -265,16 +277,16 @@ async function lateSend(view, input, text) {
   const { page, calls } = view;
   const box = chatOf(page).getByRole('textbox', { name: '发消息', exact: true });
   const since = calls.length;
+  const asked = view.posts.length;
   if (!await box.count() || !await box.isEditable()) return 'NO_BOX';
   await box.pressSequentially(text, { delay: 40 });
   await view.pause();
   const send = button(chatOf(page), '发送');
   if (!await send.isEnabled()) return 'NO_BOX';
   await view.click(send);
-  const post = () => calls.slice(since).find(call => call.method === 'conversations.post' && call.params.conversationId === input.groupId);
-  const seen = await until(post, 10000).catch(() => null);
-  if (!seen) return 'NOT_SENT';
-  await until(() => seen.answer);
+  if (!await until(() => view.posts.length > asked, 10000).catch(() => false)) return 'NOT_SENT';
+  const seen = await until(() => calls.slice(since)
+    .find(call => call.method === 'conversations.post' && call.params.conversationId === input.groupId && call.answer), 90000);
   requireFact(seen.answer.ok === false);
   return 'REFUSED';
 }
@@ -430,7 +442,7 @@ async function exercise(a, b, input, facts) {
     await b.page.bringToFront();
     const notice = chatOf(b.page).getByText('你已被移出该群，无法继续在群内发言', { exact: true });
     facts.removedNotice = await notice.waitFor({ timeout: 20000 }).then(() => true, () => false);
-    const late = ['移除后从旧页面发出。', '移除后重新打开再发。'];
+    const late = input.lateTexts;
     facts.lateSends.push(await lateSend(b, input, late[0]));
     await b.pause();
     await b.page.reload({ waitUntil: 'domcontentloaded' });
@@ -489,7 +501,7 @@ export async function run(text, launch) {
     }
   } catch (error) {
     facts.status = owned ? 'FAIL' : 'BLOCKED';
-    if (input?.video) await writeFile(join(input.video, 'error.txt'), `${facts.step}\n${error?.stack ?? error}\n`).catch(() => {});
+    if (input?.video) await writeFile(join(input.video, 'error.txt'), `${facts.step}\n${safeError(error, input.protected)}\n`).catch(() => {});
   } finally {
     if (owned) {
       const { closeOwned } = await import('./user-dm-acceptance.mjs');
