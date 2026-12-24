@@ -170,7 +170,17 @@ class GroupLog:
     RetryMemberWrite = RetryMemberWrite
 
     class MembershipChanged(Exception):
-        """The sender left the root before a child write committed."""
+        """The sender is no longer a member at the time of a group write."""
+
+    @classmethod
+    def require_post_membership(cls, entry: GroupEntry, state: GroupState) -> None:
+        """A fresh membership must not authorize an earlier post or its mentions."""
+        joins = dict(state.join_ids)
+        if entry.sender not in joins:
+            raise cls.MembershipChanged
+        if (joins[entry.sender] != entry.sender_join
+                or tuple(joins.get(mid) for mid in entry.mentions) != entry.mention_joins):
+            raise MemberConflict("group membership changed; check the members before sending again")
 
     def __init__(
         self, *, placement: GroupPlacement, on_commit: Callable[[str, bool, bool], None] | None = None,
@@ -336,11 +346,7 @@ class GroupLog:
                         if entry.entry_id not in fresh or entry.entry_id in values:
                             continue
                         if entry.sender_join:
-                            joins = dict(live.state.join_ids)
-                            if joins.get(entry.sender) != entry.sender_join or (
-                                tuple(joins.get(mid) for mid in entry.mentions) != entry.mention_joins
-                            ):
-                                raise self.MembershipChanged
+                            self.require_post_membership(entry, live.state)
                         if entry.system and entry.system.seat:
                             manager = live.state.member(entry.sender)
                             if not manager or not manager.manager or any(

@@ -323,11 +323,10 @@ class GroupExchange:
             if not reply or reply.created_at_ms < author.joined_at_ms:
                 return False
         confirmed = _message(
-            self.app, read.timeline, created=read.state.created_at_ms, group_id=cid, entry_id=entry.entry_id,
-            overlays=read.overlays, author=entry.sender, sender=author.address or author.member_id,
+            self.app, read, group_id=cid, entry_id=entry.entry_id,
+            author=entry.sender, sender=author.address or author.member_id,
             text=entry.body.decode(), summary=entry.summary, reply_to=reply, mentions=mentions,
         )
-        confirmed = replace(confirmed, sender_join=allowed[entry.sender], mention_joins=tuple(data["mentions"]))
         written = append_message(self.app, log, confirmed)
         self.changed.set()
         return (written.sender == entry.sender and written.body == entry.body
@@ -368,9 +367,9 @@ class SharedLog(GroupLog):
         allowed = _admitted(read, route, receiving=True)
         if item.sender not in allowed:
             raise self.MembershipChanged
-        joins = dict(read.state.join_ids)
-        data = {"entry": item.to_line(), "join": allowed[item.sender],
-                "mentions": [joins[mid] for mid in item.mentions]}
+        self.require_post_membership(item, read.state)
+        wire_entry = replace(item, sender_join=None, mention_joins=())
+        data = {"entry": wire_entry.to_line(), "join": item.sender_join, "mentions": list(item.mention_joins)}
         try:
             if self.exchange.channel.direct._current(route) and self.exchange.channel.send(
                 route, group_id, "post", data, unknown_on_missing=True

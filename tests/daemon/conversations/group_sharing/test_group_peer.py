@@ -92,11 +92,15 @@ def test_authenticated_group_projection_and_return_post(golden_daemon, monkeypat
     assert read.state.member("user:guest").manager is False
     assert not second.receive(route, cid, "snapshot", [row.to_line() for row in read.entries[:-2]])
     alpha = boot.agent_id("alpha")
-    entry = _message(second.app, read.timeline, created=read.state.created_at_ms, group_id=cid,
-                     entry_id="message-one", overlays=read.overlays, author="user:guest", sender="user:guest",
+    entry = _message(second.app, read, group_id=cid,
+                     entry_id="message-one", author="user:guest", sender="user:guest",
                      text="number two items", summary="两项更新 ✅", reply_to=None, mentions=(alpha,))
     joins = dict(read.state.join_ids)
+    assert entry.sender_join == joins[entry.sender] and entry.mention_joins == (joins[alpha],)
+    bound = entry.to_line()
+    entry = replace(entry, sender_join=None, mention_joins=())
     payload = dict(entry=entry.to_line(), join=joins[entry.sender], mentions=[joins[alpha]])
+    assert not second.channel.send(route, cid, "post", {**payload, "entry": bound})
     assert not second.channel.send(route, cid, "post", {**payload, "join": "stale"})
     assert not second.channel.send(route, cid, "post", {**payload, "mentions": ["old"]})
     forged = replace(entry, sender=read.state.created_by)
@@ -136,10 +140,11 @@ def test_receipt_keeps_valid_posts_when_others_are_refused(golden_daemon, monkey
     accepted, refused_posts = [], []
 
     def post(index, summary):
-        entry = _message(second.app, read.timeline, created=read.state.created_at_ms, group_id=cid,
-                         entry_id=f"receipt-{index}", overlays=read.overlays, author="user:guest",
+        entry = _message(second.app, read, group_id=cid,
+                         entry_id=f"receipt-{index}", author="user:guest",
                          sender="user:guest", text=f"note {index}", summary=summary, reply_to=None,
                          mentions=(alpha,))
+        entry = replace(entry, sender_join=None, mention_joins=())
         return second.channel.send(route, cid, "post", {
             "entry": entry.to_line(), "join": joins["user:guest"], "mentions": [joins[alpha]],
         })
@@ -853,3 +858,110 @@ def test_snapshot_keeps_every_entry_with_replaced_identifiers(golden_daemon, mon
         assert [entry.entry_id for entry in received[:2]] == ["a\\ud800", "a\\ud801"]
     first.close()
     second.close()
+
+
+def _guest_inbox(guest):
+    guest._conversation_placement = OwnerHomePlacement(guest, fs=LocalOrgFs(
+        author="user:guest", actor_host_factory=lambda: ActorHostCustody(
+            owner="orgfs", fallback=module_actor_host_registry)))
+    return guest, "user:guest"
+
+
+@pytest.mark.parametrize("changed", ["sender", "mention"])
+@pytest.mark.parametrize("during", ["projection", "authority"])
+def test_inflight_post_cannot_move_to_a_new_join(golden_daemon, monkeypatch, changed, during):
+    from mobe.core.app.application.messaging.inbox_surface.groups import messages
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    first, second, _, _ = _pair(boot, monkeypatch)
+    guest, reader = _guest_inbox(second.app)
+    author = "org/support/" + reader
+    alpha = boot.agent_id("alpha")
+    target, member = (reader, author) if changed == "sender" else (alpha, "alpha")
+    sends, rejected, changed_join = [], [], []
+    original = messages.append_message
+    transmit = second.channel.send
+
+    def post(key):
+        params = {"conversationId": cid, "idempotencyKey": key, "message": key, "mentions": [alpha]}
+        return messages.send_to_group(guest, params, sender=reader, summary="test", block={})
+
+    def count(route, group, action, data, **kwargs):
+        if action == "post":
+            sends.append(data["join"])
+        return transmit(route, group, action, data, **kwargs)
+
+    def interleave(app, log, entry, **kwargs):
+        if not changed_join and (app is guest) == (during == "projection"):
+            before = dict(second.current()[cid][2].state.join_ids)[target]
+            boot.call("conversations.members.remove", conversationId=cid, memberId=target, idempotencyKey="out")
+            new = boot.call(ADD, conversationId=cid, member=member, idempotencyKey="back")["entryId"]
+            assert new and new != before
+            changed_join.append(new)
+            first.sync()
+            assert dict(second.current()[cid][2].state.join_ids)[target] == new
+        try:
+            return original(app, log, entry, **kwargs)
+        except DaemonRequestError as exc:
+            if app is boot.app:
+                rejected.append(exc.code)
+            raise
+
+    try:
+        boot.call(ADD, conversationId=cid, member=author, idempotencyKey="add")
+        first.sync()
+        monkeypatch.setattr(second.channel, "send", count)
+        monkeypatch.setattr(messages, "append_message", interleave)
+        with pytest.raises(DaemonRequestError) as stale:
+            post("old")
+        assert len(changed_join) == 1
+        if during == "projection":
+            assert stale.value.code == "INVALID_ARGUMENT" and not sends
+        else:
+            assert stale.value.code == "SUBMIT_OUTCOME_UNKNOWN"
+            assert rejected == ["INVALID_ARGUMENT"] and len(sends) == 1
+        assert not [row for row in first.local().read_status(cid).entries if not row.system]
+        assert post("new")["messageId"]
+        [stored] = [row for row in first.local().read_status(cid).entries if not row.system]
+        assert stored.body == b"new"
+        assert (stored.sender_join if changed == "sender" else stored.mention_joins[0]) == changed_join[0]
+    finally:
+        first.close()
+        second.close()
+
+
+def test_stale_view_after_removal_cannot_post_and_withdrawal_ends_access(golden_daemon, monkeypatch):
+    from mobe.core.app.application.messaging.inbox_surface.groups.messages import send_to_group
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    first, second, _, _ = _pair(boot, monkeypatch)
+    guest, reader = _guest_inbox(second.app)
+    accepted = []
+    accept = first._accept
+
+    def observe(*args):
+        accepted.append(accept(*args))
+        return accepted[-1]
+
+    def post(key):
+        with pytest.raises(DaemonRequestError) as raised:
+            send_to_group(guest, {"conversationId": cid, "idempotencyKey": key, "message": "draft"},
+                          sender=reader, summary="draft", block={})
+        return raised.value.code
+
+    try:
+        boot.call(ADD, conversationId=cid, member="org/support/" + reader, idempotencyKey="enter")
+        first.sync()
+        boot.call("conversations.members.remove", conversationId=cid, memberId=reader, idempotencyKey="leave")
+        assert second.current()[cid][2].state.member(reader)
+        monkeypatch.setattr(first, "_accept", observe)
+        assert post("stale") == "SUBMIT_OUTCOME_UNKNOWN"
+        assert accepted == [False]
+        first.sync()
+        assert cid not in second.current()
+        assert post("withdrawn") == "CONVERSATION_NOT_FOUND"
+        assert accepted == [False]
+        assert not [row for row in first.local().read_status(cid).entries if not row.system]
+    finally:
+        first.close()
+        second.close()

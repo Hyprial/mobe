@@ -179,3 +179,74 @@ def test_recovery_requires_join_evidence_only_for_children(golden_daemon, monkey
     sweep(daemon)
     assert len(row_ids(daemon, "alpha", gid)) == 1
     assert not row_ids(daemon, "alpha", cid)
+
+
+@pytest.mark.parametrize("child", [False, True])
+@pytest.mark.parametrize("rejoin", [False, True])
+@pytest.mark.parametrize("method", ["conversations.post", "message.send", "message.reply"])
+@pytest.mark.parametrize("changed", ["sender", "mention"])
+def test_post_keeps_the_joins_checked_before_commit(golden_daemon, monkeypatch, child, rejoin, method, changed):
+    from tests.daemon.conversations.group_messages.group_message_support import reply_refused
+
+    daemon = group_daemon(golden_daemon, monkeypatch)
+    gid, topic = _topic(daemon)
+    cid = topic if child else gid
+    sender, mentioned = ("alpha", "beta") if changed == "sender" else ("beta", "alpha")
+    mentions = [daemon.agent_id(mentioned)]
+    handle(daemon, "conversations.post", **send_params(
+        cid, "first", "a" * 24, mentions=[daemon.agent_id(sender)]))
+    [pending] = row_ids(daemon, sender, cid)
+    original = GroupLog.append
+    fired = []
+
+    def interleave(log, group, entries, **kwargs):
+        if group == cid and not entries[0].system and not fired:
+            fired.append(True)
+            _remove(daemon, gid)
+            if rejoin:
+                handle(daemon, "conversations.members.add", conversationId=gid,
+                       member="alpha", idempotencyKey="again")
+        return original(log, group, entries, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(GroupLog, "append", interleave)
+        if method == "message.reply":
+            error = reply_refused(daemon, sender, pending, "late", mentions=mentions)
+        else:
+            error = refused(daemon, method, sender, **send_params(cid, "late", "b" * 24, mentions=mentions))
+    expected = "CONVERSATION_NOT_MEMBER" if changed == "sender" and not rejoin else "INVALID_ARGUMENT"
+    assert fired and error.code == expected
+    assert [row["message"] for row in messages(daemon, cid)] == ["first"]
+    sweep(daemon)
+    assert not row_ids(daemon, mentioned, cid)
+    if rejoin:
+        handle(daemon, "conversations.post", sender, **send_params(cid, "fresh", "c" * 24, mentions=mentions))
+        assert [row["message"] for row in messages(daemon, cid)] == ["first", "fresh"]
+        assert len(row_ids(daemon, mentioned, cid)) == 1
+
+
+@pytest.mark.parametrize("rejoin", [False, True])
+def test_post_rechecks_the_original_sender_after_a_version_conflict(golden_daemon, monkeypatch, rejoin):
+    daemon = group_daemon(golden_daemon, monkeypatch)
+    gid, _ = _topic(daemon)
+    original = daemon.fs.write_text
+    attempts = []
+
+    def interleave(space, path, *args, **kwargs):
+        if path.endswith(f"/{gid}.blocks") and not attempts:
+            attempts.append(path)
+            _remove(daemon, gid)
+            if rejoin:
+                handle(daemon, "conversations.members.add", conversationId=gid,
+                       member="alpha", idempotencyKey="again")
+            raise StorageError("stale-write")
+        return original(space, path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(daemon.fs, "write_text", interleave)
+        error = refused(daemon, "conversations.post", "alpha", **send_params(
+            gid, "late", "a" * 24, mentions=[daemon.agent_id("beta")]))
+    assert attempts and error.code == ("INVALID_ARGUMENT" if rejoin else "CONVERSATION_NOT_MEMBER")
+    assert not messages(daemon, gid)
+    sweep(daemon)
+    assert not row_ids(daemon, "beta", gid)
