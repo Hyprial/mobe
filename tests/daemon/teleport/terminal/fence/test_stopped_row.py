@@ -64,6 +64,16 @@ def test_put_back_waits_for_a_removal_in_progress(tmp_path: Path) -> None:
     assert store.load().harnesses == (replace(ROW, status="stopped"),)
 
 
+@pytest.mark.parametrize("status", ["running", "failed", "stopped"])
+def test_a_row_is_put_back_stopped_whatever_it_was(tmp_path: Path, status: str) -> None:
+    store = DesiredStateStore(tmp_path / "desired.json")
+    assert store.put_back_stopped_harness(replace(ROW, status=status)) is True
+    state = store.load()
+    assert state.harnesses == (replace(ROW, status="stopped"),)
+    (resource,) = state.lifecycle_resources
+    assert resource.active and resource.payload["status"] == "stopped"
+
+
 @pytest.mark.parametrize("marker_cleared", [True, False])
 def test_a_message_starts_a_put_back_agent_only_through_an_old_marker(
     tmp_path: Path, marker_cleared: bool

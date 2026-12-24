@@ -51,6 +51,10 @@ request through ``orchestrator.start_member``.  The A8 wrapper for the
 lifecycle refusal therefore sits at that funnel's exit, before its rollback,
 in ``_start_claimed_member``.  The explicit Pi approval refusal stays
 wrapped here.
+
+2026-12-24: the whole start runs inside the start fence of its agent
+(``core/app/terminals/move_fence.py``), so a start of an agent that is moving
+to another machine is refused before ``agent.create`` changes the record.
 """
 
 from __future__ import annotations
@@ -75,6 +79,7 @@ from mobe.core.edge.api.ipc.params import (
 )
 from .preflight import check_member
 from .orchestrator import member_start_gate, start_member
+from mobe.core.app.terminals.move_fence import start_request
 from mobe.identity import RUNTIME_HEADLESS, RUNTIME_INTERACTIVE
 from mobe.kernel import DECLARED_HARNESSES, DaemonRequestError, HarnessLaunchSpec, ipc_errors
 from mobe.kernel import LIFECYCLE_WAIT_MARGIN_SECONDS
@@ -112,7 +117,7 @@ class _AgentStartMixin:
         agent = self.agents.get(plain_name)
         name = agent.actor if agent is not None else self.agents.native_actor(plain_name)
         requested_member = _optional_string_param(params.get("member"), "member")
-        with member_start_gate(self, requested_member or name):
+        with start_request(self, name), member_start_gate(self, requested_member or name):
             return self._start_agent_member(
                 params, name, requested_member, confirm_deadline=confirm_deadline
             )

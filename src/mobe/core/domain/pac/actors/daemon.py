@@ -6,6 +6,7 @@ import json
 import queue
 import threading
 import time
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Protocol
@@ -189,14 +190,16 @@ class DaemonActorRuntime:
         identity_marker: str,
     ) -> RuntimeObservation:
         spec = self._launch_spec(actor_name, launch, identity_marker)
-        self.application._prepare_managed_agent_home(self.application.agents.get(actor_name))
-        if launch.cwd_policy == "create" and launch.cwd is not None:
-            Path(launch.cwd).mkdir(parents=True, exist_ok=True)
-        self.application._run_lifecycle_operation(
-            LifecycleOperation.create(
-                operation_id, self.application._lifecycle_spec(spec)
+        guard = getattr(self.application, "_guard_agent_start", nullcontext)
+        with guard(actor_name):
+            self.application._prepare_managed_agent_home(self.application.agents.get(actor_name))
+            if launch.cwd_policy == "create" and launch.cwd is not None:
+                Path(launch.cwd).mkdir(parents=True, exist_ok=True)
+            self.application._run_lifecycle_operation(
+                LifecycleOperation.create(
+                    operation_id, self.application._lifecycle_spec(spec)
+                )
             )
-        )
         return self.observe(actor_name)
 
     def _interruption_reason(self, identity_marker: str) -> str:

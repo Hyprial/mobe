@@ -98,6 +98,7 @@ from mobe.core.edge.api.ipc.params import (
 )
 from mobe.core.app.application.actors.agent_start import _AgentStartMixin
 from mobe.core.app.application.actors.agent_start.preflight import matches_member
+from mobe.core.app.terminals.move_fence import refused_while_moving
 from mobe.core.app.application.actors.harness_args import _HarnessArgsLifecycleMixin
 
 #: How long lifecycle.start observes the harness actor after the operation
@@ -594,6 +595,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         except (AgentError, DomainCommandError) as error:
             raise DaemonRequestError(error.code, str(error)) from error
 
+    @refused_while_moving
     def _ipc_lifecycle_start(
         self, method, params, *, expected_entity_token: str | None = None,
         retained_stopped_launch: HarnessLaunchSpec | None = None,

@@ -731,6 +731,9 @@ class _WiringServicesMixin:
     def _guard_harness_start(self, spec):
         return self._teleport_fence().starting(self, spec)
 
+    def _guard_agent_start(self, name):
+        return self._teleport_fence().requesting(self, name)
+
     def _start_teleport_target(self, transport: Any) -> None:
         """Purge teleport staging and register the target query handler.
 

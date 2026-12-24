@@ -24,7 +24,9 @@
 #   finds it still closed after a stop, the copy here was left behind and may be
 #   running on the target, so it stays closed.
 # - ``remove`` ends a terminal agent through its recorded launch, so that the
-#   member that ran is the one removed.
+#   member that ran is the one removed.  Stopped rows beside it go first: the
+#   removal takes one launch, and a row left behind would be picked up by a new
+#   agent with the name.
 # - ``describe`` force-syncs the harness session refs before it reads the
 #   launch spec, so the ref sent in ``receive`` is the freshest one; a stopped
 #   agent (no managed harness) is described as such and refused by the
@@ -270,10 +272,16 @@ class AppSourceHost:
             if agent.headless
             else self._moves[agent.name].proof.spec
         )
+        operation_id = f"teleport-remove:{uuid4().hex}"
+        if not agent.headless:
+            for index, row in enumerate(source_ops.stopped_beside(app, launch)):
+                app._run_lifecycle_operation(
+                    LifecycleOperation.deactivate(
+                        f"{operation_id}:{index}", app._lifecycle_spec(row)
+                    )
+                )
         app._run_lifecycle_operation(
-            LifecycleOperation.remove(
-                f"teleport-remove:{uuid4().hex}", app._lifecycle_spec(launch)
-            )
+            LifecycleOperation.remove(operation_id, app._lifecycle_spec(launch))
         )
         if app.agents.get(agent.name) is not None:
             raise RuntimeError(f"agent {agent.name!r} is still registered")

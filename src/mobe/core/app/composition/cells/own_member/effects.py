@@ -88,6 +88,9 @@ Decision notes:
   The loop guard of Critic V2 P1-B holds unchanged: reconcile's own launch
   still never names the member for a recheck, and only an operator launch
   does.
+- 2026-12-24: a restart in place of an agent that is moving to another
+  machine is refused like a refused resume: before the stop, so nothing is
+  stopped or published, and without spending the digest's one restart.
 """
 
 from __future__ import annotations
@@ -204,6 +207,8 @@ class OwnMemberEffects:
     def _execute_own(
         self, intent: MemberEffectIntent, harnesses: Any, own: _OwnHarness
     ) -> MemberEffectCompletion:
+        from mobe.core.app.terminals.move_fence import AgentMoving, start_request
+
         policies = self._policies()
         if intent.action is MemberEffectAction.STOP:
             if intent.spec is None:
@@ -262,7 +267,15 @@ class OwnMemberEffects:
                 )
         else:
             self._policy_event("info", POLICY_APPLY_STARTED_EVENT, intent, spec, previous=previous)
-        completion = self._own_cycle(intent, spec, previous, harnesses, own, policies, before)
+        try:
+            with start_request(self._app, own.actor):
+                completion = self._own_cycle(
+                    intent, spec, previous, harnesses, own, policies, before
+                )
+        except AgentMoving as error:
+            return self._own_kept(
+                intent, previous, harnesses, own, before, _error_code(error), str(error)
+            )
         with self._lock:
             if completion.reported_digest == spec.config_digest:
                 self._drift_exhausted.pop(restart_key, None)

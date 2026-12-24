@@ -15,6 +15,12 @@
 #   tags non-headless rows as ``ENTRYPOINT_TERMINAL`` and ``desired_spec``
 #   admits claude/codex/pi terminal rows (``agy`` remains refused).  The proof
 #   that a terminal member ended lives in ``source_proof``.
+# - A handover leaves the previous launch of an agent as a stopped row.  With
+#   that switch on, one running terminal row beside only stopped ones is the one
+#   that moves.  A headless agent keeps the refusal it has today.
+# - ``mobe agent stop`` deletes the launch rows with their session references, so
+#   ``AmbiguousLaunch`` names each launch with its session before it advises a
+#   stop, and advises none when nothing runs.
 # - ``refuse_newer_conversation`` runs before anything is stopped and again
 #   before the export: losing a conversation is worse than a refusal.
 # - ``refuse_unsaved_conversation`` is for Pi only.  Pi writes its file with the
@@ -67,13 +73,46 @@ class AdmissionRefusal(ValueError):
 class AmbiguousLaunch(AdmissionRefusal):
     """More than one launch carries the name."""
 
+    def __init__(self, message: str, rows: tuple[HarnessLaunchSpec, ...]) -> None:
+        super().__init__(message)
+        self.rows = rows
+
     def advice(self, name: str) -> str:
+        starts = " or ".join(_resume_command(row) for row in self.rows)
+        stop = (
+            ""
+            if all(row.status == "stopped" for row in self.rows)
+            else f"stop them with `mobe agent stop {quote(name)}`, then "
+        )
         return (
             f"agent {name!r} has more than one launch on this node and a move "
-            f"carries exactly one; stop them with `mobe agent stop {quote(name)}`, "
-            "start only the one that should move with `mobe agent start <harness> "
-            f"--name {quote(name)}`, then retry"
+            f"carries exactly one; keep this text, because it names the "
+            f"conversations; {stop}start only the one that should move, with its "
+            f"conversation: {starts}; then retry"
         )
+
+
+def _resume_command(spec: HarnessLaunchSpec) -> str:
+    """The start command that names the recorded conversation itself."""
+
+    command = start_command(spec)
+    if not spec.session_ref:
+        return command
+    return f"{command[:-1]} --resume {quote(spec.session_ref)}`"
+
+
+def _running_terminal(rows: list[HarnessLaunchSpec]) -> list[HarnessLaunchSpec]:
+    """The one running terminal launch beside only stopped ones, or all rows."""
+
+    active = [row for row in rows if row.status != "stopped"]
+    if (
+        len(active) == 1
+        and active[0].status == "running"
+        and not active[0].headless
+        and _teleport_switch.terminal_agent_teleport_enabled()
+    ):
+        return active
+    return rows
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,17 +135,18 @@ def resolve_source_target(
 
     from mobe.core.runtime.harness.capabilities import DECLARED_HARNESSES
 
-    harness_matches = [
+    harness_matches = _running_terminal([
         spec
         for spec in state.harnesses
         if spec.name == name
         and spec.harness in DECLARED_HARNESSES
         and (harness is None or spec.harness == harness)
-    ]
+    ])
     if len(harness_matches) > 1:
         raise AmbiguousLaunch(
             f"more than one managed harness named {name!r}; "
-            "pass --harness to disambiguate"
+            "pass --harness to disambiguate",
+            tuple(harness_matches),
         )
     if harness_matches:
         spec = harness_matches[0]
@@ -311,10 +351,7 @@ def _put_back(app: Any, spec: HarnessLaunchSpec) -> tuple[bool, str]:
         kept = bool(app._teleport_put_back(spec))
     except Exception:
         kept = False
-    command = start_command(spec)
-    if not kept and spec.session_ref:
-        command = f"{command[:-1]} --resume {quote(spec.session_ref)}`"
-    return kept, command
+    return kept, start_command(spec) if kept else _resume_command(spec)
 
 
 def restart_terminal(app: Any, proof: TerminalProof, operation_id: str) -> str:
@@ -341,6 +378,21 @@ def restart_terminal(app: Any, proof: TerminalProof, operation_id: str) -> str:
         else "not every program it had is proven ended; check that none is left"
     )
     return f"the agent was not started again: {why}, then start it with {command}"
+
+
+def stopped_beside(app: Any, moved: HarnessLaunchSpec) -> list[HarnessLaunchSpec]:
+    """The stopped launches a handover left beside the one that moved."""
+
+    from mobe.kernel import DECLARED_HARNESSES
+
+    slot = (moved.harness, moved.member or moved.name)
+    return [
+        row
+        for row in _rows_named(app, moved.name)
+        if row.status == "stopped"
+        and row.harness in DECLARED_HARNESSES
+        and (row.harness, row.member or row.name) != slot
+    ]
 
 
 def _rows_named(app: Any, name: str) -> list[HarnessLaunchSpec]:

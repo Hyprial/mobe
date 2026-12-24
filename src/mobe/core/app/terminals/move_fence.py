@@ -6,9 +6,18 @@
 #   headless and terminal, whoever asked.  It runs inside ``starting``.  Check
 #   and take share one lock: ``take`` refuses while a start of the agent is
 #   between its check and its end, and a start after ``take`` is refused.
-# - ``refuse_operation`` is an earlier answer for a lifecycle start, so that a
-#   refused start leaves no liveness binding.  The launcher check decides.
-# - Only the move's own restart passes.  The first check knows it by the
+# - A start changes the agent record, its launch policy, its home and its retired
+#   sessions long before the launcher.  So the request entries (``agent.start``,
+#   the shared start funnel, a PAC worker start) and the cell worker's start of
+#   another member run inside ``requesting``: refused before they change
+#   anything, and counted as a start until they end, so ``take`` cannot come
+#   between their check and their changes.  The cell worker asks before the
+#   harness actor, which would keep a refused member and start it by itself.
+# - ``refuse_operation`` is the answer for a lifecycle start that came another
+#   way, so that a refused start leaves no liveness binding.  The launcher check
+#   decides.
+# - Only the move's own restart passes.  It begins at the lifecycle operation,
+#   below the request entries.  The first check there knows it by the
 #   operation object itself, the launcher check by the id of the unfinished
 #   lifecycle receipt that owns the launch.  A request cannot supply either: an
 #   id sent in a request arrives in another object.
@@ -30,9 +39,10 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
+from functools import wraps
 from shlex import quote
 from threading import Lock
 from typing import Any
@@ -104,9 +114,21 @@ class MoveFence:
     def starting(self, app: Any, spec: HarnessLaunchSpec) -> Iterator[None]:
         """Run one start of any member of the agent, or refuse it."""
 
-        name = spec.name
-        moving = self._current(app, name) is not None
+        moving = self._current(app, spec.name) is not None
         owners = _owning_operations(app, spec) if moving else frozenset()
+        with self._counted(spec.name, owners):
+            yield
+
+    @contextmanager
+    def requesting(self, app: Any, name: str) -> Iterator[None]:
+        """Run one request that starts the agent, or refuse it before it begins."""
+
+        self._current(app, name)
+        with self._counted(name, frozenset()):
+            yield
+
+    @contextmanager
+    def _counted(self, name: str, owners: frozenset[str]) -> Iterator[None]:
         with self._lock:
             move = self._moves.get(name)
             if move is not None and (
@@ -183,3 +205,27 @@ def move_fence(app: Any) -> MoveFence:
         if fence is None:
             fence = app._move_fence = MoveFence()
         return fence
+
+
+def start_request(app: Any, name: str) -> AbstractContextManager[None]:
+    """The fence around one request that starts the agent ``name``."""
+
+    return move_fence(app).requesting(app, name)
+
+
+def refused_while_moving(start: Callable[..., Any]) -> Callable[..., Any]:
+    """Run a ``(self, method, params)`` start inside the fence of its agent."""
+
+    @wraps(start)
+    def guarded(self: Any, method: Any, params: Any, **kwargs: Any) -> Any:
+        name = params.get("name")
+        if not isinstance(name, str) or not name:
+            return start(self, method, params, **kwargs)
+        try:
+            name = getattr(self.agents.get(name), "actor", name)
+        except Exception:
+            return start(self, method, params, **kwargs)
+        with start_request(self, name):
+            return start(self, method, params, **kwargs)
+
+    return guarded

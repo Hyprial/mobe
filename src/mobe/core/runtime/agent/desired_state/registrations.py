@@ -144,7 +144,7 @@ class _DesiredStateRegistrationsMixin:
             resource = _resource_map(state).get(("harness", resource_key))
             if resource is not None and harness_receipt_in_flight(state, resource):
                 return False
-            kept = replace(spec, status="stopped") if spec.status == "running" else spec
+            kept = replace(spec, status="stopped")
             rows = sorted(
                 (*state.harnesses, kept),
                 key=lambda item: (item.harness, item.name, item.member or item.name),

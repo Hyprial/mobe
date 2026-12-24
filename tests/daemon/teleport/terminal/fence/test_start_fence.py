@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import inspect
+from collections.abc import Iterator
 from functools import partial
 from types import SimpleNamespace
 from typing import Any
@@ -49,7 +50,7 @@ MOVE_ID = "teleport-resume:known"
 
 
 @pytest.fixture
-def stopped(real_rig: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
+def stopped(real_rig: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     """Agent ``foo``, started, seen by the cell worker, fenced, then stopped."""
 
     app, launcher = real_rig
@@ -79,9 +80,10 @@ def stopped(real_rig: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
     fence.take(app, "foo")
     source_ops.quiesce(app, "foo", spec.harness, "op-stop", None)
     assert app.desired_state.load().harnesses == ()
-    return SimpleNamespace(
+    yield SimpleNamespace(
         app=app, launcher=launcher, spec=spec, port=port, intent=intent, fence=fence
     )
+    port.close()
 
 
 def _by_request(rig: Any, **params: Any) -> None:

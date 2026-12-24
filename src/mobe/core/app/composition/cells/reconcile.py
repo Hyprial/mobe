@@ -373,6 +373,12 @@ class AppLocalMemberFacts(LocalMemberFactsPort):
         )
 
 
+def _start_fence(app: Any, agent_actor: str) -> Any:
+    from mobe.core.app.terminals.move_fence import start_request
+
+    return start_request(app, agent_actor)
+
+
 class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
     """Non-blocking ``MemberEffectPort`` driving ``HarnessPortClient`` and ``_LifecycleStore``."""
 
@@ -500,7 +506,8 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
             return self._execute_ensure(intent, harnesses, agent_actor)
         if intent.action is MemberEffectAction.STOP:
             return self._execute_stop(intent, harnesses, agent_actor)
-        return self._execute_policy_apply(intent, harnesses, agent_actor)
+        with _start_fence(self._app, agent_actor):
+            return self._execute_policy_apply(intent, harnesses, agent_actor)
 
     def _execute_ensure(
         self,
@@ -530,9 +537,10 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
         key = self._policy_key(spec, agent_actor)
         policies = self._policies()
         if not adopted:
-            if policies is not None:
-                policies.publish(key, spec.policy, version=intent.fence.revision)
-            harnesses.start(launch_spec)
+            with _start_fence(self._app, agent_actor):
+                if policies is not None:
+                    policies.publish(key, spec.policy, version=intent.fence.revision)
+                harnesses.start(launch_spec)
         ready = harnesses.wait_ready(
             live_kind,
             agent_actor,

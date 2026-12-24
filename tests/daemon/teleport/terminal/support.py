@@ -57,6 +57,7 @@ class Program:
     children: int = 0
     leads_group: bool = True
     birth_readable: bool = True
+    other_user: bool = False
 
 
 @dataclass
@@ -128,6 +129,8 @@ class World:
                 program.gone = True
                 raise ProcessLookupError(pid)
             program.probes_left -= 1
+        if program.other_user:
+            raise PermissionError(pid)
         if self.probe_error is not None:
             raise self.probe_error
 

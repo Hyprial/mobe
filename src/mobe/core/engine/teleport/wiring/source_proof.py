@@ -26,13 +26,27 @@
 #   group with that id exists, so a different birth identity also proves the
 #   group empty.  A live program that does not lead its group cannot be proven
 #   ended, and starting it again changes nothing; on a system without process
-#   groups that is every program.
+#   groups that is every program.  Every move checks the group again, also of a
+#   program remembered from an earlier attempt: what is remembered is the
+#   program, not that its group was fine.
+# - A pid that may not be signalled belongs to another user.  A different birth
+#   identity still proves ours ended; the same or an unreadable one does not.
+# - Not carried over to the next attempt, on purpose: a row without a pid and a
+#   launch in flight are read again from hc and the connector.  A failed launch
+#   and a missing pid whose row is gone name no program, so remembering them
+#   would refuse every later move.
 # - ``*_group_has_live_members`` answers ``None`` for an unreadable table and
 #   for an empty group alike; the existence probe runs first to tell the empty
 #   group apart, and after it ``None`` means no.  Both readers are asked in
 #   turn; the one whose process table this machine lacks has no answer.
 # - Known escape: a child that moved itself to another group or session is not
 #   seen.  It can outlive a yes.
+# - Known limit: a program that did not lead its group and ended between two
+#   attempts leaves nothing to check, so a child it left is not seen either.
+# - Known limit: hc keeps the row of a Claude or Pi terminal whose host was
+#   lost (a reboot, a dead holder), and neither a new start nor a stop removes
+#   it.  If that row has no pid, or its pid now belongs to another process, every
+#   move is refused until the row is gone, although nothing of the agent is left.
 # - A lost or ended row is removed only after its program is proven ended, so a
 #   refused attempt does not destroy the evidence the next attempt needs.
 # - ``admit`` refuses before anything is stopped.  It wants every program the
@@ -75,6 +89,8 @@ def start_command(spec: HarnessLaunchSpec) -> str:
     command = f"mobe agent start {spec.harness} --name {quote(spec.name)}"
     if spec.member and spec.member != spec.name:
         command += f" --member {quote(spec.member)}"
+    if spec.headless:
+        command += " --headless"
     return f"`{command}`"
 
 
@@ -104,10 +120,13 @@ def _group_ended(pid: int) -> bool:
 def program_ended(pid: int, birth: str | None) -> bool:
     """Whether this exact program and its process group are proven gone."""
 
+    other_user = False
     try:
         probe_process(pid)
     except ProcessLookupError:
         return _group_ended(pid)
+    except PermissionError:
+        other_user = True
     except OSError:
         return False
     current = _birth(pid)
@@ -115,10 +134,22 @@ def program_ended(pid: int, birth: str | None) -> bool:
         return False
     if current != birth:
         return True
+    if other_user:
+        return False
     try:
         return process_exited_unreaped(pid, birth) and _group_ended(pid)
     except OSError:
         return False
+
+
+def _exists(pid: int) -> bool:
+    try:
+        probe_process(pid)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
 
 
 def _supervisor(app: Any) -> Any | None:
@@ -155,6 +186,7 @@ class TerminalProof:
         self._saw_ended = False
         self._unidentified = False
         self._shares_group = False
+        self._group_checked: set[Program] = set()
         self._launching = False
         self._launch_failed = False
         self._seen: set[tuple[Any, ...]] = set()
@@ -170,6 +202,9 @@ class TerminalProof:
                 MemberTerminalKey(agent_id, self._member, "app-server"),
             )
         )
+        for (pid, birth), sure in self.programs.items():
+            if sure and _birth(pid) == birth:
+                self._check_group(pid, birth, birth)
 
     @contextmanager
     def watching(self) -> Iterator[None]:
@@ -205,24 +240,32 @@ class TerminalProof:
         for pid, birth in watch.programs:
             self._track(pid, birth, True)
 
+    def _check_group(self, pid: int, birth: str, seen: str | None) -> None:
+        """Check once per move that this program, seen now, leads its group."""
+
+        if (pid, birth) in self._group_checked:
+            return
+        self._group_checked.add((pid, birth))
+        if leads_own_process_group(pid) or _birth(pid) != seen:
+            return
+        if seen is not None or _exists(pid):
+            self._shares_group = True
+
     def _track(self, pid: int, birth: str | None, sure: bool) -> None:
         if birth is None:
-            if any(known == pid for known, _ in self.programs):
+            known = [item for item in self.programs if item[0] == pid]
+            if known:
+                for item in known if sure else ():
+                    self._check_group(*item, None)
                 return
             if program_ended(pid, None):
                 self._saw_ended = True
             else:
                 self._unidentified = True
             return
-        known_before = self.programs.get((pid, birth), False)
-        self.programs[pid, birth] = known_before or sure
-        if (
-            sure
-            and not known_before
-            and not leads_own_process_group(pid)
-            and _birth(pid) == birth
-        ):
-            self._shares_group = True
+        self.programs[pid, birth] = self.programs.get((pid, birth), False) or sure
+        if sure:
+            self._check_group(pid, birth, birth)
 
     def _read_row(self, row: Any) -> None:
         pid = row.process_pid
