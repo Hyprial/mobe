@@ -17,6 +17,8 @@ Concept §3, slice-1 spec ②③④ + the two headline acceptances:
   downstream flag is never flipped automatically — that owner decides.
   The one exception is the target of a fired workflow back edge: the reactor
   resets that node itself, exactly as its owner's reset would, and no other.
+  In a workflow graph only a back edge notifies an owner here (``_plan_set``):
+  a forward join is announced by its one workflow request.
 - Idempotency is a database constraint, not diligence: the
   ``(event_id, edge)`` primary key on ``notifications`` makes a replay of
   the same event against the same edge a no-op.
@@ -283,8 +285,6 @@ class PacReactor:
         from mobe.core.domain.pac.workflows.graphs  import managed_graph
 
         if managed_graph(self._store, graph_id):
-            # Forward joins have one workflow request. A back edge tells its
-            # target's owner, whose flag _send_back resets.
             nodes = {node.node_id: node for node in self._store.nodes(graph_id)}
             return [self._turn(event_id, source, nodes[target],
                                self._store.set_event_count(graph_id, target) + 1, actor)

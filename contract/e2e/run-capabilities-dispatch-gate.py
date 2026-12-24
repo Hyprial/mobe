@@ -5,6 +5,9 @@ This runner uses the checkout's mobe executable and the installed Pi binary.  It
 never substitutes a fake harness protocol, sends a model turn, or touches the
 ambient ~/.mobe daemon/state. The daemon starts the interactive Pi member in
 its private core using the pinned hc version available on PATH.
+
+The third check sends a ``role=execute`` task to that terminal Agent: it must
+create a run.
 """
 
 from __future__ import annotations
@@ -155,7 +158,6 @@ def main() -> int:
                 flush=True,
             )
 
-            # Acceptance 3: a role=execute taskbook to a terminal agent creates a run.
             workflow = root / "execute-to-terminal.yaml"
             workflow.write_text(
                 yaml.safe_dump(
