@@ -43,7 +43,7 @@ class Handler(BaseHTTPRequestHandler):
         plan.over.wait(plan.first_byte_delay)
         if plan.redirect:
             self.send_response(302)
-            self.send_header("Location", plan.redirect)
+            self.send_header("Location", plan.redirect + self.path)
             self.end_headers()
             return
         body = plan.index.encode() if "/simple/" in self.path else plan.body
@@ -143,7 +143,7 @@ def test_an_expired_sample_keeps_the_official_source_quietly(environ, behaviour)
         {"body": BODY[:-1] + b"x"},
         {"index": '<a href="http://127.0.0.2/tiny.whl">tiny.whl</a>'},
         {"index": '{"files": [{"url": "https://files.example/tiny.whl"}]}'},
-        {"redirect": "http://127.0.0.2:9/simple/tiny/"},
+        {"redirect": "http://127.0.0.2:9"},
     ],
 )
 def test_a_wrong_mirror_is_left_out_and_another_one_is_used(environ, behaviour):
@@ -152,6 +152,16 @@ def test_a_wrong_mirror_is_left_out_and_another_one_is_used(environ, behaviour):
         assert seen.seen
         with serving(first_byte_delay=0.1) as (good, _):
             assert measure(environ, official, wrong, good, limit=5).source == good
+
+
+def test_a_mirror_that_redirects_to_a_working_host_is_left_out(environ):
+    """The other host would deliver the right bytes, so only the redirect rule refuses it."""
+
+    with serving(chunk_delay=1) as (official, _), serving() as (target, reached):
+        with serving(redirect=target.files_url) as (mirror, seen):
+            assert measure(environ, official, mirror).source is None
+            assert seen.seen
+            assert reached.seen == []
 
 
 def test_the_time_limit_holds_when_nothing_delivers(environ):
@@ -273,7 +283,7 @@ def test_every_listed_source_uses_https_and_one_host_for_a_mirror():
 
 
 @pytest.mark.parametrize(
-    "behaviour", [{"cut": True}, {"status": 401}, {"status": 403}, {"redirect": "http://127.0.0.2:9/simple/tiny/"}]
+    "behaviour", [{"cut": True}, {"status": 401}, {"status": 403}, {"redirect": "http://127.0.0.2:9"}]
 )
 def test_a_blocked_or_broken_official_source_is_not_an_expired_sample(environ, behaviour):
     with serving(**behaviour) as (official, _), serving() as (mirror, _):
