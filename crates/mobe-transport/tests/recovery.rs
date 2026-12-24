@@ -1,6 +1,9 @@
 #[path = "recovery/close_wait.rs"]
 mod close_wait;
 
+#[path = "recovery/declare_race.rs"]
+mod declare_race;
+
 #[path = "recovery/failure_injection.rs"]
 mod failure_injection;
 

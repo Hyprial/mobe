@@ -110,3 +110,6 @@ fn kind(value: SampleKind) -> &'static str {
         SampleKind::Delete => "delete",
     }
 }
+
+#[cfg(test)]
+mod tests;

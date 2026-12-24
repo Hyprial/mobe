@@ -401,3 +401,33 @@ fn a_sink_offered_after_the_end_is_dropped_with_no_lock_held() {
         .recv_timeout(Duration::from_secs(5))
         .expect("dropping the late sink must not hold the sender lock");
 }
+
+#[test]
+fn a_link_callback_returns_while_the_sink_is_still_logging() {
+    let hub = DiagnosticHub::new(None).unwrap();
+    let seen = Seen::default();
+    let (sink, entered, leave) = parked_sink(&seen);
+    hub.set_sink(sink);
+    let link = |dst: &str| crate::diagnostics::LinkIdentity {
+        zid: "peer".to_owned(),
+        src: "tcp/127.0.0.1:7447".to_owned(),
+        dst: dst.to_owned(),
+    };
+    let (done, returned) = mpsc::channel();
+    let callback_hub = Arc::clone(&hub);
+    let (first, second) = (link("tcp/127.0.0.1:50000"), link("tcp/127.0.0.1:50001"));
+    let callback = thread::spawn(move || {
+        callback_hub.link_put(first);
+        callback_hub.link_put(second);
+        done.send(thread::current().id()).unwrap();
+    });
+    entered.recv_timeout(Duration::from_secs(5)).unwrap();
+    let caller = returned.recv_timeout(Duration::from_secs(2));
+    leave.send(()).unwrap();
+    callback.join().unwrap();
+    hub.stop(Instant::now() + Duration::from_secs(5));
+
+    let caller = caller.expect("the callback waited for the sink");
+    assert_eq!(names(&seen), vec!["zenoh.link.event"; 2]);
+    assert!(lock(&seen).iter().all(|(thread, _)| *thread != caller));
+}
