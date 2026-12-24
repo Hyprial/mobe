@@ -107,13 +107,16 @@ def start_mark(app) -> int | None:
 
     try:
         return app._lifecycle_manager.start_mark()
-    except Exception as error:  # noqa: BLE001 - without it the refusal is recorded as before
+    except Exception as error:  # noqa: BLE001 - without a mark nothing is recorded for this start
         app._log("warn", "daemon", "harness.start.mark_unread", errorType=type(error).__name__)
         return None
 
 
-def record_refused_start(app, row, error: Exception, since: int | None = None) -> None:
+def record_refused_start(app, row, error: Exception, since: int | None) -> None:
     if getattr(error, "code", None) not in _RECORDED:
+        return
+    if since is None:
+        app._log("warn", "daemon", "harness.start.refusal_unrecorded", actor=row.name, errorType="NoStartMark")
         return
     manager, agent = app._lifecycle_manager, app.agents.get(row.name)
     if manager is None or agent is None:

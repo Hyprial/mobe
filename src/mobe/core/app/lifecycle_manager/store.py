@@ -310,12 +310,12 @@ class _LifecycleStore:
         with self._state_db.read() as db:
             return int(db.execute("SELECT COALESCE(MAX(rowid), 0) FROM lifecycle_operations").fetchone()[0])
 
-    def record_refusal(self, operation: LifecycleOperation, cause: str, error_code: str, since: int | None) -> bool:
+    def record_refusal(self, operation: LifecycleOperation, cause: str, error_code: str, since: int) -> bool:
         """Insert one settled refused start, unless this member has had a newer operation since ``since``."""
 
         payload = _operation_json(operation)
         with self._state_db.transaction() as db:
-            if since is not None and db.execute(
+            if db.execute(
                 "SELECT 1 FROM lifecycle_operations WHERE rowid > ? AND json_valid(request_json) = 1 "
                 "AND json_extract(request_json, '$.target.actor') = ? "
                 "AND error_code IS NOT 'START_SUPERSEDED' LIMIT 1",
