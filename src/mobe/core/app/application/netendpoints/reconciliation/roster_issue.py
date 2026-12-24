@@ -14,7 +14,8 @@
 #   the rows are handed over: when that fails, the row still has a lower ``join``
 #   and the invitation counts as unused. Without a record nothing is admitted.
 # - A row made with an earlier signing key is made again. All of them go in one
-#   request, because the sidecar drops the ones that are missing. After a new
+#   request (at most 1 MiB, ``_ROW_BYTES`` is a row's part besides ``raw``), because
+#   the sidecar drops the ones that are missing. After a new
 #   pinning the sidecar trusts no key, so the key is handed over even without a
 #   changed row. While the list
 #   still trusts another key, this device signs nothing: the earlier private key is
@@ -41,7 +42,8 @@ from .roster_content import RosterContent, RosterDevice, org_roster_devices
 
 _CYCLE_SECONDS = 30.0
 _REQUEST_SECONDS = 5.0
-_REQUEST_BYTES = 512 << 10
+_REQUEST_BYTES = (1 << 20) - 1024
+_ROW_BYTES = 140
 _ACTIVE, _DEVICE_REMOVED, _MEMBER_REMOVED = signed_roster.STATES
 _RANK = signed_roster.STATES.index
 
@@ -194,7 +196,7 @@ class SignedRosters:
                     raise
                 self._report("row_invalid", root, row["device"])
                 continue
-            size += len(raw)
+            size += len(raw) * 4 // 3 + _ROW_BYTES
             if size > _REQUEST_BYTES:
                 if whole:
                     raise signed_roster.SignedRosterError("the list does not fit in one request")
