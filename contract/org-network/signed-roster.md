@@ -47,12 +47,45 @@ the keys are null only when no earlier row had them. Without its keys a removed 
 prove a connection and so never receives its own removed row. A reader sees one row at a time
 and cannot check this, so it is the duty of the signer.
 
-When a managing device changes its signing key, the owner's device signs every row again with
-the new key and `n` plus one, removed rows too.
+When the managing device changes its signing key, it first merges with the devices it can reach,
+then signs every row again with the new key and `n` plus one, removed rows too.
 
 Two devices may communicate when both rows are active and both node keys of each device match
 its row. A member without `uid` and `spaces` is an ordinary member for this decision.
 Both removed states have the same effect: the device may not communicate.
+
+## Changing the signing key
+
+The old key confirms the new one. One declaration is a UTF-8 JSON object of at most 4 KiB with
+exactly these fields:
+
+| Field | Value |
+|---|---|
+| `v` | `1` |
+| `org` | tailnet ID |
+| `previous` | the old signing public key, spelled as `signer` in a row |
+| `signer` | the new signing public key |
+
+The signature is Ed25519 with the private key of `previous` over `mobe-org-roster-signer-v1`, one
+zero byte, and the raw bytes. A reader is as strict as with a row and also keeps the raw bytes.
+
+Declarations form a chain, oldest first: the `signer` of each is the `previous` of the next, no
+key occurs twice, and there are at most 16. One wrong declaration refuses the whole chain. The
+owner's device leaves out the oldest ones when there would be more. A device further behind than
+that has to pin the managing device again.
+
+A device moves to the last key of a chain only when the key that it believes now is the `previous`
+of one of the declarations. It does not move to a key that is already in its own chain. After the change it
+accepts received rows only with the new key; the old key serves only to read the rows that it
+already keeps, and is dropped when none of them needs it.
+
+The first key comes from the pinned managing device over a checked connection, not from a
+declaration. When the old private key is lost there is no declaration; the managing device is
+pinned again and the key is taken from it like the first one. Rows of the earlier key are then
+dropped. How a key is received is in
+[signed-roster-v1](../sidecar-tailcat/signed-roster-v1.md).
+
+## Place in the organization
 
 The account's place in the organization is not in the list. The owner's device keeps it, and
 it decides only whether the account may add devices.
@@ -62,6 +95,8 @@ it decides only whether the account may add devices.
 `contract/fixtures/signed-roster/rows.json` is read by the Python tests
 (`tests/daemon/org/signed_roster/`) and the Go tests
 (`sidecar/mobe-tailcat/internal/signedroster/`). `reissue.py` beside it writes the file.
+`signer-changes.json` holds accepted and refused chains of declarations;
+`reissue_signer_changes.py` writes it.
 
 ## Connection proof
 
