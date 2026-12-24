@@ -84,7 +84,10 @@ export const LIST_TWO_OWNED_ORGS = {
 
 export const LIST_EMPTY = { orgs: [], leftOrgs: [] };
 
-export function networkResult(acceptRequests?: Record<string, boolean>) {
+export function networkResult(
+  acceptRequests?: Record<string, boolean>,
+  requestMailboxOpen?: Record<string, boolean>,
+) {
   return {
     orgs: ['group-mobe-dev'],
     unavailableOrgs: [],
@@ -111,6 +114,7 @@ export function networkResult(acceptRequests?: Record<string, boolean>) {
       sidecar: 'forwarding-sidecar',
     },
     ...(acceptRequests === undefined ? {} : { acceptRequests }),
+    ...(requestMailboxOpen === undefined ? {} : { requestMailboxOpen }),
   };
 }
 

@@ -38,6 +38,7 @@ def _capture_join(owner, member, tmp_path, monkeypatch, name, **create_options):
     owner.fs.mkdir(sid, "from-owner")
     owner.fs.write_text(sid, "from-owner/message.md", "full owner content")
     owner.fs.invite(sid, member.author, "rw")
+    assert owner.fs.flush_broadcasts(sid)
     interrupted = tmp_path / "interrupted" / sid
     drop = OrgFsRuntime._drop_join_marker
 

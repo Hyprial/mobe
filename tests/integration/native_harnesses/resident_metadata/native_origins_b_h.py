@@ -534,6 +534,7 @@ NATIVE_ORIGINS_PART = {
     "core/domain/cells/kinds/org/network/request/__init__.py": ("resident", ("new-module: P2 BetterAuth mailbox facade and IPC handlers",)),
     "core/domain/cells/kinds/org/network/request/address.py": ("resident", ("new-module: P2 BetterAuth mailbox public org address codec",)),
     "core/domain/cells/kinds/org/network/request/invitations/__init__.py": ("resident", ("new-module: account invitation interface",)),
+    "core/domain/cells/kinds/org/network/request/invitations/delivery.py": ("resident", ("new-module: approval re-check before delivery",)),
     "core/domain/cells/kinds/org/network/request/invitations/ledger.py": ("resident", ("new-module: device-bound single-use invitation records",)),
     "core/domain/cells/kinds/org/network/request/invitations/polling.py": ("resident", ("new-module: private invitation and public request polling",)),
     "core/domain/cells/kinds/org/network/request/invitations/upkeep.py": ("resident", ("new-module: idle and closed mailbox upkeep in the mailbox worker",)),

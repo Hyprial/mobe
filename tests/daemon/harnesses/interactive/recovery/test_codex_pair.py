@@ -8,8 +8,16 @@ import pytest
 from mobe.core.app.terminals.client.rpc import HcClient
 from mobe.core.app.terminals.supervisor.naming import member_terminal_labels, member_terminal_name
 from mobe.kernel import HarnessLaunchSpec, hc_core_socket_path
+from tests.support.restore_round import restore_harnesses
 from tests.daemon.application.restore.test_daemon_harness_recovery import _RecordingHarnesses, _application
 from tests.daemon.terminals.fake_hc.server import FakeHcServer
+
+
+@pytest.fixture(autouse=True)
+def terminal_agents(monkeypatch):
+    """These cases start or save terminal Agents, which Windows refuses first (#2772)."""
+
+    monkeypatch.setattr("mobe.core.app.terminals.members.terminal_agents_supported", lambda: True)
 
 
 @pytest.fixture
@@ -49,8 +57,8 @@ def test_viewer_requires_matching_pair_and_only_selects_tui(pair):
 def test_either_program_exit_shelves_one_row_and_cleans_pair(pair, ended):
     records = {role: pair.launch(role) for role in ('app-server', 'tui')}
     pair.server.finish_terminal(records[ended].address, exit_code=1, reason='exited')
-    pair.app._restore_harnesses()
-    pair.app._restore_harnesses()
+    restore_harnesses(pair.app)
+    restore_harnesses(pair.app)
     assert pair.app._harnesses.calls == 0
     retained, = pair.app.desired_state.load().harnesses
     assert (retained.status, retained.session_ref) == ('stopped', pair.row.session_ref)
@@ -60,7 +68,7 @@ def test_either_program_exit_shelves_one_row_and_cleans_pair(pair, ended):
 def test_mismatched_live_generations_defer_without_stopping_either(pair):
     pair.launch('app-server')
     pair.launch('tui', uuid4().hex)
-    pair.app._restore_harnesses()
+    restore_harnesses(pair.app)
     assert pair.app._harnesses.calls == 0
     assert pair.app.agent_tui_attach(pair.params) == {'state': 'pending'}
     assert len(pair.client.terminal_list(all=False)) == 2
