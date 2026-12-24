@@ -40,7 +40,6 @@ import {
   type AgentModelConfiguration,
   type AgentModelConfigureRequest,
   type AgentModelHarness,
-  type AgentModelMode,
   type AgentModelStatus,
   type HarnessModelPorts,
 } from '../api/model-binding';
@@ -241,7 +240,7 @@ function modelSelection(state: EditState, ref: string): AgentModelConfiguration 
   if (observed) return selectionOf(observed);
   const member = state.draft.members.find((row) => row.ref === ref && row.role === HARNESS_ROLE);
   if (!member || !isModelHarness(member.data?.kind)) return null;
-  return { harness: member.data.kind, mode: 'headless', model: typeof member.data.model === 'string' ? member.data.model : '' };
+  return { harness: member.data.kind, model: typeof member.data.model === 'string' ? member.data.model : '' };
 }
 
 function modelSaveBlock(state: EditState, ref: string): string | null {
@@ -915,7 +914,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
           return {
             draft: addHarnessMember(s.draft, { ref, role: HARNESS_ROLE, data: null }),
             editor: { kind: 'member', ref },
-            modelEdits: { ...s.modelEdits, [ref]: { harness: 'claude', mode: 'headless', model: '' } },
+            modelEdits: { ...s.modelEdits, [ref]: { harness: 'claude', model: '' } },
           };
         });
       },
@@ -925,12 +924,9 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
           if (!isModelHarness(harness)) return;
           updateModel(ref, (selection) => {
             const model = selection?.harness === harness ? selection.model : '';
-            return harness === 'jev' ? { harness, model, mode: 'headless' } : { harness, model, mode: selection?.mode ?? 'headless' };
+            return { harness, model };
           });
         },
-        onSetModelMode: (ref: string, mode: AgentModelMode) => updateModel(ref, (selection) => (
-          selection && selection.harness !== 'jev' ? { ...selection, mode } : selection
-        )),
         onSetModel: (ref: string, model: string) => updateModel(ref, (selection) => selection ? { ...selection, model } : null),
       } : {}),
     } : {}),

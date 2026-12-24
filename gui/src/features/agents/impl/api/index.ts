@@ -723,7 +723,6 @@ export function createAgentsApi(client?: AgentsClient, access?: MethodAccess): A
         const result = await callAgentMethod('agent.start', client?.agent?.start, {
           name,
           ...(options?.member ? { member: options.member } : {}),
-          ...(options?.mode ? { mode: options.mode } : {}),
           ...(options?.harness ? { harness: options.harness } : {}),
           ...(options?.provider ? { provider: options.provider } : {}),
           ...(options?.model ? { model: options.model } : {}),

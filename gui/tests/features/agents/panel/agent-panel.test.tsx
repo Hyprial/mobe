@@ -353,13 +353,13 @@ describe('Agent panel on fake ports', () => {
       agentId: 'a.worker', member: 'review', cleanupPending: false, operation: null,
       cell: { revision: 3, intentMatches: true },
       binding: { bindingRevision: 1, bindingRef: 'b', configuration: {
-        harness: 'codex' as const, model: 'test/m1', mode: 'interactive' as const, schemaVersion: 2 as const, intentDigest: 'd',
+        harness: 'codex' as const, model: 'test/m1', schemaVersion: 2 as const, intentDigest: 'd',
       } },
     }));
     mount({ list: async () => [row('offline')], runtime, cellGet: async () => cell, readMember });
     fireEvent.click(await screen.findByRole('switch', { name: '启用' }));
     await waitFor(() => expect(runtime).toHaveBeenCalledTimes(1));
-    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'review', harness: 'codex', mode: 'interactive' });
+    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'review', harness: 'codex' });
   });
 
   it.each([
@@ -438,7 +438,7 @@ describe('Agent panel on fake ports', () => {
     await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '启用' })); });
 
     await waitFor(() => expect(screen.getByRole('switch', { name: '启用' }).getAttribute('aria-checked')).toBe('true'));
-    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'lead', harness: 'claude', mode: 'headless' });
+    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'lead', harness: 'claude' });
     expect(shell.toast).toHaveBeenCalledWith('启动已受理，运行中。');
     expect(screen.getByText('运行中 · 本机')).toBeTruthy();
   });

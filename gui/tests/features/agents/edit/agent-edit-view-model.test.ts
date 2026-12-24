@@ -159,16 +159,26 @@ describe('agent edit view model', () => {
   });
 
   it('opens a harness editor with rule counts, the draft selection and the active binding', () => {
-    const active = { harness: 'claude', mode: 'headless', model: 'opus' } as const;
+    const active = { harness: 'claude', model: 'opus' } as const;
     const model = buildAgentEditViewModel(source({
       editor: { kind: 'member', ref: 'lead' },
       agentDirectory: [directoryRow(false)],
-      modelEditor: { active, selection: { harness: 'pi', mode: 'interactive', model: 'group/work' }, saveBlocked: null },
+      modelEditor: { active, selection: { harness: 'pi', model: 'group/work' }, saveBlocked: null },
     }));
     expect(model.editor).toMatchObject({
-      kind: 'harness', ref: 'lead', displayName: 'lead · harness', harness: 'pi', mode: 'interactive', model: 'group/work', allow: 2, deny: 1, activeModel: active,
+      kind: 'harness', ref: 'lead', displayName: 'lead · harness', harness: 'pi', model: 'group/work', allow: 2, deny: 1, activeModel: active,
     });
     expect(buildAgentEditViewModel(source({ editor: { kind: 'member', ref: 'helper' } })).editor).toMatchObject({ allow: 0, deny: 0, activeModel: null });
+  });
+
+  it('gives a saved member the command that opens its terminal, and Jev none', () => {
+    const open = (ref: string, overrides: Partial<AgentEditSource> = {}) =>
+      buildAgentEditViewModel(source({ editor: { kind: 'member', ref }, agentDirectory: [directoryRow(false)], ...overrides })).editor;
+    const actor = directoryRow(false).actor;
+    expect(open('lead')).toMatchObject({ attachCommand: `mobe agent tui attach ${actor} --member lead` });
+    expect(open('lead', { modelEditor: { selection: { harness: 'jev', model: '' }, active: null, saveBlocked: null } }))
+      .toMatchObject({ attachCommand: null });
+    expect(open('lead', { mode: { kind: 'create' }, agentId: null, agentDirectory: null })).toMatchObject({ attachCommand: null });
   });
 
   it('gives no deny count unless the Agent is known to be an ordinary one', () => {

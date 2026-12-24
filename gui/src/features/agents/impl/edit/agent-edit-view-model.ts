@@ -15,6 +15,8 @@
  *   non-zero count is given only when the Agent is known not to be main; otherwise it is null and not shown.
  * - Connection options follow the daemon's routing rule without copying the parser: `user` goes to an adapter member,
  *   `done` / `ask` go to another harness member. The daemon still decides validity on publish.
+ * - A saved harness member shows the CLI command that opens its terminal. Jev runs inside the daemon and has none;
+ *   the create page has no Agent name to put in it.
  */
 import type { AvatarSubject, MobeLook } from '../../../../components/avatar';
 import type { AgentCellGetResult } from '../../../../client/generated/types';
@@ -35,7 +37,7 @@ import {
 } from './cell-draft';
 import type { ProviderAccountsApi } from '../../../model';
 import type { AgentDirectoryRow } from '../api';
-import type { AgentModelConfiguration, AgentModelHarness, AgentModelMode, HarnessModelPorts } from '../api/model-binding';
+import type { AgentModelConfiguration, AgentModelHarness, HarnessModelPorts } from '../api/model-binding';
 import { connectionSummary, diffGroups, type DiffExtra, type DiffGroup } from './cell-diff';
 import type { ModelEdits } from './model/publication';
 
@@ -119,7 +121,7 @@ export type AgentEditEditor =
       readonly displayName: string;
       readonly harness: string | null;
       readonly model: string | null;
-      readonly mode: AgentModelMode;
+      readonly attachCommand: string | null;
       readonly modelSaveBlocked: string | null;
       readonly activeModel: AgentModelConfiguration | null;
       readonly allow: number;
@@ -215,7 +217,6 @@ export interface AgentEditActions {
   readonly onSetModel?: (ref: string, model: string) => void;
   readonly providerTools?: ProviderAccountsApi['tools'];
   readonly readModelChoices?: HarnessModelPorts['readModelChoices'];
-  readonly onSetModelMode?: (ref: string, mode: AgentModelMode) => void;
   readonly onSetAdapter?: (ref: string, adapterId: string) => void;
   readonly onSetRoute?: (ref: string, route: string | null) => void;
   readonly onRemoveMember?: (ref: string) => void;
@@ -418,6 +419,14 @@ function connectionEditor(source: AgentEditSource, index: number): AgentEditEdit
   };
 }
 
+function attachCommand(source: AgentEditSource, ref: string, kind: string | null): string | null {
+  const agent = directoryAgent(source);
+  if (agent === null || kind === null || kind === 'jev') return null;
+  const word = (value: string) => /^[\w.:-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+  const member = ref === agent.uri ? '' : ` --member ${word(ref)}`;
+  return `mobe agent tui attach ${word(agent.actor)}${member}`;
+}
+
 function editorOf(source: AgentEditSource, harness: readonly HarnessMemberRow[]): AgentEditEditor | null {
   const target = source.editor;
   if (target === null) return null;
@@ -426,13 +435,14 @@ function editorOf(source: AgentEditSource, harness: readonly HarnessMemberRow[])
   if (member === null) return null;
   if (member.role === ADAPTER_ROLE) return adapterEditor(source, member.ref);
   const row = harness.find((item) => item.ref === member.ref);
+  const kind = source.modelEditor?.selection?.harness ?? stringField(member.data, 'kind');
   return {
     kind: 'harness',
     ref: member.ref,
     displayName: row?.isDefault ? `${row.displayName} · ${row.kindLabel}` : `${member.ref} · harness`,
-    harness: source.modelEditor?.selection?.harness ?? stringField(member.data, 'kind'),
+    harness: kind,
     model: source.modelEditor?.selection?.model ?? stringField(member.data, 'model'),
-    mode: source.modelEditor?.selection?.mode ?? 'headless',
+    attachCommand: attachCommand(source, member.ref, kind),
     activeModel: source.modelEditor?.active ?? null,
     modelSaveBlocked: source.modelEditor?.saveBlocked ?? null,
     allow: ruleCount(member.data, 'allow'),
@@ -463,7 +473,7 @@ function diffExtra(source: AgentEditSource): DiffExtra {
     cwd: create ? ['', source.cwd.trim()] : undefined,
     models: Object.entries(source.modelEdits ?? {}).flatMap(([ref, selection]) => selection ? [{
       label: ref === selfRef ? '默认 harness 的模型' : `成员 ${ref} 的模型`,
-      value: `${harnessKindLabel(selection.harness)} · ${selection.mode} · ${selection.model.trim() || '未填写'}`,
+      value: `${harnessKindLabel(selection.harness)} · ${selection.model.trim() || '未填写'}`,
     }] : []),
   };
 }
