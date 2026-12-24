@@ -44,6 +44,7 @@
 
 import { secretProviderActions } from './secret-keys';
 import { callAgentMethod, withPresentHandlers, type AgentsClient } from './client';
+import { piVersionText } from './pi-version';
 import type {
   AgentCellGetResult,
   AgentCellUpdateParams,
@@ -466,7 +467,8 @@ function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
       && typeof (row.startupFailure as { operationId?: unknown }).operationId === 'string'
       ? { startupFailure: {
         operationId: (row.startupFailure as { operationId: string }).operationId,
-        message: startupFailureText(String((row.startupFailure as { message?: unknown }).message ?? '')),
+        message: piVersionText((row.startupFailure as { message?: unknown }).message)
+          ?? startupFailureText(String((row.startupFailure as { message?: unknown }).message ?? '')),
       } } : {}),
     cwd: asNullableString(row.cwd),
     homeMtimeMs: activityHintNumber(row.activityHints, 'agentHomeMtimeMs'),
