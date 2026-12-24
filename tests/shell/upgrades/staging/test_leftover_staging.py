@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -179,6 +181,156 @@ def test_legacy_unmarked_unrecognized_and_protected_dirs_stay_untouched(tmp_path
     assert (unknown_child / "previous" / "user-data.txt").is_file()
     assert (preserved / "previous" / "Scripts" / "python.exe").is_file()
     assert (installing / "previous" / "Scripts" / "python.exe").is_file()
+
+    stale_ts = time.time() - 700
+    for d in (empty_dir, random_top, mixed, unknown_child, preserved, installing):
+        os.utime(d, (stale_ts, stale_ts))
+
+    assert updates.staging.prune_staging(tools) == 0
+    assert not empty_dir.exists()
+    assert (random_top / "notes.txt").is_file()
+    assert (mixed / "previous" / "Scripts" / "python.exe").is_file()
+    assert (unknown_child / "previous" / "user-data.txt").is_file()
+    assert (preserved / "previous" / "Scripts" / "python.exe").is_file()
+    assert (installing / "previous" / "Scripts" / "python.exe").is_file()
+
+
+def test_legacy_empty_dir_after_failed_final_rmdir_is_pruned_once_stale(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tools = tmp_path / "tools"
+    leftover = tools / ".mobe-upgrade-final-rmdir"
+    python_exe = leftover / "previous" / "Scripts" / "python.exe"
+    python_exe.parent.mkdir(parents=True)
+    python_exe.write_bytes(b"MZ-stub")
+
+    block_root_rmdir = True
+    real_rmdir = os.rmdir
+
+    def guarded_rmdir(path: os.PathLike[str] | str, *args: object, **kwargs: object) -> None:
+        if block_root_rmdir and Path(path) == leftover:
+            raise PermissionError("root dir handle briefly held")
+        real_rmdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "rmdir", guarded_rmdir)
+
+    assert updates.staging.prune_staging(tools) == 1
+    assert leftover.is_dir()
+    assert list(leftover.iterdir()) == []
+
+    block_root_rmdir = False
+    assert updates.staging.prune_staging(tools) == 0
+    assert leftover.is_dir()
+
+    stale_ts = time.time() - 700
+    os.utime(leftover, (stale_ts, stale_ts))
+    assert updates.staging.prune_staging(tools) == 0
+    assert not leftover.exists()
+
+
+def test_stale_empty_and_marker_only_stage_stubs_are_pruned_after_ten_minutes(
+    tmp_path: Path,
+) -> None:
+    from mobe.kernel import ProcessFileLock
+
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    prefix = updates.staging._sibling_stage_prefix(tools)
+
+    sibling_empty = tools.parent / f"{prefix}empty001"
+    sibling_empty.mkdir()
+    sibling_lock_only = tools.parent / f"{prefix}lock0001"
+    sibling_lock_only.mkdir()
+    (sibling_lock_only / ".mobe-stage.lock").touch()
+    sibling_owner_only = tools.parent / f"{prefix}owner001"
+    sibling_owner_only.mkdir()
+    (sibling_owner_only / ".mobe-stage-owned").touch()
+    sibling_locked_live = tools.parent / f"{prefix}live0001"
+    sibling_locked_live.mkdir()
+    (sibling_locked_live / ".mobe-stage.lock").touch()
+    fallback_empty = tools / "mobe-stage-stub0000"
+    fallback_empty.mkdir()
+
+    assert updates.staging.prune_staging(tools) == 0
+    for d in (sibling_empty, sibling_lock_only, sibling_owner_only, sibling_locked_live, fallback_empty):
+        assert d.is_dir()
+
+    stale_ts = time.time() - 700
+    for d in (sibling_empty, sibling_lock_only, sibling_owner_only, sibling_locked_live, fallback_empty):
+        for child in d.iterdir():
+            os.utime(child, (stale_ts, stale_ts))
+        os.utime(d, (stale_ts, stale_ts))
+
+    with ProcessFileLock(sibling_locked_live / ".mobe-stage.lock") as live_lock:
+        live_lock.acquire(timeout=0)
+        assert updates.staging.prune_staging(tools) == 0
+        assert not sibling_empty.exists()
+        assert not sibling_lock_only.exists()
+        assert not sibling_owner_only.exists()
+        assert not fallback_empty.exists()
+        assert sibling_locked_live.is_dir()
+
+    os.utime(sibling_locked_live / ".mobe-stage.lock", (stale_ts, stale_ts))
+    os.utime(sibling_locked_live, (stale_ts, stale_ts))
+    assert updates.staging.prune_staging(tools) == 0
+    assert not sibling_locked_live.exists()
+
+
+def test_readonly_files_and_directories_are_pruned_including_simulated_windows_permission_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tools = tmp_path / "tools"
+    tools.mkdir()
+
+    legacy = tools / ".mobe-upgrade-readonly"
+    ro_dir = legacy / "previous" / "Scripts"
+    ro_dir.mkdir(parents=True)
+    ro_file = ro_dir / "readonly.dll"
+    ro_file.write_bytes(b"MZ-ro")
+    os.chmod(ro_file, stat.S_IREAD)
+    os.chmod(ro_dir, stat.S_IREAD | stat.S_IEXEC)
+
+    try:
+        assert updates.staging.prune_staging(tools) == 0
+        assert not legacy.exists()
+    finally:
+        if ro_dir.exists():
+            os.chmod(ro_dir, 0o700)
+        if ro_file.exists():
+            os.chmod(ro_file, 0o600)
+
+    sim_legacy = tools / ".mobe-upgrade-sim-ro"
+    sim_dir = sim_legacy / "previous" / "Scripts"
+    sim_dir.mkdir(parents=True)
+    sim_file = sim_dir / "locked-ro.dll"
+    sim_file.write_bytes(b"MZ-ro")
+    cleared: set[Path] = set()
+    real_unlink = os.unlink
+    real_rmdir = os.rmdir
+    real_chmod = os.chmod
+
+    def sim_chmod(path: os.PathLike[str] | str, mode: int, *args: object, **kwargs: object) -> None:
+        if mode & stat.S_IWRITE:
+            cleared.add(Path(path))
+        real_chmod(path, mode, *args, **kwargs)
+
+    def sim_unlink(path: os.PathLike[str] | str, *args: object, **kwargs: object) -> None:
+        if Path(path) == sim_file and sim_file not in cleared:
+            raise PermissionError("simulated Windows read-only file")
+        real_unlink(path, *args, **kwargs)
+
+    def sim_rmdir(path: os.PathLike[str] | str, *args: object, **kwargs: object) -> None:
+        if Path(path) == sim_dir and sim_dir not in cleared:
+            raise PermissionError("simulated Windows read-only dir")
+        real_rmdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "chmod", sim_chmod)
+    monkeypatch.setattr(os, "unlink", sim_unlink)
+    monkeypatch.setattr(os, "rmdir", sim_rmdir)
+
+    assert updates.staging.prune_staging(tools) == 0
+    assert not sim_legacy.exists()
+    assert sim_file in cleared and sim_dir in cleared
 
 
 def test_cleanup_never_follows_reparse_points(

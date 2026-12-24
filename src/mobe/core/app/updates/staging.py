@@ -7,13 +7,18 @@
 #   short scoped prefix `.ms-<4hex>-<8rand>` (17 chars, 11 chars shorter than
 #   the old `tools/.mobe-upgrade-<8rand>` path so Windows stays under the
 #   260-char MAX_PATH limit even for long wheel license paths), keeps
-#   UV_TOOL_DIR completely clean for every uv command. When `tool_dir.parent`
-#   is the same path, a different volume, a link, or unwritable, creation
-#   falls back to a PEP-508-valid name (`mobe-stage-*0`) inside `tool_dir` so
-#   `uv tool list` still exits 0.
+#   UV_TOOL_DIR completely clean for every uv command. Only when `tool_dir`
+#   is a volume root, or `tool_dir.parent` is a link, different volume, or
+#   unwritable, creation falls back to a PEP-508-valid name (`mobe-stage-*0`)
+#   inside `tool_dir` so `uv tool list` still exits 0 (known fallback trade-off:
+#   while that fallback directory exists, `uv tool upgrade --all` and
+#   `uv tool uninstall --all` can see it).
 # - Deletion removes payload entries first without following links/reparse
-#   points, and unlinks the lock and ownership markers last so a partial
-#   Windows cleanup (busy python.exe) stays recognizable on retry.
+#   points, clears read-only attributes on regular files/real directories only
+#   after PermissionError, and unlinks lock/owner markers last so a partial
+#   Windows cleanup stays recognizable on retry. Empty or marker-only stage
+#   stubs older than 10 minutes are pruned non-recursively so a crash before
+#   marking or after removing `previous/` cannot leave a permanent orphan.
 """Publish a checked uv tool at the stable path used by launchers and the daemon."""
 
 from __future__ import annotations
@@ -28,6 +33,7 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 import tomllib
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -51,6 +57,7 @@ _LOCK = ".mobe-stage.lock"
 _PRESERVE = ".preserve"
 _INSTALLING = ".mobe-stage-installing"
 _KEEP_UNTIL_EMPTY = frozenset({_OWNER, _LOCK})
+_STALE_EMPTY_AGE_SECONDS = 600.0
 _KNOWN_PREVIOUS_CHILDREN = frozenset({
     "scripts",
     "lib",
@@ -146,6 +153,67 @@ def _create_stage_dir(root: Path) -> Path:
     return Path(tempfile.mkdtemp(prefix=_FALLBACK_STAGE_PREFIX, suffix="0", dir=root))
 
 
+def _unlink_regular_file(path: Path) -> bool:
+    try:
+        os.unlink(path)
+        return True
+    except FileNotFoundError:
+        return True
+    except PermissionError:
+        try:
+            fresh = path.lstat()
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+        if not stat.S_ISREG(fresh.st_mode) or _is_link_or_reparse(fresh):
+            return False
+        try:
+            os.chmod(path, stat.S_IMODE(fresh.st_mode) | stat.S_IWRITE)
+            os.unlink(path)
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+    except OSError:
+        return False
+
+
+def _make_real_dir_writable(path: Path) -> bool:
+    try:
+        fresh = path.lstat()
+    except OSError:
+        return False
+    if not stat.S_ISDIR(fresh.st_mode) or _is_link_or_reparse(fresh):
+        return False
+    try:
+        os.chmod(path, stat.S_IMODE(fresh.st_mode) | stat.S_IWRITE | stat.S_IRUSR | stat.S_IXUSR)
+        return True
+    except OSError:
+        return False
+
+
+def _rmdir_real_dir(path: Path) -> bool:
+    try:
+        os.rmdir(path)
+        return True
+    except FileNotFoundError:
+        return True
+    except PermissionError:
+        if not _make_real_dir_writable(path):
+            return False
+        try:
+            os.rmdir(path)
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+    except OSError:
+        return False
+
+
 def _remove_entry_no_follow(path: Path) -> bool:
     """Remove a file, link, or directory subtree without following links."""
     try:
@@ -172,33 +240,38 @@ def _remove_entry_no_follow(path: Path) -> bool:
             except OSError:
                 return False
     if not stat.S_ISDIR(info.st_mode):
-        try:
-            os.unlink(path)
-            return True
-        except FileNotFoundError:
-            return True
-        except OSError:
-            return False
-    cleared = True
+        return _unlink_regular_file(path)
+    made_writable = False
     try:
         with os.scandir(path) as iterator:
             children = [Path(entry.path) for entry in iterator]
     except FileNotFoundError:
         return True
+    except PermissionError:
+        if not _make_real_dir_writable(path):
+            return False
+        made_writable = True
+        try:
+            with os.scandir(path) as iterator:
+                children = [Path(entry.path) for entry in iterator]
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
     except OSError:
         return False
+    cleared = True
     for child in children:
-        if not _remove_entry_no_follow(child):
-            cleared = False
+        if _remove_entry_no_follow(child):
+            continue
+        if not made_writable and _make_real_dir_writable(path):
+            made_writable = True
+            if _remove_entry_no_follow(child):
+                continue
+        cleared = False
     if not cleared:
         return False
-    try:
-        os.rmdir(path)
-        return True
-    except FileNotFoundError:
-        return True
-    except OSError:
-        return False
+    return _rmdir_real_dir(path)
 
 
 def _remove_stage(stage: Path) -> bool:
@@ -230,19 +303,9 @@ def _remove_stage(stage: Path) -> bool:
             return False
         if _is_link_or_reparse(marker_info):
             return False
-        try:
-            os.unlink(marker_path)
-        except FileNotFoundError:
-            continue
-        except OSError:
+        if not _unlink_regular_file(marker_path):
             return False
-    try:
-        os.rmdir(stage)
-    except FileNotFoundError:
-        pass
-    except OSError:
-        return False
-    return True
+    return _rmdir_real_dir(stage)
 
 
 def _is_legacy_unmarked_leftover(stage: Path) -> bool:
@@ -286,6 +349,76 @@ def _is_legacy_unmarked_leftover(stage: Path) -> bool:
     return True
 
 
+def _marker_stub_entries(stage: Path, cutoff: float) -> list[str] | None:
+    try:
+        with os.scandir(stage) as iterator:
+            entries = list(iterator)
+    except FileNotFoundError:
+        return []
+    except OSError:
+        return None
+    names: list[str] = []
+    for entry in entries:
+        if entry.name not in _KEEP_UNTIL_EMPTY:
+            return None
+        path = Path(entry.path)
+        try:
+            if not _regular_file(path) or path.lstat().st_mtime > cutoff:
+                return None
+        except OSError:
+            return None
+        names.append(entry.name)
+    return names
+
+
+def _prune_stale_empty_or_marker_stub(stage: Path) -> bool | None:
+    """Non-recursively remove a stage directory that is empty or marker-only and >= 10 min old."""
+    try:
+        info = stage.lstat()
+    except OSError:
+        return None
+    if not stat.S_ISDIR(info.st_mode) or _is_link_or_reparse(info):
+        return None
+    cutoff = time.time() - _STALE_EMPTY_AGE_SECONDS
+    if info.st_mtime > cutoff:
+        return None
+    names = _marker_stub_entries(stage, cutoff)
+    if names is None:
+        return None
+    if not names:
+        if _rmdir_real_dir(stage):
+            return True
+        _LOGGER.warning(
+            "could not remove empty upgrade staging directory %s; will retry later",
+            stage.name,
+        )
+        return False
+    if _LOCK in names:
+        try:
+            with ProcessFileLock(stage / _LOCK) as lock:
+                lock.acquire(timeout=0)
+                rechecked = _marker_stub_entries(stage, cutoff)
+                if rechecked is None:
+                    return None
+        except OSError:
+            return None
+        names = rechecked
+    for marker in (_LOCK, _OWNER):
+        if marker in names and not _unlink_regular_file(stage / marker):
+            _LOGGER.warning(
+                "could not remove stale upgrade staging marker in %s; will retry later",
+                stage.name,
+            )
+            return False
+    if _rmdir_real_dir(stage):
+        return True
+    _LOGGER.warning(
+        "could not remove stale upgrade staging directory %s; will retry later",
+        stage.name,
+    )
+    return False
+
+
 def _prune_owned_stage(stage: Path) -> bool:
     try:
         if not _eligible(stage):
@@ -304,8 +437,18 @@ def _prune_owned_stage(stage: Path) -> bool:
     return True
 
 
+def _prune_owned_or_stub(stage: Path) -> bool:
+    try:
+        if _eligible(stage):
+            return _prune_owned_stage(stage)
+    except OSError:
+        pass
+    stub_outcome = _prune_stale_empty_or_marker_stub(stage)
+    return True if stub_outcome is None else stub_outcome
+
+
 def prune_staging(root: Path) -> int:
-    """Remove abandoned owned stages and strictly matched legacy leftovers.
+    """Remove abandoned owned stages, strictly matched legacy leftovers, and stale empty/marker stubs.
 
     Release the directory's lock before removal so Windows can unlink the
     lock file. Once the owner releases it, only cleanup can acquire it again.
@@ -315,12 +458,12 @@ def prune_staging(root: Path) -> int:
     if root.parent != root and _is_real_dir(root.parent):
         prefix = _sibling_stage_prefix(root)
         for stage in root.parent.glob(f"{prefix}*"):
-            if not _prune_owned_stage(stage):
+            if not _prune_owned_or_stub(stage):
                 remaining += 1
     if not _is_real_dir(root):
         return remaining
-    for stage in root.glob(f"{_FALLBACK_STAGE_PREFIX}*"):
-        if not _prune_owned_stage(stage):
+    for stage in root.glob(f"{_FALLBACK_STAGE_PREFIX}*0"):
+        if not _prune_owned_or_stub(stage):
             remaining += 1
     for stage in root.glob(f"{_STAGE_PREFIX}*"):
         try:
@@ -330,11 +473,16 @@ def prune_staging(root: Path) -> int:
                 continue
         except OSError:
             pass
-        if _is_legacy_unmarked_leftover(stage) and not _remove_entry_no_follow(stage):
-            _LOGGER.warning(
-                "could not fully remove legacy upgrade staging directory %s; will retry later",
-                stage.name,
-            )
+        if _is_legacy_unmarked_leftover(stage):
+            if not _remove_entry_no_follow(stage):
+                _LOGGER.warning(
+                    "could not fully remove legacy upgrade staging directory %s; will retry later",
+                    stage.name,
+                )
+                remaining += 1
+            continue
+        stub_outcome = _prune_stale_empty_or_marker_stub(stage)
+        if stub_outcome is False:
             remaining += 1
     return remaining
 
