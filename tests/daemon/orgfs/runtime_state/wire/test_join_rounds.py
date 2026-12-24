@@ -253,6 +253,30 @@ def test_a_quick_answer_without_the_space_ends_the_asking(monkeypatch: pytest.Mo
     assert asked == ["node-b", "node-c", "node-b", "node-c"]
 
 
+def test_rounds_with_one_device_do_not_lengthen_the_short_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    now, pause = _frozen_clock(monkeypatch)
+    reads: list[float] = []
+
+    def candidates(seconds: float) -> tuple[str, ...]:
+        reads.append(seconds)
+        return ("node-b",) if len(reads) <= 3 else ("node-b", "node-c", "node-d")
+
+    asking = holders.HolderRounds(["node-b"], pause, candidates=candidates)
+    given: dict[str, float] = {}
+    for name, until in asking:
+        given[name] = until - now[0]
+        if name == "node-d":
+            break
+        if name == "node-c":
+            now[0] = until
+            asking.failed(name, _no_holder())
+        else:
+            asking.failed(name, _not_ready())
+    assert len(reads) == 4
+    assert given["node-c"] == pytest.approx(holders.OTHER_HOLDER_TIMEOUT_SECONDS)
+    assert "node-d" in given
+
+
 def _unreadable(_seconds: float) -> tuple[str, ...]:
     raise OSError("unreadable")
 

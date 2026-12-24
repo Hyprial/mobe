@@ -35,8 +35,8 @@
 #   to ask may use all the time that is left; with more than one, each gets a
 #   short time, whatever it answered before, so that one device cannot take the
 #   question of another.  The short time starts at
-#   ``OTHER_HOLDER_TIMEOUT_SECONDS`` and doubles with each round of asking
-#   again, so that a reply which is slow to arrive still gets in.  A busy
+#   ``OTHER_HOLDER_TIMEOUT_SECONDS`` and doubles after each round that used
+#   it, so that a reply which is slow to arrive still gets in.  A busy
 #   device keeps all the time that is left (it has the space), and rounds with
 #   only busy holders are as before #2588.
 # - A device that answered not-ready in this join and then used up its short
@@ -349,7 +349,7 @@ class HolderRounds:
                 asked.update(others)
             turns = [*again, *others]
             limited = unready and len(turns) > 1
-            most, short = short, 2 * short
+            most, short = short, 2 * short if limited else short
             for holder in turns:
                 yield from self._ask(holder, most if limited and holder not in busy else None)
                 if self._stopped:
