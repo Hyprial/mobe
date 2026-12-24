@@ -32,7 +32,7 @@
 #   --log-file (it writes any host file) are refused. Model or effort given
 #   twice, or differently by mobe and the stored arguments, is refused. Nothing
 #   is silently dropped.
-# - Provider keys are refused although agy documents API key sign-in: a terminal
+# - Keys of a model vendor are refused although agy documents API key sign-in: a terminal
 #   member uses agy's own sign-in.
 # - The sign-in comes from the agent's own copy or, when the agent shares one
 #   through a link, from the file the caller has checked. That file may be the
@@ -81,6 +81,7 @@ from mobe.core.edge.adapters.harness.agy.native_env import (
     AGY_OAUTH_TOKEN_FILENAME,
     sync_agy_oauth_token,
 )
+from mobe.core.edge.adapters.harness.agy.projection import native_sign_in_command, uses_native_sign_in
 from mobe.kernel import (
     HarnessLaunchSpec,
     PrivateAccessUnsupported,
@@ -109,7 +110,7 @@ _NEW_CONVERSATION = (
 )
 _NO_SIGN_IN = (
     "This agent has no agy sign-in of its own. If agy asks, sign in inside its terminal, "
-    "or stop the agent and run 'mobe agent provider login agy --actor {name}'."
+    "or stop the agent and run '{command}'."
 )
 
 
@@ -368,7 +369,7 @@ def prepare_agy_terminal(
     """Validate everything, then write the member's sign-in copy, trust and tool config."""
     if spec.harness != "agy" or spec.headless or not actor or not session_ref:
         raise ValueError("agy terminal requires a matching interactive member")
-    if spec.model_provider is not None:
+    if not uses_native_sign_in(spec):
         raise ValueError("an agy terminal member supports native sign-in only")
     options = _options(spec)
     server = _tool_server(mcp_server)
@@ -405,7 +406,7 @@ def prepare_agy_terminal(
             write_private_file_atomic(path, data)
     _check_sign_in(home, native_root, token)
     if not _copy_sign_in(gemini, native_root, token):
-        warnings = (*warnings, _NO_SIGN_IN.format(name=spec.name))
+        warnings = (*warnings, _NO_SIGN_IN.format(command=native_sign_in_command(spec.name)))
     environment = {
         **state_env, "HOME": str(home), "USERPROFILE": str(home),
         "MOBE_MANAGED_WORKER": "1", "MOBE_WORKER_ACTOR": actor,
