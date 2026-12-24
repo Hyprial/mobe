@@ -100,16 +100,23 @@ class CleanupRecords:
 
     def cell_cleanups(self, *, wait: bool = True) -> tuple[CleanupRecord, ...] | None:
         """Every record, or None when ``wait=False`` meets a busy registry lock."""
-        if not self._lock.acquire(blocking=wait):
-            return None
-        try:
-            rows = self._db.execute(
-                "SELECT * FROM lifecycle_resources WHERE resource_key GLOB ?",
-                (_PREFIX + "*",),
-            ).fetchall()
-        finally:
-            self._lock.release()
+        if wait:
+            with self._lock:
+                rows = self._cleanup_rows_locked()
+        else:
+            if not self._lock.acquire(blocking=False):
+                return None
+            try:
+                rows = self._cleanup_rows_locked()
+            finally:
+                self._lock.release()
         return tuple(CleanupRecord.read(row) for row in rows)
+
+    def _cleanup_rows_locked(self) -> list:
+        return self._db.execute(
+            "SELECT * FROM lifecycle_resources WHERE resource_key GLOB ?",
+            (_PREFIX + "*",),
+        ).fetchall()
 
     def cleanup_current(
         self, record: CleanupRecord, *, wait: bool = True
