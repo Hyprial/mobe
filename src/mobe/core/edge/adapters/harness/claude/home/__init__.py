@@ -17,6 +17,7 @@ name: Claude finds a conversation by its id in any project folder.
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -36,7 +37,7 @@ def _remade(home: Path) -> frozenset[str]:
     except FileNotFoundError:
         return frozenset()
     except (ValueError, KeyError, TypeError) as error:
-        raise MoveError(f"Cannot read {record}: {error!r}") from error
+        raise MoveError(f"Cannot read {record}: {error}") from error
 
 
 def _reduced(path: Path) -> bytes | None:
@@ -68,11 +69,12 @@ def _correct(cell: MovingCell) -> None:
             if cwd is not None and (new := cell.new_path(cwd)) is not None:
                 cwd, target = new, root / claude_project_dir_name(new)
                 if target != folder:
-                    if target.exists():
+                    if os.path.lexists(target):
                         raise MoveError(f"{target} exists already")
                     folder = folder.rename(target)
             for path in folder.glob("*.jsonl"):
-                conversations.claude_session_file_in_session_root(root, cwd or "/", path.stem)
+                if not (found := conversations.claude_session_file_in_session_root(root, cwd or "/", path.stem)).is_file():
+                    raise MoveError(f"{found} is a link that leads nowhere")
 
 
 CLAUDE_HOME = HarnessHome(
@@ -87,4 +89,5 @@ CLAUDE_HOME = HarnessHome(
     mark=("model-launch/*/claude/settings.json",),
     secrets=("claude/CLAUDE_CODE_OAUTH_TOKEN",),
     correct=_correct,
+    talks=("state/sessions/claude", *(f"{folder}/projects" for folder in _FOLDERS)),
 )

@@ -16,14 +16,16 @@ logged and skipped: it may be a leftover Codex no longer reads. In the worst cas
 Codex reports the conversation as missing, and nothing is lost.
 
 A move to another device is ``strict``: it passes ``new_path``, which knows where the
-old home went, and fails if a row misses a conversation that is in this folder.
+old home went, and fails if a row misses a conversation that is in this folder or in
+``apart``, another folder this database is used with. It opens no database that is a link.
 """
 
 from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Callable
+import stat
+from collections.abc import Callable, Iterable
 from contextlib import closing
 from pathlib import Path
 
@@ -33,8 +35,12 @@ _LOGGER = logging.getLogger(__name__)
 _FOLDERS = ("sessions", "archived_sessions")
 
 
-def correct_saved_paths(home: Path, new_path: Callable[[str], str | None] = lambda saved: None, *, strict: bool = False) -> None:
+def correct_saved_paths(home: Path, new_path: Callable[[str], str | None] = lambda saved: None, *, strict: bool = False,
+                        apart: Iterable[Path] = ()) -> None:
+    places = (*(home / folder for folder in _FOLDERS), *apart)
     for database in sorted(home.glob("state_*.sqlite")):
+        if strict and not stat.S_ISREG(database.lstat().st_mode):
+            raise MoveError(f"{database} is not a regular file")
         try:
             with closing(sqlite3.connect(database, timeout=2)) as connection, connection:
                 columns = {row[1] for row in connection.execute("PRAGMA table_info(threads)")}
@@ -48,7 +54,7 @@ def correct_saved_paths(home: Path, new_path: Callable[[str], str | None] = lamb
                     connection.executemany("UPDATE threads SET rollout_path = ? WHERE id = ?", moved)
                 rows = connection.execute("SELECT id, rollout_path FROM threads").fetchall() if strict else ()
                 for key, saved in rows:
-                    if not Path(saved or "").is_file() and _holds(home, key):
+                    if not Path(saved or "").is_file() and _holds(places, key):
                         raise sqlite3.DatabaseError(f"it looks for conversation {key} at {saved}")
         except sqlite3.Error as error:
             if strict:
@@ -56,8 +62,8 @@ def correct_saved_paths(home: Path, new_path: Callable[[str], str | None] = lamb
             _LOGGER.warning("Codex conversation paths not corrected in %s: %s", database.name, error)
 
 
-def _holds(home: Path, key: object) -> bool:
-    return any(scan_session_files(home / folder, lambda name: name.endswith(f"{key}.jsonl"), depth=None) for folder in _FOLDERS)
+def _holds(places: Iterable[Path], key: object) -> bool:
+    return any(scan_session_files(place, lambda name: name.endswith(f"{key}.jsonl"), depth=None) for place in places)
 
 
 def _moved_file(home: Path, saved: object, new_path: Callable[[str], str | None]) -> Path | None:

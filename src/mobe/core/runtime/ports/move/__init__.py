@@ -3,19 +3,27 @@
 Design: docs/design/agent-teleport-rebuild-2026-12-24.md, section 6. The caller
 goes through the parts in order and knows neither a layer nor a harness.
 
-- ``MovingCell.moved`` is empty on the old device. On the new one it pairs every
-  absolute path that changed: the agent home and the working folder of each
-  member. Both sides are real paths, because the programs store real paths.
-  ``addresses`` pairs the member addresses that changed with the machine.
+- ``MovingCell.arriving`` tells the new device from the old one. There ``moved`` pairs
+  every absolute path that changed: the agent home and the working folder of each
+  member. Both sides are real paths, because the programs store real paths. It is
+  empty if both devices use the same paths. ``addresses`` pairs the member addresses
+  that changed with the machine. ``members`` are always described as on the device in
+  hand: the caller gives the new device their new addresses and folders.
 - ``owns`` names every entry of the agent home that belongs to the part. Two
   parts never name the same entry.
 - ``export`` reads one file at a time. The blocks of a file must be consumed
-  before the next one is asked for.
+  before the next one is asked for. No link that leads out of the home is exported.
 - ``land`` and ``undo`` may only be used on a home that the move itself created.
   ``land`` refuses a name that cannot belong to the part before it writes the entry.
   So ``undo``, which removes what the part owns there, leaves nothing of a landing
   that failed.
+- The transfer guarantees that ``land`` gets every file ``export`` gave, or an error.
+  A part does not know that list. It checks what arrived, and the harness part finds
+  the conversation each member uses. Working folders have to be there before that
+  part lands, so the parts that bring them come first.
 - ``check`` runs while the agent still works and changes nothing in its home.
+  A problem with a ``folder`` asks something of the new device: this absolute path, or
+  the one ``moved`` pairs it with, has to exist there.
 """
 
 from __future__ import annotations
@@ -51,6 +59,7 @@ class MovingCell:
     members: tuple[HarnessLaunchSpec, ...]
     moved: tuple[tuple[str, str], ...] = ()
     addresses: tuple[tuple[str, str], ...] = ()
+    arriving: bool = False
 
     def new_path(self, saved: str) -> str | None:
         """Where a path saved on the old device is now; None if it did not move."""
@@ -64,6 +73,7 @@ class MovingCell:
 class Problem:
     message: str
     blocks: bool = True
+    folder: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,7 +120,9 @@ class HarnessHome:
     is a file every start writes; it tells an old ``model-launch`` folder of this
     harness from the others. ``secrets`` are its logins in the key store. ``damage``
     names conversation data that cannot be read. ``correct`` corrects the paths after
-    a move and raises if a conversation that was carried cannot be found.
+    a move and raises if a conversation that was carried cannot be found. ``talks`` are
+    the folders, files and databases of conversations. ``needs`` pairs a conversation
+    with the working folder it cannot be continued without.
     """
 
     roots: tuple[str, ...]
@@ -123,3 +135,5 @@ class HarnessHome:
     refusal: str | None = None
     damage: Callable[[Path], Iterable[str]] = lambda home: ()
     correct: Callable[[MovingCell], None] = lambda cell: None
+    talks: tuple[str, ...] = ()
+    needs: Callable[[Path], Iterable[tuple[Path, str]]] = lambda home: ()
