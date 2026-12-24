@@ -117,6 +117,20 @@ def test_an_old_index_repeats_only_what_was_not_replied_to(devices) -> None:
     assert take(mac, BOB) == ["only read"]
 
 
+def test_unfinished_work_goes_on_after_a_restart_and_is_not_news(devices) -> None:
+    mac, _ = devices
+    mac.talk.send(ANN, BOB, "one", operation="1")
+    position = mac.talk.updates(BOB)[0].position
+    mac.restart()
+    told: list[str] = []
+    mac.talk.watch(told.append)
+    waiting = mac.talk.updates(BOB)
+    assert (texts(waiting), waiting[0].position, told) == (["one"], position, [])
+    mac.talk.done(BOB, position, operation="done")
+    mac.restart()
+    assert mac.talk.updates(BOB) == ()
+
+
 def test_a_late_message_with_an_old_time_is_new(devices) -> None:
     mac, pc = devices
     pc.now = 5
