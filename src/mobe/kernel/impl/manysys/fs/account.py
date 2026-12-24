@@ -17,7 +17,10 @@
 #   anywhere but local files and systemd is refused, because a directory
 #   service need not list all its members; and an access list is refused,
 #   because the group bits are then only its mask.  Whatever cannot be read is
-#   refused.
+#   refused.  Ubuntu Desktop names sss as an account source by default without
+#   configuring it, so sss alone is no reason to refuse: it adds no accounts
+#   while there is neither sssd.conf nor a file in conf.d, the condition under
+#   which SSSD's own sssd.service does not start.
 """Current OS account facts, machine identifier, and process umask seam."""
 
 from __future__ import annotations
@@ -64,6 +67,7 @@ class MachineIdentity:
 
 
 _ACCOUNT_SOURCES = Path("/etc/nsswitch.conf")
+_SSSD_CONFIG = Path("/etc/sssd")
 _unreadable_warning_emitted = False
 _fallback_warning_emitted = False
 _machine_identity_cache: MachineIdentifier | None = None
@@ -126,6 +130,18 @@ def _group_is_only_this_user(gid: int) -> bool:
     return members <= {user.pw_name} and primary == {user.pw_uid}
 
 
+def _sssd_is_not_configured() -> bool:
+    try:
+        os.lstat(_SSSD_CONFIG / "sssd.conf")
+        return False
+    except FileNotFoundError:
+        pass
+    try:
+        return not os.listdir(_SSSD_CONFIG / "conf.d")
+    except FileNotFoundError:
+        return True
+
+
 def _all_accounts_are_listed() -> bool:
     """Whether the system reads accounts only from places that list every one."""
 
@@ -135,7 +151,7 @@ def _all_accounts_are_listed() -> bool:
         if separator:
             words = re.sub(r"\[[^]]*\]", " ", rest).split()
             sources.setdefault(database.strip(), set()).update(words)
-    listed = {"files", "systemd"}
+    listed = {"files", "systemd"} | ({"sss"} if _sssd_is_not_configured() else set())
     return all("files" in sources.get(name, ()) for name in ("passwd", "group")) and all(
         sources.get(name, set()) <= listed for name in ("passwd", "group", "initgroups")
     )
