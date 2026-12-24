@@ -218,16 +218,18 @@ def test_query_replies_support_frozen_payload_sizes(pair, size: int) -> None:
 def test_query_handler_can_put_with_a_timeout_on_the_same_session(impl: str) -> None:
     transport = open_transport_session(impl)
     received = queue.Queue()
+    put_key = KeySpace().inbox("handler", "put")
+    query_key = KeySpace().orgfs3_sync("space", "handler")
 
     def handler(key, payload):
-        transport.put("test/handler/put", payload, timeout=1)
+        transport.put(put_key, payload, timeout=1)
         yield key, b"reply"
 
     try:
         assert isinstance(transport, TransportSession)
-        transport.subscribe("test/handler/put", received.put)
-        transport.declare_query_handler("test/handler/query", handler)
-        replies = transport.query("test/handler/query", b"body", all_replies=True)
+        transport.subscribe(put_key, received.put)
+        transport.declare_query_handler(query_key, handler)
+        replies = transport.query(query_key, b"body", all_replies=True)
         assert [reply.payload for reply in replies] == [b"reply"]
         assert received.get(timeout=2).payload == b"body"
     finally:
