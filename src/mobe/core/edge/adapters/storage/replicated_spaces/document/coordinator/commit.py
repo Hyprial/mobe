@@ -90,8 +90,10 @@
 #   turn comes, so a restored document or a failed command costs nothing.
 # - The space lock is held meanwhile, so a commit or opening stops after
 #   ``DELETED_COMPACTIONS`` tries or ``DELETED_COMPACTION_SECONDS``, failed ones
-#   included, but tries at least one.  What is left has records and is found
-#   again at the next opening.  A document that failed is not tried twice.
+#   and the search for records included, but looks at one document at least.
+#   What is left has records and is found again at the next opening, which looks
+#   in random order so that no document is always behind the same others.
+# - A document that failed is not tried twice by one commit.
 """Local commit path of the state host (design §2.5, §3.3)."""
 
 from __future__ import annotations
@@ -676,11 +678,11 @@ class StateCommit:
         tried = 0
         deadline = time.monotonic() + DELETED_COMPACTION_SECONDS
         for doc_id in candidates:
-            if tried >= DELETED_COMPACTIONS or (tried and time.monotonic() >= deadline):
-                break
             node = self._doc_node(space, doc_id)
             if node is not None and node.deleted:
                 tried += self._compact_when(registry, doc_id, registry.store.has_records)
+            if tried >= DELETED_COMPACTIONS or time.monotonic() >= deadline:
+                break
 
     def _compact_when(self, registry: DocRegistry, doc_id: str, due: Callable[[str], bool]) -> bool:
         """Compact ``doc_id`` if ``due``; whether it was tried, successfully or not."""

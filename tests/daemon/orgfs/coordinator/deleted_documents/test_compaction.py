@@ -216,8 +216,11 @@ def test_a_failed_document_is_tried_once_per_commit(disk: Disk, monkeypatch: pyt
     a, b, space_id, cluster = disk.pair()
     doc_id = doc_id_of(a.fs, space_id, PATH)
     withdraw(a, space_id)
-    _write, content, deletion = cluster.take()
-    cluster.host(b).apply_remote(*deletion[1:], deletion[0])  # type: ignore[arg-type]
+    row, content, deletion = cluster.take()
+    for sender, target, update, vector in (row, deletion):
+        outcome = cluster.host(b).apply_remote(target, update, vector, sender)  # type: ignore[arg-type]
+        assert isinstance(outcome, Accepted)
+    assert b.fs.trash(space_id)
     tried: list[str] = []
 
     def compact(_store: Any, target: str, _state: bytes | None = None) -> None:
@@ -227,8 +230,10 @@ def test_a_failed_document_is_tried_once_per_commit(disk: Disk, monkeypatch: pyt
     monkeypatch.setattr(FileStateStore, "needs_compaction", lambda _store, target: target == doc_id)
     monkeypatch.setattr(FileStateStore, "compact", compact)
 
-    cluster.host(b).apply_remote(*content[1:], content[0])  # type: ignore[arg-type]
+    sender, target, update, vector = content
+    outcome = cluster.host(b).apply_remote(target, update, vector, sender)  # type: ignore[arg-type]
 
+    assert isinstance(outcome, Accepted)
     assert tried == [doc_id]
 
 
@@ -245,14 +250,25 @@ def removed_folder(disk: Disk, count: int) -> tuple[DiskNode, str, list[str]]:
     return a, space_id, doc_ids
 
 
-def test_a_used_up_time_budget_still_makes_progress(disk: Disk, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_used_up_time_budget_stops_after_one_document(disk: Disk, monkeypatch: pytest.MonkeyPatch) -> None:
+    looked: list[str] = []
+    real = FileStateStore.has_records
+
+    def has_records(store: FileStateStore, doc_id: str) -> bool:
+        looked.append(doc_id)
+        return real(store, doc_id)
+
     monkeypatch.setattr(commit_module, "DELETED_COMPACTION_SECONDS", 0.0)
     a, space_id, doc_ids = removed_folder(disk, 3)
-    left = [a.with_records(space_id, doc_ids)]
-    for _ in range(2):
+    assert a.with_records(space_id, doc_ids) == 2
+    with monkeypatch.context() as patch:
+        patch.setattr(FileStateStore, "has_records", has_records)
         a = disk.reopen(a, space_id)
-        left.append(a.with_records(space_id, doc_ids))
-    assert left == [2, 1, 0]
+    assert len(looked) == 1
+
+    monkeypatch.setattr(commit_module, "DELETED_COMPACTION_SECONDS", 60.0)
+    a = disk.reopen(a, space_id)
+    assert a.with_records(space_id, doc_ids) == 0
 
 
 def test_a_large_removal_is_finished_by_later_openings(disk: Disk, monkeypatch: pytest.MonkeyPatch) -> None:
