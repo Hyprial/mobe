@@ -32,7 +32,6 @@ from mobe.core.domain.cells.reconcile import (
     ReconcileMemberPhase,
 )
 from mobe.core.app.composition.cells import agents as cell_agents
-from mobe.core.app.composition.cells import reconcile as effects_module
 from mobe.core.app.composition.cells import close_cell_runtime
 from mobe.core.app.composition.events import CorrelatedDomainEvents
 from mobe.core.app.composition.harness_ports import HarnessPortClient
@@ -43,7 +42,6 @@ from mobe.core.runtime.harness.turn_delivery.channel.templates import (
 from mobe.core.domain.pac.actors.coordinator import LaunchSpec
 from mobe.core.domain.pac.actors.daemon import DaemonActorRuntime
 from mobe.kernel import DaemonRequestError
-from tests.daemon.application.actors.harness_args_lifecycle import test_policy_reconcile as base
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import (
     REFUSE_RULE,
     _cell,
@@ -60,6 +58,7 @@ from tests.daemon.application.composition.composition.test_final_composition_lif
     _Transport,
 )
 from tests.daemon.cells.actor.actor_support import wait_until
+from tests.support.members.launch_digests import launch_digests as launch_digests
 from tests.identity.agents.registry.entity.support import (
     _TEST_APPLICATIONS,
     _close_test_applications as _close_test_applications,
@@ -116,7 +115,7 @@ def test_invalid_home_refuses_start_before_the_harness_launches(real_rig: Any, e
                 operation_id="test-start", identity_marker="pac:graph:worker:1:effect",
             )
         else:
-            params = {"provider": "claude", "name": "foo", "cwd": app.test_workspace, "headless": True}
+            params = {"provider": "claude", "name": "foo", "cwd": app.test_workspace, "headless": False}
             assert app._ipc_lifecycle_start("lifecycle.start", params)["ok"]  # noqa: SLF001
 
     with pytest.raises(DaemonRequestError, match="invalid-receipt") as failure:
@@ -158,8 +157,8 @@ def test_readiness_managed_start_repairs_same_identity_before_teleport(
     assert before["status"] == "blocked"
     assert not home.exists()
     command = shlex.split(before["action"].split("`")[1])
-    assert command == ["mobe", "agent", "start", "claude", "--name", "foo", "--headless"]
-    result = app.handle("agent.start", {"mode": "headless", "harness": command[3], "name": command[5]})
+    assert command == ["mobe", "agent", "start", "claude", "--name", "foo"]
+    result = app.handle("agent.start", {"harness": command[3], "name": command[5]})
     assert result["accepted"] and len(launcher.launches) == 1
     assert registry.home_receipt(agent.actor).entity_token == agent.entity_token
     assert app.agents.require("foo").uri == agent.uri
@@ -246,16 +245,9 @@ def test_a_failed_model_restart_relaunches_the_running_model(
     app, launcher = real_rig
     cell = _started_with_template(app)
     _allow, deny = _template_rules()
-    start = launcher.start
-
-    def refuse_new_model(spec: Any) -> Any:
-        process = start(spec)
-        authority = process.last_ready.get("authority")
-        if spec.model == "claude-other-model" and isinstance(authority, dict):
-            authority["policyDigest"] = "0" * 64
-        return process
-
-    monkeypatch.setattr(launcher, "start", refuse_new_model)
+    monkeypatch.setattr(
+        launcher, "never_ready", lambda spec, _options: spec.model == "claude-other-model"
+    )
     runtime, agent, current = _cell(app, "foo")
     members = current.param("cell.members")
     members[agent.uri] = {**members[agent.uri], "model": "claude-other-model"}
@@ -327,14 +319,10 @@ def test_a_refused_first_ensure_relaunches_what_ran_and_an_operator_start_reads_
     real_rig: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app, launcher = real_rig
-    original = base.policy_digest
     refuse = {"on": True}
-
-    def digest(**kwargs: Any) -> str:
-        value = original(**kwargs)
-        return "0" * 64 if refuse["on"] and kwargs else value
-
-    monkeypatch.setattr(base, "policy_digest", digest)
+    monkeypatch.setattr(
+        launcher, "never_ready", lambda _spec, options: refuse["on"] and options is not None
+    )
     _start_without_cell_policy(app, monkeypatch)
     cell = _cell(app, "foo")[2]
     wait_until(
@@ -366,15 +354,12 @@ def test_a_refused_first_ensure_relaunches_what_ran_and_an_operator_start_reads_
     _manager_healthy(app)
 
 
-def test_a_model_restart_under_a_persistent_handshake_fault_keeps_the_agent_up(
+def test_a_model_restart_that_never_becomes_ready_keeps_the_agent_up(
     real_rig: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app, launcher = real_rig
     cell = _started_with_template(app)
-    original = base.policy_digest
-    monkeypatch.setattr(
-        base, "policy_digest", lambda **kwargs: "0" * 64 if kwargs else original(**kwargs)
-    )
+    monkeypatch.setattr(launcher, "never_ready", lambda _spec, _options: True)
     runtime, agent, current = _cell(app, "foo")
     members = current.param("cell.members")
     members[agent.uri] = {**members[agent.uri], "model": "claude-other-model"}
@@ -390,62 +375,6 @@ def test_a_model_restart_under_a_persistent_handshake_fault_keeps_the_agent_up(
     assert len(rows) == 1 and rows[0].running
     desired = [spec for spec in app.desired_state.load().harnesses if spec.name == "foo"]
     assert len(desired) == 1 and desired[0].model != "claude-other-model"
-
-
-def _degraded_unacknowledged(app: Any, cell_id: str) -> bool:
-    snapshot = app._cell_reconcile_coordinator.snapshot(cell_id)
-    member = _member(app, cell_id)
-    return (
-        snapshot.state is CellReconcileState.DEGRADED
-        and member is not None
-        and member.admitting_work is False
-        and "acknowledged a different policy digest" in (member.last_error or "")
-    )
-
-
-def test_a_member_kept_unacknowledged_stays_degraded_across_an_unrelated_edit_and_restart(
-    real_rig: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    app, launcher = real_rig
-    original = base.policy_digest
-    fault = {"on": True}
-
-    def digest(**kwargs: Any) -> str:
-        return "0" * 64 if fault["on"] and kwargs else original(**kwargs)
-
-    monkeypatch.setattr(base, "policy_digest", digest)
-    _start(app)
-    runtime, _agent, cell = _cell(app, "foo")
-    wait_until(lambda: _degraded_unacknowledged(app, cell.cell_id), timeout=30.0)
-
-    current = runtime.lookup(cell.cell_id)
-    params = {key: current.param(key) for key in current.params}
-    launches = len(launcher.launches)
-    revised = runtime.update(cell.cell_id, params={**params, "cell.note": "unrelated"},
-                             expect_revision=current.revision)
-    wait_until(lambda: app._cell_reconcile_coordinator.snapshot(cell.cell_id).revision
-               == revised.revision, timeout=30.0)
-    time.sleep(1.0)
-    assert _degraded_unacknowledged(app, cell.cell_id)
-    assert len(launcher.launches) == launches
-
-    _stop_and_start_accepted(app)
-    wait_until(lambda: _member(app, cell.cell_id).phase.value != "ready", timeout=30.0)
-    wait_until(lambda: _degraded_unacknowledged(app, cell.cell_id)
-               and _member(app, cell.cell_id).phase.value == "ready", timeout=30.0)
-    time.sleep(1.0)
-    assert _degraded_unacknowledged(app, cell.cell_id)
-
-    fault["on"] = False
-    _stop_and_start_accepted(app)
-    allow, deny = _template_rules()
-    wait_until(
-        lambda: app._cell_reconcile_coordinator.snapshot(cell.cell_id).state
-        is CellReconcileState.ACTIVE
-        and _member(app, cell.cell_id).policy_digest == _digest(allow, deny),
-        timeout=30.0,
-    )
-    _manager_healthy(app)
 
 
 def _note(app: Any, text: str) -> Any:
@@ -471,7 +400,7 @@ def test_a_persistent_digest_difference_restarts_once_per_desired_digest(
     real_rig: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app, launcher = real_rig
-    monkeypatch.setattr(effects_module, "live_member_digest", lambda *_a, **_k: "f" * 64)
+    monkeypatch.setattr(app.launch_digests, "read", lambda *_a: "f" * 64)
     _start(app)
     cell = _cell(app, "foo")[2]
     wait_until(lambda: _mismatch_at(app, cell.cell_id, cell.revision), timeout=15.0)
@@ -493,30 +422,28 @@ def test_a_persistent_digest_difference_restarts_once_per_desired_digest(
     _manager_healthy(app)
 
 
-def _kept_unacknowledged(app: Any, monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, bool], Any]:
-    original = base.policy_digest
+def _wrong_digest(app: Any, monkeypatch: pytest.MonkeyPatch) -> dict[str, bool]:
+    """While on, every launch carries a digest that is not the desired one."""
+
     fault = {"on": True}
-
-    def digest(**kwargs: Any) -> str:
-        return "0" * 64 if fault["on"] and kwargs else original(**kwargs)
-
-    monkeypatch.setattr(base, "policy_digest", digest)
-    _start(app)
-    cell = _cell(app, "foo")[2]
-    wait_until(lambda: _degraded_unacknowledged(app, cell.cell_id), timeout=30.0)
-    return fault, cell
+    read = app.launch_digests.read
+    monkeypatch.setattr(
+        app.launch_digests, "read", lambda *args: "f" * 64 if fault["on"] else read(*args)
+    )
+    return fault
 
 
 def _restarted_mid_effect_becomes_active(
-    app: Any, fault: dict[str, bool], cell: Any, held: threading.Event, release: threading.Event
+    app: Any, fault: dict[str, bool], held: threading.Event, release: threading.Event
 ) -> None:
     try:
-        _stop_and_start_accepted(app)
+        _start(app)
         wait_until(held.is_set, timeout=30.0)
         fault["on"] = False
         _stop_and_start_accepted(app)
     finally:
         release.set()
+    cell = _cell(app, "foo")[2]
     allow, deny = _template_rules()
     wait_until(
         lambda: app._cell_reconcile_coordinator.snapshot(cell.cell_id).state
@@ -531,44 +458,37 @@ def test_an_operator_restart_while_an_ensure_is_in_flight_is_rechecked_when_it_s
     real_rig: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app, _launcher = real_rig
-    fault, cell = _kept_unacknowledged(app, monkeypatch)
+    fault = _wrong_digest(app, monkeypatch)
     held, release = threading.Event(), threading.Event()
     effects = app._cell_reconcile_effects
     execute = effects._execute_own
 
     def execute_own(intent: Any, harnesses: Any, own: Any) -> Any:
         completion = execute(intent, harnesses, own)
-        if (
-            intent.action is MemberEffectAction.ENSURE
-            and not completion.succeeded
-            and not held.is_set()
-        ):
+        if intent.action is MemberEffectAction.ENSURE and not held.is_set():
             held.set()
             release.wait(30.0)
         return completion
 
     monkeypatch.setattr(effects, "_execute_own", execute_own)
-    _restarted_mid_effect_becomes_active(app, fault, cell, held, release)
+    _restarted_mid_effect_becomes_active(app, fault, held, release)
 
 
 def test_an_operator_restart_during_reconciles_own_launch_is_rechecked(
     real_rig: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app, _launcher = real_rig
-    fault, cell = _kept_unacknowledged(app, monkeypatch)
+    fault = _wrong_digest(app, monkeypatch)
     held, release = threading.Event(), threading.Event()
-    reconcile_starts: list[str] = []
     start = app._ipc_lifecycle_start
     caller = threading.current_thread()
 
     def lifecycle_start(method: str, params: Any, **kwargs: Any) -> Any:
         started = start(method, params, **kwargs)
         if threading.current_thread() is not caller and not held.is_set():
-            reconcile_starts.append(method)
-            if len(reconcile_starts) == 2:
-                held.set()
-                release.wait(30.0)
+            held.set()
+            release.wait(30.0)
         return started
 
     monkeypatch.setattr(app, "_ipc_lifecycle_start", lifecycle_start)
-    _restarted_mid_effect_becomes_active(app, fault, cell, held, release)
+    _restarted_mid_effect_becomes_active(app, fault, held, release)

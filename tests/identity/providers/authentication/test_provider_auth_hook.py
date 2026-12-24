@@ -14,10 +14,8 @@ The mutation that moves the hook back to the exception-only branch makes
 """
 
 from __future__ import annotations
-from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
-import sys
 import threading
 import time
 from pathlib import Path
@@ -28,47 +26,17 @@ import pytest
 
 from mobe.core.engine import AdmissionResult
 from mobe.core.app.application import DaemonApplication
-from mobe.kernel import HarnessLaunchSpec
-from mobe.core.edge.adapters.harness import agent_sdk as agent_sdk_module
-from mobe.core.edge.adapters.harness.agent_sdk import ClaudeAgentSdkProcess
-from mobe.core.edge.adapters.harness.codex.client import CodexAppServerProcess
-from mobe.core.edge.adapters.harness.pi.rpc_client import PiRpcClient
-from mobe.core.edge.adapters.harness.pi.rpc_process import PiRpcProcess
 from mobe.core.runtime.harness.streaming.process import StreamingTurnProcess
-from mobe.core.runtime.harness.worker_channel import WorkerChannel
 from mobe.core.edge.adapters.provider.provider_auth.actor._authority import ProviderAuthAuthority
 from mobe.core.edge.adapters.provider.provider_auth.helper import HelperOutcome
 from tests.identity.providers.authentication.episodes.support import _await_event
 from mobe.identity import RuntimeCapabilityStore
 
-from tests.daemon.harnesses.pi.rpc.process.support import FAKE_PI, delivery
-from tests.identity.providers.authentication.test_provider_auth_coordinator import ANNOUNCEMENT, FakeRunner, _capabilities, make_coordinator, wait_until
+from tests.daemon.harnesses.pi.rpc.process.support import delivery
+from tests.identity.providers.authentication.test_provider_auth_coordinator import FakeRunner, make_coordinator, wait_until
 from tests.support.actor_hosts import new_actor_host
 
 CLAUDE_AUTH_ERROR = "Failed to authenticate. API Error: 403 Request not allowed"
-
-
-def _worker_channel(tmp_path: Path, name: str, runtime_context: object) -> WorkerChannel:
-    return WorkerChannel(
-        actor=f"agent:owner:node:{name}",
-        session_ref=f"session-{name}",
-        mobe_home=tmp_path / "home",
-        state_dir=tmp_path / "state",
-        mcp_server={},
-        allowed_tools=(),
-        runtime_context=runtime_context,
-    )
-
-
-def _pi_launch() -> HarnessLaunchSpec:
-    return HarnessLaunchSpec(
-        harness="pi",
-        name="pi-worker",
-        headless=True,
-        session_ref="stable-session",
-        model_provider="kimi-coding",
-        model="k3",
-    )
 
 
 def _drain_until(process: StreamingTurnProcess) -> list[Any]:
@@ -80,48 +48,6 @@ def _drain_until(process: StreamingTurnProcess) -> list[Any]:
             return results
         time.sleep(0.01)
     raise AssertionError("pump produced no result")
-
-
-def test_pi_stop_reason_error_triggers_observer(tmp_path: Path) -> None:
-    """kimi 事故原文 as stopReason=error ⇒ observer called, marked, one flow."""
-
-    runner = FakeRunner([(ANNOUNCEMENT, None)])  # stays inflight until release
-    coordinator, store, notifier = make_coordinator(tmp_path, runner)
-    launch = _pi_launch()
-    process = PiRpcProcess(
-        launch,
-        client_factory=lambda: PiRpcClient(
-            launch,
-            "stable-session",
-            command=(sys.executable, str(FAKE_PI)),
-            env={"FAKE_PI_MODE": "provider-auth-error"},
-            startup_timeout_seconds=10.0,
-        ),
-        on_turn_failure_for_spec=coordinator.handle_turn_failure,
-        reconnect_delay_seconds=0.01,
-    actor_host_fallback=standalone_actor_host_registry)
-    try:
-        assert process.enqueue(delivery("delivery-1", "do the work"))
-        wait_until(lambda: len(runner.calls) == 1, what="one helper round")
-        marks = _capabilities(store, "kimi-coding")
-        assert marks, "no kimi-coding marks written"
-        assert all(m.status == "unavailable" for m in marks)
-        assert all(m.reason == "provider-auth-invalid" for m in marks)
-
-        runner.release()  # code issued, then login completes
-        wait_until(
-            lambda: len(notifier.texts()) == 2,
-            what="device-code alert + recovery notice",
-        )
-        text = notifier.texts()[0]
-        assert "kimi-coding" in text
-        assert "ABCD-EFGH" in text
-        assert "https://auth.example.com/device" in text
-        assert "pi-worker" in text
-        assert len(runner.calls) == 1  # dedup: no second flow
-        assert "已恢复" in notifier.texts()[1]
-    finally:
-        process.stop()
 
 
 class _ClaudeAuthErrorClient:
@@ -189,110 +115,6 @@ def test_claude_is_error_triggers_observer(tmp_path: Path) -> None:
         assert marks[0].reason == "provider-auth-account"
     finally:
         process.stop()
-
-
-def test_managed_codex_failed_result_preserves_spec_and_runtime_context(
-    tmp_path: Path,
-) -> None:
-    runtime_context = object()
-    observed = []
-    completed = threading.Event()
-
-    def observer(failure, **fields):
-        observed.append((failure, fields))
-        completed.set()
-        return AdmissionResult.ACCEPTED
-
-    spec = HarnessLaunchSpec(
-        harness="codex",
-        name="codex-worker",
-        headless=True,
-        model_provider="openai",
-        model="gpt-5",
-    )
-    process = CodexAppServerProcess(
-        spec,
-        client_factory=_ClaudeAuthErrorClient,
-        worker_channel=_worker_channel(
-            tmp_path, "codex-worker", runtime_context
-        ),
-        on_turn_failure_for_spec=observer,
-        reconnect_delay_seconds=0.01,
-    actor_host_fallback=standalone_actor_host_registry, recorded_codex_versions=recorded_codex_versions)
-    try:
-        assert process.enqueue(delivery("codex-auth", "synthetic"))
-        assert _drain_until(process)
-        _await_event(process, completed, "the turn failure observer was called")
-        assert observed == [
-            (
-                CLAUDE_AUTH_ERROR,
-                {
-                    "harness": "codex",
-                    "provider": "openai",
-                    "model": "gpt-5",
-                    "worker": "codex-worker",
-                    "runtime_context": runtime_context,
-                },
-            )
-        ]
-    finally:
-        process.stop()
-
-
-def test_managed_claude_contexts_stay_route_scoped_without_global_marks(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        agent_sdk_module,
-        "_validated_claude_launch_environment",
-        lambda *_args, **_kwargs: None,
-    )
-    runner = FakeRunner([])
-    coordinator, store, notifier = make_coordinator(
-        tmp_path,
-        runner,
-        runtime_helper_factory=lambda _context: runner,
-        runtime_context_validator=lambda _context: True,
-    )
-    contexts = [
-        SimpleNamespace(
-            actor=f"agent:owner:node:claude-{index}",
-            entity_token=f"entity-{index}",
-            roots=SimpleNamespace(native_root=tmp_path / f"native-{index}"),
-        )
-        for index in (1, 2)
-    ]
-    processes = [
-        ClaudeAgentSdkProcess(
-            HarnessLaunchSpec(
-                harness="claude",
-                name=f"claude-{index}",
-                headless=True,
-                model_provider="anthropic",
-                model="sonnet",
-            ),
-            client_factory=_ClaudeAuthErrorClient,
-            worker_channel=_worker_channel(
-                tmp_path, f"claude-{index}", contexts[index - 1]
-            ),
-            on_turn_failure_for_spec=coordinator.handle_turn_failure,
-            reconnect_delay_seconds=0.01,
-        actor_host_fallback=standalone_actor_host_registry)
-        for index in (1, 2)
-    ]
-    try:
-        for index, process in enumerate(processes, 1):
-            assert process.enqueue(delivery(f"claude-auth-{index}", "synthetic"))
-            assert _drain_until(process)
-        wait_until(lambda: len(notifier.texts()) == 2, what="two route notices")
-        assert _capabilities(store, "anthropic") == []
-        episode_keys = frozenset(coordinator._episodes)
-        assert any("agent:owner:node:claude-1:entity-1" in key for key in episode_keys)
-        assert any("agent:owner:node:claude-2:entity-2" in key for key in episode_keys)
-    finally:
-        for process in processes:
-            process.stop()
 
 
 class _SuccessEchoClient:

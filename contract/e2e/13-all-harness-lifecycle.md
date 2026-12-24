@@ -140,7 +140,7 @@ sending only text is forbidden.
       <model> --preferred-harness <h>` — the durable identity exists before
       any connector.
    2. `mobe agent start <h> --name e2e013-<h> --nickname <nick> --cwd <temp>
-      --headless --json -- <model args>` — starting the *same* name is a
+      --json -- <model args>` — starting the *same* name is a
       rebinding, not a conflict (A5 reuse path). The pi args additionally
       carry `--skill <generated dir>` for step 3.
    3. Assert the connector reports `running=true`, the agent's canonical URI
@@ -184,7 +184,7 @@ sending only text is forbidden.
       `lastHarness == "claude"`, and `lastSessionId`. A confirmed default member
       that reports a native session ref records that ref on the agent.
    4. `mobe agent stop claude e2e013-morph`, then `mobe agent start pi --name e2e013-morph
-      --headless -- --provider <vendor> --model <model>` — same name, new
+      --json -- --provider <vendor> --model <model>` — same name, new
       harness.
    5. Assert the start response carries `harnessHandover` with
       `previousHarness == "claude"`, `previousSessionId` equal to the

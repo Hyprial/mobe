@@ -13,7 +13,7 @@ mobe workflow complete <graph-id> <node-id> --request-id <current-request> --rea
 mobe workflow fail <graph-id> <node-id> --request-id <current-request> --reason-ref <failure-evidence>
 ```
 
-Check that the result applies to the original request. An imported remote request may return `returnState: pending`, which records a durably queued result. Inspect the request until the origin accepts or rejects it. A stale or refused request is not a success, and a missing settlement capability is a blocker. Do not repeat the task or substitute a new request ID to make a stale result appear accepted.
+Check that the result applies to the original request. An imported remote request may return `returnState: pending`, which records a durably queued result: do not send it again or wait for it. Inspect the request only when you need its current state. A stale or refused request is not a success, and a missing settlement capability is a blocker. Do not repeat the task or substitute a new request ID to make a stale result appear accepted.
 
 Settle the inbox item separately using its `messageId` and the batch's expected action. A PAC dispatch with `expected=ack` uses `harness_ack` after handling. An ordinary Harness reply does not complete the node, and completing the node does not acknowledge the delivery.
 

@@ -108,6 +108,9 @@ class _WorkerSnapshotMixin:
         return failures.get(agent.uri), None
 
     def _startup_failure_field(self, agent):
+        token, refusal = getattr(self, "_refused_starts", {}).get(agent.actor, (None, None))
+        if refusal is not None and token == agent.entity_token:
+            return {"startupFailure": dict(refusal)}
         snapshot = self._current_worker_snapshot()
         if snapshot is None:
             return {}

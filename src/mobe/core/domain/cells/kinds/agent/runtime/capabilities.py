@@ -1,6 +1,8 @@
 """Build the current runtime facts stored on an Agent (old {} means unknown).
 
-``MODEL_OPTIONS`` are the start options that only choose a model and its vendor.
+``interactive`` is always false (#2464).  Older versions on other machines refuse
+to give work to an Agent that reports true; every Agent now runs in a terminal
+and takes work all the same.
 """
 
 from __future__ import annotations
@@ -19,9 +21,6 @@ from mobe.kernel import Capability
 HarnessCapabilityDeclarer = Callable[..., Mapping[Capability, Any]]
 
 
-MODEL_OPTIONS = frozenset({"--model", "--provider"})
-
-
 def option_value(args: tuple[str, ...], option: str) -> str | None:
     value = None
     for index, item in enumerate(args):
@@ -35,7 +34,6 @@ def option_value(args: tuple[str, ...], option: str) -> str | None:
 def runtime_capabilities(
     harness: str,
     *,
-    interactive: bool,
     declare: HarnessCapabilityDeclarer,
     provider: str | None = None,
     model: str | None = None,
@@ -44,7 +42,7 @@ def runtime_capabilities(
     provider = option_value(args, "--provider") or provider
     model = option_value(args, "--model") or model
     try:
-        row = declare(harness, headless=not interactive)
+        row = declare(harness)
     except KeyError:
         proactive_send = None
         tool_injection = None
@@ -54,7 +52,7 @@ def runtime_capabilities(
         )
         tool_injection = row[Capability.TOOL_INJECTION].level != SupportLevel.UNSUPPORTED
     return {
-        "interactive": interactive,
+        "interactive": False,
         "harness": harness,
         "provider": provider,
         "model": model,

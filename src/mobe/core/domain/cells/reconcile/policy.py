@@ -1,4 +1,4 @@
-"""Cell member launch policy: resolution, launch options, ack check, lookup (I6-5a).
+"""Cell member launch policy: resolution, launch options, digest, lookup (I6-5a).
 
 Decision notes (cell model slice I6-5a, PLAN-I5 §I6-5, ruling §13.1.5):
 
@@ -9,15 +9,15 @@ Decision notes (cell model slice I6-5a, PLAN-I5 §I6-5, ruling §13.1.5):
   ``claude`` has a mapping (``allowedTools``/``disallowedTools``); a member of
   another harness that declares a policy is refused by the caller (member
   failed, cell degraded), never launched with the policy silently dropped.
-- The digest is the one the isolated Agent SDK worker recomputes over the
-  launch options it received (``harnesses/agent_sdk/authority_model.py``).
-  It is imported lazily because the harness packages import cells.
+- The digest is part of the launch digest a terminal member is started with.
+  That is the only confirmation of the rules: no program reports them back
+  (#2464, 2026-12-25).  The hashed ``headless`` key is kept because running
+  terminals carry a digest with it; without it each would restart once.
 - ``MemberLaunchPolicies`` is a standing lookup keyed by ``(harness, actor,
   member)``, not a one-shot handoff: a crash restart or a boot recovery launch
   goes through the same worker-channel factory outside any reconcile effect
-  and must get the same policy.  It also keeps the last launched process per
-  key so the reconcile effect reads the worker's raw ready frame, and the last
-  verified entry so a failed apply can relaunch the previous policy.
+  and must get the same policy.  It also keeps the last verified entry so a
+  failed apply can relaunch the previous policy.
   Publishing ``None`` is an entry ("no policy"), distinct from nothing
   published: a rollback to a policy-less spec must not fall back to the cell
   document, which already holds the rules that just failed.
@@ -30,31 +30,12 @@ Decision notes (cell model slice I6-5a, PLAN-I5 §I6-5, ruling §13.1.5):
   Agent.  They are dropped here, before the options and the digest are made,
   so a launch and a reconcile of one member agree.  The document is not
   rewritten, and every other deny rule in it still applies.
-
-What a member may use once "do not ask" is on (hc-only step 2, #2463, t1rd
-2026-12-24); no request method, command or launch uses it yet:
-
-- ``member_tools`` is the only place that decides this.  The command and the GUI
-  show its answer before the user turns "do not ask" on, and the launch uses the
-  ``permissions``, ``allow`` and ``deny`` of the same answer.
-- With a list, a member may use "only these tools, and reading files in its
-  folder".  Claude reads files there without a rule, so the text the user
-  confirms has to say both.  A deny rule still stops such a read.
-- A list counts as the user's own when it differs from every default list mobe
-  has shipped.  Nothing stored says who wrote a list, and comparing with today's
-  default alone would turn every older default into a limit.
-- ``SHIPPED_ALLOW_LISTS`` is frozen: a changed default is added, an old entry is
-  never edited or removed.  The order of the rules does not matter.
-- The product had another name before 0.5.5.5.  Those lists name tools that no
-  longer exist, and their homes had to be created anew, so they are left out.
-- A document with problems gives no answer.  The member then asks, and "do not
-  ask" cannot be confirmed for it.
-- Rules on a member whose harness cannot apply them count as a limit, so that no
-  rule is dropped in silence.  "Do not ask" cannot be confirmed for it either.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import threading
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -62,33 +43,23 @@ from types import MappingProxyType
 
 from mobe.core.domain.cells.model import Cell
 from mobe.core.domain.cells.structure import parse_structure
+from mobe.kernel import WORKER_HARNESS
 
 POLICY_HARNESSES = frozenset({"claude"})
 REASON_POLICY_UNSUPPORTED = "policy-unsupported"
 
 
-class PolicyHandshakeError(RuntimeError):
-    """The launched harness did not acknowledge the policy it was given."""
+def policy_digest(*, harness: str, allow: Iterable[str], deny: Iterable[str]) -> str:
+    """The canonical digest of one launch policy; the order of the rules does not matter."""
 
-
-def policy_digest(
-    *, harness: str, headless: bool, allow: Iterable[str], deny: Iterable[str]
-) -> str:
-    """The canonical launch-policy digest shared with the worker handshake."""
-
-    from mobe.core.edge.adapters.harness.agent_sdk.authority_model import (
-        policy_digest as shared_digest,
-    )
-
-    return shared_digest(harness=harness, headless=headless, allow=allow, deny=deny)
-
-
-def protocol_version() -> int:
-    from mobe.core.edge.adapters.harness.agent_sdk.authority_model import (
-        AUTHORITY_PROTOCOL_VERSION,
-    )
-
-    return AUTHORITY_PROTOCOL_VERSION
+    payload = {
+        "allow": sorted(allow),
+        "deny": sorted(deny),
+        "harness": harness,
+        "headless": harness == WORKER_HARNESS,
+    }
+    canonical = json.dumps(payload, ensure_ascii=True, separators=(",", ":"), sort_keys=True)
+    return hashlib.sha256(canonical.encode("ascii")).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,7 +89,6 @@ def resolve_member_policy(
     allow: tuple[str, ...] | None,
     deny: tuple[str, ...] | None,
     *,
-    headless: bool = True,
     waived_deny: tuple[str, ...] = (),
 ) -> MemberPolicy | None:
     """The member's policy, or None when the document declares none."""
@@ -131,30 +101,8 @@ def resolve_member_policy(
         harness=harness,
         allow=allow_rules,
         deny=deny_rules,
-        digest=policy_digest(
-            harness=harness, headless=headless, allow=allow_rules, deny=deny_rules
-        ),
+        digest=policy_digest(harness=harness, allow=allow_rules, deny=deny_rules),
     )
-
-
-def require_policy_ack(
-    ready: Mapping[str, object] | None, *, digest: str, version: int
-) -> None:
-    """Require the ready frame to acknowledge exactly this policy and version."""
-
-    authority = ready.get("authority") if isinstance(ready, Mapping) else None
-    if not isinstance(authority, Mapping):
-        raise PolicyHandshakeError("harness ready frame has no authority acknowledgement")
-    if authority.get("enabled") is not True:
-        raise PolicyHandshakeError("harness did not enable authority mode")
-    protocol = authority.get("protocol")
-    if type(protocol) is not int or protocol != protocol_version():
-        raise PolicyHandshakeError("harness authority protocol version mismatch")
-    if authority.get("policyDigest") != digest:
-        raise PolicyHandshakeError("harness acknowledged a different policy digest")
-    ack_version = authority.get("version")
-    if type(ack_version) is not int or ack_version != version:
-        raise PolicyHandshakeError("harness acknowledged a different policy version")
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,8 +121,7 @@ REASON_POLICY_NO_MEMBER = "policy-no-member"
 
 
 def document_launch_policy(
-    cell: Cell, member: str, harness: str, *, headless: bool = True,
-    waived_deny: tuple[str, ...] = (),
+    cell: Cell, member: str, harness: str, *, waived_deny: tuple[str, ...] = (),
 ) -> tuple[LaunchPolicy | None, str | None]:
     """The launch policy *cell* declares for *member*, and why there is none.
 
@@ -189,7 +136,7 @@ def document_launch_policy(
     if declared is None:
         return None, REASON_POLICY_NO_MEMBER
     policy = resolve_member_policy(
-        harness, declared.allow, declared.deny, headless=headless, waived_deny=waived_deny
+        harness, declared.allow, declared.deny, waived_deny=waived_deny
     )
     if policy is None:
         return None, None
@@ -203,62 +150,6 @@ def document_launch_policy(
         ),
         None,
     )
-
-
-REASON_TOOLS_NO_LIST = "no-list"
-REASON_TOOLS_SHIPPED_LIST = "shipped-list"
-REASON_TOOLS_CHANGED_LIST = "changed-list"
-REASON_TOOLS_RULES_UNSUPPORTED = "rules-unsupported"
-REASON_TOOLS_UNREADABLE = "unreadable"
-
-_FIRST_TOOLS = (
-    "harness_ack", "harness_delegate", "harness_progress", "harness_read", "harness_read_body",
-    "harness_reply", "harness_send", "harness_targets", "harness_whoami", "workflow_complete", "workflow_fail",
-)
-
-
-def _shipped(*tools: str) -> frozenset[str]:
-    return frozenset({*(f"mcp__mobe__{tool}" for tool in tools), "Bash(mobe:*)"})
-
-
-SHIPPED_ALLOW_LISTS = (
-    _shipped(*_FIRST_TOOLS),
-    _shipped(*_FIRST_TOOLS, "harness_admit_member"),
-)
-
-
-@dataclass(frozen=True, slots=True)
-class MemberTools:
-    """The answer shown to the user and the policy a launch without questions uses."""
-
-    permissions: str
-    allow: tuple[str, ...]
-    deny: tuple[str, ...]
-    reason: str
-
-    @property
-    def all_tools(self) -> bool:
-        """Whether every tool except the denied ones runs without asking."""
-
-        return self.permissions == "no-ask-any"
-
-
-def member_tools(cell: Cell, member: str, harness: str, *, waived_deny: tuple[str, ...] = ()) -> MemberTools:
-    """What *member* of *cell*, run by *harness*, may use when it does not ask."""
-
-    structure = parse_structure(cell)
-    declared = next((item for item in structure.members if item.name == member), None)
-    if structure.problems or declared is None:
-        return MemberTools("ask", (), (), REASON_TOOLS_UNREADABLE)
-    allow = declared.allow or ()
-    deny = tuple(rule for rule in declared.deny or () if rule not in waived_deny)
-    if not supports_policy(harness) and (declared.allow is not None or deny):
-        return MemberTools("no-ask-listed", allow, deny, REASON_TOOLS_RULES_UNSUPPORTED)
-    if declared.allow is None:
-        return MemberTools("no-ask-any", allow, deny, REASON_TOOLS_NO_LIST)
-    if frozenset(allow) in SHIPPED_ALLOW_LISTS:
-        return MemberTools("no-ask-any", allow, deny, REASON_TOOLS_SHIPPED_LIST)
-    return MemberTools("no-ask-listed", allow, deny, REASON_TOOLS_CHANGED_LIST)
 
 
 def launch_key(spec: object) -> PolicyKey | None:
@@ -283,7 +174,6 @@ class MemberLaunchPolicies:
         self._lock = threading.Lock()
         self._current: dict[PolicyKey, LaunchPolicy | None] = {}
         self._verified: dict[PolicyKey, LaunchPolicy | None] = {}
-        self._processes: dict[PolicyKey, object] = {}
         self._launched: dict[PolicyKey, LaunchPolicy | None] = {}
 
     def publish(
@@ -324,7 +214,6 @@ class MemberLaunchPolicies:
         with self._lock:
             self._current.pop(key, None)
             self._verified.pop(key, None)
-            self._processes.pop(key, None)
             self._launched.pop(key, None)
 
     def pin(self, key: PolicyKey, launch: LaunchPolicy | None) -> None:
@@ -368,51 +257,19 @@ class MemberLaunchPolicies:
         with self._lock:
             return key in self._current, self._current.get(key)
 
-    def policy_for_key(self, key: PolicyKey) -> LaunchPolicy | None:
-        with self._lock:
-            return self._current.get(key)
-
-    def record_launch_process(self, spec: object, process: object) -> None:
-        key = launch_key(spec)
-        if key is None:
-            return
-        with self._lock:
-            self._processes[key] = process
-
-    def discard_process(self, key: PolicyKey) -> None:
-        with self._lock:
-            self._processes.pop(key, None)
-
-    def ready_frame(self, key: PolicyKey) -> Mapping[str, object] | None:
-        with self._lock:
-            process = self._processes.get(key)
-        ready = getattr(process, "last_ready", None)
-        return dict(ready) if isinstance(ready, Mapping) else None
-
 
 __all__ = [
     "LaunchPolicy",
     "MemberLaunchPolicies",
     "MemberPolicy",
-    "MemberTools",
     "POLICY_HARNESSES",
     "REASON_POLICY_DOCUMENT_INVALID",
     "REASON_POLICY_NO_MEMBER",
-    "REASON_TOOLS_CHANGED_LIST",
-    "REASON_TOOLS_NO_LIST",
-    "REASON_TOOLS_RULES_UNSUPPORTED",
-    "REASON_TOOLS_SHIPPED_LIST",
-    "REASON_TOOLS_UNREADABLE",
-    "SHIPPED_ALLOW_LISTS",
-    "PolicyHandshakeError",
     "PolicyKey",
     "REASON_POLICY_UNSUPPORTED",
     "policy_digest",
     "document_launch_policy",
     "launch_key",
-    "member_tools",
-    "protocol_version",
-    "require_policy_ack",
     "resolve_member_policy",
     "supports_policy",
 ]

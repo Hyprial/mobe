@@ -6,6 +6,7 @@ from mobe.core.app.application.model_binding.configure.service import gateway_bi
 from mobe.core.runtime.agent.interface import logical_configuration
 from mobe.core.runtime.ports import ModelExecution, ModelProviderError
 from mobe.kernel import DaemonRequestError
+from tests.support.members.launch_digests import launch_digests as launch_digests
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import rig as rig
 from .test_coordinator import setup as setup
 
@@ -40,10 +41,10 @@ def gateway(setup):
     agent.uri = "member"
     app.model_provider = Provider()
     runtime, models = gateway_binding(
-        app, {"name": agent.actor}, supports=lambda h, m: (h, m) == ("pi", "headless")
+        app, {"name": agent.actor}, supports=lambda harness: harness == "pi"
     )
     selection = logical_configuration(
-        "member", {"model": "group/work", "mode": "headless", "harness": "pi"}
+        "member", {"model": "group/work", "harness": "pi"}
     )
     return runtime, models, app.model_provider, selection
 
@@ -51,11 +52,12 @@ def gateway(setup):
 @pytest.mark.parametrize(("change", "code"), [
     ({"connectionRef": "old"}, "MODEL_CONFIGURATION_INVALID"),
     ({"model": "group/work\n"}, "MODEL_CONFIGURATION_INVALID"),
-    ({"mode": "interactive"}, "MODEL_COMBINATION_UNSUPPORTED"),
+    ({"mode": "headless"}, "MODEL_CONFIGURATION_INVALID"),
+    ({"harness": "codex"}, "MODEL_COMBINATION_UNSUPPORTED"),
 ])
 def test_invalid_or_unsupported_selection_precedes_directory_io(gateway, change, code):
     runtime, _, provider, _ = gateway
-    selection = {"harness": "pi", "model": "group/work", "mode": "headless"} | change
+    selection = {"harness": "pi", "model": "group/work"} | change
     with pytest.raises(DaemonRequestError) as exc:
         runtime.configure_selection("create", 0, 1, selection)
     assert exc.value.code == code
@@ -63,12 +65,11 @@ def test_invalid_or_unsupported_selection_precedes_directory_io(gateway, change,
     assert not runtime.status().operations
 
 
-@pytest.mark.parametrize("mode", ["headless", "interactive"])
-def test_agy_refuses_logical_selection_before_catalog_or_cell_write(setup, gateway, mode):
+def test_agy_refuses_logical_selection_before_catalog_or_cell_write(setup, gateway):
     app, agent, *_ = setup
     runtime, _ = gateway_binding(app, {"name": agent.actor}, supports=lambda *_: True)
     before = runtime.cell.read()
-    selection = {"harness": "agy", "mode": mode, "model": "group/work"}
+    selection = {"harness": "agy", "model": "group/work"}
     with pytest.raises(DaemonRequestError) as exc:
         runtime.configure_selection("create", 0, before[0].revision, selection)
     assert exc.value.code == "MODEL_COMBINATION_UNSUPPORTED"
@@ -89,7 +90,7 @@ def test_saved_agy_logical_binding_refused_before_worker_start_or_restore(setup,
     spec = HarnessLaunchSpec("agy", agent.actor, True)
     assert pin(app, spec) is spec
     runtime.authorize = lambda _: None
-    receipt = runtime.configure_selection("saved", 0, 1, {"harness": "agy", "mode": "headless", "model": "group/work"})
+    receipt = runtime.configure_selection("saved", 0, 1, {"harness": "agy", "model": "group/work"})
     saved = replace(spec, model="group/work", session_ref="previous", model_binding={
         "bindingRef": receipt.binding_ref, "bindingRevision": receipt.result_revision,
     })
@@ -118,21 +119,16 @@ def test_daemon_pins_logical_model_before_worker_composition(setup, gateway):
     }
 
 
-@pytest.mark.parametrize("source", ["gateway", "connection"])
-def test_start_failure_uses_current_member_model_without_profile_or_gateway_reads(setup, gateway, monkeypatch, source):
+def test_start_failure_uses_current_member_model_without_profile_or_gateway_reads(setup, gateway, monkeypatch):
     from dataclasses import replace
 
     from mobe.core.app.application.messaging.status.snapshots import _WorkerSnapshotMixin, _WorkerStatusSnapshot
     from mobe.core.app.application.model_binding.admission import pin
     from mobe.core.app.lifecycle_manager import LifecycleOperation
-    from mobe.core.runtime.agent.interface import intent_digest
     from tests.daemon.lifecycle.process.manager.support import _spec
 
-    app, agent, connection, build, _ = setup
+    app, agent, *_ = setup
     runtime, _, provider, selection = gateway
-    if source == "connection":
-        runtime = build()
-        selection = replace(connection, intent_digest=intent_digest("member", connection.harness, connection.model))
     runtime.configure("create", 0, 1, selection)
     agent.entity_token = "incarnation"
     agent.preferred_harness = agent.last_harness = selection.harness
@@ -158,7 +154,6 @@ def test_start_failure_uses_current_member_model_without_profile_or_gateway_read
         assert failure["operationId"] == "failed" and failure["code"] == "HARNESS_START_FAILED"
         assert "private worker output" not in str(failure)
         assert spec.model not in str(failure)
-        assert (spec.model_provider is not None) == (source == "connection")
         assert provider.lookups == calls
         assert read(replace(spec, model=None, model_binding=None)) == {}
         assert read(replace(spec, member="another-member")) == {}
@@ -166,7 +161,6 @@ def test_start_failure_uses_current_member_model_without_profile_or_gateway_read
         assert read(replace(spec, model_binding={**spec.model_binding, "bindingRevision": 2})) == {}
         assert read(replace(spec, model="group/other")) == {}
         assert read(replace(spec, model_provider="another-provider")) == {}
-        assert read(replace(spec, headless=False)) == {}
         patch.setattr(app._cell_runtime, "lookup", lambda _: None)
         assert read() == {}
 
@@ -380,7 +374,6 @@ def test_directory_checked_before_prepare_and_final_receipt_replays_offline(gate
         1,
         {
             "harness": "pi",
-            "mode": "headless",
             "model": selection.model,
         },
     )
@@ -450,7 +443,7 @@ def test_resuming_a_prepared_jev_binding_does_not_repeat_inference(setup, gatewa
     runtime, _ = gateway_binding(app, {'name': agent.actor}, supports=launchable)
     probes = []
     app.model_provider.probe_decision_model = probes.append
-    selection = {'harness': 'jev', 'mode': 'headless', 'model': 'typesafe/jev-preview'}
+    selection = {'harness': 'jev', 'model': 'typesafe/jev-preview'}
     with monkeypatch.context() as patch:
         def interrupt(_operation):
             raise OSError('fixture interrupted after prepare')
@@ -469,12 +462,9 @@ def test_jev_probes_once_and_fences_the_revision_during_prepare(setup, gateway):
     app, agent, *_ = setup
     runtime, models = gateway_binding(app, {"name": agent.actor}, supports=launchable)
     ident = "typesafe/jev-latest"
-    selection = {"harness": "jev", "mode": "headless", "model": ident}
+    selection = {"harness": "jev", "model": ident}
     probes = []
     app.model_provider.probe_decision_model = probes.append
-    with pytest.raises(DaemonRequestError) as exc:
-        runtime.configure_selection("interactive", 0, 1, {**selection, "mode": "interactive"})
-    assert exc.value.code == "MODEL_COMBINATION_UNSUPPORTED"
     first = runtime.configure_selection("create", 0, 1, selection)
 
     runtime.configure_selection("create", 0, 1, selection)
@@ -496,7 +486,7 @@ def test_public_jev_configuration_reports_sanitized_refusal_and_replays(setup, g
     app.mobe_home = tmp_path
     params = {"name": agent.actor, "operationId": "select", "expectedBindingRevision": 0,
               "expectedCellRevision": 1,
-              "configuration": {"harness": "jev", "mode": "headless", "model": "typesafe/jev-preview"}}
+              "configuration": {"harness": "jev", "model": "typesafe/jev-preview"}}
 
     def invoke(action, body):
         return METHOD_REGISTRY.invoke(app, "agent.model." + action, body, trusted_message_origin="ipc")
@@ -521,20 +511,24 @@ def test_public_jev_configuration_reports_sanitized_refusal_and_replays(setup, g
 
 
 @pytest.mark.parametrize("harness", ["pi", "claude", "codex"])
-@pytest.mark.parametrize("mode", ["interactive", "headless"])
-def test_public_logical_configuration_round_trip(setup, gateway, tmp_path, harness, mode):
+def test_public_logical_configuration_round_trip(setup, gateway, tmp_path, harness):
     from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 
     app, agent, *_ = setup
     app.mobe_home = tmp_path
     target = {"name": agent.actor}
-    selection = {"harness": harness, "mode": mode, "model": "group/work"}
+    selection = {"harness": harness, "model": "group/work"}
     request = {**target, "operationId": "select", "expectedBindingRevision": 0,
                "expectedCellRevision": 1, "configuration": selection}
 
     def invoke(action, body):
         return METHOD_REGISTRY.invoke(app, "agent.model." + action, body, trusted_message_origin="ipc")
 
+    for old in ({"mode": "headless"}, {"authKind": "connection", "connectionRef": "ref", "configRevision": 1}):
+        with pytest.raises(DaemonRequestError) as caught:
+            invoke("configure", {**request, "configuration": {**selection, **old}})
+        assert caught.value.code == "INVALID_ARGUMENT"
+        assert ("Magpie" in str(caught.value)) == ("authKind" in old)
     saved = invoke("configure", request)
     configuration = saved["binding"]["configuration"]
     assert configuration == {**selection, "schemaVersion": 2, "intentDigest": configuration["intentDigest"]}
@@ -572,9 +566,9 @@ def test_explicit_stop_releases_codex_resume_intent_and_keeps_binding_and_histor
     configured = app.handle("agent.model.configure", {
         **target, "operationId": "select", "expectedBindingRevision": 0,
         "expectedCellRevision": status["cell"]["revision"],
-        "configuration": {"harness": "codex", "mode": "headless", "model": "group/work"},
+        "configuration": {"harness": "codex", "model": "group/work"},
     }, _trusted_message_origin="ipc")
-    start = {**target, "harness": "codex", "mode": "headless", "cwd": app.test_workspace}
+    start = {**target, "harness": "codex", "cwd": app.test_workspace}
     assert app.handle("agent.start", start)["running"]
     saved, _, process = launcher.launches[-1]
     process.session_ref = "old-id"
@@ -594,6 +588,49 @@ def test_explicit_stop_releases_codex_resume_intent_and_keeps_binding_and_histor
     assert other.read_text() == "history"
 
 
+def _as_an_older_version_wrote_it(app):
+    """The same records with a run mode, whose digest covered that mode."""
+
+    with app.desired_state.state_db.transaction() as db:
+        db.execute("UPDATE model_bindings SET configuration_json=json_set(configuration_json,'$.mode','headless')")
+        db.execute(
+            "UPDATE model_binding_operations SET request_digest=?, "
+            "candidate_json=json_set(candidate_json,'$.configuration.mode','headless')", ("b" * 64,),
+        )
+
+
+def test_a_model_saved_by_an_older_version_starts_an_agent_in_a_terminal(rig, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from mobe.core.app.composition.cells.agents import attach_agent_cells
+    from tests.daemon.cells.runtime.cell_runtime_support import org_fs, runtime
+
+    app, launcher = rig
+    target = {"name": "chooser"}
+    fs, _ = org_fs(f"user:{app.owner}")
+    monkeypatch.setattr(app, "_require_orgfs_runtime", lambda: SimpleNamespace(facade=fs))
+    app._cell_runtime, _ = runtime(tmp_path, fs)
+    registrar = attach_agent_cells(app, app._cell_runtime)
+    app._agent_cell_registrar = registrar
+    app._agent_cells_detach = registrar.detach
+    app.handle("agent.create", {**target, "harness": "codex"})
+    app.model_provider = Provider()
+    status = app.handle("agent.model.status", target, _trusted_message_origin="ipc")
+    saved = app.handle("agent.model.configure", {
+        **target, "operationId": "select", "expectedBindingRevision": 0,
+        "expectedCellRevision": status["cell"]["revision"],
+        "configuration": {"harness": "codex", "model": "group/work"},
+    }, _trusted_message_origin="ipc")
+    _as_an_older_version_wrote_it(app)
+
+    assert app.handle("agent.start", {**target, "harness": "codex", "cwd": app.test_workspace})["running"]
+    spec = launcher.launches[-1][0]
+    assert (spec.headless, spec.model) == (False, "group/work")
+    assert spec.model_binding["bindingRef"] == saved["binding"]["bindingRef"]
+    status = app.handle("agent.model.status", target, _trusted_message_origin="ipc")
+    assert status["binding"] == saved["binding"]
+
+
 def test_agent_start_requires_and_uses_saved_jev_binding(rig):
     app, launcher = rig
     app.handle("agent.create", {"name": "chooser"})
@@ -609,7 +646,7 @@ def test_agent_start_requires_and_uses_saved_jev_binding(rig):
     app.handle("agent.model.configure", {
         "name": "chooser", "operationId": "first", "expectedBindingRevision": 0,
         "expectedCellRevision": status["cell"]["revision"],
-        "configuration": {"harness": "jev", "mode": "headless", "model": model},
+        "configuration": {"harness": "jev", "model": model},
     }, _trusted_message_origin="ipc")
     assert app.handle("agent.start", start)["running"]
     assert launcher.launches[-1][0].model == model
@@ -645,7 +682,7 @@ def test_turn_generation_uses_runtime_selection_and_existing_port(gateway, setup
     )
     assert generate(request) is None
     assert not calls
-    runtime.configure_selection("recap", 0, 1, {"harness": "pi", "model": "group/work", "mode": "headless"})
+    runtime.configure_selection("recap", 0, 1, {"harness": "pi", "model": "group/work"})
     assert generate(request).body == "recap"
     assert calls == ["group/work"]
 
@@ -654,7 +691,7 @@ def test_completion_cannot_escape_a_mid_call_agent_rebind(gateway):
     from mobe.core.runtime.ports import ChatCompletion
 
     runtime, models, port, _ = gateway
-    first = {"harness": "pi", "mode": "headless", "model": "group/work"}
+    first = {"harness": "pi", "model": "group/work"}
     runtime.configure_selection("initial", 0, 1, first)
 
     def rebind(model, turns, *, temperature):

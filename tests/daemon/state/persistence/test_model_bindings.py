@@ -12,12 +12,9 @@ from .test_state_persistence_authority import _authority
 
 def candidate():
     return {
-        "authKind": "connection",
-        "connectionRef": "connection-1",
-        "configRevision": 1,
+        "schemaVersion": 2,
         "model": "hy4-flash",
         "harness": "pi",
-        "mode": "headless",
         "intentDigest": "a" * 64,
     }
 

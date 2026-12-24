@@ -7,8 +7,7 @@ from uuid import uuid4
 
 import pytest
 
-from mobe.core.app.actor_custody import standalone_actor_host_registry
-from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 from mobe.core.runtime.agent.home.environment import ChildEnvironmentLaunch, build_complete_child_environment
 from mobe.core.runtime.harness import HarnessLauncher
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
@@ -51,8 +50,7 @@ def agy(rig, tmp_path, monkeypatch):
 
         return connector, HarnessLauncher(
             interactive_connectors={'agy': connector}, worker_channel_factory=channel,
-            child_environment_factory=complete, actor_host_fallback=standalone_actor_host_registry,
-            python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
+            child_environment_factory=complete, python_delivery_gate=python_worker_delivery_gate)
 
     def member(name):
         spec = replace(rig.spec, harness='agy', member=name, command=(str(program),))

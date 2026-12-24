@@ -63,6 +63,16 @@ class ResumeRoutineCommand:
 
 
 @dataclass(frozen=True, slots=True)
+class ReportRoutineFaultCommand:
+    """Tell the routine's escalation recipient why it could not be restored."""
+
+    correlation_id: str
+    name: str
+    code: str
+    detail: str
+
+
+@dataclass(frozen=True, slots=True)
 class RecoverRoutinesCommand:
     correlation_id: str
 
@@ -84,6 +94,7 @@ RoutineCommand: TypeAlias = (
     | PauseRoutineCommand
     | ResumeRoutineCommand
     | RecoverRoutinesCommand
+    | ReportRoutineFaultCommand
     | RoutineTimerElapsedCommand
 )
 

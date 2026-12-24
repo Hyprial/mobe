@@ -64,6 +64,9 @@ class RoutineServiceAdapter:
     def resume(self, *, name, align_schedule=False):
         return self._call(self.service.resume, name=name, align_schedule=align_schedule)
 
+    def report_fault(self, *, name, code, detail):
+        return self._call(self.service.report_fault, name=name, code=code, detail=detail)
+
     def set(self, *, name, yaml_text):
         return self._call(self.service.set, name=name, yaml_text=yaml_text)
 

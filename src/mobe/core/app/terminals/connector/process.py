@@ -5,10 +5,10 @@ from shutil import rmtree
 from threading import RLock
 
 from mobe.core.domain.cells.ports import MemberTurnSet
+from mobe.core.runtime.harness import MemberCarrierBinding
 from mobe.core.runtime.ports import RunFacts, TerminalEvidence
 from mobe.kernel import ProcessLiveness, ProcessLivenessState, process_birth_identity
 
-from ..carrier import MemberCarrierBinding
 from ..members import launch_resource_token, shelve_member_launch
 
 _AT_WORK = ("working", "blocked")

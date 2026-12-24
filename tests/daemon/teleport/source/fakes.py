@@ -135,7 +135,7 @@ def make_agent(home: Path | None, **overrides: Any) -> Any:
         "name": AGENT,
         "uri": SOURCE_URI,
         "harness": "claude",
-        "headless": True,
+        "headless": False,
         "args": ARGS,
         "session_ref": SESSION_REF,
         "cwd": None if home is None else home / "workspace",

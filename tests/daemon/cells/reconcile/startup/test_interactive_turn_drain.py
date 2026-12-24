@@ -1,6 +1,5 @@
 """A configuration-driven restart waits for the state hc reports."""
-from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
-from tests.support.actor_hosts import module_actor_host_registry
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 
 from dataclasses import replace
 from types import SimpleNamespace
@@ -70,7 +69,7 @@ def member_launch(tmp_path_factory, authority):
             mobe_home=app.mobe_home,
             state_dir=app.state_dir,
         ),
-    actor_host_fallback=module_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
+    python_delivery_gate=python_worker_delivery_gate)
     app.desired_state.upsert_harness(world.spec)
     world.launcher.start = launcher.start
     try:

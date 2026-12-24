@@ -18,7 +18,7 @@
 # - A pipe has no stale state, so the liveness probe would only hide errors: it
 #   is skipped and ``terminal_list`` decides. "No member" needs a missing core
 #   pipe and no holder pipe, because holders keep members alive while a crashed
-#   core is away. A headless start without an earlier interactive row also
+#   core is away. A Jev start without an earlier terminal row also
 #   passes when the core pipe is proven to belong to another account (our core
 #   cannot hold that name) and no holder pipe exists. Everything else refuses.
 # - A refusal on a pipe names its case and the way out. Windows answers "access
@@ -26,10 +26,17 @@
 #   another account closed to us, so that message names both. None advises
 #   ``hc server stop``: without this home's HC_SESSION it would stop the user's
 #   own hc instead.
+# - Codex arguments that switch approvals off stay saved and the start is
+#   refused (2026-12-24): mobe does not drop a user's setting by itself.  A new
+#   message can trigger that start with nobody watching, so the refusal is kept
+#   in ``_refused_starts`` and ``agent.list`` shows it as ``startupFailure``
+#   until the next start of the Agent or of the daemon.
 """Read member launch evidence before changing the Agent or its launch intent."""
 
 import time
 from pathlib import Path
+from shlex import quote
+from uuid import uuid4
 
 from mobe.core.runtime.harness import safe_gateway_setting
 from mobe.identity import AgentAlreadyRunning, AgentHomeError, AgentSecretStore
@@ -81,6 +88,16 @@ def requires_secret(app, agent, harness, *, logical=False):
     )
 
 
+def _codex_args_remedy(agent):
+    from mobe.core.edge.adapters.harness.codex.interface import interactive_codex_runtime_args
+
+    try:
+        interactive_codex_runtime_args(() if agent is None else agent.args_for("codex"))
+    except ValueError:
+        return f"It is saved on the Agent; remove the saved Codex arguments with 'mobe agent args clear {quote(agent.actor)} codex'"
+    return "Leave it out of this start"
+
+
 def check_codex_launch(app, spec, agent, receipt):
     """Refuse unusable merged inputs before handing a member to the terminal host."""
     from mobe.core.app.plugins import codex_plan, load_manifest
@@ -88,19 +105,26 @@ def check_codex_launch(app, spec, agent, receipt):
     from mobe.core.runtime.ports import AgentRuntimeError
     from ..harness_args import harness_args_invalid
 
+    refused = app.__dict__.setdefault("_refused_starts", {})
+    refused.pop(spec.name, None)
     try:
         interactive_codex_runtime_args(spec.args)
     except ValueError as error:
-        raise harness_args_invalid(spec.harness, error) from error
+        failure = harness_args_invalid(spec.harness, error, reason=f"{error}. {_codex_args_remedy(agent)}")
+        if agent is not None:
+            refused[spec.name] = (agent.entity_token, {
+                "operationId": f"start-refused:{uuid4().hex}", "code": failure.code,
+                "message": str(failure), "failedAtMs": time.time_ns() // 1_000_000,
+            })
+        raise failure from error
     try:
         validate_codex_member_plugins(codex_plan(load_manifest(app.mobe_home)).config_args)
     except ValueError as error:
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, 'Invalid plugin manifest for this member launch.') from error
     if spec.model_binding is not None:
         from mobe.core.app.application.model_binding.admission import select
-        from mobe.core.runtime.agent.interface import LogicalConfiguration
-        if isinstance(select(app, spec).configuration, LogicalConfiguration):
-            return
+        select(app, spec)
+        return
     try:
         preflight_member_credential(spec, agent, receipt)
     except AgentRuntimeError as error:
@@ -138,9 +162,9 @@ def _running_member_message(harnesses, row, previous_rows):
     if incumbent is None or not matches_member(row, incumbent.name, incumbent.member):
         return "Member already running."
     if not incumbent.headless:
-        return "Member already running. Use 'mobe agent tui attach' for an interactive member."
+        return "Member already running. Use 'mobe agent tui attach' to open its terminal."
     return (
-        f"Member {incumbent.member or incumbent.name} is already running on {incumbent.harness} (headless). "
+        f"Member {incumbent.member or incumbent.name} is already running on {incumbent.harness}. "
         f"Run 'mobe agent stop {incumbent.name}' before starting it again. "
         "This is not a name conflict. Only one connector can run for this member identity at a time."
     )
@@ -226,7 +250,8 @@ def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_dead
     if not spec.headless and requires_secret(app, agent, spec.harness, logical=logical):
         raise DaemonRequestError(
             ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
-            "Interactive launches require native authentication without injected credentials.",
+            "An Agent in a terminal cannot use a key that was entered directly. "
+            "Use Magpie or the program's own sign-in.",
         )
     if agent is not None and app._harnesses is not None:
         for row in _confirmed_status(app._harnesses, spec, confirm_deadline):

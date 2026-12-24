@@ -50,7 +50,7 @@ an interrupted TERM grace still escalates to KILL and confirms process exit.
    Start A with a protocol-v8 forwarding fixture and one fixed slot. Create a
    separate personal space and invite B through the public OrgFS CLI before B
    starts, so A's mesh and liveliness observer are already active. Create a bounded set of
-   64 local agents and start each one with `agent start codex --headless` on
+   64 local agents and start each one with `agent start codex --json` on
    the deterministic fake codex, so their liveliness replay
    exercises callback-channel pressure while remaining below the fixed
    transport's 4096-entry handoff capacity. Preserve every returned official

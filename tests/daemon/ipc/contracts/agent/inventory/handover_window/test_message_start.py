@@ -1,4 +1,8 @@
-"""A message starts a member whose program ended by itself, and never one the user stopped."""
+"""A message starts a member whose program ended by itself, and never one the user stopped.
+
+One start checks twice that the session can be resumed. ``agent.start`` checks before it changes the Agent's record;
+the lifecycle start checks again with the saved model added, and is the only check for callers that go there directly.
+"""
 
 from dataclasses import replace
 
@@ -38,7 +42,7 @@ def test_a_message_starts_only_a_program_that_ended_by_itself(app, interactive_m
     else:
         assert len(supervisor.launches) == 2
         argv, _ = supervisor.launches[1]
-        assert argv[argv.index('--resume') + 1] == native and resumed and set(resumed) == {native}
+        assert argv[argv.index('--resume') + 1] == native and set(resumed) == {native}
 
 
 def _end_program(app, supervisor):
@@ -138,7 +142,7 @@ def test_an_interactive_pi_trusts_the_folder_chosen_for_it(app, pinned_binary, l
     agent = app.agents.create('worker')
     folder = tmp_path / 'folder'
     folder.mkdir()
-    params = {'name': agent.actor, 'member': 'editor', 'harness': 'pi', 'mode': 'interactive'}
+    params = {'name': agent.actor, 'member': 'editor', 'harness': 'pi'}
     if saved is None:
         params['cwd'] = str(folder)
     else:
@@ -152,3 +156,19 @@ def test_an_interactive_pi_trusts_the_folder_chosen_for_it(app, pinned_binary, l
     assert response.get('result', {}).get('running') is True, response
     assert len(attempts) == 1 and attempts[0].cwd == str(folder.resolve())
     assert ('--approve' in attempts[0].args) is (saved != 'moved-link')
+
+
+def test_a_start_refused_after_a_message_shows_in_the_agent_list(app, pinned_binary, tmp_path):
+    from mobe.core.app.terminals.members import start_ended_member
+    from mobe.kernel import HarnessLaunchSpec
+
+    work = tmp_path / 'work'
+    work.mkdir()
+    agent = app.agents.create('worker', harness_args={'codex': ['-a', 'never']})
+    app.desired_state.upsert_harness(HarnessLaunchSpec(
+        'codex', agent.actor, False, cwd=str(work.resolve()), status='stopped'))
+    start_ended_member(app, agent.uri)
+    row, = app.handle('agent.list', {})['agents']
+    assert row['startupFailure']['code'] == 'HARNESS_ARGS_INVALID'
+    assert "'--ask-for-approval never'" in row['startupFailure']['message']
+    assert 'mobe agent args clear worker codex' in row['startupFailure']['message']

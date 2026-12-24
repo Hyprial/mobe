@@ -21,7 +21,7 @@ def legacy_provider() -> dict[str, object]:
     return {
         "provider": "cc",
         "name": "coordinator",
-        "headless": True,
+        "headless": False,
         "cwd": "/workspace",
         "args": ["--model", "sonnet"],
         "ownership": "managed",
@@ -63,7 +63,7 @@ def _rollback_guard_entry() -> dict[str, object]:
 def _spec_record(**overrides: object) -> dict[str, object]:
     record: dict[str, object] = {
         "name": "worker",
-        "headless": True,
+        "headless": False,
         "args": [],
         "ownership": "managed",
     }

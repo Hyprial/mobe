@@ -375,7 +375,7 @@ def test_legacy_execution_runtime_fails_closed_in_json_and_sqlite(tmp_path: Path
         {
             "provider": "codex",
             "name": "worker-1",
-            "headless": True,
+            "headless": False,
             "executionRuntime": {"kind": "smolvm"},
         }
     ]

@@ -51,7 +51,7 @@ def interactive_address(harness, monkeypatch, tmp_path):
         local_delivery=_LocalDelivery(), harnesses=app._harnesses,
     )
     started = app.handle("agent.start", {
-        "name": PI_NAME, "harness": "pi", "mode": "interactive", "cwd": str(workspace),
+        "name": PI_NAME, "harness": "pi", "cwd": str(workspace),
         "provider": "kimi-coding", "model": "k3",
     })
     assert started["running"] and len(launcher.processes) == 1
@@ -61,23 +61,14 @@ def interactive_address(harness, monkeypatch, tmp_path):
     return agent.uri
 
 
-def test_execute_interactive_rejected_before_inbox(harness, interactive_address):
-    app, *_ = harness
-    _register_driver(app)
-    with pytest.raises(ipc_errors.DaemonRequestError) as error:
-        _send(app, role="execute", to=[interactive_address])
-    assert error.value.code == ipc_errors.DISPATCH_ROLE_MISMATCH
-    assert app._inbox.pending_all() == ()
-
-
-@pytest.mark.parametrize("role", ["review", "plan", "dispatch", None])
-def test_non_execution_and_conversation_allowed(harness, interactive_address, role):
+@pytest.mark.parametrize("role", ["execute", "review", "plan", "dispatch", None])
+def test_a_terminal_agent_takes_every_role_and_plain_messages(harness, interactive_address, role):
     app, *_ = harness
     _register_driver(app)
     assert _send(app, to=[interactive_address], **({"role": role} if role else {}))["ok"] is True
 
 
-def test_graph_admission_cannot_bypass_interactive_gate(harness, interactive_address, tmp_path):
+def test_a_workflow_may_name_a_terminal_agent_as_its_worker(harness, interactive_address, tmp_path):
     app, *_ = harness
     _register_driver(app)
     service = GraphWorkflowService(
@@ -97,16 +88,10 @@ def test_graph_admission_cannot_bypass_interactive_gate(harness, interactive_add
                 "nodes": [{"id": "work", "owner": interactive_address, "task": "implement"}],
             }
         )
-        with pytest.raises(ipc_errors.DaemonRequestError) as error:
-            service.start(yaml_text=raw, sender=DRIVER_URI, operation_key="same")
-        assert error.value.code == ipc_errors.DISPATCH_ROLE_MISMATCH
+        service.start(yaml_text=raw, sender=DRIVER_URI, operation_key="same")
         store = PacGraphStore(service.database)
         try:
-            assert store._db.execute("SELECT COUNT(*) FROM graphs").fetchone()[0] == 0
-            assert (
-                store._db.execute("SELECT COUNT(*) FROM notifications").fetchone()[0]
-                == 0
-            )
+            assert store._db.execute("SELECT COUNT(*) FROM graphs").fetchone()[0] == 1
         finally:
             store.close()
     finally:
@@ -114,12 +99,10 @@ def test_graph_admission_cannot_bypass_interactive_gate(harness, interactive_add
 
 
 @pytest.mark.parametrize("borrowed", [True, False])
-def test_routine_add_rejects_execute_targeting_known_interactive(
+def test_a_routine_may_name_a_terminal_agent_as_its_worker(
     harness, interactive_address, borrowed
 ):
     app, *_ = harness
-    routine_service = app._routine_service
-    app._routine_service = object()
     if borrowed:
         raw = yaml.safe_dump(
             {
@@ -143,12 +126,7 @@ def test_routine_add_rejects_execute_targeting_known_interactive(
         document["role"] = "execute"
         raw = yaml.safe_dump(document)
 
-    try:
-        with pytest.raises(ipc_errors.DaemonRequestError) as error:
-            app.handle("routine.add", {"yaml": raw, "actor": "user:allen"})
-        assert error.value.code == ipc_errors.DISPATCH_ROLE_MISMATCH
-    finally:
-        app._routine_service = routine_service
+    app._routine_admit(load_routine_text(raw, tier_launches=TIER_LAUNCHES))
 
 
 def test_routine_admission_warns_but_allows_unknown_capabilities(harness):
@@ -230,7 +208,7 @@ def test_remote_owner_requires_available_home_daemon(harness, remote_user):
     assert error.value.code == ("WORKFLOW_REMOTE_OWNER_UNSUPPORTED" if remote_user else "WORKFLOW_REMOTE_UNAVAILABLE")
 
 
-@pytest.mark.parametrize("peer", ["ordinary", "expansion", "missing", "interactive"])
+@pytest.mark.parametrize("peer", ["ordinary", "expansion", "missing", "refused"])
 def test_borrowed_remote_routine_uses_complete_admission_shape(harness, monkeypatch, peer):
     """Real routine/remote admission; only the external wire response is synthetic."""
 
@@ -240,7 +218,7 @@ def test_borrowed_remote_routine_uses_complete_admission_shape(harness, monkeypa
 
     def wire_call(owner, method, fields):
         calls.append((owner, method, fields))
-        if peer in ("missing", "interactive"):
+        if peer in ("missing", "refused"):
             raise PacError(
                 "WORKFLOW_REMOTE_ACTOR_NOT_FOUND" if peer == "missing" else "DISPATCH_ROLE_MISMATCH",
                 "remote admission refused",
@@ -258,7 +236,7 @@ def test_borrowed_remote_routine_uses_complete_admission_shape(harness, monkeypa
     }), tier_launches=TIER_LAUNCHES)
     with monkeypatch.context() as patched:
         patched.setattr(app, "_remote_workflow", remote)
-        if peer in ("missing", "interactive"):
+        if peer in ("missing", "refused"):
             with pytest.raises(ipc_errors.DaemonRequestError) as failure:
                 app._routine_admit(spec)
             assert failure.value.code == (

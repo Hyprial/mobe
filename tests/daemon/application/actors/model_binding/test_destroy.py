@@ -24,12 +24,9 @@ def prepare(app, agent, member=None):
         "op-1",
         0,
         {
-            "authKind": "connection",
-            "connectionRef": "connection-1",
-            "configRevision": 1,
+            "schemaVersion": 2,
             "model": "hy4-flash",
             "harness": "pi",
-            "mode": "headless",
             "intentDigest": "a" * 64,
         },
     )

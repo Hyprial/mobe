@@ -6,7 +6,7 @@
 #   the way production runs it: the old CLI's ``agent create --config``
 #   binds it to the credential-free fake Codex member's personality
 #   (``_fake_codex_member``) before ``session.register``, and on the new
-#   daemon ``agent start --headless`` mints a fresh session.  An agent that
+#   daemon ``agent start`` mints a fresh session.  An agent that
 #   ``session.register`` created implicitly has no configuration binding,
 #   and ``agent config rebind`` only replaces an existing one
 #   (AGENT_CONFIG_REBIND_NO_BINDING), so the binding comes from creation on

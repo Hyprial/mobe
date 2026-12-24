@@ -247,7 +247,7 @@ def _provider(harness: str, name: str, status: str = "running") -> dict[str, Any
     return {
         "provider": harness,
         "name": name,
-        "headless": True,
+        "headless": False,
         "args": [],
         "ownership": "managed",
         "status": status,

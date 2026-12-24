@@ -312,8 +312,6 @@ def test_a_link_is_followed_once_and_only_under_a_policy(tmp_path, member, permi
     launch = prepare(tmp_path, permissions=permissions, **(member | {"cwd": link}))
     folder = link if permissions is None else member["cwd"].resolve()
     assert launch.cwd == folder
-    server = json.loads((launch.directory / "mcp.json").read_bytes())["mcpServers"]["mobe"]["args"]
-    assert server[server.index("--cwd") + 1] == str(folder)
 
 
 @pytest.mark.parametrize("permissions", ["ask", "no-ask-listed", "no-ask-any"])

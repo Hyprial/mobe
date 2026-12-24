@@ -5,7 +5,7 @@ import threading
 import pytest
 
 from mobe.core.runtime.agent.desired_state.bindings.models import (
-    Configuration,
+    LogicalConfiguration,
     Operation,
     request_digest,
 )
@@ -20,7 +20,7 @@ def seed_receipts(store, count):
     store.model_binding_store.cancel(
         "a.fixture", "member-1", "op-1", initial.request_digest, 0
     )
-    config = Configuration.from_json(candidate())
+    config = LogicalConfiguration.from_json(candidate())
     with store.state_db.transaction() as db:
         for index in range(1, count):
             insert_operation(

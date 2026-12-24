@@ -13,8 +13,8 @@ Decision notes (cell model slice I6-2, plan §F, §H.1-H.3):
   live-verified digests back to ``CellReconcileCoordinator.complete_effect``.
 - I6-5a: the member policy reaches the launch through the app's standing
   ``MemberLaunchPolicies`` lookup (``app._cell_member_policies``), which the
-  worker-channel factory reads.  A spec with a policy is verified against
-  the worker's ready-frame acknowledgement before its digest is reported.
+  worker-channel factory reads.  Nothing reports the rules back: the digest a
+  terminal member was started with, which includes them, is the check.
   ``cell.member.policy.apply`` stops the member, launches the new policy and
   verifies it; on failure it relaunches the last verified policy and
   reports the previous spec's digest with the failure, so the actor keeps
@@ -46,8 +46,8 @@ Decision notes (cell model slice I6-2, plan §F, §H.1-H.3):
   store.  ``cell.member_policy_apply_started`` / ``cell.member_policy_applied``
   / ``cell.member_policy_apply_failed`` carry the cell, member, harness,
   revision (the policy version) and digests; a failure says whether the last
-  verified policy was relaunched (``rolledBack``).  A first launch whose
-  policy was acknowledged emits ``cell.member_policy_applied`` with
+  verified policy was relaunched (``rolledBack``).  A first launch with
+  a policy emits ``cell.member_policy_applied`` with
   ``action=ensure``.  Logging never changes an outcome.
 - Critic P1-2: publishing "no policy" is an entry; ``member_launch_policy``
   honours it without reading the document, so a rollback to a policy-less
@@ -91,12 +91,10 @@ Decision notes (cell model slice I6-2, plan §F, §H.1-H.3):
   through the same STOP-then-ENSURE chain.  The one exception is a
   policy-only change on a verified running member, which the planner sends
   as its own ``POLICY_APPLY`` effect (stop and start inside it, rollback to
-  the last verified policy; integration critic P2-6).  The live digest of an
-  adopted member uses the policy digest the process acknowledged in its
-  ready frame, so an adopted process that never acknowledged the desired
-  policy reads as differing and takes the bounded drift restart; a fresh
-  start publishes the policy first and verifies the acknowledgement before
-  it reports.  Policy keys are ``(harness, actor, launch member)``, the
+  the last verified policy; integration critic P2-6).  The live digest of a
+  terminal member is the one it was started with, so a member started with
+  other rules reads as differing and takes the bounded drift restart; a
+  fresh start publishes the policy first.  Policy keys are ``(harness, actor, launch member)``, the
   ``launch_key`` of the spec actually launched.  The agent's own member
   joins the chain too: its ENSURE adopts, reports drift, or restarts in
   place only as the restart half after a restart STOP (see
@@ -139,10 +137,8 @@ from mobe.core.domain.cells.ports import MemberTurnSet
 from mobe.core.domain.cells.reconcile.policy import (
     LaunchPolicy,
     MemberLaunchPolicies,
-    PolicyHandshakeError,
     PolicyKey,
     document_launch_policy,
-    require_policy_ack,
 )
 from mobe.core.domain.cells.member_launch import member_name
 from mobe.core.domain.cells.runtime import CACHE_FILENAME, read_cached_cell
@@ -266,7 +262,7 @@ def _resolve_launch_policy(app: Any, spec: Any) -> LaunchPolicy | None:
     from mobe.core.app.composition.cells.agents import waived_deny_rules
 
     launch, reason = document_launch_policy(
-        cell, launch_member_name(agent, spec), harness, headless=spec.headless,
+        cell, launch_member_name(agent, spec), harness,
         waived_deny=waived_deny_rules(agent),
     )
     if reason is not None:
@@ -311,7 +307,7 @@ class AppLocalMemberFacts(LocalMemberFactsPort):
 
     def turns_for(self, spec: DesiredMemberSpec) -> MemberTurnSet | None:
         row = _desired_row(self._app, spec.key.agent_id, spec.key.member)
-        interactive = any(item is not None and item.harness in {'claude', 'pi', 'codex', 'agy'} and not item.headless
+        interactive = any(item is not None and item.harness in {'claude', 'pi', 'codex', 'agy'}
                           for item in (spec, row))
         if not interactive:
             return None
@@ -366,7 +362,6 @@ class AppLocalMemberFacts(LocalMemberFactsPort):
             launch_member=member_name(spec),
             held=getattr(spec, "status", "running") != "running",
             model_binding=spec.model_binding,
-            headless=spec.headless,
             waived_deny=waived_deny_rules(agent),
         )
 
@@ -569,15 +564,7 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
             return self._completion(
                 intent, None, "MEMBER_NOT_RUNNING", f"{harness_id} is not running after start"
             )
-        live_policy = spec.policy_digest
-        if spec.policy is not None:
-            if adopted:
-                live_policy = self._ready_ack(key)[0]
-            else:
-                refusal = self._verify_policy_ack(key, spec)
-                if refusal is not None:
-                    return self._completion(intent, None, "POLICY_NOT_ACKNOWLEDGED", refusal)
-        live_digest = self._digest_of(intent, spec, live_spec, live_policy)
+        live_digest = self._digest_of(intent, spec, live_spec)
         if live_digest is None:
             return self._completion(intent, None, "MEMBER_NOT_READY", "Member terminal snapshot is unavailable")
         if adopted and live_digest != spec.config_digest:
@@ -595,8 +582,7 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
             )
         if live_digest == spec.config_digest:
             if adopted and policies is not None:
-                policies.publish(key, spec.policy, version=self._ready_ack(key)[1]
-                                 or intent.fence.revision)
+                policies.publish(key, spec.policy, version=intent.fence.revision)
             if policies is not None:
                 policies.mark_verified(key)
             if spec.policy is not None:
@@ -627,7 +613,6 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
         return replace(
             base,
             harness=spec.harness,
-            headless=spec.headless,
             model=spec.model,
             model_provider=spec.model_vendor,
             model_binding=spec.model_binding,
@@ -686,7 +671,7 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
             )
         previous = intent.previous
         self._policy_event("info", POLICY_APPLY_STARTED_EVENT, intent, spec, previous=previous)
-        self._remove_member(intent, harnesses, agent_actor, key)
+        self._remove_member(intent, harnesses, agent_actor)
         policies.publish(key, spec.policy, version=intent.fence.revision)
         digest, code, detail = self._launch_verified(intent, spec, harnesses, agent_actor)
         if code is None:
@@ -698,7 +683,7 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
             self._policy_event("warn", POLICY_APPLY_FAILED_EVENT, intent, spec,
                                code=code, detail=detail, rolledBack=False)
             return self._completion(intent, None, code, detail)
-        self._remove_member(intent, harnesses, agent_actor, key)
+        self._remove_member(intent, harnesses, agent_actor)
         policies.restore_verified(key)
         rolled_back, rollback_code, rollback_detail = self._launch_verified(
             intent, previous, harnesses, agent_actor
@@ -743,14 +728,9 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
         reported_digest = self._live_digest(intent, spec, harnesses, harness_id)
         if reported_digest is None:
             return None, "MEMBER_NOT_RUNNING", f"{harness_id} is not running after start"
-        key = self._policy_key(spec, agent_actor)
-        if spec.policy is not None:
-            refusal = self._verify_policy_ack(key, spec)
-            if refusal is not None:
-                return None, "POLICY_NOT_ACKNOWLEDGED", refusal
         policies = self._policies()
         if policies is not None:
-            policies.mark_verified(key)
+            policies.mark_verified(self._policy_key(spec, agent_actor))
         return reported_digest, None, None
 
     def _live_digest(
@@ -760,16 +740,15 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
         live_status = harnesses.actor.read_harness(harness_id)
         if live_spec is None or live_status is None or not live_status.running:
             return None
-        return self._digest_of(intent, spec, live_spec, spec.policy_digest)
+        return self._digest_of(intent, spec, live_spec)
 
     def _digest_of(
         self,
         intent: MemberEffectIntent,
         spec: DesiredMemberSpec,
         live_spec: Any,
-        policy_digest: str | None,
     ) -> str | None:
-        if not live_spec.headless and live_spec.harness in {"claude", "pi", "codex", "agy"}:
+        if live_spec.harness in {"claude", "pi", "codex", "agy"}:
             from mobe.core.app.terminals.members import live_terminal_digest
 
             return live_terminal_digest(self._app, intent.agent_id, live_spec.member or live_spec.name)
@@ -778,39 +757,19 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
             agent_id=intent.agent_id,
             member=intent.fence.member,
             env_ref=spec.env_ref,
-            policy_digest=policy_digest,
+            policy_digest=spec.policy_digest,
             live_spec=live_spec,
         )
-
-    def _verify_policy_ack(self, key: PolicyKey, spec: DesiredMemberSpec) -> str | None:
-        policies = self._policies()
-        assert spec.policy is not None
-        if policies is None:
-            return "no member launch policy lookup"
-        launch = policies.policy_for_key(key)
-        if launch is None or launch.digest != spec.policy.digest:
-            return "the published launch policy does not match the desired policy"
-        try:
-            require_policy_ack(
-                policies.ready_frame(key), digest=launch.digest, version=launch.version
-            )
-        except PolicyHandshakeError as error:
-            return str(error)
-        return None
 
     def _remove_member(
         self,
         intent: MemberEffectIntent,
         harnesses: Any,
         agent_actor: str,
-        key: PolicyKey,
     ) -> None:
         launch_member = self._stop_member(intent)
         for harness_kind in self._stop_targets(intent, harnesses, agent_actor, launch_member):
             harnesses.remove(harness_kind, agent_actor, member=launch_member)
-        policies = self._policies()
-        if policies is not None:
-            policies.discard_process(key)
 
     def _policy_event(
         self,

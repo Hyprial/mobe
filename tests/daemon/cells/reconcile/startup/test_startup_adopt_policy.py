@@ -28,6 +28,7 @@ from mobe.core.app.composition.cells.reconcile import (
 )
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.daemon.cells.reconcile.startup.test_startup_adopt import _World
+from tests.support.members.launch_digests import launch_digests as launch_digests
 
 
 def _seeded(world: _World) -> Any:

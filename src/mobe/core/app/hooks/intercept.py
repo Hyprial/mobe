@@ -44,7 +44,7 @@ InterceptContextProvider = Callable[[str, Mapping[str, Any]], Mapping[str, Any]]
 
 
 def harness_supports_delivery_intercept(harness: str) -> bool:
-    """Whether the declared headless mechanism can inject prompt context."""
+    """Whether the harness reads prompt context; Jev, a worker without a prompt, does not."""
 
     # Deferred to avoid the daemon/harness import cycle during module loading.
     from mobe.core.runtime.harness.capabilities import support
@@ -52,7 +52,6 @@ def harness_supports_delivery_intercept(harness: str) -> bool:
 
     declared = support(
         harness,
-        headless=True,
         capability=Capability.HEADLESS_EXEC,
     )
     return declared is None or declared.mechanism != "python_worker"

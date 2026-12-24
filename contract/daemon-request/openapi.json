@@ -8603,17 +8603,6 @@
                       "string",
                       "null"
                     ]
-                  },
-                  "runtime": {
-                    "description": "The legacy interactive marker; every other value is the headless runtime.",
-                    "type": [
-                      "string",
-                      "number",
-                      "boolean",
-                      "null",
-                      "array",
-                      "object"
-                    ]
                   }
                 },
                 "required": [
@@ -8998,7 +8987,7 @@
                           "type": "string"
                         },
                         "restoreStatus": {
-                          "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
+                          "description": "Restart-restore outcome worth showing. new-session: the earlier conversation of this Agent is not continued and a new one was opened. Readers show an unknown value as it is.",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -9270,11 +9259,12 @@
                         },
                         "startupFailure": {
                           "additionalProperties": false,
-                          "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
+                          "description": "Latest failed start for this incarnation and configuration: a compensated operation, or saved arguments the program cannot be started with. Cleared by a later lifecycle operation; not process-liveness evidence.",
                           "properties": {
                             "code": {
                               "enum": [
                                 "HARNESS_START_FAILED",
+                                "HARNESS_ARGS_INVALID",
                                 "HARNESS_BINARY_MISSING",
                                 "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED",
                                 "INTERACTIVE_PROVIDER_UNSUPPORTED"
@@ -10442,11 +10432,11 @@
                   "actor": "agent:acme:node-1:worker",
                   "boundAtMs": 1760000000000,
                   "harness": "pi",
-                  "runtime": "headless",
+                  "runtime": "interactive",
                   "sessionId": null
                 },
                 "requestedHarness": "claude",
-                "requestedRuntime": "headless"
+                "requestedRuntime": "interactive"
               },
               "message": "agent agent:acme:node-1:worker already has a live connector on pi"
             },
@@ -13400,7 +13390,7 @@
                             "type": "string"
                           },
                           "restoreStatus": {
-                            "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
+                            "description": "Restart-restore outcome worth showing. new-session: the earlier conversation of this Agent is not continued and a new one was opened. Readers show an unknown value as it is.",
                             "minLength": 1,
                             "type": "string"
                           },
@@ -13672,11 +13662,12 @@
                           },
                           "startupFailure": {
                             "additionalProperties": false,
-                            "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
+                            "description": "Latest failed start for this incarnation and configuration: a compensated operation, or saved arguments the program cannot be started with. Cleared by a later lifecycle operation; not process-liveness evidence.",
                             "properties": {
                               "code": {
                                 "enum": [
                                   "HARNESS_START_FAILED",
+                                  "HARNESS_ARGS_INVALID",
                                   "HARNESS_BINARY_MISSING",
                                   "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED",
                                   "INTERACTIVE_PROVIDER_UNSUPPORTED"
@@ -14166,127 +14157,36 @@
                               "type": "integer"
                             },
                             "configuration": {
-                              "oneOf": [
-                                {
-                                  "additionalProperties": false,
-                                  "properties": {
-                                    "authKind": {
-                                      "const": "connection"
-                                    },
-                                    "configRevision": {
-                                      "maximum": 9007199254740991,
-                                      "minimum": 1,
-                                      "type": "integer"
-                                    },
-                                    "connectionRef": {
-                                      "maxLength": 512,
-                                      "minLength": 1,
-                                      "type": "string"
-                                    },
-                                    "harness": {
-                                      "enum": [
-                                        "pi",
-                                        "claude",
-                                        "codex"
-                                      ]
-                                    },
-                                    "intentDigest": {
-                                      "pattern": "^[0-9a-f]{64}$",
-                                      "type": "string"
-                                    },
-                                    "mode": {
-                                      "enum": [
-                                        "headless",
-                                        "interactive"
-                                      ]
-                                    },
-                                    "model": {
-                                      "maxLength": 512,
-                                      "minLength": 1,
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "authKind",
-                                    "model",
-                                    "harness",
-                                    "mode",
-                                    "connectionRef",
-                                    "configRevision",
-                                    "intentDigest"
-                                  ],
-                                  "type": "object"
+                              "additionalProperties": false,
+                              "properties": {
+                                "harness": {
+                                  "enum": [
+                                    "pi",
+                                    "claude",
+                                    "codex",
+                                    "jev"
+                                  ]
                                 },
-                                {
-                                  "additionalProperties": false,
-                                  "properties": {
-                                    "harness": {
-                                      "const": "jev"
-                                    },
-                                    "intentDigest": {
-                                      "pattern": "^[0-9a-f]{64}$",
-                                      "type": "string"
-                                    },
-                                    "mode": {
-                                      "const": "headless"
-                                    },
-                                    "model": {
-                                      "maxLength": 512,
-                                      "minLength": 1,
-                                      "type": "string"
-                                    },
-                                    "schemaVersion": {
-                                      "const": 2
-                                    }
-                                  },
-                                  "required": [
-                                    "harness",
-                                    "mode",
-                                    "model",
-                                    "schemaVersion",
-                                    "intentDigest"
-                                  ],
-                                  "type": "object"
+                                "intentDigest": {
+                                  "pattern": "^[0-9a-f]{64}$",
+                                  "type": "string"
                                 },
-                                {
-                                  "additionalProperties": false,
-                                  "properties": {
-                                    "harness": {
-                                      "enum": [
-                                        "pi",
-                                        "claude",
-                                        "codex"
-                                      ]
-                                    },
-                                    "intentDigest": {
-                                      "pattern": "^[0-9a-f]{64}$",
-                                      "type": "string"
-                                    },
-                                    "mode": {
-                                      "enum": [
-                                        "headless",
-                                        "interactive"
-                                      ]
-                                    },
-                                    "model": {
-                                      "maxLength": 512,
-                                      "minLength": 1,
-                                      "type": "string"
-                                    },
-                                    "schemaVersion": {
-                                      "const": 2
-                                    }
-                                  },
-                                  "required": [
-                                    "harness",
-                                    "mode",
-                                    "model",
-                                    "schemaVersion",
-                                    "intentDigest"
-                                  ],
-                                  "type": "object"
+                                "model": {
+                                  "maxLength": 512,
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "schemaVersion": {
+                                  "const": 2
                                 }
-                              ]
+                              },
+                              "required": [
+                                "harness",
+                                "model",
+                                "schemaVersion",
+                                "intentDigest"
+                              ],
+                              "type": "object"
                             }
                           },
                           "required": [
@@ -14577,54 +14477,16 @@
                         },
                         "data": {
                           "additionalProperties": false,
-                          "oneOf": [
-                            {
-                              "additionalProperties": false,
-                              "properties": {
-                                "phase": {
-                                  "const": "validate"
-                                },
-                                "reason": {
-                                  "enum": [
-                                    "invalid-connection",
-                                    "invalid-selection",
-                                    "operation-limit-setting"
-                                  ]
-                                }
-                              },
-                              "required": [
-                                "phase",
-                                "reason"
-                              ],
-                              "type": "object"
-                            },
-                            {
-                              "additionalProperties": false,
-                              "properties": {
-                                "phase": {
-                                  "const": "bind"
-                                },
-                                "reason": {
-                                  "const": "binding-format"
-                                }
-                              },
-                              "required": [
-                                "phase",
-                                "reason"
-                              ],
-                              "type": "object"
-                            }
-                          ],
                           "properties": {
                             "phase": {
-                              "maxLength": 512,
-                              "minLength": 1,
-                              "type": "string"
+                              "const": "validate"
                             },
                             "reason": {
-                              "maxLength": 512,
-                              "minLength": 1,
-                              "type": "string"
+                              "enum": [
+                                "invalid-connection",
+                                "invalid-selection",
+                                "operation-limit-setting"
+                              ]
                             }
                           },
                           "required": [
@@ -14724,43 +14586,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "MODEL_AUTH_UNAVAILABLE"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "phase": {
-                              "const": "authorize"
-                            },
-                            "reason": {
-                              "enum": [
-                                "missing",
-                                "revoked",
-                                "unreadable",
-                                "ambiguous"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "phase",
-                            "reason"
-                          ],
-                          "type": "object"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "MODEL_COMBINATION_UNSUPPORTED"
                         },
                         "data": {
@@ -14771,8 +14596,7 @@
                             },
                             "reason": {
                               "enum": [
-                                "runtime-option",
-                                "mode"
+                                "runtime-option"
                               ]
                             }
                           },
@@ -14945,26 +14769,7 @@
                   "summary": "foreign-caller",
                   "value": {
                     "configuration": {
-                      "authKind": "connection",
-                      "configRevision": 1,
-                      "connectionRef": "example-connection",
                       "harness": "pi",
-                      "mode": "headless",
-                      "model": "hy4-flash"
-                    },
-                    "expectedBindingRevision": 0,
-                    "expectedCellRevision": 1,
-                    "name": "worker",
-                    "operationId": "configure-example"
-                  }
-                },
-                "logical-selection": {
-                  "description": "A gateway catalog model is saved.",
-                  "summary": "logical-selection",
-                  "value": {
-                    "configuration": {
-                      "harness": "pi",
-                      "mode": "headless",
                       "model": "group/work"
                     },
                     "expectedBindingRevision": 0,
@@ -14978,12 +14783,8 @@
                   "summary": "read-back",
                   "value": {
                     "configuration": {
-                      "authKind": "connection",
-                      "configRevision": 1,
-                      "connectionRef": "example-connection",
                       "harness": "pi",
-                      "mode": "headless",
-                      "model": "hy4-flash"
+                      "model": "group/work"
                     },
                     "expectedBindingRevision": 0,
                     "expectedCellRevision": 1,
@@ -14996,12 +14797,8 @@
                   "summary": "unreadable-binding",
                   "value": {
                     "configuration": {
-                      "authKind": "connection",
-                      "configRevision": 1,
-                      "connectionRef": "example-connection",
                       "harness": "pi",
-                      "mode": "headless",
-                      "model": "hy4-flash"
+                      "model": "group/work"
                     },
                     "expectedBindingRevision": 0,
                     "expectedCellRevision": 1,
@@ -15016,7 +14813,6 @@
                   {
                     "configuration": {
                       "harness": "pi",
-                      "mode": "headless",
                       "model": "group/work"
                     },
                     "expectedBindingRevision": 0,
@@ -15026,12 +14822,8 @@
                   },
                   {
                     "configuration": {
-                      "authKind": "connection",
-                      "configRevision": 1,
-                      "connectionRef": "example-connection",
                       "harness": "pi",
-                      "mode": "headless",
-                      "model": "hy4-flash"
+                      "model": "group/work"
                     },
                     "expectedBindingRevision": 0,
                     "expectedCellRevision": 1,
@@ -15040,26 +14832,8 @@
                   },
                   {
                     "configuration": {
-                      "authKind": "connection",
-                      "configRevision": 1,
-                      "connectionRef": "example-connection",
                       "harness": "pi",
-                      "mode": "headless",
-                      "model": "hy4-flash"
-                    },
-                    "expectedBindingRevision": 0,
-                    "expectedCellRevision": 1,
-                    "name": "worker",
-                    "operationId": "configure-example"
-                  },
-                  {
-                    "configuration": {
-                      "authKind": "connection",
-                      "configRevision": 1,
-                      "connectionRef": "example-connection",
-                      "harness": "pi",
-                      "mode": "headless",
-                      "model": "hy4-flash"
+                      "model": "group/work"
                     },
                     "expectedBindingRevision": 0,
                     "expectedCellRevision": 1,
@@ -15069,104 +14843,27 @@
                 ],
                 "properties": {
                   "configuration": {
-                    "oneOf": [
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "authKind": {
-                            "const": "connection"
-                          },
-                          "configRevision": {
-                            "maximum": 9007199254740991,
-                            "minimum": 1,
-                            "type": "integer"
-                          },
-                          "connectionRef": {
-                            "maxLength": 512,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          "harness": {
-                            "enum": [
-                              "pi",
-                              "claude",
-                              "codex"
-                            ]
-                          },
-                          "mode": {
-                            "enum": [
-                              "headless",
-                              "interactive"
-                            ]
-                          },
-                          "model": {
-                            "maxLength": 512,
-                            "minLength": 1,
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "authKind",
-                          "model",
-                          "harness",
-                          "mode",
-                          "connectionRef",
-                          "configRevision"
-                        ],
-                        "type": "object"
+                    "additionalProperties": false,
+                    "properties": {
+                      "harness": {
+                        "enum": [
+                          "pi",
+                          "claude",
+                          "codex",
+                          "jev"
+                        ]
                       },
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "harness": {
-                            "const": "jev"
-                          },
-                          "mode": {
-                            "const": "headless"
-                          },
-                          "model": {
-                            "maxLength": 512,
-                            "minLength": 1,
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "harness",
-                          "mode",
-                          "model"
-                        ],
-                        "type": "object"
-                      },
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "harness": {
-                            "enum": [
-                              "pi",
-                              "claude",
-                              "codex"
-                            ]
-                          },
-                          "mode": {
-                            "enum": [
-                              "headless",
-                              "interactive"
-                            ]
-                          },
-                          "model": {
-                            "maxLength": 512,
-                            "minLength": 1,
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "harness",
-                          "mode",
-                          "model"
-                        ],
-                        "type": "object"
+                      "model": {
+                        "maxLength": 512,
+                        "minLength": 1,
+                        "type": "string"
                       }
-                    ]
+                    },
+                    "required": [
+                      "harness",
+                      "model"
+                    ],
+                    "type": "object"
                   },
                   "expectedBindingRevision": {
                     "maximum": 9007199254740991,
@@ -15222,44 +14919,8 @@
                         "configuration": {
                           "harness": "pi",
                           "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-                          "mode": "headless",
                           "model": "group/work",
                           "schemaVersion": 2
-                        }
-                      },
-                      "cell": {
-                        "cellId": "c.example",
-                        "intentMatches": true,
-                        "revision": 2
-                      },
-                      "cleanupPending": false,
-                      "member": "member-example",
-                      "ok": true,
-                      "operation": {
-                        "coordinationPhase": "applied",
-                        "expectedBindingRevision": 0,
-                        "expectedCellRevision": 1,
-                        "observedCellRevision": 2,
-                        "operationId": "configure-example",
-                        "phase": "finalized",
-                        "requestDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-                        "resultBindingRevision": 1
-                      },
-                      "runtime": "not-verified"
-                    },
-                    {
-                      "agentId": "a.example",
-                      "binding": {
-                        "bindingRef": "mb.example",
-                        "bindingRevision": 1,
-                        "configuration": {
-                          "authKind": "connection",
-                          "configRevision": 1,
-                          "connectionRef": "example-connection",
-                          "harness": "pi",
-                          "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-                          "mode": "headless",
-                          "model": "hy4-flash"
                         }
                       },
                       "cell": {
@@ -15308,127 +14969,36 @@
                               "type": "integer"
                             },
                             "configuration": {
-                              "oneOf": [
-                                {
-                                  "additionalProperties": false,
-                                  "properties": {
-                                    "authKind": {
-                                      "const": "connection"
-                                    },
-                                    "configRevision": {
-                                      "maximum": 9007199254740991,
-                                      "minimum": 1,
-                                      "type": "integer"
-                                    },
-                                    "connectionRef": {
-                                      "maxLength": 512,
-                                      "minLength": 1,
-                                      "type": "string"
-                                    },
-                                    "harness": {
-                                      "enum": [
-                                        "pi",
-                                        "claude",
-                                        "codex"
-                                      ]
-                                    },
-                                    "intentDigest": {
-                                      "pattern": "^[0-9a-f]{64}$",
-                                      "type": "string"
-                                    },
-                                    "mode": {
-                                      "enum": [
-                                        "headless",
-                                        "interactive"
-                                      ]
-                                    },
-                                    "model": {
-                                      "maxLength": 512,
-                                      "minLength": 1,
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "authKind",
-                                    "model",
-                                    "harness",
-                                    "mode",
-                                    "connectionRef",
-                                    "configRevision",
-                                    "intentDigest"
-                                  ],
-                                  "type": "object"
+                              "additionalProperties": false,
+                              "properties": {
+                                "harness": {
+                                  "enum": [
+                                    "pi",
+                                    "claude",
+                                    "codex",
+                                    "jev"
+                                  ]
                                 },
-                                {
-                                  "additionalProperties": false,
-                                  "properties": {
-                                    "harness": {
-                                      "const": "jev"
-                                    },
-                                    "intentDigest": {
-                                      "pattern": "^[0-9a-f]{64}$",
-                                      "type": "string"
-                                    },
-                                    "mode": {
-                                      "const": "headless"
-                                    },
-                                    "model": {
-                                      "maxLength": 512,
-                                      "minLength": 1,
-                                      "type": "string"
-                                    },
-                                    "schemaVersion": {
-                                      "const": 2
-                                    }
-                                  },
-                                  "required": [
-                                    "harness",
-                                    "mode",
-                                    "model",
-                                    "schemaVersion",
-                                    "intentDigest"
-                                  ],
-                                  "type": "object"
+                                "intentDigest": {
+                                  "pattern": "^[0-9a-f]{64}$",
+                                  "type": "string"
                                 },
-                                {
-                                  "additionalProperties": false,
-                                  "properties": {
-                                    "harness": {
-                                      "enum": [
-                                        "pi",
-                                        "claude",
-                                        "codex"
-                                      ]
-                                    },
-                                    "intentDigest": {
-                                      "pattern": "^[0-9a-f]{64}$",
-                                      "type": "string"
-                                    },
-                                    "mode": {
-                                      "enum": [
-                                        "headless",
-                                        "interactive"
-                                      ]
-                                    },
-                                    "model": {
-                                      "maxLength": 512,
-                                      "minLength": 1,
-                                      "type": "string"
-                                    },
-                                    "schemaVersion": {
-                                      "const": 2
-                                    }
-                                  },
-                                  "required": [
-                                    "harness",
-                                    "mode",
-                                    "model",
-                                    "schemaVersion",
-                                    "intentDigest"
-                                  ],
-                                  "type": "object"
+                                "model": {
+                                  "maxLength": 512,
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "schemaVersion": {
+                                  "const": 2
                                 }
-                              ]
+                              },
+                              "required": [
+                                "harness",
+                                "model",
+                                "schemaVersion",
+                                "intentDigest"
+                              ],
+                              "type": "object"
                             }
                           },
                           "required": [
@@ -15719,54 +15289,16 @@
                         },
                         "data": {
                           "additionalProperties": false,
-                          "oneOf": [
-                            {
-                              "additionalProperties": false,
-                              "properties": {
-                                "phase": {
-                                  "const": "validate"
-                                },
-                                "reason": {
-                                  "enum": [
-                                    "invalid-connection",
-                                    "invalid-selection",
-                                    "operation-limit-setting"
-                                  ]
-                                }
-                              },
-                              "required": [
-                                "phase",
-                                "reason"
-                              ],
-                              "type": "object"
-                            },
-                            {
-                              "additionalProperties": false,
-                              "properties": {
-                                "phase": {
-                                  "const": "bind"
-                                },
-                                "reason": {
-                                  "const": "binding-format"
-                                }
-                              },
-                              "required": [
-                                "phase",
-                                "reason"
-                              ],
-                              "type": "object"
-                            }
-                          ],
                           "properties": {
                             "phase": {
-                              "maxLength": 512,
-                              "minLength": 1,
-                              "type": "string"
+                              "const": "validate"
                             },
                             "reason": {
-                              "maxLength": 512,
-                              "minLength": 1,
-                              "type": "string"
+                              "enum": [
+                                "invalid-connection",
+                                "invalid-selection",
+                                "operation-limit-setting"
+                              ]
                             }
                           },
                           "required": [
@@ -15866,43 +15398,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "MODEL_AUTH_UNAVAILABLE"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "phase": {
-                              "const": "authorize"
-                            },
-                            "reason": {
-                              "enum": [
-                                "missing",
-                                "revoked",
-                                "unreadable",
-                                "ambiguous"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "phase",
-                            "reason"
-                          ],
-                          "type": "object"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "MODEL_COMBINATION_UNSUPPORTED"
                         },
                         "data": {
@@ -15913,8 +15408,7 @@
                             },
                             "reason": {
                               "enum": [
-                                "runtime-option",
-                                "mode"
+                                "runtime-option"
                               ]
                             }
                           },
@@ -16099,13 +15593,12 @@
         },
         "x-mobe-examples": [
           {
-            "description": "A gateway catalog model is saved.",
+            "description": "Synthetic local receipt; process activation is unverified.",
             "kind": "success",
-            "name": "logical-selection",
+            "name": "read-back",
             "params": {
               "configuration": {
                 "harness": "pi",
-                "mode": "headless",
                 "model": "group/work"
               },
               "expectedBindingRevision": 0,
@@ -16121,63 +15614,8 @@
                 "configuration": {
                   "harness": "pi",
                   "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-                  "mode": "headless",
                   "model": "group/work",
                   "schemaVersion": 2
-                }
-              },
-              "cell": {
-                "cellId": "c.example",
-                "intentMatches": true,
-                "revision": 2
-              },
-              "cleanupPending": false,
-              "member": "member-example",
-              "ok": true,
-              "operation": {
-                "coordinationPhase": "applied",
-                "expectedBindingRevision": 0,
-                "expectedCellRevision": 1,
-                "observedCellRevision": 2,
-                "operationId": "configure-example",
-                "phase": "finalized",
-                "requestDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-                "resultBindingRevision": 1
-              },
-              "runtime": "not-verified"
-            }
-          },
-          {
-            "description": "Synthetic local receipt; process activation is unverified.",
-            "kind": "success",
-            "name": "read-back",
-            "params": {
-              "configuration": {
-                "authKind": "connection",
-                "configRevision": 1,
-                "connectionRef": "example-connection",
-                "harness": "pi",
-                "mode": "headless",
-                "model": "hy4-flash"
-              },
-              "expectedBindingRevision": 0,
-              "expectedCellRevision": 1,
-              "name": "worker",
-              "operationId": "configure-example"
-            },
-            "result": {
-              "agentId": "a.example",
-              "binding": {
-                "bindingRef": "mb.example",
-                "bindingRevision": 1,
-                "configuration": {
-                  "authKind": "connection",
-                  "configRevision": 1,
-                  "connectionRef": "example-connection",
-                  "harness": "pi",
-                  "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-                  "mode": "headless",
-                  "model": "hy4-flash"
                 }
               },
               "cell": {
@@ -16221,12 +15659,8 @@
             "name": "foreign-caller",
             "params": {
               "configuration": {
-                "authKind": "connection",
-                "configRevision": 1,
-                "connectionRef": "example-connection",
                 "harness": "pi",
-                "mode": "headless",
-                "model": "hy4-flash"
+                "model": "group/work"
               },
               "expectedBindingRevision": 0,
               "expectedCellRevision": 1,
@@ -16248,12 +15682,8 @@
             "name": "unreadable-binding",
             "params": {
               "configuration": {
-                "authKind": "connection",
-                "configRevision": 1,
-                "connectionRef": "example-connection",
                 "harness": "pi",
-                "mode": "headless",
-                "model": "hy4-flash"
+                "model": "group/work"
               },
               "expectedBindingRevision": 0,
               "expectedCellRevision": 1,
@@ -16295,13 +15725,6 @@
                     "name": "worker"
                   }
                 },
-                "logical-bound": {
-                  "description": "Read back the saved logical binding.",
-                  "summary": "logical-bound",
-                  "value": {
-                    "name": "worker"
-                  }
-                },
                 "read-back": {
                   "description": "Synthetic local receipt; process activation is unverified.",
                   "summary": "read-back",
@@ -16320,9 +15743,6 @@
               "schema": {
                 "additionalProperties": false,
                 "examples": [
-                  {
-                    "name": "worker"
-                  },
                   {
                     "name": "worker"
                   },
@@ -16371,39 +15791,6 @@
                   "examples": [
                     {
                       "agentId": "a.example",
-                      "binding": {
-                        "bindingRef": "mb.example",
-                        "bindingRevision": 1,
-                        "configuration": {
-                          "harness": "pi",
-                          "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-                          "mode": "headless",
-                          "model": "group/work",
-                          "schemaVersion": 2
-                        }
-                      },
-                      "cell": {
-                        "cellId": "c.example",
-                        "intentMatches": true,
-                        "revision": 2
-                      },
-                      "cleanupPending": false,
-                      "member": "member-example",
-                      "ok": true,
-                      "operation": {
-                        "coordinationPhase": "applied",
-                        "expectedBindingRevision": 0,
-                        "expectedCellRevision": 1,
-                        "observedCellRevision": 2,
-                        "operationId": "configure-example",
-                        "phase": "finalized",
-                        "requestDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-                        "resultBindingRevision": 1
-                      },
-                      "runtime": "not-verified"
-                    },
-                    {
-                      "agentId": "a.example",
                       "binding": null,
                       "cell": {
                         "cellId": "c.example",
@@ -16422,13 +15809,10 @@
                         "bindingRef": "mb.example",
                         "bindingRevision": 1,
                         "configuration": {
-                          "authKind": "connection",
-                          "configRevision": 1,
-                          "connectionRef": "example-connection",
                           "harness": "pi",
                           "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-                          "mode": "headless",
-                          "model": "hy4-flash"
+                          "model": "group/work",
+                          "schemaVersion": 2
                         }
                       },
                       "cell": {
@@ -16477,127 +15861,36 @@
                               "type": "integer"
                             },
                             "configuration": {
-                              "oneOf": [
-                                {
-                                  "additionalProperties": false,
-                                  "properties": {
-                                    "authKind": {
-                                      "const": "connection"
-                                    },
-                                    "configRevision": {
-                                      "maximum": 9007199254740991,
-                                      "minimum": 1,
-                                      "type": "integer"
-                                    },
-                                    "connectionRef": {
-                                      "maxLength": 512,
-                                      "minLength": 1,
-                                      "type": "string"
-                                    },
-                                    "harness": {
-                                      "enum": [
-                                        "pi",
-                                        "claude",
-                                        "codex"
-                                      ]
-                                    },
-                                    "intentDigest": {
-                                      "pattern": "^[0-9a-f]{64}$",
-                                      "type": "string"
-                                    },
-                                    "mode": {
-                                      "enum": [
-                                        "headless",
-                                        "interactive"
-                                      ]
-                                    },
-                                    "model": {
-                                      "maxLength": 512,
-                                      "minLength": 1,
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "authKind",
-                                    "model",
-                                    "harness",
-                                    "mode",
-                                    "connectionRef",
-                                    "configRevision",
-                                    "intentDigest"
-                                  ],
-                                  "type": "object"
+                              "additionalProperties": false,
+                              "properties": {
+                                "harness": {
+                                  "enum": [
+                                    "pi",
+                                    "claude",
+                                    "codex",
+                                    "jev"
+                                  ]
                                 },
-                                {
-                                  "additionalProperties": false,
-                                  "properties": {
-                                    "harness": {
-                                      "const": "jev"
-                                    },
-                                    "intentDigest": {
-                                      "pattern": "^[0-9a-f]{64}$",
-                                      "type": "string"
-                                    },
-                                    "mode": {
-                                      "const": "headless"
-                                    },
-                                    "model": {
-                                      "maxLength": 512,
-                                      "minLength": 1,
-                                      "type": "string"
-                                    },
-                                    "schemaVersion": {
-                                      "const": 2
-                                    }
-                                  },
-                                  "required": [
-                                    "harness",
-                                    "mode",
-                                    "model",
-                                    "schemaVersion",
-                                    "intentDigest"
-                                  ],
-                                  "type": "object"
+                                "intentDigest": {
+                                  "pattern": "^[0-9a-f]{64}$",
+                                  "type": "string"
                                 },
-                                {
-                                  "additionalProperties": false,
-                                  "properties": {
-                                    "harness": {
-                                      "enum": [
-                                        "pi",
-                                        "claude",
-                                        "codex"
-                                      ]
-                                    },
-                                    "intentDigest": {
-                                      "pattern": "^[0-9a-f]{64}$",
-                                      "type": "string"
-                                    },
-                                    "mode": {
-                                      "enum": [
-                                        "headless",
-                                        "interactive"
-                                      ]
-                                    },
-                                    "model": {
-                                      "maxLength": 512,
-                                      "minLength": 1,
-                                      "type": "string"
-                                    },
-                                    "schemaVersion": {
-                                      "const": 2
-                                    }
-                                  },
-                                  "required": [
-                                    "harness",
-                                    "mode",
-                                    "model",
-                                    "schemaVersion",
-                                    "intentDigest"
-                                  ],
-                                  "type": "object"
+                                "model": {
+                                  "maxLength": 512,
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "schemaVersion": {
+                                  "const": 2
                                 }
-                              ]
+                              },
+                              "required": [
+                                "harness",
+                                "model",
+                                "schemaVersion",
+                                "intentDigest"
+                              ],
+                              "type": "object"
                             }
                           },
                           "required": [
@@ -16888,54 +16181,16 @@
                         },
                         "data": {
                           "additionalProperties": false,
-                          "oneOf": [
-                            {
-                              "additionalProperties": false,
-                              "properties": {
-                                "phase": {
-                                  "const": "validate"
-                                },
-                                "reason": {
-                                  "enum": [
-                                    "invalid-connection",
-                                    "invalid-selection",
-                                    "operation-limit-setting"
-                                  ]
-                                }
-                              },
-                              "required": [
-                                "phase",
-                                "reason"
-                              ],
-                              "type": "object"
-                            },
-                            {
-                              "additionalProperties": false,
-                              "properties": {
-                                "phase": {
-                                  "const": "bind"
-                                },
-                                "reason": {
-                                  "const": "binding-format"
-                                }
-                              },
-                              "required": [
-                                "phase",
-                                "reason"
-                              ],
-                              "type": "object"
-                            }
-                          ],
                           "properties": {
                             "phase": {
-                              "maxLength": 512,
-                              "minLength": 1,
-                              "type": "string"
+                              "const": "validate"
                             },
                             "reason": {
-                              "maxLength": 512,
-                              "minLength": 1,
-                              "type": "string"
+                              "enum": [
+                                "invalid-connection",
+                                "invalid-selection",
+                                "operation-limit-setting"
+                              ]
                             }
                           },
                           "required": [
@@ -17035,43 +16290,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "MODEL_AUTH_UNAVAILABLE"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "phase": {
-                              "const": "authorize"
-                            },
-                            "reason": {
-                              "enum": [
-                                "missing",
-                                "revoked",
-                                "unreadable",
-                                "ambiguous"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "phase",
-                            "reason"
-                          ],
-                          "type": "object"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "MODEL_COMBINATION_UNSUPPORTED"
                         },
                         "data": {
@@ -17082,8 +16300,7 @@
                             },
                             "reason": {
                               "enum": [
-                                "runtime-option",
-                                "mode"
+                                "runtime-option"
                               ]
                             }
                           },
@@ -17153,47 +16370,6 @@
         ],
         "x-mobe-confirmation": "none",
         "x-mobe-examples": [
-          {
-            "description": "Read back the saved logical binding.",
-            "kind": "success",
-            "name": "logical-bound",
-            "params": {
-              "name": "worker"
-            },
-            "result": {
-              "agentId": "a.example",
-              "binding": {
-                "bindingRef": "mb.example",
-                "bindingRevision": 1,
-                "configuration": {
-                  "harness": "pi",
-                  "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-                  "mode": "headless",
-                  "model": "group/work",
-                  "schemaVersion": 2
-                }
-              },
-              "cell": {
-                "cellId": "c.example",
-                "intentMatches": true,
-                "revision": 2
-              },
-              "cleanupPending": false,
-              "member": "member-example",
-              "ok": true,
-              "operation": {
-                "coordinationPhase": "applied",
-                "expectedBindingRevision": 0,
-                "expectedCellRevision": 1,
-                "observedCellRevision": 2,
-                "operationId": "configure-example",
-                "phase": "finalized",
-                "requestDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-                "resultBindingRevision": 1
-              },
-              "runtime": "not-verified"
-            }
-          },
           {
             "description": "Synthetic local receipt; process activation is unverified.",
             "kind": "empty",
@@ -17268,13 +16444,10 @@
                 "bindingRef": "mb.example",
                 "bindingRevision": 1,
                 "configuration": {
-                  "authKind": "connection",
-                  "configRevision": 1,
-                  "connectionRef": "example-connection",
                   "harness": "pi",
                   "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-                  "mode": "headless",
-                  "model": "hy4-flash"
+                  "model": "group/work",
+                  "schemaVersion": 2
                 }
               },
               "cell": {
@@ -19963,7 +19136,7 @@
                           "type": "string"
                         },
                         "restoreStatus": {
-                          "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
+                          "description": "Restart-restore outcome worth showing. new-session: the earlier conversation of this Agent is not continued and a new one was opened. Readers show an unknown value as it is.",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -20235,11 +19408,12 @@
                         },
                         "startupFailure": {
                           "additionalProperties": false,
-                          "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
+                          "description": "Latest failed start for this incarnation and configuration: a compensated operation, or saved arguments the program cannot be started with. Cleared by a later lifecycle operation; not process-liveness evidence.",
                           "properties": {
                             "code": {
                               "enum": [
                                 "HARNESS_START_FAILED",
+                                "HARNESS_ARGS_INVALID",
                                 "HARNESS_BINARY_MISSING",
                                 "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED",
                                 "INTERACTIVE_PROVIDER_UNSUPPORTED"
@@ -24046,14 +23220,6 @@
                     "minLength": 1,
                     "type": "string"
                   },
-                  "mode": {
-                    "default": "headless",
-                    "enum": [
-                      "headless",
-                      "interactive"
-                    ],
-                    "type": "string"
-                  },
                   "model": {
                     "description": "Model id preference for this start.",
                     "type": [
@@ -24152,9 +23318,6 @@
                         "notice"
                       ],
                       "type": "object"
-                    },
-                    "mode": {
-                      "const": "interactive"
                     },
                     "ok": {
                       "const": true
@@ -27429,7 +26592,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "MODEL_SESSION_BUSY"
+                          "const": "MODEL_RESUME_MISMATCH"
                         },
                         "data": {
                           "additionalProperties": false,
@@ -27450,68 +26613,7 @@
                             },
                             "reason": {
                               "enum": [
-                                "session-reserved"
-                              ],
-                              "type": "string"
-                            },
-                            "restoreError": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "code": {
-                                  "const": "RESUME_AGENT_RESTORE_FAILED"
-                                },
-                                "message": {
-                                  "minLength": 1,
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "code",
-                                "message"
-                              ],
-                              "type": "object"
-                            }
-                          },
-                          "type": "object"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "MODEL_RESUME_MISMATCH"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "dependentRequired": {
-                            "phase": [
-                              "reason"
-                            ],
-                            "reason": [
-                              "phase"
-                            ]
-                          },
-                          "properties": {
-                            "lastError": {
-                              "type": "string"
-                            },
-                            "phase": {
-                              "const": "resume"
-                            },
-                            "reason": {
-                              "enum": [
-                                "binding-changed",
-                                "model-changed",
-                                "provenance-missing"
+                                "model-mismatch"
                               ],
                               "type": "string"
                             },
@@ -27570,10 +26672,8 @@
                             },
                             "reason": {
                               "enum": [
-                                "mode",
-                                "sdk-version",
                                 "runtime-option",
-                                "session-storage"
+                                "model-mismatch"
                               ],
                               "type": "string"
                             },
@@ -27632,9 +26732,6 @@
                             },
                             "reason": {
                               "enum": [
-                                "missing",
-                                "revoked",
-                                "ambiguous",
                                 "unreadable"
                               ],
                               "type": "string"
@@ -27860,11 +26957,11 @@
                   "actor": "agent:example-owner:example-node:alpha",
                   "boundAtMs": 1760000000000,
                   "harness": "claude",
-                  "runtime": "headless",
+                  "runtime": "interactive",
                   "sessionId": null
                 },
                 "requestedHarness": "claude",
-                "requestedRuntime": "headless"
+                "requestedRuntime": "interactive"
               },
               "message": "agent is already being served"
             },
@@ -127829,17 +126926,6 @@
               "string",
               "null"
             ]
-          },
-          "runtime": {
-            "description": "The legacy interactive marker; every other value is the headless runtime.",
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null",
-              "array",
-              "object"
-            ]
           }
         },
         "required": [
@@ -128123,7 +127209,7 @@
                 "type": "string"
               },
               "restoreStatus": {
-                "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
+                "description": "Restart-restore outcome worth showing. new-session: the earlier conversation of this Agent is not continued and a new one was opened. Readers show an unknown value as it is.",
                 "minLength": 1,
                 "type": "string"
               },
@@ -128395,11 +127481,12 @@
               },
               "startupFailure": {
                 "additionalProperties": false,
-                "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
+                "description": "Latest failed start for this incarnation and configuration: a compensated operation, or saved arguments the program cannot be started with. Cleared by a later lifecycle operation; not process-liveness evidence.",
                 "properties": {
                   "code": {
                     "enum": [
                       "HARNESS_START_FAILED",
+                      "HARNESS_ARGS_INVALID",
                       "HARNESS_BINARY_MISSING",
                       "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED",
                       "INTERACTIVE_PROVIDER_UNSUPPORTED"
@@ -129083,11 +128170,11 @@
                 "actor": "agent:acme:node-1:worker",
                 "boundAtMs": 1760000000000,
                 "harness": "pi",
-                "runtime": "headless",
+                "runtime": "interactive",
                 "sessionId": null
               },
               "requestedHarness": "claude",
-              "requestedRuntime": "headless"
+              "requestedRuntime": "interactive"
             },
             "message": "agent agent:acme:node-1:worker already has a live connector on pi"
           },
@@ -130334,7 +129421,7 @@
                 "type": "string"
               },
               "restoreStatus": {
-                "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
+                "description": "Restart-restore outcome worth showing. new-session: the earlier conversation of this Agent is not continued and a new one was opened. Readers show an unknown value as it is.",
                 "minLength": 1,
                 "type": "string"
               },
@@ -130606,11 +129693,12 @@
               },
               "startupFailure": {
                 "additionalProperties": false,
-                "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
+                "description": "Latest failed start for this incarnation and configuration: a compensated operation, or saved arguments the program cannot be started with. Cleared by a later lifecycle operation; not process-liveness evidence.",
                 "properties": {
                   "code": {
                     "enum": [
                       "HARNESS_START_FAILED",
+                      "HARNESS_ARGS_INVALID",
                       "HARNESS_BINARY_MISSING",
                       "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED",
                       "INTERACTIVE_PROVIDER_UNSUPPORTED"
@@ -132028,7 +131116,7 @@
                 "type": "string"
               },
               "restoreStatus": {
-                "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
+                "description": "Restart-restore outcome worth showing. new-session: the earlier conversation of this Agent is not continued and a new one was opened. Readers show an unknown value as it is.",
                 "minLength": 1,
                 "type": "string"
               },
@@ -132300,11 +131388,12 @@
               },
               "startupFailure": {
                 "additionalProperties": false,
-                "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
+                "description": "Latest failed start for this incarnation and configuration: a compensated operation, or saved arguments the program cannot be started with. Cleared by a later lifecycle operation; not process-liveness evidence.",
                 "properties": {
                   "code": {
                     "enum": [
                       "HARNESS_START_FAILED",
+                      "HARNESS_ARGS_INVALID",
                       "HARNESS_BINARY_MISSING",
                       "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED",
                       "INTERACTIVE_PROVIDER_UNSUPPORTED"
@@ -132734,7 +131823,7 @@
                 "type": "string"
               },
               "restoreStatus": {
-                "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
+                "description": "Restart-restore outcome worth showing. new-session: the earlier conversation of this Agent is not continued and a new one was opened. Readers show an unknown value as it is.",
                 "minLength": 1,
                 "type": "string"
               },
@@ -133006,11 +132095,12 @@
               },
               "startupFailure": {
                 "additionalProperties": false,
-                "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
+                "description": "Latest failed start for this incarnation and configuration: a compensated operation, or saved arguments the program cannot be started with. Cleared by a later lifecycle operation; not process-liveness evidence.",
                 "properties": {
                   "code": {
                     "enum": [
                       "HARNESS_START_FAILED",
+                      "HARNESS_ARGS_INVALID",
                       "HARNESS_BINARY_MISSING",
                       "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED",
                       "INTERACTIVE_PROVIDER_UNSUPPORTED"
@@ -133673,7 +132763,7 @@
                 "type": "string"
               },
               "restoreStatus": {
-                "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
+                "description": "Restart-restore outcome worth showing. new-session: the earlier conversation of this Agent is not continued and a new one was opened. Readers show an unknown value as it is.",
                 "minLength": 1,
                 "type": "string"
               },
@@ -133945,11 +133035,12 @@
               },
               "startupFailure": {
                 "additionalProperties": false,
-                "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
+                "description": "Latest failed start for this incarnation and configuration: a compensated operation, or saved arguments the program cannot be started with. Cleared by a later lifecycle operation; not process-liveness evidence.",
                 "properties": {
                   "code": {
                     "enum": [
                       "HARNESS_START_FAILED",
+                      "HARNESS_ARGS_INVALID",
                       "HARNESS_BINARY_MISSING",
                       "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED",
                       "INTERACTIVE_PROVIDER_UNSUPPORTED"
@@ -135187,7 +134278,7 @@
                   "type": "string"
                 },
                 "restoreStatus": {
-                  "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
+                  "description": "Restart-restore outcome worth showing. new-session: the earlier conversation of this Agent is not continued and a new one was opened. Readers show an unknown value as it is.",
                   "minLength": 1,
                   "type": "string"
                 },
@@ -135459,11 +134550,12 @@
                 },
                 "startupFailure": {
                   "additionalProperties": false,
-                  "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
+                  "description": "Latest failed start for this incarnation and configuration: a compensated operation, or saved arguments the program cannot be started with. Cleared by a later lifecycle operation; not process-liveness evidence.",
                   "properties": {
                     "code": {
                       "enum": [
                         "HARNESS_START_FAILED",
+                        "HARNESS_ARGS_INVALID",
                         "HARNESS_BINARY_MISSING",
                         "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED",
                         "INTERACTIVE_PROVIDER_UNSUPPORTED"
@@ -136304,54 +135396,16 @@
           "code": "MODEL_CONFIGURATION_INVALID",
           "dataSchema": {
             "additionalProperties": false,
-            "oneOf": [
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "phase": {
-                    "const": "validate"
-                  },
-                  "reason": {
-                    "enum": [
-                      "invalid-connection",
-                      "invalid-selection",
-                      "operation-limit-setting"
-                    ]
-                  }
-                },
-                "required": [
-                  "phase",
-                  "reason"
-                ],
-                "type": "object"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "phase": {
-                    "const": "bind"
-                  },
-                  "reason": {
-                    "const": "binding-format"
-                  }
-                },
-                "required": [
-                  "phase",
-                  "reason"
-                ],
-                "type": "object"
-              }
-            ],
             "properties": {
               "phase": {
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
+                "const": "validate"
               },
               "reason": {
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
+                "enum": [
+                  "invalid-connection",
+                  "invalid-selection",
+                  "operation-limit-setting"
+                ]
               }
             },
             "required": [
@@ -136416,31 +135470,6 @@
           "description": ""
         },
         {
-          "code": "MODEL_AUTH_UNAVAILABLE",
-          "dataSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "phase": {
-                "const": "authorize"
-              },
-              "reason": {
-                "enum": [
-                  "missing",
-                  "revoked",
-                  "unreadable",
-                  "ambiguous"
-                ]
-              }
-            },
-            "required": [
-              "phase",
-              "reason"
-            ],
-            "type": "object"
-          },
-          "description": ""
-        },
-        {
           "code": "MODEL_COMBINATION_UNSUPPORTED",
           "dataSchema": {
             "additionalProperties": false,
@@ -136450,8 +135479,7 @@
               },
               "reason": {
                 "enum": [
-                  "runtime-option",
-                  "mode"
+                  "runtime-option"
                 ]
               }
             },
@@ -136561,127 +135589,36 @@
                     "type": "integer"
                   },
                   "configuration": {
-                    "oneOf": [
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "authKind": {
-                            "const": "connection"
-                          },
-                          "configRevision": {
-                            "maximum": 9007199254740991,
-                            "minimum": 1,
-                            "type": "integer"
-                          },
-                          "connectionRef": {
-                            "maxLength": 512,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          "harness": {
-                            "enum": [
-                              "pi",
-                              "claude",
-                              "codex"
-                            ]
-                          },
-                          "intentDigest": {
-                            "pattern": "^[0-9a-f]{64}$",
-                            "type": "string"
-                          },
-                          "mode": {
-                            "enum": [
-                              "headless",
-                              "interactive"
-                            ]
-                          },
-                          "model": {
-                            "maxLength": 512,
-                            "minLength": 1,
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "authKind",
-                          "model",
-                          "harness",
-                          "mode",
-                          "connectionRef",
-                          "configRevision",
-                          "intentDigest"
-                        ],
-                        "type": "object"
+                    "additionalProperties": false,
+                    "properties": {
+                      "harness": {
+                        "enum": [
+                          "pi",
+                          "claude",
+                          "codex",
+                          "jev"
+                        ]
                       },
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "harness": {
-                            "const": "jev"
-                          },
-                          "intentDigest": {
-                            "pattern": "^[0-9a-f]{64}$",
-                            "type": "string"
-                          },
-                          "mode": {
-                            "const": "headless"
-                          },
-                          "model": {
-                            "maxLength": 512,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          "schemaVersion": {
-                            "const": 2
-                          }
-                        },
-                        "required": [
-                          "harness",
-                          "mode",
-                          "model",
-                          "schemaVersion",
-                          "intentDigest"
-                        ],
-                        "type": "object"
+                      "intentDigest": {
+                        "pattern": "^[0-9a-f]{64}$",
+                        "type": "string"
                       },
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "harness": {
-                            "enum": [
-                              "pi",
-                              "claude",
-                              "codex"
-                            ]
-                          },
-                          "intentDigest": {
-                            "pattern": "^[0-9a-f]{64}$",
-                            "type": "string"
-                          },
-                          "mode": {
-                            "enum": [
-                              "headless",
-                              "interactive"
-                            ]
-                          },
-                          "model": {
-                            "maxLength": 512,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          "schemaVersion": {
-                            "const": 2
-                          }
-                        },
-                        "required": [
-                          "harness",
-                          "mode",
-                          "model",
-                          "schemaVersion",
-                          "intentDigest"
-                        ],
-                        "type": "object"
+                      "model": {
+                        "maxLength": 512,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "schemaVersion": {
+                        "const": 2
                       }
-                    ]
+                    },
+                    "required": [
+                      "harness",
+                      "model",
+                      "schemaVersion",
+                      "intentDigest"
+                    ],
+                    "type": "object"
                   }
                 },
                 "required": [
@@ -136959,54 +135896,16 @@
           "code": "MODEL_CONFIGURATION_INVALID",
           "dataSchema": {
             "additionalProperties": false,
-            "oneOf": [
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "phase": {
-                    "const": "validate"
-                  },
-                  "reason": {
-                    "enum": [
-                      "invalid-connection",
-                      "invalid-selection",
-                      "operation-limit-setting"
-                    ]
-                  }
-                },
-                "required": [
-                  "phase",
-                  "reason"
-                ],
-                "type": "object"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "phase": {
-                    "const": "bind"
-                  },
-                  "reason": {
-                    "const": "binding-format"
-                  }
-                },
-                "required": [
-                  "phase",
-                  "reason"
-                ],
-                "type": "object"
-              }
-            ],
             "properties": {
               "phase": {
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
+                "const": "validate"
               },
               "reason": {
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
+                "enum": [
+                  "invalid-connection",
+                  "invalid-selection",
+                  "operation-limit-setting"
+                ]
               }
             },
             "required": [
@@ -137071,31 +135970,6 @@
           "description": ""
         },
         {
-          "code": "MODEL_AUTH_UNAVAILABLE",
-          "dataSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "phase": {
-                "const": "authorize"
-              },
-              "reason": {
-                "enum": [
-                  "missing",
-                  "revoked",
-                  "unreadable",
-                  "ambiguous"
-                ]
-              }
-            },
-            "required": [
-              "phase",
-              "reason"
-            ],
-            "type": "object"
-          },
-          "description": ""
-        },
-        {
           "code": "MODEL_COMBINATION_UNSUPPORTED",
           "dataSchema": {
             "additionalProperties": false,
@@ -137105,8 +135979,7 @@
               },
               "reason": {
                 "enum": [
-                  "runtime-option",
-                  "mode"
+                  "runtime-option"
                 ]
               }
             },
@@ -137249,104 +136122,27 @@
         "additionalProperties": false,
         "properties": {
           "configuration": {
-            "oneOf": [
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "authKind": {
-                    "const": "connection"
-                  },
-                  "configRevision": {
-                    "maximum": 9007199254740991,
-                    "minimum": 1,
-                    "type": "integer"
-                  },
-                  "connectionRef": {
-                    "maxLength": 512,
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "harness": {
-                    "enum": [
-                      "pi",
-                      "claude",
-                      "codex"
-                    ]
-                  },
-                  "mode": {
-                    "enum": [
-                      "headless",
-                      "interactive"
-                    ]
-                  },
-                  "model": {
-                    "maxLength": 512,
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "authKind",
-                  "model",
-                  "harness",
-                  "mode",
-                  "connectionRef",
-                  "configRevision"
-                ],
-                "type": "object"
+            "additionalProperties": false,
+            "properties": {
+              "harness": {
+                "enum": [
+                  "pi",
+                  "claude",
+                  "codex",
+                  "jev"
+                ]
               },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "harness": {
-                    "const": "jev"
-                  },
-                  "mode": {
-                    "const": "headless"
-                  },
-                  "model": {
-                    "maxLength": 512,
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "harness",
-                  "mode",
-                  "model"
-                ],
-                "type": "object"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "harness": {
-                    "enum": [
-                      "pi",
-                      "claude",
-                      "codex"
-                    ]
-                  },
-                  "mode": {
-                    "enum": [
-                      "headless",
-                      "interactive"
-                    ]
-                  },
-                  "model": {
-                    "maxLength": 512,
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "harness",
-                  "mode",
-                  "model"
-                ],
-                "type": "object"
+              "model": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
               }
-            ]
+            },
+            "required": [
+              "harness",
+              "model"
+            ],
+            "type": "object"
           },
           "expectedBindingRevision": {
             "maximum": 9007199254740991,
@@ -137410,127 +136206,36 @@
                     "type": "integer"
                   },
                   "configuration": {
-                    "oneOf": [
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "authKind": {
-                            "const": "connection"
-                          },
-                          "configRevision": {
-                            "maximum": 9007199254740991,
-                            "minimum": 1,
-                            "type": "integer"
-                          },
-                          "connectionRef": {
-                            "maxLength": 512,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          "harness": {
-                            "enum": [
-                              "pi",
-                              "claude",
-                              "codex"
-                            ]
-                          },
-                          "intentDigest": {
-                            "pattern": "^[0-9a-f]{64}$",
-                            "type": "string"
-                          },
-                          "mode": {
-                            "enum": [
-                              "headless",
-                              "interactive"
-                            ]
-                          },
-                          "model": {
-                            "maxLength": 512,
-                            "minLength": 1,
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "authKind",
-                          "model",
-                          "harness",
-                          "mode",
-                          "connectionRef",
-                          "configRevision",
-                          "intentDigest"
-                        ],
-                        "type": "object"
+                    "additionalProperties": false,
+                    "properties": {
+                      "harness": {
+                        "enum": [
+                          "pi",
+                          "claude",
+                          "codex",
+                          "jev"
+                        ]
                       },
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "harness": {
-                            "const": "jev"
-                          },
-                          "intentDigest": {
-                            "pattern": "^[0-9a-f]{64}$",
-                            "type": "string"
-                          },
-                          "mode": {
-                            "const": "headless"
-                          },
-                          "model": {
-                            "maxLength": 512,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          "schemaVersion": {
-                            "const": 2
-                          }
-                        },
-                        "required": [
-                          "harness",
-                          "mode",
-                          "model",
-                          "schemaVersion",
-                          "intentDigest"
-                        ],
-                        "type": "object"
+                      "intentDigest": {
+                        "pattern": "^[0-9a-f]{64}$",
+                        "type": "string"
                       },
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "harness": {
-                            "enum": [
-                              "pi",
-                              "claude",
-                              "codex"
-                            ]
-                          },
-                          "intentDigest": {
-                            "pattern": "^[0-9a-f]{64}$",
-                            "type": "string"
-                          },
-                          "mode": {
-                            "enum": [
-                              "headless",
-                              "interactive"
-                            ]
-                          },
-                          "model": {
-                            "maxLength": 512,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          "schemaVersion": {
-                            "const": 2
-                          }
-                        },
-                        "required": [
-                          "harness",
-                          "mode",
-                          "model",
-                          "schemaVersion",
-                          "intentDigest"
-                        ],
-                        "type": "object"
+                      "model": {
+                        "maxLength": 512,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "schemaVersion": {
+                        "const": 2
                       }
-                    ]
+                    },
+                    "required": [
+                      "harness",
+                      "model",
+                      "schemaVersion",
+                      "intentDigest"
+                    ],
+                    "type": "object"
                   }
                 },
                 "required": [
@@ -137682,13 +136387,12 @@
       },
       "x-mobe-examples": [
         {
-          "description": "A gateway catalog model is saved.",
+          "description": "Synthetic local receipt; process activation is unverified.",
           "kind": "success",
-          "name": "logical-selection",
+          "name": "read-back",
           "params": {
             "configuration": {
               "harness": "pi",
-              "mode": "headless",
               "model": "group/work"
             },
             "expectedBindingRevision": 0,
@@ -137704,63 +136408,8 @@
               "configuration": {
                 "harness": "pi",
                 "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-                "mode": "headless",
                 "model": "group/work",
                 "schemaVersion": 2
-              }
-            },
-            "cell": {
-              "cellId": "c.example",
-              "intentMatches": true,
-              "revision": 2
-            },
-            "cleanupPending": false,
-            "member": "member-example",
-            "ok": true,
-            "operation": {
-              "coordinationPhase": "applied",
-              "expectedBindingRevision": 0,
-              "expectedCellRevision": 1,
-              "observedCellRevision": 2,
-              "operationId": "configure-example",
-              "phase": "finalized",
-              "requestDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-              "resultBindingRevision": 1
-            },
-            "runtime": "not-verified"
-          }
-        },
-        {
-          "description": "Synthetic local receipt; process activation is unverified.",
-          "kind": "success",
-          "name": "read-back",
-          "params": {
-            "configuration": {
-              "authKind": "connection",
-              "configRevision": 1,
-              "connectionRef": "example-connection",
-              "harness": "pi",
-              "mode": "headless",
-              "model": "hy4-flash"
-            },
-            "expectedBindingRevision": 0,
-            "expectedCellRevision": 1,
-            "name": "worker",
-            "operationId": "configure-example"
-          },
-          "result": {
-            "agentId": "a.example",
-            "binding": {
-              "bindingRef": "mb.example",
-              "bindingRevision": 1,
-              "configuration": {
-                "authKind": "connection",
-                "configRevision": 1,
-                "connectionRef": "example-connection",
-                "harness": "pi",
-                "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-                "mode": "headless",
-                "model": "hy4-flash"
               }
             },
             "cell": {
@@ -137804,12 +136453,8 @@
           "name": "foreign-caller",
           "params": {
             "configuration": {
-              "authKind": "connection",
-              "configRevision": 1,
-              "connectionRef": "example-connection",
               "harness": "pi",
-              "mode": "headless",
-              "model": "hy4-flash"
+              "model": "group/work"
             },
             "expectedBindingRevision": 0,
             "expectedCellRevision": 1,
@@ -137831,12 +136476,8 @@
           "name": "unreadable-binding",
           "params": {
             "configuration": {
-              "authKind": "connection",
-              "configRevision": 1,
-              "connectionRef": "example-connection",
               "harness": "pi",
-              "mode": "headless",
-              "model": "hy4-flash"
+              "model": "group/work"
             },
             "expectedBindingRevision": 0,
             "expectedCellRevision": 1,
@@ -137896,54 +136537,16 @@
           "code": "MODEL_CONFIGURATION_INVALID",
           "dataSchema": {
             "additionalProperties": false,
-            "oneOf": [
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "phase": {
-                    "const": "validate"
-                  },
-                  "reason": {
-                    "enum": [
-                      "invalid-connection",
-                      "invalid-selection",
-                      "operation-limit-setting"
-                    ]
-                  }
-                },
-                "required": [
-                  "phase",
-                  "reason"
-                ],
-                "type": "object"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "phase": {
-                    "const": "bind"
-                  },
-                  "reason": {
-                    "const": "binding-format"
-                  }
-                },
-                "required": [
-                  "phase",
-                  "reason"
-                ],
-                "type": "object"
-              }
-            ],
             "properties": {
               "phase": {
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
+                "const": "validate"
               },
               "reason": {
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
+                "enum": [
+                  "invalid-connection",
+                  "invalid-selection",
+                  "operation-limit-setting"
+                ]
               }
             },
             "required": [
@@ -138008,31 +136611,6 @@
           "description": ""
         },
         {
-          "code": "MODEL_AUTH_UNAVAILABLE",
-          "dataSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "phase": {
-                "const": "authorize"
-              },
-              "reason": {
-                "enum": [
-                  "missing",
-                  "revoked",
-                  "unreadable",
-                  "ambiguous"
-                ]
-              }
-            },
-            "required": [
-              "phase",
-              "reason"
-            ],
-            "type": "object"
-          },
-          "description": ""
-        },
-        {
           "code": "MODEL_COMBINATION_UNSUPPORTED",
           "dataSchema": {
             "additionalProperties": false,
@@ -138042,8 +136620,7 @@
               },
               "reason": {
                 "enum": [
-                  "runtime-option",
-                  "mode"
+                  "runtime-option"
                 ]
               }
             },
@@ -138146,127 +136723,36 @@
                     "type": "integer"
                   },
                   "configuration": {
-                    "oneOf": [
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "authKind": {
-                            "const": "connection"
-                          },
-                          "configRevision": {
-                            "maximum": 9007199254740991,
-                            "minimum": 1,
-                            "type": "integer"
-                          },
-                          "connectionRef": {
-                            "maxLength": 512,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          "harness": {
-                            "enum": [
-                              "pi",
-                              "claude",
-                              "codex"
-                            ]
-                          },
-                          "intentDigest": {
-                            "pattern": "^[0-9a-f]{64}$",
-                            "type": "string"
-                          },
-                          "mode": {
-                            "enum": [
-                              "headless",
-                              "interactive"
-                            ]
-                          },
-                          "model": {
-                            "maxLength": 512,
-                            "minLength": 1,
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "authKind",
-                          "model",
-                          "harness",
-                          "mode",
-                          "connectionRef",
-                          "configRevision",
-                          "intentDigest"
-                        ],
-                        "type": "object"
+                    "additionalProperties": false,
+                    "properties": {
+                      "harness": {
+                        "enum": [
+                          "pi",
+                          "claude",
+                          "codex",
+                          "jev"
+                        ]
                       },
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "harness": {
-                            "const": "jev"
-                          },
-                          "intentDigest": {
-                            "pattern": "^[0-9a-f]{64}$",
-                            "type": "string"
-                          },
-                          "mode": {
-                            "const": "headless"
-                          },
-                          "model": {
-                            "maxLength": 512,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          "schemaVersion": {
-                            "const": 2
-                          }
-                        },
-                        "required": [
-                          "harness",
-                          "mode",
-                          "model",
-                          "schemaVersion",
-                          "intentDigest"
-                        ],
-                        "type": "object"
+                      "intentDigest": {
+                        "pattern": "^[0-9a-f]{64}$",
+                        "type": "string"
                       },
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "harness": {
-                            "enum": [
-                              "pi",
-                              "claude",
-                              "codex"
-                            ]
-                          },
-                          "intentDigest": {
-                            "pattern": "^[0-9a-f]{64}$",
-                            "type": "string"
-                          },
-                          "mode": {
-                            "enum": [
-                              "headless",
-                              "interactive"
-                            ]
-                          },
-                          "model": {
-                            "maxLength": 512,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          "schemaVersion": {
-                            "const": 2
-                          }
-                        },
-                        "required": [
-                          "harness",
-                          "mode",
-                          "model",
-                          "schemaVersion",
-                          "intentDigest"
-                        ],
-                        "type": "object"
+                      "model": {
+                        "maxLength": 512,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "schemaVersion": {
+                        "const": 2
                       }
-                    ]
+                    },
+                    "required": [
+                      "harness",
+                      "model",
+                      "schemaVersion",
+                      "intentDigest"
+                    ],
+                    "type": "object"
                   }
                 },
                 "required": [
@@ -138415,47 +136901,6 @@
       "retry": "safe",
       "x-mobe-examples": [
         {
-          "description": "Read back the saved logical binding.",
-          "kind": "success",
-          "name": "logical-bound",
-          "params": {
-            "name": "worker"
-          },
-          "result": {
-            "agentId": "a.example",
-            "binding": {
-              "bindingRef": "mb.example",
-              "bindingRevision": 1,
-              "configuration": {
-                "harness": "pi",
-                "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-                "mode": "headless",
-                "model": "group/work",
-                "schemaVersion": 2
-              }
-            },
-            "cell": {
-              "cellId": "c.example",
-              "intentMatches": true,
-              "revision": 2
-            },
-            "cleanupPending": false,
-            "member": "member-example",
-            "ok": true,
-            "operation": {
-              "coordinationPhase": "applied",
-              "expectedBindingRevision": 0,
-              "expectedCellRevision": 1,
-              "observedCellRevision": 2,
-              "operationId": "configure-example",
-              "phase": "finalized",
-              "requestDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-              "resultBindingRevision": 1
-            },
-            "runtime": "not-verified"
-          }
-        },
-        {
           "description": "Synthetic local receipt; process activation is unverified.",
           "kind": "empty",
           "name": "read-back",
@@ -138529,13 +136974,10 @@
               "bindingRef": "mb.example",
               "bindingRevision": 1,
               "configuration": {
-                "authKind": "connection",
-                "configRevision": 1,
-                "connectionRef": "example-connection",
                 "harness": "pi",
                 "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-                "mode": "headless",
-                "model": "hy4-flash"
+                "model": "group/work",
+                "schemaVersion": 2
               }
             },
             "cell": {
@@ -140483,7 +138925,7 @@
                 "type": "string"
               },
               "restoreStatus": {
-                "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
+                "description": "Restart-restore outcome worth showing. new-session: the earlier conversation of this Agent is not continued and a new one was opened. Readers show an unknown value as it is.",
                 "minLength": 1,
                 "type": "string"
               },
@@ -140755,11 +139197,12 @@
               },
               "startupFailure": {
                 "additionalProperties": false,
-                "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
+                "description": "Latest failed start for this incarnation and configuration: a compensated operation, or saved arguments the program cannot be started with. Cleared by a later lifecycle operation; not process-liveness evidence.",
                 "properties": {
                   "code": {
                     "enum": [
                       "HARNESS_START_FAILED",
+                      "HARNESS_ARGS_INVALID",
                       "HARNESS_BINARY_MISSING",
                       "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED",
                       "INTERACTIVE_PROVIDER_UNSUPPORTED"
@@ -143573,7 +142016,7 @@
             "required": [],
             "type": "object"
           },
-          "description": "Interactive launches require native authentication or a gateway without injected credentials."
+          "description": "An Agent in a terminal cannot use a key that was entered directly; use Magpie or the program's own sign-in."
         },
         {
           "code": "INTERACTIVE_PROVIDER_UNSUPPORTED",
@@ -144045,7 +142488,7 @@
             },
             "type": "object"
           },
-          "description": "The harness member is already running or belongs to another Agent. For a running headless member, the message names its harness and gives 'mobe agent stop <name>'. For a running interactive member, it suggests 'mobe agent tui attach'. A harness-bound create refusal may supply the live binding. If Agent restoration also failed, data includes restoreError."
+          "description": "The harness member is already running or belongs to another Agent. For a running Jev member, the message names its harness and gives 'mobe agent stop <name>'. For any other running member, it suggests 'mobe agent tui attach'. A harness-bound create refusal may supply the live binding. If Agent restoration also failed, data includes restoreError."
         },
         {
           "code": "LIFECYCLE_MANAGER_UNAVAILABLE",
@@ -145580,7 +144023,7 @@
             },
             "type": "object"
           },
-          "description": "The Pi connection/session precondition refused this start without credential fallback."
+          "description": "The saved model of this member refused the start; nothing started."
         },
         {
           "code": "MODEL_CONFIGURATION_CONFLICT",
@@ -145628,7 +144071,7 @@
             },
             "type": "object"
           },
-          "description": "The Pi connection/session precondition refused this start without credential fallback."
+          "description": "The saved model of this member refused the start; nothing started."
         },
         {
           "code": "MODEL_CONFIGURATION_INVALID",
@@ -145675,10 +144118,10 @@
             },
             "type": "object"
           },
-          "description": "The Pi connection/session precondition refused this start without credential fallback."
+          "description": "The saved model of this member refused the start; nothing started."
         },
         {
-          "code": "MODEL_SESSION_BUSY",
+          "code": "MODEL_RESUME_MISMATCH",
           "dataSchema": {
             "additionalProperties": false,
             "dependentRequired": {
@@ -145698,7 +144141,7 @@
               },
               "reason": {
                 "enum": [
-                  "session-reserved"
+                  "model-mismatch"
                 ],
                 "type": "string"
               },
@@ -145722,56 +144165,7 @@
             },
             "type": "object"
           },
-          "description": "The Pi connection/session precondition refused this start without credential fallback."
-        },
-        {
-          "code": "MODEL_RESUME_MISMATCH",
-          "dataSchema": {
-            "additionalProperties": false,
-            "dependentRequired": {
-              "phase": [
-                "reason"
-              ],
-              "reason": [
-                "phase"
-              ]
-            },
-            "properties": {
-              "lastError": {
-                "type": "string"
-              },
-              "phase": {
-                "const": "resume"
-              },
-              "reason": {
-                "enum": [
-                  "binding-changed",
-                  "model-changed",
-                  "provenance-missing"
-                ],
-                "type": "string"
-              },
-              "restoreError": {
-                "additionalProperties": false,
-                "properties": {
-                  "code": {
-                    "const": "RESUME_AGENT_RESTORE_FAILED"
-                  },
-                  "message": {
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "code",
-                  "message"
-                ],
-                "type": "object"
-              }
-            },
-            "type": "object"
-          },
-          "description": "The Pi connection/session precondition refused this start without credential fallback."
+          "description": "The saved model of this member refused the start; nothing started."
         },
         {
           "code": "MODEL_COMBINATION_UNSUPPORTED",
@@ -145794,10 +144188,8 @@
               },
               "reason": {
                 "enum": [
-                  "mode",
-                  "sdk-version",
                   "runtime-option",
-                  "session-storage"
+                  "model-mismatch"
                 ],
                 "type": "string"
               },
@@ -145821,7 +144213,7 @@
             },
             "type": "object"
           },
-          "description": "The Pi connection/session precondition refused this start without credential fallback."
+          "description": "The saved model of this member refused the start; nothing started."
         },
         {
           "code": "MODEL_AUTH_UNAVAILABLE",
@@ -145844,9 +144236,6 @@
               },
               "reason": {
                 "enum": [
-                  "missing",
-                  "revoked",
-                  "ambiguous",
                   "unreadable"
                 ],
                 "type": "string"
@@ -145871,7 +144260,7 @@
             },
             "type": "object"
           },
-          "description": "The Pi connection/session precondition refused this start without credential fallback."
+          "description": "The saved model of this member refused the start; nothing started."
         },
         {
           "code": "SERVICE_UNAVAILABLE",
@@ -146019,14 +144408,6 @@
             "minLength": 1,
             "type": "string"
           },
-          "mode": {
-            "default": "headless",
-            "enum": [
-              "headless",
-              "interactive"
-            ],
-            "type": "string"
-          },
           "model": {
             "description": "Model id preference for this start.",
             "type": [
@@ -146105,9 +144486,6 @@
               "notice"
             ],
             "type": "object"
-          },
-          "mode": {
-            "const": "interactive"
           },
           "ok": {
             "const": true
@@ -146194,11 +144572,11 @@
                 "actor": "agent:example-owner:example-node:alpha",
                 "boundAtMs": 1760000000000,
                 "harness": "claude",
-                "runtime": "headless",
+                "runtime": "interactive",
                 "sessionId": null
               },
               "requestedHarness": "claude",
-              "requestedRuntime": "headless"
+              "requestedRuntime": "interactive"
             },
             "message": "agent is already being served"
           },
@@ -207309,7 +205687,7 @@
             },
             "type": "object"
           },
-          "description": "The Pi connection/session precondition refused this start without credential fallback."
+          "description": "The saved model of this member refused the start; nothing started."
         },
         {
           "code": "MODEL_CONFIGURATION_CONFLICT",
@@ -207340,7 +205718,7 @@
             },
             "type": "object"
           },
-          "description": "The Pi connection/session precondition refused this start without credential fallback."
+          "description": "The saved model of this member refused the start; nothing started."
         },
         {
           "code": "MODEL_CONFIGURATION_INVALID",
@@ -207370,10 +205748,10 @@
             },
             "type": "object"
           },
-          "description": "The Pi connection/session precondition refused this start without credential fallback."
+          "description": "The saved model of this member refused the start; nothing started."
         },
         {
-          "code": "MODEL_SESSION_BUSY",
+          "code": "MODEL_RESUME_MISMATCH",
           "dataSchema": {
             "additionalProperties": false,
             "dependentRequired": {
@@ -207393,46 +205771,14 @@
               },
               "reason": {
                 "enum": [
-                  "session-reserved"
+                  "model-mismatch"
                 ],
                 "type": "string"
               }
             },
             "type": "object"
           },
-          "description": "The Pi connection/session precondition refused this start without credential fallback."
-        },
-        {
-          "code": "MODEL_RESUME_MISMATCH",
-          "dataSchema": {
-            "additionalProperties": false,
-            "dependentRequired": {
-              "phase": [
-                "reason"
-              ],
-              "reason": [
-                "phase"
-              ]
-            },
-            "properties": {
-              "lastError": {
-                "type": "string"
-              },
-              "phase": {
-                "const": "resume"
-              },
-              "reason": {
-                "enum": [
-                  "binding-changed",
-                  "model-changed",
-                  "provenance-missing"
-                ],
-                "type": "string"
-              }
-            },
-            "type": "object"
-          },
-          "description": "The Pi connection/session precondition refused this start without credential fallback."
+          "description": "The saved model of this member refused the start; nothing started."
         },
         {
           "code": "MODEL_COMBINATION_UNSUPPORTED",
@@ -207458,10 +205804,8 @@
                   },
                   "reason": {
                     "enum": [
-                      "mode",
-                      "sdk-version",
                       "runtime-option",
-                      "session-storage"
+                      "model-mismatch"
                     ],
                     "type": "string"
                   }
@@ -207543,9 +205887,6 @@
               },
               "reason": {
                 "enum": [
-                  "missing",
-                  "revoked",
-                  "ambiguous",
                   "unreadable"
                 ],
                 "type": "string"
@@ -207553,7 +205894,7 @@
             },
             "type": "object"
           },
-          "description": "The Pi connection/session precondition refused this start without credential fallback."
+          "description": "The saved model of this member refused the start; nothing started."
         },
         {
           "code": "SERVICE_UNAVAILABLE",
@@ -214052,7 +212393,7 @@
         {
           "code": "TELEPORT_RUNTIME_UNSUPPORTED",
           "dataSchema": null,
-          "description": "The agent or the target cannot take part in a teleport (no home, not headless, unsupported harness, pinned adapter, cwd outside the home); nothing changed. No data payload."
+          "description": "The agent or the target cannot take part in a teleport (Agents in a terminal cannot move yet, no home, unsupported harness, pinned adapter, cwd outside the home); nothing changed. No data payload."
         },
         {
           "code": "TELEPORT_SOURCE_CLEANUP_FAILED",

@@ -70,7 +70,7 @@ def test_composition_failure_does_not_fail_agent_create(
 def test_managed_launch_prepares_home_without_cell_or_routine(tmp_path: Path) -> None:
     app = application(tmp_path)
     enable_routines(app, tmp_path)
-    agent = app._ensure_agent(f"agent:{OWNER}:{NODE}:foo", harness="pi", interactive=False)
+    agent = app._ensure_agent(f"agent:{OWNER}:{NODE}:foo", harness="pi")
     assert agent is not None
     receipt = app._agent_registry.home_receipt("foo")
     assert receipt.entity_token == agent.entity_token and receipt.status == "ready"

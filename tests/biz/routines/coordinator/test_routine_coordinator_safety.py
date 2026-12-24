@@ -33,6 +33,8 @@ class _RoutineList:
 def test_startup_isolates_bad_routine_and_reconciles_sibling() -> None:
     app = object.__new__(DaemonApplication)
     app._routine_service = _RoutineList()
+    reported: list[dict[str, str]] = []
+    app._routine_service.report_fault = lambda **fault: reported.append(fault) or True
     calls: list[str] = []
     logs: list[tuple[str, dict[str, object]]] = []
 
@@ -57,6 +59,9 @@ def test_startup_isolates_bad_routine_and_reconciles_sibling() -> None:
     assert [event for event, _fields in logs] == [
         "routine.coordinator.reconcile_failed",
         "routine.coordinator.reconciled",
+    ]
+    assert reported == [
+        {"name": "bad", "code": "ROUTINE_COORDINATOR_IDENTITY_MISMATCH", "detail": "moved"}
     ]
 
 

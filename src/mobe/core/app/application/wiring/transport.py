@@ -70,7 +70,7 @@ from mobe.core.runtime.harness.turn_delivery.service  import (
     InboxTurnHookInvoker,
     )
 from mobe.core.app.application.ports import HookConsumersDeps
-from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions, wire_delivery_hooks, wire_session_writes
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, wire_delivery_hooks, wire_session_writes
 from mobe.core.app.hooks import (
     DaemonHookService,
     TurnObserver,
@@ -714,26 +714,17 @@ class _WiringTransportMixin:
             )
 
         harness_events = CorrelatedDomainEvents()
-        provider_auth = self._build_provider_auth_coordinator()
-        self._provider_auth = provider_auth
+        self._provider_auth = self._build_provider_auth_coordinator()
         from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
         from mobe.core.app.processes.process_owner import reporting_own_process
         from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
         harness_actor = HarnessRuntimeActor(
             HarnessLauncher(
-                last_session_id_reader=lambda spec: self.agents.require(spec.name).last_session_id,
                 worker_channel_factory=worker_channel,
                 interactive_connectors={"claude": connector, "pi": connector, "codex": connector, "agy": connector},
-                daemon_epoch=self.epoch,
                 child_environment_factory=child_environment,
-                runtime_launch_custody=self._agent_runtime_launch_custody,
-                state_dir=self.state_dir,
-                turn_failure_observer=provider_auth.handle_turn_failure if provider_auth is not None else None,
                 turn_completed_observer=turn_observer,
-                process_observer=self._cell_member_policies.record_launch_process,
                 python_delivery_gate=python_worker_delivery_gate,
-                recorded_codex_versions=recorded_codex_versions,
-                actor_host=self._agent_session_domains.actor_hosts.host_for("daemon-runtime"),
             ),
             # A dead child is first exposed as stopped/error and its actor
             # registration is withdrawn.  Desired-state recovery starts a

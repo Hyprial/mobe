@@ -47,7 +47,8 @@ def test_templates_show_packaged_yaml():
     # dispatcher appends this task's own `flag set` command, and a template
     # that also said 「回复 DONE」 would contradict it inside one message.
     body = doc["policy"]["task_template"]
-    assert "mobe workflow complete" in body
+    assert "workflow_complete" in body and "workflow_fail" in body
+    assert "mobe workflow" not in body
     assert "DONE" not in body
     assert "BLOCKED" not in body
     assert "{{nonce}}" not in body

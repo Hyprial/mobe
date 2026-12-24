@@ -1,4 +1,7 @@
-"""The inbox tells its owner about each new message, once."""
+"""The inbox tells its owner about each new message, once.
+
+Messages arrive at time 1, so they are read at time 1 too: by today's clock their hold time is long over.
+"""
 
 from mobe.core.domain.messaging.inbox import (
     DeliveryLifecycle, InboxMessage, InboxService, MemoryDeliveryTransport,
@@ -21,7 +24,7 @@ def test_each_new_message_is_told_once(tmp_path):
     try:
         accepted = [inbox.receive(message, now_ms=1).accepted for message in (
             _message("one", "request"), _message("one", "request"), _message("two", "reply"))]
-        assert [message.message_id for message in inbox.pending_messages(WORKER)] == ["one", "two"]
+        assert [message.message_id for message in inbox.pending_messages(WORKER, now_ms=1)] == ["one", "two"]
     finally:
         inbox.close()
     assert accepted == [True, False, True] and told == [WORKER, WORKER]

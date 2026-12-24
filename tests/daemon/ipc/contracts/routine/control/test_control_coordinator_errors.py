@@ -263,7 +263,6 @@ def test_routine_add_preserves_logical_model_launch_error(
             "expectedBindingRevision": 0,
             "configuration": {
                 "harness": "pi",
-                "mode": "headless",
                 "model": "group/work",
             },
         },

@@ -1,27 +1,10 @@
-"""K1-K9: the harness-neutral carrier contract (wp5.md §2).
-
-The carrier package owns settlement and turn reporting only.  Model-facing
-text is the shared ``inbox-batch-v1`` renderer (``daemon.impl.inbox.batch``),
-so this module pins where that authority lives.
-
-Decision (S9): the ``session.turn.started``/``ended`` IPC methods and their
-``IPC_SESSION_TURN_*`` names were removed, and with them the check that the
-router counts them.  ``CarrierPort`` still declares ``turn_started`` and
-``turn_ended``, so the ``_Port`` double keeps them.  The settle-hint parity
-case reaches the IPC handler as a daemon-launched member.
-"""
+"""The inbox batch renderer is the only model text authority, and one rule settles a message."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-from mobe.core.runtime.harness.carrier.contract import (
-    CarrierPort,
-    IpcCarrierPort,
-    SettleOutcome,
-    settle_injected,
-)
 from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage
 from mobe.core.domain.messaging.inbox.batch import (
     BatchRow,
@@ -103,44 +86,6 @@ def test_the_batch_renderer_is_the_only_model_text_authority() -> None:
     assert "full body" in text
     assert snapshot.items[0].cls == "request"
     assert snapshot.items[0].expected_action == "reply"
-
-
-class _Port:
-    def __init__(self, hints: dict[str, str]):
-        self.hints = hints
-        self.calls: list[tuple[str, str]] = []
-        self.acked: list[str] = []
-
-    def settle_hint(self, message_id: str) -> str:
-        self.calls.append(("settle_hint", message_id))
-        answer = self.hints.get(message_id, "keep")
-        if answer == "raise":
-            raise TimeoutError("transport")
-        return answer
-
-    def ack(self, message_id: str) -> bool:
-        self.calls.append(("ack", message_id))
-        self.acked.append(message_id)
-        return True
-
-    def turn_started(self, report_id: str, *, delivery_id: str = "") -> None:
-        return None
-
-    def turn_ended(self, report_id: str, *, status: str, delivery_id: str = "") -> None:
-        return None
-
-
-def test_settle_injected_obeys_hint_and_is_idempotent() -> None:
-    port = _Port({"a": "ack", "b": "keep", "c": "raise"})
-    outcome = settle_injected(port, ["a", "b", "c"])
-    assert outcome == SettleOutcome(acked=("a",), kept=("b",), deferred=("c",))
-    assert port.acked == ["a"]
-    assert {method for method, _ in port.calls} <= {"settle_hint", "ack"}
-
-    port.calls.clear()
-    again = settle_injected(port, ["a", "b", "c"], already={"a"})
-    assert again == SettleOutcome(acked=(), kept=("b",), deferred=("c",))
-    assert all(method != "ack" or mid != "a" for method, mid in port.calls)
 
 
 def test_settle_hint_for_matches_ipc_handler(tmp_path: Path) -> None:
@@ -228,12 +173,6 @@ def test_settle_hint_for_reply_and_event_ack() -> None:
         )
 
 
-def test_carrier_port_has_no_reply_member() -> None:
-    members = {name for name in dir(CarrierPort) if not name.startswith("_")}
-    assert members == {"settle_hint", "ack", "turn_started", "turn_ended"}
-    assert [name for name in dir(IpcCarrierPort) if "reply" in name.lower()] == []
-
-
 def test_harness_result_defaults_to_done_for_streaming_and_turn_carriers() -> None:
     from dataclasses import fields
     import pytest
@@ -291,24 +230,3 @@ def test_harness_result_defaults_to_done_for_streaming_and_turn_carriers() -> No
     assert "route_outcome" not in {f.name for f in fields(TurnDeliveryProjection)}
     assert "route_label" not in {f.name for f in fields(TurnResultProjection)}
     assert "route_outcome" not in {f.name for f in fields(TurnResultProjection)}
-
-
-def test_codex_carrier_store_hardens_parent_and_sqlite_file_via_manysys(
-    monkeypatch, tmp_path: Path
-) -> None:
-    import mobe.core.runtime.harness.carrier.codex_carrier_store as store_module
-    from mobe.kernel import harden_private_path as real_harden
-
-    hardened: list[tuple[Path, int]] = []
-
-    def record_harden(path: Path, *, mode: int) -> None:
-        hardened.append((Path(path), mode))
-        real_harden(path, mode=mode)
-
-    monkeypatch.setattr(store_module, "harden_private_path", record_harden, raising=False)
-    db_path = tmp_path / "nested-carrier" / "carrier.sqlite3"
-    store = store_module.CodexCarrierStore(db_path)
-    try:
-        assert hardened == [(db_path.parent, 0o700), (db_path, 0o600)]
-    finally:
-        store.close()

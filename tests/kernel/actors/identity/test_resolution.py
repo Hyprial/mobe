@@ -294,7 +294,7 @@ def test_ambiguous_nickname_colliding_with_another_name_fails_loudly(
     other = {
         "provider": "claude",
         "name": "kanban",
-        "headless": True,
+        "headless": False,
         "args": [],
         "ownership": "managed",
     }

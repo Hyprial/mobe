@@ -42,7 +42,7 @@ from ..concurrency._blocked import Result, handler_key
 from ..conftest import _default_config
 from ..support import WAIT_SECONDS, Collector, free_endpoint, unique_actor, wait_until
 
-WITH_QUERY_CONTROL = ("rust",)
+WITH_QUERY_CONTROL = ("python", "rust")
 DRAIN_ERROR = "native query effects did not drain before rebuild"
 CUT_SHORT = 4.0
 """Clearly less than the 5 seconds a drain may take."""

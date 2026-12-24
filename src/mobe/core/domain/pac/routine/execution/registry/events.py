@@ -16,6 +16,7 @@ from mobe.core.domain.pac.routine.contracts.ports import (
     RoutineMutationCompleted,
     RoutineMutationProjection,
     RoutineMutationRejected,
+    ReportRoutineFaultCommand,
     RoutinePacIoCompleted,
     RoutineSourceQueryCompleted,
 )
@@ -763,6 +764,37 @@ class _RegistryEvents:
             )
         self._store.rewrite_yaml(row.name, new_text)
         return new_text
+
+    def _report_fault(self, command: ReportRoutineFaultCommand) -> None:
+        """Queue one durable alarm, unless an earlier one is still undelivered.
+
+        An unreadable routine is skipped: its listing already shows the schema error.
+        """
+
+        snapshot = self._store.snapshot(command.name)
+        active = self._active.get(command.name)
+        if snapshot is None or active is None:
+            return
+        prefix = f"routine-restore-failed:{command.name}:"
+        if any(str(row.payload.get("idempotency_key", "")).startswith(prefix)
+               for row in self._store.pending_effects(limit=10_000)):
+            return
+        alarm = RoutineAlarmEffect(
+            effect_id=f"routine-io-{uuid4().hex}",
+            parent_correlation_id=command.correlation_id,
+            generation=self._generation,
+            version=snapshot.routine.version,
+            routine_name=command.name,
+            to=active.spec.escalate_to,
+            text=(
+                f"routine '{command.name}' could not be restored when mobe started: "
+                f"{command.code}: {command.detail}"
+            ),
+            idempotency_key=f"{prefix}{command.correlation_id}",
+            sender=_alarm_sender(active),
+        )
+        self._store.apply(add_effects=(self.effect_row(alarm),))
+        self._publish(alarm)
 
     def _pause_alarm(
         self,

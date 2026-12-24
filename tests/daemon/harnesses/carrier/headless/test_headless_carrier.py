@@ -124,7 +124,7 @@ def _desired(path: Path, harness: str = "pi") -> DesiredStateStore:
                     {
                         "provider": harness,
                         "name": "sprite",
-                        "headless": True,
+                        "headless": False,
                         "args": [],
                         "ownership": "managed",
                     }

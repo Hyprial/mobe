@@ -65,6 +65,7 @@ from tests.daemon.cells.reconcile.test_daemon_reconcile_e2e import (
     _RecordingLauncher,
 )
 from tests.daemon.cells.runtime.cell_runtime_support import uid_for
+from tests.support.members.launch_digests import launch_digests as launch_digests
 
 
 @pytest.fixture(autouse=True)
@@ -87,7 +88,6 @@ def _legacy_spec(workdir: Path, *, status: str) -> HarnessLaunchSpec:
     return HarnessLaunchSpec(
         harness="claude",
         name="worker",
-        headless=True,
         cwd=str(workdir),
         command=("/usr/bin/claude",),
         model="sonnet",
@@ -161,6 +161,7 @@ class _World:
             _effective_harness_args=_ArgsHolder(directory)._effective_harness_args,
             _cell_reconcile_barrier=barrier,
             _cell_member_policies=self.policies,
+            launch_digests=self.launcher.digests,
         )
         self.runtime = cell_runtime(self.app)
         assert self.runtime is not None

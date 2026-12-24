@@ -165,6 +165,7 @@ from mobe.kernel.interface import (
     IPC_MESSAGE_READ_BODY as IPC_MESSAGE_READ_BODY,
     IPC_MESSAGE_SETTLE_HINT as IPC_MESSAGE_SETTLE_HINT,
     DECLARED_HARNESSES as DECLARED_HARNESSES,
+    WORKER_HARNESS as WORKER_HARNESS,
     HarnessArgIssue as HarnessArgIssue,
     HarnessArgValidationError as HarnessArgValidationError,
     HarnessLaunchSpec as HarnessLaunchSpec,

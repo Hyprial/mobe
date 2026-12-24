@@ -1,4 +1,8 @@
-"""A member started from its cell runs with the same defaults as one that a user starts."""
+"""A member started from its cell runs with the same defaults as one that a user starts.
+
+The launch row is written with ``upsert_harness``, as in the product, because that also records the lifecycle
+resource. A terminal start refuses a row without one, and a plain ``save`` of the document records none.
+"""
 
 from __future__ import annotations
 
@@ -14,7 +18,7 @@ from uuid import uuid4
 import pytest
 
 from mobe.core.app.application.restore import _RestoreMixin
-from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 from mobe.core.app.composition.cells.reconcile import CellReconcileStartBarrier
 from mobe.core.app.terminals.connector import MemberTerminalConnector
 from mobe.core.domain.cells.reconcile import ReconcileMemberPhase
@@ -26,7 +30,6 @@ from tests.daemon.cells.actor.actor_support import wait_until
 from tests.daemon.cells.reconcile.startup.test_startup_adopt import _World, _no_template_seed as _no_template_seed
 from tests.daemon.harnesses.interactive.claude_connector.test_production import Supervisor
 from tests.daemon.inbox.authority.full_writer.support import authority as authority
-from tests.support.actor_hosts import module_actor_host_registry
 
 
 @pytest.fixture
@@ -50,6 +53,7 @@ def cell_start(tmp_path_factory, authority):
         })
         subprocess.run(["git", "init", "-q", world.spec.cwd], check=True)
         app, host = world.app, Supervisor()
+        app.desired_state.upsert_harness(world.spec)
         app.state_dir.chmod(0o700)
         app.mobe_home.mkdir(mode=0o700, exist_ok=True)
         app.epoch = "daemon-a"
@@ -80,8 +84,7 @@ def cell_start(tmp_path_factory, authority):
             worker_channel_factory=lambda spec: build_worker_channel(
                 actor=world.worker.uri, session_ref=spec.session_ref, mobe_home=app.mobe_home, state_dir=app.state_dir,
                 runtime_context=context),
-            actor_host_fallback=module_actor_host_registry, python_delivery_gate=python_worker_delivery_gate,
-            recorded_codex_versions=recorded_codex_versions).start
+            python_delivery_gate=python_worker_delivery_gate).start
         world.declare_member()
         world.barrier.open()
         wait_until(lambda: world.member_phase(ReconcileMemberPhase.READY) or world.member_phase(ReconcileMemberPhase.FAILED))
@@ -150,4 +153,3 @@ def test_a_restored_pi_row_is_approved_only_for_the_folder_it_names(cell_start, 
     assert restored(cwd=str(chosen), args=("--approve",)) == ("--approve",)
     assert restored(cwd=str(link)) == ()
     assert restored(cwd=str(tmp_path / "gone")) == ()
-    assert restored(cwd=str(chosen), headless=True) == ()

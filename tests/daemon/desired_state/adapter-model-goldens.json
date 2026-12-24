@@ -12,7 +12,7 @@
     "providers": [
       {
         "args": [],
-        "headless": true,
+        "headless": false,
         "name": "X",
         "ownership": "managed",
         "provider": "pi"
@@ -28,7 +28,7 @@
       },
       {
         "args": [],
-        "headless": true,
+        "headless": false,
         "name": "Y",
         "ownership": "managed",
         "provider": "codex"
@@ -57,14 +57,14 @@
     "providers": [
       {
         "args": [],
-        "headless": true,
+        "headless": false,
         "name": "X",
         "ownership": "managed",
         "provider": "pi"
       },
       {
         "args": [],
-        "headless": true,
+        "headless": false,
         "name": "Y",
         "ownership": "managed",
         "provider": "codex"
@@ -102,7 +102,7 @@
     "providers": [
       {
         "args": [],
-        "headless": true,
+        "headless": false,
         "name": "X",
         "ownership": "managed",
         "provider": "pi"
@@ -118,7 +118,7 @@
       },
       {
         "args": [],
-        "headless": true,
+        "headless": false,
         "name": "Y",
         "ownership": "managed",
         "provider": "codex"
@@ -147,14 +147,14 @@
     "providers": [
       {
         "args": [],
-        "headless": true,
+        "headless": false,
         "name": "X",
         "ownership": "managed",
         "provider": "pi"
       },
       {
         "args": [],
-        "headless": true,
+        "headless": false,
         "name": "Y",
         "ownership": "managed",
         "provider": "codex"
@@ -192,7 +192,7 @@
     "providers": [
       {
         "args": [],
-        "headless": true,
+        "headless": false,
         "name": "X",
         "ownership": "managed",
         "provider": "pi"
@@ -208,7 +208,7 @@
       },
       {
         "args": [],
-        "headless": true,
+        "headless": false,
         "name": "Y",
         "ownership": "managed",
         "provider": "codex"

@@ -32,7 +32,7 @@ def write_v1(path: Path, *, as_mailbox: bool = False) -> None:
                     {
                         "provider": "pi",
                         "name": "squire",
-                        "headless": True,
+                        "headless": False,
                         "cwd": str(workspace),
                         "args": [],
                         "ownership": "managed",

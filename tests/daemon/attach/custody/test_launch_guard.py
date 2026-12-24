@@ -41,7 +41,7 @@ def _state(app: Any) -> tuple[Any, ...]:
     ("method", "extra"),
     [
         ("agent.create", {"existing": "reuse", "harness": "pi"}),
-        ("agent.create", {"existing": "reuse", "harness": "claude", "runtime": "interactive"}),
+        ("agent.create", {"existing": "reuse", "harness": "claude"}),
         ("agent.start", {"harness": "pi"}),
         ("agent.start", {"harness": "jev"}),
     ],
@@ -84,7 +84,7 @@ def test_lifecycle_start_refuses_an_attached_agent_before_any_launch(tmp_path) -
         ),
         desired_state=SimpleNamespace(load=DesiredState),
     )
-    params = {"provider": "pi", "name": "ext", "headless": True}
+    params = {"provider": "pi", "name": "ext", "headless": False}
     with pytest.raises(DaemonRequestError) as raised:
         _LifecycleOpsMixin._ipc_lifecycle_start(app, "lifecycle.start", params)
     assert raised.value.code == ipc_errors.INVALID_ARGUMENT

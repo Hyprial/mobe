@@ -114,16 +114,14 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         """Return the exact local transport identities claimed by an alias.
 
         Both message short-name resolution and P2 admission consume this one
-        projection, so a desired-state-only streaming harness cannot resolve
+        projection, so an Agent known only by its saved launch cannot resolve
         successfully and then be rejected by a narrower registry-only view.
         """
 
         candidates: set[str] = set()
-        from mobe.core.runtime.harness import is_streaming_spec
-
         state = self.desired_state.load()
         for spec in state.harnesses:
-            if is_streaming_spec(spec) and target in (spec.name, spec.nickname):
+            if target in (spec.name, spec.nickname):
                 candidates.add(self._canonical_harness_uri(spec.name, spec))
         agent = self.agents.get(target)
         if agent is not None:
@@ -362,7 +360,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         """Re-derive runtime bindings after a restart, before serving requests.
 
         Bindings are per daemon generation, so without this a restarted daemon
-        would forget that ``foo`` is already running headless and let a second
+        would forget that ``foo`` is already running and let a second
         connector claim the same URI -- the exact collision A1 forbids.
         """
 
@@ -386,7 +384,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             agent = None
             if running or self.agents.get(owner_uri) is None:
                 agent = self._ensure_agent(
-                    owner_uri, harness=spec.harness, interactive=not spec.headless,
+                    owner_uri, harness=spec.harness,
                     cwd=spec.cwd, args=spec.args, provider=spec.model_provider, model=spec.model,
                 )
             if not running:
@@ -438,7 +436,6 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         actor: str,
         *,
         harness: str,
-        interactive: bool,
         cwd: str | None = None,
         args: tuple[str, ...] = (),
         provider: str | None = None,
@@ -481,7 +478,6 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         )
         facts = runtime_capabilities(
             harness,
-            interactive=interactive,
             provider=effective_provider,
             model=effective_model,
             args=args,
@@ -588,7 +584,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             actor, harness=harness, runtime=runtime, refuse_runtimes=refuse_runtimes
         )
         self._ensure_agent(
-            actor, harness=harness, interactive=runtime == RUNTIME_INTERACTIVE,
+            actor, harness=harness,
             cwd=cwd, args=args, prepare_existing_home=True,
         )
         superseded = self._agent_liveness.displaced_by(
@@ -728,13 +724,8 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         }
 
     def _new_session_field(self, agent: Agent) -> JsonObject:
-        snapshot = self._current_worker_snapshot()
-        report = getattr(self._harnesses, "status", None)
-        rows = snapshot.statuses if snapshot is not None else report() if callable(report) else ()
-        for row in rows:
-            if row.get("name") == agent.actor and row.get("restoreStatus") == "new-session":
-                return {"restoreStatus": "new-session"}
-        return {}
+        opened = agent.actor in getattr(self, "_new_conversations", ())
+        return {"restoreStatus": "new-session"} if opened else {}
 
     def _restore_agent_projection(
         self, agent: Agent, *, now_ms: int | None = None,

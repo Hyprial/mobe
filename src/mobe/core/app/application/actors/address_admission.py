@@ -238,19 +238,15 @@ class _AgentAddressAdmissionMixin:
     def _claimed_without_record(self, target: str) -> bool:
         """Whether a claimant without a registry record drains ``target``.
 
-        An online actor, a streaming harness whose canonical URI is
-        ``target``, or a managed worker session.
+        An online actor, a saved launch whose canonical URI is ``target``
+        (a named member has no registry record of its own), or a managed
+        worker session.
         """
 
         if self._presence is not None and self._presence.actor_online(target):
             return True
-        from mobe.core.runtime.harness import is_streaming_spec
-
         for spec in self.desired_state.load().harnesses:
-            if (
-                is_streaming_spec(spec)
-                and self._canonical_harness_uri(spec.name, spec) == target
-            ):
+            if self._canonical_harness_uri(spec.name, spec) == target:
                 return True
         return self._worker_session_ref(target) is not None
 

@@ -137,8 +137,7 @@ def start_ended_member(app, address):
     try:
         row = _ended_row(app, address)
         if row is not None:
-            app.start_agent({"name": row.name, "member": row.member or row.name, "harness": row.harness,
-                             "mode": "interactive"})
+            app.start_agent({"name": row.name, "member": row.member or row.name, "harness": row.harness})
     except Exception as error:  # noqa: BLE001 - the message stays in the inbox and the next one tries again
         app._log("warn", "daemon", "member.terminal.message_start_failed", actor=address,
                  errorType=type(error).__name__, error=str(error)[:300])

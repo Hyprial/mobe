@@ -323,7 +323,7 @@ def test_default_start_workspace_is_destroyed_and_rebuilt_with_git_skeleton(
     app = application(tmp_path)
     created = app.handle(
         "agent.create",
-        {"name": "foo", "harness": "codex", "runtime": "headless"},
+        {"name": "foo", "harness": "codex"},
     )
     workspace = Path(created["agent"]["cwd"])
     root = workspace.parent
@@ -372,7 +372,7 @@ def test_default_start_workspace_is_destroyed_and_rebuilt_with_git_skeleton(
 
     rebuilt = app.handle(
         "agent.create",
-        {"name": "foo", "harness": "codex", "runtime": "headless"},
+        {"name": "foo", "harness": "codex"},
     )
     rebuilt_workspace = Path(rebuilt["agent"]["cwd"])
     assert rebuilt_workspace == workspace
@@ -387,7 +387,7 @@ def test_destroy_preview_counts_only_visible_entries_in_unreadable_subtrees(
     app = application(tmp_path)
     created = app.handle(
         "agent.create",
-        {"name": "foo", "harness": "codex", "runtime": "headless"},
+        {"name": "foo", "harness": "codex"},
     )
     workspace = Path(created["agent"]["cwd"])
     baseline = app.handle("agent.destroy.preview", {"name": "foo"})["workspace"]
@@ -637,12 +637,9 @@ def _seed_destroy_loss_state(tmp_path: Path):
         "destroy-loss",
         0,
         {
-            "authKind": "connection",
-            "connectionRef": "destroy-loss",
-            "configRevision": 1,
+            "schemaVersion": 2,
             "model": "hy4-flash",
             "harness": "pi",
-            "mode": "headless",
             "intentDigest": "b" * 64,
         },
     )

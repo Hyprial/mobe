@@ -122,20 +122,13 @@ Missing credentials fail before spawn with permanent
 `errorCode`; the workflow `reasonRef` for this error is
 `pac:launch_failed:HARNESS_CREDENTIAL_MISSING`. The `data.harness` field identifies the harness.
 
-`worker.claude.credential_source` reports closed `credentialSource` values:
-`env-grant`, `agent-native`, `missing`, `ambient`. The logger permits only these values for
-this field; arbitrary credential data remains redacted. No values or
-fingerprints are logged. `worker.readiness.waiting` reports `stage` and
-`elapsedSeconds`. SDK spawn/ready waits report initially and after cumulative
-10/30/60 seconds, with no additional deadline or retry. Admission reports once
-per waiting turn. Readiness does not prove provider authentication.
+`worker.readiness.waiting` reports `stage` and `elapsedSeconds` for a turn that
+waits for admission to a worker. Readiness does not prove provider
+authentication.
 
 ## Executable coverage
 
 - `tests/identity/agents/secret_storage/default_credential/test_claude.py`
-- `tests/daemon/harnesses/agent_sdk/driver/identity/test_legacy_credential.py`
+- `tests/daemon/harnesses/claude/test_other_programs_roots.py`
 - `tests/daemon/harnesses/providers/test_default_claude_credential.py`
 - `tests/daemon/harnesses/providers/test_provider_setup_token.py`
-- `tests/daemon/harnesses/agent_sdk/test_readiness.py`
-- `tests/integration/claude_credential/test_default.py` (isolated daemon/PAC;
-  disclosed fake Claude model protocol, not real provider authentication)

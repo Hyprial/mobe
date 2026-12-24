@@ -496,7 +496,7 @@ class _RestoreMixin:
             (
                 item
                 for item in self.desired_state.load().harnesses
-                if item.name == agent.actor
+                if item.name == agent.actor and item.status != "stopped"
             ),
             None,
         )

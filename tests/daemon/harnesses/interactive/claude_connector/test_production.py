@@ -1,6 +1,6 @@
 """Production Claude connector lifecycle through the HarnessLauncher dispatch table."""
-from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
 from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 
 from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
 from mobe.core.app.processes.process_owner import own_process
@@ -125,7 +125,7 @@ def rig(tmp_path_factory, authority):
         def channel(spec):
             return build_worker_channel(actor='agent:owner:node:worker', session_ref=spec.session_ref or str(uuid4()),
                                         mobe_home=tmp_path, state_dir=app.state_dir, runtime_context=context)
-        return connector, HarnessLauncher(interactive_connectors={harness: connector}, worker_channel_factory=channel, actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
+        return connector, HarnessLauncher(interactive_connectors={harness: connector}, worker_channel_factory=channel, python_delivery_gate=python_worker_delivery_gate)
 
     yield SimpleNamespace(boot=boot, spec=spec, desired=desired, host=supervisor)
     for connector in connectors:
@@ -198,8 +198,7 @@ def test_claude_member_environment_passes_the_cli_session_check(rig, monkeypatch
 
     launcher = HarnessLauncher(
         interactive_connectors={'claude': connector}, worker_channel_factory=channel,
-        child_environment_factory=complete, actor_host_fallback=standalone_actor_host_registry,
-        python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
+        child_environment_factory=complete, python_delivery_gate=python_worker_delivery_gate)
     spec = replace(rig.spec, session_ref=retained)
     rig.desired.upsert_harness(spec)
     process = launcher.start(spec)
@@ -246,8 +245,7 @@ def test_member_terminal_gets_user_folders_instead_of_those_of_the_core(rig, mon
         worker_channel_factory=lambda spec: build_worker_channel(
             actor='agent:owner:node:worker', session_ref=spec.session_ref or str(uuid4()),
             mobe_home=connector.app.mobe_home, state_dir=connector.app.state_dir),
-        actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate,
-        recorded_codex_versions=recorded_codex_versions)
+        python_delivery_gate=python_worker_delivery_gate)
     launcher.start(rig.spec)
     environment = rig.host.launches[0][1]['env']
     assert {name: environment.get(name) for name in names} == expected

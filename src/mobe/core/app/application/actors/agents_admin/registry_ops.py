@@ -19,7 +19,7 @@ from mobe.identity import (
     name_taken_remedy,
     normalize_harness_args,
 )
-from mobe.kernel import DaemonRequestError, DurationParseError, ipc_errors, parse_duration
+from mobe.kernel import WORKER_HARNESS, DaemonRequestError, DurationParseError, ipc_errors, parse_duration
 from mobe.core.app.composition  import (
     DomainCommandError,
 )
@@ -348,7 +348,7 @@ class _AgentRegistryOpsMixin:
                     self._refuse_if_running(
                         runtime_uri,
                         harness=harness_name,
-                        runtime=str(params.get("runtime") or RUNTIME_HEADLESS),
+                        runtime=RUNTIME_HEADLESS if harness_name == WORKER_HARNESS else RUNTIME_INTERACTIVE,
                     )
                     if (
                         params.get("includeResumeSnapshot") is True
@@ -360,7 +360,6 @@ class _AgentRegistryOpsMixin:
                     agent = self._ensure_agent(
                         agent.uri, harness=harness_name,
                         expected_agent=resume_before if resume_token is not None else None,
-                        interactive=params.get("runtime") == RUNTIME_INTERACTIVE,
                         cwd=effective_cwd,
                         prepare_existing_home=True,
                         provider=_optional_string_param(

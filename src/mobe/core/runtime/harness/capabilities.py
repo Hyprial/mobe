@@ -1,12 +1,14 @@
 """Harness capability declarations: the single source of truth.
 
-One honest entry per (harness, mode) pair describing what the runtime can
-actually do tonight.  Consumers query this table instead of scattering
+One honest entry per harness describing what the runtime can actually do
+tonight.  Jev is a worker inside the daemon; every other harness runs in a
+terminal (#2464), so the harness alone names the row.  A row holds only the
+capabilities that apply to it.  Consumers query this table instead of scattering
 ``if harness == "claude"`` predicates; unlocking a capability in a later
 phase means changing this table and its tests in the same PR, so capability
 changes are explicit and reviewable.
 
-A harness declares its support by mode. Explicit launch model selections
+Explicit launch model selections
 use the runtime's model selection validator.
 """
 
@@ -37,7 +39,7 @@ source counts carrier deliveries only.
 @dataclass(frozen=True, slots=True)
 class CapabilitySupport:
     level: SupportLevel
-    mechanism: str | None = None  # channel | agent_sdk | rpc | app_server
+    mechanism: str | None = None
     note: str | None = None  # required for DEGRADED: state what is lost
     plugin_kinds: frozenset[str] = frozenset()
 
@@ -53,12 +55,9 @@ class CapabilitySupport:
 _KNOWN_MECHANISMS = frozenset(
     {
         "channel",
-        "agent_sdk",
-        "rpc",
         "app_server",
         "extension",
         "python_worker",
-        "acp",
         "launch_args",
     }
 )
@@ -87,10 +86,8 @@ def _unsupported(note: str | None = None) -> CapabilitySupport:
     return CapabilitySupport(SupportLevel.UNSUPPORTED, None, note)
 
 
-# Keys present per row only where the mode applies ("-" in the design table
-# means the key is omitted).  Values are tonight's honest baseline.
-_DECLARATIONS: dict[tuple[str, bool], dict[Capability, CapabilitySupport]] = {
-    ("claude", False): {
+_DECLARATIONS: dict[str, dict[Capability, CapabilitySupport]] = {
+    "claude": {
         Capability.INTERACTIVE_ATTACH: _native("channel"),
         Capability.WAKE_PUSH: _native("channel"),
         Capability.PROACTIVE_SEND: _native("channel"),  # harness-* MCP tools
@@ -109,32 +106,7 @@ _DECLARATIONS: dict[tuple[str, bool], dict[Capability, CapabilitySupport]] = {
             "than a ceiling, and a policy change restarts the TUI",
         ),
     },
-    ("claude", True): {
-        Capability.HEADLESS_EXEC: _native("agent_sdk"),
-        Capability.WAKE_PUSH: _native("agent_sdk"),  # daemon direct enqueue
-        Capability.PROACTIVE_SEND: _native("agent_sdk"),  # WorkerChannel
-        Capability.SESSION_LIFECYCLE: _native(),
-        Capability.TOOL_INJECTION: _native("agent_sdk"),
-        Capability.TURN_CONTROL: _native("agent_sdk"),
-        Capability.EVENT_STREAM: _native("agent_sdk"),
-        Capability.MODEL_SELECT: _native("agent_sdk"),
-        Capability.PERMISSION_SET: _native("agent_sdk"),
-    },
-    ("pi", True): {
-        Capability.HEADLESS_EXEC: _native("rpc"),
-        Capability.WAKE_PUSH: _native("rpc"),  # daemon direct enqueue
-        Capability.PROACTIVE_SEND: _native("rpc"),  # pi_mobe.ts harness_send
-        Capability.SESSION_LIFECYCLE: _native(),
-        Capability.TOOL_INJECTION: _native("rpc"),  # -e pi_mobe.ts
-        Capability.TURN_CONTROL: _native("rpc"),  # abort
-        Capability.EVENT_STREAM: _native("rpc"),  # agent_settled
-        Capability.MODEL_SELECT: _native("rpc"),  # --provider/--model, set_model
-        Capability.PERMISSION_SET: _unsupported(
-            "pi has no launch-time allow/deny tool policy wired yet; adapter "
-            "seam reserved"
-        ),
-    },
-    ("pi", False): {
+    "pi": {
         Capability.INTERACTIVE_ATTACH: _native("extension"),
         Capability.WAKE_PUSH: _native(
             "extension"
@@ -157,23 +129,7 @@ _DECLARATIONS: dict[tuple[str, bool], dict[Capability, CapabilitySupport]] = {
             "interactive pi policy is operator-owned"
         ),
     },
-    ("codex", True): {
-        Capability.HEADLESS_EXEC: _native("app_server"),
-        Capability.WAKE_PUSH: _native("app_server"),
-        Capability.PROACTIVE_SEND: _native("app_server"),
-        Capability.SESSION_LIFECYCLE: _native(
-            "app_server",
-        ),  # the thread id is persisted to desired state and resumed via thread/resume on daemon restart
-        Capability.TOOL_INJECTION: _native("app_server"),
-        Capability.TURN_CONTROL: _native("app_server"),
-        Capability.EVENT_STREAM: _native("app_server"),
-        Capability.MODEL_SELECT: _native("app_server"),
-        Capability.PERMISSION_SET: _unsupported(
-            "codex exposes approval and sandbox policy, not an allow/deny tool "
-            "list; adapter seam reserved"
-        ),
-    },
-    ("codex", False): {
+    "codex": {
         Capability.INTERACTIVE_ATTACH: _native("app_server"),
         Capability.WAKE_PUSH: _native("app_server"),
         # the carrier delivers summaries; the model replies through the thread's mobe MCP
@@ -205,7 +161,7 @@ _DECLARATIONS: dict[tuple[str, bool], dict[Capability, CapabilitySupport]] = {
             "interactive codex policy is operator-owned"
         ),
     },
-    ("jev", True): {
+    "jev": {
         Capability.HEADLESS_EXEC: _native("python_worker"),
         Capability.WAKE_PUSH: _native("python_worker"),
         Capability.PROACTIVE_SEND: _unsupported(),
@@ -217,32 +173,7 @@ _DECLARATIONS: dict[tuple[str, bool], dict[Capability, CapabilitySupport]] = {
         Capability.MODEL_SELECT: _native("python_worker"),
         Capability.PERMISSION_SET: _unsupported("jev has no tool surface"),
     },
-    ("jev", False): {
-        Capability.INTERACTIVE_ATTACH: _unsupported("jev is a headless stateless caller"),
-        Capability.WAKE_PUSH: _unsupported(),
-        Capability.PROACTIVE_SEND: _unsupported(),
-        Capability.SESSION_LIFECYCLE: _unsupported("no persistent session"),
-        Capability.TOOL_INJECTION: _unsupported(),
-        Capability.PLUGIN_INJECTION: _unsupported(),
-        Capability.TURN_CONTROL: _unsupported(),
-        Capability.EVENT_STREAM: _unsupported(),
-        Capability.MODEL_SELECT: _unsupported(),
-        Capability.PERMISSION_SET: _unsupported("jev has no tool surface"),
-    },
-    ("agy", True): {
-        Capability.HEADLESS_EXEC: _native("acp"),
-        Capability.WAKE_PUSH: _native("acp"),
-        Capability.PROACTIVE_SEND: _native("acp"),
-        Capability.SESSION_LIFECYCLE: _native("acp"),
-        Capability.TOOL_INJECTION: _native("acp"),
-        Capability.TURN_CONTROL: _native("acp"),
-        Capability.EVENT_STREAM: _native("acp"),
-        Capability.MODEL_SELECT: _native("acp"),
-        Capability.PERMISSION_SET: _unsupported(
-            "agy exposes --dangerously-skip-permissions and ACP mode, not an allow/deny tool list; adapter seam reserved"
-        ),
-    },
-    ("agy", False): {
+    "agy": {
         Capability.INTERACTIVE_ATTACH: _native("launch_args"),
         Capability.WAKE_PUSH: _unsupported("agy itself has no way to be told; the terminal host types the notice"),
         Capability.PROACTIVE_SEND: _native("launch_args"),
@@ -279,22 +210,21 @@ def running_interactive_members(
                  and spec.status == "running" and spec.harness in DECLARED_HARNESSES)
 
 
-def declare(harness: str, *, headless: bool) -> dict[Capability, CapabilitySupport]:
-    """The capability row for one (harness, mode) pair.
+def declare(harness: str, *, headless: bool | None = None) -> dict[Capability, CapabilitySupport]:
+    """The capability row for one harness.
 
     Raises ``KeyError`` for a harness with no declared row (lark is an
-    adapter, not a harness, and is deliberately absent tonight).
+    adapter, not a harness, and is deliberately absent tonight).  ``headless``
+    is ignored: the command line still passes it.
     """
 
-    return dict(_DECLARATIONS[(harness, headless)])
+    return dict(_DECLARATIONS[harness])
 
 
-def support(
-    harness: str, *, headless: bool, capability: Capability
-) -> CapabilitySupport | None:
-    """One capability's support, or None for an unknown kind/mode/capability."""
+def support(harness: str, *, capability: Capability) -> CapabilitySupport | None:
+    """One capability's support, or None for an unknown kind or capability."""
 
-    return _DECLARATIONS.get((harness, headless), {}).get(capability)
+    return _DECLARATIONS.get(harness, {}).get(capability)
 
 
 def launch_model_selection_error(

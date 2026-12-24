@@ -13,7 +13,6 @@ from collections.abc import Iterator
 
 import pytest
 
-from mobe.core.edge.api import invoke_member_report
 from mobe.kernel import (
     DaemonRequestError, RequestPortError, WorkerBinding, bound_request, daemon_request_declarations, daemon_request_once,
 )
@@ -72,6 +71,3 @@ def test_an_agent_is_refused(name: str) -> None:
     with pytest.raises(WorkerChannelError) as worker:
         bound_request({"version": 1, "id": "1", "method": name, "params": {}}, binding)
     assert worker.value.code == "METHOD_NOT_FOUND"
-    with pytest.raises(DaemonRequestError) as member:
-        invoke_member_report(object(), name, {})
-    assert member.value.code == "METHOD_NOT_FOUND"
