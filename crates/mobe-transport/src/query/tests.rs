@@ -12,6 +12,7 @@ use crate::{SessionFactory, SessionState, TransportConfig, TransportEvent};
 mod control;
 
 const WAIT: Duration = Duration::from_secs(10);
+const QUERY_LIFETIME: Duration = Duration::from_secs(60);
 
 type Replies = FifoChannelHandler<Reply>;
 
@@ -36,7 +37,7 @@ fn submit(session: &zenoh::Session, key: &str) -> Replies {
     session
         .get(key)
         .allowed_destination(Locality::SessionLocal)
-        .timeout(WAIT)
+        .timeout(QUERY_LIFETIME)
         .wait()
         .unwrap()
 }
