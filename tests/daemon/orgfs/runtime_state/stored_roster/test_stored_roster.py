@@ -156,6 +156,19 @@ def test_an_older_file_does_not_replace_a_newer_answer(sidecar: Sidecar, tmp_pat
         assert (sidecar.removed(), sidecar.removed("other")) == ({B2}, {B2})
 
 
+def test_an_answer_stands_against_a_file_of_the_same_revision(sidecar: Sidecar, tmp_path: Path) -> None:
+    _store(tmp_path, org=(3, {**BACK, B1: "tombstone"}))
+    assert sidecar.removed() == {B1}
+
+    sidecar.answer(org=(3, GONE))
+    sidecar.later()
+    assert sidecar.removed() == {B2}
+    sidecar.rows = None
+    sidecar.later()
+
+    assert sidecar.removed() == {B2}
+
+
 def test_an_answer_that_arrives_while_the_file_is_read_stands(tmp_path: Path) -> None:
     newer = [{"tailnetId": "org", "memberReady": True, "revision": 1, "members": _rows(GONE)}]
 

@@ -21,8 +21,8 @@
 #   file is read before the first answer and after each failed read, and it only
 #   refuses devices: whether a device is a member still needs an answer.  An
 #   answer always replaces what the file said, also with a lower revision, as
-#   after leaving an organization and joining it again.  A file with a lower
-#   revision than the last answer is not used for that organization.
+#   after leaving an organization and joining it again.  After an answer, the
+#   file counts for that organization only with a higher revision.
 """What the daemon tells OrgFS before it binds its spaces (#1808, O1)."""
 
 from __future__ import annotations
@@ -265,7 +265,7 @@ class TailnetDeviceOwners:
             self._recall()
 
     def _recall(self) -> None:
-        """Take the removals of the stored roster; keep what is known where the file is older or unreadable."""
+        """Take the removals of the stored roster; keep what is known where the file is not newer or unreadable."""
 
         if self._stored is None:
             return
@@ -280,13 +280,13 @@ class TailnetDeviceOwners:
             self._recalled = True
             if stored is None or self._answers != answers:
                 return
-            older = {tailnet for tailnet, (revision, _) in stored.items() if revision < self._revisions.get(tailnet, 0)}
+            known = {tailnet for tailnet, (revision, _) in stored.items() if revision <= self._revisions.get(tailnet, -1)}
             removed = {
-                tailnet: self._removed.get(tailnet, frozenset()) if tailnet in older else devices
+                tailnet: self._removed.get(tailnet, frozenset()) if tailnet in known else devices
                 for tailnet, (_, devices) in stored.items()
             }
             self._revisions = {
-                tailnet: self._revisions[tailnet] if tailnet in older else revision
+                tailnet: self._revisions[tailnet] if tailnet in known else revision
                 for tailnet, (revision, _) in stored.items()
             }
             if removed != self._removed:
