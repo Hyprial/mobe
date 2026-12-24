@@ -224,7 +224,6 @@ function refusesEveryListedMethod(ts, call) {
     || matchesExpression(ts, callback.body, `served(${parameter.text})`);
 }
 
-/** Whether `expr` can come out as `wanted` when the computer serves no method. What is not understood can be either. */
 function possibleWithoutMethods(ts, expr, wanted, localGuards) {
   const possible = (node, value) => possibleWithoutMethods(ts, node, value, localGuards);
   if (ts.isParenthesizedExpression(expr)) return possible(expr.expression, wanted);

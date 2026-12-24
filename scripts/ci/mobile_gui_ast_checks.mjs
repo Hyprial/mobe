@@ -37,7 +37,9 @@
  *   projects an account of its own. It hands over `pairedAccount`, exactly the
  *   owner and name of the handshake, and `hostLink`, and nothing else, so it can
  *   neither replace a shared capability nor claim a state the computer did not
- *   report. Shared pages may read every capability, as on the computer; the lists
+ *   report. Its account actions leave the computer's logout out by name, and
+ *   nothing else in that assembly may reach the full action set.
+ *   Shared pages may read every capability, as on the computer; the lists
  *   of desktop-only capabilities and method literals are gone with the old
  *   catalog. The shell names no daemon method itself.
  * - #2634 (2026-12-24): the body of `createMobileCapabilities` is compared
@@ -362,7 +364,6 @@ function checkMobileOverrideApplied(ts, root, violations) {
   }
 }
 
-/** The computer's logout is taken out by name, and nothing else in the assembly may reach the full action set. */
 function checkPairedAccountActions(ts, root, violations) {
   const assembly = namedFunction(ts, parseTsFile(ts, root, PAIRED_ACCOUNT_REL), 'createPairedAccountActions');
   let uses = 0;
