@@ -42,8 +42,10 @@ can be signed again. A new invitation takes the winning row's `join` plus one, a
 plus one.
 
 Removing a person signs every row of that account again as `member-removed`, also rows that are
-already `device-removed`. A removed row keeps the `uid` of the row before it. A reader sees one
-row at a time and cannot check this, so it is the duty of the signer.
+already `device-removed`. A removed row keeps the `uid` and both node keys of the row before it;
+the keys are null only when no earlier row had them. Without its keys a removed device cannot
+prove a connection and so never receives its own removed row. A reader sees one row at a time
+and cannot check this, so it is the duty of the signer.
 
 When a managing device changes its signing key, the owner's device signs every row again with
 the new key and `n` plus one, removed rows too.
@@ -101,8 +103,10 @@ The connecting device also refuses when its private key does not match its `mast
 when the connection public key is not the one it derives for the accepting `serverPublic`. It
 answers only for itself. Of what the other side sent it uses the random number and nothing
 else: it takes `org` and its own fields from itself, the accepting device's ID and keys from the
-current row that it has checked, and the connection public key from its own derivation. The
-functions cannot tell where a value came from, so this is the caller's duty. The accepting device also refuses when its server private
+current row that it has checked, and the connection public key from its own derivation. A new
+device has no row of the other device yet and takes them from the active member row of its
+membership store; when it has both, they must agree. The functions cannot tell where a value
+came from, so this is the caller's duty. The accepting device also refuses when its server private
 key does not match its `serverPublic`, and compares the answer in constant time. It uses each
 random number for one answer only; the functions keep no state.
 
