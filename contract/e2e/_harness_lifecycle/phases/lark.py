@@ -2,6 +2,10 @@
 
 The explicit live entry mapping avoids a second cache or copied runtime state.
 These helpers do not start any scenario during import.
+
+That the pinned agent received the message is proven by its own Pi session file in
+the test home, which must carry the probe word. The reply is checked separately by
+the bridge checks (docs/reference/p3-mcp.md, "Correlated Lark reply bridge").
 """
 from __future__ import annotations
 from pathlib import Path
@@ -264,11 +268,6 @@ def run_lark_phase(_entry: dict[str, Any], /, daemon, root, pinned_case, report,
             "inbound user DM gained OnIt: adapter custody + forward proven",
         )
 
-    # "The pinned agent received the DM" is proven by the worker's OWN
-    # session transcript carrying the probe nonce (read-only, in the test home,
-    # content-matched).  The reply side is asserted separately by the
-    # bridge group per the PR #110 contract (docs/reference/p3-mcp.md, "Correlated
-    # Lark reply bridge").
     inbound_queued = False
 
     def pinned_worker_saw_probe() -> Path | None:

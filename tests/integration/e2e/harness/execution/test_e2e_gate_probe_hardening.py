@@ -45,9 +45,6 @@ def run013():  # type: ignore[no-untyped-def]
     return load_module(RUN_013, "e2e013_runner_gate_hardening")
 
 
-# -- ① program-cwd pid-reuse guard --------------------------------------------
-
-
 def _program(run013, monkeypatch, *rows, command="claude", cwd=None) -> None:  # type: ignore[no-untyped-def]
     """The daemon answers with *rows* in turn; the last one stays."""
 
