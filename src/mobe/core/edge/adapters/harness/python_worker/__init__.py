@@ -362,8 +362,6 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
         return False
 
     def stop(self) -> None:
-        if self._stopping.is_set():
-            return
         self._stopping.set()
         process = self._process
         if process is None:
@@ -372,7 +370,7 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
             if process.poll() is None:
                 self._write_frame(_encode_frame({"v": 1, "op": "stop"}))
                 process.wait(timeout=self._stop_timeout_seconds)
-        except (BrokenPipeError, OSError, subprocess.TimeoutExpired):
+        except (BrokenPipeError, OSError, ValueError, subprocess.TimeoutExpired):
             if process.poll() is None:
                 process.terminate()
                 try:

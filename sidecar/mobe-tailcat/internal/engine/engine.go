@@ -14,8 +14,11 @@
 //
 // keepRegion pins the server to the relay region peers already know (package
 // homeregion). It runs before Start, which overwrites the address file. Without a
-// previous region, Start selects as before. A failed fetch of the default list ends
-// Up here: Start would only fetch it a second time.
+// usable previous region it picks the nearest one the way Start would. Doing it here
+// keeps the fetch and the measurement inside homeregion.StartBudget, so Up answers
+// before the daemon stops waiting even when a server accepts and never replies.
+// A failure for lack of a network ends Up with ErrRelayMapUnreachable, a list server
+// that cannot prove who it is with ErrRelayMapUntrusted. RelayMapHost names the server.
 package engine
 
 import (
@@ -24,6 +27,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -110,6 +114,11 @@ var (
 	ErrInsecureDERP      = errors.New("DERP map must not set InsecureForTests")
 	ErrMailboxBoxInvalid = keys.ErrMailboxBoxInvalid
 	ErrMailboxBoxExpired = keys.ErrMailboxBoxExpired
+)
+
+var (
+	ErrRelayMapUnreachable = errors.New("relay list is unreachable")
+	ErrRelayMapUntrusted   = errors.New("relay list server is not trusted")
 )
 
 type connPair struct {
@@ -218,22 +227,62 @@ func regionFromOverride(d *DERPOverride) *tailcfg.DERPRegion {
 	}
 }
 
+func relayMapError(err error, listURL string) error {
+	kind := ErrRelayMapUnreachable
+	if outbound.Untrusted(err) {
+		kind = ErrRelayMapUntrusted
+	} else if !outbound.Unreachable(err, listURL) {
+		return fmt.Errorf("fetch DERP map: %w", err)
+	}
+	failure := &relayMapFailure{kind: kind, cause: outbound.WithoutURL(err, listURL)}
+	if address, parseErr := url.Parse(listURL); parseErr == nil {
+		failure.host = address.Hostname()
+	}
+	return failure
+}
+
+type relayMapFailure struct {
+	kind, cause error
+	host        string
+}
+
+func (f *relayMapFailure) Error() string   { return f.kind.Error() + ": " + f.cause.Error() }
+func (f *relayMapFailure) Unwrap() []error { return []error{f.kind, f.cause} }
+
+func RelayMapHost(err error) string {
+	var failure *relayMapFailure
+	if errors.As(err, &failure) {
+		return failure.host
+	}
+	return ""
+}
+
 func (e *Engine) keepRegion(ctx context.Context, cfg UpConfig, server *tailcat.Server, dm *tailcfg.DERPMap) error {
-	previous := homeregion.Previous(cfg.MembershipStore, cfg.AddressFile, server.Key.Public().String())
-	if len(previous) == 0 {
-		return nil
+	listURL := cfg.DERPMapURL
+	if listURL == "" {
+		listURL = tailcat.DefaultDERPMapURL
 	}
 	if dm == nil {
 		fetched, err := homeregion.Default.Fetch(ctx)
 		if err != nil {
-			return fmt.Errorf("fetch DERP map: %w", err)
+			return relayMapError(err, listURL)
 		}
 		dm = fetched
 	}
-	region, reason := homeregion.Default.Choose(ctx, dm, previous)
-	server.Region = region
-	if e.Logf != nil {
-		e.Logf("%s", reason)
+	previous := homeregion.Previous(cfg.MembershipStore, cfg.AddressFile, server.Key.Public().String())
+	if len(previous) > 0 {
+		region, reason := homeregion.Default.Choose(ctx, dm, previous)
+		server.Region = region
+		if e.Logf != nil {
+			e.Logf("%s", reason)
+		}
+	}
+	if server.Region == nil {
+		nearest := tailcat.ConnInfo{RegionID: -1}
+		if err := nearest.Expand(ctx, dm); err != nil {
+			return relayMapError(err, listURL)
+		}
+		server.Region = nearest.Region[0]
 	}
 	return nil
 }
@@ -286,13 +335,13 @@ func (e *Engine) Up(ctx context.Context, cfg UpConfig) (serverPublic, clientPubl
 			cache = diskDERPMapCache{dir: cfg.DERPMapCacheDir}
 		}
 		fetched, fetchErr := tailcat.FetchDERPMap(
-			context.Background(),
+			budget,
 			tailcat.DERPMapURL(cfg.DERPMapURL),
 			tailcat.ExpandForServer,
 			cache,
 		)
 		if fetchErr != nil {
-			return "", "", fmt.Errorf("fetch DERP map: %w", fetchErr)
+			return "", "", relayMapError(fetchErr, cfg.DERPMapURL)
 		}
 		if err := validateDERPMap(fetched); err != nil {
 			return "", "", err

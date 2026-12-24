@@ -55,16 +55,29 @@ def _fs_outcome_error(check: str, message: str, data: JsonObject) -> CliError:
     )
 
 
+def _answer_lost(error: Exception) -> bool:
+    """Whether the request was sent and no usable answer came back."""
+
+    if isinstance(error, CliError):
+        return error.response_missing
+    if isinstance(error, ipc_errors.IpcTimeoutError):
+        return not error.before_send
+    return isinstance(error, ipc_errors.DaemonDisconnectedError)
+
+
 def _fs_request(method: str, params: JsonObject) -> Any:
     try:
         return get_services().runtime.request(method, params)
-    except CliError as error:
+    except (CliError, ipc_errors.IpcTimeoutError, ipc_errors.DaemonDisconnectedError) as error:
         check = _OUTCOME_CHECKS.get(method)
-        if error.code != codes.SUBMIT_OUTCOME_UNKNOWN or check is None:
+        lost = _answer_lost(error)
+        if check is None or not (lost or error.code == codes.SUBMIT_OUTCOME_UNKNOWN):
             raise
         if method == "orgfs.remove" and params.get("permanent") is True:
             check = _DIRECTORY_CHECK
         data = error.data if isinstance(error.data, dict) else {}
+        if lost:
+            data = {"commitState": "unknown"}
         message = (
             "The OrgFS write was saved but follow-up work failed."
             if data.get("commitState") == "saved"

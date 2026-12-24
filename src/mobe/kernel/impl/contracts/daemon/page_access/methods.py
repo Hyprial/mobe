@@ -21,6 +21,7 @@ from mobe.kernel.impl.primitives.uri import canonical_user_uri, parse_user_uri
 from ..http_params import CALL_TIMEOUT_RANGE, _plain, project_http_params_schema
 from ..http_params.results import project_http_result
 from .confirmation import confirmation_fields, missing_preview_pairs
+from .phase import bootstrap_state, serving_state, with_state
 
 OWNER_SELECTORS = frozenset({"local-owner-selector", "local-owner-user-selector"})
 _IDENTITY_MODES = OWNER_SELECTORS | {"none"}
@@ -93,6 +94,15 @@ class PageMethod:
         """Seconds one call may take: the declared limit, or the entry's own default."""
 
         return default if self.timeout_seconds is None else min(self.timeout_seconds, CALL_TIMEOUT_RANGE[1])
+
+    @staticmethod
+    def in_phase(entries: Iterable[Mapping[str, Any]], *, serving: bool, has_owner: bool = False) -> list[dict[str, Any]]:
+        """The entries with the state the account allows, for ``from_catalog``."""
+
+        return [
+            with_state(entry, serving_state(entry, has_owner=has_owner) if serving else bootstrap_state(entry))
+            for entry in entries
+        ]
 
     @classmethod
     def from_catalog(cls, entries: Iterable[Mapping[str, Any]]) -> tuple[dict[str, Self], dict[str, str]]:
