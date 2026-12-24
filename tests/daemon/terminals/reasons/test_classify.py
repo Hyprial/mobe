@@ -391,7 +391,7 @@ def test_every_output_path_redacts_email_addresses() -> None:
 
 
 def test_only_supported_template_data_is_packaged() -> None:
-    package = files("mobe.core.app.terminals.reasons")
+    package = files("mobe.core.app.terminals.reasons").joinpath("templates")
 
     assert {entry.name for entry in package.iterdir() if entry.name.endswith(".json")} == {
         "agy.json",

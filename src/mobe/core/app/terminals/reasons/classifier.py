@@ -38,7 +38,7 @@ def _redact(text: str) -> str:
 
 @lru_cache(maxsize=len(SUPPORTED_HARNESSES))
 def _rules(harness: str) -> tuple[Mapping[str, str], ...]:
-    resource = files(__package__).joinpath(f"{harness}.json")
+    resource = files(__package__).joinpath("templates", f"{harness}.json")
     document = json.loads(resource.read_text(encoding="utf-8"))
     return tuple(document["rules"])
 
