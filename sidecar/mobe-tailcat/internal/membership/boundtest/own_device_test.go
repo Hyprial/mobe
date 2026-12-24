@@ -108,3 +108,28 @@ func TestMemberRequestsComeFromTheirOwnDevice(t *testing.T) {
 		})
 	}
 }
+
+func TestRetiredOrgAdmissionFetch(t *testing.T) {
+	sender := newIdentity(t, "bob", "b").sender()
+	for _, remote := range []bool{false, true} {
+		r := membership.Request{V: membership.ProtocolVersion, Op: "dm-roster", RequestID: "test", Params: mustJSON(t, map[string]string{"tailnetId": "tn", "spaceId": "child"})}
+		if remote {
+			r.V, r.Sender = membership.PeerVersion, &sender
+		}
+		if _, err := membership.Parse(mustJSON(t, r), remote); err != nil {
+			t.Fatalf("remote=%v valid roster rejected: %v", remote, err)
+		}
+		r.Op = "org-admission-fetch"
+		if _, err := membership.Parse(mustJSON(t, r), remote); membership.Code(err) != "BAD_REQUEST" {
+			t.Errorf("remote=%v retired fetch returned %v", remote, err)
+		}
+		r.Op, r.Params = "dm-roster", mustJSON(t, map[string]string{"tailnetId": "tn"})
+		if _, err := membership.Parse(mustJSON(t, r), remote); membership.Code(err) != "BAD_REQUEST" {
+			t.Errorf("remote=%v missing roster space returned %v", remote, err)
+		}
+	}
+	data := []byte(`{"tailnetId":"tn","spaceId":"child","authorityDeviceId":"a","description":{}}`)
+	if membership.IsOp("org-admission-fetch") || membership.ValidateResult("org-admission-fetch", data) == nil {
+		t.Fatal("retired operation or result is still registered")
+	}
+}

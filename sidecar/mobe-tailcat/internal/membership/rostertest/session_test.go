@@ -228,6 +228,67 @@ func TestFailedForgettingIsReportedToTheEngine(t *testing.T) {
 	}
 }
 
+func TestNoOrganizationComesBackBesideADamagedList(t *testing.T) {
+	for _, join := range []bool{false, true} {
+		t.Run(map[bool]string{false: "created", true: "joined"}[join], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n := newMesh(t)
+				a, c, x := newDevice("a"), newDevice("c"), newDevice("x")
+				n.network(a)
+				n.put(a, active(a))
+				var created struct{ Invite membership.InviteV3 }
+				if err := json.Unmarshal(n.must(a, "invite-create", membership.CreateParams{OperationID: "i", TailnetID: org, SpaceID: org,
+					ExpiresAtMs: time.Now().Add(10 * time.Minute).UnixMilli()}), &created); err != nil {
+					t.Fatal(err)
+				}
+				enter := func() error {
+					if join {
+						_, err := n.call(c, "invite-redeem", membership.RedeemParams{OperationID: "r", Invite: created.Invite})
+						return err
+					}
+					pin := membership.Authority{Owner: "owner-c", DeviceID: "c", MasterPublic: c.masterPublic(), ServerPublic: c.serverPublic(), Address: c.address, ControlPort: 7448}
+					_, err := n.call(c, "membership-init", membership.InitParams{OperationID: "init", TailnetID: org, Authority: pin,
+						Migration: membership.Migration{Source: "new", Completed: true}, Members: []membership.Member{c.member()}})
+					return err
+				}
+				c.path = filepath.Join(t.TempDir(), "private", "membership.json")
+				path := c.path + ".signed-roster"
+				proof := map[string]any{"deviceId": "x", "join": 1, "masterPublic": x.masterPublic(), "serverPublic": x.serverPublic(), "connectionPublic": x.keyTo(c.serverPublic())}
+				old, _ := json.Marshal(map[string]any{"schemaVersion": 1, "tailnets": map[string]any{org: map[string]any{
+					"signer": owner.public(), "older": []string{}, "changes": []row{}, "offered": nil, "rows": []row{active(x)}, "proven": []any{proof}}}})
+				if os.Mkdir(filepath.Dir(path), 0700) != nil || os.WriteFile(path, old[:len(old)/2], 0600) != nil {
+					t.Fatal("no obstacle")
+				}
+				n.open(c)
+				if !c.m.SignedRosterDamaged() {
+					t.Fatal("control: the file is damaged")
+				}
+				if err := enter(); membership.Code(err) != "MEMBERSHIP_STORE_INVALID" {
+					t.Errorf("entered beside a damaged list: %v", err)
+				}
+				if _, err := os.Stat(c.path); !os.IsNotExist(err) {
+					t.Errorf("the member list was written: %v", err)
+				}
+				if err := os.WriteFile(path, old, 0600); err != nil {
+					t.Fatal(err)
+				}
+				n.run(c)
+				time.Sleep(70 * time.Second)
+				if c.m.SignedRosterDamaged() {
+					t.Fatal("the file is whole and still counts as damaged")
+				}
+				if err := enter(); err != nil {
+					t.Fatalf("entering after the file is whole: %v", err)
+				}
+				n.put(c)
+				if data, _ := os.ReadFile(path); n.has(c, active(x)) || strings.Contains(string(data), x.keyTo(c.serverPublic())) {
+					t.Error("rows or proofs of the old list are back")
+				}
+			})
+		})
+	}
+}
+
 func TestStartDeletesListsOfUnknownOrganizations(t *testing.T) {
 	n := newMesh(t)
 	a, b := newDevice("a"), newDevice("b")

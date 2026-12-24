@@ -36,7 +36,7 @@
 // holds as active and Keys names the active device behind every key of all organizations.
 // No method is called while a lock of this package is held.
 //
-// Keep and Release are called with the lock of the membership store held. They close
+// Drop and Release are called with the lock of the membership store held. They close
 // control connections but cannot call disconnect, which takes the lock of the engine; the
 // engine calls the membership store with that lock held, so both would wait for each
 // other. The engine is responsible for the data connections there: the membership store
@@ -132,8 +132,8 @@ func Open(path string, host Host) *Exchange {
 
 func (x *Exchange) Damaged() bool { return x.store.unusable() }
 
-func (x *Exchange) Keep(wanted func(org string) bool) error {
-	done, err := x.store.keep(wanted, false)
+func (x *Exchange) Drop(org string, again bool) error {
+	done, err := x.store.drop(org, again)
 	done.end()
 	return err
 }
@@ -145,7 +145,7 @@ func (x *Exchange) Release(org string) error {
 }
 
 func (x *Exchange) Clean(wanted func(org string) bool) error {
-	done, err := x.store.keep(wanted, true)
+	done, err := x.store.clean(wanted)
 	x.settle(done)
 	return err
 }
