@@ -9,7 +9,17 @@ from mobe.core.app.terminals.client.protocol import (
     HcTransportError,
 )
 from mobe.core.app.terminals.client.rpc import HcClient, probe_socket_alive
+from mobe.kernel import connect_local_ipc
 from tests.daemon.terminals.fake_hc.server import FakeHcServer
+
+
+@pytest.fixture
+def patient_connect(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let a client with a very short read limit still connect on a busy machine."""
+    monkeypatch.setattr(
+        "mobe.core.app.terminals.client.rpc.connect_local_ipc",
+        lambda path, _timeout: connect_local_ipc(path, 10.0),
+    )
 
 
 def test_probe_only_connects_and_round_trips_terminal_lifecycle(tmp_path: Path) -> None:
@@ -155,25 +165,86 @@ def test_terminal_send_missing_or_unknown_fields_are_not_started(
     assert (result.started, result.turn, result.status) == expected
 
 
-def test_terminal_send_has_no_client_read_deadline(tmp_path: Path) -> None:
+def test_terminal_send_reports_not_started_over_the_wire(tmp_path: Path) -> None:
     endpoint = tmp_path / "hc.sock"
-    with FakeHcServer(endpoint, response_delays={"terminal.send": 0.1}):
+    with FakeHcServer(
+        endpoint,
+        terminal_send_result={"started": None, "turn": 3, "status": "working"},
+    ):
+        client = HcClient(endpoint)
+        terminal = client.terminal_run(["pi"])
+
+        result = client.terminal_send(terminal.address, "new message")
+
+        assert (result.started, result.turn, result.status) == (None, 3, "working")
+
+
+def test_terminal_send_has_no_client_read_deadline(
+    tmp_path: Path, patient_connect: None
+) -> None:
+    endpoint = tmp_path / "hc.sock"
+    with FakeHcServer(endpoint, response_delays={"terminal.send": 0.5}):
         terminal = HcClient(endpoint).terminal_run(["pi"])
-        client = HcClient(endpoint, timeout=0.01)
+        client = HcClient(endpoint, timeout=0.05)
 
         result = client.terminal_send(terminal.address, "wait for my draft")
 
         assert result.started is True
 
 
-def test_other_requests_keep_the_client_read_deadline(tmp_path: Path) -> None:
+def test_other_requests_keep_the_client_read_deadline(
+    tmp_path: Path, patient_connect: None
+) -> None:
     endpoint = tmp_path / "hc.sock"
-    with FakeHcServer(endpoint, response_delays={"terminal.get": 0.1}):
+    with FakeHcServer(endpoint, response_delays={"terminal.get": 30.0}) as server:
         terminal = HcClient(endpoint).terminal_run(["pi"])
-        client = HcClient(endpoint, timeout=0.01)
+        server.request_received.clear()
+        client = HcClient(endpoint, timeout=0.05)
 
-        with pytest.raises(HcTransportError, match="timed out"):
+        with pytest.raises(HcTransportError, match="timed out") as error:
             client.terminal_get(terminal.address)
+
+        assert type(error.value) is HcTransportError
+        assert server.request_received.wait(timeout=5.0)
+
+
+def test_terminal_keys_past_its_deadline_reports_unknown_delivery(
+    tmp_path: Path, patient_connect: None
+) -> None:
+    endpoint = tmp_path / "hc.sock"
+    with FakeHcServer(endpoint, response_delays={"terminal.keys": 30.0}) as server:
+        terminal = HcClient(endpoint).terminal_run(["pi"])
+        server.request_received.clear()
+        client = HcClient(endpoint, timeout=0.05)
+
+        with pytest.raises(HcTransportError, match="timed out") as error:
+            client.terminal_keys(terminal.address, ["enter"])
+
+        assert type(error.value) is HcDeliveryUnknownError
+        assert server.request_received.wait(timeout=5.0)
+        assert server.frames[-1]["method"] == "terminal.keys"
+
+
+def test_terminal_keys_refuses_a_bare_string_before_connecting(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="sequence of strings"):
+        HcClient(tmp_path / "missing.sock").terminal_keys("t1", "enter")
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda client: client.terminal_send("t1", "\ud800"),
+        lambda client: client.terminal_keys("t1", ["\ud800"]),
+    ],
+    ids=["send", "keys"],
+)
+def test_text_that_cannot_be_encoded_is_refused_before_connecting(
+    tmp_path: Path, call
+) -> None:
+    with pytest.raises(ValueError, match="cannot be encoded") as error:
+        call(HcClient(tmp_path / "missing.sock"))
+
+    assert type(error.value) is ValueError
 
 
 def test_closing_client_interrupts_send_with_unknown_delivery(tmp_path: Path) -> None:

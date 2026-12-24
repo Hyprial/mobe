@@ -96,11 +96,22 @@ class HcStreamEvent:
 
 
 class HcTransportError(Exception):
-    """A local IPC failure while exchanging a protocol frame."""
+    """A local IPC failure while exchanging a protocol frame.
+
+    From ``terminal_send`` and ``terminal_keys`` this exact class means nothing
+    was typed. From every other request it proves nothing: ``terminal_run``,
+    ``terminal_kill``, ``terminal_rm``, ``terminal_label`` and ``server_stop``
+    also raise it after the request went out, so hc may have done the work.
+    """
 
 
 class HcDeliveryUnknownError(HcTransportError):
-    """The transport failed before hc confirmed a terminal delivery."""
+    """Text or keys may have been typed, but hc did not confirm it.
+
+    Raised when the exchange failed after the request may have gone out, and when
+    hc answered with an error it can also raise after typing; that error is then
+    the cause. Check the terminal before sending again.
+    """
 
 
 class HcStreamClosed(HcTransportError):
@@ -218,8 +229,12 @@ def parse_terminal_list(value: Mapping[str, Any]) -> tuple[TerminalRecord, ...]:
 
 
 def parse_snapshot(value: Mapping[str, Any]) -> SubscribeSnapshot:
+    try:
+        seq = int(value.get("seq", 0))
+    except (TypeError, ValueError, OverflowError) as error:
+        raise HcTransportError("hc snapshot has an invalid sequence number") from error
     return SubscribeSnapshot(
-        seq=int(value.get("seq", 0)),
+        seq=seq,
         channel=value.get("channel") if isinstance(value.get("channel"), str) else None,
         terminals=parse_terminal_list(value),
     )

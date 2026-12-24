@@ -13,6 +13,13 @@ Subscription handshake ordering:
 - The optional ``before_subscribe_response`` constructor hook is a test seam
   invoked for ``events.subscribe`` after registration and before writing the
   response so tests can deterministically interleave a concurrent broadcast.
+
+Answers after the work is done:
+- ``late_errors`` maps a method to an error kind. The method runs first and the
+  error is sent instead of its result, as hc does when saving fails after typing.
+  A kind of ``None`` sends an error that names no kind.
+- ``raw_replies`` maps a method to a function from the request id to the exact
+  bytes of the reply line, for answers that no correct server would send.
 """
 
 from __future__ import annotations
@@ -105,6 +112,8 @@ class FakeHcServer:
         response_delays: Mapping[str, float] | None = None,
         drop_methods: Container[str] | None = None,
         terminal_send_result: Mapping[str, Any] | None = None,
+        late_errors: Mapping[str, str | None] | None = None,
+        raw_replies: Mapping[str, Callable[[Any], bytes]] | None = None,
     ) -> None:
         self.endpoint = Path(endpoint)
         self.version = version
@@ -125,6 +134,8 @@ class FakeHcServer:
             if terminal_send_result is not None
             else {"started": True, "turn": 7, "status": "idle", "future": "ignored"}
         )
+        self._late_errors = dict(late_errors or {})
+        self._raw_replies = dict(raw_replies or {})
         self._core = {"id": "fake-core-id", "name": "fake-core"}
         self._holders = [dict(holder) for holder in holders or ()]
         self.server_pid = server_pid
@@ -218,6 +229,12 @@ class FakeHcServer:
             }
             self._broadcast_locked(frame)
 
+    def emit_raw(self, line: bytes) -> None:
+        with self._lock:
+            for subscription in self._subscriptions:
+                with subscription.lock:
+                    subscription.stream.sendall(line + b"\n")
+
     def finish_terminal(
         self,
         terminal: str,
@@ -293,6 +310,12 @@ class FakeHcServer:
                 method = frame.get("method")
                 if method in self._drop_methods:
                     return
+                if method in self._raw_replies:
+                    stream.settimeout(5.0)
+                    stream.sendall(self._raw_replies[method](frame.get("id")) + b"\n")
+                    return
+                if method in self._late_errors:
+                    response = self._late_error(frame.get("id"), self._late_errors[method])
                 delay = self._response_delays.get(str(method), 0.0)
                 if delay > 0 and self._stop.wait(delay):
                     return
@@ -354,6 +377,12 @@ class FakeHcServer:
                 "data": {"kind": kind},
             },
         }
+
+    def _late_error(self, request_id: Any, kind: str | None) -> dict[str, Any]:
+        response = self._error(request_id, str(kind), "the operation may already have completed")
+        if kind is None:
+            del response["error"]["data"]
+        return response
 
     def _dispatch(
         self, method: str, params: Mapping[str, Any], stream: Any
