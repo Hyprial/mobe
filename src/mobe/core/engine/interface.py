@@ -10,7 +10,12 @@ Decisions recorded here instead of inline:
 
 from __future__ import annotations
 
-from .teleport.errors import TELEPORT_ERROR_CODES, TeleportError
+from .teleport.errors import (
+    TELEPORT_ERROR_CODES,
+    TELEPORT_REBUILDING_CODE,
+    TELEPORT_REBUILDING_MESSAGE,
+    TeleportError,
+)
 from .teleport.source.errors import TeleportRunError
 from .transfer.archive.bundle import export_bundle
 
@@ -23,6 +28,8 @@ def source_service(*args, **kwargs):
 
 __all__ = [
     "TELEPORT_ERROR_CODES",
+    "TELEPORT_REBUILDING_CODE",
+    "TELEPORT_REBUILDING_MESSAGE",
     "TeleportError",
     "TeleportRunError",
     "export_bundle",

@@ -314,7 +314,7 @@ def test_rpc_admission_gates_revision_identity_limits_and_error_mapping(tmp_path
 
     for gated in ("agent.destroy.preview", "agent.model.configure", "agent.reset.preview", "autoupdate.configure",
                   "config.get", "daemon.proxy.get", "management.adapter.remove.preview",
-                  "message.member_delivery.retry", "mobile.pair.confirm", "user.device.approve", "user.profile.set",
+                  "message.member_delivery.retry", "mobile.pair.confirm", "page.methods", "page.open", "user.device.approve", "user.profile.set",
                   "user.provider.list", "userKey.sign"):
         resp, close = handle_rpc_request(app, session, _rpc(gated, {}))
         assert not close and resp["code"] == ipc_errors.METHOD_NOT_FOUND and resp["dispatch"] == "not-dispatched"

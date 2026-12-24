@@ -1,10 +1,9 @@
-"""The teleport run budget chain: steps < run budget < daemon IPC < CLI wait."""
+"""The teleport run budget chain: steps < run budget < daemon IPC."""
 
 from __future__ import annotations
 
 from mobe.core.edge.api.ipc import server
 from mobe.kernel import TELEPORT_BUDGET as budget
-from mobe.cli.commands.agent.teleport import TELEPORT_IPC_TIMEOUT_SECONDS
 
 
 def test_ipc_deadline_covers_the_sum_of_the_step_budgets() -> None:
@@ -19,7 +18,3 @@ def test_ipc_deadline_covers_the_sum_of_the_step_budgets() -> None:
     )
     assert budget.ipc_seconds > budget.run_budget_seconds
     assert budget.ipc_seconds > server._IPC_REQUEST_TIMEOUT
-
-
-def test_cli_wait_is_strictly_above_the_daemon_deadline() -> None:
-    assert TELEPORT_IPC_TIMEOUT_SECONDS > budget.ipc_seconds

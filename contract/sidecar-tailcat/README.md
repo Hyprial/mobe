@@ -239,7 +239,16 @@ exposure）；撤销 key 只关闭该 key 的受限连接，any 服务上的连�
 （必须是 HTTPS）和 `derpMapCacheDir`（绝对路径）；两者都设置时，Tailcat 以
 region auto 从该 map 选路，并把最后一次成功 map 缓存在 sidecar 状态目录
 （owner-only 0600/0700）。map 暂时不可用时使用缓存；没有缓存则 `up` 失败并
-在 status 中可见。`status` 的 Running 事件带 `derpMapURL` 与
+在 status 中可见。取 relay 清单（配置的或默认的）受 8 秒总时限约束，早于 daemon
+等 Running 的 10 秒。因连不上、域名解析失败、超时或服务器暂时不可用（HTTP 408、429、
+500、502、503、504）而取不到时，`up` 的 `error` 事件用 `RELAY_MAP_UNREACHABLE`：daemon
+不计入重启次数，间隔从 5 秒加倍到 60 秒一直重试，`forwarding.state` 为
+`waiting-network`。服务器证书不通过（过期、未生效、签发方不认识、主机名不符），或 https
+请求得到的不是 TLS 应答时，用 `RELAY_MAP_UNTRUSTED`：重试方式相同，`forwarding.network`
+由 `waiting` 改为 `untrusted`；上网登录页没通过、本机时间不准都会这样。这两种 `error`
+事件都带 `relayMapHost`：清单服务器的主机名，不含端口、路径、查询串和凭据；它们的 `message`
+也不含清单地址。daemon 收到 hello 后重新计 10 秒等 Running。地址写错、其他
+HTTP 状态和清单内容不合格不用这两个码，仍是 `START_FAILED`。`status` 的 Running 事件带 `derpMapURL` 与
 `derpMapSource`（`configured`/`override`/`default`）。这些字段可选：Running
 事件不带 `derpMapURL` 时，daemon 按默认 map 处理。这不是旧版本兼容路径：旧版本
 边车在上文 flag-day 边界被整体拒绝（daemon `forwarding/controller.py` 与

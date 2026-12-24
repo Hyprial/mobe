@@ -17,6 +17,7 @@ DAEMON_STATUS_SPEC = MethodSpec(
             "running": {"const": True},
             "version": {"type": "string", "minLength": 1},
             "phase": {"type": "string", "enum": ["serving", "reconciled"]},
+            "network": {"type": "string", "enum": ["waiting", "untrusted"]},
         },
         "required": ["running", "version", "phase"],
         "additionalProperties": False,
@@ -74,7 +75,10 @@ def daemon_status(
 ) -> dict[str, Any]:
     """Project the real ping response without modifying or duplicating its state."""
     ping = app.handle("ping", {})
-    return {"running": ping.get("running"), "version": ping.get("version"), "phase": ping.get("phase")}
+    result = {"running": ping.get("running"), "version": ping.get("version"), "phase": ping.get("phase")}
+    if network := (ping.get("forwarding") or {}).get("network"):
+        result["network"] = network
+    return result
 
 
 STATUS_BINDINGS = ((DAEMON_STATUS_SPEC, daemon_status),)
