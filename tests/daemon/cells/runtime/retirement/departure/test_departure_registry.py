@@ -1,10 +1,13 @@
 """In a leave nothing waits for the registry lock, and never under the runtime lock.
 
 Another thread owns the real registry lock, as a registry command of this process
-does; no answer of the registry is replaced. The clock and the pause of the leave are
-injected: a pause is one second of the five-second limit, so no bound here is real
-time. In each pause the test notes whether the leaving thread owns the runtime lock,
-and a second thread takes that lock without waiting and asks ``rt.lookup``.
+does; no answer of the registry is replaced. The clock of the leave is set on its
+departure and the pause is the module function of the retirement package, replaced
+here and put back by the fixture: a pause is one second of the five-second limit, so
+no bound here is real time. In each pause the test notes whether the leaving thread
+owns the runtime lock, and a second thread takes that lock without waiting and asks
+``rt.lookup``. Every test asserts the exact number of pauses, so a leave that slept
+for real instead of calling the replaced function fails its count.
 """
 
 import json
@@ -13,6 +16,7 @@ from contextlib import ExitStack
 
 import pytest
 
+from mobe.core.domain.cells.runtime import retirement as retirement_module
 from mobe.identity import org_space_name
 from tests.daemon.cells.runtime.retirement.departure.test_departure import (
     INCOMPLETE,
@@ -34,7 +38,8 @@ NOT_FREE = "the runtime lock was not free"
 class Wait:
     """The clock and the pause of one runtime's leave; ``hold`` takes the registry lock.
 
-    After *free_after* pauses the registry lock is given back.
+    After *free_after* pauses the registry lock is given back. The pause replaces the
+    module function, which the leave calls directly; ``restore`` puts the original back.
     """
 
     def __init__(self, rt, reg, cell_id, free_after):
@@ -46,9 +51,13 @@ class Wait:
         self.owned = []
         self.answers = []
         self.held = ExitStack()
+        self.previous_pause = retirement_module._pause
+        retirement_module._pause = self.pause
         departure = rt._agents.departure
         departure._now = lambda: self.now
-        departure._pause = self.pause
+
+    def restore(self):
+        retirement_module._pause = self.previous_pause
 
     def hold(self):
         self.held.enter_context(lock_held(self.reg))
@@ -83,7 +92,8 @@ def waits(world):
     try:
         yield make
     finally:
-        for wait in made:
+        for wait in reversed(made):
+            wait.restore()
             wait.held.close()
 
 

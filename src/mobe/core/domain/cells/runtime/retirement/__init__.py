@@ -41,7 +41,10 @@ never while the runtime lock is held. Every question is asked without waiting: t
 of records, the check of one record and whether an Agent is registered. A busy registry
 is asked again after a short pause, outside the runtime lock, until the limit: for the
 list, for each record and for the check before the first step of a document, because
-nothing has changed by then. Inside a withdrawal that has begun there is no second try:
+nothing has changed by then. The pause between two questions is the module function
+``_pause``, called directly and never through an attribute of the departure: a
+same-named attribute is followed to the routine pause by the reachability gate.
+Inside a withdrawal that has begun there is no second try:
 the document stays, its Agent is counted and the others continue. Without the list
 inside the limit nothing is withdrawn. While the membership of the first pass is not
 known the holder answers for no record, so every record with a document or a pending
@@ -447,7 +450,6 @@ class Departure:
         self.rt = copies.rt
         self.registry = copies.registry
         self._now = monotonic_ms
-        self._pause = _pause
 
     def run(self, sid: str) -> None:
         rt = self.rt
@@ -486,7 +488,7 @@ class Departure:
             answer = question()
             if answer is not None or self._now() >= deadline:
                 return answer
-            self._pause()
+            _pause()
 
     def _space(self, sid: str, deadline: int) -> tuple[int, int, str | None]:
         """Documents withdrawn, Agents kept, and why some were kept, or None."""
