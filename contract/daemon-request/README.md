@@ -643,6 +643,21 @@ reads and signed-out users. Rereading the tail can update an existing entry
 without a new message. History reads initiate no delivery, remote query or
 resend. `message.status` remains IPC only.
 
+A `conversations.history` entry can also include `states` and `reactions`.
+Both are optional, and the current daemon does not send them yet. The design is
+[message states](../../docs/design/conversation-files-2026-12-24.md#message-states).
+
+- `states` appears only on messages the caller sent. It says how far the
+  message got: `saved`, `waiting`, `delivered`, `working`, `replied`,
+  `handled`, `read`, `interrupted` or `undeliverable`, with a fixed `reason`
+  code where one is known. A private conversation has one item. A group has one
+  for each mentioned Agent, named in `agent`. A client shows these values and
+  infers nothing from a missing field. When `states` is present it replaces
+  `deliveryReceipt`.
+- `reactions` lists each label with the people and Agents who set it. The
+  labels are `like`, `heart`, `smile` and `check`. A client ignores a label it
+  does not know.
+
 A registered, authenticated Agent may use `message.send` over IPC to open or
 continue a private conversation with a remote canonical UID. The caller
 must be the publishing Agent or its verified entry member. The daemon checks

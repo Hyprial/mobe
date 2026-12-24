@@ -23,6 +23,7 @@
 import { MethodRefusedError, assertMethodAvailable, type MethodAccess } from '../../../client';
 import { createGeneratedClient, type GeneratedClient } from '../../../client/generated';
 import type { ConversationsHistoryResult, MessageQueryResult, MessageSendLookupParams } from '../../../client/generated/types';
+import type { MessageReaction, MessageState } from '../../../state/gui-view-model';
 
 export interface MessageReadRequest {
   request(method: string, params: Record<string, unknown>): Promise<unknown>;
@@ -94,6 +95,8 @@ export interface HistoryBlockMetadata {
   readonly published?: boolean;
   readonly publishedBy?: string;
   readonly publishedAtMs?: number;
+  readonly states?: readonly MessageState[];
+  readonly reactions?: readonly MessageReaction[];
 }
 
 export interface HistoryBlockInput {
@@ -103,6 +106,8 @@ export interface HistoryBlockInput {
   readonly published?: boolean;
   readonly publishedBy?: string;
   readonly publishedAtMs?: number;
+  readonly states?: readonly MessageState[];
+  readonly reactions?: readonly MessageReaction[];
 }
 
 export function historyBlockMetadata(entry: HistoryBlockInput): HistoryBlockMetadata {
@@ -113,6 +118,8 @@ export function historyBlockMetadata(entry: HistoryBlockInput): HistoryBlockMeta
     ...(typeof entry.published === 'boolean' ? { published: entry.published } : {}),
     ...(typeof entry.publishedBy === 'string' ? { publishedBy: entry.publishedBy } : {}),
     ...(typeof entry.publishedAtMs === 'number' ? { publishedAtMs: entry.publishedAtMs } : {}),
+    ...(entry.states ? { states: entry.states } : {}),
+    ...(entry.reactions ? { reactions: entry.reactions } : {}),
   };
 }
 
@@ -130,6 +137,14 @@ function validBlockFields(entry: Record<string, unknown>): boolean {
   if (entry.publishedBy !== undefined && !nonempty(entry.publishedBy)) return false;
   if (entry.publishedAtMs !== undefined && !nonNegativeInteger(entry.publishedAtMs)) return false;
   return true;
+}
+
+function validStateFields(entry: Record<string, unknown>): boolean {
+  const optionalText = (value: unknown) => value === undefined || nonempty(value);
+  const states = entry.states === undefined || (Array.isArray(entry.states) && entry.states.every(item =>
+    isObject(item) && nonempty(item.state) && optionalText(item.reason) && optionalText(item.agent)));
+  return states && (entry.reactions === undefined || (Array.isArray(entry.reactions) && entry.reactions.every(item =>
+    isObject(item) && nonempty(item.label) && Array.isArray(item.by) && item.by.every(nonempty))));
 }
 
 function validGroupEntryFields(entry: Record<string, unknown>): boolean {
@@ -180,6 +195,7 @@ async function readHistory(
         (entry.deliveryReceipt !== undefined && entry.deliveryReceipt !== 'delivered' && entry.deliveryReceipt !== 'expired') ||
         (entry.bodyOmitted !== undefined && !nonempty(entry.bodyOmitted)) ||
         !validBlockFields(entry) ||
+        !validStateFields(entry) ||
         !validGroupEntryFields(entry)) {
       throw new Error('历史消息格式不正确');
     }

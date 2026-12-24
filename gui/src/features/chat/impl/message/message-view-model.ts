@@ -19,7 +19,8 @@
  *   a@b stays text. References are found inside the text runs left between tokens.
  */
 import { isCanonicalUserUri } from '../../../../lib/user-address';
-import type { ConversationMessage } from '../../../../state/gui-view-model';
+import type { ConversationMessage, MessageReaction } from '../../../../state/gui-view-model';
+import { collapsedState, stateLines, type StateLineModel } from './message-state';
 import type { RecapBlockModel, RecapBlockOverlay } from './recap-model';
 
 export type TextSegment =
@@ -48,6 +49,9 @@ export interface MessageItemModel {
   readonly quote: QuoteModel | null;
   readonly delivery: DeliveryModel;
   readonly receipt?: 'delivered' | 'expired' | 'unconfirmed';
+  readonly states?: readonly StateLineModel[];
+  readonly reactions?: readonly MessageReaction[];
+  readonly readerId?: string;
   readonly bodyNotRecorded: boolean;
   readonly replyLabel: string;
   readonly recap?: RecapBlockModel;
@@ -232,13 +236,20 @@ function recapModelOf(
   };
 }
 
+/** Whether the reader's next message, with nothing of others between, shows the same quiet state. */
+function repeatsBelow(messages: readonly ConversationMessage[], index: number): boolean {
+  const state = collapsedState(messages[index]?.states);
+  const next = messages[index + 1];
+  return state !== null && next?.author === 'user' && deliveryOf(next) === null && collapsedState(next.states) === state;
+}
+
 /** The chat stream: time separators, event lines and message rows, in history order. */
 export function chatItems(messages: readonly ConversationMessage[], context: ChatItemsContext): readonly ChatItem[] {
   const items: ChatItem[] = [];
   const recapIds = new Set(messages.filter(row => row.blockKind === 'recap').map(row => row.id));
   let lastAtMs: number | null = null;
   let lastAuthor: string | null = null;
-  for (const message of messages) {
+  for (const [index, message] of messages.entries()) {
     const atMs = timeOf(message);
     if (atMs !== null && (lastAtMs === null || atMs - lastAtMs >= QUIET_MS)) {
       items.push({ kind: 'time', id: `time:${message.id}`, label: timeSeparatorLabel(atMs, context.now) });
@@ -274,8 +285,12 @@ export function chatItems(messages: readonly ConversationMessage[], context: Cha
         ...(quotedRecap ? { authorName: `${context.peerName} · Recap` } : {}) } : null,
       delivery,
       ...(mine && context.kind === 'direct' && isCanonicalUserUri(message.targetId)
-        && !message.bodyNotRecorded && !isRecap && !delivery
+        && !message.bodyNotRecorded && !isRecap && !delivery && !message.states
         ? { receipt: message.deliveryReceipt ?? 'unconfirmed' } : {}),
+      ...(mine && message.states && !delivery && !repeatsBelow(messages, index)
+        ? { states: stateLines(message.states, agent => context.resolveName?.(agent) ?? agent) } : {}),
+      ...(message.reactions ? { reactions: message.reactions } : {}),
+      ...(context.selfId ? { readerId: context.selfId } : {}),
       bodyNotRecorded: !recap && message.bodyNotRecorded === true,
       replyLabel: replyLabel(text),
       ...(recap ? { recap } : {}),

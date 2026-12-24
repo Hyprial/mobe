@@ -26,6 +26,9 @@ for ``["direct", "group"]`` was answered with the direct-only list and the
 group head of ``with-groups`` was unreachable; a request without ``kinds``
 still gets the first case.  A last case, ``groups-only``, answers
 ``kinds: ["group"]`` (the CLI's group list) with the group head alone.
+
+Message states (#2663): ``message-states`` has a conversation id of its own, so
+the mock answers it instead of the first page; no list case names it.
 """
 
 from __future__ import annotations
@@ -44,6 +47,7 @@ _OPERATOR = "user:alice"
 _AGENT = "agent:alice:node:worker"
 _CELL_ID = "c.conversationoneaaaaaaaaaaa"
 _LEGACY_ID = "conversation-1"
+_STATES_CELL_ID = "c.messagestatesaaaaaaaaaaaaa"
 _DEFAULT_CELL_ID = "c.defaultconversationaaaaaaa"
 _DEFAULT_LEGACY_ID = "dc.example-default-conversation"
 _MESSAGE_AT_MS = 1790000000000
@@ -256,6 +260,34 @@ CONVERSATION_EXAMPLES = (
                     }],
                     "nextCursor": None,
                     "legacyConversationId": "dc.private-conversation",
+                    "recordAvailable": True,
+                    "pageCompleteness": "complete",
+                },
+            ),
+            MethodExample(
+                name="message-states", kind="success",
+                description="an Agent answered one message, is working on the next, and was interrupted on another",
+                params={"from": _OPERATOR, "conversationId": _STATES_CELL_ID},
+                result={
+                    "ok": True,
+                    "conversationId": _STATES_CELL_ID,
+                    "entries": [
+                        {
+                            **_ENTRY,
+                            "messageId": f"state-message-{index}",
+                            "createdAtMs": _MESSAGE_AT_MS + index * 1000,
+                            "states": [state],
+                            **extra,
+                        }
+                        for index, (state, extra) in enumerate((
+                            ({"state": "replied"}, {"reactions": [{"label": "check", "by": ["a.exampleagentaaaaaaaaaaaaaa"]}]}),
+                            ({"state": "interrupted", "reason": "agent-stopped"}, {}),
+                            ({"state": "working"}, {}),
+                            ({"state": "delivered"}, {}),
+                        ))
+                    ],
+                    "nextCursor": None,
+                    "legacyConversationId": _LEGACY_ID,
                     "recordAvailable": True,
                     "pageCompleteness": "complete",
                 },

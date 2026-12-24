@@ -62,6 +62,18 @@ export interface MessageReplyReference {
   readonly excerpt: string;
 }
 
+/** Where a message of the reader is, as the daemon computed it; `agent` names whose state it is in a group. */
+export interface MessageState {
+  readonly state: string;
+  readonly reason?: string;
+  readonly agent?: string;
+}
+
+export interface MessageReaction {
+  readonly label: string;
+  readonly by: readonly string[];
+}
+
 export interface ConversationMessage {
   readonly id: string;
   readonly targetId: string;
@@ -71,6 +83,9 @@ export interface ConversationMessage {
   /** Absent for seeded fixture history; local sends use `not-sent`. */
   readonly delivery?: MessageDeliveryState;
   readonly deliveryReceipt?: 'delivered' | 'expired';
+  /** Absent until the daemon reports states; then `deliveryReceipt` is not used. */
+  readonly states?: readonly MessageState[];
+  readonly reactions?: readonly MessageReaction[];
   /** The conversation holds this message without its body; `text` is empty. */
   readonly bodyNotRecorded?: boolean;
   readonly authorId?: string;

@@ -256,6 +256,45 @@ _LIST_RESULT = {
 
 _JSON_VALUE = {"type": ["string", "number", "boolean", "null", "object", "array"]}
 
+_STATES = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {
+            "state": {"enum": [
+                "saved", "waiting", "delivered", "working", "replied", "handled",
+                "read", "interrupted", "undeliverable",
+            ]},
+            "reason": {"enum": [
+                "offline", "peer-upgrade", "roster-unreadable", "agent-stopped",
+                "agent-failed", "mobe-restarted", "no-agent", "not-member",
+            ]},
+            "agent": {**_STRING, "description": "Group entries only: the mentioned Agent whose state this is."},
+        },
+        "required": ["state"],
+        "additionalProperties": False,
+    },
+    "description": (
+        "Only on messages the caller sent: how far each one got, as the daemon computed it. "
+        "One item in a private conversation, one per mentioned Agent in a group. Omitted while "
+        "the daemon does not report states; nothing may be inferred from the omission."
+    ),
+}
+
+_REACTIONS = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {
+            "label": {**_STRING, "description": "like, heart, smile or check; readers keep and ignore others."},
+            "by": {"type": "array", "items": _STRING, "minItems": 1, "uniqueItems": True},
+        },
+        "required": ["label", "by"],
+        "additionalProperties": False,
+    },
+    "description": "Who set which reaction on this message. Omitted when there is none.",
+}
+
 _ENTRY = {
     "type": "object",
     "properties": {
@@ -316,6 +355,8 @@ _ENTRY = {
             "enum": ["delivered", "expired"],
             "description": "Local operator's sent human DM only. Device acknowledgement or TTL expiry. Omitted when unconfirmed.",
         },
+        "states": _STATES,
+        "reactions": _REACTIONS,
         **GROUP_ENTRY_PROPERTIES,
     },
     "required": [

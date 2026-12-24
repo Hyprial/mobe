@@ -14,6 +14,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '../../../../components/primitives';
 import { firstTaskReply, type TaskHintProps } from '../assistant/TaskHint';
 import { MessageRow } from './MessageRow';
+import type { OnReact } from './MessageReactions';
 import type { ChatItem } from './message-view-model';
 import type { RecapActions } from './recap-model';
 
@@ -32,6 +33,8 @@ export interface MessageListProps {
   readonly onLatestVisible?: () => void;
   readonly onOpenReference: (ref: string) => void;
   readonly onQuote?: (messageId: string) => void;
+  readonly onReact?: OnReact;
+  readonly onResend?: (messageId: string) => void;
   readonly focusMessageId?: string | null;
   readonly recapActions: RecapActions;
 }
@@ -43,7 +46,7 @@ function rowOf(root: HTMLElement | null, messageId: string): HTMLElement | undef
 }
 
 export function MessageList({
-  items, canLoadOlder, loadingOlder, historyNotice, onLoadOlder, onLatestVisible, onOpenReference, onQuote,
+  items, canLoadOlder, loadingOlder, historyNotice, onLoadOlder, onLatestVisible, onOpenReference, onQuote, onReact, onResend,
   focusMessageId, recapActions, assistantOwner, onCreateAssistant,
 }: MessageListProps) {
   const hint = assistantOwner && onCreateAssistant ? firstTaskReply(items) : null;
@@ -162,7 +165,7 @@ export function MessageList({
             <MessageRow key={item.id} item={item}
               hint={hint?.id === item.id && assistantOwner && onCreateAssistant
                 ? { owner: assistantOwner, create: onCreateAssistant, task: hint.task } : undefined} onOpenReference={onOpenReference} onQuote={onQuote}
-              onLocate={locate} highlighted={highlight === item.id} recapActions={recapActions} />
+              onReact={onReact} onResend={onResend} onLocate={locate} highlighted={highlight === item.id} recapActions={recapActions} />
           );
         })}
       </ol>

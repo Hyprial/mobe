@@ -9,11 +9,15 @@
  *   reply until the contract records one (P1-plan §1.8).
  * - (layer B) A mention is a green `@Name` token. A quoted message is a button 查看原消息 that asks the stream to
  *   find the original and highlight it; a highlighted row carries `chat-message--highlight`.
+ * - (#2663) The states and reactions come from the daemon; `onReact` and `onResend` are given only when it takes
+ *   them, and without them the row has neither control.
  */
+import { useState } from 'react';
 import { Avatar, defaultMobeLook } from '../../../../components/avatar';
 import { Button, Icon, TruncatedText } from '../../../../components/primitives';
 import type { MessageItemModel, TextSegment } from './message-view-model';
 import { TaskHint, type TaskHintProps } from '../assistant/TaskHint';
+import { ReactionChips, ReactionPicker, useLongPress, type OnReact } from './MessageReactions';
 import { RecapCard } from './RecapCard';
 import type { RecapActions } from './recap-model';
 
@@ -40,11 +44,16 @@ export interface MessageRowProps {
   readonly onOpenReference: (ref: string) => void;
   readonly onQuote?: (messageId: string) => void;
   readonly onLocate?: (messageId: string) => void;
+  readonly onReact?: OnReact;
+  readonly onResend?: (messageId: string) => void;
   readonly highlighted?: boolean;
   readonly recapActions: RecapActions;
 }
 
-export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, highlighted, recapActions }: MessageRowProps) {
+export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, onReact, onResend, highlighted, recapActions }: MessageRowProps) {
+  const [picking, setPicking] = useState(false);
+  const reactable = onReact !== undefined && !item.recap && !item.delivery;
+  const longPress = useLongPress(reactable ? () => setPicking(true) : undefined);
   const mine = item.author === 'me';
   const inlineMentions = new Set(item.segments.flatMap(segment => segment.kind === 'mention' ? [segment.name] : []));
   const additionalMentions = [...new Set(item.mentions)].filter(name => name && !inlineMentions.has(name));
@@ -80,7 +89,7 @@ export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, hig
             {renderText(item.segments, onOpenReference)}
           </RecapCard>
         ) : (
-          <div className="chat-message__bubble">
+          <div className={`chat-message__bubble${reactable ? ' chat-message__bubble--reactable' : ''}`} {...longPress}>
             {item.bodyNotRecorded
               ? <span className="chat-message__missing">这条消息没有保存正文。</span>
               : renderText(item.segments, onOpenReference)}
@@ -90,9 +99,20 @@ export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, hig
           </div>
         )}
         {hint && <TaskHint key={hint.owner} {...hint} />}
-        {(item.delivery || item.receipt || onQuote) && (
+        {item.reactions && !item.recap && (
+          <ReactionChips messageId={item.id} reactions={item.reactions} readerId={item.readerId} onReact={onReact} />
+        )}
+        {(item.delivery || item.receipt || item.states?.length || reactable || onQuote) && (
           <div className="chat-message__meta">
             {item.receipt && <span className="chat-message__receipt">{RECEIPT_COPY[item.receipt]}</span>}
+            {item.states?.map(line => (
+              <span key={line.text} className={`chat-message__state chat-message__state--${line.tone}`}>
+                {line.text}
+                {line.resend && onResend && (
+                  <Button variant="text" size="sm" className="chat-message__resend" onClick={() => onResend(item.id)}>重新发送</Button>
+                )}
+              </span>
+            ))}
             {item.delivery && (
               <span className={`chat-message__delivery chat-message__delivery--${item.delivery}`}
                 role={item.delivery === 'failed' ? 'alert' : 'status'}>
@@ -104,6 +124,10 @@ export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, hig
                 leadingIcon={<Icon name="reply" size="sm" />} onClick={() => onQuote(item.id)}>
                 回复
               </Button>
+            )}
+            {reactable && onReact && (
+              <ReactionPicker text={item.text} open={picking} onOpenChange={setPicking}
+                onPick={label => onReact(item.id, label, true)} />
             )}
           </div>
         )}

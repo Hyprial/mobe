@@ -112,6 +112,8 @@ function Body({ model, actions, mainAgent }: ChatViewProps) {
           onLatestVisible={actions.onLatestVisible}
           onOpenReference={actions.onOpenReference}
           onQuote={actions.onQuote}
+          onReact={actions.onReact}
+          onResend={actions.onResend}
           focusMessageId={model.focusMessageId}
           recapActions={actions}
         />

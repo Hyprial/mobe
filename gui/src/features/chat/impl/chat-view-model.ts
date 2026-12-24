@@ -111,6 +111,10 @@ export interface ChatActions extends RecapActions {
   readonly onAbandonUnknown?: () => void;
   readonly onDismissUnknown?: () => void;
   readonly onQuote?: (messageId: string) => void;
+  /** Given only when the daemon serves message.mark; without it no reaction control is drawn. */
+  readonly onReact?: (messageId: string, label: string, on: boolean) => void;
+  /** Sends the text of an interrupted message again as a new message that answers it. */
+  readonly onResend?: (messageId: string) => void;
   readonly onCancelQuote?: () => void;
   readonly onMentionsNeeded?: () => void;
   readonly onMention?: (memberId: string) => void;
