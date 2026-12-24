@@ -469,7 +469,8 @@ class _IpcServerMixin(PageServingMixin):
             with self._ipc_clients_lock:
                 if self._ipc_closing or self.stop_event.is_set():
                     return
-            request_id, method = self._ipc_request_metadata(line)
+            request_id, method, decoded = self._ipc_request_metadata(line)
+            page = page_request(decoded)
             with self._ipc_clients_lock:
                 state = self._ipc_client_states.get(connection)
                 if state is not None:
@@ -478,7 +479,7 @@ class _IpcServerMixin(PageServingMixin):
                     peer_pid = state.peer_pid
                 else:
                     peer_pid = None
-            if method == SUBSCRIPTION_METHOD:
+            if method == SUBSCRIPTION_METHOD and page is None:
                 stream_peer = state.subscription_peer if state is not None else None
                 self._serve_subscription(connection, line, stream_peer, pipelined=bool(remaining))
                 return
@@ -496,7 +497,6 @@ class _IpcServerMixin(PageServingMixin):
                     poll_interval=_IPC_CLIENT_POLL_INTERVAL, should_stop=response_stopped,
                 )
 
-            page = page_request(line)
             if page is not None:
                 self._serve_page(connection, line, page, state, send)
                 return

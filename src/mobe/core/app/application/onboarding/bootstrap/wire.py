@@ -490,10 +490,11 @@ class BootstrapWireHost(PageBootstrapMixin):
                     if frame is None:
                         return
                     line, _, remaining = frame.partition(b"\n")
-                    if ipc_request_metadata(line)[1] == SUBSCRIPTION_METHOD:
+                    _id, method, decoded = ipc_request_metadata(line)
+                    page = page_request(decoded)
+                    if method == SUBSCRIPTION_METHOD and page is None:
                         self._serve_subscription(connection, line, admitted_peer, pipelined=bool(remaining))
                         return
-                    page = page_request(line)
                     if page is None:
                         reply = self._respond(line, peer=admitted_peer)
                     else:

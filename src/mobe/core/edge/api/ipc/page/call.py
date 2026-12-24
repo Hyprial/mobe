@@ -100,13 +100,15 @@ def _page_methods(
 
     ``settling`` says that some method becomes ready without anybody doing anything, so the
     window asks again only then; the state alone also covers methods that need a sign-in or
-    never become ready in this phase.  A ``problem`` ends that: nothing will settle by itself.
+    never become ready in this phase.  A stream is listed and not callable: this entry has no
+    stream yet.  A ``problem`` ends that: nothing will settle by itself.
     """
 
     entries = [
         {
-            "name": method.name, "callable": method.ready, "state": method.state, "mutates": method.mutates,
-            "reason": method.reason, "timeoutSeconds": method.timeout_seconds,
+            "name": method.name, "callable": method.ready and method.mode == "unary", "state": method.state,
+            "mutates": method.mutates, "timeoutSeconds": method.timeout_seconds,
+            "reason": method.reason or (None if method.mode == "unary" else "PAGE_STREAM_UNAVAILABLE"),
             **({"mode": method.mode} if method.mode != "unary" else {}),
         }
         for _name, method in sorted(methods.items())
