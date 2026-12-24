@@ -497,6 +497,11 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   `member.terminal.new_conversation` 记下旧编号。Pi 的会话属于另一个目录时也算没有找到。会话目录读不了，或同一编号有
   两个文件时，不新开也不接续，启动失败并说明原因。agy 不报会话编号，只能比对它自己目录里的记录。
   显式 `--resume` 从不新开。
+  同一个 Pi 会话同时只能由一个成员打开：另一个成员的终端还开着它时，`--resume` 该会话返回 `MODEL_SESSION_BUSY` 并写明
+  是哪个成员；不带 `--resume` 手动启动则新开会话。后台恢复或新消息引起的启动被拒绝时，`agent list` 的 `sessionInUse`
+  与日志 `member.terminal.session_in_use` 写明双方。那个成员停止或程序结束后就能再打开。
+  授权给 Agent 的服务密钥不进终端，启动结果与 `agent list` 的 `withheldServices` 写出条目名；授权的模型密钥在没有选
+  Magpie 模型时拒绝启动（`INTERACTIVE_KEY_CONNECTION_UNSUPPORTED`）。
   要显式新会话请先 stop 掉旧规格再 start。id 取自 start/transfer 返回的 `sessionRef`,或 transcript 文件名
   (claude `~/.claude/projects/<编码cwd>/<id>.jsonl`)。要么续上那个会话,要么拒绝,⛔ 不会悄悄换新会话:
   找不到 transcript ⇒ `RESUME_SESSION_NOT_FOUND`(什么都不起);起了却没续上 ⇒ `STRICT_RESUME_FAILED`(worker 已停)。

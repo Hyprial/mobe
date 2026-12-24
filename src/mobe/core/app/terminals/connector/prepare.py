@@ -16,7 +16,7 @@ from pathlib import Path
 
 from mobe.core.app.plugins import claude_plan, load_manifest, materialize_claude_skill_plugin, pi_plan
 from mobe.core.edge.adapters.harness.claude.interface import prepare_claude_terminal
-from mobe.core.edge.adapters.harness.pi.interface import prepare_pi_terminal, require_supported_version
+from mobe.core.edge.adapters.harness.pi.interface import packaged_version, prepare_pi_terminal, require_supported_version
 from mobe.core.edge.adapters.provider.magpie.interface import read_tool_version
 from mobe.core.runtime.ports.interface import MOBE_MESSAGE_TOOLS, binding_directory
 from mobe.kernel import DaemonRequestError, ipc_errors, secure_private_directory, write_private_file_atomic
@@ -77,7 +77,8 @@ def prepare_launch(spec, *, key, channel, context, environment, cwd, session_ref
             start_text=start_text,
         )
         program = Path(launch.argv[0])
-        version = read_tool_version(str(program), {**environment, **launch.environment})
+        version = packaged_version(program) or read_tool_version(
+            str(program), {**environment, **launch.environment})
         if version is not None:
             require_supported_version(program, version)
         elif log is not None:

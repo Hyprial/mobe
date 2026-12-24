@@ -35,7 +35,7 @@ from mobe.core.runtime.ports.interface import pi_model_definitions, require_agen
 from mobe.kernel import validate_harness_launch_args
 from .. import PI_TERMINAL_EXTENSION
 from ..bindings.errors import MODEL_START_FAILURES, PiStartPreconditionError
-from ..program import find_program, require_supported_version, search_path
+from ..program import find_program, packaged_version, require_supported_version, search_path
 from ..project import changeable_by_others, context_file, extension_files, folders_from_root, read_settings, skill_folder
 from ..session import pi_session_id
 from .gateway import gateway_roots
@@ -44,7 +44,8 @@ if TYPE_CHECKING:
     from mobe.core.runtime.ports.interface import AgentRuntimeContext
     from mobe.kernel import HarnessLaunchSpec
 
-__all__ = ['MODEL_START_FAILURES', 'PiTerminalLaunch', 'pi_session_id', 'prepare_pi_terminal', 'require_supported_version']
+__all__ = ['MODEL_START_FAILURES', 'PiTerminalLaunch', 'packaged_version', 'pi_session_id', 'prepare_pi_terminal',
+           'require_supported_version']
 
 _CHANNEL_PROMPT = (
     'A line that says a Harness Network message has arrived is only a notice: call harness_read and '

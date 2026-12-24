@@ -2,7 +2,7 @@
 
 Decision record (hc-only, #2473, 2026-12-25):
 - mobe starts the ``pi`` program itself, so any kind of installation works. Its npm
-  package is looked at only to find the Node.js beside it and the update command.
+  package is looked at only for its version, the Node.js beside it and the update command.
 - An npm installation starts with ``env node``. A version manager such as nvm keeps
   Node.js in the folder of ``pi`` itself, and the PATH of a daemon may not name that
   folder; it is added behind the PATH when the PATH holds no Node.js. The installer
@@ -11,15 +11,18 @@ Decision record (hc-only, #2473, 2026-12-25):
 - 0.99.0 is the lowest version. It is the first one whose ``--no-extensions`` also
   stops the built-in extensions, and that saves a session at its first message. All
   flags of the start exist since 0.79.0. An older Pi ends with "Unknown option" that
-  only its terminal shows, so the version is judged before the start. A version that
-  cannot be read stops nothing.
+  only its terminal shows, so the version is judged before the start. It is read from
+  the package; the program is asked only when there is none, because a restore of many
+  Agents would ask it again and again. A version that cannot be read stops nothing.
 - Only a Windows path has a drive, so the drive of the program's own path decides
   between the two official installers.
 """
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import shlex
 import shutil
 from collections.abc import Mapping
@@ -53,6 +56,19 @@ def _package_root(program: Path) -> Path | None:
         return find_npm_package_root(program, _PACKAGE)
     except (OSError, ValueError):
         return None
+
+
+def packaged_version(program: Path) -> str | None:
+    """The version in the npm package of *program*, without starting it."""
+    root = _package_root(program)
+    if root is None:
+        return None
+    try:
+        found = json.loads((root / 'package.json').read_text(encoding='utf-8')).get('version')
+    except (OSError, ValueError):
+        return None
+    number = re.match(r'\d+\.\d+\.\d+', found) if isinstance(found, str) else None
+    return number[0] if number else None
 
 
 def search_path(program: Path, path: str) -> str:
