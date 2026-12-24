@@ -83,7 +83,7 @@ def shelve_member_launch(app, row, token, *, launch_binding=None):
 
 def restore_member(app, state, row):
     if row.headless or row.harness not in {"claude", "pi", "codex", "agy"}:
-        return not row.headless or restorable(app, row)
+        return True
     agent = app.agents.get(row.name)
     token = launch_resource_token(state, row)
     if agent is None or not token:
@@ -116,7 +116,7 @@ def member_may_run(app, spec):
                 and (row.get("running") or row.get("starting"))):
             return True
     agent = app.agents.get(spec.name)
-    if spec.headless or agent is None:
+    if agent is None:
         return False
     try:
         snapshot = member_supervisor(app).member_snapshot(MemberTerminalKey(agent.agent_id, member, "tui"))

@@ -42,7 +42,7 @@
  *   新创建页只传名字与工作目录（空 cell），省略的键不发送；旧调用方照旧传入。
  */
 
-import { missingProgramText, SEE_REASON_TEXT, TERMINAL_KEY_TEXT, TERMINAL_PROVIDER_TEXT } from './missing-program';
+import { missingProgramText, seeReasonText, terminalKeyText, terminalProviderText } from './missing-program';
 import { secretProviderActions } from './secret-keys';
 import { callAgentMethod, withPresentHandlers, type AgentsClient } from './client';
 import type {
@@ -466,12 +466,12 @@ function startupFailureText(failure: { code?: unknown; message?: unknown }, harn
   if (failure.code === 'HARNESS_BINARY_MISSING') {
     return missingProgramText(/^(\S+) was not found\.$/.exec(String(failure.message ?? ''))?.[1] ?? harness);
   }
-  if (failure.code === 'INTERACTIVE_KEY_CONNECTION_UNSUPPORTED') return TERMINAL_KEY_TEXT;
-  if (failure.code === 'INTERACTIVE_PROVIDER_UNSUPPORTED') return TERMINAL_PROVIDER_TEXT;
+  if (failure.code === 'INTERACTIVE_KEY_CONNECTION_UNSUPPORTED') return terminalKeyText();
+  if (failure.code === 'INTERACTIVE_PROVIDER_UNSUPPORTED') return terminalProviderText();
   const message = String(failure.message ?? '');
   return message.includes('configured Pi model')
     ? '启动失败：未找到所选模型，请修改模型配置后重新启动。'
-    : `启动失败。${SEE_REASON_TEXT}`;
+    : `启动失败。${seeReasonText()}`;
 }
 
 function activityHintNumber(hints: unknown, key: string): number | null {

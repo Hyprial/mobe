@@ -34,8 +34,7 @@ from tests.daemon.ipc.contracts.agent.inventory.handover_window.test_message_sta
 from tests.daemon.ipc.contracts.agent.inventory.handover_window.test_shelve_release_window import (
     interactive_member as interactive_member,
 )
-from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
-from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 from tests.daemon.harnesses.actors.authority.support import _Process, _wait_for
 from tests.daemon.harnesses.interactive.claude_connector.test_production import Supervisor
 from tests.identity.agents.registry.entity.support import (
@@ -105,7 +104,7 @@ def test_a_configured_claude_program_is_enough_without_one_on_path(app, interact
     _which_without(monkeypatch, "claude")
     monkeypatch.setenv("MOBE_CLAUDE_EXECUTABLE", "/fake/configured/claude-build")
     app.agents.create("other")
-    app.handle("agent.start", {"name": "other", "harness": "claude", "mode": "interactive", "cwd": str(tmp_path)})
+    app.handle("agent.start", {"name": "other", "harness": "claude", "cwd": str(tmp_path)})
     assert supervisor.launches[-1][0][0].endswith("/configured/claude-build")
 
 
@@ -117,7 +116,7 @@ def test_a_keyed_agent_gets_the_same_code_on_every_path(app, interactive_member,
     expected = ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED
     if path == "by-hand":
         with pytest.raises(DaemonRequestError) as refused:
-            app.handle("agent.start", {"name": "worker", "harness": "claude", "mode": "interactive"})
+            app.handle("agent.start", {"name": "worker", "harness": "claude"})
         assert refused.value.code == expected
     else:
         if path == "message":
@@ -142,11 +141,27 @@ def test_the_provider_refusal_reaches_a_caller_under_its_own_code(app, interacti
 
     monkeypatch.setattr(agent_start, "check_member", refuse)
     with pytest.raises(DaemonRequestError) as refused:
-        app.handle("agent.start", {"name": "worker", "harness": "claude", "mode": "interactive"})
+        app.handle("agent.start", {"name": "worker", "harness": "claude"})
     assert refused.value.code == ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED
     assert any(item.code == ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED
                for value in vars(catalog).values() if isinstance(value, tuple)
                for item in value if hasattr(item, "code"))
+
+
+def test_a_stored_path_that_is_gone_starts_the_program_found_on_path(app, lifecycle_host, pinned_binary, tmp_path):
+    launched = []
+
+    def launch(spec):
+        launched.append(spec)
+        return _Process()
+
+    agent = app.agents.create("worker")
+    app.desired_state.upsert_harness(HarnessLaunchSpec(
+        "claude", agent.actor, False, cwd=str(tmp_path), command=(str(tmp_path / "gone" / "claude"),), status="stopped"))
+    lifecycle_host(launch)
+    started = app.handle("agent.start", {"name": agent.actor, "harness": "claude"})
+    assert started["running"] is True, started
+    assert launched[0].command != (str(tmp_path / "gone" / "claude"),)
 
 
 def test_only_a_new_message_starts_a_wake_that_missed_its_program_again(app, lifecycle_host, pinned_binary, monkeypatch):
@@ -158,11 +173,12 @@ def test_only_a_new_message_starts_a_wake_that_missed_its_program_again(app, lif
 
     app.agents.create("worker")
     assert app.agents.record_activity("worker") is True
-    app.desired_state.upsert_harness(HarnessLaunchSpec(harness="codex", name="worker", headless=True))
+    app.desired_state.upsert_harness(HarnessLaunchSpec(harness="codex", name="worker", headless=False))
     lifecycle_host(launch)
     app._pac_graph_authority = SimpleNamespace(restore_facts=lambda _: PacRestoreFacts(), close=lambda *_: True)
     later = int(time.time() * 1000) + 17 * HOUR_MS
     app._restore_now_ms = lambda: later
+    monkeypatch.setattr(members, "restore_member", lambda *_: True)
     app._restore_harnesses()
     assert app.agents.projection("worker").restore_disposition is not None
 
@@ -180,7 +196,7 @@ def test_the_row_never_names_the_program_of_another_member(app, interactive_memb
     from mobe.core.app.lifecycle.program_check import record_refused_start
 
     stored, = app.desired_state.load().harnesses
-    other = HarnessLaunchSpec(harness="codex", name="worker", headless=True, member="review", cwd=stored.cwd)
+    other = HarnessLaunchSpec(harness="codex", name="worker", headless=False, member="review", cwd=stored.cwd)
     app.desired_state.upsert_harness(other)
     before = _journal_rows(app)
     record_refused_start(app, other, DaemonRequestError(ipc_errors.HARNESS_BINARY_MISSING, "codex was not found."))
@@ -202,9 +218,7 @@ def cell_terminal(tmp_path, monkeypatch, managed_lifecycle):
                                     mobe_home=app.mobe_home, state_dir=app.state_dir)
 
     launcher = HarnessLauncher(interactive_connectors={"claude": connector}, worker_channel_factory=channel,
-                               actor_host_fallback=standalone_actor_host_registry,
-                               python_delivery_gate=python_worker_delivery_gate,
-                               recorded_codex_versions=recorded_codex_versions)
+                               python_delivery_gate=python_worker_delivery_gate)
     with managed_lifecycle(app, launcher.start, automatic_restore_allowed=connector.automatic_restore_allowed):
         try:
             yield app, supervisor
@@ -228,7 +242,7 @@ def test_added_entry_shows_why(cell_terminal, monkeypatch):
         row, = [item for item in app.handle("agent.list", {})["agents"] if item["actor"] == "worker"]
         return row
 
-    app.handle("agent.start", {"name": "worker", "member": "harness", "harness": "claude", "mode": "interactive"})
+    app.handle("agent.start", {"name": "worker", "member": "harness", "harness": "claude"})
     print("AGENT", {key: listed().get(key) for key in ("preferredHarness", "lastHarness", "cwd", "model", "provider")})
     stored, = app.desired_state.load().harnesses
     print("ROW", stored.member, stored.cwd, stored.status)

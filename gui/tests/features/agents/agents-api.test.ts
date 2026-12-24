@@ -913,7 +913,7 @@ it('projects a current startup refusal without inventing a stopped process', asy
 
 it.each([
   ['HARNESS_BINARY_MISSING', '没找到 pi，请先安装'],
-  ['A_CODE_FROM_A_NEWER_DAEMON', '启动失败。在命令行运行 mobe agent start'],
+  ['A_CODE_FROM_A_NEWER_DAEMON', '启动失败。在 Agent 页面打开「启用」开关'],
   ['INTERACTIVE_KEY_CONNECTION_UNSUPPORTED', '带有服务秘钥的，还要先撤掉'],
   ['INTERACTIVE_PROVIDER_UNSUPPORTED', '用不了指定的模型供应商'],
 ])('reads the startup failure code %s', async (code, words) => {
@@ -932,7 +932,7 @@ it('a missing runtime is named from the harness asked for, not from the replaced
   document.body.append(link);
   const { text } = startFailureMessage(new AgentRequestError(
     'HARNESS_BINARY_MISSING', 'the daemon refused the request', 'dispatched', null, true,
-  ), 'codex');
+  ), { harness: 'codex' });
   link.remove();
   expect(text).toContain('没找到 codex，请先安装：https://example.invalid/codex');
 });
@@ -944,4 +944,14 @@ it('names the program of the refused member when the Agent has no preferred or l
   }]);
   const [row] = await createAgentsApi(port).list();
   expect(row.startupFailure?.message).toContain('没找到 codex，');
+});
+
+it.each([
+  [{ harness: 'claude', name: 'worker' }, 'mobe agent start claude --name worker，'],
+  [{ harness: 'codex', name: 'worker', member: 'review' }, 'mobe agent start codex --name worker --member review，'],
+  [{ harness: 'pi', name: "老王's bot" }, "mobe agent start pi --name '老王'\\''s bot'，"],
+  [{}, 'mobe agent start 程序 --name 名字，'],
+])('writes the command for a start by hand from %o', (target, command) => {
+  const failure = new AgentRequestError('INTERACTIVE_KEY_CONNECTION_UNSUPPORTED', 'refused', 'dispatched');
+  expect(startFailureMessage(failure, target).text).toContain(command);
 });

@@ -119,7 +119,8 @@ export function useFirstStart(input: AgentEditControllerInput, state: Editing, a
           accepted = (await start(id, launch.options)).accepted;
         } catch (error) {
           const failure = toAgentRequestError(error);
-          if (failure.dispatch !== 'unknown' && !UNSETTLED.has(failure.code)) return failed(startFailureMessage(failure, launch.options.harness).text);
+          if (failure.dispatch !== 'unknown' && !UNSETTLED.has(failure.code)) return failed(startFailureMessage(failure,
+            { harness: launch.options.harness, name: before.actor, member: launch.options.member }).text);
         }
         if (!active()) return;
         report({ state: 'starting', message: '正在核对运行状态…' });
