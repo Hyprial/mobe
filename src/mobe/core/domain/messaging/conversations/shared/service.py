@@ -16,17 +16,19 @@
 # - Writes run one at a time (``_write``): the check of the operation, the number
 #   of a message, the save and the record are one step.  The lock is held while
 #   the store writes, and the store returns only after its notifications ran.
-#   A watch callback may therefore read but not write; trying is an error at
-#   once instead of a wait that never ends.
-# - The next number of a message is taken from the file: the index is compared
-#   with it before the first write of a process.  From then on the last number
-#   saved is remembered, so a failed index does not stop writing; it moves only
-#   when a write is saved, so a failed one leaves no gap.
+#   A watch callback may run on the store's thread or on the caller's thread and
+#   may read; writing directly raises ``RuntimeError``, and handing a write to
+#   another thread is fine only without waiting for it (waiting deadlocks).
+# - Before the first write of a process, all conversations are compared with the
+#   index so a lost index still rejects an operation ID reused in another
+#   conversation and the next number of a message comes from the file.  From
+#   then on the last number saved is remembered, so a failed index does not
+#   stop writing; it moves only when a write is saved, so a failed one leaves
+#   no gap.
 # - New content is told to watchers only after its arrival is recorded on disk
-#   (``index``).  When recording fails, the next comparison records it and tells
-#   them then.  Whoever records an entry tells of it, so each is told once; a
-#   mark that is set again has its entry already and is told from the store's
-#   own notice.
+#   (``index``).  When recording fails, the next comparison records it (and
+#   adopts any new operations of existing marks) and tells them then.  Whoever
+#   records an entry or a new mark operation tells of it, so each is told once.
 # - An Agent address names a device.  Only the reader at that address has the
 #   message to handle; the same Agent elsewhere just stores the conversation.
 # - Transitional: a conversation may also be named by its old ``c.`` id, which
@@ -141,6 +143,7 @@ class Conversations:
         self._numbers: dict[str, int] = {}
         self._changes: dict[str, int] = {}
         self._compared: dict[str, int] = {}
+        self._compared_all = False
         self._ends: dict[str, frozenset[str]] = {}
         self._links: set[tuple[str, str, str]] = set()
         self._watches: dict[Watch, Callable[[str], None]] = {}
@@ -297,9 +300,11 @@ class Conversations:
     def watch(self, callback: Callable[[str], None]) -> Watch:
         """Call back with the conversation ID after each recorded change.
 
-        The callback runs on the store's thread and must return quickly.  It may
-        read; it must not write or wait for a write, which raises RuntimeError.
-        A callback that fails is logged and does not stop the others.
+        The callback may run on the store's thread or on the caller's thread and
+        must return quickly.  It may read; writing directly raises RuntimeError.
+        It may hand a write to another thread, but must not wait for that write
+        to finish, which deadlocks.  A callback that fails is logged and does
+        not stop the others.
         """
 
         with storage_failures():
@@ -440,8 +445,13 @@ class Conversations:
             raise InvalidContent("the operation ID was used for other content")
         fields = {**fields, "by": by, "at": self._after(last)}
         if fields["kind"] == stored.MESSAGE:
-            writer = stored.token("writer", self._device, name)
-            fields.update(writer=writer, n=self._last_number(name, writer) + 1)
+            fields["writer"] = stored.token("writer", self._device, name)
+        if (there := self._entries(name, (key,)).get(key)) is not None:
+            if not stored.same_content(there.fields, fields):
+                raise InvalidContent("the operation ID was used for other content")
+            return Written(key, name)
+        if fields["kind"] == stored.MESSAGE:
+            fields["n"] = self._last_number(name, fields["writer"]) + 1
         if self._put(name, key, fields) and fields["kind"] == stored.MESSAGE:
             self._numbers[name] = fields["n"]
         return Written(key, name)
@@ -507,6 +517,10 @@ class Conversations:
         if getattr(self._telling, "depth", 0):
             raise RuntimeError("a watch callback must not write to a conversation")
         with self._write, storage_failures():
+            if not self._compared_all:
+                for each in self._files.names():
+                    self._compare(each)
+                self._compared_all = True
             yield
 
     def _compare(self, name: str) -> bool:
@@ -517,12 +531,20 @@ class Conversations:
             return True
         keys = self._files.keys(name)
         added: list[str] = []
-        if missing := self._index.missing(name, keys):
+        missing = self._index.missing(name, keys)
+        if missing:
             added = self._index.add(name, self._entries(name, missing).values())
+        missing_set = set(missing)
+        marks = [key for key in keys if key.startswith(f"{stored.MARK}.") and key not in missing_set]
+        adopted = False
+        if marks:
+            for entry in self._entries(name, marks).values():
+                if entry.kind == stored.MARK and self._index.adopt(entry):
+                    adopted = True
         self._link(name, self._index.ends(name))
         if keys:
             self._compared[name] = change
-        if added:
+        if added or adopted:
             self._tell(name)
         return bool(keys)
 
@@ -549,12 +571,8 @@ class Conversations:
             if keys is None:
                 self._stale(name)
                 self._compare(name)
-            else:
-                values = self._files.read(name, keys)
-                if self._arrived(name, values) or any(
-                    stored.decode(key, raw).kind == stored.MARK for key, raw in values.items()
-                ):
-                    self._tell(name)
+            elif self._arrived(name, self._files.read(name, keys)):
+                self._tell(name)
         except Exception:
             self._stale(name)
 

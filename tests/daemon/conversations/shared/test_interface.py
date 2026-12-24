@@ -122,6 +122,19 @@ def test_operations_hold_without_the_local_index(device) -> None:
     assert texts(device.talk.history(ANN, BOB)) == ["hello"]
 
 
+def test_an_operation_cannot_be_reused_in_another_conversation_after_losing_the_index(device) -> None:
+    sent = device.talk.send(ANN, BOB, "hello", operation="send")
+    device.talk.mark(ANN, sent.id, "like", operation="marked")
+    device.lose_index()
+    device.restart()
+    with pytest.raises(InvalidContent):
+        device.talk.send(ANN, HELPER, "hello", operation="send")
+    with pytest.raises(InvalidContent):
+        device.talk.send(ANN, HELPER, "hello", operation="marked")
+    with pytest.raises(NotFound):
+        device.talk.history(ANN, HELPER)
+
+
 @pytest.mark.parametrize("lost", [False, True])
 def test_a_repeated_mark_does_not_undo_a_later_one(device, lost) -> None:
     sent = device.talk.send(ANN, BOB, "hello", operation="1")
@@ -446,3 +459,26 @@ def test_saved_stays_saved_when_the_index_fails(device, monkeypatch) -> None:
     monkeypatch.undo()
     assert texts(device.talk.updates(BOB)) == ["hello", "more", "again"]
     assert told == [["hello", "more", "again"]]
+
+
+def test_a_second_mark_recovers_after_the_index_fails(device, monkeypatch) -> None:
+    sent = device.talk.send(ANN, BOB, "hello", operation="1")
+    device.talk.mark(BOB, sent.id, "like", True, operation="m1")
+    told: list[str] = []
+    device.talk.watch(told.append)
+
+    def fail(*arguments):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(ArrivalIndex, "add", fail)
+        assert device.talk.mark(BOB, sent.id, "like", False, operation="m2").state == "saved"
+        assert told == []
+    assert device.talk.find(BOB, "m2").message.id == sent.id
+    assert told == [sent.conversation]
+    with pytest.raises(InvalidContent):
+        device.talk.send(BOB, HELPER, "other", operation="m2")
+    with pytest.raises(InvalidContent):
+        device.talk.mark(BOB, sent.id, "like", True, operation="m2")
+    assert device.talk.find(BOB, "m2").message.marks == ()
+    assert told == [sent.conversation]

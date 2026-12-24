@@ -95,7 +95,7 @@ class ArrivalIndex:
         return [key for key in keys if key not in known]
 
     def add(self, file: str, entries: Iterable[Entry]) -> list[str]:
-        """Give each entry not seen before the next place; return the keys that got one.
+        """Give each entry not seen before the next place; return the keys with new entries or mark operations.
 
         Entries found at the same moment take their places by message time.  The
         operations a mark carries are recorded with it.
@@ -117,22 +117,29 @@ class ArrivalIndex:
                         entry.fields["writer"] if message else None, entry.fields["n"] if message else None,
                     ),
                 )
-                if found.rowcount == 1:
-                    added.append(entry.key)
+                new = found.rowcount == 1
                 if entry.kind == MARK:
-                    self._adopt(db, entry)
+                    new = self._adopt(db, entry) or new
+                if new:
+                    added.append(entry.key)
         return added
 
-    def adopt(self, mark: Entry) -> None:
-        """Record the operations a mark in the file was set with."""
+    def adopt(self, mark: Entry) -> bool:
+        """Record the operations a mark in the file was set with; True when any were new."""
 
         with self._transaction() as db:
-            self._adopt(db, mark)
+            return self._adopt(db, mark)
 
-    def _adopt(self, db: sqlite3.Connection, mark: Entry) -> None:
+    def _adopt(self, db: sqlite3.Connection, mark: Entry) -> bool:
+        added = False
         for item in mark.fields["operations"]:
             operation, _, content = item.partition(".")
-            db.execute("INSERT OR IGNORE INTO operations VALUES (?, ?, ?)", (operation, content, mark.target))
+            found = db.execute(
+                "INSERT INTO operations VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING",
+                (operation, content, mark.target),
+            )
+            added = added or found.rowcount == 1
+        return added
 
     def last_number(self, file: str, writer: str) -> int:
         """The highest number this writer gave a message of the file, or 0."""

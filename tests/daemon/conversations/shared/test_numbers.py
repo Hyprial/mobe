@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import json
 import threading
 
 import pytest
 
-from mobe.core.domain.messaging.conversations.interface import OutcomeUnknown, Unavailable
+from mobe.core.domain.messaging.conversations.interface import (
+    InvalidContent,
+    OutcomeUnknown,
+    Unavailable,
+    open_conversations,
+)
 from mobe.core.domain.messaging.conversations.shared.index import ArrivalIndex
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
-from tests.daemon.conversations.shared.shared_support import ANN, BOB, HELPER, Device
+from tests.daemon.conversations.shared.shared_support import ANN, BOB, HELPER, Device, Placement
+from tests.daemon.orgfs.coordinator.support import Node
 
 
 @pytest.fixture
@@ -141,3 +148,45 @@ def test_two_readers_that_find_the_same_message_tell_of_it_once(devices, monkeyp
     [thread.start() for thread in threads]
     [thread.join(30) for thread in threads]
     assert len(told) == 1
+
+
+def test_a_repeated_send_after_switching_home_space_keeps_its_number(tmp_path) -> None:
+    node = Node("user:mac", "mac")
+    try:
+        lower, higher = sorted(node.fs.create_space(name).space_id for name in ("home-a", "home-b"))
+        spaces = [higher]
+
+        class Homes(Placement):
+            def read_spaces(self, fs, authority):
+                return tuple(spaces)
+
+            def write_space(self, authority):
+                return min(spaces)
+
+        now = 1_000
+
+        def clock() -> int:
+            nonlocal now
+            now += 1
+            return now
+
+        talk, close = open_conversations(Homes(node.fs, higher), tmp_path / "mac.sqlite3", device="mac", clock_ms=clock)
+        try:
+            first = talk.send(ANN, BOB, "one", operation="1")
+            talk.send(ANN, BOB, "two", operation="2")
+            spaces.append(lower)
+            assert talk.send(ANN, BOB, "one", operation="1") == first
+            with pytest.raises(InvalidContent):
+                talk.send(ANN, BOB, "other", operation="1")
+            talk.send(ANN, BOB, "three", operation="3")
+            path = f"conversations/{first.conversation}.conversation"
+            merged: dict[str, str] = {}
+            for space in (higher, lower):
+                merged.update(node.fs.read_entries(space, path, node.fs.entry_keys(space, path)))
+            numbered = {entry["n"]: entry["text"] for entry in (json.loads(raw) for raw in merged.values())}
+            assert numbered == {1: "one", 2: "two", 3: "three"}
+            assert node.fs.read_entries(lower, path, (first.id,)) == {}
+        finally:
+            close()
+    finally:
+        node.close()
