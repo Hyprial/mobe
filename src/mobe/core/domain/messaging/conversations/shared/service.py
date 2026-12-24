@@ -29,10 +29,10 @@
 #   lacks: not readable while the index is being rebuilt, or saved to while the
 #   index failed.  A write looks into those files for its operation ID, and is
 #   refused as unavailable when one of them cannot be read.  So one unreadable
-#   conversation stops all other writes only while the index is being rebuilt;
-#   with a complete index it stops no other.  Accepted gap: the process ends
-#   after a save whose record is missing, and that file is unreadable at the
-#   next start.
+#   conversation stops all other writes only while the index is being rebuilt or
+#   while that conversation is itself named here; with a complete index and no
+#   name here it stops no other.  Accepted gap: the process ends after a save
+#   whose record is missing, and that file is unreadable at the next start.
 # - New content is told to watchers only after its arrival is recorded on disk
 #   (``index``).  When recording fails, the next comparison records it (and
 #   adopts any new operations of existing marks) and tells them then.  Whoever
