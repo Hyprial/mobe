@@ -107,6 +107,9 @@ def test_one_shot_ignore_does_not_mutate_stored_args(
 def test_explicit_options_override_stored_and_session_updates_preserve_map(
     app: DaemonApplication, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    import shutil
+
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: f"/usr/bin/{name}")
     stored = {"pi": ("--model", "stored")}
     app.agents.create("foo", harness_args=stored, preferred_harness="pi")
     captured: list[HarnessLaunchSpec] = []

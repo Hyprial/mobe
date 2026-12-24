@@ -121,6 +121,7 @@ def test_daemon_pins_logical_model_before_worker_composition(setup, gateway):
 
 def test_start_failure_uses_current_member_model_without_profile_or_gateway_reads(setup, gateway, monkeypatch):
     from dataclasses import replace
+    from types import MethodType
 
     from mobe.core.app.application.messaging.status.snapshots import _WorkerSnapshotMixin, _WorkerStatusSnapshot
     from mobe.core.app.application.model_binding.admission import pin
@@ -146,6 +147,9 @@ def test_start_failure_uses_current_member_model_without_profile_or_gateway_read
             start_failures={agent.uri: (operation, "private worker output", 42)},
         )
         app._current_worker_snapshot = lambda: view
+        app._harness_entry_member = lambda _: None
+        app._row_member = MethodType(_WorkerSnapshotMixin._row_member, app)
+        app._member_start_failure = MethodType(_WorkerSnapshotMixin._member_start_failure, app)
         return _WorkerSnapshotMixin._startup_failure_field(app, agent)
 
     with monkeypatch.context() as patch:

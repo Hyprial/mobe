@@ -60,6 +60,7 @@ from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
 from mobe.core.app.processes.process_owner import own_process
 from concurrent.futures import Future
+import os
 import threading
 import time
 from types import SimpleNamespace
@@ -79,6 +80,16 @@ from mobe.kernel import (
 )
 
 SPEC = HarnessLaunchSpec("pi", "offline", True)
+
+
+@pytest.fixture(autouse=True)
+def _program_on_path(tmp_path_factory, monkeypatch):
+    """The port refuses a program it cannot find, and the launcher here is a fake."""
+
+    programs = tmp_path_factory.mktemp("programs")
+    (programs / "pi").write_text("#!/bin/sh\n")
+    (programs / "pi").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
 
 
 class Process:
