@@ -179,7 +179,7 @@ class Flight:
             return answer
 
         issuer.answers = [held]
-        self.thread = threading.Thread(target=CLIENTS["action"](home, issuer, 80), daemon=True)
+        self.thread = threading.Thread(target=CLIENTS["action"](home, issuer, timeout=80), daemon=True)
         self.thread.start()
         assert sent.wait(30)
 

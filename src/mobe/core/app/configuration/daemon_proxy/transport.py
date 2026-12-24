@@ -8,6 +8,10 @@ request preparation, HTTP status processing and redirect policy.
 Failures are redacted to fixed words.  ``DaemonProxyTransportError.not_connected``
 keeps the one fact a caller cannot recover from them: every connection attempt
 was refused or its name was not found, so nothing of the request was sent.
+Only a ``URLError`` can say so: urllib wraps the connecting and sending phase in
+one, while a failure to read the answer arrives bare.  A request with a body
+goes to the next local address only after such a failure, because the first
+address may already have acted on it.
 """
 
 from __future__ import annotations
@@ -151,8 +155,9 @@ def _redact_transport_error(exc: BaseException, *, proxied: bool) -> DaemonProxy
         if proxied:
             return DaemonProxyTransportError("proxy_timeout", "proxy request timed out")
         return DaemonProxyTransportError("direct_timeout", "direct request timed out")
-    reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
-    not_connected = isinstance(reason, (ConnectionRefusedError, socket.gaierror))
+    not_connected = isinstance(exc, urllib.error.URLError) and isinstance(
+        exc.reason, (ConnectionRefusedError, socket.gaierror)
+    )
     if proxied:
         return DaemonProxyTransportError("proxy_failed", "proxy transport failed", not_connected=not_connected)
     return DaemonProxyTransportError("direct_failed", "direct transport failed", not_connected=not_connected)
@@ -292,6 +297,8 @@ class DaemonProxyHandler(
                 except DaemonProxyTransportError as err:
                     last_error = err
                     not_connected = not_connected and err.not_connected
+                    if req.data is not None and not err.not_connected:
+                        break
             assert last_error is not None
             last_error.not_connected = not_connected
             raise last_error

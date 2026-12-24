@@ -40,6 +40,7 @@ class Issuer:
         self.answers: list[Answer | Callable[[], Answer | None]] = []
         self.admit: Callable[[], Answer | None] = lambda: None
         self.token_calls: list[str] = []
+        self.paths: list[str] = []
         self.valid: dict[str, int] = {}
         self.access: set[str] = set()
         self.documents: dict[str, Any] = {}
@@ -112,6 +113,7 @@ class Issuer:
 
             def handle_any(self) -> None:
                 path = urlsplit(self.path).path
+                issuer.paths.append(path)
                 raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 if path == "/.well-known/openid-configuration":
                     found: Any = {

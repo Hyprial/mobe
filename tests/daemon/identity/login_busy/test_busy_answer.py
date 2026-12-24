@@ -256,20 +256,24 @@ def unreachable_after_lookup(monkeypatch: pytest.MonkeyPatch, how: str) -> None:
 
 
 @pytest.mark.parametrize("transport", TRANSPORTS)
-@pytest.mark.parametrize("status", (301, 302, 303, 307, 308))
+@pytest.mark.parametrize(("status", "reachable"), [
+    (301, True), (302, True), (303, True), (307, True), (308, True), (302, False),
+])
 @pytest.mark.parametrize("name", CLIENTS)
-def test_an_answer_that_points_to_an_unreachable_place_still_needs_a_new_sign_in(
-    tmp_path: Path, clock: Clock, name: str, status: int, transport: str,
+def test_an_answer_that_points_elsewhere_is_not_followed_and_still_needs_a_new_sign_in(
+    tmp_path: Path, clock: Clock, name: str, status: int, reachable: bool, transport: str,
 ):
-    with Issuer() as issuer:
+    with Issuer() as issuer, Issuer() as elsewhere:
+        target = elsewhere.url if reachable else f"http://127.0.0.1:{closed_port()}"
         home = issuer.home(tmp_path)
         call = CLIENTS[name](home, issuer, TRANSPORTS[transport](home))
-        issuer.answers = [(status, b"", {"Location": f"http://127.0.0.1:{closed_port()}/token"})]
+        issuer.answers = [(status, b"", {"Location": f"{target}/moved"})]
         fail(call)
         assert len(issuer.token_calls) == 1
         assert intent(home).exists()
         fail(call)
         assert len(issuer.token_calls) == 1
+        assert elsewhere.paths == []
 
 
 @pytest.mark.parametrize("transport", TRANSPORTS)
