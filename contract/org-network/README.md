@@ -417,8 +417,9 @@ the local root authority before any replica is available. The daemon records
 the pending addition for the current login, opens a local mailbox and publishes
 the existing four-field v2 locator through the creator's
 `POST /api/auth/mobe/org-registry/orgs/:orgId/join-address`. The last published
-locator routes new requests. A still-pending request to an old mailbox must be
-submitted to the latest address. Lease renewal has no registry dependency.
+locator routes new requests. The device of a replaced mailbox answers what that
+mailbox still holds while the device is online and an authority; otherwise the
+request must be submitted to the latest address. Lease renewal has no registry dependency.
 
 The built-in registry and mailbox clients share refresh work for one home
 and bound login generation. While a cached access token is still usable, the

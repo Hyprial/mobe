@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 import json
 from pathlib import Path
 
@@ -47,13 +48,14 @@ class RuntimeMemberDeparture:
             "org": org, "directory": directory_id, "acl": acl_id,
             "owner": expected_owner, "operationId": operation_id,
         }
-        with self._member_departure_lock:
+        with self._member_departure_lock, ExitStack() as locks:
             try:
                 saved = json.loads(path.read_text("utf-8"))
             except FileNotFoundError:
                 saved = None
             if saved == {**record, "complete": True}:
                 return
+            locks.enter_context(self._space_purge_lock)
             if saved != record:
                 if saved is not None and not saved.get("complete"):
                     raise OrgFsError("space-purge-refused", {"spaceId": directory_id, "reason": "org-binding"})
