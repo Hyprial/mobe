@@ -1,5 +1,6 @@
 """Real launches and resume checks of a member whose harness data an older version stored (#2673)."""
 
+import json
 import os
 import sqlite3
 import subprocess
@@ -16,7 +17,8 @@ from mobe.core.app.application.model_binding import admission
 from mobe.core.app.application.model_binding.admission import pin
 from mobe.core.edge.adapters.harness.agent_sdk.missing_session import transcript_is_absent
 from mobe.core.edge.adapters.harness.codex.launch.gateway import gateway_home
-from mobe.core.runtime.ports.interface import binding_directory
+from mobe.core.engine.transfer.archive.session_files import claude_session_target_in_session_root
+from mobe.core.runtime.ports.interface import binding_directory, execution_directory
 from mobe.kernel import DaemonRequestError, process_birth_identity
 from tests.daemon.application.actors.model_configuration.test_coordinator import setup as setup
 from tests.daemon.application.actors.model_configuration.test_gateway_migration import case as case
@@ -24,6 +26,10 @@ from tests.daemon.application.actors.model_configuration.test_gateway_migration 
 from .test_directory import old_folder
 
 CODEX = "sessions/2026/12/24/rollout-2026-12-24-{}.jsonl"
+
+
+needs_permissions = pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs POSIX permissions")
 
 
 def write(root, relative, text="{}\n"):
@@ -54,6 +60,36 @@ def remember(path, rollout):
 
 def check(app, spec):
     _ResumeSupportMixin._require_resumable_session(app, spec, spec.session_ref)
+
+
+def bound(case, harness):
+    app, _, _, _, runtime, selection, first, _ = case
+    if harness != "codex":
+        runtime.configure_selection("harness", 1, runtime.cell.read()[0].revision, selection | {"harness": harness})
+    row = pin(app, replace(first, harness=harness, model=None, model_binding=None, session_ref=None))
+    row = replace(row, session_ref="talk")
+    app.desired_state.upsert_harness(row)
+    return row
+
+
+def converse(root, row, name):
+    if row.harness == "claude":
+        path = claude_session_target_in_session_root(root / "claude/projects", row.cwd, name)
+    else:
+        path = root / (CODEX.format(name) if row.harness == "codex" else f"sessions/2026-12-24_{name}.jsonl")
+    return write(root, path.relative_to(root), json.dumps({"type": "session", "id": name}) + "\n")
+
+
+@pytest.fixture
+def two_folders(case, request):
+    row = bound(case, request.param)
+    home = Path(case[3].home_receipt(case[1].actor).path)
+    new, old = binding_directory(row, home), old_folder(row, home)
+    converse(new, row, "in-the-new-one")
+    converse(old, row, "talk")
+    for folder in (new, *new.parents[:2], old, old.parent):
+        folder.chmod(0o700)
+    return row, new, old
 
 
 def test_a_start_continues_the_saved_conversation_from_the_new_folder(case, saved):
@@ -101,24 +137,42 @@ def test_the_folder_stays_while_a_worker_of_an_earlier_daemon_may_still_run(case
     assert gateway_home(row, launch(row)).is_relative_to(home / "harness") and not old.exists()
 
 
-def test_a_conversation_left_in_the_old_folder_continues_there_when_both_have_content(case, saved):
+@pytest.mark.parametrize("two_folders", ["codex", "claude", "pi"], indirect=True)
+def test_a_conversation_left_in_the_old_folder_continues_there_when_both_have_content(case, two_folders):
     app, *_, launch = case
-    row, home, old = saved
-    old.rename(old.with_name("aside"))
-    new = gateway_home(row, launch(row))
-    write(new, CODEX.format("in-the-new-one"))
-    old.with_name("aside").rename(old)
+    row, new, old = two_folders
     check(app, row)
     prepared = launch(row)
-    assert prepared.model_execution.keep_folder and gateway_home(row, prepared) == old
-    assert (new / CODEX.format("in-the-new-one")).is_file()
-    write(new, CODEX.format("talk"))
-    assert gateway_home(row, launch(row)) == new
-    for root in (new, old):
-        (root / CODEX.format("talk")).unlink()
+    assert prepared.model_execution.keep_folder and execution_directory(row, prepared) == old
+    in_new = converse(new, row, "talk")
+    assert execution_directory(row, launch(row)) == new
+    in_new.unlink()
+    converse(old, row, "talk").unlink()
     with pytest.raises(DaemonRequestError) as missing:
         check(app, row)
-    assert missing.value.code == "RESUME_SESSION_NOT_FOUND"
+    assert missing.value.code == "RESUME_SESSION_NOT_FOUND" and missing.value.data["reason"] == "not-found"
+
+
+@needs_permissions
+@pytest.mark.parametrize("place", ["new", "old", "new conversations", "old conversations"])
+@pytest.mark.parametrize("two_folders", ["codex", "claude", "pi"], indirect=True)
+def test_a_folder_that_cannot_be_read_stops_the_start_and_is_named(case, two_folders, place):
+    app, *_, launch = case
+    row, new, old = two_folders
+    folder = new if place.startswith("new") else old
+    if place.endswith("conversations"):
+        folder = converse(folder, row, "in-the-new-one").parent
+    folder.chmod(0)
+    try:
+        for attempt in (lambda: check(app, row), lambda: launch(row)):
+            with pytest.raises(DaemonRequestError) as refused:
+                attempt()
+            assert refused.value.data["reason"] == "unusable"
+            assert str(folder) in str(refused.value) and "Permission denied" in str(refused.value)
+    finally:
+        folder.chmod(0o700)
+    check(app, row)
+    assert execution_directory(row, launch(row)) == old
 
 
 def test_a_model_change_is_still_refused_and_moves_nothing(case, saved):
@@ -135,25 +189,14 @@ def test_a_model_change_is_still_refused_and_moves_nothing(case, saved):
 
 @pytest.mark.parametrize("harness", ["codex", "claude", "pi"])
 def test_a_missing_conversation_is_reported_although_the_folder_holds_others(case, harness):
-    app, agent, _, registry, runtime, selection, *_ = case
-    if harness != "codex":
-        runtime.configure_selection("harness", 1, runtime.cell.read()[0].revision, selection | {"harness": harness})
-    row = pin(app, replace(case[6], harness=harness, model=None, model_binding=None, session_ref=None))
-    row = replace(row, session_ref="talk")
-    app.desired_state.upsert_harness(row)
+    app, agent, _, registry, *_ = case
+    row = bound(case, harness)
     root = binding_directory(row, registry.home_receipt(agent.actor).path)
-    from mobe.core.engine.transfer.archive.session_files import claude_session_target_in_session_root
-
-    def conversation(name):
-        if harness == "claude":
-            return claude_session_target_in_session_root(root / "claude/projects", row.cwd, name)
-        return root / (CODEX.format(name) if harness == "codex" else f"sessions/2026-12-24_{name}.jsonl")
-
-    write(root, conversation("earlier").relative_to(root))
+    converse(root, row, "earlier")
     with pytest.raises(DaemonRequestError) as missing:
         check(app, row)
     assert missing.value.code == "RESUME_SESSION_NOT_FOUND"
-    write(root, conversation("talk").relative_to(root), '{"type":"session","id":"talk"}\n')
+    converse(root, row, "talk")
     check(app, row)
 
 
@@ -164,4 +207,20 @@ def test_claude_opens_no_new_conversation_while_an_old_folder_holds_this_one(tmp
     assert transcript_is_absent(environment, "talk")
     write(tmp_path, "model-launch/older/claude/projects/-work/talk.jsonl")
     assert not transcript_is_absent(environment, "talk")
+    assert transcript_is_absent(environment, "never-spoken")
+
+
+@needs_permissions
+@pytest.mark.parametrize("unreadable", ["", "older", "older/claude", "older/claude/projects", "older/claude/projects/-work"])
+def test_claude_opens_no_new_conversation_while_an_old_folder_cannot_be_read(tmp_path, unreadable):
+    config = tmp_path / "harness/member/claude/claude"
+    write(config, "projects/-work/earlier.jsonl")
+    write(tmp_path, "model-launch/older/claude/projects/-work/talk.jsonl")
+    environment = {"CLAUDE_CONFIG_DIR": str(config), "MOBE_AGENT_DIR": str(tmp_path)}
+    folder = tmp_path / "model-launch" / unreadable
+    folder.chmod(0)
+    try:
+        assert not transcript_is_absent(environment, "never-spoken")
+    finally:
+        folder.chmod(0o700)
     assert transcript_is_absent(environment, "never-spoken")
