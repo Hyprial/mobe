@@ -26,6 +26,7 @@ from ..org_admission import (
     read_redemption_record,
     redemption_key,
 )
+from .seats import issued_seat_subject
 
 
 def _require(condition: object) -> None:
@@ -157,6 +158,15 @@ def _verified_grant(home, scope, grant, authority_uid):
     return uid, *seat
 
 
+def _issued_to(home, scope, row, seat) -> bool:
+    _, added, acl_added = seat
+    version = {
+        "spaceId": row["spaceId"], "aclSpaceId": scope.acl.space_id,
+        "principal": canonical_user_uri(row["owner"]), "dirAddedAt": added, "aclAddedAt": acl_added,
+    }
+    return issued_seat_subject(home, version, row["owner"]) == row["boundSubject"]
+
+
 def _seats(home, scope, grants, uid, device):
     owner_seat = scope.seat(scope.directory.owner)
     _require(owner_seat)
@@ -172,7 +182,7 @@ def _seats(home, scope, grants, uid, device):
         if not seat:
             continue
         if grant["existingMember"]:
-            if seat not in primary:
+            if seat not in primary and not _issued_to(home, scope, row, seat):
                 continue
         else:
             primary.add(seat)

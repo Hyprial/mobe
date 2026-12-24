@@ -1,10 +1,20 @@
-"""Validate authority-local organization seat versions for bound device grants."""
+"""Validate authority-local organization seat versions for bound device grants.
+
+A seat's account comes from its completed bound redemption. A seat admitted by
+an unbound invitation has none, so the first device issued under the same
+verified username records its account in the seat issuance; later devices must
+carry that account (docs/design/member-device-auto-join-2026-12-24.md).
+"""
 
 import json
 from pathlib import Path
 from typing import Any
 
-from mobe.core.domain.cells.kinds.org.interface import read_issuance_state
+from mobe.core.domain.cells.kinds.org.interface import (
+    MailboxStoreError,
+    existing_seat_issuances,
+    read_issuance_state,
+)
 from mobe.kernel import canonical_user_uri, ipc_errors
 
 from ..org_admission import (
@@ -22,9 +32,10 @@ from ..org_admission import (
 )
 
 
-def pinned_seat_subject(home, version, owner) -> str | None:
-    """Return one verified subject for this exact directory and ACL seat generation."""
+def _redeemed_subject(home, version, owner) -> tuple[bool, str | None]:
+    """Return whether a bound redemption covers this seat generation, and its proven subject."""
     expected = version.get("sub")
+    recorded = False
     proven = None
     for path in (home / "state" / "org" / "member-admit" / "invites").glob("*.json"):
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -43,8 +54,9 @@ def pinned_seat_subject(home, version, owner) -> str | None:
         subject = record["boundSubject"]
         if not subject:
             continue
+        recorded = True
         if expected is not None and subject != expected:
-            return None
+            return True, None
         expected = subject
         saved = read_issuance_state(home, version["spaceId"], record["generation"])
         if (
@@ -54,7 +66,35 @@ def pinned_seat_subject(home, version, owner) -> str | None:
             and saved.get("seatVersion") is None
         ):
             proven = subject
-    return proven
+    return recorded, proven
+
+
+def _issued_subject(home, version, owner) -> str | None:
+    """Return the account recorded by device grants issued for this seat generation."""
+    keys = ("aclSpaceId", "principal", "dirAddedAt", "aclAddedAt")
+    try:
+        subjects = {
+            row["seatVersion"]["sub"]
+            for row in existing_seat_issuances(home, version["spaceId"], None, owner)
+            if all(row["seatVersion"].get(key) == version[key] for key in keys)
+        }
+    except MailboxStoreError as error:
+        raise _AdmitFailure("AUTHORITY_UNREACHABLE") from error
+    if len(subjects) > 1:
+        raise _AdmitFailure("MEMBER_CONFLICT")
+    return next(iter(subjects), None)
+
+
+def issued_seat_subject(home, version, owner) -> str | None:
+    """Return the account of a seat that no bound redemption covers."""
+    recorded, _ = _redeemed_subject(home, version, owner)
+    return None if recorded else _issued_subject(home, version, owner)
+
+
+def pinned_seat_subject(home, version, owner) -> str | None:
+    """Return one verified subject for this exact directory and ACL seat generation."""
+    recorded, proven = _redeemed_subject(home, version, owner)
+    return proven if recorded else _issued_subject(home, version, owner)
 
 
 def _inspect_existing_seat(app, home, target, acl_space, cell, owner, subject, state):
@@ -97,7 +137,9 @@ def _inspect_existing_seat(app, home, target, acl_space, cell, owner, subject, s
         and dir_row.added_by == target.owner and acl_row.added_by == acl_space.owner
     ):
         version.update(dirAddedAt=dir_row.added_at, aclAddedAt=acl_row.added_at)
-        if pinned_seat_subject(home, version, owner) == subject:
+        recorded, proven = _redeemed_subject(home, version, owner)
+        account = proven if recorded else _issued_subject(home, version, owner) or subject
+        if account == subject:
             return version
     return None
 

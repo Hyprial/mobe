@@ -517,7 +517,7 @@ def test_same_account_security_controls_reject_unbound_wrong_uid_and_unproven_se
             precheck_org_member_admission(
                 app, tailnet_id=root, space_id=root, owner="manual", verified_sub=CAROL_UID
             )
-            == "MEMBER_CONFLICT"
+            == ""
         )
         assert (
             precheck_org_member_admission(
