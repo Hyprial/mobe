@@ -268,6 +268,7 @@ def test_registry_and_mailbox_access_is_refused(run):
         return status, body.get("error")
 
     assert claim(org_id, "group", owner)[0] == 201
+    assert run.call("POST", f"{REGISTRY}/{org_id}/members/self", token=owner, body={})[0] == 201
     assert claim(org_id, "group", other) == (409, "org_id_conflict")
     assert claim(org_id, "personal", owner) == (409, "org_type_mismatch")
     assert claim("not-a-uuid", "group", owner)[0] == 400

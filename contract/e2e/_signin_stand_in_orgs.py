@@ -1,6 +1,6 @@
 """The organization registry and request mailbox routes of the sign-in stand-in (see ``_signin_stand_in``).
 
-State lives in memory. A member who did not create an organization sees ``creator: null``. A request proof is signed
+State lives in memory. A creator is not in the member index until it adds itself. Other members see ``creator: null``. A request proof is signed
 when the authority lists the mailbox, so a request that waits longer than one proof lasts can still be approved.
 """
 
@@ -102,7 +102,6 @@ class Registry:
         row = {"id": org_id, "type": kind, "creator": account.uid,
                "createdAt": int(self.issuer.clock() * 1000), "joinAddress": None}
         self.orgs[org_id] = row
-        self.members.add((org_id, account.uid))
         return 201, {"outcome": "created", "org": dict(row)}
 
     def listed(self, request: Request) -> tuple:
