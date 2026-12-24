@@ -171,45 +171,12 @@
     {
       "source": "ast",
       "actor": "org-cell-*",
-      "path": "src/mobe/core/domain/cells/kinds/org/network/binding.py",
-      "function": "await_org_join_bodies",
-      "primitive": "helper:_await_*",
-      "bounded": null,
-      "count": 1,
-      "reason": "A5：join 主体在 org turn 里等远端 body；由 KP-213 修复删除，哪个 PR 先合由哪个 PR 删本行",
-      "override": null
-    },
-    {
-      "source": "ast",
-      "actor": "org-cell-*",
-      "path": "src/mobe/core/domain/cells/kinds/org/network/ipc.py",
-      "function": "_build_service.<locals>.request_redial",
-      "primitive": "helper:_await_*",
-      "bounded": null,
-      "count": 1,
-      "reason": "A1（KP-213 本体）：join 步骤在 org turn 里等 forwarding-reconcile，而 reconcile 要排到同一个 org actor；由 KP-213 修复删除",
-      "override": null
-    },
-    {
-      "source": "ast",
-      "actor": "org-cell-*",
       "path": "src/mobe/core/domain/cells/kinds/org/network/member_agents/exclusions.py",
       "function": "OrgAgentExclusionStore._locked_mutation",
       "primitive": "helper:_open_and_lock_private_file",
       "bounded": null,
       "count": 1,
       "reason": "A4：跨进程文件锁自旋 sleep 5–10 ms，受调用方 timeout 限制；已裁定入基线",
-      "override": null
-    },
-    {
-      "source": "ast",
-      "actor": "org-cell-*",
-      "path": "src/mobe/core/domain/cells/kinds/org/network/service.py",
-      "function": "OrgNetworkService._execute_step",
-      "primitive": "helper:await_org_join_bodies",
-      "bounded": null,
-      "count": 1,
-      "reason": "A5：join 步骤调用 binding 等待远端 body（≤ 5 s）；由 KP-213 修复删除，哪个 PR 先合由哪个 PR 删本行",
       "override": null
     },
     {
@@ -368,22 +335,6 @@
     {
       "source": "runtime",
       "actor": "org-cell-*",
-      "path": "src/mobe/core/app/application/netendpoints/forwarding.py",
-      "function": "_ForwardingOpsMixin._await_forwarding_reconcile",
-      "primitive": "Event.wait",
-      "bounded": true,
-      "count": null,
-      "reason": "A1 运行时实证：org.join/org.request 的 redial 步骤在 org turn 里有界等待 forwarding-reconcile（JOIN_REDIAL_WAIT_SECONDS=10 s）；KP-370 已拆掉 reconcile 借用同一 org actor 的环，等待保留；#615 CI 分片 3 由 test_forwarding_reconcile_join_cycle.py::test_join_redial_completes_while_the_org_directory_publication_is_due 命中（b88a8ecc15 1 次 3.1 ms，df340b2e5e 1 次 0.87 ms）；与 ast 行 ipc.py request_redial 配对，由 KP-213 修复一并删除",
-      "override": {
-        "pr": 615,
-        "head": "df340b2e5e428f93bdd5ed36719cfe025b6304d2",
-        "reason": "owner 2026-12-11 批准：KP-370 拆环后保留的有界 redial 等待，与 AST A1 行配对，由 KP-213 修复一并删除",
-        "approvedBy": "owner"
-      }
-    },
-    {
-      "source": "runtime",
-      "actor": "org-cell-*",
       "path": "src/mobe/core/domain/cells/kinds/org/network/status/__init__.py",
       "function": "BoundedProjection.result",
       "primitive": "Event.wait",
@@ -401,17 +352,6 @@
       "bounded": true,
       "count": null,
       "reason": "已观测、环分析待做（KP-214）",
-      "override": null
-    },
-    {
-      "source": "runtime",
-      "actor": "org-cell-*",
-      "path": "src/mobe/core/edge/adapters/storage/replicated_spaces/composition/state/content.py",
-      "function": "StateContent._wait_retry_interval",
-      "primitive": "Event.wait",
-      "bounded": true,
-      "count": null,
-      "reason": "A5 join 主体等待，KP-213 修复移出 turn",
       "override": null
     },
     {

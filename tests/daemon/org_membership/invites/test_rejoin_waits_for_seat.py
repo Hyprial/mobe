@@ -11,10 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.app.composition.actors import ActorHostRegistry
-from mobe.core.domain.cells.kinds.org.cell_actor.actor import (
-    JOIN_CALL_TIMEOUT_S,
-    OrgCellActor,
-)
+from mobe.core.domain.cells.kinds.org.cell_actor.actor import OrgCellActor
 from mobe.core.domain.cells.kinds.org.network import service as org_service_module
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 from mobe.core.domain.cells.kinds.org.network.tailnet import budget as org_budget_module
@@ -22,7 +19,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.frames import SyncRequest, decode_reply
 from mobe.identity import decode_invite
-from mobe.kernel import DaemonRequestError, MEMBERSHIP_BUDGETS, ipc_errors
+from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.support.tailnet_membership import FakeMembershipSidecar, confirm_removal, member
 
 from .test_join_late_bodies import (
@@ -318,9 +315,8 @@ def test_control_removed_member_without_new_invitation_cannot_enter(tmp_path, ow
 def test_org_cell_actor_join_waits_past_default_call_timeout_for_not_invited(
     monkeypatch, tmp_path, owner_org
 ):
-    """Real OrgCellActor waits past call_timeout_s for org_join and returns not-a-member/not-invited,
-    while non-join commands still time out with ORG_ACTOR_TIMEOUT at call_timeout_s."""
-    assert MEMBERSHIP_BUDGETS["join"].seconds < JOIN_CALL_TIMEOUT_S < MEMBERSHIP_BUDGETS["join-cli"].seconds
+    """A join runs outside the turn, so it may last longer than call_timeout_s and still returns
+    not-a-member/not-invited, while a turn that long times out with ORG_ACTOR_TIMEOUT."""
 
     owner_org.membership._fixture_grants.clear()
     authority = owner_org.runtime.facade
@@ -353,7 +349,6 @@ def test_org_cell_actor_join_waits_past_default_call_timeout_for_not_invited(
         service_factory=lambda: invitee.service,
         actor_host=invitee.actor_hosts.host_for("org-cell"),
         call_timeout_s=0.05,
-        join_call_timeout_s=15.0,
     )
     release_other = threading.Event()
     try:

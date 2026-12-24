@@ -215,6 +215,32 @@ def list_live_org_names(app: Any) -> list[str]:
     return sorted(orgs)
 
 
+def org_replica_gone(app: Any, org: str, space_id: str) -> bool:
+    """Whether storage shows that this device no longer has *org*; an unreadable one does not."""
+
+    fs = _orgfs_facade(app)
+    if fs is None:
+        return False
+    try:
+        held = any(space.space_id == space_id for space in fs.spaces())
+    except (OrgFsError, ValueError):
+        return False
+    return not held or org in _left_org_set(app) or _org_meta_deleted(fs, space_id)
+
+
+def depart_if_deleted(service: Any, org: str) -> None:
+    """Leave an organization whose deletion arrived during a join, the ordinary way."""
+
+    from ..network.lifecycle import depart_deleted_org
+
+    try:
+        space = service._find_space(org)
+        if space is not None:
+            depart_deleted_org(service, org, space)
+    except (OrgFsError, OrgNetworkError) as error:
+        service._log("warn", "org", "org.join.departure-failed", org=org, code=error.code)
+
+
 def org_ownership(app: Any, org: str) -> OrgOwnership:
     """Resolve space id, role and owner writeability for *org*."""
 

@@ -35,7 +35,7 @@ Decision record (KP-370, 2026-12-11):
   value is unchanged because the reconcile the join waits on no longer queues
   behind the join's own org actor.
 
-Decision record (#2625, a service per operation, 2026-12-25):
+Decision record (#2625, a join outside the actor's turn, 2026-12-25):
 - Every org actor builds a service per operation, also an actor that the
   maintenance created: a running join keeps its budget in its service, and a
   shared one would hand that budget to the operations beside it.

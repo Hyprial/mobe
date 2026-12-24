@@ -20,9 +20,10 @@
 #   IPC handler takes them from.
 #
 # Decision notes (KP-370, 2026-12-11):
-# - A join runs inside its org cell actor's turn and waits, bounded, for the
-#   forwarding-reconcile cadence to redial. That cadence therefore must never
-#   take an org cell actor: when it also published the org directory through
+# - A join waits, bounded, for the forwarding-reconcile cadence to redial. It
+#   ran inside its org cell actor's turn then; since #2625 it runs outside the
+#   turn and holds the join lock of its organization. That cadence therefore
+#   must never take an org cell actor or that lock: when it also published the org directory through
 #   the same actor, the publication queued behind the join and the join's wait
 #   could only end by timing out (staging, 10038 ms against the 10 s cap).
 # - The forwarding reconcile keeps slot binding, the endpoint read and the
