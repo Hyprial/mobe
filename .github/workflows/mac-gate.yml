@@ -1,0 +1,77 @@
+# Temporary, branch test/mac-gate only, never merged. The Mac checks before a release, one fresh hosted Mac per case.
+# Starts only when .github/mac-gate-request.json changes. That file names the builds (URL and SHA-256) and the cases.
+# No secrets, no login, nothing is published. A red job is a FAIL or a missing result; BLOCKED and VOID give a warning.
+name: mac-gate
+on:
+  push:
+    branches: [test/mac-gate]
+    paths: [.github/mac-gate-request.json]
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      cases: ${{ steps.read.outputs.cases }}
+      os: ${{ steps.read.outputs.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: read
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=.github/mac-gate-request.json
+          jq -e '
+            def input($n): (.[$n] | type == "object") and (.[$n].url | test("^https://")) and (.[$n].sha256 | test("^[0-9a-f]{64}$"));
+            . as $r | (.cases | type == "array" and length > 0 and (. - ["A","B","E","F"] == []))
+            and ((.os // "macos-15") | IN("macos-15", "macos-26"))
+            and all(.cases[]; {A: ["new_dmg","new_wheel"], F: ["new_dmg","new_wheel"], B: ["new_wheel"], E: ["new_wheel","install_sh"]}[.][] as $n | $r | input($n))
+          ' "$file" > /dev/null || { echo "::error::the run request is not complete"; exit 1; }
+          echo "cases=$(jq -c '.cases | unique' "$file")" >> "$GITHUB_OUTPUT"
+          echo "os=$(jq -r '.os // "macos-15"' "$file")" >> "$GITHUB_OUTPUT"
+  case:
+    name: case ${{ matrix.case }}
+    needs: plan
+    runs-on: ${{ needs.plan.outputs.os }}
+    timeout-minutes: 28
+    strategy:
+      fail-fast: false
+      matrix:
+        case: ${{ fromJSON(needs.plan.outputs.cases) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Run the case
+        timeout-minutes: 25
+        env:
+          CASE: ${{ matrix.case }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        shell: bash
+        run: |
+          code=0
+          python3 -I -B scripts/verify/mac_gate/gate.py "$CASE" --request .github/mac-gate-request.json --out "$RUNNER_TEMP/mac-gate" || code=$?
+          if [ "$code" = 2 ]; then echo "::warning::case $CASE has BLOCKED or VOID checks, see the summary"; exit 0; fi
+          exit "$code"
+      - name: Show the saved results if the case was cut off
+        if: always()
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/mac-gate"
+          if [ -f "$out/summary.md" ]; then exit 0; fi
+          { echo "No summary, the case was cut off. Checks saved so far:"; jq -r '.checks | to_entries[] | "- \(.value.value) \(.key)"' "$out/results.json" || echo "- none"; } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mac-gate-${{ matrix.case }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/mac-gate
+            !${{ runner.temp }}/mac-gate/inputs
+            !${{ runner.temp }}/mac-gate/mnt
+          if-no-files-found: warn
+          retention-days: 7
