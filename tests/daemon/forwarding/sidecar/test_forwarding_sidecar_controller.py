@@ -85,7 +85,8 @@ def test_old_sidecar_never_receives_local_roster_commands(tmp_path: Path) -> Non
 
 def test_the_signed_list_needs_the_announced_capability(tmp_path: Path) -> None:
     controller = ForwardingSidecarController(
-        (sys.executable, str(FIXTURE)), _up(tmp_path), environ={'FAKE_SIGNED_ROSTER': '1'},
+        (sys.executable, str(FIXTURE)), _up(tmp_path),
+        environ={'FAKE_FORWARD_RECEIPT': str(tmp_path / 'commands.jsonl'), 'FAKE_SIGNED_ROSTER': '1'},
     )
     try:
         assert controller._signed_roster_capable is True
