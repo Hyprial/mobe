@@ -144,12 +144,18 @@ def members(daemon: Any, account: str, group: str) -> set[str]:
     return {row["memberId"] for row in detail["members"]}
 
 
-def left(daemon: Any, account: str, group: str) -> bool:
-    """True when this device no longer counts its own account as a member."""
+def closed_to(daemon: Any, account: str, group: str) -> str:
+    """How this device refuses its own account the group, or an empty string while it still answers.
+
+    A device that only held a copy answers CONVERSATION_NOT_FOUND once the copy is gone, which is no proof of a
+    removal, so the report keeps the code instead of calling it one.
+    """
     try:
-        return "user:" + account not in members(daemon, account, group)
+        return "" if "user:" + account in members(daemon, account, group) else "NOT_LISTED"
     except RequestPortError as error:
-        return error.code == ipc_errors.CONVERSATION_NOT_MEMBER
+        if error.code in (ipc_errors.CONVERSATION_NOT_MEMBER, ipc_errors.CONVERSATION_NOT_FOUND):
+            return str(error.code)
+        return ""
 
 
 def keep_recording(videos: Path, certificate: bytes, root: Path, output: Path) -> dict[str, Any]:
@@ -233,8 +239,9 @@ def exercise(root: Path, daemons: Any, identities: Any, accounts: Any, protected
     require(verdict.status == "PASS")
     evidence["step"] = "readback"
     require(members(a, names[0], group) == {"user:" + names[0], agent})
-    wait_until("removal on the other device", lambda: left(b, names[1], group), bool,
-               timeout=60, step="group-readback", item="removed-member")
+    evidence["removedMemberAnswer"] = wait_until(
+        "removal on the other device", lambda: closed_to(b, names[1], group), bool,
+        timeout=60, step="group-readback", item="removed-member")
 
 
 def run(accounts: Any, evidence: dict[str, Any], key: str, certificate: bytes | None, plain: bool, output: Path) -> None:
