@@ -7,7 +7,9 @@ A month and day without a time means 00:00, in UTC unless the text names a
 zone. A zone is a UTC/GMT offset or a bracketed IANA name; without one the
 error zone applies. The missing day, month and year come from the error time
 as seen in that zone. A named zone the host cannot load makes the text
-unreadable. Candidates must be later than the error and no more than seven
+unreadable. The texts carry no seconds: a time without a year that lies less
+than one minute before the error resumes one minute after the time named.
+Otherwise candidates must be later than the error. All are no more than seven
 days away. No wall clock or host zone is consulted.
 
 Forms come from openai/codex ``codex-rs/protocol/src/error.rs``, the Claude
@@ -210,7 +212,9 @@ def parse_resume_time(value: str | None, error_time: datetime) -> datetime | Non
     later = _later(candidate, error_time)
     if later is None:
         return None
-    if not later:
+    if not later and body.year is None and error_time - candidate < timedelta(minutes=1):
+        candidate += timedelta(minutes=1)
+    elif not later:
         candidate = _next(candidate, body)
         if candidate is None or _later(candidate, error_time) is not True:
             return None

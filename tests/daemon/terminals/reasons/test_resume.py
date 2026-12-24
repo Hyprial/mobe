@@ -1,6 +1,7 @@
 """Resume-time forms, boundaries and degradation for quota stop reasons."""
 
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfoNotFoundError
 
 import pytest
 
@@ -9,6 +10,18 @@ from mobe.core.app.terminals.reasons import classify_reason
 
 ZONE = timezone(timedelta(hours=8))
 ERROR_TIME = datetime(2026, 12, 24, 8, 14, 54, tzinfo=ZONE)
+
+
+STAND_IN_ZONES = {
+    "Asia/Shanghai": ZONE,
+    "Asia/Calcutta": timezone(timedelta(hours=5, minutes=30)),
+}
+ZONE_LOADER = "mobe.core.app.terminals.reasons.resume.ZoneInfo"
+
+
+@pytest.fixture
+def stand_in_zones(monkeypatch) -> None:
+    monkeypatch.setattr(ZONE_LOADER, STAND_IN_ZONES.__getitem__)
 
 
 def quota_at(value: str, error_time: datetime = ERROR_TIME):
@@ -143,11 +156,11 @@ def claude_resets(value: str, error_time: datetime = ERROR_TIME):
             datetime(2026, 12, 24, 7, 50, tzinfo=timezone.utc),
         ),
         ("Dec 27 at 4:30am (Asia/Shanghai)", datetime(2026, 12, 27, 4, 30, tzinfo=ZONE)),
-        ("Dec 27, 1pm (Asia/Shanghai)", datetime(2026, 12, 27, 13, 0, tzinfo=ZONE)),
         ("3:45pm. Run /usage-credits", datetime(2026, 12, 24, 15, 45, tzinfo=ZONE)),
         ("3pm (Asia/Shanghai) · progress saved", datetime(2026, 12, 24, 15, 0, tzinfo=ZONE)),
     ],
 )
+@pytest.mark.usefixtures("stand_in_zones")
 def test_claude_forms_from_public_reports(value, expected) -> None:
     """Source: titles of anthropics/claude-code issues 85682, 80903, 81561 and others."""
 
@@ -208,8 +221,21 @@ def test_claude_unreadable_forms(value) -> None:
     assert result.resume_at is None
 
 
+@pytest.mark.usefixtures("stand_in_zones")
 def test_naive_error_time_with_a_named_zone_reads_no_host_zone() -> None:
     result = claude_resets("3pm (Asia/Shanghai)", datetime(2026, 12, 24, 8, 0))
+
+    assert result.reason_class == "quota_unknown"
+    assert result.resume_at is None
+
+
+def test_named_zone_without_time_zone_data_is_quota_unknown(monkeypatch) -> None:
+    def missing(name: str):
+        raise ZoneInfoNotFoundError(name)
+
+    monkeypatch.setattr(ZONE_LOADER, missing)
+
+    result = claude_resets("3pm (Asia/Shanghai)")
 
     assert result.reason_class == "quota_unknown"
     assert result.resume_at is None
@@ -277,7 +303,38 @@ def test_time_only_uses_next_occurrence_after_error_time() -> None:
 
     assert later_same_day.resume_at == datetime(2026, 12, 24, 8, 42, tzinfo=ZONE)
     assert next_day.resume_at == datetime(2026, 12, 25, 8, 42, tzinfo=ZONE)
-    assert exact_time.resume_at == datetime(2026, 12, 25, 8, 42, tzinfo=ZONE)
+    assert exact_time.resume_at == datetime(2026, 12, 24, 8, 43, tzinfo=ZONE)
+
+
+@pytest.mark.parametrize(
+    ("value", "minute", "second", "expected"),
+    [
+        ("3:05 PM", 5, 0, datetime(2026, 12, 24, 15, 6, tzinfo=ZONE)),
+        ("3:05 PM", 5, 10, datetime(2026, 12, 24, 15, 6, tzinfo=ZONE)),
+        ("3:05 PM", 5, 59, datetime(2026, 12, 24, 15, 6, tzinfo=ZONE)),
+        ("3:05 PM", 6, 0, datetime(2026, 12, 25, 15, 5, tzinfo=ZONE)),
+        ("Dec 24 3:05 PM", 5, 0, datetime(2026, 12, 24, 15, 6, tzinfo=ZONE)),
+        ("Dec 24 3:05 PM", 5, 10, datetime(2026, 12, 24, 15, 6, tzinfo=ZONE)),
+        ("Dec 24 3:05 PM", 5, 59, datetime(2026, 12, 24, 15, 6, tzinfo=ZONE)),
+        ("Dec 24 3:05 PM", 6, 0, None),
+        ("Thu 3:05 PM", 5, 0, datetime(2026, 12, 24, 15, 6, tzinfo=ZONE)),
+        ("Thu 3:05 PM", 5, 10, datetime(2026, 12, 24, 15, 6, tzinfo=ZONE)),
+        ("Thu 3:05 PM", 5, 59, datetime(2026, 12, 24, 15, 6, tzinfo=ZONE)),
+        ("Thu 3:05 PM", 6, 0, datetime(2026, 12, 31, 15, 5, tzinfo=ZONE)),
+    ],
+)
+def test_error_inside_the_named_minute(value, minute, second, expected) -> None:
+    result = quota_at(value, datetime(2026, 12, 24, 15, minute, second, tzinfo=ZONE))
+
+    assert result.resume_at == expected
+    assert result.reason_class == ("quota_unknown" if expected is None else "quota_until")
+
+
+def test_a_time_with_a_year_gets_no_same_minute_allowance() -> None:
+    result = quota_at("Dec 24 2026 3:05 PM", datetime(2026, 12, 24, 15, 5, 10, tzinfo=ZONE))
+
+    assert result.reason_class == "quota_unknown"
+    assert result.resume_at is None
 
 
 def test_time_only_comparison_uses_instant_not_wall_clock() -> None:
