@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 import uuid
@@ -35,6 +36,18 @@ from .services import (
     safe_service_error,
     validate_service_mapping,
 )
+
+_LOGGED_CODE = re.compile(r"[A-Z0-9_]{1,64}")
+_OTHER_CODE = "OTHER"
+_LOGGED_CODE_KINDS = 64
+
+
+def _logged_code(error: BaseException) -> str:
+    """The error code as it may appear in the log; the sidecar's text is not trusted."""
+    code = getattr(error, "code", None)
+    if code is None:
+        return type(error).__name__
+    return code if isinstance(code, str) and _LOGGED_CODE.fullmatch(code) else _OTHER_CODE
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,9 +299,11 @@ class ForwardingControllerAuthority:
             return
         outcome = "success" if error is None else "error"
         cause = error.cause if isinstance(error, ForwardingSidecarError) else None
-        code = None if error is None else getattr(error, "code", None) or type(error).__name__
-        key = (command.op, code)
+        code = None if error is None else _logged_code(error)
         with self._guard:
+            if (command.op, code) not in self._duration_logs and len(self._duration_logs) >= _LOGGED_CODE_KINDS:
+                code = None if code is None else _OTHER_CODE
+            key = (command.op, code)
             last, suppressed = self._duration_logs.get(key, (float("-inf"), 0))
             if finished_at - last < 10.0:
                 self._duration_logs[key] = (last, suppressed + 1)

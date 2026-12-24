@@ -239,6 +239,46 @@ def test_failed_operations_log_each_error_code_and_count_them_apart() -> None:
     assert "private-peer" not in repr(events)
 
 
+def _logging_owner(events: list[dict[str, object]]) -> ForwardingControllerAuthority:
+    owner = object.__new__(ForwardingControllerAuthority)
+    owner._logger = lambda _level, _event, **fields: events.append(fields)
+    owner._duration_logs = {}
+    owner._guard = threading.Lock()
+    return owner
+
+
+@pytest.mark.parametrize("code", [
+    "tcp://10.0.0.10:7447", "FAILED\nforged", "FAILED\n", "A" * 65, "private-member", "", 7,
+])
+def test_an_unexpected_error_code_never_reaches_the_log(code) -> None:
+    events: list[dict[str, object]] = []
+    owner = _logging_owner(events)
+    command = _MembershipSidecar("operation", "dm-roster", {}, 1.0, 1.0)
+    reply = _SidecarReply()
+    reply.admitted_at = 0.0
+
+    owner._log_operation(command, reply, ForwardingSidecarError("failed", code=code), 1.0)
+
+    assert [fields["code"] for fields in events] == ["OTHER"]
+
+
+def test_many_different_error_codes_share_one_log_entry_after_the_limit() -> None:
+    events: list[dict[str, object]] = []
+    owner = _logging_owner(events)
+    command = _MembershipSidecar("operation", "dm-roster", {}, 1.0, 1.0)
+    reply = _SidecarReply()
+    reply.admitted_at = 0.0
+
+    for index in range(500):
+        owner._log_operation(command, reply, ForwardingSidecarError("failed", code=f"CODE_{index}"), 1.0)
+    owner._log_operation(command, reply, ForwardingSidecarError("failed", code="CODE_0"), 12.0)
+
+    assert len(owner._duration_logs) == 65
+    assert [fields["code"] for fields in events] == [
+        *(f"CODE_{index}" for index in range(64)), "OTHER", "CODE_0",
+    ]
+
+
 def test_membership_wait_budget_nests_inside_the_cli_roundtrip() -> None:
     """Request and background paths share operation budgets with explicit overrides."""
     from mobe.core.edge.services.forwarding.policy import membership_wait_seconds
