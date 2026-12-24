@@ -230,7 +230,7 @@ def test_a_damaged_record_stops_the_signing_and_nothing_else(network, damaged):
     puts = len(network.sidecar.puts)
     for _ in range(3):
         assert network.pass_with(device("b", invite="i-2"), gone("c")) == {}
-    assert [params["tailnetId"] for params in network.sidecar.puts[puts:]] == ["group-other"]
+    assert [params["tailnetId"] for params in network.sidecar.puts[puts:]] == ["group-other"] * 3
     assert [event for event, _ in network.log] == ["org.signed_roster.failed"]
     assert network.record.read_bytes() == damaged
     network.record.unlink()
@@ -297,26 +297,53 @@ def test_one_row_that_cannot_be_encoded_does_not_stop_the_others(network):
     assert network.log[0] == ("org.signed_roster.row_invalid", {"tailnetId": ROOT, "cause": "a"})
 
 
-def test_a_member_only_takes_part_once(network):
+def test_a_member_takes_part_while_the_sidecar_has_no_list(network):
     network.tables[:] = [table(ROOT, "member")]
     network.content.value = AssertionError("a member does not read the content")
-    assert [network.cycle() for _ in range(3)] == [1, 0, 0]
-    assert network.sidecar.calls == [("signed-roster-put", {"tailnetId": ROOT, "rows": []})]
-    network.tables[:] = []
-    network.cycle()
-    network.tables[:] = [table(ROOT, "member")]
+    assert [network.cycle() for _ in range(2)] == [1, 1]
+    assert network.sidecar.calls[:2] == [
+        ("signed-roster-get", {"tailnetId": ROOT}), ("signed-roster-put", {"tailnetId": ROOT, "rows": []}),
+    ]
+    network.sidecar.signer = public("owner-1")
+    assert [network.cycle() for _ in range(2)] == [0, 0]
+    network.sidecar.lose()
     assert network.cycle() == 1
-
-
-@pytest.mark.parametrize("role", ["authority", "member"])
-def test_a_network_that_does_not_use_the_list_is_asked_again_only_after_a_change(network, role):
-    network.tables[:] = [table(ROOT, role)]
-    network.content.value = RosterContent((device("b"),), (ROOT,), ())
-    network.sidecar.failure = "AUTHORITY_REQUIRED"
-    assert [network.cycle() for _ in range(3)] == [1, 0, 0]
     assert network.log == []
-    network.tables[0].revision = 2
+
+
+def test_a_member_that_still_has_rows_takes_part_already(network):
+    network.pass_with(device("b"))
+    network.sidecar.repin()
+    network.tables[:] = [table(ROOT, "member")]
+    assert network.cycle() == 0
+
+
+def test_with_several_managing_devices_none_signs_until_the_device_table_changes(network):
+    network.content.value = RosterContent((device("b"),), (ROOT,), ())
+    network.sidecar.several = True
+    assert [network.cycle() for _ in range(3)] == [1, 0, 0]
+    assert (network.log, network.sidecar.read()) == ([], {})
+    network.sidecar.several, network.tables[0].revision = False, 2
     assert network.cycle() == 1
+    assert set(network.sidecar.read()) == {"b"}
+
+
+def test_with_several_managing_devices_a_member_takes_part(network):
+    network.tables[:] = [table(ROOT, "member")]
+    network.sidecar.several = True
+    assert network.cycle() == 1
+    assert (network.log, network.rosters._refused) == ([], {})
+
+
+def test_a_removed_row_outside_the_content_is_not_made_again_but_comes_back(network):
+    network.pass_with(device("b"), device("c"))
+    network.pass_with(device("b"), gone("c"))
+    assert network.pass_with(device("b")) == {}
+    kept = network.sidecar.lose()
+    assert set(network.pass_with(device("b"))) == {"b"}
+    network.sidecar.receive(kept)
+    assert network.pass_with(device("b")) == {}
+    assert numbers(network.sidecar.read()["c"]) == (DEVICE_REMOVED, 1, 2)
 
 
 def test_a_failure_is_logged_once_and_ends_nothing_else(network):

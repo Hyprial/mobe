@@ -3,7 +3,9 @@
 # - The work runs in the org-maintenance pass, at most once per cycle. A failure
 #   ends the work on that network only and is logged once until it changes.
 # - The sidecar alone merges, stores and passes on rows and obtains the owner's
-#   public key. A member only tells it to take part. The managing device that the
+#   public key. A member only tells it to take part, again in each cycle in which the
+#   sidecar has neither a key nor a row, so a list that vanished comes back without a
+#   restart. Repeating that changes nothing. The managing device that the
 #   network pins signs, and only rows whose content or signer changed.
 # - ``plan`` decides without reading or writing anything. "unknown" and a space
 #   that could not be read keep the old answer. A removed row keeps its account
@@ -142,7 +144,6 @@ class SignedRosters:
     ) -> None:
         self._app, self._signer, self._sign = app, signer, sign
         self._due = 0.0
-        self._joined: set[str] = set()
         self._refused: dict[str, tuple] = {}
         self._reported: dict[tuple[str, str], Any] = {}
 
@@ -157,7 +158,6 @@ class SignedRosters:
         except Exception as error:  # noqa: BLE001 - this pass must not disturb other maintenance
             self._report("failed", "", type(error).__name__, code=getattr(error, "code", None))
             return
-        self._joined &= {table.tailnet_id for table in tables}
         for table in tables:
             version = (table.revision, table.role)
             if table.closed or not table.member_ready or self._refused.get(table.tailnet_id) == version:
@@ -181,13 +181,12 @@ class SignedRosters:
     def _keep(self, table: Any) -> None:
         service, root = self._app._tailnet_service, table.tailnet_id
         target = service.bind(Scope(local_scope_id=root, tailnet_id=root, owns_network=table.role == "authority"))
+        trusted, raws = service.read_signed_roster(target, _REQUEST_SECONDS)
         if table.role != "authority":
-            if root not in self._joined:
+            if trusted is None and not raws:
                 service.put_signed_roster(target, _REQUEST_SECONDS)
-                self._joined.add(root)
             return
         signer = self._signer()
-        trusted, raws = service.read_signed_roster(target, _REQUEST_SECONDS)
         if trusted not in (None, signer):
             self._report("signing_key_changed", root, "authority-repin is needed")
             return

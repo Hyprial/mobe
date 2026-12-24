@@ -24,19 +24,23 @@ def public(label):
 class RosterSidecar:
     """One device's stored list. ``failure`` is raised by the next put instead of storing.
 
-    In the networks of ``memberships`` this device is an ordinary member.
+    In the networks of ``memberships`` this device is an ordinary member. ``several`` means
+    more than one valid managing device: only a put with ``signer`` is refused then.
     """
 
     def __init__(self, org, page=2):
         self.org, self.page = org, page
         self.signer, self.rows, self.calls, self.failure = None, {}, [], None
-        self.memberships = set()
+        self.memberships, self.several = set(), False
 
     def __call__(self, op, params, *, timeout=None):
         self.calls.append((op, params))
         if params["tailnetId"] in self.memberships:
-            assert op == "signed-roster-put" and "signer" not in params and params["rows"] == []
-            return {"tailnetId": params["tailnetId"], "digest": "d", "refused": []}
+            empty = {"tailnetId": params["tailnetId"], "digest": "d"}
+            if op == "signed-roster-get":
+                return empty | {"signer": None, "offered": None, "rows": [], "next": ""}
+            assert "signer" not in params and params["rows"] == []
+            return empty | {"refused": []}
         assert params["tailnetId"] == self.org
         return self.get(params) if op == "signed-roster-get" else self.put(params)
 
@@ -63,6 +67,8 @@ class RosterSidecar:
         if signer is None:
             assert params["rows"] == []
             return {"tailnetId": self.org, "digest": "d", "refused": []}
+        if self.several:
+            raise ForwardingSidecarError("several managing devices", code="AUTHORITY_REQUIRED")
         if self.signer not in (None, signer):
             raise ForwardingSidecarError("another key", code="ROSTER_SIGNER_CONFLICT")
         self.signer = signer
