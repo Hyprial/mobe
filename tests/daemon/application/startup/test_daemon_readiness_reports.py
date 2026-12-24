@@ -411,7 +411,7 @@ def test_unsupported_terminal_member_fails_once_and_the_background_one_comes_bac
     app._harnesses = supervisor
     for member, headless in (("author", False), ("editor", True)):
         app.desired_state.upsert_harness(HarnessLaunchSpec("pi", "desk", headless, member=member))
-    app._restore_harnesses()
+    restore_harnesses(app)
     runtime = _SupervisorRuntime(supervisor)
     for _ in range(5):
         _tick(app, runtime)
