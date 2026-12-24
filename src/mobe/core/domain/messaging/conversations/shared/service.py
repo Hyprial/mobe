@@ -13,6 +13,10 @@
 #   gives two entries, and the merge keeps both.  ``done`` and ``mark`` leave no
 #   such entry; theirs are in the ``operations`` table, and a mark carries its
 #   latest ones in the file too (``entries``).
+# - ``done`` saves the reader's progress in the file first (``progress``) and
+#   moves the position in the index second; a crash between them repeats the
+#   same step.  What an Agent started or was interrupted in, and what it was told
+#   of, is read from the file only, so it holds after the index is lost.
 # - Writes run one at a time (``_write``): the check of the operation, the number
 #   of a message, the save and the record are one step.  The lock is held while
 #   the store writes, and the store returns only after its notifications ran.
@@ -57,7 +61,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 import sqlite3
 import threading
@@ -77,8 +81,8 @@ from mobe.core.domain.messaging.conversations.record.contracts import (
     conversation_cell_id,
     unknown_commit_state,
 )
-from mobe.core.domain.messaging.conversations.shared import entries as stored
-from mobe.core.domain.messaging.conversations.shared.entries import Edit, Entry, Message, Unknown
+from mobe.core.domain.messaging.conversations.shared import entries as stored, progress
+from mobe.core.domain.messaging.conversations.shared.entries import Edit, Entry, Message, State, Unknown
 from mobe.core.domain.messaging.conversations.shared.failures import (
     InvalidContent,
     NotAllowed,
@@ -116,10 +120,15 @@ class Found:
 
 @dataclass(frozen=True, slots=True)
 class Update:
-    """One message a reader has not processed; pass ``position`` to ``done``."""
+    """One message a reader has not processed; pass ``position`` to ``done``.
+
+    With ``interrupted`` it is a message of the reader itself that an Agent
+    started and did not finish: which Agent, and why.
+    """
 
     message: Message
     position: str
+    interrupted: State | None = None
 
 
 class Watch:
@@ -143,9 +152,10 @@ class Conversations:
 
     def __init__(
         self, placement: Placement, index: ArrivalIndex, device: str, clock_ms: Callable[[], int],
-        log: Callable[[str], None] | None = None,
+        log: Callable[[str], None] | None = None, delivery: progress.Delivery | None = None,
     ) -> None:
         self._index = index
+        self._delivery = delivery or progress.NothingKnown()
         self._log = log
         self._device = _nonempty(device, "device")
         self._clock_ms = clock_ms
@@ -162,6 +172,7 @@ class Conversations:
         self._ends: dict[str, frozenset[str]] = {}
         self._links: set[tuple[str, str, str]] = set()
         self._watches: dict[Watch, Callable[[str], None]] = {}
+        self._delivery.watch(self._tell)
 
     def send(
         self, sender: str, to: str, text: str, *, operation: str,
@@ -206,7 +217,7 @@ class Conversations:
             before = self._entries(name, (key,)).get(key)
             earlier: list[str] = []
             if before is not None and before.kind == stored.MARK:
-                self._index.adopt(before)
+                self._index.adopt(name, before)
                 earlier = before.fields["operations"]
             said = stored.token("mark", name, entry.key, label, str(bool(on)))
             if not self._known(person, operation, said, name):
@@ -272,6 +283,9 @@ class Conversations:
         replied to; in a group an Agent gets only the messages that mention it.
         Each is on record here before it is returned and is returned until
         ``done`` is called with its position or a later one, after the work.
+        One the reader has started is still returned, with the state working,
+        and one it was interrupted in is not.  An Agent also gets each
+        interruption of a message it sent, once.
         """
 
         with storage_failures():
@@ -279,6 +293,7 @@ class Conversations:
             for each in self._files.names() if name is None else (name,):
                 self._compare(each)
             waiting = [item for item in self._index.unprocessed(reader, name) if self._concerns(reader, item)]
+            waiting = sorted(waiting + self._interruptions(reader, name), key=lambda item: item.seq)
             found: list[Update] = []
             wanted = _limit(limit)
             for start in range(0, len(waiting), _CHUNK):
@@ -290,18 +305,29 @@ class Conversations:
                     if isinstance(message, Message) and not message.recalled
                 }
                 found += [
-                    Update(shown[item.file, item.key], item.position)
-                    for item in part if (item.file, item.key) in shown
+                    update for item in part if (message := shown.get((item.file, item.key)))
+                    if (update := _update(reader, item, message))
                 ]
                 if len(found) >= wanted:
                     break
             return tuple(found[:wanted])
 
-    def done(self, reader: str, position: str, *, operation: str) -> Written:
-        """The reader has processed its conversation up to this position; it never moves back."""
+    def done(
+        self, reader: str, position: str, *, operation: str, state: str = progress.HANDLED, reason: str | None = None,
+    ) -> Written:
+        """The reader has processed its conversation up to this position; it never moves back.
+
+        With ``state="working"`` an Agent starts the one message at this
+        position; call it before the Agent gets the message.  With
+        ``state="interrupted"`` it did not finish that message: ``reason`` is
+        agent-stopped, agent-failed or mobe-restarted, and the message is not
+        given to it again.  Both change nothing when the message is settled.
+        """
 
         with self._writing():
-            said = stored.token("done", _nonempty(position, "position"))
+            progress.check_step(reader, state, reason)
+            step = () if state == progress.HANDLED else (state, reason or "")
+            said = stored.token("done", _nonempty(position, "position"), *step)
             known = self._known(reader, operation, said)
             place = self._index.place(position)
             if place is None:
@@ -309,8 +335,71 @@ class Conversations:
             name, key = place
             if not known:
                 self._name(reader, name)
-                self._index.advance(reader, position, self._operation_id(reader, operation), said)
+                id = self._operation_id(reader, operation)
+                if state == progress.HANDLED:
+                    self._pass(reader, name, position)
+                    self._index.advance(reader, position, id, said)
+                else:
+                    self._step(reader, name, key, state, reason)
+                    self._index.keep(id, said)
             return Written(key, name)
+
+    def _pass(self, reader: str, name: str, position: str) -> None:
+        """Save in the file that the reader is done up to this position."""
+
+        key, before = self._own_progress(reader, name)
+        reach = self._index.reach(reader, name, position)
+        passed = self._index.passed(name, before["working"], reach)
+        told = [item.notice for item in self._interruptions(reader, name) if item.notice and item.seq <= reach]
+        self._save_progress(name, key, before, {
+            **before, "handled": self._index.numbers(name, before["handled"], reach),
+            "working": [item for item in before["working"] if item not in passed],
+            "told": [*before["told"], *told],
+        })
+
+    def _step(self, reader: str, name: str, message: str, state: str, reason: str | None) -> None:
+        """Save in the file that an Agent started a message or was interrupted in it."""
+
+        mine = [item for item in self._progress(name) if stored.same_reader(item.by, reader)]
+        if progress.settled(self._message(name, message), mine) or not any(
+            item.key == message and self._concerns(reader, item) for item in self._index.unprocessed(reader, name)
+        ):
+            return
+        started = any(message in item.fields["working"] for item in mine)
+        if state == progress.INTERRUPTED and not started:
+            raise InvalidContent("only a message that was started can be interrupted")
+        if state == progress.INTERRUPTED or not started:
+            key, before = self._own_progress(reader, name)
+            self._save_progress(name, key, before, progress.after_step(before, message, state, reason))
+
+    def _own_progress(self, reader: str, name: str) -> tuple[str, dict[str, Any]]:
+        """The key and value of the progress this device keeps for the reader."""
+
+        key = progress.progress_key(reader, self._device)
+        there = self._entries(name, (key,)).get(key)
+        return key, dict(there.fields) if there and there.kind == stored.PROGRESS else progress.blank(reader)
+
+    def _save_progress(self, name: str, key: str, before: dict[str, Any], after: dict[str, Any]) -> None:
+        if after != before:
+            self._put(name, key, after, replace=True)
+
+    def _progress(self, name: str) -> list[Entry]:
+        """The progress of every reader, from all devices."""
+
+        found = self._entries(name, self._index.progress(name)).values()
+        return [item for item in found if item.kind == stored.PROGRESS]
+
+    def _interruptions(self, reader: str, name: str | None) -> list[Arrived]:
+        """What the Agent has not been told yet about messages it sent from this address."""
+
+        if parse_agent_uri(reader) is None:
+            return []
+        found = [item for item in self._index.interruptions(reader, name) if stored.same_reader(item.sender, reader)]
+        told = {
+            (file, notice) for file in {item.file for item in found} for entry in self._progress(file)
+            if stored.same_reader(entry.by, reader) for notice in entry.fields["told"]
+        }
+        return [item for item in found if (item.file, item.notice) not in told]
 
     def watch(self, callback: Callable[[str], None]) -> Watch:
         """Call back with the conversation ID after each recorded change.
@@ -392,9 +481,9 @@ class Conversations:
 
         agent = parse_agent_uri(reader) is not None
         if is_group_id_segment(item.file):
-            return not agent or any(_same_address(reader, person) for person in item.mentions)
+            return not agent or any(stored.same_reader(reader, person) for person in item.mentions)
         return _is_pair(item.file, item.sender, reader) and (
-            not agent or (item.to is not None and _same_address(reader, item.to))
+            not agent or (item.to is not None and stored.same_reader(reader, item.to))
         )
 
     def _reach(self, person: str, key: str) -> tuple[str, Entry]:
@@ -429,6 +518,7 @@ class Conversations:
     def _folded(self, name: str, keys: list[str]) -> Iterator[Message | Unknown]:
         entries = self._entries(name, keys)
         changes: dict[str, list[Entry]] = {}
+        reading, answered = self._progress(name), self._index.answered(name, keys)
         for item in self._overlays(name, keys):
             if item.target is not None:
                 changes.setdefault(item.target, []).append(item)
@@ -436,7 +526,8 @@ class Conversations:
             if (entry := entries.get(key)) is None:
                 continue
             if entry.kind == stored.MESSAGE:
-                yield stored.fold(entry, name, changes.get(key, []))
+                yield replace(stored.fold(entry, name, changes.get(key, [])), states=progress.states(
+                    entry, name, reading, answered, self._device, self._delivery))
             else:
                 yield stored.unknown(entry, name)
 
@@ -582,10 +673,11 @@ class Conversations:
         if missing and self._index.add(name, self._entries(name, missing).values()):
             self._untold.add(name)
         missing_set = set(missing)
-        marks = [key for key in keys if key.startswith(f"{stored.MARK}.") and key not in missing_set]
-        if marks:
-            for entry in self._entries(name, marks).values():
-                if entry.kind == stored.MARK and self._index.adopt(entry):
+        replaced = tuple(f"{kind}." for kind in (stored.MARK, stored.PROGRESS))
+        known = [key for key in keys if key.startswith(replaced) and key not in missing_set]
+        if known:
+            for entry in self._entries(name, known).values():
+                if entry.kind in (stored.MARK, stored.PROGRESS) and self._index.adopt(name, entry):
                     self._untold.add(name)
         self._link(name, self._index.ends(name))
         with self._lock:
@@ -658,11 +750,17 @@ def _is_address(value: str) -> bool:
     return parse_agent_uri(value) is not None or parse_user_uri(value) is not None
 
 
-def _same_address(first: str, second: str) -> bool:
-    """The same Agent on the same device, whatever owner spelling the address has."""
+def _update(reader: str, item: Arrived, message: Message) -> Update | None:
+    """The update for an arrival, or None when the state of its message leaves nothing to do."""
 
-    mine, other = parse_agent_uri(first), parse_agent_uri(second)
-    return mine is not None and other is not None and mine[1:] == other[1:]
+    for state in message.states:
+        if state.agent is None or state.state != progress.INTERRUPTED:
+            continue
+        if item.notice is None and stored.same_reader(state.agent, reader):
+            return None
+        if item.notice == f"{message.id} {stored.reader_key(state.agent)}":
+            return Update(message, item.position, state)
+    return Update(message, item.position) if item.notice is None else None
 
 
 def _nonempty(value: object, what: str) -> str:
@@ -677,19 +775,20 @@ def _limit(value: int) -> int:
 
 def open_conversations(
     placement: Placement, database: Path, *, device: str, clock_ms: Callable[[], int] | None = None,
-    log: Callable[[str], None] | None = None,
+    log: Callable[[str], None] | None = None, delivery: progress.Delivery | None = None,
 ) -> tuple[Conversations, Callable[[], None]]:
     """The conversations of this device and the function that closes them.
 
     For the daemon's composition only, which keeps the second value.  ``device``
     is this device's lasting ID, the same after a restart or a restored backup.
-    ``log`` gets the error type of a watch callback that fails.
+    ``log`` gets the error type of a watch callback that fails.  ``delivery``
+    answers what only the transport knows; without it such states stay unknown.
     """
 
     with storage_failures():
         index = ArrivalIndex(database)
     conversations = Conversations(
-        placement, index, device, clock_ms or (lambda: time.time_ns() // 1_000_000), log
+        placement, index, device, clock_ms or (lambda: time.time_ns() // 1_000_000), log, delivery
     )
 
     def close() -> None:

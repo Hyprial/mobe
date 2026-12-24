@@ -9,7 +9,7 @@ that table before changing them.  ``open_conversations`` is for the daemon's
 composition only.
 """
 
-from mobe.core.domain.messaging.conversations.shared.entries import Edit, Message, Unknown
+from mobe.core.domain.messaging.conversations.shared.entries import Edit, Message, State, Unknown
 from mobe.core.domain.messaging.conversations.shared.failures import (
     ConversationError,
     InvalidContent,
@@ -18,6 +18,7 @@ from mobe.core.domain.messaging.conversations.shared.failures import (
     OutcomeUnknown,
     Unavailable,
 )
+from mobe.core.domain.messaging.conversations.shared.progress import Delivery
 from mobe.core.domain.messaging.conversations.shared.service import (
     Conversations,
     Found,
@@ -30,6 +31,7 @@ from mobe.core.domain.messaging.conversations.shared.service import (
 __all__ = [
     "ConversationError",
     "Conversations",
+    "Delivery",
     "Edit",
     "Found",
     "InvalidContent",
@@ -37,6 +39,7 @@ __all__ = [
     "NotAllowed",
     "NotFound",
     "OutcomeUnknown",
+    "State",
     "Unavailable",
     "Unknown",
     "Update",

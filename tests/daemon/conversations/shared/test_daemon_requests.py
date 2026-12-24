@@ -150,6 +150,44 @@ def test_an_agent_lists_reads_and_settles_its_messages(booted) -> None:
     assert not [row for row in handle(booted, "message.pending.list", "alpha")["messages"] if row["kind"] == "message"]
 
 
+def test_history_answers_states_and_known_reactions(booted) -> None:
+    from jsonschema import Draft202012Validator
+
+    from mobe.core.edge.api.request_catalog.conversations import CONVERSATIONS_HISTORY_SPEC
+
+    alpha, files = booted.address("alpha"), booted.app._conversation_files
+    sent = say(booted, alpha, "please", "k1")
+    for label in ("like", "check", "todo"):
+        files.mark(alpha, sent["messageId"], label, operation=label)
+    position = files.updates(alpha)[0].position
+    document = cell(booted, sent, BOUND_TARGET, alpha)
+
+    def entry() -> dict:
+        page = handle(booted, "conversations.history", BOUND_TARGET, conversationId=document)
+        Draft202012Validator(CONVERSATIONS_HISTORY_SPEC.result_schema).validate(page)
+        return page["entries"][0]
+
+    assert (entry()["states"], entry()["reactions"]) == (
+        [{"state": "saved", "agent": alpha}], [{"label": "check", "by": alpha}, {"label": "like", "by": alpha}])
+    files.done(alpha, position, operation="start", state="working")
+    files.done(alpha, position, operation="stop", state="interrupted", reason="agent-failed")
+    assert entry()["states"] == [{"state": "interrupted", "reason": "agent-failed", "agent": alpha}]
+    assert files.find(alpha, sent["messageId"]).message.marks == (("check", alpha), ("like", alpha), ("todo", alpha))
+
+
+def test_an_agent_lists_and_settles_the_interruption_of_its_message(booted) -> None:
+    alpha, beta, files = booted.address("alpha"), booted.address("beta"), booted.app._conversation_files
+    asked = say(booted, beta, "do this", "k1", who="alpha")["messageId"]
+    position = files.updates(beta)[0].position
+    files.done(beta, position, operation="start", state="working")
+    files.done(beta, position, operation="stop", state="interrupted", reason="agent-stopped")
+    rows = [row for row in handle(booted, "message.pending.list", "alpha")["messages"] if row["kind"] == "message"]
+    assert [(row["messageId"], row["from"], row["to"], row["summary"]) for row in rows] == [
+        (asked, beta, alpha, "Interrupted (agent-stopped): do this")]
+    assert handle(booted, "message.ack", "alpha", messageId=asked)["acknowledged"]
+    assert not [row for row in handle(booted, "message.pending.list", "alpha")["messages"] if row["kind"] == "message"]
+
+
 def test_what_the_file_cannot_say_stays_on_the_queue(booted) -> None:
     alpha = booted.address("alpha")
     say(booted, alpha, "explicit", "k1", conversationId="conv-explicit")

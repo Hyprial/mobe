@@ -25,11 +25,17 @@
 #   it is written, so the table alone proves that an operation ID is unused.
 # - An entry of unknown kind is looked at again each time the index is opened, so
 #   that it counts as new once a later version can read it.
+# - Marks and progress are the entries whose value changes, so they are read again
+#   at a comparison (``adopt``); ``versions`` keeps a digest of the progress seen
+#   last, which tells a change from a repeat.
+# - An interruption in a progress entry gets a row of its own, which no entry of
+#   the file has.  Its sender so finds it in arrival order like a message, and
+#   ``done`` settles it like one; what is settled is in the sender's progress.
 """Device-local arrival order, lookups and reading positions of conversations."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,7 +44,16 @@ import sqlite3
 import threading
 
 from mobe.core.domain.messaging.conversations.ids import endpoint_key
-from mobe.core.domain.messaging.conversations.shared.entries import MARK, MESSAGE, OVERLAYS, Entry
+from mobe.core.domain.messaging.conversations.shared.entries import (
+    MARK,
+    MESSAGE,
+    OVERLAYS,
+    PROGRESS,
+    Entry,
+    encode,
+    reader_key,
+    token,
+)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS entries (
@@ -51,24 +66,31 @@ CREATE INDEX IF NOT EXISTS entries_key ON entries(key);
 CREATE INDEX IF NOT EXISTS entries_time ON entries(file, at, key);
 CREATE INDEX IF NOT EXISTS entries_target ON entries(file, target) WHERE target IS NOT NULL;
 CREATE INDEX IF NOT EXISTS entries_writer ON entries(file, writer, n) WHERE writer IS NOT NULL;
+CREATE INDEX IF NOT EXISTS entries_progress ON entries(file) WHERE kind = 'progress';
+CREATE TABLE IF NOT EXISTS versions (
+    file TEXT NOT NULL, key TEXT NOT NULL, content TEXT NOT NULL, PRIMARY KEY (file, key));
 CREATE TABLE IF NOT EXISTS positions (
     reader TEXT NOT NULL, file TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (reader, file));
 CREATE TABLE IF NOT EXISTS old_ids (old TEXT PRIMARY KEY, file TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, content TEXT NOT NULL, message TEXT);
 """
+_INTERRUPTION = "interruption"
 _OVERLAY = "({})".format(", ".join(f"'{kind}'" for kind in OVERLAYS))
+_HIDDEN = "({})".format(", ".join(f"'{kind}'" for kind in (*OVERLAYS, PROGRESS, _INTERRUPTION)))
 
 
 @dataclass(frozen=True, slots=True)
 class Arrived:
-    """One message in arrival order."""
+    """One message in arrival order; ``notice`` names the row that says it was interrupted."""
 
     file: str
     key: str
     sender: str
     to: str | None
     mentions: tuple[str, ...]
+    seq: int
     position: str
+    notice: str | None = None
 
 
 class ArrivalIndex:
@@ -109,13 +131,13 @@ class ArrivalIndex:
         return [key for key in keys if key not in known]
 
     def add(self, file: str, entries: Iterable[Entry]) -> list[str]:
-        """Give each entry not seen before the next place; return the keys with new entries or mark operations.
+        """Give each entry not seen before the next place; return the keys that are new or changed.
 
-        Entries found at the same moment take their places by message time.  The
-        operations a mark carries are recorded with it.
+        Entries found at the same moment take their places by message time, and
+        progress after them.  What a mark or progress carries is recorded with it.
         """
 
-        ordered = sorted(entries, key=lambda entry: (entry.at, entry.key))
+        ordered = sorted(entries, key=lambda entry: (entry.kind == PROGRESS, entry.at, entry.key))
         added: list[str] = []
         with self._transaction() as db:
             for entry in ordered:
@@ -132,19 +154,37 @@ class ArrivalIndex:
                     ),
                 )
                 new = found.rowcount == 1
-                if entry.kind == MARK:
-                    new = self._adopt(db, entry) or new
+                if entry.kind in (MARK, PROGRESS):
+                    new = self._adopt(db, file, entry) or new
                 if new:
                     added.append(entry.key)
         return added
 
-    def adopt(self, mark: Entry) -> bool:
-        """Record the operations a mark in the file was set with; True when any were new."""
+    def adopt(self, file: str, entry: Entry) -> bool:
+        """Record what a mark or progress in the file says now; True when any of it was new."""
 
         with self._transaction() as db:
-            return self._adopt(db, mark)
+            return self._adopt(db, file, entry)
 
-    def _adopt(self, db: sqlite3.Connection, mark: Entry) -> bool:
+    def _adopt(self, db: sqlite3.Connection, file: str, entry: Entry) -> bool:
+        return self._adopt_mark(db, entry) if entry.kind == MARK else self._adopt_progress(db, file, entry)
+
+    def _adopt_progress(self, db: sqlite3.Connection, file: str, progress: Entry) -> bool:
+        for message in progress.fields["interrupted"]:
+            db.execute(
+                "INSERT INTO entries(mark, file, key, kind, at, author, author_key, target, mentions) "
+                "VALUES (?, ?, ?, ?, 0, ?, ?, ?, '') ON CONFLICT(file, key) DO NOTHING",
+                (
+                    secrets.token_hex(8), file, f"{message} {reader_key(progress.by)}", _INTERRUPTION,
+                    progress.by, endpoint_key(progress.by), message,
+                ),
+            )
+        return db.execute(
+            "INSERT INTO versions VALUES (?, ?, ?) ON CONFLICT(file, key) DO UPDATE SET content = excluded.content "
+            "WHERE content <> excluded.content", (file, progress.key, token(encode(progress.fields))),
+        ).rowcount == 1
+
+    def _adopt_mark(self, db: sqlite3.Connection, mark: Entry) -> bool:
         added = False
         for item in mark.fields["operations"]:
             operation, _, content = item.partition(".")
@@ -198,6 +238,23 @@ class ArrivalIndex:
             found += [key for (key,) in rows]
         return found
 
+    def progress(self, file: str) -> list[str]:
+        """Keys of the progress of every reader of the file."""
+
+        return [key for (key,) in self._rows("SELECT key FROM entries WHERE file = ? AND kind = 'progress'", (file,))]
+
+    def answered(self, file: str, messages: Sequence[str]) -> set[tuple[str, str]]:
+        """Each of the given messages with the endpoint key of everyone who replied to it."""
+
+        found: set[tuple[str, str]] = set()
+        for start in range(0, len(messages), 500):
+            part = messages[start:start + 500]
+            found.update(self._rows(
+                f"SELECT target, author_key FROM entries WHERE file = ? AND target IN ({','.join('?' * len(part))}) "
+                "AND kind = ?", (file, *part, MESSAGE),
+            ))
+        return found
+
     def replies(self, file: str, message: str) -> list[str]:
         return [key for (key,) in self._rows(
             "SELECT key FROM entries WHERE file = ? AND target = ? AND kind = ? ORDER BY at, key",
@@ -218,7 +275,7 @@ class ArrivalIndex:
         forward = after is not None
         direction = "ASC" if forward else "DESC"
         keys = [key for (key,) in self._rows(
-            f"SELECT key FROM entries WHERE file = ? AND kind NOT IN {_OVERLAY} {clause} "
+            f"SELECT key FROM entries WHERE file = ? AND kind NOT IN {_HIDDEN} {clause} "
             f"ORDER BY at {direction}, key {direction} LIMIT ?", (*values, limit),
         )]
         return keys if forward else keys[::-1]
@@ -236,17 +293,69 @@ class ArrivalIndex:
             (me, MESSAGE, me, file, file, MESSAGE, me),
         )
         return [
-            Arrived(name, key, author, peer, tuple(mentions.split("\n")) if mentions else (), f"{seq}.{mark}")
+            Arrived(name, key, author, peer, tuple(mentions.split("\n")) if mentions else (), seq, f"{seq}.{mark}")
             for name, key, author, peer, mentions, seq, mark in rows
         ]
 
+    def interruptions(self, sender: str, file: str | None) -> list[Arrived]:
+        """Interruptions of messages of this sender past its position, as they arrived."""
+
+        me = endpoint_key(sender)
+        return [
+            Arrived(name, key, author, None, (), seq, f"{seq}.{mark}", notice)
+            for name, key, author, seq, mark, notice in self._rows(
+                "SELECT e.file, m.key, m.author, e.seq, e.mark, e.key FROM entries e "
+                "JOIN entries m ON m.file = e.file AND m.key = e.target AND m.kind = ? AND m.author_key = ? "
+                "LEFT JOIN positions p ON p.reader = ? AND p.file = e.file "
+                "WHERE e.kind = ? AND e.seq > COALESCE(p.seq, 0) AND (? IS NULL OR e.file = ?) ORDER BY e.seq",
+                (MESSAGE, me, me, _INTERRUPTION, file, file),
+            )
+        ]
+
+    def reach(self, reader: str, file: str, position: str) -> int:
+        """The place this reader is done up to once it is done with a valid position."""
+
+        found = self._rows(
+            "SELECT seq FROM positions WHERE reader = ? AND file = ?", (endpoint_key(reader), file))
+        return max(int(position.partition(".")[0]), *(seq for (seq,) in found), 0)
+
+    def passed(self, file: str, messages: Iterable[str], reach: int) -> set[str]:
+        """Those of the given messages that arrived up to this place."""
+
+        return {
+            key for key in messages
+            if self._rows("SELECT 1 FROM entries WHERE file = ? AND key = ? AND seq <= ?", (file, key, reach))
+        }
+
+    def numbers(self, file: str, before: Mapping[str, int], reach: int) -> dict[str, int]:
+        """For each writer the last number without a gap, counted on from ``before``, that arrived up to this place."""
+
+        numbers = dict(before)
+        writers = self._rows(
+            "SELECT DISTINCT writer FROM entries WHERE file = ? AND writer IS NOT NULL AND seq <= ?", (file, reach))
+        for (writer,) in writers:
+            last = numbers.get(writer, 0)
+            for (number,) in self._rows(
+                "SELECT n FROM entries WHERE file = ? AND writer = ? AND n > ? AND seq <= ? ORDER BY n",
+                (file, writer, last, reach),
+            ):
+                if number > last + 1:
+                    break
+                last = number
+            if last:
+                numbers[writer] = last
+        return numbers
+
     def place(self, position: str) -> tuple[str, str] | None:
-        """The file and entry a position stands for; None if it was not given out here."""
+        """The file and message a position stands for; None if it was not given out here."""
 
         seq, _, mark = position.partition(".")
         if not seq.isascii() or not seq.isdigit() or len(seq) > 18:
             return None
-        found = self._rows("SELECT file, key FROM entries WHERE seq = ? AND mark = ?", (int(seq), mark))
+        found = self._rows(
+            "SELECT file, CASE kind WHEN ? THEN target ELSE key END FROM entries WHERE seq = ? AND mark = ?",
+            (_INTERRUPTION, int(seq), mark),
+        )
         return found[0] if found else None
 
     def advance(self, reader: str, position: str, operation: str, content: str) -> None:
@@ -259,7 +368,16 @@ class ArrivalIndex:
                 "ON CONFLICT(reader, file) DO UPDATE SET seq = MAX(seq, excluded.seq)",
                 (endpoint_key(reader), seq),
             )
-            db.execute("INSERT OR IGNORE INTO operations VALUES (?, ?, NULL)", (operation, content))
+            self._keep(db, operation, content)
+
+    def keep(self, operation: str, content: str) -> None:
+        """Record an operation that moved no position."""
+
+        with self._transaction() as db:
+            self._keep(db, operation, content)
+
+    def _keep(self, db: sqlite3.Connection, operation: str, content: str) -> None:
+        db.execute("INSERT OR IGNORE INTO operations VALUES (?, ?, NULL)", (operation, content))
 
     def operation(self, operation: str) -> tuple[str, str | None] | None:
         """What a ``done`` or ``mark`` said and the message it marked, or None."""

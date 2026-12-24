@@ -11,6 +11,11 @@
 # - ``message.ack`` settles one message, ``done`` a position.  An ack is taken
 #   only for the oldest unprocessed message, so that it never settles others.
 # - The interface has no summary; the first line of the text stands in for it.
+# - ``conversations.history`` answers with ``states`` and, when there are any,
+#   ``reactions``.  Only the labels in ``_REACTIONS`` are answered; any other
+#   label stays in the file and is left out (#2698).
+# - What an Agent is told about its own interrupted message is a pending row from
+#   the Agent that was interrupted, and the summary says so and why.
 """The existing message requests on top of the conversation interface."""
 
 from __future__ import annotations
@@ -35,6 +40,7 @@ from mobe.kernel import DaemonRequestError, ipc_errors, parse_agent_uri, parse_u
 
 JsonObject = dict[str, Any]
 _SUMMARY_CHARS = 200
+_REACTIONS = ("like", "heart", "smile", "check")
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,8 +163,15 @@ def _history_entry(row: _Row) -> JsonObject:
             **entry, "from": by if isinstance(by, str) else "", "to": "", "intent": "request",
             "message": "", "bodyOmitted": "unknown-kind",
         }
+    reactions = [{"label": label, "by": by} for label, by in item.marks if label in _REACTIONS]
+    states = [
+        {"state": each.state, **({"reason": each.reason} if each.reason else {}),
+         **({"agent": each.agent} if each.agent else {})}
+        for each in item.states
+    ]
     return {
-        **entry, "from": item.sender, "to": item.to or item.conversation,
+        **entry, "from": item.sender, "to": item.to or item.conversation, "states": states,
+        **({"reactions": reactions} if reactions else {}),
         "intent": "reply" if item.reply_to else "request", "message": item.text,
         **({"editedAtMs": item.edited_at} if item.edited_at is not None else {}),
         **({"bodyOmitted": "recalled"} if item.recalled else {}),
@@ -196,7 +209,13 @@ def pending_from_files(app: Any, reader: str) -> list[JsonObject]:
         return []
     with _answers():
         waiting = files.updates(reader)
-    return [_consumer_row(update.message, reader, deliveryId=update.message.id, kind="message") for update in waiting]
+    rows = []
+    for update in waiting:
+        row = _consumer_row(update.message, reader, deliveryId=update.message.id, kind="message")
+        if (stopped := update.interrupted) is not None:
+            row.update({"from": stopped.agent, "summary": f"Interrupted ({stopped.reason}): {row['summary']}"})
+        rows.append(row)
+    return rows
 
 
 def body_from_file(app: Any, reader: str, message_id: str) -> JsonObject | None:
@@ -228,15 +247,17 @@ def ack_in_file(app: Any, reader: str, message_id: str) -> JsonObject | None:
             return None
         waiting = _waiting(files, reader, message)
         if message.id in waiting and next(iter(waiting)) == message.id:
-            files.done(reader, waiting[message.id], operation=f"ack:{message.id}")
+            files.done(reader, waiting[message.id], operation=f"ack:{waiting[message.id]}")
             return {"ok": True, "messageId": message_id, "acknowledged": True}
     code = ipc_errors.MESSAGE_ACK_UNAVAILABLE if message.id in waiting else "MESSAGE_ALREADY_SETTLED"
     return {"ok": False, "messageId": message_id, "acknowledged": False, "code": code}
 
 
 def _waiting(files: Conversations, reader: str, message: Message) -> dict[str, str]:
-    updates = files.updates(reader, message.conversation, limit=500)
-    return {update.message.id: update.position for update in updates}
+    waiting: dict[str, str] = {}
+    for update in files.updates(reader, message.conversation, limit=500):
+        waiting.setdefault(update.message.id, update.position)
+    return waiting
 
 
 def _consumer_row(message: Message, reader: str, **more: Any) -> JsonObject:

@@ -11,6 +11,7 @@ from tests.daemon.orgfs.coordinator.support import Node, clone_node, doc_id_of
 
 ANN, BOB = "user:u.ann", "user:u.bob"
 HELPER = "agent:ann:mac:a." + "h" * 26
+WORKER = "agent:bob:pc:a." + "k" * 26
 GROUP = "g." + "a" * 26
 
 
@@ -36,7 +37,8 @@ class Placement:
 class Device:
     """A store, its arrival index and the interface; ``restart`` keeps the disk only."""
 
-    def __init__(self, path: Path, name: str) -> None:
+    def __init__(self, path: Path, name: str, delivery: Any = None) -> None:
+        self.delivery = delivery
         self.path, self.name, self.now = path, name, 1_000
         self.logged: list[str] = []
         self.node = Node(f"user:{name}", name)
@@ -47,7 +49,7 @@ class Device:
         self.talk: Conversations
         self.talk, self._close = open_conversations(
             Placement(self.node.fs, self.space), self.path / f"{self.name}.sqlite3",
-            device=self.name, clock_ms=self.clock, log=self.logged.append,
+            device=self.name, clock_ms=self.clock, log=self.logged.append, delivery=self.delivery,
         )
 
     def clock(self) -> int:

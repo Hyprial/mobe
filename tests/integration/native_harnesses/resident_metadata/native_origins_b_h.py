@@ -446,6 +446,7 @@ NATIVE_ORIGINS_PART = {
     "core/domain/messaging/conversations/shared/failures.py": ("resident", ("new-module: the five failures of the conversation interface (#2636)",)),
     "core/domain/messaging/conversations/shared/files.py": ("resident", ("new-module: conversation files of this device by entry key (#2636)",)),
     "core/domain/messaging/conversations/shared/index.py": ("resident", ("new-module: device-local arrival order and reading positions (#2636)",)),
+    "core/domain/messaging/conversations/shared/progress.py": ("resident", ("new-module: reading progress and the states of a message (#2698)",)),
     "core/domain/messaging/conversations/shared/service.py": ("resident", ("new-module: the conversation verbs (#2636)",)),
     "core/app/application/messaging/inbox_surface/recovery.py": ("resident", ("new-module: operator projection and explicit authorization for member delivery retry",)),
     "core/app/application/messaging/inbox_surface/send_targets/incoming.py": ("resident", ("split: receive a signed UID delivery and read its original receipt",)),

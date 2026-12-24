@@ -256,6 +256,49 @@ _LIST_RESULT = {
 
 _JSON_VALUE = {"type": ["string", "number", "boolean", "null", "object", "array"]}
 
+_STATES = {
+    "type": "array",
+    "description": (
+        "How far the message is: one item for the other end of a private conversation, "
+        "or in a group one for each Agent it mentions. Present only for a message in a "
+        "conversation file; omitted otherwise."
+    ),
+    "items": {
+        "type": "object",
+        "properties": {
+            "state": {"enum": [
+                "saved", "waiting", "delivered", "working", "replied",
+                "handled", "read", "interrupted", "undeliverable",
+            ]},
+            "reason": {
+                **_STRING,
+                "description": (
+                    "Why: offline, peer-upgrade or roster-unreadable for waiting; agent-stopped, "
+                    "agent-failed or mobe-restarted for interrupted; no-agent or not-member for "
+                    "undeliverable. Another device may write other reasons."
+                ),
+            },
+            "agent": {**_STRING, "description": "Address of the Agent this state is about, omitted for a person."},
+        },
+        "required": ["state"],
+        "additionalProperties": False,
+    },
+}
+
+_REACTIONS = {
+    "type": "array",
+    "description": "Reactions to a message in a conversation file, omitted when there are none.",
+    "items": {
+        "type": "object",
+        "properties": {
+            "label": {"enum": ["like", "heart", "smile", "check"]},
+            "by": {**_STRING, "description": "Address of the person or Agent who reacted."},
+        },
+        "required": ["label", "by"],
+        "additionalProperties": False,
+    },
+}
+
 _ENTRY = {
     "type": "object",
     "properties": {
@@ -316,6 +359,8 @@ _ENTRY = {
             "enum": ["delivered", "expired"],
             "description": "Local operator's sent human DM only. Device acknowledgement or TTL expiry. Omitted when unconfirmed.",
         },
+        "states": _STATES,
+        "reactions": _REACTIONS,
         **GROUP_ENTRY_PROPERTIES,
     },
     "required": [

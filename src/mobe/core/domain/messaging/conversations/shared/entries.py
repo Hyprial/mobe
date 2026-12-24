@@ -1,7 +1,8 @@
 # The stored form of a conversation file (design conversation-files-2026-12-24):
 # - One key per entry.  A message, an edit and a recall are never overwritten
 #   and no key is ever deleted.  A mark has one key per person, message and
-#   label and is the only entry whose value its writer replaces.
+#   label, and progress (``progress``) one per reader and writing device; these
+#   two are the only entries whose value their writer replaces.
 # - A key is derived from author, writing device and operation ID, so a repeated
 #   call finds its own entry again instead of adding a second one.
 # - A message carries ``writer``, a token of the device that wrote it and this
@@ -24,22 +25,39 @@
 from __future__ import annotations
 
 import base64
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 import hashlib
 import json
 from typing import Any
 
 from mobe.core.domain.messaging.conversations.ids import endpoint_key
+from mobe.kernel import parse_agent_uri
 
 MESSAGE = "message"
 EDIT = "edit"
 RECALL = "recall"
 MARK = "mark"
+PROGRESS = "progress"
 OVERLAYS = (EDIT, RECALL, MARK)
 MAX_AT = 2**53
 MARK_OPERATIONS = 20
 OWN = "entry"
+
+
+@dataclass(frozen=True, slots=True)
+class State:
+    """How far a message is, for one Agent, or for the person or group when ``agent`` is None.
+
+    ``state``: saved, waiting, delivered, working, replied, handled, read,
+    interrupted or undeliverable.  ``reason``: offline, peer-upgrade or
+    roster-unreadable for waiting; agent-stopped, agent-failed or
+    mobe-restarted for interrupted; no-agent or not-member for undeliverable.
+    """
+
+    state: str
+    reason: str | None = None
+    agent: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +66,8 @@ class Message:
 
     ``text`` is empty once the message is recalled.  ``marks`` holds
     ``(label, person)`` pairs.  ``to`` is the other end of a private
-    conversation and None in a group.
+    conversation and None in a group.  ``states`` has one state for the other
+    end, or in a group one for each Agent the message mentions.
     """
 
     id: str
@@ -62,6 +81,7 @@ class Message:
     recalled: bool = False
     marks: tuple[tuple[str, str], ...] = ()
     to: str | None = None
+    states: tuple[State, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,6 +146,14 @@ def _text(value: object) -> bool:
     return isinstance(value, str) and bool(value)
 
 
+def _texts(value: object) -> bool:
+    return isinstance(value, list) and all(_text(item) for item in value)
+
+
+def _map(value: object, check: Callable[[object], bool]) -> bool:
+    return isinstance(value, dict) and all(_text(key) and check(item) for key, item in value.items())
+
+
 _FIELDS = {
     MESSAGE: lambda f: _text(f.get("text")) and _text(f.get("writer")) and _number(f.get("n"))
     and all(f.get(name) is None or _text(f[name]) for name in ("replyTo", "to"))
@@ -135,6 +163,8 @@ _FIELDS = {
     RECALL: lambda f: _text(f.get("target")) and type(f.get("recalled")) is bool,
     MARK: lambda f: _text(f.get("target")) and _text(f.get("label")) and type(f.get("on")) is bool
     and isinstance(f.get("operations"), list) and all(_text(item) for item in f["operations"]),
+    PROGRESS: lambda f: _map(f.get("handled"), _number) and _texts(f.get("working"))
+    and _map(f.get("interrupted"), _text) and _texts(f.get("told")),
 }
 
 
@@ -154,12 +184,23 @@ def decode(key: str, raw: str) -> Entry:
     check = _FIELDS.get(kind) if isinstance(kind, str) else None
     if check is None or at is None or not _text(fields.get("by")) or not check(fields):
         return Entry(key, "", at or 0, "", None, fields)
-    target = fields.get("replyTo") if kind == MESSAGE else fields["target"]
+    target = fields.get("replyTo") if kind == MESSAGE else fields.get("target")
     return Entry(key, kind, at, fields["by"], target, fields)
 
 
 def same_person(first: str, second: str) -> bool:
     return endpoint_key(first) == endpoint_key(second)
+
+
+def reader_key(address: str) -> str:
+    """One reader: a person, or an Agent on the device its address names, whatever owner it is written with."""
+
+    agent = parse_agent_uri(address)
+    return endpoint_key(address) if agent is None else f"{agent[1]}:{agent[2]}"
+
+
+def same_reader(first: str, second: str) -> bool:
+    return reader_key(first) == reader_key(second)
 
 
 def unknown(entry: Entry, conversation: str) -> Unknown:
