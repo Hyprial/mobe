@@ -1,0 +1,115 @@
+# mobe-unbounded-wait-allow: wait - asyncio.timeout_at and asyncio.wait_for bound both waits for the check process
+"""Choose the uv cache that a Claude Agent start reads the SDK from (#2237).
+
+0.5.6.2 kept one SDK copy per Agent. #1919 moved to one cache shared by a
+MOBE_HOME, which is empty after an update, so the first start had to download
+the whole SDK inside the start limit. A start now uses the shared cache if it
+is complete, else the Agent's own old one, else it downloads as before.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import signal
+import time
+from collections.abc import Awaitable, Callable, Mapping
+from contextlib import suppress
+
+from mobe.kernel import Logger, OwnedProcessGroup
+
+OFFLINE_CHECK_SECONDS = 20.0
+_REAP_SECONDS = 1.0
+
+
+def offline_commands(command: tuple[str, ...]) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """The starts without network: from the shared cache, then from the Agent's own.
+
+    0.5.6.2 passed no ``--cache-dir`` and uv took the cache of the Agent's own
+    environment. The same command without the option finds it on every
+    platform. Without ``--offline`` uv still asks the index and fails when the
+    network is down. A command without a shared cache has no other choice.
+    """
+
+    if "--cache-dir" not in command:
+        return ()
+    at = command.index("--cache-dir")
+    shared = (*command[:2], "--offline", *command[2:])
+    return ("shared", shared), ("agent", (*shared[: at + 1], *shared[at + 3 :]))
+
+
+async def choose_sdk_cache(
+    command: tuple[str, ...],
+    *,
+    spawn: Callable[..., Awaitable[asyncio.subprocess.Process]],
+    group: OwnedProcessGroup,
+    env: Mapping[str, str],
+    logger: Logger | None,
+) -> tuple[str, ...]:
+    """Return the command to start: offline from a complete cache, else unchanged.
+
+    ``OFFLINE_CHECK_SECONDS`` covers the whole choice, both checks and their
+    cleanup, because it counts against the 60 s start limit: in the worst case
+    the real start keeps 40 s. The end of it is kept for the cleanup of a
+    check: the checks must end before that, and no further check begins then.
+    A cleanup is never cut short, and a check that passed in time keeps its
+    result. Checks normally take well under a second. In #1919 starts with a
+    full cache took 12 and 21 s on a slow disk; a much shorter limit would take
+    a full cache there for a missing one and download again.
+    """
+
+    choices = offline_commands(command)
+    if not choices:
+        return command
+    began = time.monotonic()
+    source = "network"
+    loop = asyncio.get_running_loop()
+    checks_end = loop.time() + OFFLINE_CHECK_SECONDS - 2 * _REAP_SECONDS
+    for name, candidate in choices:
+        if loop.time() >= checks_end:
+            break
+        if await _starts_offline(candidate, spawn=spawn, group=group, env=env, checks_end=checks_end):
+            source, command = name, candidate
+            break
+    if logger is not None:
+        elapsed = round(time.monotonic() - began, 3)
+        logger.info("worker.sdk_cache", source=source, elapsedSeconds=elapsed)
+    return command
+
+
+async def _starts_offline(
+    command: tuple[str, ...],
+    *,
+    spawn: Callable[..., Awaitable[asyncio.subprocess.Process]],
+    group: OwnedProcessGroup,
+    env: Mapping[str, str],
+    checks_end: float,
+) -> bool:
+    """Whether uv can build the environment of ``command`` without network.
+
+    uv builds the environment of the real start and runs ``python --version``
+    in it instead of the worker. With an empty cache uv returns at once. Any
+    error means "not available"; a real fault is reported by the start that
+    follows. ``checks_end`` (loop time) limits the start of the check and the
+    wait for it, not its cleanup. The check belongs to the worker's process
+    group, so a stop ends it as well.
+    """
+
+    quiet = asyncio.subprocess.DEVNULL
+    process = None
+    try:
+        async with asyncio.timeout_at(checks_end):
+            process = await spawn(
+                (*command[:-1], "--version"), stdin=quiet, stdout=quiet, stderr=quiet, env=env
+            )
+            group.register(process.pid)
+            return await process.wait() == 0
+    except Exception:  # noqa: BLE001 - every failed check falls back to today's start
+        return False
+    finally:
+        if process is not None:
+            group.signal(process.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+            with suppress(TimeoutError):
+                await asyncio.wait_for(process.wait(), timeout=_REAP_SECONDS)
+            deadline = time.monotonic() + _REAP_SECONDS
+            while not group.stopped() and time.monotonic() < deadline:
+                await asyncio.sleep(0.01)

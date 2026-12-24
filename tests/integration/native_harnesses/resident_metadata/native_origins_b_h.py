@@ -70,6 +70,7 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/forwarding/membership/hardening/spaces.py": ("resident", ("new-module: 0.5.5.1.1 membership migration hardening",)),
     "daemon/impl/forwarding/membership/hardening/store.py": ("resident", ("new-module: 0.5.5.1.1 membership migration hardening",)),
     "daemon/impl/harnesses/agent_sdk/readiness.py": ("resident", ("new-module: claude default credential readiness diagnostics",)),
+    "daemon/impl/harnesses/agent_sdk/sdk_cache.py": ("resident", ("new-module: choice of the uv cache a Claude Agent start reads the SDK from (#2237)",)),
     "daemon/impl/bootstrap/__init__.py": ("binding", ("new explicit namespace/public binding",)),
     "daemon/impl/bootstrap/adapter_registration.py": ("other-original", ("src/mobe/adapter_registration.py",)),
     "daemon/impl/bootstrap/names.py": ("resident", ("new-module: shared agent/adapter name admission (harness-kind collision fix)",)),
