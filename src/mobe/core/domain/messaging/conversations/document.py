@@ -11,12 +11,13 @@ import sqlite3
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from mobe.core.domain.messaging.conversations.merge import visible_messages
 from mobe.core.domain.messaging.conversations.record.blocks import (
     ROOT,
     SUFFIX,
@@ -128,6 +129,16 @@ class ConversationDocuments:
                 )
                 for cell_id, keys in self._cells.items()
             }
+
+    def visibility(self, keys: Collection[str], cells: Collection[str] | None = None) -> dict[str, bool | None]:
+        """Whether *keys* take part in each known conversation, or in *cells* alone; raises ``RecordUnavailable``.
+
+        ``None`` means that no message of the file can be read now.  Reading a named cell also makes the next
+        ``known_cells`` include it, without waiting for the sweep.
+        """
+
+        found = self.known_cells() if cells is None else {cell: self.cell_entries(cell) for cell in sorted(cells)}
+        return {cell: bool(visible_messages(entries, keys)) if entries else None for cell, entries in found.items()}
 
     def _open(self) -> tuple[Any, tuple[str, ...]]:
         try:

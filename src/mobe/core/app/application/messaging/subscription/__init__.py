@@ -223,5 +223,5 @@ def agent_directory_batch(app: Any) -> AbstractContextManager[None]:
 def notify_history(app: Any, document: str, reset: bool = False, membership: bool = False) -> None:
     if (hub := getattr(app, "_subscriptions", None)) is not None:
         hub.history(document, reset=reset, membership=membership)
-    if membership:
+    if membership or not is_group_id_segment(document):
         notify_group_list(app, document)

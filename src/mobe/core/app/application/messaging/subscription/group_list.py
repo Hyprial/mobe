@@ -1,4 +1,4 @@
-"""The group list revision behind the ``groups`` frame (design group-list-notice-2026-12-23 §4).
+"""The conversation list revision behind the ``groups`` frame (design group-list-notice-2026-12-23 §4, §10).
 
 It is the agent directory's revision owner over other rows: one per group this account can
 see, holding only what the list shows and a reader's own join id.  Messages and their time
@@ -11,6 +11,12 @@ fails as a whole raises, which the revision owner retries.  A conversation insid
 takes its members from the root, whose own row already changes with them, so its row names
 the root instead; otherwise one member change would count once more at the next full read.
 A notice for a group the account is not in changes nothing and reads that group alone.
+
+A private or Agent conversation adds one row when the account can first see it in its file (#1309), so
+later messages change nothing.  Who takes part never changes, so a conversation is read until its
+first message is readable and never again.  The signal is the file's own commit or replication, not the
+delivery queue.  When the record cannot be listed, the known conversations keep their rows and the
+groups are still answered.
 """
 
 from __future__ import annotations
@@ -18,7 +24,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from mobe.kernel import is_group_id_segment
+from mobe.kernel import is_cell_id_segment, is_group_id_segment
 
 from .hub import SubscriptionHub
 
@@ -65,22 +71,55 @@ def _row(log: Any, group_id: str, member_id: str) -> Mapping[str, object] | None
     return {"title": state.title, "members": len(state.members), "join": dict(state.join_ids).get(member_id)}
 
 
+class DirectConversations:
+    """The rows of private and Agent conversations; ``settled`` holds each one whose reader is known."""
+
+    def __init__(self, app: Any) -> None:
+        self._app = app
+        self.settled: dict[str, bool] = {}
+
+    def rows(self, member_id: str, cells: frozenset[str] | None) -> dict[str, Mapping[str, object] | None]:
+        from mobe.core.app.composition.agent_directory import UNREADABLE
+        from ..inbox_surface.history import conversation_authority
+        from ..inbox_surface.history.records import visible_cells_for
+
+        asked = self.settled.keys() if cells is None else cells
+        try:
+            found = visible_cells_for(self._app, keys=self._app._consumer_read_keys(member_id),
+                                      authority=conversation_authority(self._app), cells=cells)
+        except Exception:  # noqa: BLE001 - kept rows are read again later; groups must not wait for them
+            return {cell: UNREADABLE for cell in asked}
+        self.settled.update((cell, seen) for cell, seen in found.items() if seen is not None)
+        return {cell: UNREADABLE if seen is None else {"conversation": True} if seen else None for cell, seen in found.items()}
+
+
 def group_list_revision(app: Any, hub: SubscriptionHub) -> AgentDirectoryRevision:
     from mobe.core.app.composition.agent_directory import AgentDirectoryRevision
 
-    def rows(groups: frozenset[str] | None) -> dict[str, Mapping[str, object] | None]:
+    direct = DirectConversations(app)
+
+    def rows(asked: frozenset[str] | None) -> dict[str, Mapping[str, object] | None]:
         from ..inbox_surface.groups import owner_member_id
         from ..inbox_surface.groups.requests import group_log
 
         if getattr(app, "_conversation_placement", None) is None:
             return {}
         log, member_id = group_log(app), owner_member_id(app)
-        return {group_id: _row(log, group_id, member_id) for group_id in (log.groups() if groups is None else groups)}
+        groups = log.groups() if asked is None else filter(is_group_id_segment, asked)
+        found = {group_id: _row(log, group_id, member_id) for group_id in groups}
+        cells = None if asked is None else frozenset(filter(is_cell_id_segment, asked))
+        return found if cells == frozenset() else {**found, **direct.rows(member_id, cells)}
 
-    return AgentDirectoryRevision(rows, _GroupsHub(hub), name="group-list-revision", rescan_unknown=False)
+    revision = AgentDirectoryRevision(rows, _GroupsHub(hub), name="group-list-revision", rescan_unknown=False)
+    app._direct_conversations = direct
+    return revision
 
 
 def notify_group_list(app: Any, document: str) -> None:
     """A writer changed who is in ``document``, or its file or snapshot; inert until started."""
-    if is_group_id_segment(document) and (revision := getattr(app, "_group_list", None)) is not None:
+    if (revision := getattr(app, "_group_list", None)) is None:
+        return
+    if is_group_id_segment(document) or (
+        is_cell_id_segment(document) and document not in app._direct_conversations.settled
+    ):
         revision.notice(document)

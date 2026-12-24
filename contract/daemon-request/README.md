@@ -113,10 +113,11 @@ contiguous, so a decoder that does not know the type is never sent one. Only a c
 may use `agent.list` receives them: bootstrap and mobile streams never do, whatever they send.
 The daemon tracks agent changes only while such a subscription is open; the first one waits,
 bounded, for a baseline before its open event. The optional boolean `groups: true` works the
-same way for the groups `conversations.list` shows the caller, and is asked for separately from
+same way for the conversations `conversations.list` shows the caller, and is asked for separately from
 `agents`. A `groups` notice of exactly `type`, `seq`, `epoch` and `phase` means a group appeared
-or disappeared, or its name, its number of members or the caller's own membership changed; reread
-`conversations.list`. It names no group. Messages never send one. A `reset` also stands for any
+or disappeared, or its name, its number of members or the caller's own membership changed, or that a
+private or Agent conversation appeared; reread `conversations.list` with the kinds you show. It names no
+conversation. Only the first message of a private or Agent conversation sends one, later messages never do. A `reset` also stands for any
 `agents` notice still waiting, so reread the directory on `reset` as well. It never stands for a
 waiting `groups` notice, which still follows. Reread the group list on every `reset` except
 `reason=resync`, which speaks of the open conversation only. Only a caller that may

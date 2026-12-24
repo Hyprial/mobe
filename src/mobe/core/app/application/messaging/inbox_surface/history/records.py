@@ -100,6 +100,14 @@ def record_heads_for(
     return record_heads(visible, keys=keys, thread_key=thread_key), True
 
 
+def visible_cells_for(
+    app: Any, *, keys: Collection[str], authority: str, cells: Collection[str] | None = None
+) -> dict[str, bool | None]:
+    """``ConversationDocuments.visibility`` of the app's one reader."""
+
+    return _documents(app, authority).visibility(keys, cells)
+
+
 def read_record_cell(app: Any, cell_id: str, *, authority: str) -> Any:
     """Read the cell and overlays together without falling back on an incomplete record."""
 
