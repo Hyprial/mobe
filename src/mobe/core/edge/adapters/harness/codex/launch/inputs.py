@@ -11,7 +11,7 @@ Decision record (hc-only step 2, #2463, 2026-12-24):
   Codex would load exists there: until it is measured that project hooks stay in
   the sandbox, trust could run more than the member may (t1rd, 2026-12-24).
   Codex looks from the Git root down to the folder, and for a worktree also in
-  the main checkout.
+  the main checkout.  A ``.git`` folder without ``HEAD`` is no Git root to it.
 - Under ``never`` Codex refuses MCP calls that need approval.  codex-cli 0.162.1
   was measured to refuse them even with this key set to ``approve``; the current
   upstream source accepts them.  Measure the installed version before use.
@@ -111,7 +111,9 @@ def _project_settings(cwd: Path) -> Path | None:
 
     workspace = Path(cwd).resolve(strict=True)
     chain = (workspace, *workspace.parents)
-    root = next((folder for folder in chain if os.path.lexists(folder / ".git")), workspace)
+    root = next(
+        (folder for folder in chain if (folder / ".git").is_file() or (folder / ".git" / "HEAD").exists()), workspace
+    )
     folders = [folder for folder in chain if folder.is_relative_to(root)]
     pointer = root / ".git"
     if pointer.is_file():

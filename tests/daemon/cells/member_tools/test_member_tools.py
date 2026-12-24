@@ -7,9 +7,10 @@ from mobe.core.domain.cells.reconcile.policy import (
     REASON_TOOLS_CHANGED_LIST,
     REASON_TOOLS_NO_LIST,
     REASON_TOOLS_RULES_UNSUPPORTED,
-    SHIPPED_ALLOW_LISTS,
     REASON_TOOLS_SHIPPED_LIST,
     REASON_TOOLS_UNREADABLE,
+    SHIPPED_ALLOW_LISTS,
+    document_launch_policy,
     member_tools,
 )
 from mobe.core.runtime.harness.turn_delivery.channel.templates import load_worker_channel_template
@@ -38,9 +39,25 @@ def test_the_current_default_is_in_the_frozen_list():
 
 
 def test_no_shipped_list_was_edited_or_removed():
-    assert [len(item) for item in SHIPPED_ALLOW_LISTS[:2]] == [12, 13]
-    assert SHIPPED_ALLOW_LISTS[1] - SHIPPED_ALLOW_LISTS[0] == {"mcp__mobe__harness_admit_member"}
-    assert all("Bash(mobe:*)" in item for item in SHIPPED_ALLOW_LISTS)
+    first = {
+        "Bash(mobe:*)", "mcp__mobe__harness_ack", "mcp__mobe__harness_delegate", "mcp__mobe__harness_progress",
+        "mcp__mobe__harness_read", "mcp__mobe__harness_read_body", "mcp__mobe__harness_reply",
+        "mcp__mobe__harness_send", "mcp__mobe__harness_targets", "mcp__mobe__harness_whoami",
+        "mcp__mobe__workflow_complete", "mcp__mobe__workflow_fail",
+    }
+    assert SHIPPED_ALLOW_LISTS[:2] == (first, first | {"mcp__mobe__harness_admit_member"})
+
+
+@pytest.mark.parametrize("rules", [
+    {"allow": list(ALLOW), "deny": [*DENY, "Edit"]}, {"allow": ["Read"], "deny": list(DENY)}, {"deny": ["Edit"]},
+])
+@pytest.mark.parametrize("waived", [(), DENY], ids=["member", "main-agent"])
+def test_the_answer_holds_the_rules_a_launch_of_the_same_document_gets(rules, waived):
+    launch, problem = document_launch_policy(cell(rules), "w1", "claude", waived_deny=waived)
+    found = answer(rules, waived_deny=waived)
+    assert problem is None
+    assert list(found.allow) == launch.launch_options["allowedTools"]
+    assert list(found.deny) == launch.launch_options.get("disallowedTools", [])
 
 
 @pytest.mark.parametrize("shipped", SHIPPED_ALLOW_LISTS)
