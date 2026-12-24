@@ -173,9 +173,11 @@ def test_membership_operations_log_durations_and_outcomes(actor_host) -> None:
         assert fields["totalDurationMs"] >= fields["queueDurationMs"] >= 0
         assert fields["leg"] == fields["operation"]
         assert fields["outcome"] == "error"
+        assert fields["code"] == "FORWARD_PROTOCOL"
         assert fields["cause"] == "remote-error"
         assert set(fields) == {
-            "operation", "totalDurationMs", "queueDurationMs", "leg", "outcome", "cause", "suppressed",
+            "operation", "totalDurationMs", "queueDurationMs", "leg", "outcome", "code", "cause",
+            "suppressed",
         }
         assert all(value not in repr(fields) for value in params.values())
 
@@ -211,6 +213,30 @@ def test_duration_logging_suppresses_repeated_outcomes_and_reports_the_count() -
 
     assert len(events) == 3
     assert events[-1][1]["suppressed"] == 1
+
+
+def test_failed_operations_log_each_error_code_and_count_them_apart() -> None:
+    events: list[dict[str, object]] = []
+    owner = object.__new__(ForwardingControllerAuthority)
+    owner._logger = lambda _level, _event, **fields: events.append(fields)
+    owner._duration_logs = {}
+    owner._guard = threading.Lock()
+    command = _MembershipSidecar("operation", "dm-roster", {}, 1.0, 1.0)
+    reply = _SidecarReply()
+    reply.admitted_at = 0.0
+
+    unreachable = ForwardingSidecarError("private-peer", code="AUTHORITY_UNREACHABLE")
+    owner._log_operation(command, reply, unreachable, 1.0)
+    owner._log_operation(command, reply, ForwardingSidecarError("private-peer", code="NOT_FOUND"), 2.0)
+    owner._log_operation(command, reply, RuntimeError("private-peer"), 3.0)
+    owner._log_operation(command, reply, unreachable, 4.0)
+    owner._log_operation(command, reply, unreachable, 12.0)
+
+    assert [(fields["code"], fields["suppressed"]) for fields in events] == [
+        ("AUTHORITY_UNREACHABLE", 0), ("NOT_FOUND", 0), ("RuntimeError", 0),
+        ("AUTHORITY_UNREACHABLE", 1),
+    ]
+    assert "private-peer" not in repr(events)
 
 
 def test_membership_wait_budget_nests_inside_the_cli_roundtrip() -> None:
