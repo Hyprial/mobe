@@ -187,7 +187,7 @@ connector, CLI observation or batch path.
 
 Every connector consumes `delivery.text` byte for byte at its own injection
 edge and never re-renders: Claude Code MCP channel wake and `harness_read`,
-DSH, pi interactive attach, pi mobe, the managed worker MCP
-and `harness_read`. `mobe message batch` emits the same text (human output) or
+DSH, pi interactive attach, pi mobe and the managed worker MCP
+`harness_read`. `mobe message batch` emits the same text (human output) or
 exactly one response object (`--json`). Mechanism/Python-worker hook frames stay
 scalar by contract and are not concatenated with model text.
