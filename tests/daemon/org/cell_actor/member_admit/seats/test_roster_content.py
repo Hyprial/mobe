@@ -413,7 +413,7 @@ def test_root_seat_follows_the_username_of_active_and_removed_devices(authority)
     _answer(app, _owned(app, root, query, {"node-r": "bob", "node-s": "bob", "node-z": "carol"},
                         removed=("node-r", "node-s")))
     assert _seats(_content(app, root)) == {
-        app.node_id: "held", "node-r": "held", "node-s": "held", "node-z": "none",
+        app.node_id: "held", "node-r": "held", "node-s": "held", "node-z": "unknown",
     }
     _answer(app, _owned(app, root, query, {"node-b": "bob"}))
     assert _seats(_content(app, root)) == {app.node_id: "held", "node-b": "held"}
@@ -439,7 +439,7 @@ def test_a_damaged_root_record_does_not_hide_the_root_seats(authority):
     _answer(app, _evidence(app, root, query, extra=("node-z",)))
     content = _content(app, root)
     assert content.read == ()
-    assert _seats(content) == {app.node_id: "held", "node-b": "held", "node-z": "none"}
+    assert _seats(content) == {app.node_id: "held", "node-b": "held", "node-z": "unknown"}
 
 
 @pytest.mark.parametrize("damage", ["unreadable", "not-ours", "uncommitted"])
@@ -463,6 +463,28 @@ def test_a_root_directory_that_cannot_be_trusted_leaves_every_seat_unknown(autho
     assert _seats(_content(app, root)) == {app.node_id: "unknown", "node-b": "unknown"}
 
 
+@pytest.mark.parametrize("missing", ["every row", "one row"])
+def test_a_missing_root_row_does_not_prove_a_removal(authority, monkeypatch, missing):
+    app, root, _, query = authority
+    fs = app._orgfs_runtime.facade
+    read = fs.read_space_members
+
+    def partial(space_id):
+        snapshot = read(space_id)
+        if space_id != root:
+            return snapshot
+        kept = () if missing == "every row" else tuple(
+            row for row in snapshot.rows if row.principal != "user:bob"
+        )
+        assert len(kept) < len(snapshot.rows)
+        return replace(snapshot, rows=kept)
+
+    monkeypatch.setattr(fs, "read_space_members", partial)
+    query["grants"] = []
+    _answer(app, _owned(app, root, query, {"node-r": "bob"}, removed=("node-r",)))
+    assert _seats(_content(app, root)) == {app.node_id: "held", "node-r": "unknown"}
+
+
 def test_a_root_seat_that_differs_between_the_readings_is_unknown(authority, monkeypatch):
     app, root, _, query = authority
     fs = app._orgfs_runtime.facade
@@ -483,8 +505,11 @@ def test_a_root_seat_that_differs_between_the_readings_is_unknown(authority, mon
 def test_a_leftover_uid_row_keeps_an_unmatched_username_unknown(authority):
     app, root, _, query = authority
     app._orgfs_runtime.facade.invite(root, f"user:{CAROL_UID}", "rw")
-    _answer(app, _evidence(app, root, query, extra=("node-z",)))
-    assert _seats(_content(app, root)) == {app.node_id: "held", "node-b": "held", "node-z": "unknown"}
+    app._orgfs_runtime.facade.invite(root, "user:dave", "rw")
+    app._orgfs_runtime.facade.remove_member(root, "user:dave")
+    query["grants"] = []
+    _answer(app, _owned(app, root, query, {"node-r": "dave"}, removed=("node-r",)))
+    assert _seats(_content(app, root))["node-r"] == "unknown"
 
 
 @pytest.mark.parametrize("owner", ["", " carol", "user:carol", None])

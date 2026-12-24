@@ -7,7 +7,8 @@ the row: it is the invitation of the device's root grant, kept beside the row as
 evidence for the signer. So is ``RosterDevice.root_seat``: "held", "none" or
 "unknown", whether the username of the device still has a seat in the root
 directory, independent of ``read``, so that a removed device and a removed
-person can be told apart. Nothing here versions, signs, stores or sends anything.
+person can be told apart. "none" needs the row that a removal leaves behind; a
+missing row proves nothing. Nothing here versions, signs, stores or sends anything.
 
 ``RosterContent.read`` holds the organization spaces whose seats were fully
 proven in both readings, ``deleted`` those recorded as deleted, and
@@ -117,8 +118,8 @@ def _network_spaces(app, fs, root: str) -> tuple[tuple[str, ...], frozenset[str]
     return tuple(sorted(candidates - deleted)), frozenset(deleted)
 
 
-def _root_directory(app, fs, root: str) -> tuple[frozenset[str], bool] | None:
-    """Principals with a root seat and whether a uid-form row remains; None if unread or not ours."""
+def _root_directory(app, fs, root: str) -> tuple[frozenset[str], frozenset[str]] | None:
+    """Principals with a root seat and those recorded as removed; None if unread or not ours."""
     try:
         directory = fs.read_space_members(root)
     except _SPACE_UNREADABLE:
@@ -127,20 +128,21 @@ def _root_directory(app, fs, root: str) -> tuple[frozenset[str], bool] | None:
         return None
     active = {row.principal for row in directory.rows if row.removed_at is None}
     older = any(is_user_id_segment(principal.removeprefix("user:")) for principal in active)
-    return frozenset(active | {directory.owner}), older
+    removed = set() if older else {row.principal for row in directory.rows if row.removed_at is not None}
+    return frozenset(active | {directory.owner}), frozenset(removed)
 
 
-def _root_seat(owner: object, directory: tuple[frozenset[str], bool] | None) -> str:
+def _root_seat(owner: object, directory: tuple[frozenset[str], frozenset[str]] | None) -> str:
     if directory is None or not isinstance(owner, str):
         return "unknown"
     try:
         principal = canonical_user_uri(owner)
     except ValueError:
         return "unknown"
-    holders, older = directory
+    holders, removed = directory
     if principal in holders:
         return "held"
-    return "unknown" if older else "none"
+    return "none" if principal in removed else "unknown"
 
 
 def _signing_keys(rows) -> dict[str, tuple[str, str]]:
