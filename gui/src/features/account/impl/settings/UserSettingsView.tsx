@@ -8,6 +8,8 @@
  * - Optional `onboarding` slot lets the route compose first-use progress and engine guidance inside the list
  *   without coupling the account feature to `app/`. Each region links its landmark to a visible heading via
  *   `aria-labelledby` for desktop and phone screen-reader navigation.
+ * - Login expiry (#2671, 2026-12-24): `SignIn` renders the optional `status.detail` line below `status.text` when
+ *   present, leaving non-expired sign-in DOM untouched.
  */
 import { useId, type ReactNode } from 'react';
 import { Avatar } from '../../../../components/avatar';
@@ -151,6 +153,7 @@ function SignIn({ signIn, actions }: { readonly signIn: SignInModel; readonly ac
         <>
           {signIn.loading ? <LoadingState title="正在读取账号状态" /> : null}
           {signIn.status?.tone === 'status' ? <p role="status">{signIn.status.text}</p> : null}
+          {signIn.status?.detail ? <p className="user-settings__detail">{signIn.status.detail}</p> : null}
           {signIn.status?.tone === 'error' ? <ErrorState message={signIn.status.text} /> : null}
           <div className="user-settings__actions">
             {signIn.canLogin ? <Button variant="primary" disabled={signIn.loginBlocked} onClick={actions.onSignIn}>登录 mobe</Button> : null}

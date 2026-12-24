@@ -42,8 +42,15 @@
  *   2026-12-08) together with the result types it returns; the first-run wizard
  *   that used to host them is retired, so the port carries no setup, model-key
  *   or reply-confirmation actions.
+ * - Silent page-open re-read (#2671, 2026-12-24): `AccountSessionProvider`
+ *   reads `getAccountState` once at startup. `refresh()` lets User Settings and
+ *   Organisation routes re-read status when opened after startup without
+ *   setting `busy = 'read'` or `statusLoaded = false` (no loading flash), skips
+ *   while the startup read is still settling or any account operation (such as
+ *   an active login) is in flight, deduplicates concurrent silent reads, and
+ *   discards late answers if an operation begins before the read settles.
  */
-import { createContext, createElement, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, createElement, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { MethodRefusal } from '../../../client';
 import { unavailableNotice, useNotify, type Notify } from '../../../components/notifications';
 import type { AccountActionResult, AccountActions, AccountLogoutResult, AccountProgress, AccountSnapshot, LoginAttemptOptions, LoginEnding } from './account-types';
@@ -67,6 +74,7 @@ interface AccountSession {
   logoutState: AccountLogoutResult | null;
   progress: AccountProgress | null;
   run: (kind: 'login' | 'device' | 'read', label?: string, observer?: LoginObserver) => Promise<void>;
+  refresh: () => Promise<void>;
   logout: () => Promise<void>;
   cancel: () => Promise<boolean>;
   retry: () => Promise<void>;
@@ -112,6 +120,7 @@ export function useAccountSettings(actions: AccountActions, notifier?: Notify): 
       if (refusal && observer) observer.onOperation?.(null);
       else report(refusal && label ? { ...refusal, subject: label } : refusal);
     },
+    refresh: raw.refresh,
     logout: async () => report(await raw.logout()),
     cancel: async () => {
       const { confirmed, refusal } = await raw.cancel();
@@ -131,6 +140,8 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
   const [progress, setProgress] = useState<AccountProgress | null>(null);
   const generation = useRef(0);
   const operation = useRef(false);
+  const loaded = useRef(false);
+  const refreshing = useRef<Promise<void> | null>(null);
   const cancelledSnapshot = useRef<AccountSnapshot | null>(null);
   const popup = useRef<Window | null>(null);
   const closeBlank = () => {
@@ -142,6 +153,8 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
     let disposed = false;
     const id = ++generation.current;
     source.current = actions;
+    loaded.current = false;
+    refreshing.current = null;
     setSnapshot(unknown);
     setStatusLoaded(false);
     setBusy('read'); setLogoutState(null);
@@ -163,13 +176,13 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
         device: unknown.device,
       });
     }).finally(() => {
-      if (!disposed && id === generation.current) { setBusy(null); setStatusLoaded(true); }
+      if (!disposed && id === generation.current) { loaded.current = true; setBusy(null); setStatusLoaded(true); }
     });
     return () => {
       // Unmount stops polling and drops stale responses. It never cancels the
       // server-side operation implicitly: that is an explicit user action.
       disposed = true; generation.current += 1; unsubscribe?.(); closeBlank();
-      operation.current = false;
+      operation.current = false; loaded.current = false; refreshing.current = null;
     };
   }, [actions, shared !== null]);
 
@@ -201,6 +214,31 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
     void refresh();
     return () => { disposed = true; window.clearTimeout(timer); };
   }, [actions, shared !== null, snapshot.pendingLogin]);
+
+  const refresh = useCallback((): Promise<void> => {
+    if (source.current !== actions || !loaded.current || operation.current || !actions.getAccountState) {
+      return Promise.resolve();
+    }
+    if (refreshing.current) return refreshing.current;
+    const id = generation.current;
+    const task = actions.getAccountState().then(value => {
+      if (id !== generation.current || operation.current) return;
+      setSnapshot(value);
+      if (!statusRefusal(value)) {
+        setLogoutState(previous => previous?.nextAction === 'inspect' ? previous : null);
+      }
+    }).catch(() => {
+      if (id !== generation.current || operation.current) return;
+      setSnapshot(value => ({
+        ...value,
+        account: { status: 'unavailable', message: '账号服务不可用，请检查本机服务后刷新状态。' },
+      }));
+    }).finally(() => {
+      if (refreshing.current === task) refreshing.current = null;
+    });
+    refreshing.current = task;
+    return task;
+  }, [actions]);
 
   async function run(kind: 'login' | 'device' | 'read', observer?: LoginObserver): Promise<Refusal | null> {
     const blocked = kind !== 'read' && (operation.current || logoutState?.status === 'unknown' || logoutState?.nextAction === 'inspect');
@@ -375,7 +413,7 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
     return run('login');
   }
   return shared ?? { landing, snapshot: source.current === actions ? snapshot : unknown,
-    statusLoaded: source.current === actions && statusLoaded, busy, progress, run, cancel, retry, logout, logoutState,
+    statusLoaded: source.current === actions && statusLoaded, busy, progress, run, refresh, cancel, retry, logout, logoutState,
     hasLogout: typeof actions.logoutAccount === 'function',
     hasLogin: typeof actions.authenticateAccount === 'function',
     hasDeviceInit: typeof actions.initializeDevice === 'function',
