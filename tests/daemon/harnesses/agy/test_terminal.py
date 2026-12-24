@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
 
+from mobe.core.edge.adapters.harness.agy import terminal
 from mobe.core.edge.adapters.harness.agy.terminal import (
     AgyConversation,
     AgyResumeUnsupportedError,
@@ -20,6 +22,15 @@ from mobe.kernel import HarnessLaunchSpec
 CONVERSATION = "055a398f-db14-4c5f-abbb-1bf03f8120a7"
 OTHER = "9d1c2b3a-0000-4000-8000-000000000001"
 THIRD = "9d1c2b3a-0000-4000-8000-000000000002"
+TOKEN = "antigravity-oauth-token"
+_POSIX_ONLY = pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
+
+
+def _private_file(path: Path, data: bytes) -> Path:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.write_bytes(data)
+    path.chmod(0o600)
+    return path
 
 
 @pytest.fixture(autouse=True)
@@ -32,10 +43,7 @@ def _user_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _user_token(user: Path) -> Path:
-    token = user / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
-    token.parent.mkdir(parents=True)
-    token.write_bytes(b"synthetic-user-token")
-    return token
+    return _private_file(user / ".gemini" / "antigravity-cli" / TOKEN, b"synthetic-user-token")
 
 
 def _spec(**options: object) -> HarnessLaunchSpec:
@@ -90,6 +98,7 @@ def test_launch_registers_the_mobe_tools_and_keeps_other_servers(tmp_path: Path)
     _inputs(tmp_path)
     _config(tmp_path).parent.mkdir(parents=True)
     _config(tmp_path).write_text(json.dumps({"mcpServers": {"mine": {"command": "x"}}, "other": 1}))
+    _config(tmp_path).chmod(0o600)
 
     _prepare(tmp_path)
 
@@ -104,6 +113,7 @@ def test_unreadable_tool_config_is_refused_and_left_alone(tmp_path: Path, conten
     _inputs(tmp_path)
     _config(tmp_path).parent.mkdir(parents=True)
     _config(tmp_path).write_text(content)
+    _config(tmp_path).chmod(0o600)
 
     with pytest.raises(ValueError, match="MCP config"):
         _prepare(tmp_path)
@@ -113,7 +123,7 @@ def test_unreadable_tool_config_is_refused_and_left_alone(tmp_path: Path, conten
 
 def test_login_token_goes_to_the_private_home_only(tmp_path: Path) -> None:
     _inputs(tmp_path)
-    (tmp_path / "native" / "antigravity-oauth-token").write_bytes(b"synthetic-token")
+    _private_file(tmp_path / "native" / TOKEN, b"synthetic-token")
 
     prepared = _prepare(tmp_path)
 
@@ -142,7 +152,7 @@ def test_a_member_home_linked_to_the_user_agy_directory_is_refused(tmp_path: Pat
     _inputs(tmp_path)
     (tmp_path / "home" / ".gemini").symlink_to(_user_home / ".gemini")
 
-    with pytest.raises(ValueError, match="user's own"):
+    with pytest.raises(ValueError, match="not private"):
         _prepare(tmp_path)
 
     assert token.read_bytes() == b"synthetic-user-token"
@@ -169,21 +179,49 @@ def test_the_token_is_never_copied_onto_its_own_source(tmp_path: Path, linked: b
 
 
 @pytest.mark.parametrize(
-    "stored",
+    ("stored", "match"),
     [
-        ("--dangerously-skip-permissions",),
-        ("--append-system-prompt", "x"),
-        ("--disable-telemetry",),
-        ("--include-default-customizations",),
-        ("--process-per-session",),
-        ("--mode", "auto"),
-        ("--conversation", CONVERSATION),
-        ("--gemini-dir", "/elsewhere"),
+        (("--dangerously-skip-permissions",), "cannot be used in a terminal"),
+        (("--append-system-prompt", "x"), "cannot be used in a terminal"),
+        (("--disable-telemetry",), "cannot be used in a terminal"),
+        (("--include-default-customizations",), "cannot be used in a terminal"),
+        (("--process-per-session",), "cannot be used in a terminal"),
+        (("--log-file", "/elsewhere"), "cannot be used in a terminal"),
+        (("--log-file=/elsewhere",), "cannot be used in a terminal"),
+        (("--mode", "accept-edits"), "cannot be used in a terminal"),
+        (("--mode=accept-edits",), "cannot be used in a terminal"),
+        (("--mode", "default", "--mode", "accept-edits"), "cannot be used in a terminal"),
+        (("--model", "a", "--model", "a"), "more than once"),
+        (("--effort", "low", "--effort=high"), "more than once"),
+        (("--conversation", CONVERSATION), "--conversation"),
+        (("--gemini-dir", "/elsewhere"), "--gemini-dir"),
     ],
 )
-def test_stored_arguments_a_terminal_cannot_honour_are_refused(tmp_path: Path, stored: tuple[str, ...]) -> None:
-    with pytest.raises(ValueError):
+def test_stored_arguments_a_terminal_cannot_honour_are_refused(
+    tmp_path: Path, stored: tuple[str, ...], match: str
+) -> None:
+    with pytest.raises(ValueError, match=match):
         _prepare(tmp_path, _spec(args=stored))
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [("--mode", "default"), ("--mode", "plan"), ("--add-dir", "/more"), ("--sandbox",), ("--agent", "x")],
+)
+def test_the_permission_options_a_terminal_keeps(tmp_path: Path, stored: tuple[str, ...]) -> None:
+    assert _prepare(tmp_path, _spec(args=stored)).argv[1:] == stored
+
+
+@pytest.mark.parametrize(("name", "value", "other"), [("model", "a", "b"), ("effort", "low", "high")])
+def test_model_and_effort_must_agree_with_the_stored_arguments(
+    tmp_path: Path, name: str, value: str, other: str
+) -> None:
+    with pytest.raises(ValueError, match="more than once"):
+        _prepare(tmp_path, _spec(**{name: value, "args": (f"--{name}", other)}))
+
+    prepared = _prepare(tmp_path, _spec(**{name: value, "args": (f"--{name}", value)}))
+
+    assert prepared.argv[1:] == (f"--{name}", value)
 
 
 @pytest.mark.parametrize("provider", ["google", "openai"])
@@ -239,7 +277,7 @@ def test_listing_counts_each_conversation_once_and_skips_links(tmp_path: Path) -
     store.mkdir(parents=True)
     for name in (f"{CONVERSATION}.db", f"{CONVERSATION}.db-wal", f"{CONVERSATION}.db-shm", "notes.txt"):
         (store / name).write_bytes(b"")
-    (store / f"{THIRD}.pb").write_bytes(b"")
+    (store / f"{THIRD.upper()}.pb").write_bytes(b"")
     folder = "9d1c2b3a-0000-4000-8000-000000000003"
     (store / folder).mkdir()
     (tmp_path / "foreign.db").write_bytes(b"")
@@ -258,26 +296,222 @@ def test_listing_refuses_a_store_that_leaves_the_agent_home(tmp_path: Path) -> N
     assert list_agy_conversations(tmp_path / "home") == frozenset()
 
 
+def _store(home: Path, *refs: str) -> Path:
+    store = home / ".gemini" / "antigravity-cli" / "conversations"
+    store.mkdir(parents=True, exist_ok=True)
+    for ref in refs:
+        (store / f"{ref}.db").write_bytes(b"")
+    return home
+
+
 @pytest.mark.parametrize(
     ("current", "status", "found"),
     [
         ([], "none", None),
-        ([(OTHER, "/work")], "none", None),
-        ([(CONVERSATION, "/work")], "found", CONVERSATION),
-        ([(CONVERSATION, "/work/")], "found", CONVERSATION),
-        ([(CONVERSATION, "/elsewhere")], "none", None),
+        ([(OTHER, "work")], "none", None),
+        ([(CONVERSATION, "work")], "found", CONVERSATION),
+        ([(CONVERSATION.upper(), "work")], "found", CONVERSATION),
+        ([(CONVERSATION, "elsewhere")], "none", None),
         ([(CONVERSATION, None)], "ambiguous", None),
-        ([(CONVERSATION, "/work"), (THIRD, "/elsewhere")], "found", CONVERSATION),
-        ([(CONVERSATION, "/work"), (THIRD, "/work")], "ambiguous", None),
-        ([(CONVERSATION, "/work"), (THIRD, None)], "ambiguous", None),
+        ([(CONVERSATION, "work"), (CONVERSATION, "work")], "found", CONVERSATION),
+        ([(CONVERSATION, None), (CONVERSATION, "work")], "ambiguous", None),
+        ([(CONVERSATION, "elsewhere"), (CONVERSATION, "work")], "ambiguous", None),
+        ([(CONVERSATION, "work"), (THIRD, "elsewhere")], "found", CONVERSATION),
+        ([(CONVERSATION, "work"), (THIRD, "work")], "ambiguous", None),
+        ([(CONVERSATION, "work"), (THIRD, None)], "ambiguous", None),
     ],
 )
-def test_discovery_never_guesses(current: list[tuple[str, str | None]], status: str, found: str | None) -> None:
-    conversations = [AgyConversation(ref, None if cwd is None else Path(cwd)) for ref, cwd in current]
+def test_discovery_never_guesses(
+    tmp_path: Path, current: list[tuple[str, str | None]], status: str, found: str | None
+) -> None:
+    home = _store(tmp_path / "home", *{ref.lower() for ref, _ in current})
+    conversations = [AgyConversation(ref, None if cwd is None else tmp_path / cwd) for ref, cwd in current]
 
-    result = find_agy_conversation(conversations, before=frozenset({OTHER}), workspace=Path("/work"))
+    result = find_agy_conversation(
+        conversations, home=home, before=frozenset({OTHER.upper()}), workspace=tmp_path / "work"
+    )
 
     assert (result.status, result.session_ref) == (status, found)
+
+
+def test_discovery_compares_workspaces_after_following_links(tmp_path: Path) -> None:
+    (tmp_path / "work").mkdir()
+    (tmp_path / "alias").symlink_to(tmp_path / "work")
+    home = _store(tmp_path / "home", CONVERSATION)
+    conversations = [AgyConversation(CONVERSATION, tmp_path / "work")]
+
+    result = find_agy_conversation(conversations, home=home, before=frozenset(), workspace=tmp_path / "alias")
+
+    assert result.session_ref == CONVERSATION
+
+
+def test_only_conversations_stored_in_this_home_count(tmp_path: Path) -> None:
+    conversations = [AgyConversation(CONVERSATION, tmp_path / "work")]
+    home = _store(tmp_path / "home")
+
+    foreign = find_agy_conversation(conversations, home=home, before=frozenset(), workspace=tmp_path / "work")
+    _store(home, THIRD)
+    unreported = find_agy_conversation([], home=home, before=frozenset(), workspace=tmp_path / "work")
+
+    assert (foreign.status, unreported.status) == ("none", "ambiguous")
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [("home", "home/missing/.."), ("native_root", "native/missing/.."), ("home", "./home"), ("cwd", "work/..")],
+)
+def test_paths_with_dot_segments_are_refused(tmp_path: Path, option: str, value: str) -> None:
+    _inputs(tmp_path)
+
+    with pytest.raises(ValueError, match="absolute"):
+        _prepare(tmp_path, **{option: f"{tmp_path}{os.sep}{value.replace('/', os.sep)}"})
+
+    assert not (tmp_path / "home" / ".gemini").exists()
+
+
+def test_the_member_home_must_already_exist(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="member home"):
+        _prepare(tmp_path, home=tmp_path / "absent")
+
+    assert not (tmp_path / "absent").exists()
+
+
+@_POSIX_ONLY
+def test_the_member_home_must_be_private(tmp_path: Path) -> None:
+    _inputs(tmp_path)
+    (tmp_path / "home").chmod(0o755)
+
+    with pytest.raises(ValueError, match="not private"):
+        _prepare(tmp_path)
+
+    assert not (tmp_path / "home" / ".gemini").exists()
+
+
+@pytest.mark.parametrize("source", ["home", "agy", "linked"])
+def test_the_user_folders_are_never_the_sign_in_source(tmp_path: Path, _user_home: Path, source: str) -> None:
+    token = _user_token(_user_home)
+    native_root = _user_home if source == "home" else token.parent
+    if source == "linked":
+        native_root = tmp_path / "source-alias"
+        native_root.symlink_to(token.parent)
+
+    with pytest.raises(ValueError, match="user's own"):
+        _prepare(tmp_path, native_root=native_root)
+
+    assert not (tmp_path / "home" / ".gemini").exists()
+
+
+def _spoil(token: Path, spoiled: str, elsewhere: Path) -> None:
+    if spoiled == "wide":
+        token.chmod(0o644)
+    elif spoiled == "hardlink":
+        os.link(token, elsewhere)
+    else:
+        token.rename(elsewhere)
+        token.symlink_to(elsewhere)
+
+
+@_POSIX_ONLY
+@pytest.mark.parametrize("spoiled", ["wide", "hardlink", "symlink"])
+@pytest.mark.parametrize("side", ["native", "home/.gemini/antigravity-cli"])
+def test_a_token_that_is_not_private_is_neither_copied_nor_replaced(
+    tmp_path: Path, side: str, spoiled: str
+) -> None:
+    _inputs(tmp_path)
+    _private_file(tmp_path / "native" / TOKEN, b"synthetic-source-token")
+    token = tmp_path / side / TOKEN
+    if side != "native":
+        _private_file(token, b"synthetic-old-token")
+    before = token.read_bytes()
+    _spoil(token, spoiled, tmp_path / "elsewhere")
+
+    with pytest.raises(ValueError, match="not private"):
+        _prepare(tmp_path)
+
+    assert token.read_bytes() == before
+    assert not _config(tmp_path).exists()
+
+
+@_POSIX_ONLY
+@pytest.mark.parametrize("folder", ["native", "home/.gemini/antigravity-cli"])
+def test_a_token_folder_that_is_a_link_is_refused(tmp_path: Path, folder: str) -> None:
+    _inputs(tmp_path)
+    real = tmp_path / "real"
+    token = _private_file(real / TOKEN, b"synthetic-other-token")
+    linked = tmp_path / folder
+    if linked.exists():
+        linked.rmdir()
+    linked.parent.mkdir(parents=True, exist_ok=True)
+    linked.symlink_to(real)
+
+    with pytest.raises(ValueError, match="not private"):
+        _prepare(tmp_path)
+
+    assert token.read_bytes() == b"synthetic-other-token"
+
+
+def test_the_folders_are_compared_again_before_the_token_is_written(
+    tmp_path: Path, _user_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = _user_token(_user_home)
+    target = tmp_path / "home" / ".gemini" / "antigravity-cli"
+    write = terminal.write_private_file_atomic
+
+    def write_then_swap(path: Path, data: bytes) -> None:
+        write(path, data)
+        target.rmdir()
+        target.symlink_to(token.parent)
+
+    monkeypatch.setattr(terminal, "write_private_file_atomic", write_then_swap)
+
+    with pytest.raises(ValueError, match="user's own"):
+        _prepare(tmp_path)
+
+    assert token.read_bytes() == b"synthetic-user-token"
+
+
+def test_the_tool_file_is_written_before_the_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    order: list[str] = []
+    monkeypatch.setattr(terminal, "write_private_file_atomic", lambda *_: order.append("tools"))
+    monkeypatch.setattr(terminal, "sync_agy_oauth_token", lambda **_: order.append("token"))
+
+    _prepare(tmp_path)
+
+    assert order == ["tools", "token"]
+
+
+@_POSIX_ONLY
+@pytest.mark.parametrize("spoiled", ["wide", "hardlink", "symlink"])
+def test_a_tool_file_that_is_not_private_is_not_read(tmp_path: Path, spoiled: str) -> None:
+    _inputs(tmp_path)
+    config = _private_file(_config(tmp_path), b"{}")
+    _spoil(config, spoiled, tmp_path / "elsewhere")
+    _private_file(tmp_path / "native" / TOKEN, b"synthetic-token")
+
+    with pytest.raises(ValueError, match="not private"):
+        _prepare(tmp_path)
+
+    assert config.read_bytes() == b"{}"
+    assert not (tmp_path / "home" / ".gemini" / "antigravity-cli" / TOKEN).exists()
+
+
+@pytest.mark.parametrize(
+    "server",
+    [
+        {"command": "python", "cwd": "/elsewhere"},
+        {"command": "python", "type": "http"},
+        {"command": ""},
+        {"command": "python", "args": "-m"},
+        {"command": "python", "args": [1]},
+        {"command": "python", "env": []},
+        {"command": "python", "env": {"A": 1}},
+    ],
+)
+def test_a_tool_server_of_an_unknown_shape_is_refused(tmp_path: Path, server: dict[str, object]) -> None:
+    with pytest.raises(ValueError, match="MCP config"):
+        _prepare(tmp_path, mcp_server=server)
+
+    assert not (tmp_path / "home" / ".gemini").exists()
 
 
 def test_agy_in_a_terminal_is_still_refused_by_the_product() -> None:
