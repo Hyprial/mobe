@@ -268,6 +268,8 @@ def still_named(app: Any, space_id: str, mailbox_id: str) -> bool | None:
 
     fs = app._orgfs_runtime.facade
     if all(space.space_id != space_id for space in fs.spaces()):
+        if fs.has_refused_space(space_id):
+            raise ValueError("The organization cannot be loaded.")
         return None
     if space_state_details(fs, space_id, org=space_id)[0] == "deleted":
         return None

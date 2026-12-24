@@ -79,7 +79,8 @@ it again answers 200. The daemon therefore:
 - asks the registry and the directory again right before it closes a public
   mailbox of an active organization. If either names the mailbox or cannot be
   read, it is not closed: it is served again and must be found empty again. A
-  mailbox entry in the directory that is malformed counts as unreadable. The same
+  mailbox entry in the directory that is malformed counts as unreadable, and so does an
+  organization this device cannot load. The same
   holds when the close fails, or has not happened within two minutes of the empty
   listing or before the daemon stopped. If the issuer says a replaced mailbox is
   closed or does not exist, the device drops its local records at once, whatever
