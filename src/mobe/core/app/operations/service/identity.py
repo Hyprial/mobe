@@ -133,7 +133,10 @@ def unsafe_permissions_error(unit_path: Path, reason: str) -> ServiceOwnershipEr
     }.get(reason)
     if unsafe is None or not posix_metadata_enforced():
         return None
-    mode = stat.S_IMODE(unsafe.stat().st_mode)
+    try:
+        mode = stat.S_IMODE(unsafe.stat().st_mode)
+    except OSError:
+        return None
     return ServiceOwnershipError(
         f"refusing to install the service: other users may be able to change {unsafe} "
         f"(permissions {mode:o}). Run `chmod go-w {shlex.quote(str(unsafe))}`, "

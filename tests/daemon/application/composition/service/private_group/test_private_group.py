@@ -18,6 +18,7 @@ from typer.testing import CliRunner
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 from mobe.cli.commands.common import daemon_start
 from mobe.cli.commands.common.root import app
+from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.daemon import service as service_commands
 from mobe.core.app.operations.service import ServiceConfig, ServiceManager, ServiceOwnershipError, identity
 from mobe.kernel import posix_metadata_enforced
@@ -250,7 +251,7 @@ def test_the_commands_show_the_refusal_of_the_real_service_code(
 
     notices: list[str] = []
     monkeypatch.setattr(daemon_start, "notice", notices.append)
-    assert daemon_start._attempt_service_autoinstall() is None
+    assert daemon_start._attempt_service_autoinstall(get_services()) is None
     assert len(notices) == 1
     assert remedy in notices[0]
     assert "daemon service install" not in notices[0]
