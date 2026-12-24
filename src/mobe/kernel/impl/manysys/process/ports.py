@@ -63,7 +63,7 @@ def system_config_directories(environ: Mapping[str, str]) -> tuple[Path, ...]:
     if sys.platform == "win32":
         return (Path(environ["PROGRAMDATA"]),) if environ.get("PROGRAMDATA") else ()
     shared = environ.get("XDG_CONFIG_DIRS") or "/etc/xdg"
-    return (*(Path(item) for item in shared.split(":") if item), Path("/etc"))
+    return (*(Path(item) for item in shared.split(os.pathsep) if item), Path("/etc"))
 
 
 def file_modes_are_significant() -> bool:
