@@ -13,7 +13,6 @@ from typing import Any
 import pytest
 
 from mobe.core.app.configuration.daemon_proxy.policy import resolve as resolve_proxy
-from mobe.core.runtime.agent.desired_state.documents import DesiredState
 
 ROOT = Path(__file__).resolve().parents[3]
 RUNNER_PATH = ROOT / "contract" / "e2e" / "run-inprocess-autoupdate.py"
@@ -31,7 +30,7 @@ def _load_runner(name: str = "inprocess_autoupdate_runner") -> Any:
     return module
 
 
-def test_build_isolated_environment_and_restricted_path_isolate_tool_home_and_worker(
+def test_build_isolated_environment_and_restricted_path_isolate_tool_home(
     tmp_path: Path,
 ) -> None:
     runner = _load_runner()
@@ -116,18 +115,6 @@ def test_build_isolated_environment_and_restricted_path_isolate_tool_home_and_wo
     assert str(run_root / "bin") in restricted
     assert str(run_root / "py-bin") in restricted
     assert str(uv_path.parent.resolve()) in restricted
-    assert str(runner.FAKE_CODEX.parent) not in restricted
-
-    tool_python = run_root / "tools" / "mobe" / "bin" / "python"
-    desired_path = runner.write_path_probe_desired_state(
-        run_root / "home" / ".mobe" / "state", tool_python
-    )
-    parsed = DesiredState.from_json(json.loads(desired_path.read_text(encoding="utf-8")))
-    assert len(parsed.harnesses) == 1
-    assert parsed.harnesses[0].harness == "codex"
-    assert parsed.harnesses[0].name == "path-probe"
-    assert parsed.harnesses[0].headless is True
-    assert parsed.harnesses[0].command == (str(tool_python), str(runner.FAKE_CODEX))
 
 
 def test_check_install_prerequisites_and_main_gate_codes(
@@ -276,24 +263,8 @@ def test_last_run_and_apply_log_isolation_block_verdicts(tmp_path: Path) -> None
             )
 
 
-def test_worker_and_scheduler_recovery_checks() -> None:
+def test_scheduler_recovery_checks() -> None:
     runner = _load_runner()
-    status = {
-        "connectors": [
-            {"id": "codex:path-probe", "running": True, "pid": 4202, "lastError": None}
-        ]
-    }
-    row = runner.connector(status)
-    runner.assert_worker_recovered(row, old_connector_pid=4101)
-
-    for bad in (
-        {"id": "codex:path-probe", "running": False, "pid": 4202, "lastError": None},
-        {"id": "codex:path-probe", "running": True, "pid": 4101, "lastError": None},
-        {"id": "codex:path-probe", "running": True, "pid": 4202, "lastError": "ENOENT"},
-    ):
-        with pytest.raises(AssertionError):
-            runner.assert_worker_recovered(bad, old_connector_pid=4101)
-
     digest = "c" * 64
     upgrade_status = {
         "installKind": "script",

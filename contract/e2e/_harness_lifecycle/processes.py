@@ -100,143 +100,14 @@ def pending_for(_entry: dict[str, Any], /, root, actor):
     ) else []
 
 
-def daemon_pid(_entry: dict[str, Any], /, daemon):
-    value = daemon.ps()
-    metadata = value.get("daemon")
-    pid = metadata.get("pid") if isinstance(metadata, dict) else None
-    if not isinstance(pid, int) or pid <= 0:
-        raise AssertionError(f"daemon ps returned invalid pid: {metadata}")
-    return pid
+def wait_running(_entry: dict[str, Any], /, daemon, harness, name, timeout):
+    """Wait until the daemon reports the Agent's program as running, and return that row."""
 
-
-def connector_status(_entry: dict[str, Any], /, value, connector_id):
-    connectors = value.get("connectors", [])
-    if not isinstance(connectors, list):
-        return None
-    return next(
-        (
-            item
-            for item in connectors
-            if isinstance(item, dict) and item.get("id") == connector_id
-        ),
-        None,
-    )
-
-
-def wait_running(_entry: dict[str, Any], /, daemon, connector_id, timeout):
     return daemon.wait(
-        lambda: daemon.ps(),
-        lambda value: bool(
-            (status := _entry['connector_status'](value, connector_id))
-            and status.get("running") is True
-        ),
+        lambda: _entry['connector_row'](daemon, harness, name),
+        lambda row: row.get("running") is True and isinstance(row.get("pid"), int),
         timeout=timeout,
     )
-
-
-def process_rows(_entry: dict[str, Any], /):
-    completed = _entry['subprocess'].run(
-        ["ps", "-ww", "-axo", "pid=,ppid=,command="],
-        text=True,
-        capture_output=True,
-        timeout=10,
-        check=False,
-    )
-    if completed.returncode != 0:
-        raise OSError(completed.stderr.strip() or "ps process inspection failed")
-    rows: list[tuple[int, int, str]] = []
-    for line in completed.stdout.splitlines():
-        fields = line.strip().split(maxsplit=2)
-        if len(fields) != 3:
-            continue
-        try:
-            rows.append((int(fields[0]), int(fields[1]), fields[2]))
-        except ValueError:
-            continue
-    return rows
-
-
-def _is_pi_worker_command(_entry: dict[str, Any], /, command):
-    return command == "pi" or command.startswith("pi ") or "--mode rpc" in command
-
-
-def _is_codex_appserver_command(_entry: dict[str, Any], /, command):
-    return "codex" in command.lower() and "app-server" in command
-
-
-def _is_claude_cli_command(_entry: dict[str, Any], /, command):
-    head = command.split(maxsplit=1)[0]
-    return (
-        head.rsplit("/", 1)[-1] == "claude"
-        and "--output-format stream-json" in command
-        and "--input-format stream-json" in command
-    )
-
-
-def pi_worker_pids(_entry: dict[str, Any], /, owner_pid):
-    """PIDs of pi worker children that descend from the isolated daemon.
-
-    Filtering to descendants keeps the check immune to unrelated processes
-    the developer's own tools may run (same technique as E2E-012).  The pi
-    CLI rewrites its process title to a bare ``pi`` (measured: ``ps -ww``
-    shows no argv at all), so the match accepts either the bare title or an
-    argv-preserving spelling that still carries ``--mode rpc``.
-    """
-
-    return _entry['daemon_descendant_pids'](owner_pid, _entry['_is_pi_worker_command'])
-
-
-def codex_appserver_pids(_entry: dict[str, Any], /, owner_pid):
-    """PIDs of `codex app-server` children owned by the isolated daemon.
-
-    Same filter as E2E-012: descendants of the daemon PID whose command names
-    a codex app-server, immune to any unrelated developer-owned instance.
-    """
-
-    return _entry['daemon_descendant_pids'](owner_pid, _entry['_is_codex_appserver_command'])
-
-
-def daemon_descendant_pids(_entry: dict[str, Any], /, owner_pid, matcher):
-    """PIDs descending from the isolated daemon whose command satisfies ``matcher``.
-
-    The same PPID-chain walk as ``pi_worker_pids``/``codex_appserver_pids``,
-    factored for the additional per-harness probes; descendant filtering keeps
-    every probe immune to unrelated developer-owned processes.
-    """
-
-    rows = _entry['process_rows']()
-    descendants = {owner_pid}
-    changed = True
-    while changed:
-        changed = False
-        for pid, parent, _command in rows:
-            if parent in descendants and pid not in descendants:
-                descendants.add(pid)
-                changed = True
-    return tuple(
-        sorted(
-            pid
-            for pid, _parent, command in rows
-            if pid in descendants and pid != owner_pid and matcher(command)
-        )
-    )
-
-
-def claude_cli_pids(_entry: dict[str, Any], /, owner_pid):
-    """PIDs of the Agent SDK's bundled Claude Code CLI child.
-
-    The managed claude worker is a three-deep chain: the daemon spawns a
-    ``uv run --isolated`` wrapper, which runs the python SDK worker, and the
-    SDK spawns the actual ``claude`` CLI.  Only the CLI child is given the
-    spec's cwd (measured: the uv/python wrappers keep the daemon's own cwd),
-    so the cwd assertion must target it.  Its argv0 basename is ``claude``,
-    which excludes both wrappers (their commands merely *mention*
-    ``claude-agent-sdk``) and the worker's
-    ``python -m mobe.core.edge.api.mcp.entry agent-channel``
-    python child.
-    """
-
-    return _entry['daemon_descendant_pids'](owner_pid, _entry['_is_claude_cli_command'])
 
 
 def process_command(_entry: dict[str, Any], /, pid):
@@ -255,38 +126,27 @@ def process_command(_entry: dict[str, Any], /, pid):
     return command or None
 
 
-def worker_cwd_checked(_entry: dict[str, Any], /, harness, pid):
-    """process_cwd with a pid-reuse guard (run 971).
+def program_cwd(_entry: dict[str, Any], /, daemon, harness, name):
+    """The program's process and its folder, guarded against a process number that changed owner (run 971).
 
-    The pid comes from the daemon moments before lsof runs; a short-lived
-    worker can exit in between and the OS can hand the pid to an UNRELATED
-    process — run 971's lsof then reported the CI runner's own hostexecutor
-    cwd, and the probe "failed" against a process that was never the
-    worker.  Verify the pid is alive and its command still matches the
-    harness family before trusting lsof: a mismatch means the PROBE lost
-    its subject (BLOCKED via ProbeObservationError), never that the worker
-    ran in the wrong directory (FAIL).
+    The number comes from the daemon moments before lsof runs. A program can exit
+    in between and the system can give its number to an unrelated process. The
+    daemon is asked again afterwards: only the same running number makes the answer
+    count. Anything else means that the PROBE lost its subject (BLOCKED through
+    ProbeObservationError), never that the program ran in the wrong folder (FAIL).
     """
 
-    command = _entry['process_command'](pid)
-    if command is None:
-        raise _entry['ProbeObservationError'](
-            f"worker pid={pid} exited before the cwd probe ran — "
-            "pid 已易主,探针失效"
-        )
-    if not _entry['WORKER_CWD_NAME_MATCHERS'][harness](command):
-        raise _entry['ProbeObservationError'](
-            f"worker pid={pid} was reused by an unrelated process "
-            f"({command[:120]!r}) — pid 已易主,探针失效"
-        )
+    pid = _entry['connector_row'](daemon, harness, name).get("pid")
+    if not isinstance(pid, int) or _entry['process_command'](pid) is None:
+        raise _entry['ProbeObservationError'](f"program pid={pid} exited before the cwd probe ran")
     try:
-        return _entry['process_cwd'](pid)
+        cwd = _entry['process_cwd'](pid)
     except AssertionError as error:
-        raise _entry['ProbeObservationError'](
-            f"lsof could not read the cwd of worker pid={pid} after the "
-            "liveness check (process may have exited mid-probe) — "
-            f"pid 已易主,探针失效: {error}"
-        ) from error
+        raise _entry['ProbeObservationError'](f"lsof could not read the cwd of pid={pid}: {error}") from error
+    after = _entry['connector_row'](daemon, harness, name)
+    if after.get("running") is not True or after.get("pid") != pid:
+        raise _entry['ProbeObservationError'](f"the program changed while its cwd was read: {pid} -> {after.get('pid')}")
+    return pid, cwd
 
 
 def process_cwd(_entry: dict[str, Any], /, pid):
@@ -387,16 +247,17 @@ def assert_desired_exact(_entry: dict[str, Any], /, root, *, harness, name, nick
         "headless": False,
         "ownership": "managed",
         "args": list(args),
-        "modelProvider": _entry['DEEPSEEK_PROVIDER'],
+        "modelProvider": None,
         "model": model,
+        "status": None,
     }
     mismatches = {
         key: {"expected": value, "actual": persisted.get(key)}
         for key, value in expected.items()
         if persisted.get(key) != value
     }
-    if mismatches:
-        raise AssertionError(f"desired-state mismatch: {mismatches}")
+    if mismatches or not isinstance(persisted.get("modelBinding"), dict):
+        raise AssertionError(f"desired-state mismatch: {mismatches}, binding={persisted.get('modelBinding')!r}")
 
 
 def roundtrip(_entry: dict[str, Any], /, daemon, root, *, to, prompt, conversation, timeout):
