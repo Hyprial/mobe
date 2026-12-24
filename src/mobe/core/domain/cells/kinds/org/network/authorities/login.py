@@ -1,3 +1,9 @@
+# Decision record (switch-off replica activation, 2026-12-24):
+# - With acceptRequests off, an existing replica needs no request mailbox to
+#   activate. Only the refusals that concern the mailbox itself are tolerated:
+#   no free mailbox, rate limit, mailbox service unavailable. Identity and
+#   tailnet authority failures still raise. Background backfill retries the
+#   mailbox of an organization that has published none.
 """Use the authenticated creator session to publish this device's v2 mailbox."""
 
 from dataclasses import dataclass
@@ -17,7 +23,14 @@ from ..request.policy import (
     commit_request_policy_set,
     execute_mailbox_create,
     notify_request_policy_enabled,
+    read_accept_requests,
 )
+
+_DEFERRABLE_MAILBOX_CODES = frozenset({
+    ipc_errors.ORG_MAILBOX_LIMIT_REACHED,
+    ipc_errors.RATE_LIMITED,
+    ipc_errors.SERVICE_UNAVAILABLE,
+})
 
 
 @dataclass(frozen=True)
@@ -75,7 +88,19 @@ def activate_authority(admission, registry, record, principal, replica) -> bool:
             update_policy(service._fs, acl.space_id, add=service._node_id)
             service.reconcile_authorities(org)
         plan = RequestPolicyPlan(org, root, root, "active", None, None, None, "ensure")
-        issuer, mailbox = execute_mailbox_create(service, plan)
+        try:
+            issuer, mailbox = execute_mailbox_create(service, plan)
+        except OrgNetworkError as error:
+            if (
+                replica is None
+                or error.code not in _DEFERRABLE_MAILBOX_CODES
+                or read_accept_requests(service._fs, root)
+            ):
+                raise
+            if admission.principal() != principal:
+                raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "The login changed.") from None
+            app._log("info", "org", "org.authority.mailbox_later", orgId=root, code=error.code)
+            return True
         address = OrgAddressV2(root, issuer, mailbox, authority_server_public(service, root))
         if admission.principal() != principal:
             raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "The login changed.")
