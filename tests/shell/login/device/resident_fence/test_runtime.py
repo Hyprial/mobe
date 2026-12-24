@@ -6,11 +6,17 @@ only through ``read_login_generation`` and ``IdentityCredentialService``, and
 neither may hand out the contents. The daemon here is the real one in a private
 home; the issuer is the in-repo fake on loopback. The recorder does not see
 opens made by native code or by child processes.
+
+``with_access_token`` lends the token to its action through a function. The test
+shows that ordinary actions, their results and their errors do not carry it. An
+action that inspects that function's closure can still reach it, so its callers
+are a fixed list in ``test_checker.py``.
 """
 
 from __future__ import annotations
 
 import json
+import sys
 import time
 import traceback
 from pathlib import Path
@@ -31,7 +37,9 @@ OWNER = "fence-owner"
 SEEDED = "sentinel-refresh-seeded"
 SENTINELS = (SEEDED, "sentinel-refresh-issued", "sentinel-refresh-rotated", "sentinel-access", "sentinel-id")
 GENERATION = "mobe.core.domain.cells.kinds.user.onboarding.credentials.credential_store:read_login_generation"
+CREDENTIAL_STORE = "mobe.core.domain.cells.kinds.user.onboarding.credentials."
 SERVICE = "mobe.core.domain.cells.kinds.user.onboarding.service:IdentityCredentialService."
+FILE_WRITER = "mobe.kernel.impl.configuration.persistent_config:atomic_json_write"
 THIRD_PARTY = "__main__:open_as_a_third_party"
 
 
@@ -48,7 +56,17 @@ def _issuer(**options: object) -> FakeOidcConfig:
 
 
 def _named_entry(stack: list[str]) -> bool:
-    return any(frame == GENERATION or frame.startswith(SERVICE) for frame in stack)
+    """Whether the code that asked for the open is a named entry, not merely below one."""
+
+    for frame in stack:
+        if frame == GENERATION or frame.startswith(SERVICE):
+            return True
+        module = frame.partition(":")[0]
+        if frame == FILE_WRITER:
+            continue
+        if module.partition(".")[0] not in sys.stdlib_module_names and not module.startswith(CREDENTIAL_STORE):
+            return False
+    return False
 
 
 def _leaks(text: str) -> list[str]:
@@ -131,6 +149,15 @@ def test_only_the_two_named_entries_open_the_credential_and_nothing_leaks(
         if (found := _leaks(path.read_bytes().decode("latin-1")))
     }
     assert leaked == {}
+
+
+def test_an_open_made_by_an_action_is_not_a_named_entry() -> None:
+    service = f"{SERVICE}with_access_token"
+    assert _named_entry(["pathlib:Path.open", f"{CREDENTIAL_STORE}credential_store:read_login_credential", service])
+    assert _named_entry([FILE_WRITER, service])
+    assert not _named_entry([FILE_WRITER, "mobe.core.app.user_key.issuer.bridge:action", service])
+    assert not _named_entry(["mobe.core.app.user_key.issuer.bridge:action", f"{service}.<locals>.run", service])
+    assert not _named_entry(["pathlib:Path.open", "__main__:action", service])
 
 
 def test_a_borrowed_access_token_stays_out_of_the_result_and_of_every_error(tmp_path: Path) -> None:

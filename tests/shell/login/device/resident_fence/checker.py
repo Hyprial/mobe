@@ -13,6 +13,11 @@ Decision (t1rd, 2026-12-24, for #1338):
   import and an import that cannot be traced to a definition are refused.
 - ``mobe.kernel`` is already open to resident code. A name reached through it
   needs no entry in the list, but still may not end at a credential function.
+- A listed name is bound exactly once in the module that defines it, in any
+  branch or through ``global``, so the definition read here is the one that runs.
+  A listed class holds no credential function as a class attribute.
+- Resident code uses the facade only as ``identity.<name>``. Assigning it,
+  passing it on or calling ``getattr`` on it is refused.
 
 Not covered: method calls on objects and imports by computed name. The runtime
 test in this folder watches the credential file itself.
@@ -22,6 +27,7 @@ from __future__ import annotations
 
 import ast
 import json
+from collections import Counter
 from collections.abc import Mapping
 from importlib.util import resolve_name
 from pathlib import Path
@@ -89,12 +95,43 @@ def _table(tree: ast.Module) -> dict[str, tuple[str, str | None]]:
     return {}
 
 
+def _module_bindings(tree: ast.Module) -> Counter[str]:
+    """How often each module name is bound, in every branch and by ``global``."""
+
+    bound: Counter[str] = Counter()
+    pending: list[ast.AST] = list(tree.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bound[node.name] += 1
+            for inner in ast.walk(node):
+                if isinstance(inner, ast.Global):
+                    bound.update(inner.names)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            bound.update(alias.asname or alias.name.partition(".")[0] for alias in node.names)
+        elif isinstance(node, ast.Name):
+            bound[node.id] += isinstance(node.ctx, (ast.Store, ast.Del))
+        elif isinstance(node, ast.AnnAssign) and node.value is None:
+            continue
+        elif not isinstance(node, ast.Lambda):
+            pending.extend(ast.iter_child_nodes(node))
+    return bound
+
+
+def _names_a_credential_function(node: ast.AST) -> bool:
+    return any(
+        (getattr(item, "id", None) or getattr(item, "attr", None) or getattr(item, "name", None)) in CREDENTIAL_FUNCTIONS
+        for item in ast.walk(node)
+    )
+
+
 class Definitions:
     """Follow a name through re-exports to the statement that defines it."""
 
     def __init__(self, root: Path, sources: Mapping[str, str]) -> None:
         self._root = root
         self._sources = {_module_name(key): (key, text) for key, text in sources.items()}
+        self._bindings: dict[str, Counter[str]] = {}
         self._cache: dict[str, tuple[dict[str, ast.stmt], dict[str, tuple[str, str | None]]] | None] = {}
 
     def _source(self, module: str) -> tuple[str, str] | None:
@@ -116,6 +153,7 @@ class Definitions:
             return None
         relative, text = found
         tree = ast.parse(text)
+        self._bindings[module] = _module_bindings(tree)
         package = module if relative.endswith("__init__.py") else module.rpartition(".")[0]
         defined: dict[str, ast.stmt] = {}
         imported: dict[str, tuple[str, str | None]] = {}
@@ -149,6 +187,21 @@ class Definitions:
             imported.setdefault(name, target)
         self._cache[module] = defined, imported
         return self._cache[module]
+
+    def is_settled(self, definition: str) -> bool:
+        """One binding, and no credential function kept on the class itself."""
+
+        module, _, symbol = definition.partition(":")
+        loaded = self._load(module)
+        if loaded is None or not symbol:
+            return loaded is not None
+        node = loaded[0].get(symbol)
+        held = node.body if isinstance(node, ast.ClassDef) else []
+        return self._bindings[module][symbol] == 1 and not any(
+            _names_a_credential_function(item)
+            for item in held
+            if not isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+        )
 
     def trace(self, module: str, symbol: str | None) -> tuple[str | None, list[str]]:
         """Return the definition as ``module:symbol`` and every module passed."""
@@ -212,7 +265,9 @@ class Fence:
             return False
         if definition is None:
             return False
-        return not guarded or (name == public and self._names.get(name) == definition)
+        if not guarded:
+            return True
+        return name == public and self._names.get(name) == definition and self._definitions.is_settled(definition)
 
     def _refused_import(self, provider: str, name: str, public: str) -> bool:
         """An import statement or export row in an ordinary resident module."""
@@ -266,10 +321,17 @@ class Fence:
                     )
                     if refused or (isinstance(public, str) and public in CREDENTIAL_FUNCTIONS):
                         lines.add(value.lineno)
+        if not facades:
+            return lines
+        used: set[int] = set()
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and ast.unparse(node.value) in facades:
+                used.add(id(node.value))
                 if self._refused_import("mobe.identity", node.attr, node.attr):
                     lines.add(node.lineno)
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Name, ast.Attribute)) and id(node) not in used and ast.unparse(node) in facades:
+                lines.add(node.lineno)
         return lines
 
     def _face_lines(self, tree: ast.Module, package: str, owner: str) -> set[int]:

@@ -131,6 +131,45 @@ def test_other_resident_modules_keep_the_listed_names_on_the_old_route() -> None
     assert offenders({RESIDENT: source}) == {}
 
 
+SERVICE = "core/domain/cells/kinds/user/onboarding/service.py"
+HANDED_OUT = "from .onboarding.service import IdentityCredentialService\n"
+
+
+@pytest.mark.parametrize(
+    "service",
+    (
+        "IdentityCredentialService = load\nIdentityCredentialService = IdentityCredentialService\n",
+        "if not TYPE_CHECKING:\n    IdentityCredentialService = load\nelse:\n    class IdentityCredentialService: pass\n",
+        "class IdentityCredentialService: pass\nfor IdentityCredentialService in (load,): pass\n",
+        "class IdentityCredentialService: pass\ndef swap():\n    global IdentityCredentialService\n",
+        "class IdentityCredentialService:\n    reader = store.read_login_credential\n",
+        "class IdentityCredentialService:\n    from store import read_login_credential as reader\n",
+    ),
+)
+def test_a_listed_name_must_be_what_its_one_definition_says(service: str) -> None:
+    control = "class IdentityCredentialService:\n    def use(self):\n        return store.read_login_credential()\n"
+    assert USER not in offenders({SERVICE: control, USER: HANDED_OUT})
+    assert USER in offenders({SERVICE: service, USER: HANDED_OUT})
+
+
+@pytest.mark.parametrize(
+    "use",
+    (
+        "_alias = identity\nreader = _alias.read_login_credential\n",
+        "_alias = identity\npath = _alias.identity_credential_path\n",
+        "reader = getattr(identity, 'read_login_' + 'credential')\n",
+        "holder = {'identity': identity}\n",
+    ),
+)
+@pytest.mark.parametrize("module", (RESIDENT, "kernel/__init__.py"))
+def test_resident_code_never_passes_the_facade_around(module: str, use: str) -> None:
+    control = "from mobe import identity\nread = identity.read_login_generation\n"
+    assert offenders({module: control}) == {}
+    assert offenders({module: "from mobe import identity\n" + use})[module][0] == 2
+    dotted = "import mobe.identity\nalias = mobe.identity\nread = alias.read_login_credential\n"
+    assert offenders({module: dotted})[module] == [2]
+
+
 def test_the_runtime_route_wins_over_a_type_checking_import() -> None:
     helper = "core/domain/cells/kinds/user/impl/new_helper.py"
     typed = "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from mobe.kernel import IdentityTransactionLock as load\n"

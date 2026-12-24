@@ -1,7 +1,7 @@
 """Run the real ``mobe`` CLI while recording who opens the login credential.
 
 The recorder is an audit hook, installed before any product import. It appends
-one JSON line per open to a file that is already open, and never raises: a
+one JSON line per open, rename or link of the credential to a file that is already open, and never raises: a
 broad ``except`` in the daemon could swallow an error, but not a record. When
 the probe file appears, a thread of this script opens the credential itself,
 which gives the test an open that belongs to neither named entry.
@@ -24,12 +24,24 @@ RECORD = os.open(os.environ["FENCE_RECORD"], os.O_WRONLY | os.O_CREAT | os.O_APP
 PROBE = os.environ["FENCE_PROBE"]
 
 
+def _is_the_credential(argument: object) -> bool:
+    """In the secrets directory, or a relative path that may start from a directory descriptor."""
+
+    if not isinstance(argument, (str, bytes, os.PathLike)):
+        return False
+    given = os.fsdecode(argument)
+    path = os.path.realpath(given)
+    inside = os.path.dirname(path) == SECRETS or not os.path.isabs(given)
+    return inside and os.path.basename(path).startswith("login.json")
+
+
 def record_open(event: str, arguments: tuple) -> None:
-    if event != "open" or not arguments or not isinstance(arguments[0], (str, bytes, os.PathLike)):
+    if event not in {"open", "sqlite3.connect", "os.rename", "os.link"}:
         return
-    path = os.path.realpath(os.fsdecode(arguments[0]))
-    if os.path.dirname(path) != SECRETS or not os.path.basename(path).startswith("login.json"):
+    named = [item for item in arguments[:2] if _is_the_credential(item)]
+    if not named:
         return
+    path = os.fsdecode(named[0])
     frame, stack = sys._getframe(1), []
     while frame is not None:
         stack.append(f"{frame.f_globals.get('__name__', '')}:{frame.f_code.co_qualname}")
