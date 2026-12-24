@@ -51,6 +51,11 @@ class _ProcessEventsBehavior:
         replace: tuple[ManagedHarnessProcess, ProcessIdentity | None] | None = None,
         allow_lifecycle: bool = False,
     ) -> None:
+        if self._starts_halted:
+            if not record.starting:
+                self._keep_run(record)
+            self._abandon_start(key, record)
+            return
         if len(self._start_inflight) >= self._start_admission_width * 4:
             # Same slots as ProcessIoPort. A caller timeout cannot make room
             # while its native start/late cleanup still owns a process.
@@ -204,6 +209,9 @@ class _ProcessEventsBehavior:
         suppress_alarm: bool = False,
     ) -> None:
         record.last_error = detail
+        if self._starts_halted:
+            record.restart_after = None
+            return
         was_failed = self._is_failed(record)
         if consume_budget:
             record.failures += 1
@@ -258,6 +266,9 @@ class _ProcessEventsBehavior:
         success: bool,
         error: BaseException | None,
     ) -> None:
+        if not success and self._starts_halted:
+            self._abandon_start(key, record)
+            return
         # One settled start attempt = one disposition = one report. A failed
         # restore delays that report until its status write commits. On the
         # failure path `_record_failure` has already run, so the verdict

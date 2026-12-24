@@ -421,3 +421,17 @@ def test_final_cleanup_leaves_a_reused_pid_untouched_and_logs_it(
         child.kill()
         child.wait(timeout=5.0)
         assert authority.close(5.0)
+
+
+def test_final_cleanup_takes_no_new_process(tmp_path, actor_host) -> None:
+    authority = OrphanProcessAuthority(
+        tmp_path / "orphans.json", identity_reader=lambda _pid: None, actor_host=actor_host
+    )
+    authority.final_cleanup(0.5)
+
+    with pytest.raises(RuntimeError, match="takes no new process") as refused:
+        authority.observe_start("pi:worker", _Process(), pid=None, marker=None)
+
+    assert not isinstance(refused.value, TimeoutError)
+    assert authority.status() == ()
+    assert authority.close(2)

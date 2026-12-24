@@ -65,6 +65,12 @@ def validate_harness_cwd(spec: HarnessLaunchSpec) -> None:
         )
 
 
+def _halt_reconnect(process: object) -> None:
+    halt = getattr(process, "halt_reconnect", None)
+    if callable(halt):
+        halt()
+
+
 class ProcessIoPort:
     """Bounded blocking-I/O pool returning typed, generation-fenced events."""
 
@@ -119,8 +125,30 @@ class ProcessIoPort:
         self._condition = threading.Condition(self._lock)
         self._in_flight: set[_CompletionReceipt] = set()
         self._process_owners: set[object] = set()
+        self._starts_halted = False
+        self._launching: dict[str, ManagedHarnessProcess] = {}
         self._slots = threading.BoundedSemaphore(max(1, max_workers) * 4)
         self._start_slots = threading.BoundedSemaphore(max(1, max_workers) * 4)
+
+    def halt_starts(self) -> None:
+        """Launch nothing more, and let no live worker reconnect.
+
+        Safe from any thread and never waits.  A launch that already passed the
+        check still ends as usual and is stopped with the others.
+        """
+
+        with self._lock:
+            self._starts_halted = True
+            processes = (*self._launching.values(), *self._process_owners)
+        for process in processes:
+            _halt_reconnect(process)
+
+    def _track_launch(self, correlation_id: str, process: ManagedHarnessProcess) -> None:
+        with self._lock:
+            self._launching[correlation_id] = process
+            halted = self._starts_halted
+        if halted:
+            _halt_reconnect(process)
 
     def start(
         self,
@@ -143,6 +171,22 @@ class ProcessIoPort:
             incumbent_stopped = None
             if begun is not None:
                 begun()
+
+            def refused() -> HarnessProcessStarted | None:
+                if not self._starts_halted:
+                    return None
+                return HarnessProcessStarted(
+                    correlation_id=correlation_id,
+                    generation=generation,
+                    version=version,
+                    harness_id=harness_id,
+                    pid=None,
+                    error=HarnessRuntimeClosed(f"{harness_id} was not started: the daemon is stopping"),
+                    incumbent_stopped=incumbent_stopped,
+                )
+
+            if (refusal := refused()) is not None:
+                return refusal
             try:
                 validated_args = (
                     validate_harness_launch_args(spec.harness, spec.args)
@@ -180,6 +224,8 @@ class ProcessIoPort:
                         error=RuntimeError(f"previous process did not stop: {detail or 'no reason given'}"),
                         incumbent_stopped=incumbent_stopped,
                     )
+            if (refusal := refused()) is not None:
+                return refusal
             try:
                 created_identity: ProcessIdentity | None = None
                 created_process: ManagedHarnessProcess | None = None
@@ -196,6 +242,7 @@ class ProcessIoPort:
                     nonlocal created_identity, created_process, custody_started, watcher_thread, watcher_state
                     if not validated_spec.headless:
                         return
+                    self._track_launch(correlation_id, raw)
                     created_process = raw
                     (
                         created_identity,
@@ -222,6 +269,8 @@ class ProcessIoPort:
                     raise
                 finally:
                     watch_done.set()
+                    with self._lock:
+                        self._launching.pop(correlation_id, None)
                     if watcher_thread is not None:
                         watcher_thread.join(_WATCHER_JOIN_TIMEOUT_SECONDS)
                     observed_process = (
@@ -269,6 +318,9 @@ class ProcessIoPort:
                     )
                 with self._lock:
                     self._process_owners.add(process)
+                    halted = self._starts_halted
+                if halted:
+                    _halt_reconnect(process)
             except BaseException as error:  # completion carries failures to actor
                 if launch_error is not None and error is not launch_error:
                     launch_error.add_note(f"Could not reconcile launch custody: {error}")

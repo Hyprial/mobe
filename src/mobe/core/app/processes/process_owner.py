@@ -549,6 +549,13 @@ class ProcessOwner:
         if not self._effects.close(1.0) or not self._cell.stop(1.0):
             raise TimeoutError("process owner did not drain after stop")
 
+    def halt_reconnect(self) -> None:
+        """Tell the worker at once, past the I/O lane, which may be busy."""
+
+        halt = getattr(self._process, "halt_reconnect", None)
+        if callable(halt):
+            halt()
+
     def detach(self, timeout=1.0):
         """Drain adapter custody without signaling a native process.
 

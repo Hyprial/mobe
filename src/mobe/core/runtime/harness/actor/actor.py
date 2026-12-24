@@ -206,6 +206,7 @@ class HarnessRuntimeActor(
         if event_sink is not None:
             self._event_sinks.append(event_sink)
         self._closing = False
+        self._starts_halted = False
         self._desired_state = desired_state
         self._durable_restore_settlements = bool(
             desired_state is not None
@@ -613,6 +614,7 @@ class HarnessRuntimeActor(
         if isinstance(command, EndUnfinishedHarnessStartsCommand):
             with self._generation_lock:
                 self._on_end_unfinished_starts(command)
+                self._defer_halted_restores()
             self._publish()
             return True
         if isinstance(command, FailHarnessLifecycleCommand):
@@ -667,7 +669,7 @@ class HarnessRuntimeActor(
                     if failure is not None:
                         self._emit_event(failure)
                     return True
-                if self._closing:
+                if self._closing or self._start_refused(command):
                     self._remember_settled_lifecycle(command.attempt_token)
                     from mobe.core.runtime.ports import LifecycleMutationFailed
 
