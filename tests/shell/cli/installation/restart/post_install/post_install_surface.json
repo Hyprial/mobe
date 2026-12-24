@@ -152,7 +152,7 @@
     "mobe.kernel.impl.contracts.execution.readiness_budget",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 500,
+  "primedModuleCount": 502,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -542,8 +542,10 @@
     "mobe.core.runtime.ports.tailnet.types",
     "mobe.core.runtime.ports.transport",
     "mobe.core.runtime.ports.transport.api",
+    "mobe.core.runtime.ports.transport.defaults",
     "mobe.core.runtime.ports.transport.keys",
     "mobe.core.runtime.ports.transport.presence",
+    "mobe.core.runtime.ports.transport.settings",
     "mobe.core.runtime.ports.user_delivery",
     "mobe.daemon",
     "mobe.daemon.interface",
