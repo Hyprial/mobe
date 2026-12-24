@@ -14,13 +14,14 @@ version that changes it surfaces as an error instead of a silent context loss.
   directories).
 - The rewritten header cwd is written VERBATIM: the path lives on the target,
   resolving it here would bake the source's symlink mappings (macOS /tmp) in.
+- The rewrite reads the whole transcript before it opens the target, which may
+  be the same file, and a failed read leaves the target as it was.
 """
 
 from __future__ import annotations
 
 import json
 import re
-import shutil
 from pathlib import Path
 
 from mobe.core.runtime.ports.interface import (
@@ -110,7 +111,8 @@ def pi_session_file_in_dir(session_dir: Path, session_ref: str) -> Path:
             + ", ".join(str(match) for match in matches)
         )
     path = matches[0]
-    header_id = session_header(path).get("id") or None
+    header_id = session_header(path).get("id")
+    header_id = header_id if isinstance(header_id, str) and header_id else None
     if header_id != sanitized:
         raise SessionFileError(
             f"pi session file {path} header id {header_id!r} does not match "
@@ -138,14 +140,16 @@ def rewrite_pi_session_cwd(source: Path, target_cwd: str, dest: Path) -> Path:
     """
 
     with Path(source).open("rb") as stream:
-        header = _header(stream.readline(_HEADER_SCAN_BYTES), source)
-        if isinstance(header.get("cwd"), str) and header["cwd"]:
-            header["cwd"] = target_cwd
-        with Path(dest).open("wb") as copy:
-            copy.write(
-                json.dumps(header, separators=(",", ":")).encode("utf-8") + b"\n"
-            )
-            shutil.copyfileobj(stream, copy)
+        header_line = stream.readline(_HEADER_SCAN_BYTES)
+        rest = stream.read()
+    header = _header(header_line, source)
+    if isinstance(header.get("cwd"), str) and header["cwd"]:
+        header["cwd"] = target_cwd
+    with Path(dest).open("wb") as stream:
+        stream.write(
+            json.dumps(header, separators=(",", ":")).encode("utf-8") + b"\n"
+        )
+        stream.write(rest)
     return Path(dest)
 
 

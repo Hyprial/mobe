@@ -147,7 +147,10 @@ def require_resumable_session(
         located = conversation_locators()[harness](cwd, session_ref, ConversationPlaces(
             home,
             session_root=None if runtime_context is None else runtime_context.roots.session_root,
-            agent_dir=Path(pi_agent_dir).expanduser() if pi_agent_dir else None,
+            agent_dir=(
+                Path(pi_agent_dir).expanduser()
+                if harness == "pi" and runtime_context is None and pi_agent_dir else None
+            ),
             member_folder=member_folder,
         ))
         if not located.is_file():
