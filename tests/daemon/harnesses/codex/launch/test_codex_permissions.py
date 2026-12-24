@@ -168,15 +168,19 @@ def test_asking_in_a_folder_the_user_named_is_todays_launch(root, resume):
 
 
 @pytest.mark.parametrize("level", ["trusted", "untrusted"])
-def test_an_answer_the_user_gave_is_kept_and_not_asked_again(root, level):
-    native = root / "native"
-    native.mkdir(mode=0o700)
+def test_an_answer_in_the_agents_own_codex_config_is_kept_at_every_start(root, level):
+    """A member terminal never writes the answer itself; it comes with the config mobe projects."""
+
+    projection, native = root / "projection", root / "native"
+    projection.mkdir(mode=0o700)
     answer = f'[projects."{root.resolve().as_posix()}"]\ntrust_level = "{level}"\n'
-    (native / "config.toml").write_text(answer)
-    pair = member(root, permissions="ask")
-    assert pair.trust_question_expected is False
-    assert "projects" not in config(pair.server_argv)
-    assert (native / "config.toml").read_text() == answer
+    (projection / "config.toml").write_text(answer)
+    (projection / "config.toml").chmod(0o600)
+    for _start in range(2):
+        pair = member(root, permissions="ask")
+        assert pair.trust_question_expected is False
+        assert "projects" not in config(pair.server_argv)
+        assert (native / "config.toml").read_text() == answer
 
 
 def test_a_workspace_that_gains_project_settings_loses_trust_at_the_next_launch(root):

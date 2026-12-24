@@ -23,7 +23,7 @@ from mobe.core.runtime.ports.interface import require_agent_workspace
 from mobe.kernel import validate_harness_launch_args
 from .. import PI_HARNESS_ATTACH_EXTENSION
 from ..bindings.errors import MODEL_START_FAILURES
-from ..loader import PiSdkLaunch, pi_sdk_launch_from_spec, resolve_approved_pi_project
+from ..loader import PiSdkLaunch, approved_pi_project_from_spec, pi_sdk_launch_from_spec
 from ..session import pi_session_id
 
 if TYPE_CHECKING:
@@ -61,26 +61,24 @@ def prepare_pi_terminal(
     if len(command) != 1:
         raise ValueError('Pi terminal requires one SDK executable')
     args = validate_harness_launch_args('pi', spec.args, permissions=permissions)
+    resume = mode == 'resume'
     trust = folder = None
     if permissions is not None:
         folder, typed = Path(cwd).resolve(strict=True), '--approve' in args
         if mobe_workspace:
             require_agent_workspace(folder, context.roots.workspace_root)
             cwd = context.roots.workspace_root
+    admitted = replace(spec, cwd=str(cwd), args=args, session_ref=session_ref if resume else None)
+    if folder is not None:
         if typed or _trust_ahead(folder, permissions, mobe_workspace):
-            trust = resolve_approved_pi_project(
-                cwd=str(cwd), runtime_args=args if typed else (*args, '--approve'),
-                own_workspace=context.roots.workspace_root, command_name=spec.name, command_headless=False,
-                command_model_provider=spec.model_provider, command_model=spec.model,
-                command_session_ref=session_ref if mode == 'resume' else None,
-            )
+            approved = admitted if typed else replace(admitted, args=(*args, '--approve'))
+            trust = approved_pi_project_from_spec(context, approved, headless=False)
             if trust.cwd != folder:
                 raise ValueError('The folder of this Pi member changed while it was being started. Start it again.')
             if not typed and (trust.repository_root != folder or Path.home().resolve().is_relative_to(folder)):
                 raise ValueError("Pi folder trust is limited to the member's workspace")
-    resume = mode == 'resume'
     launch = pi_sdk_launch_from_spec(
-        context, replace(spec, cwd=str(cwd), args=args, session_ref=session_ref if resume else None),
+        context, admitted,
         mode='tui', session_id=pi_session_id(session_ref), require_existing_session=resume, gateway_launch=gateway_launch,
         command=command, environment=environment, additional_extension_paths=(PI_HARNESS_ATTACH_EXTENSION, *extensions),
         additional_skill_paths=skill_dirs, append_system_prompt=(_CHANNEL_PROMPT,), session_name=spec.nickname or spec.name,

@@ -140,6 +140,7 @@ def test_a_confirmation_that_cannot_be_read_asks_and_stays(store, stored):
 
 def test_the_other_reasons(store):
     assert why(store, any_tool()) == NOT_CHOSEN
+    assert store.choices.asks("nobody", "editor", "claude", any_tool(), HERE).reason == NOT_CHOSEN
     confirm(store, any_tool())
     assert why(store, any_tool(), harness="codex") == OTHER_HARNESS
     with store.registry._db:

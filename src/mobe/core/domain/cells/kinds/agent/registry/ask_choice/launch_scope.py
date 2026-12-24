@@ -39,6 +39,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from mobe.core.domain.cells.kinds.agent.runtime.capabilities import MODEL_OPTIONS
 from mobe.kernel import interactive_codex_runtime_args, validate_harness_launch_args
 
 ADDS, LIMITS, DIFFERS = "adds", "limits", "differs"
@@ -75,7 +76,7 @@ NO_PERMISSION_OPTIONS: Mapping[str, frozenset[str]] = {
         "--verbose", "--version",
     }),
     "codex": frozenset({"--config", "--model"}),
-    "pi": frozenset({"--model", "--offline", "--provider"}),
+    "pi": MODEL_OPTIONS | {"--offline"},
 }
 OPTION_ALIASES: Mapping[str, Mapping[str, str]] = {
     "claude": {"--allowed-tools": "--allowedTools", "--disallowed-tools": "--disallowedTools"},

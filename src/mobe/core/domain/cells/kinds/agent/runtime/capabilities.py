@@ -1,4 +1,7 @@
-"""Build the current runtime facts stored on an Agent (old {} means unknown)."""
+"""Build the current runtime facts stored on an Agent (old {} means unknown).
+
+``MODEL_OPTIONS`` are the start options that only choose a model and its vendor.
+"""
 
 from __future__ import annotations
 
@@ -14,6 +17,9 @@ from mobe.kernel import Capability
 #: the stored facts but does not own the harness matrix, so the caller injects
 #: it instead of identity importing the daemon (no downward reverse edge).
 HarnessCapabilityDeclarer = Callable[..., Mapping[Capability, Any]]
+
+
+MODEL_OPTIONS = frozenset({"--model", "--provider"})
 
 
 def option_value(args: tuple[str, ...], option: str) -> str | None:

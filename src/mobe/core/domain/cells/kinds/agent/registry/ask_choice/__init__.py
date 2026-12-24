@@ -5,7 +5,8 @@ Decision record (hc-only step 2, #2463, t1rd 2026-12-24):
   the first write.  A row exists only while "do not ask" is on.  An older
   version never reads the table, so its members ask, and the row survives it.
 - A missing table, a missing, foreign or unreadable row and a database error all
-  read as "ask".  A row belongs to one incarnation of the Agent.
+  read as "ask".  The registry's name lookup answers "no such agent" for a database
+  error too, so that answer is checked before the reason says "not chosen".  A row belongs to one incarnation of the Agent.
 - Only a request from this home's local socket may change the choice.  Agent
   tool interfaces, phones, organization peers and the daemon's own calls are
   refused.  An agent that runs the command in its own shell is admitted: on this
@@ -176,6 +177,7 @@ class MemberAskChoices:
         try:
             agent = self._registry.get(actor)
             if agent is None:
+                self._registry._read_addressed(actor)
                 return Asking(NOT_CHOSEN)
             with self._registry._lock:
                 row = self._registry._db.execute(
