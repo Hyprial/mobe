@@ -26,8 +26,12 @@
 #   daemon log only when it has exactly the keys and value forms listed here;
 #   anything else is dropped.  The sidecar only bounds the form of op and code,
 #   so these lists are the gate: an unlisted code is logged as OTHER, and an
-#   unlisted op as "other" so that a new op does not vanish.  These lines never enter the stderr tail, which error
-#   messages quote and which must keep its real errors.
+#   unlisted op as "other" so that a new op does not vanish.  These lines never
+#   enter the stderr tail, which error messages quote and which must keep its
+#   real errors.
+# - CONTROL_OPS is the table of membership budgets without the operations that
+#   stay on this device (_NOT_ON_CONTROL) and with member-signing-key, which only
+#   the sidecars send.  A test compares it with the sidecar source.
 """Forwarding validation, typed errors and membership operation wait policy."""
 
 from __future__ import annotations
@@ -501,12 +505,10 @@ def logged_code(error: BaseException) -> str:
 
 
 CONTROL_LOG_PREFIX = "control-log "
-CONTROL_OPS = frozenset({
-    "authority-repin", "authority-set", "dm-roster", "invite-confirm-v1", "invite-create", "invite-decisions",
-    "invite-invalidate-v1", "invite-preview-v1", "invite-project-v1", "invite-redeem", "invite-withdraw",
-    "member-announce", "member-revoke", "member-signing-key", "membership-init", "membership-status",
-    "replica-allow", "replica-offer", "roster-fetch", "signing-key-set", "tailnet-forget", "tailnet-shutdown",
+_NOT_ON_CONTROL = frozenset({
+    "dm-seal", "dm-open", "org-roster-evidence", "org-roster-seal", "org-roster-open", "join", "join-ipc", "join-cli",
 })
+CONTROL_OPS = frozenset(MEMBERSHIP_BUDGETS) - _NOT_ON_CONTROL | {"member-signing-key"}
 _CONTROL_MARKS = frozenset({"OK", "incomplete", "unwritable", "unanswered", OTHER_CODE})
 _CONTROL_KINDS = {
     "request": frozenset({"op", "id", "stage", "dialMs", "totalMs", "bytesReceived", "code"}),
