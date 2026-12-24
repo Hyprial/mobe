@@ -9,6 +9,7 @@ import sqlite3
 import pytest
 
 from mobe.core.domain.messaging.conversations.interface import (
+    Conversations,
     InvalidContent,
     NotFound,
     State,
@@ -556,6 +557,84 @@ def test_what_was_started_does_not_use_up_the_limit(devices) -> None:
         assert mac.talk.updates(HELPER, id=waiting[0].id) == ()
     with pytest.raises(NotFound):
         mac.talk.updates(BOB, id=waiting[0].id)
+
+
+def test_a_notice_whose_start_failed_is_given_again(devices, monkeypatch) -> None:
+    mac, pc = devices
+    name = interrupted(mac, pc)
+    mac.pull(pc, name)
+    notice = mac.talk.updates(HELPER)[0]
+    with monkeypatch.context() as broken:
+        broken.setattr(ArrivalIndex, "keep", fail_index)
+        with pytest.raises(Unavailable):
+            mac.talk.done(HELPER, notice.position, operation="start", state="working")
+    mac.restart()
+    assert [each.id for each in mac.talk.updates(HELPER)] == [notice.id]
+
+
+def test_a_repeated_start_of_a_notice_saves_what_is_missing(devices, monkeypatch) -> None:
+    mac, pc = devices
+    name = interrupted(mac, pc)
+    mac.pull(pc, name)
+    notice = mac.talk.updates(HELPER)[0]
+    with monkeypatch.context() as broken:
+        broken.setattr(mac.node.fs, "put_entry", fail_store)
+        with pytest.raises(Unavailable):
+            mac.talk.done(HELPER, notice.position, operation="start", state="working")
+    assert [each.id for each in mac.talk.updates(HELPER)] == [notice.id]
+    mac.talk.done(HELPER, notice.position, operation="start", state="working")
+    assert mac.talk.updates(HELPER) == ()
+    before = progress(mac, name)
+    mac.talk.done(HELPER, notice.position, operation="start", state="working")
+    assert progress(mac, name) == before
+
+
+def meanwhile(monkeypatch, owner: type, method: str, act, *, before: bool) -> None:
+    """Run ``act`` once, just before or just after the next call of a method."""
+
+    original, acted = getattr(owner, method), []
+
+    def call(self, *arguments):
+        if before and not acted:
+            acted.append(True)
+            act()
+        result = original(self, *arguments)
+        if not acted:
+            acted.append(True)
+            act()
+        return result
+
+    monkeypatch.setattr(owner, method, call)
+
+
+@pytest.mark.parametrize("by_id", [False, True])
+@pytest.mark.parametrize("end", ["handled", "interrupted", "replied"])
+def test_what_is_settled_during_a_query_is_not_given(devices, monkeypatch, end, by_id) -> None:
+    mac, _ = devices
+    sent = mac.talk.send(ANN, HELPER, "work", operation="1")
+    position = mac.talk.updates(HELPER)[0].position
+    if end != "replied":
+        mac.talk.done(HELPER, position, operation="start", state="working")
+
+    def settle_it() -> None:
+        if end == "replied":
+            mac.talk.send(HELPER, ANN, "answer", operation="end", reply_to=sent.id)
+        else:
+            mac.talk.done(HELPER, position, operation="end", state=end,
+                          reason="agent-stopped" if end == "interrupted" else None)
+
+    meanwhile(monkeypatch, Conversations, "_waiting", settle_it, before=False)
+    assert mac.talk.updates(HELPER, id=sent.id if by_id else None) == ()
+
+
+def test_what_is_passed_over_during_a_query_is_not_called_settled(devices, monkeypatch) -> None:
+    mac, _ = devices
+    first = mac.talk.send(ANN, HELPER, "first", operation="1")
+    mac.talk.send(ANN, HELPER, "second", operation="2")
+    position = mac.talk.updates(HELPER)[1].position
+    meanwhile(monkeypatch, ArrivalIndex, "waiting",
+              lambda: mac.talk.done(HELPER, position, operation="end"), before=True)
+    assert texts(mac.talk.updates(HELPER, id=first.id)) == ["first"]
 
 
 def test_being_done_with_one_restored_message_leaves_the_next(devices) -> None:

@@ -25,9 +25,22 @@
 # - Accepted limit: when the file is saved and the record of the operation then
 #   fails, the same ID used for other positions is not refused.  That call
 #   records just what it asks for; a repeat of the first one changes nothing.
-# - A position is given out by ``updates`` alone, and its random part cannot be
-#   guessed: no other answer, error or log may contain one.  So a known position
-#   was given out here, and ``done`` checks that it is one of this reader's.
+# - A position is given out by ``updates`` alone, also to a reader that settles a
+#   message by its ID and asks for it with ``updates(id=...)``.  Its random part
+#   cannot be guessed, and no other answer, error or log may contain one.  So a
+#   known position was given out here, and ``done`` checks that it is one of this
+#   reader's.  It does not prove that the reader has seen the text.
+# - A notice is given once, so its start is saved last: the operation first, then
+#   ``told``.  When either fails the notice still waits, and a repeat of a known
+#   operation saves ``told`` if it is missing.  A message is saved before its
+#   operation: when that fails it is given again as started, so it is not lost.
+# - ``updates`` holds no lock, as watchers call it during a write, and others may
+#   settle a message meanwhile.  So ``_offers`` decides on one read of the
+#   progress whether a message is started, settled or neither, and reads the
+#   replies after it, as a reply is a write of its own.
+# - ``_update_of`` may say "settled" only when that is so.  ``_waiting`` misses a
+#   message that is passed over between its two reads.  A second look finds it in
+#   ``skipped``, which it leaves only when it is settled.
 # - Not measured: ``updates`` reads the progress of a conversation again for each
 #   ``_CHUNK`` messages.
 # - Writes run one at a time (``_write``): the check of the operation, the number
@@ -327,7 +340,7 @@ class Conversations:
             wanted = _limit(limit)
             for start in range(0, len(waiting), _CHUNK):
                 part = waiting[start:start + _CHUNK]
-                offers: dict[str, Update] = {}
+                offers: dict[str, Update | None] = {}
                 for file in dict.fromkeys(item.file for item in part):
                     offers.update(self._offers(reader, file, [item for item in part if item.file == file]))
                 found += [
@@ -345,11 +358,13 @@ class Conversations:
         item = None if name is None else self._index.arrival(name, id)
         if item is None or not self._concerns(reader, item):
             raise NotFound("no such message for this reader")
-        if item not in self._waiting(reader, item.file):
+        if not any(item in self._waiting(reader, item.file) for _ in range(2)):
             return ()
-        if (update := self._offers(reader, item.file, [item]).get(item.position)) is None:
-            raise NotFound("no such message for this reader")
-        return (update,)
+        for update in self._offers(reader, item.file, [item]).values():
+            if update is None:
+                raise NotFound("no such message for this reader")
+            return (update,)
+        return ()
 
     def done(
         self, reader: str, positions: str | Iterable[str], *, operation: str, state: str = progress.HANDLED,
@@ -389,8 +404,12 @@ class Conversations:
             if len({item.file for item in items}) > 1:
                 raise InvalidContent("the positions belong to different conversations")
             last = max(items, key=lambda item: item.seq)
-            if not known:
-                id = self._operation_id(reader, operation)
+            id = self._operation_id(reader, operation)
+            if last.notice and state == progress.WORKING:
+                if not known:
+                    self._index.keep(id, said)
+                self._step(reader, last.file, last, state, reason)
+            elif not known:
                 if state == progress.HANDLED:
                     self._settle(reader, last.file, items, last.seq)
                     self._index.advance(reader, last.seq, id, said)
@@ -422,26 +441,38 @@ class Conversations:
         return item.n <= own["handled"].get(item.writer, 0) and item.key not in own["skipped"] and (
             not self._index.repeated(item.file, item.writer, item.n))
 
-    def _offers(self, reader: str, name: str, items: list[Arrived]) -> dict[str, Update]:
-        """The updates for arrivals of one conversation, by position."""
+    def _offers(self, reader: str, name: str, items: list[Arrived]) -> dict[str, Update | None]:
+        """The updates for arrivals of one conversation, by position.
 
-        entries = self._progress(name)
+        One that is settled by now is left out; None stands for one that is
+        recalled or cannot be read.
+        """
+
+        key = progress.progress_key(reader, self._device)
+        entries = self._progress(name, key)
         mine = progress.by_reader(entries).get(stored.reader_key(reader), [])
+        own = next((each.fields for each in mine if each.key == key), None)
         notices = progress.interruptions(entries)
         keys = [item.key for item in items]
-        shown = {each.id: each for each in self._folded(name, keys) if isinstance(each, Message)}
-        found: dict[str, Update] = {}
+        shown = {each.id: each for each in self._folded(name, keys, entries) if isinstance(each, Message)}
+        replied = {message for message, author in self._index.repliers(name, keys) if author == endpoint_key(reader)}
+        found: dict[str, Update | None] = {}
         for item in items:
-            if (message := shown.get(item.key)) is None:
+            message, offer = shown.get(item.key), None
+            if self._recorded(item, own):
                 continue
             if item.notice:
-                if item.notice in notices and not any(item.notice in each.fields["told"] for each in mine):
-                    found[item.position] = Update(
-                        item.notice, message, item.position, interrupted=notices[item.notice])
-            elif not any(item.key in each.fields["interrupted"] for each in mine):
+                if any(item.notice in each.fields["told"] for each in mine):
+                    continue
+                if message and item.notice in notices:
+                    offer = Update(item.notice, message, item.position, interrupted=notices[item.notice])
+            else:
+                if item.key in replied or any(item.key in each.fields["interrupted"] for each in mine):
+                    continue
                 started = any(item.key in each.fields["working"] for each in mine)
-                if started or not message.recalled:
-                    found[item.position] = Update(item.key, message, item.position, started)
+                if message and (started or not message.recalled):
+                    offer = Update(item.key, message, item.position, started)
+            found[item.position] = offer
         return found
 
     def _settle(self, reader: str, name: str, items: list[Arrived], last: int) -> None:
@@ -486,10 +517,10 @@ class Conversations:
         if after != before:
             self._put(name, key, after, replace=True)
 
-    def _progress(self, name: str) -> list[Entry]:
-        """The progress of every reader, from all devices."""
+    def _progress(self, name: str, *more: str) -> list[Entry]:
+        """The progress of every reader, from all devices; ``more`` keys may be missing in the index."""
 
-        found = self._entries(name, self._index.progress(name)).values()
+        found = self._entries(name, {*self._index.progress(name), *more}).values()
         return [item for item in found if item.kind == stored.PROGRESS]
 
     def watch(self, callback: Callable[[str], None]) -> Watch:
@@ -610,10 +641,15 @@ class Conversations:
     def _overlays(self, name: str, messages: list[str]) -> list[Entry]:
         return list(self._entries(name, self._index.overlays(name, messages)).values())
 
-    def _folded(self, name: str, keys: list[str]) -> Iterator[Message | Unknown]:
+    def _folded(
+        self, name: str, keys: list[str], reading: list[Entry] | None = None
+    ) -> Iterator[Message | Unknown]:
+        """The messages with these keys; ``reading`` is the progress when the caller has read it."""
+
         entries = self._entries(name, keys)
         changes: dict[str, list[Entry]] = {}
-        reading, answered = progress.by_reader(self._progress(name)), self._index.repliers(name, keys)
+        reading = progress.by_reader(self._progress(name) if reading is None else reading)
+        answered = self._index.repliers(name, keys)
         for item in self._overlays(name, keys):
             if item.target is not None:
                 changes.setdefault(item.target, []).append(item)

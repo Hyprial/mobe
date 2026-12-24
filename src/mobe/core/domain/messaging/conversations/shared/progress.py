@@ -14,17 +14,23 @@
 #   ``interrupted`` gives the reason for each one it started and did not finish;
 #   ``told`` lists the interruptions of its own messages it started on or is done
 #   with.
+#   ``at`` is always 0: no time is stored, and none is used for a state.
 # - This format was in no release and never on dev before ``skipped`` and
 #   ``apart``, so an entry without them is not read.
 # - Accepted limit: an entry has a largest size.  A reader that is done with the
 #   newest of very many messages first fills ``skipped`` until ``done`` is
 #   refused as too long; being done with older ones makes it shorter again.
-#   ``at`` is always 0: no time is stored, and none is used for a state.
+#   One that is interrupted or replied to after the position passed it stays in
+#   ``skipped``; nothing clears it.
 # - A number is never passed over: the first one that is missing here or not yet
 #   handled ends the count, so a message that comes late is not shown as read.
 #   All messages of the writer count, also those the reader wrote or that are
-#   not for it.  Accepted cost: a number that a device used again after an old
-#   backup may show as handled too early.
+#   not for it.
+# - Accepted limits: a device that restored an old backup uses numbers again.  A
+#   new message with such a number is still given to its reader but may show as
+#   handled.  When the position could not be moved, or the index was made again,
+#   a message that is done with may be given once more if its number is now used
+#   twice: the file cannot say which of the two was meant.
 # - Nothing moves back.  Interrupted is final for a message, also when later ones
 #   are handled; only a reply is shown instead of it.  A start or an interruption
 #   of a message that is handled, replied to or interrupted changes nothing.
