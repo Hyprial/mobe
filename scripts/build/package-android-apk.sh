@@ -23,11 +23,12 @@
 #   android.hardware.camera is optional so devices without one can still install
 #   and pair by hand.
 # - Launcher icon (#2551, 2026-12-24): an adaptive icon (minSdk 26 covers every
-#   supported version) whose foreground is icons/icon.png, the file iOS and the
-#   desktop apps use, so changing that file changes every platform. The 16%
-#   inset is just under the 1/6 margin outside the launcher's mask, so the
-#   artwork fills the mask and its outline is cut off; the background colour is
-#   the artwork's own dark green and shows only at the corners of a square mask.
+#   supported version). Android draws gui/src/assets/brand/mobe-mark.svg, while
+#   iOS and the desktop apps draw clients/native/src-tauri/icons/icon.png: when
+#   the logo changes, replace both files together (#1166). icon.png is cropped to
+#   its tile, so it cannot shrink into the launcher's safe zone.
+#   android-package/launcher_icon.py generates the resources from the SVG and
+#   records the framing.
 #   The aligned APK is read back before any signing step, in both the --build-only
 #   and the default mode, and the build fails when it names no icon.
 # - versionName and versionCode (#1373 follow-up, 2026-12-20): versionName is the
@@ -384,24 +385,8 @@ cat > "$ANDROID_APP_DIR/app/src/main/AndroidManifest.xml" <<EOF
 </manifest>
 EOF
 
-ANDROID_RES_DIR="$ANDROID_APP_DIR/app/src/main/res"
-mkdir -p "$ANDROID_RES_DIR/drawable-nodpi" "$ANDROID_RES_DIR/mipmap-anydpi-v26" "$ANDROID_RES_DIR/values"
-cp "$ROOT/clients/native/src-tauri/icons/icon.png" "$ANDROID_RES_DIR/drawable-nodpi/ic_launcher_art.png"
-cat > "$ANDROID_RES_DIR/values/ic_launcher.xml" <<'EOF'
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-  <color name="ic_launcher_background">#182A20</color>
-</resources>
-EOF
-cat > "$ANDROID_RES_DIR/mipmap-anydpi-v26/ic_launcher.xml" <<'EOF'
-<?xml version="1.0" encoding="utf-8"?>
-<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-  <background android:drawable="@color/ic_launcher_background" />
-  <foreground>
-    <inset android:drawable="@drawable/ic_launcher_art" android:inset="16%" />
-  </foreground>
-</adaptive-icon>
-EOF
+run_python "$ROOT/scripts/build/android-package/launcher_icon.py" \
+    "$ROOT/gui/src/assets/brand/mobe-mark.svg" "$ANDROID_APP_DIR/app/src/main/res"
 
 cat > "$ANDROID_APP_DIR/settings.gradle.kts" <<'EOF'
 pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }

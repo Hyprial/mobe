@@ -17,9 +17,9 @@ Decisions (W4c feat/mobile-packaging-verify, 2026-12-07):
 - The iOS camera reason is also written in Simplified Chinese (#2527, 2026-12-24).
 - The name shown on the phone equals the Tauri productName, lowercase mobe
   (owner decision 2026-12-24).
-- The Android launcher icon is adaptive and drawn from the icon.png the other
-  platforms use; the build refuses an APK without one before signing (#2551,
-  2026-12-24).
+- The Android launcher icon is adaptive and generated from mobe-mark.svg, with the
+  whole leaves and face inside the 66/108 safe zone; the build refuses an APK
+  without an icon before signing (#2551, 2026-12-24).
 - Android versionName is VERSION and versionCode is MOBE_ANDROID_VERSION_CODE
   (#1373 follow-up, 2026-12-20): a copy of the script under a temporary root
   with its own VERSION file shows both are read and validated before any
@@ -36,6 +36,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -44,6 +45,8 @@ ANDROID_SCRIPT = ROOT / "scripts" / "build" / "package-android-apk.sh"
 IOS_SCRIPT = ROOT / "scripts" / "build" / "package-ios-app.sh"
 TAILCAT_MOBILE_SCRIPT = ROOT / "scripts" / "build" / "build-tailcat-mobile.sh"
 TAILCAT_GO_MOD = ROOT / "sidecar" / "mobe-tailcat" / "go.mod"
+LAUNCHER_ICON = ROOT / "scripts" / "build" / "android-package" / "launcher_icon.py"
+BRAND_MARK = ROOT / "gui" / "src" / "assets" / "brand" / "mobe-mark.svg"
 ANDROID_SIGN = ROOT / "scripts" / "build" / "android-package" / "sign.sh"
 PACKAGE_CLIENTS = ROOT / ".github" / "workflows" / "package-clients.yml"
 
@@ -436,29 +439,91 @@ def test_mobile_packages_show_the_lowercase_product_name() -> None:
     assert labels == ["mobe"]
 
 
-def test_android_launcher_icon_is_adaptive_and_shares_the_desktop_artwork() -> None:
-    """Without android:icon the launcher shows the system default icon (#2551)."""
+def _launcher_icon(mark: Path, res: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([sys.executable, str(LAUNCHER_ICON), str(mark), str(res)], capture_output=True, text=True, check=False)
+
+
+def _curve_points(data: str) -> list[tuple[float, float]]:
+    """Sample absolute M, C, L and Z path data."""
+
+    points: list[tuple[float, float]] = []
+    here = (0.0, 0.0)
+    for command, body in re.findall(r"([A-Za-z])([^A-Za-z]*)", data):
+        assert command in "MCLZ"
+        numbers = [float(value) for value in re.findall(r"-?[\d.]+", body)]
+        pairs = list(zip(numbers[::2], numbers[1::2], strict=True))
+        if command == "M":
+            assert len(pairs) == 1
+            here = pairs[0]
+        step = 3 if command == "C" else 1
+        for index in range(0, len(pairs), step):
+            first, second, end = pairs[index : index + 3] if command == "C" else (here, pairs[index], pairs[index])
+            for tick in range(41):
+                t, u = tick / 40, 1 - tick / 40
+                points.append(
+                    tuple(  # type: ignore[arg-type]
+                        u**3 * here[axis] + 3 * u * u * t * first[axis] + 3 * u * t * t * second[axis] + t**3 * end[axis]
+                        for axis in (0, 1)
+                    )
+                )
+            here = end
+    return points
+
+
+def test_android_launcher_icon_shows_the_whole_leaves_and_face(tmp_path: Path) -> None:
+    """Launchers may mask all but the central 66 of 108 units; the body alone may run past it (#2551)."""
 
     script = ANDROID_SCRIPT.read_text(encoding="utf-8")
-
-    def written(path: str) -> str:
-        start = script.index(f'/{path}" <<')
-        body = script.index("\n", start) + 1
-        return script[body : script.index("\nEOF\n", body)]
+    call = script.index('run_python "$ROOT/scripts/build/android-package/launcher_icon.py"')
+    assert '"$ROOT/gui/src/assets/brand/mobe-mark.svg" "$ANDROID_APP_DIR/app/src/main/res"' in script[call : call + 200]
+    result = _launcher_icon(BRAND_MARK, tmp_path)
+    assert result.returncode == 0, result.stderr
 
     android = "{http://schemas.android.com/apk/res/android}"
-    manifest = ET.fromstring(written("app/src/main/AndroidManifest.xml").encode())
-    application = manifest.find("application")
+    start = script.index("\n", script.index('/app/src/main/AndroidManifest.xml" <<')) + 1
+    application = ET.fromstring(script[start : script.index("\nEOF\n", start)]).find("application")
     assert application is not None and application.get(f"{android}icon") == "@mipmap/ic_launcher"
-    icon = ET.fromstring(written("mipmap-anydpi-v26/ic_launcher.xml").encode())
-    background, inset = icon.find("background"), icon.find("foreground/inset")
-    assert icon.tag == "adaptive-icon" and background is not None and inset is not None
-    assert background.get(f"{android}drawable") == "@color/ic_launcher_background"
-    assert ET.fromstring(written("values/ic_launcher.xml").encode()).find("color[@name='ic_launcher_background']") is not None
-    assert inset.get(f"{android}drawable") == "@drawable/ic_launcher_art"
-    source = "clients/native/src-tauri/icons/icon.png"
-    assert f'cp "$ROOT/{source}" "$ANDROID_RES_DIR/drawable-nodpi/ic_launcher_art.png"' in script
-    assert (ROOT / source).is_file()
+    icon = ET.parse(tmp_path / "mipmap-anydpi-v26" / "ic_launcher.xml").getroot()
+    assert icon.tag == "adaptive-icon"
+    assert [(layer.tag, layer.get(f"{android}drawable")) for layer in icon] == [
+        ("background", "@color/ic_launcher_background"),
+        ("foreground", "@drawable/ic_launcher_foreground"),
+    ]
+    svg = "{http://www.w3.org/2000/svg}"
+    tile = ET.parse(BRAND_MARK).getroot().find(f"{svg}g")
+    assert tile is not None
+    color = ET.parse(tmp_path / "values" / "ic_launcher.xml").getroot().findtext("color[@name='ic_launcher_background']")
+    assert color == tile.find(f"{svg}rect").get("fill")  # type: ignore[union-attr]
+
+    vector = ET.parse(tmp_path / "drawable" / "ic_launcher_foreground.xml").getroot()
+    assert vector.get(f"{android}viewportWidth") == vector.get(f"{android}viewportHeight") == "108"
+    group = vector.find("group")
+    assert group is not None
+    drawn = [(path.get(f"{android}fillColor"), path.get(f"{android}pathData")) for path in group]
+    assert drawn == [(path.get("fill"), path.get("d")) for path in tile.iter(f"{svg}path")]
+    scale, scale_y, left, top = (
+        float(group.get(f"{android}{name}", "nan")) for name in ("scaleX", "scaleY", "translateX", "translateY")
+    )
+    assert scale == scale_y
+    reach = [
+        max(((x * scale + left - 54) ** 2 + (y * scale + top - 54) ** 2) ** 0.5 for x, y in _curve_points(data or ""))
+        for _, data in drawn
+    ]
+    assert max(reach[1:]) <= 33 < reach[0]
+    assert max(reach[1:]) > 32
+
+
+def test_android_launcher_icon_stops_on_unknown_artwork(tmp_path: Path) -> None:
+    """A mark the generator cannot copy whole must fail the build, not lose a shape."""
+
+    mark = tmp_path / "mark.svg"
+    text = BRAND_MARK.read_text(encoding="utf-8")
+    for changed in (text.replace("<path ", '<path opacity=".5" ', 1), text.replace('fill="#A9C45B"', 'fill="url(#leaf)"', 1)):
+        assert changed != text
+        mark.write_text(changed, encoding="utf-8")
+        result = _launcher_icon(mark, tmp_path / "res")
+        assert result.returncode != 0 and "unexpected artwork" in result.stderr
+        assert not (tmp_path / "res").exists()
 
 
 def test_android_build_requires_the_name_and_a_launcher_icon_before_signing() -> None:
