@@ -29,7 +29,7 @@ const direct: Row = {
   conversationId: DIRECT, legacyConversationId: 'direct-1', peer: WORKER, lastMessageAtMs: 3_000, lastMessageId: 'm', messages: 1,
 };
 
-function daemon(input: { readonly refuse?: (params: Row, count: number) => boolean; readonly refusal?: End; readonly methods?: readonly string[] } = {}) {
+function daemon(input: { readonly refuse?: (params: Row, count: number) => boolean; readonly refusal?: End; readonly methods?: readonly string[]; readonly supervised?: boolean } = {}) {
   const world = { rows: [direct] as Row[], denied: '', fail: false, hold: undefined as Promise<void> | undefined };
   const calls: string[] = [];
   const streams: { params: Row; signal: AbortSignal; emit(type: string, extra?: Row): void; end(reason?: End): void }[] = [];
@@ -86,7 +86,7 @@ function daemon(input: { readonly refuse?: (params: Row, count: number) => boole
     ],
   });
   connections.push(connection);
-  superviseStream(connection, async () => true);
+  if (input.supervised !== false) superviseStream(connection, async () => true);
   return {
     world, calls, streams, connection, last: () => streams.at(-1)!,
     count: (method = 'conversations.list') => calls.filter(name => name === method).length,
@@ -404,4 +404,32 @@ it('asks for groups on a connection nobody prepared, such as the phone, only whe
   await pass(3000);
   expect(asked(older).some(name => name.includes('groups'))).toBe(false);
   expect(asked(newer).at(-1)).toContain('groups');
+});
+
+it('keeps a phone, which no session check supervises, informed after a lost stream and the background, until it stops watching', async () => {
+  const d = daemon({ supervised: false });
+  const notified = vi.fn();
+  const stop = createConnectedGuiCapabilities(d.connection).watchGroupList!(notified);
+  await pass(1000);
+  notified.mockClear();
+  d.last().emit('groups');
+  expect(notified).toHaveBeenCalledTimes(1);
+  const before = d.streams.length;
+  d.last().end();
+  await pass(60_000);
+  expect(d.streams.length).toBeGreaterThan(before);
+  expect(asked(d).at(-1)).toContain('groups');
+  expect(notified).toHaveBeenCalledTimes(2);
+  show('hidden');
+  await pass(1000);
+  const away = d.streams.length;
+  expect(d.last().signal.aborted).toBe(true);
+  show('visible');
+  await pass(1000);
+  expect(d.streams.length).toBe(away + 1);
+  expect(asked(d).at(-1)).toContain('groups');
+  expect(notified).toHaveBeenCalledTimes(3);
+  stop();
+  d.last().emit('groups');
+  expect(notified).toHaveBeenCalledTimes(3);
 });
