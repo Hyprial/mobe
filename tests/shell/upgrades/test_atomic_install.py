@@ -118,6 +118,15 @@ def _public(tools: Path) -> Path:
     return tools.parent / "bin" / ("mobe.exe" if os.name == "nt" else "mobe")
 
 
+def _remaining_stages(tools: Path) -> list[Path]:
+    prefix = updates.staging._sibling_stage_prefix(tools)
+    return [
+        *tools.parent.glob(f"{prefix}*"),
+        *tools.glob("mobe-stage-*"),
+        *tools.glob(".mobe-upgrade-*"),
+    ]
+
+
 def _offer(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
     body = path.read_bytes()
     wheel = updates.ChannelWheel(
@@ -437,7 +446,7 @@ def test_stalled_download_preserves_live_tool_and_retry_can_complete(tools, tmp_
     with pytest.raises(get_services().CliError) as failure:
         get_services()._perform_upgrade(force=False, restart=False)
     assert failure.value.code == "UPGRADE_CHECK_FAILED"
-    assert not list(tools.glob(".mobe-upgrade-*"))
+    assert not _remaining_stages(tools)
     assert _version(_public(tools)) == "0.5.6.1"
     assert updates.receipt_path().read_bytes() == old_receipt
     if recovers:
@@ -450,7 +459,7 @@ def test_stalled_download_preserves_live_tool_and_retry_can_complete(tools, tmp_
         assert _version(_public(tools)) == "0.5.6.1"
         assert updates.receipt_path().read_bytes() == old_receipt
     assert attempts == 2
-    assert not list(tools.glob(".mobe-upgrade-*"))
+    assert not _remaining_stages(tools)
 
 
 _REPO_SRC = str(Path(__file__).resolve().parents[3] / "src")
@@ -746,6 +755,7 @@ def test_normal_failure_and_timeout_leave_no_marker_or_stage(
             get_services()._perform_upgrade(force=False, restart=False)
         assert caught.value.code == "UPGRADE_FAILED"
 
-    expected_guard = (False, True) if simulate_windows else (os.name != "nt", False)
+    use_posix_lock = (not simulate_windows) and (os.name != "nt")
+    expected_guard = (use_posix_lock, not use_posix_lock)
     assert observed == [expected_guard]
-    assert not list(tools.glob(".mobe-upgrade-*"))
+    assert not _remaining_stages(tools)
