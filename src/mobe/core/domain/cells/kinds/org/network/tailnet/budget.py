@@ -65,15 +65,18 @@ class JoinBudget:
     def refusal_to_report(kept: RefusalT | None, error: RefusalT) -> RefusalT:
         """``kept`` while it says more than ``error``.
 
-        That is ``not-invited`` while its attempt is still cleaning up, and
-        ``not-invited`` or an unreadable roster over a holder that is not ready.
+        That is ``not-invited`` while its attempt is still cleaning up,
+        ``not-invited`` or an unreadable roster over a holder that is not ready,
+        and any kept error over a question that was cut: a cut is no answer.
         """
         if kept is None:
             return error
         if _not_invited(kept) and error.details.get("cleanupRunning"):
             return kept
-        unready = error.details.get("reason") == "holder-not-ready"
-        if unready and (_not_invited(kept) or kept.details.get("reason") == "roster-unavailable"):
+        reason = error.details.get("reason")
+        if reason == "sync-interrupted":
+            return kept
+        if reason == "holder-not-ready" and (_not_invited(kept) or kept.details.get("reason") == "roster-unavailable"):
             return kept
         return error
 

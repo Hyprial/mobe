@@ -45,6 +45,15 @@
 #   time.  Used up means nine tenths of it, as a transport timeout may end a
 #   moment early.  A quick answer that it does not hold the space counts as
 #   such, as before.
+# - #2588 with #2144: a cut question is known by its reason, never by the
+#   clock: the pull repeats a cut query inside the time of the question and may
+#   give up at any moment before the end of it.  It is no answer of the device:
+#   no used up time, nothing decided about the callers, and a round of only cut
+#   questions does not double the short time.  A device that answered busy or
+#   not-ready by its last answer keeps its place and is asked as after that
+#   answer.  A cut alone never has another device asked again: with no such
+#   device the join ends, and the org join repeats it.  The pause between
+#   rounds is as ever, so an early give-up does not spin.
 # - Lead ruling r2 (2026-12-22), the commit point: after a holder's pages
 #   have been taken in, the join is kept only if a caller still waits at that
 #   moment.  A caller that left before it gets its timeout and the space is
@@ -221,7 +230,7 @@ class HolderRounds:
         self._holders = list(holders)
         self._candidates = candidates
         self._unready = False
-        self._answered: dict[str, None] = {}
+        self._answered: dict[str, int] = {}
         self._busy: set[str] = set()
         self._not_ready: set[str] = set()
         self._pause = pause
@@ -231,24 +240,31 @@ class HolderRounds:
         self._final = False
         self.unwaited = False
         self._asked: tuple[float, bool, float | None] | None = None
-        self._cut = False
+        self._repeat = False
+        self._short_used = False
         self._stopped = False
 
     def failed(self, holder: str, error: OrgFsError) -> None:
         """Note why ``holder`` did not serve the join."""
 
         rank = join_error_rank(error)
+        cut = isinstance(error.details, dict) and error.details.get("reason") == SYNC_INTERRUPTED
         spent = False
-        if self._asked is not None:
+        if self._asked is not None and not cut:
             until, from_callers, short = self._asked
-            self._cut = from_callers and rank < _NOT_READY_RANK and time.monotonic() >= until
+            self._repeat = from_callers and rank < _NOT_READY_RANK and time.monotonic() >= until
             spent = short is not None and time.monotonic() >= until - short / 10
+            self._short_used = self._short_used or short is not None
+        if cut:
+            rank = self._answered.get(holder, rank)
+        elif holder in self._answered and not spent:
+            self._answered[holder] = rank
         if rank < _NOT_READY_RANK and spent and holder in self._not_ready:
             self._again.append(holder)
             self._unready = True
         if _NOT_READY_RANK <= rank <= _BUSY_RANK:
             self._again.append(holder)
-            self._answered[holder] = None
+            self._answered[holder] = rank
             if rank == _NOT_READY_RANK:
                 self._unready = True
                 self._not_ready.add(holder)
@@ -295,9 +311,9 @@ class HolderRounds:
             if until is None:
                 self._stopped = True
                 return
-            self._cut = False
+            self._repeat = False
             yield holder, until
-            if not self._cut:
+            if not self._repeat:
                 return
 
     def _time_left(self) -> float | None:
@@ -350,11 +366,12 @@ class HolderRounds:
                 asked.update(others)
             turns = [*again, *others]
             limited = unready and len(turns) > 1
-            most, short = short, 2 * short if limited else short
+            if self._short_used:
+                short, self._short_used = 2 * short, False
             for holder in turns:
                 if self._final and not unready:
                     return
-                yield from self._ask(holder, most if limited and holder not in busy else None)
+                yield from self._ask(holder, short if limited and holder not in busy else None)
                 if self._stopped:
                     return
 
