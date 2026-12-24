@@ -27,6 +27,7 @@ from mobe.kernel import HarnessLaunchSpec
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 
 def _spec_json(**overrides: object) -> dict[str, object]:

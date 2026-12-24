@@ -41,6 +41,7 @@ from mobe.core.domain.cells.kinds.agent import addressing
 from mobe.kernel import DaemonRequestError, canonical_agent_uri, ipc_errors
 from tests.kernel.actors.identity.support import application
 from tests.support.runtime._owned_applications import close_application
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 RETIRED = ipc_errors.AGENT_ADDRESS_RETIRED
 UNRESOLVED = ipc_errors.TARGET_UNRESOLVED

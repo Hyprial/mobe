@@ -43,6 +43,7 @@ from .support import (
     message_for,
     start_headless,
 )
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 
 # --------------------------------------------------------------------------

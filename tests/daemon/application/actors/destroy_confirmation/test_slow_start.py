@@ -19,6 +19,7 @@ from tests.identity.agents.registry.entity.support import (
     _close_test_applications as _close_test_applications,
 )
 from tests.support.agent_destroy import destroy_agent
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 KEY = "pi:helper"
 

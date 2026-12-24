@@ -7,6 +7,7 @@ import pytest
 from mobe.core.app.composition.domains import AgentSessionDomains
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from tests.support.identity.tool_profile import TEST_TOOL_PROFILE
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 
 @pytest.mark.parametrize("harness,filename,content", [
