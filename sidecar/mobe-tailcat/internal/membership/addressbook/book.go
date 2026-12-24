@@ -24,10 +24,12 @@
 //
 // Try dials the learned address and the recorded one, the one that worked last first. They
 // share the time of the caller. Both name the same server key, which the tunnel checks, so
-// another device cannot answer at either of them.
+// another device cannot answer at either of them. The check of a new address dials that
+// address alone and does not count as one that worked.
+//
 // The manager puts Try around the one function that the engine gives it for control
-// connections (openAddresses), so there is no other way out. check_orgfs_layering.py goes
-// by the names of the callers and does not see the call inside this wrapper.
+// connections. The call in Try and the one in openAddresses are the two halves of this
+// wrapper and keep the name dial, so that check_orgfs_layering.py sees both.
 //
 // A device numbers its own notices. The number grows with every change and starts from the
 // clock, so that it also grows after the file was lost. An older number changes nothing.
@@ -197,13 +199,11 @@ func (b *Book) heard(server string, number int64) error {
 
 type exactly struct{}
 
-func (b *Book) Try(ctx context.Context, server, recorded string, connect func(context.Context, string) (net.Conn, error)) (net.Conn, error) {
-	if ctx.Value(exactly{}) != nil {
-		return connect(ctx, recorded)
-	}
+func (b *Book) Try(ctx context.Context, server, recorded string, dial func(context.Context, string) (net.Conn, error)) (net.Conn, error) {
+	exact := ctx.Value(exactly{}) != nil
 	b.mu.Lock()
 	addresses := []string{recorded}
-	if s, ok := b.saved.Learned[server]; ok && s.Address != recorded {
+	if s, ok := b.saved.Learned[server]; ok && !exact && s.Address != recorded {
 		addresses = []string{s.Address, recorded}
 		if recorded == "" {
 			addresses = addresses[:1]
@@ -218,12 +218,12 @@ func (b *Book) Try(ctx context.Context, server, recorded string, connect func(co
 		if deadline, ok := ctx.Deadline(); ok && !last {
 			attempt, stop = context.WithTimeout(ctx, time.Until(deadline)/2)
 		}
-		conn, err := connect(attempt, address)
+		conn, err := dial(attempt, address)
 		stop()
 		if err != nil && !last && ctx.Err() == nil {
 			continue
 		}
-		if err == nil {
+		if err == nil && !exact {
 			b.mu.Lock()
 			b.worked[server] = address
 			b.mu.Unlock()

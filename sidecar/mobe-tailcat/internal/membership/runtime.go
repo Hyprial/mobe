@@ -401,13 +401,13 @@ func (m *DecisionStore) recordedLocked(inv InviteV3) InviteV3 {
 	return inv
 }
 
-func (m *Manager) openAddresses(connect Dial) {
+func (m *Manager) openAddresses(dial Dial) {
 	m.addresses = addressbook.Open(m.path+".addresses", rosterHost{m}, m.self.Address, func(a, server string) bool { return address(a, server, false) })
-	if m.addresses != nil && connect != nil {
+	if m.addresses != nil && dial != nil {
 		m.dial = func(ctx context.Context, a Authority) (net.Conn, error) {
 			return m.addresses.Try(ctx, a.ServerPublic, a.Address, func(ctx context.Context, address string) (net.Conn, error) {
 				a.Address = address
-				return connect(ctx, a)
+				return dial(ctx, a)
 			})
 		}
 	}
