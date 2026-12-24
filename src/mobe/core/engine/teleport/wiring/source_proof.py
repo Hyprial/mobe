@@ -89,8 +89,6 @@ def start_command(spec: HarnessLaunchSpec) -> str:
     command = f"mobe agent start {spec.harness} --name {quote(spec.name)}"
     if spec.member and spec.member != spec.name:
         command += f" --member {quote(spec.member)}"
-    if spec.headless:
-        command += " --headless"
     return f"`{command}`"
 
 

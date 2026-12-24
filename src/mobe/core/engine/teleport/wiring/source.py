@@ -24,10 +24,8 @@
 #   finds it still closed after a stop, the copy here was left behind and may be
 #   running on the target, so it stays closed.
 # - ``remove`` ends a terminal agent through its recorded launch, so that the
-#   member that ran is the one removed.  Stopped rows beside it go first: the
-#   removal takes one launch, and a row left behind would be picked up by a new
-#   agent with the name.  If a row beside it has recorded a conversation by then,
-#   nothing is removed and the copy here stays closed.
+#   member that ran is the one removed.  The stop took its row; if there is a
+#   row again, nothing is removed and the copy here stays closed.
 # - ``describe`` force-syncs the harness session refs before it reads the
 #   launch spec, so the ref sent in ``receive`` is the freshest one; a stopped
 #   agent (no managed harness) is described as such and refused by the
@@ -47,6 +45,7 @@ from collections.abc import Sequence
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from pathlib import Path
+from shlex import quote
 from typing import Any
 from uuid import uuid4
 
@@ -112,14 +111,18 @@ class AppSourceHost:
         if app._harnesses is None:
             raise _unsupported("the harness runtime is not running on this daemon")
         app._harnesses.reconcile_session_refs()
+        state = app.desired_state.load()
         try:
-            target = source_ops.resolve_source_target(
-                app.desired_state.load(),
-                name=record.actor,
-            )
+            target = source_ops.resolve_source_target(state, name=record.actor)
         except source_ops.AdmissionRefusal as error:
-            if _teleport_switch.terminal_agent_teleport_enabled():
-                raise _unsupported(error.advice(record.actor)) from error
+            if (
+                _teleport_switch.terminal_agent_teleport_enabled()
+                and not source_ops.rows_named(state, record.actor)
+            ):
+                raise _unsupported(
+                    f"agent {record.actor!r} has no launch on this node; start it first "
+                    f"with `mobe agent start <harness> --name {quote(record.actor)}`"
+                ) from error
             raise _unsupported(
                 f"agent {record.actor!r} runs no managed headless worker on this "
                 "node; start it first"
@@ -180,7 +183,7 @@ class AppSourceHost:
             except DaemonRequestError as error:
                 raise _unsupported(str(error)) from error
             proof.admit()
-            source_ops.refuse_newer_conversation(proof.spec, agent.home)
+            source_ops.refuse_other_conversations(proof.spec, agent.home)
             source_ops.refuse_unsaved_conversation(proof.spec, agent.home)
         if agent.session_ref is None:
             return
@@ -260,7 +263,7 @@ class AppSourceHost:
         if agent.name not in self._stopped:
             raise RuntimeError("the agent was not stopped before its export")
         spec = HarnessLaunchSpec.from_json(self._stopped[agent.name], "stopped")
-        source_ops.refuse_newer_conversation(spec, agent.home)
+        source_ops.refuse_other_conversations(spec, agent.home)
         binding = self._app._teleport_source_binding(spec)
         return export_agent_stream(self._app, agent, spec=spec, binding=binding, workdir=workdir)
 
@@ -273,16 +276,14 @@ class AppSourceHost:
             if agent.headless
             else self._moves[agent.name].proof.spec
         )
-        operation_id = f"teleport-remove:{uuid4().hex}"
-        if not agent.headless:
-            for index, row in enumerate(source_ops.droppable_beside(app, launch)):
-                app._run_lifecycle_operation(
-                    LifecycleOperation.deactivate(
-                        f"{operation_id}:{index}", app._lifecycle_spec(row)
-                    )
-                )
+        if not agent.headless and source_ops.rows_named(
+            app.desired_state.load(), agent.name
+        ):
+            raise RuntimeError(f"agent {agent.name!r} has another launch here")
         app._run_lifecycle_operation(
-            LifecycleOperation.remove(operation_id, app._lifecycle_spec(launch))
+            LifecycleOperation.remove(
+                f"teleport-remove:{uuid4().hex}", app._lifecycle_spec(launch)
+            )
         )
         if app.agents.get(agent.name) is not None:
             raise RuntimeError(f"agent {agent.name!r} is still registered")

@@ -1,8 +1,9 @@
 # Decision record (file header; no inline comments by repository rule):
-# - A terminal lets its user begin another conversation, and the launch row does
-#   not follow.  Only the recorded transcript travels from a binding's
-#   directory and the source home is deleted, so ``newer_transcript`` finds a
-#   conversation the move would lose.  Newer means a later modification time.
+# - A terminal lets its user begin another conversation, and a new model or
+#   harness gets a new directory below ``model-launch``.  Only the recorded
+#   transcript travels from there and the source home is deleted, so
+#   ``other_transcripts`` finds every conversation the move would lose, in any of
+#   these directories and of any age.  Codex also has ``archived_sessions``.
 # - Sub-agent transcripts are not conversations of the user: Claude names them
 #   other than by a session UUID, Codex marks them in the first line's source.
 #   A file that cannot be classified counts as a conversation.
@@ -40,49 +41,40 @@ def _is_subagent_rollout(path):
     return isinstance(source, dict) and "subagent" in source
 
 
-def _conversations(spec, home):
-    """The binding's conversations with their times, and those that are the recorded one."""
+def other_transcripts(spec, home):
+    """The bound conversations in the home, without the one that moves."""
 
-    root = binding_directory(spec, home)
+    launches = home / "model-launch"
+    found = [
+        path
+        for path in launches.glob("*/claude/projects/*/*.jsonl")
+        if re.fullmatch(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", path.stem)
+    ]
+    found += (
+        path
+        for path in launches.glob("*/*sessions/**/rollout-*.jsonl")
+        if not _is_subagent_rollout(path)
+    )
+    found += launches.glob("*/sessions/*.jsonl")
     ref = spec.session_ref
-    if spec.harness == "claude":
-        found = [
-            path
-            for path in (root / "claude/projects").glob("*/*.jsonl")
-            if re.fullmatch(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", path.stem)
-        ]
-        recorded = f"{ref}.jsonl"
-    elif spec.harness == "codex":
-        found = [
-            path
-            for path in (root / "sessions").rglob("rollout-*.jsonl")
-            if not _is_subagent_rollout(path)
-        ]
-        recorded = f"-{ref}.jsonl"
-    elif spec.harness == "pi":
+    if spec.model_binding is not None and ref:
         from mobe.core.edge.adapters.harness.pi.interface import pi_session_id
 
-        found = list((root / "sessions").glob("*.jsonl"))
-        recorded = f"_{pi_session_id(ref)}.jsonl" if ref else ""
-    else:
-        raise ValueError("Unsupported transcript format")
-    times = {path: path.stat().st_mtime_ns for path in found}
-    return times, [path for path in times if ref and path.name.endswith(recorded)]
-
-
-def recorded_transcript_saved(spec, home):
-    """Whether the recorded conversation of the binding has a file."""
-
-    return bool(_conversations(spec, home)[1])
-
-
-def newer_transcript(spec, home):
-    """The newest conversation of the binding, when it is not the recorded one."""
-
-    times, recorded = _conversations(spec, home)
-    kept = max((times[path] for path in recorded), default=-1)
-    others = [path for path, when in times.items() if when > kept]
-    return max(others, key=times.__getitem__, default=None)
+        root = binding_directory(spec, home)
+        ending = {
+            "claude": f"{ref}.jsonl",
+            "codex": f"-{ref}.jsonl",
+            "pi": f"_{pi_session_id(ref)}.jsonl",
+        }[spec.harness]
+        moves = [
+            path
+            for path in found
+            if path.relative_to(launches).parts[0] == root.name
+            and path.name.endswith(ending)
+        ]
+        if len(moves) == 1:
+            found.remove(moves[0])
+    return sorted(set(found))
 
 
 def pi_conversation_saved(spec, home):
