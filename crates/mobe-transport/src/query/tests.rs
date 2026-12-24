@@ -33,7 +33,10 @@ fn open_session() -> ZenohSession {
         query_pool: Arc::new(
             QueryPool::new(TransportConfig::DEFAULT_QUERY_QUEUE_CAPACITY).unwrap(),
         ),
-        native_close: Mutex::new(crate::session::NativeClose::Ready),
+        query_admission: Arc::new(QueryAdmission::new(
+            TransportConfig::DEFAULT_QUERY_QUEUE_CAPACITY + QUERY_WORKER_COUNT,
+        )),
+        native_close: Arc::new(Mutex::new(crate::session::NativeClose::Ready)),
         closing: crate::diagnostics::zenoh::close_reason(),
         listeners: None,
     }
@@ -138,7 +141,7 @@ fn live_owner() -> (SessionOwner, Arc<ZenohSession>) {
 }
 
 fn wait_for_query_pause(session: &ZenohSession) {
-    let admission = &session.query_pool.admission;
+    let admission = &session.query_admission;
     let state = admission.state.lock().unwrap();
     let (state, _) = admission
         .changed
@@ -295,11 +298,8 @@ impl SessionFactory for QuickRebuildClose {
         _deadline: Option<Duration>,
         force_native: bool,
     ) -> TransportResult<Option<TransportError>> {
-        self.real.close_for_rebuild(
-            session,
-            Some(Duration::from_millis(100)),
-            force_native,
-        )
+        self.real
+            .close_for_rebuild(session, Some(Duration::from_millis(100)), force_native)
     }
 }
 
@@ -326,6 +326,43 @@ fn rebuild_closes_native_session_when_the_last_query_wait_expires() {
     assert!(native.retired());
     assert_eq!(owner.health().generation, 1);
     held.release_without_reply();
+    assert_eq!(
+        native.event_count(TransportEvent::QueryableCallbackFailed),
+        0
+    );
+    assert_eq!(native.event_count(TransportEvent::QueryableDropFailed), 0);
+    owner.close(Some(WAIT)).unwrap();
+}
+
+#[test]
+fn a_streaming_handler_cannot_reply_or_report_failure_after_its_session_closes() {
+    let (owner, native) = quick_rebuild_owner();
+    let (entered, started) = channel();
+    let (release, held) = channel::<()>();
+    let held = Mutex::new(held);
+    let _registration = native
+        .declare_streaming_query_handler(
+            "stream-held",
+            Box::new(move |key, _, reply| {
+                entered.send(()).unwrap();
+                let _ = held.lock().unwrap().recv();
+                reply(key.to_owned(), b"late".to_vec())
+            }),
+            0,
+        )
+        .unwrap();
+    let replies = submit(&native.session, "stream-held");
+    started.recv_timeout(WAIT).unwrap();
+
+    owner.recover().unwrap();
+    drop(release);
+
+    expect_drop(replies);
+    assert_eq!(
+        native.event_count(TransportEvent::QueryableCallbackFailed),
+        0
+    );
+    assert_eq!(native.event_count(TransportEvent::QueryableDropFailed), 0);
     owner.close(Some(WAIT)).unwrap();
 }
 
@@ -661,28 +698,29 @@ fn fresh_pool_admits_capacity_plus_one_query_per_worker_before_refusing_one() {
     for capacity in [0, 1, 16] {
         let pool = QueryPool::new(capacity).unwrap();
         let limit = capacity + QUERY_WORKER_COUNT;
-        let accepted: Vec<_> = (0..limit).map(|_| pool.admission.reserve()).collect();
+        let admission = Arc::new(QueryAdmission::new(limit));
+        let accepted: Vec<_> = (0..limit).map(|_| admission.reserve()).collect();
         assert!(
             accepted.iter().all(Result::is_ok),
             "capacity {capacity}: a query inside the limit was refused"
         );
 
-        let refused = pool.admission.reserve();
+        let refused = admission.reserve();
         assert_eq!(
             refused.as_ref().err(),
             Some(&TransportError::Overloaded),
             "capacity {capacity}: one query over the limit was admitted"
         );
         assert_eq!(
-            pool.admission.state.lock().unwrap().outstanding,
+            admission.state.lock().unwrap().outstanding,
             limit,
             "capacity {capacity}: a refused query must not hold a place"
         );
 
         drop(accepted);
-        assert_eq!(pool.admission.state.lock().unwrap().outstanding, 0);
+        assert_eq!(admission.state.lock().unwrap().outstanding, 0);
         assert!(
-            pool.admission.reserve().is_ok(),
+            admission.reserve().is_ok(),
             "capacity {capacity}: finished queries did not free their places"
         );
         assert!(pool.shutdown(WAIT));

@@ -392,7 +392,7 @@ fn resume_during_a_reopen_leaves_the_replaced_session_paused() {
     expect_drain_error(rig.owner.drain_queries());
     rig.owner.resume_queries();
     assert!(matches!(
-        first.query_pool.admission.reserve(),
+        first.query_admission.reserve(),
         Err(TransportError::Overloaded)
     ));
 

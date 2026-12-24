@@ -11,7 +11,7 @@ use crate::{
     TransportSample,
 };
 
-const QUERY_WORKER_COUNT: usize = 4;
+pub(crate) const QUERY_WORKER_COUNT: usize = 4;
 const QUERY_HANDLER_CAPACITY: usize = 256;
 
 type SingleHandler = Arc<dyn Fn(&str) -> TransportResult<Option<Vec<u8>>> + Send + Sync>;
@@ -62,7 +62,7 @@ struct AdmissionState {
 }
 
 impl QueryAdmission {
-    fn new(limit: usize) -> Self {
+    pub(crate) fn new(limit: usize) -> Self {
         Self {
             limit,
             state: Mutex::default(),
@@ -131,6 +131,8 @@ struct QueryTask {
     query: zenoh::query::Query,
     handler: Handler,
     events: crate::events::EventRecorder,
+    session: zenoh::Session,
+    native_close: Arc<Mutex<NativeClose>>,
     place: HandlerPlace,
     pool_place: QueryPlace,
 }
@@ -141,19 +143,22 @@ impl QueryTask {
             query,
             handler,
             events,
+            session,
+            native_close,
             pool_place: _pool_place,
             place: _place,
         } = self;
         match handler {
-            Handler::Single(handler) => process_single(query, handler, events),
-            Handler::Multi(handler) => process_multi(query, handler, events),
+            Handler::Single(handler) => {
+                process_single(query, handler, events, session, native_close)
+            }
+            Handler::Multi(handler) => process_multi(query, handler, events, session, native_close),
         }
     }
 }
 
 pub(crate) struct QueryPool {
     capacity: usize,
-    admission: Arc<QueryAdmission>,
     sender: Mutex<Option<SyncSender<QueryTask>>>,
     workers: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -174,7 +179,6 @@ impl QueryPool {
         }
         Ok(Self {
             capacity,
-            admission: Arc::new(QueryAdmission::new(limit)),
             sender: Mutex::new(Some(sender)),
             workers: Mutex::new(workers),
         })
@@ -187,6 +191,10 @@ impl QueryPool {
             .as_ref()
             .cloned()
             .ok_or(TransportError::Closed)
+    }
+
+    pub(crate) fn is_shutdown(&self) -> bool {
+        self.sender.lock().map_or(true, |sender| sender.is_none())
     }
 
     pub(crate) fn status(&self) -> Vec<(usize, usize)> {
@@ -255,10 +263,12 @@ fn declare_handler(
     use zenoh::Wait;
 
     let sender = session.query_pool.sender()?;
-    let admission = session.query_pool.admission.clone();
+    let admission = session.query_admission.clone();
     let outstanding = Arc::new(AtomicUsize::new(0));
     let drops = Arc::clone(&session.drops);
     let events = session.events.clone();
+    let native_session = session.session.clone();
+    let native_close = Arc::clone(&session.native_close);
     let overflow_key = key_expr.to_owned();
     let queryable = session
         .session
@@ -273,6 +283,8 @@ fn declare_handler(
                     query,
                     handler: handler.clone(),
                     events: events.clone(),
+                    session: native_session.clone(),
+                    native_close: Arc::clone(&native_close),
                     place,
                     pool_place,
                 };
@@ -297,14 +309,23 @@ struct QueryGuard {
     query: Option<zenoh::query::Query>,
     complete: bool,
     events: crate::events::EventRecorder,
+    session: zenoh::Session,
+    native_close: Arc<Mutex<NativeClose>>,
 }
 
 impl QueryGuard {
-    fn new(query: zenoh::query::Query, events: crate::events::EventRecorder) -> Self {
+    fn new(
+        query: zenoh::query::Query,
+        events: crate::events::EventRecorder,
+        session: zenoh::Session,
+        native_close: Arc<Mutex<NativeClose>>,
+    ) -> Self {
         Self {
             query: Some(query),
             complete: false,
             events,
+            session,
+            native_close,
         }
     }
 
@@ -316,13 +337,33 @@ impl QueryGuard {
         self.complete = true;
     }
 
-    fn reply_error(&self) -> bool {
+    fn when_open(&self, call: impl FnOnce() -> TransportResult<()>) -> Option<TransportResult<()>> {
+        let close = self
+            .native_close
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !matches!(*close, NativeClose::Ready) || self.session.is_closed() {
+            return None;
+        }
+        Some(call())
+    }
+
+    fn reply_error(&mut self) -> bool {
         use zenoh::Wait;
 
-        self.query()
-            .reply_err(b"QUERY_HANDLER_FAILED")
-            .wait()
-            .is_ok()
+        let result = self.when_open(|| {
+            self.query()
+                .reply_err(b"QUERY_HANDLER_FAILED")
+                .wait()
+                .map_err(|error| TransportError::Native(error.to_string()))
+        });
+        match result {
+            None => {
+                self.finish();
+                true
+            }
+            Some(result) => result.is_ok(),
+        }
     }
 }
 
@@ -337,17 +378,31 @@ impl Drop for QueryGuard {
                 return;
             }
         }
-        self.events
-            .record(crate::TransportEvent::QueryableDropFailed);
+        let _ = self.when_open(|| {
+            self.events
+                .record(crate::TransportEvent::QueryableDropFailed);
+            Ok(())
+        });
     }
 }
 
 fn fail_query(guard: &mut QueryGuard) {
-    guard
-        .events
-        .record(crate::TransportEvent::QueryableCallbackFailed);
-    if guard.reply_error() {
-        guard.finish();
+    use zenoh::Wait;
+
+    let result = guard.when_open(|| {
+        guard
+            .events
+            .record(crate::TransportEvent::QueryableCallbackFailed);
+        guard
+            .query()
+            .reply_err(b"QUERY_HANDLER_FAILED")
+            .wait()
+            .map_err(|error| TransportError::Native(error.to_string()))
+    });
+    match result {
+        None => guard.finish(),
+        Some(Ok(())) => guard.finish(),
+        Some(Err(_)) => {}
     }
 }
 
@@ -355,23 +410,26 @@ fn process_single(
     query: zenoh::query::Query,
     handler: SingleHandler,
     events: crate::events::EventRecorder,
+    session: zenoh::Session,
+    native_close: Arc<Mutex<NativeClose>>,
 ) {
     use zenoh::Wait;
 
-    let mut guard = QueryGuard::new(query, events);
+    let mut guard = QueryGuard::new(query, events, session, native_close);
     let reply_key = guard.query().key_expr().as_str().to_owned();
     match catch_unwind(AssertUnwindSafe(|| handler(&reply_key))) {
         Ok(Ok(Some(payload))) => {
-            if guard
-                .query()
-                .reply(reply_key, payload)
-                .encoding(zenoh::bytes::Encoding::APPLICATION_OCTET_STREAM)
-                .wait()
-                .is_ok()
-            {
-                guard.finish();
-            } else {
-                fail_query(&mut guard);
+            let replied = guard.when_open(|| {
+                guard
+                    .query()
+                    .reply(reply_key, payload)
+                    .encoding(zenoh::bytes::Encoding::APPLICATION_OCTET_STREAM)
+                    .wait()
+                    .map_err(|error| TransportError::Native(error.to_string()))
+            });
+            match replied {
+                None | Some(Ok(())) => guard.finish(),
+                Some(Err(_)) => fail_query(&mut guard),
             }
         }
         Ok(Ok(None)) => guard.finish(),
@@ -383,10 +441,12 @@ fn process_multi(
     query: zenoh::query::Query,
     handler: Arc<StreamingQueryHandler>,
     events: crate::events::EventRecorder,
+    session: zenoh::Session,
+    native_close: Arc<Mutex<NativeClose>>,
 ) {
     use zenoh::Wait;
 
-    let mut guard = QueryGuard::new(query, events);
+    let mut guard = QueryGuard::new(query, events, session, native_close);
     let query = guard.query();
     let key_expr = query.key_expr().as_str();
     let payload = query.payload().map(|value| value.to_bytes());
@@ -397,11 +457,17 @@ fn process_multi(
             if !query.key_expr().intersects(&reply_expr) {
                 return Err(TransportError::KeyRejected);
             }
-            query
-                .reply(reply_expr, bytes)
-                .encoding(zenoh::bytes::Encoding::APPLICATION_OCTET_STREAM)
-                .wait()
-                .map_err(|error| TransportError::Native(error.to_string()))
+            let replied = guard.when_open(|| {
+                query
+                    .reply(reply_expr, bytes)
+                    .encoding(zenoh::bytes::Encoding::APPLICATION_OCTET_STREAM)
+                    .wait()
+                    .map_err(|error| TransportError::Native(error.to_string()))
+            });
+            match replied {
+                None => Ok(()),
+                Some(result) => result,
+            }
         })
     }));
     match result {
@@ -416,19 +482,19 @@ impl Session for ZenohSession {
     }
 
     fn pause_query_admission(&self) {
-        self.query_pool.admission.set_mode(Admission::Paused);
+        self.query_admission.set_mode(Admission::Paused);
     }
 
     fn resume_query_admission(&self) {
-        self.query_pool.admission.set_mode(Admission::Open);
+        self.query_admission.set_mode(Admission::Open);
     }
 
     fn stop_query_admission(&self) {
-        self.query_pool.admission.set_mode(Admission::Closed);
+        self.query_admission.set_mode(Admission::Closed);
     }
 
     fn query_admission(&self) -> Option<Arc<QueryAdmission>> {
-        Some(self.query_pool.admission.clone())
+        Some(self.query_admission.clone())
     }
 
     fn retired(&self) -> bool {
@@ -438,7 +504,7 @@ impl Session for ZenohSession {
     }
 
     fn wait_for_rebuild_queries(&self, deadline: Instant) -> TransportResult<()> {
-        self.query_pool.admission.drain(deadline, true)
+        self.query_admission.drain(deadline, true)
     }
 
     fn close_for_rebuild(
@@ -450,7 +516,7 @@ impl Session for ZenohSession {
         self.pause_query_admission();
         if !force_native {
             if !self.session.is_closed() {
-                self.query_pool.admission.drain(end, false)?;
+                self.query_admission.drain(end, false)?;
             }
             return self.close_native(end);
         }
@@ -458,7 +524,7 @@ impl Session for ZenohSession {
         let drained = if self.session.is_closed() {
             Ok(())
         } else {
-            self.query_pool.admission.drain(end, false)
+            self.query_admission.drain(end, false)
         };
         let closed = self.close_native(end);
         match (drained, closed) {
@@ -472,7 +538,7 @@ impl Session for ZenohSession {
         let end = Instant::now() + deadline.unwrap_or(Duration::from_secs(5));
         self.pause_query_admission();
         if !self.session.is_closed() {
-            self.query_pool.admission.drain(end, false)?;
+            self.query_admission.drain(end, false)?;
         }
         self.close_native(end)?;
         if !self

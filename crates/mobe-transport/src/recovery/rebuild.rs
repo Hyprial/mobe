@@ -156,11 +156,8 @@ impl RebuildGuard {
         old.session.mark_closing(reason);
         let end = Instant::now() + REBUILD_CLOSE_BUDGET;
         let close = |budget, force_native| {
-            self.factory.close_for_rebuild(
-                Arc::clone(&old.session),
-                Some(budget),
-                force_native,
-            )
+            self.factory
+                .close_for_rebuild(Arc::clone(&old.session), Some(budget), force_native)
         };
         let closed = match close(SESSION_CLOSE_BUDGET, false) {
             Err(TransportError::Timeout | TransportError::CloseQueryDrainTimeout) => {
@@ -297,9 +294,9 @@ impl Drop for RebuildGuard {
                     (true, false) => "recovery-race-close",
                     (false, _) => "rebuild-abandoned",
                 });
-            if let Err(error) = self
-                .factory
-                .close(candidate.session, Some(SESSION_CLOSE_BUDGET))
+            if let Err(error) =
+                self.factory
+                    .close_for_rebuild(candidate.session, Some(SESSION_CLOSE_BUDGET), false)
             {
                 self.shared
                     .diagnostics

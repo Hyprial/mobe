@@ -280,10 +280,12 @@ impl Drop for Registration {
 pub struct ZenohSessionFactory {
     drops: Mutex<Option<Arc<CallbackDrops>>>,
     diagnostics: Mutex<Option<Arc<crate::diagnostics::DiagnosticHub>>>,
+    callback_lanes: Mutex<Option<Arc<crate::lanes::CallbackLanes>>>,
+    query_pool: Mutex<Option<Arc<crate::query::QueryPool>>>,
 }
 
-impl SessionFactory for ZenohSessionFactory {
-    fn open(&self, config: &TransportConfig) -> TransportResult<Arc<dyn Session>> {
+impl ZenohSessionFactory {
+    fn open_native(&self, config: &TransportConfig) -> TransportResult<Arc<ZenohSession>> {
         use zenoh::Wait;
 
         let native_config = zenoh::config::Config::from_json5(&config.to_json5()?)
@@ -297,10 +299,34 @@ impl SessionFactory for ZenohSessionFactory {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
             .unwrap_or_default();
-        let callback_lanes = Arc::new(crate::lanes::CallbackLanes::new(
-            config.callback_queue_capacity,
-        )?);
-        let query_pool = Arc::new(crate::query::QueryPool::new(config.query_queue_capacity)?);
+        let mut shared_lanes = self
+            .callback_lanes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if shared_lanes
+            .as_ref()
+            .is_none_or(|lanes| lanes.is_shutdown())
+        {
+            *shared_lanes = Some(Arc::new(crate::lanes::CallbackLanes::new(
+                config.callback_queue_capacity,
+            )?));
+        }
+        let callback_lanes = Arc::clone(shared_lanes.as_ref().expect("callback lanes installed"));
+        drop(shared_lanes);
+        let mut shared_pool = self
+            .query_pool
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if shared_pool.as_ref().is_none_or(|pool| pool.is_shutdown()) {
+            *shared_pool = Some(Arc::new(crate::query::QueryPool::new(
+                config.query_queue_capacity,
+            )?));
+        }
+        let query_pool = Arc::clone(shared_pool.as_ref().expect("query pool installed"));
+        drop(shared_pool);
+        let query_admission = Arc::new(crate::query::QueryAdmission::new(
+            config.query_queue_capacity + crate::query::QUERY_WORKER_COUNT,
+        ));
         let diagnostics = self
             .diagnostics
             .lock()
@@ -320,17 +346,21 @@ impl SessionFactory for ZenohSessionFactory {
             events,
             callback_lanes,
             query_pool,
-            native_close: Mutex::new(NativeClose::Ready),
+            query_admission,
+            native_close: Arc::new(Mutex::new(NativeClose::Ready)),
             closing,
             listeners,
         }))
     }
+}
+
+impl SessionFactory for ZenohSessionFactory {
+    fn open(&self, config: &TransportConfig) -> TransportResult<Arc<dyn Session>> {
+        self.open_native(config)
+    }
 
     fn share_drops(&self, drops: Arc<CallbackDrops>) {
-        *self
-            .drops
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(drops);
+        *self.drops.lock().unwrap_or_else(PoisonError::into_inner) = Some(drops);
     }
 
     fn share_diagnostics(&self, diagnostics: Arc<crate::diagnostics::DiagnosticHub>) {
@@ -357,7 +387,8 @@ pub(crate) struct ZenohSession {
     pub(crate) events: crate::events::EventRecorder,
     pub(crate) callback_lanes: Arc<crate::lanes::CallbackLanes>,
     pub(crate) query_pool: Arc<crate::query::QueryPool>,
-    pub(crate) native_close: Mutex<NativeClose>,
+    pub(crate) query_admission: Arc<crate::query::QueryAdmission>,
+    pub(crate) native_close: Arc<Mutex<NativeClose>>,
     pub(crate) closing: crate::diagnostics::zenoh::CloseReason,
     #[allow(dead_code)]
     pub(crate) listeners: Option<crate::diagnostics::zenoh::Listeners>,
@@ -404,5 +435,50 @@ impl ZenohSession {
         };
         *close = NativeClose::Complete(result.clone());
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replacement_sessions_share_workers_until_the_final_close() {
+        let factory = ZenohSessionFactory::default();
+        let config = TransportConfig::default();
+        let first = factory.open_native(&config).unwrap();
+        let second = factory.open_native(&config).unwrap();
+        assert!(Arc::ptr_eq(&first.query_pool, &second.query_pool));
+        assert!(Arc::ptr_eq(&first.callback_lanes, &second.callback_lanes));
+        assert!(!Arc::ptr_eq(
+            &first.query_admission,
+            &second.query_admission
+        ));
+
+        first
+            .close_for_rebuild(Some(Duration::from_millis(100)), true)
+            .unwrap();
+        let third = factory.open_native(&config).unwrap();
+        assert!(Arc::ptr_eq(&first.query_pool, &third.query_pool));
+        assert!(Arc::ptr_eq(&first.callback_lanes, &third.callback_lanes));
+
+        second
+            .close_for_rebuild(Some(Duration::from_millis(100)), true)
+            .unwrap();
+        third.close(Some(Duration::from_secs(5))).unwrap();
+        assert!(factory
+            .query_pool
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .is_shutdown());
+        assert!(factory
+            .callback_lanes
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .is_shutdown());
     }
 }

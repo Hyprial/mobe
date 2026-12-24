@@ -90,6 +90,12 @@ impl CallbackLanes {
         Ok(senders[lane].clone())
     }
 
+    pub(crate) fn is_shutdown(&self) -> bool {
+        self.senders
+            .lock()
+            .map_or(true, |senders| senders.is_empty())
+    }
+
     pub(crate) fn shutdown(&self, deadline: Duration) -> bool {
         if let Ok(mut senders) = self.senders.lock() {
             senders.clear();
@@ -239,7 +245,8 @@ fn liveliness_reply(
     reply: Result<zenoh::sample::Sample, zenoh::query::ReplyError>,
 ) -> TransportResult<TransportSample> {
     let sample = reply.map_err(|error| {
-        let detail = String::from_utf8_lossy(error.payload().to_bytes().as_ref()).to_ascii_lowercase();
+        let detail =
+            String::from_utf8_lossy(error.payload().to_bytes().as_ref()).to_ascii_lowercase();
         if detail.contains("timeout") {
             TransportError::Timeout
         } else {
