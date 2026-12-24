@@ -80,9 +80,36 @@ def _installed_version_from_receipt() -> str | None:
     return _text(version)
 
 
+def _utc_time(value: object) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(_text(value) or "")
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def _receipt_installed_at() -> datetime | None:
+    try:
+        receipt = _updates().read_install_receipt()
+    except OSError:
+        return None
+    install = receipt.record.get("install") if receipt is not None else None
+    return _utc_time(install.get("installed_at")) if isinstance(install, dict) else None
+
+
 def _pending_is_superseded(pending: JsonObject, installed_version: str | None) -> bool:
+    """True only when the receipt names another version and was written later.
+
+    An older receipt, or a time missing on either side, proves nothing: the
+    pending record then stands, so a restart that is still owed is never hidden.
+    """
+
     target = _text(pending.get("version"))
-    return bool(target and installed_version and target != installed_version)
+    if not target or not installed_version or target == installed_version:
+        return False
+    recorded = _utc_time(pending.get("installedAt"))
+    installed = _receipt_installed_at()
+    return recorded is not None and installed is not None and installed > recorded
 
 
 def _pending_restart_verdict(
@@ -93,15 +120,14 @@ def _pending_restart_verdict(
 ) -> str:
     """Judge one daemon answer against the pending record; shared by status, apply, upgrade, and restart.
 
-    When the install receipt records an installed version that differs from
-    ``pending["version"]``, the pending record has been superseded by a newer
-    installation:
+    When a later install receipt records a version that differs from
+    ``pending["version"]``, the pending record has been superseded:
     * ``applied``: daemon reports the installed version (no restart owed);
     * ``waiting``: daemon reports a different version (restart still owed);
     * ``unverified``: daemon version cannot be read.
 
-    When ``pending["version"]`` matches the installed version (or no receipt
-    version can be read), the original rules apply unchanged:
+    Otherwise (same version, an older receipt, or no readable version or time)
+    the original rules apply unchanged:
     * ``applied``: the shared running-target rule daemon startup also uses --
       the daemon reports the target version from a generation other than the
       recorded one (a new epoch; a new pid only for a record without epoch);

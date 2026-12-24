@@ -170,7 +170,10 @@ def _setup_current_channel(
     version: str = "0.5.6.3",
     pending: dict[str, object] | None = None,
     last_run: dict[str, object] | None = None,
+    receipt_time: str | None = "2026-12-24T00:00:00Z",
 ) -> None:
+    import dataclasses
+
     import mobe.core.app.updates as updates
     from mobe.cli.commands.common.services import get_services
     from mobe.core.app.autoupdate import LAST_RUN_FILENAME
@@ -188,6 +191,9 @@ def _setup_current_channel(
     )
     fake_script_channel(monkeypatch, before=version, after=version)
     installed = script_receipt(version)
+    install = {**installed.record["install"], **({"installed_at": receipt_time} if receipt_time else {})}
+    installed = dataclasses.replace(installed, record={**installed.record, "install": install})
+    monkeypatch.setattr(updates, "read_install_receipt", lambda environ=None: installed)
     monkeypatch.setattr(
         updates,
         "resolve_channel_wheel",
@@ -540,7 +546,7 @@ def test_current_wheel_with_mismatched_pending_restart_recommends_daemon_restart
         monkeypatch,
         tmp_path,
         version="0.5.6.3",
-        pending={"version": "0.5.6.2", "before": {"pid": 100, "epoch": "old-ep", "version": "0.5.6.1"}},
+        pending={"version": "0.5.6.2", "installedAt": "2026-12-23T00:00:00+00:00", "before": {"pid": 100, "epoch": "old-ep", "version": "0.5.6.1"}},
     )
     if unreadable:
         monkeypatch.setattr(
@@ -751,6 +757,7 @@ def test_superseded_pending_five_step_recovery_via_restart_and_via_apply(
 
     superseded_pending = {
         "version": "0.5.6.2",
+        "installedAt": "2026-12-23T00:00:00+00:00",
         "before": {"pid": 100, "epoch": "old-ep", "version": "0.5.6.1"},
     }
     _setup_current_channel(monkeypatch, tmp_path, version="0.5.6.3", pending=superseded_pending)
@@ -796,12 +803,7 @@ def test_superseded_pending_five_step_recovery_via_restart_and_via_apply(
 
     def fake_restart(result_box, **_kw):
         daemon_state.update(pid=200, epoch="new-ep", version="0.5.6.3")
-        return DaemonLaunchResult(
-            running=True,
-            pid=200,
-            epoch="new-ep",
-            status={"daemon": dict(daemon_state)},
-        )
+        return DaemonLaunchResult.launched({**daemon_state, "phase": "ready"})
 
     monkeypatch.setattr("mobe.cli.commands.daemon.restart.restart_daemon", fake_restart)
     restart_run = CliRunner().invoke(_cli_root_app, ["daemon", "restart", "--yes", "--json"])
@@ -833,13 +835,32 @@ def test_superseded_pending_five_step_recovery_via_restart_and_via_apply(
     assert not (state_dir / PENDING_RESTART_FILE).exists()
 
 
+@pytest.mark.parametrize("receipt_time", ["2026-12-22T00:00:00Z", "2026-12-23T00:00:00Z", "not a time", None])
+def test_receipt_that_is_not_newer_never_hides_an_owed_restart(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, receipt_time: str | None
+) -> None:
+    from mobe.cli.commands.common.pending_restart import _pending_restart_verdict
+
+    pending = {
+        "version": "0.5.6.3",
+        "installedAt": "2026-12-23T00:00:00+00:00",
+        "before": {"pid": 100, "epoch": "old-ep", "version": "0.5.6.2"},
+    }
+    _setup_current_channel(monkeypatch, tmp_path, version="0.5.6.2", pending=pending, receipt_time=receipt_time)
+    old_daemon = {"running": True, "pid": 100, "epoch": "old-ep", "version": "0.5.6.2"}
+    new_daemon = {"running": True, "pid": 200, "epoch": "new-ep", "version": "0.5.6.3"}
+
+    assert _pending_restart_verdict(pending, old_daemon) == "waiting"
+    assert _pending_restart_verdict(pending, new_daemon) == "applied"
+
+
 def test_superseded_pending_not_cleared_when_replaced_before_clear(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from mobe.cli.commands.common.services import get_services
     from mobe.core.app.updates.pending import read_pending_restart, write_pending_restart
 
-    old_pending = {"version": "0.5.6.2", "before": {"pid": 100, "epoch": "old-ep", "version": "0.5.6.1"}}
+    old_pending = {"version": "0.5.6.2", "installedAt": "2026-12-23T00:00:00+00:00", "before": {"pid": 100, "epoch": "old-ep", "version": "0.5.6.1"}}
     new_pending = {"version": "0.5.6.4", "before": {"pid": 200, "epoch": "new-ep", "version": "0.5.6.3"}}
     _setup_current_channel(monkeypatch, tmp_path, version="0.5.6.3", pending=old_pending)
     state_dir = tmp_path / "state"
