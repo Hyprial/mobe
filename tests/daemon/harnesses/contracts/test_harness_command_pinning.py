@@ -35,7 +35,7 @@ def _spec_json(**overrides: object) -> dict[str, object]:
     record: dict[str, object] = {
         "provider": "codex",
         "name": "worker",
-        "headless": True,
+        "headless": False,
     }
     record.update(overrides)
     return record

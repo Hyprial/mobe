@@ -54,6 +54,16 @@ from .services import (
 )
 
 SHADOW_SCHEMA_VERSION = 1
+_RETIRED_RESOURCE = (
+    "domain='harness' AND CASE WHEN json_valid(payload_json) THEN "
+    "json_extract(payload_json,'$.headless')=1 AND json_extract(payload_json,'$.provider')!='jev' END"
+)
+_RETIRED_ROWS = (
+    ("lifecycle_receipts", "domain='harness' AND resource_key IN "
+     f"(SELECT resource_key FROM lifecycle_resources WHERE {_RETIRED_RESOURCE})"),
+    ("lifecycle_resources", _RETIRED_RESOURCE),
+    ("harnesses", "headless=1 AND harness IN ('claude','cc','codex','pi','agy')"),
+)
 _MEMBER_PRIMARY_KEY = {"harness", "name", "member"}
 _HARNESS_COLUMN_ORDER = "harness name member headless args_json ownership nickname cwd endpoint session_ref command_json turn_timeout_seconds idle_timeout_seconds pinned_owner model_vendor model status model_binding_json".split()
 _HARNESS_COLUMNS = set(_HARNESS_COLUMN_ORDER) - {"model_binding_json"}
@@ -537,6 +547,28 @@ class DesiredStateSqliteShadow:
                     )
             db.execute("DROP TABLE IF EXISTS interactive_sessions")
             db.execute("DROP TABLE IF EXISTS pending_session_agent_effects")
+
+    def drop_retired_runs(self) -> None:
+        """Delete launch rows of Agents that ran without a terminal, with their lifecycle rows.
+
+        Reading past them is not enough: lifecycle admission writes single rows,
+        and an unfinished old receipt would then count for the new start of the
+        same Agent, because both use one resource key.
+        """
+
+        if not self._state_db.exists():
+            return
+        with self._state_db.read() as db:
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            found = [
+                (table, where) for table, where in _RETIRED_ROWS if table in tables
+                and db.execute(f"SELECT 1 FROM {table} WHERE {where} LIMIT 1").fetchone() is not None
+            ]
+        if not found:
+            return
+        with self._state_db.transaction(schema=_SCHEMA) as db:
+            for table, where in found:
+                db.execute(f"DELETE FROM {table} WHERE {where}")
 
     @staticmethod
     def _harness_document(row: sqlite3.Row) -> dict[str, Any]:

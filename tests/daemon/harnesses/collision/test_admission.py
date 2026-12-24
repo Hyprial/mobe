@@ -96,7 +96,7 @@ def test_agent_create_start_refuse_configured_stopped_adapter(tmp_path, method):
         agents=SimpleNamespace(get=lambda _: None, native_actor=lambda n: n),
         desired_state=SimpleNamespace(load=DesiredState),
     )
-    params = {"name": "sprite", "provider": "pi", "owner": "visitor", "headless": True}
+    params = {"name": "sprite", "provider": "pi", "owner": "visitor", "headless": False}
     handler = (_LifecycleOpsMixin._ipc_lifecycle_start if method == "lifecycle.start"
                else _AgentRegistryOpsMixin.agent_request)
     with pytest.raises(DaemonRequestError, match="sprite-feishu") as error:

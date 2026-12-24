@@ -307,7 +307,7 @@ def _provider(harness: str, name: str, *, status: str | None = None) -> dict[str
     record: dict[str, Any] = {
         "provider": harness,
         "name": name,
-        "headless": True,
+        "headless": False,
         "args": [],
         "ownership": "managed",
     }
@@ -571,7 +571,7 @@ def _journal_op(
                 "harness": {
                     "provider": "codex",
                     "name": name,
-                    "headless": True,
+                    "headless": False,
                     "args": [],
                     "ownership": "managed",
                 },

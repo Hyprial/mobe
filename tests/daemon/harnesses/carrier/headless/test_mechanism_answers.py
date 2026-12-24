@@ -110,7 +110,7 @@ def _desired(path: Path, harness: str) -> DesiredStateStore:
                     {
                         "provider": harness,
                         "name": parse_agent_uri(_actor_of(harness))[2],
-                        "headless": True,
+                        "headless": False,
                         "args": [],
                         "ownership": "managed",
                     }

@@ -100,7 +100,7 @@ def _claude_transcript(home: Path, session_id: str) -> Path:
 def _start(app, harness: str = "pi", **extra: object) -> dict[str, object]:
     return app._ipc_lifecycle_start(  # noqa: SLF001
         "lifecycle.start",
-        {"provider": harness, "name": "wk", "headless": True, "cwd": CWD, **extra},
+        {"provider": harness, "name": "wk", "headless": False, "cwd": CWD, **extra},
     )
 
 

@@ -90,7 +90,7 @@ def test_foreign_owner_legacy_hosted_agent_cannot_start(
     with pytest.raises(expected_error) as failure:
         if method == "funnel":
             app._ipc_lifecycle_start(  # noqa: SLF001
-                "lifecycle.start", {**params, "provider": "pi", "headless": True, "cwd": "/work"},
+                "lifecycle.start", {**params, "provider": "pi", "headless": False, "cwd": "/work"},
             )
         else:
             app.handle(method, {**params, "cwd": str(tmp_path)})
@@ -816,7 +816,7 @@ def test_explicit_start_args_win_and_stored_args_are_deduplicated(
         {
             "provider": "pi",
             "name": "foo",
-            "headless": True,
+            "headless": False,
             "cwd": "/work",
             "args": ["--model", "explicit"],
         },
@@ -872,7 +872,7 @@ def test_explicit_codex_short_option_still_wins(tmp_path: Path) -> None:
         {
             "provider": "codex",
             "name": "foo",
-            "headless": True,
+            "headless": False,
             "cwd": "/work",
             "args": ["-a", "never"],
         },

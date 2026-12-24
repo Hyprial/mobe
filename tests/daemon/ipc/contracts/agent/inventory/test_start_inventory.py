@@ -489,7 +489,7 @@ def _assert_start_survives(app, error_code: str) -> None:
             {
                 "provider": "claude",
                 "name": "alpha",
-                "headless": True,
+                "headless": False,
                 "args": [],
                 "cwd": str(app.state_dir),
             },

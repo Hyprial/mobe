@@ -23,11 +23,18 @@ def test_interactive_launch_round_trips(status):
     assert HarnessLaunchSpec.from_json(record, "launch") == spec
 
 
-def test_legacy_launch_record_serialization_is_unchanged():
-    record = {"provider": "pi", "name": "agent", "headless": True, "args": [], "ownership": "managed"}
-    assert list(HarnessLaunchSpec.from_json(record, "launch").to_json().items()) == list(record.items())
-    with pytest.raises(DesiredStateError, match="launch.headless"):
-        HarnessLaunchSpec.from_json({"provider": "pi", "name": "agent"}, "launch")
+@pytest.mark.parametrize("harness", ["claude", "codex", "pi", "agy", "jev"])
+@pytest.mark.parametrize("asked", [True, False])
+def test_the_harness_alone_decides_whether_a_run_has_a_terminal(harness, asked):
+    worker = harness == "jev"
+    assert HarnessLaunchSpec(harness, "agent", asked).headless is worker
+    record = {"provider": harness, "name": "agent"}
+    assert HarnessLaunchSpec.from_json(record, "launch").to_json()["headless"] is worker
+    if asked and not worker:
+        with pytest.raises(DesiredStateError, match="launch has no terminal"):
+            HarnessLaunchSpec.from_json(record | {"headless": True}, "launch")
+    else:
+        assert HarnessLaunchSpec.from_json(record | {"headless": asked}, "launch").headless is worker
 
 
 @pytest.mark.parametrize("invalid", ["paused", None, []])
@@ -36,16 +43,8 @@ def test_unknown_status_is_refused_in_both_entry_points(invalid):
         HarnessLaunchSpec("pi", "agent", False, status=invalid)
     with pytest.raises(DesiredStateError, match="launch.status"):
         HarnessLaunchSpec.from_json(
-            {"provider": "pi", "name": "agent", "headless": True, "status": invalid}, "launch"
+            {"provider": "pi", "name": "agent", "status": invalid}, "launch"
         )
-
-
-@pytest.mark.parametrize("invalid", ["false", 0, 1, None])
-def test_headless_must_be_a_boolean(invalid):
-    with pytest.raises(DesiredStateError, match="headless"):
-        HarnessLaunchSpec("pi", "agent", invalid)
-    with pytest.raises(DesiredStateError, match="launch.headless"):
-        HarnessLaunchSpec.from_json({"provider": "pi", "name": "agent", "headless": invalid}, "launch")
 
 
 def test_member_mode_is_used_for_launch_and_digests():

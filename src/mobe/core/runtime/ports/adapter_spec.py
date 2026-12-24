@@ -83,7 +83,7 @@ def split_legacy_launch_rows(rows: list) -> tuple[list, list]:
     for index, row in enumerate(rows):
         if isinstance(row, dict) and is_adapter_provider(row.get("harness") or row.get("provider")):
             normalized = HarnessLaunchSpec.from_json(
-                {**row, "harness": "pi", "provider": "pi", "headless": True},
+                {**row, "harness": "pi", "provider": "pi", "headless": False},
                 f"providers[{index}]",
             ).to_json()
             metadata = {k: v for k, v in {**normalized, **row, "headless": True}.items()

@@ -5,6 +5,12 @@ session-agent effect records. The document keeps ``interactiveSessions``
 (field deletion is deferred, and older daemons require the array): it must
 still be an array on read, its items are ignored, and it is written empty.
 A ``pendingSessionAgentEffects`` key is ignored like any unknown key.
+
+Runs without a terminal are gone (#2464, 2026-12-25). ``_without_retired_runs``
+leaves out what an older document says about them: the launch rows, their
+lifecycle resources and receipts. Rows already in SQLite are deleted when the
+store opens (``drop_retired_runs``). Nothing starts from either. The Agent
+itself lives in the registry and is not touched; its next start writes a new row.
 """
 
 from __future__ import annotations
@@ -27,7 +33,7 @@ from .bindings.models import Binding, Operation, Cleanup
 
 
 from mobe.core.runtime.ports import AdapterSpec, split_legacy_launch_rows
-from mobe.kernel import DECLARED_HARNESSES
+from mobe.kernel import DECLARED_HARNESSES, WORKER_HARNESS
 from mobe.kernel import MemberLaunchKey
 
 SCHEMA_VERSION = 3
@@ -43,6 +49,29 @@ _HARNESSES = DECLARED_HARNESSES
 
 
 _LOGGER = logging.getLogger("mobe.core.runtime.agent.desired_state")
+
+
+def _without_retired_runs(record: dict[str, Any]) -> dict[str, Any]:
+    def retired(row: object) -> bool:
+        return (isinstance(row, dict) and row.get("headless") is True
+                and (row.get("harness") or row.get("provider")) in {"cc", *DECLARED_HARNESSES} - {WORKER_HARNESS})
+
+    result = dict(record)
+    for key, gone in (
+        ("providers", retired),
+        ("lifecycleResources", lambda row: isinstance(row, dict) and retired(row.get("payload"))),
+    ):
+        if isinstance(record.get(key), list):
+            result[key] = [row for row in record[key] if not gone(row)]
+    before, after = record.get("lifecycleResources"), result.get("lifecycleResources")
+    receipts = record.get("lifecycleReceipts")
+    if isinstance(receipts, list) and before != after:
+        dropped = [(row.get("domain"), row.get("resourceKey")) for row in before if row not in after]
+        result["lifecycleReceipts"] = [
+            row for row in receipts
+            if not isinstance(row, dict) or (row.get("domain"), row.get("resourceKey")) not in dropped
+        ]
+    return result
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,7 +189,7 @@ class DesiredState:
 
     @classmethod
     def from_json(cls, value: object) -> Self:
-        record = _record(value, "desired state")
+        record = _without_retired_runs(_record(value, "desired state"))
         version = record.get("schemaVersion")
         if type(version) is not int or version not in SUPPORTED_SCHEMA_VERSIONS:
             raise DesiredStateError(

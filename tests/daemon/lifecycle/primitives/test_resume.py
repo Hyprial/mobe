@@ -140,7 +140,7 @@ def _require(tmp_path: Path, **overrides: object) -> Path:
     arguments: dict[str, object] = {
         "harness": "pi",
         "name": "wk",
-        "headless": True,
+        "headless": False,
         "cwd": str(tmp_path / "work"),
         "session_ref": "session-1",
         "home": tmp_path / "home",

@@ -214,7 +214,7 @@ def write_desired_state(path: Path) -> None:
                     {
                         "provider": "claude",
                         "name": "claude-worker",
-                        "headless": True,
+                        "headless": False,
                         "args": [],
                         "ownership": "managed",
                     }

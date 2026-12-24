@@ -4,7 +4,7 @@ from .observation import RuntimeFactsGrant
 
 from dataclasses import dataclass, field, replace
 from collections.abc import Mapping
-from mobe.kernel import HarnessLaunchSpec
+from mobe.kernel import WORKER_HARNESS, HarnessLaunchSpec
 from mobe.core.runtime.ports import AdapterSpec
 import hashlib
 import json
@@ -29,7 +29,7 @@ from mobe.core.runtime.ports import (
 class HarnessLaunchProjection:
     harness: str
     name: str
-    headless: bool
+    headless: bool = False
     args: tuple[str, ...] = ()
     ownership: str = "managed"
     nickname: str | None = None
@@ -46,10 +46,11 @@ class HarnessLaunchProjection:
     model_binding: Mapping[str, object] | None = None
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "headless", self.harness == WORKER_HARNESS)
         if self.member is None:
             object.__setattr__(self, "member", self.name)
         if self.model_binding is not None:
-            validated = HarnessLaunchSpec(self.harness, self.name, self.headless,
+            validated = HarnessLaunchSpec(self.harness, self.name,
                                           model_binding=self.model_binding)
             object.__setattr__(self, "model_binding", validated.model_binding)
 

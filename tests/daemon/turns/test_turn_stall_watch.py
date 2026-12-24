@@ -293,7 +293,7 @@ def test_legacy_turn_timeout_spec_loads_and_is_ignored() -> None:
         {
             "provider": "codex",
             "name": "worker",
-            "headless": True,
+            "headless": False,
             "turnTimeoutSeconds": 900,
             "idleTimeoutSeconds": 300,
         },

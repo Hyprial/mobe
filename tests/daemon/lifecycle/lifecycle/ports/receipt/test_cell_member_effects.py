@@ -237,7 +237,7 @@ def test_read_start_failures_skips_legacy_malformed_rows_fail_closed(
                 "harness": {
                     "provider": "claude",
                     "name": "old-worker",
-                    "headless": True,
+                    "headless": False,
                     "executionRuntime": "smolvm",
                 },
                 "route": {
@@ -261,7 +261,7 @@ def test_read_start_failures_skips_legacy_malformed_rows_fail_closed(
                 "harness": {
                     "provider": "claude",
                     "name": "worker",
-                    "headless": True,
+                    "headless": False,
                 },
                 "route": {
                     "route_id": "agent:alice:mac:worker",
@@ -297,7 +297,7 @@ def test_read_start_failures_skips_legacy_malformed_rows_fail_closed(
     assert failures["agent:alice:mac:worker"][0].operation_id == "new-start-1"
 
 
-def _interactive_session_row(operation_id: str, session: object) -> str:
+def _interactive_session_row(operation_id: str, session: object, *, headless: bool = False) -> str:
     return json.dumps(
         {
             "operationId": operation_id,
@@ -308,7 +308,7 @@ def _interactive_session_row(operation_id: str, session: object) -> str:
                 "harness": {
                     "provider": "claude",
                     "name": "old-interactive",
-                    "headless": False,
+                    "headless": headless,
                 },
                 "route": {
                     "route_id": "agent:alice:mac:old-interactive",
@@ -345,6 +345,20 @@ def test_in_flight_rows_with_a_retired_session_spec_fail_closed(tmp_path: Path) 
     assert store.fail_closed_legacy_operations() == ("with-session",)
     assert store.result("with-session").error_code == "LEGACY_OPERATION_UNSUPPORTED"
     assert store.state("without-session") is LifecycleState.RUNNING
+
+
+def test_an_unfinished_start_without_a_terminal_is_failed_and_never_replayed(tmp_path: Path) -> None:
+    state_db = StateDatabase(tmp_path / "state.sqlite3")
+    store = _LifecycleStore(state_db)
+    with state_db.transaction() as db:
+        db.execute(
+            "INSERT INTO lifecycle_operations("
+            "operation_id, request_digest, request_json, state, error, error_code, updated_at) "
+            "VALUES('old-run', 'd', ?, 'running', NULL, NULL, 1.0)",
+            (_interactive_session_row("old-run", None, headless=True),),
+        )
+    assert store.fail_closed_legacy_operations() == ("old-run",)
+    assert store.result("old-run").error_code == "LEGACY_OPERATION_UNSUPPORTED"
 
 
 def test_complete_cell_member_effect_requires_non_empty_attempt_token_and_exact_match(

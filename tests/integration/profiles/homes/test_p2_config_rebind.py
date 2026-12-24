@@ -142,7 +142,7 @@ def test_rebind_repairs_malformed_c_real_headless_start_and_exact_rollback(
     start = {
         "provider": "pi",
         "name": "manager",
-        "headless": True,
+        "headless": False,
         "cwd": str(home / "workspace"),
     }
     with pytest.raises(DaemonRequestError) as failed:

@@ -116,7 +116,7 @@ def test_invalid_home_refuses_start_before_the_harness_launches(real_rig: Any, e
                 operation_id="test-start", identity_marker="pac:graph:worker:1:effect",
             )
         else:
-            params = {"provider": "claude", "name": "foo", "cwd": app.test_workspace, "headless": True}
+            params = {"provider": "claude", "name": "foo", "cwd": app.test_workspace, "headless": False}
             assert app._ipc_lifecycle_start("lifecycle.start", params)["ok"]  # noqa: SLF001
 
     with pytest.raises(DaemonRequestError, match="invalid-receipt") as failure:

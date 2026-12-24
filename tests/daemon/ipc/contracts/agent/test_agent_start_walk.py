@@ -624,7 +624,7 @@ def test_a_fenced_start_never_creates_a_record_early(app) -> None:
             {
                 "provider": "claude",
                 "name": "ghost",
-                "headless": True,
+                "headless": False,
                 "args": [],
                 "cwd": str(app.state_dir),
             },
@@ -677,7 +677,7 @@ def test_lifecycle_start_resolves_every_spelling_of_a_renamed_agent(app) -> None
                 {
                     "provider": "claude",
                     "name": spelling,
-                    "headless": True,
+                    "headless": False,
                     "args": [],
                     "cwd": str(app.state_dir),
                 },
