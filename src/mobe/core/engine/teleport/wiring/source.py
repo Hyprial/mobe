@@ -138,9 +138,11 @@ class AppSourceHost:
         app = self._app
         if not agent.headless:
             try:
-                self._proof(agent).admit()
+                proof = self._proof(agent)
             except DaemonRequestError as error:
                 raise _unsupported(str(error)) from error
+            proof.admit()
+            source_ops.refuse_newer_conversation(proof.spec, agent.home)
         if agent.session_ref is None:
             return
         try:
@@ -188,6 +190,7 @@ class AppSourceHost:
         if agent.name not in self._stopped:
             raise RuntimeError("the agent was not stopped before its export")
         spec = HarnessLaunchSpec.from_json(self._stopped[agent.name], "stopped")
+        source_ops.refuse_newer_conversation(spec, agent.home)
         binding = self._app._teleport_source_binding(spec)
         return export_agent_stream(self._app, agent, spec=spec, binding=binding, workdir=workdir)
 

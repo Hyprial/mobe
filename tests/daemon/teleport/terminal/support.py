@@ -188,6 +188,7 @@ def held_by_connector(app: Any, world: World, *rows: ObservedTerminal) -> HeldPr
 def make_app(tmp_path: Path, world: World, spec: HarnessLaunchSpec) -> Any:
     home = tmp_path / "home" / "agents" / "w1"
     (home / "workspace").mkdir(parents=True)
+    home.chmod(0o700)
     (tmp_path / "state").mkdir()
     store = DesiredStateStore(tmp_path / "state" / "desired.json")
     store.upsert_harness(spec)

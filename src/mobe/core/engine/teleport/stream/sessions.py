@@ -1,3 +1,11 @@
+# Decision record (file header; no inline comments by repository rule):
+# - A terminal lets its user begin another conversation, and the launch row does
+#   not follow.  Only the recorded transcript travels from a binding's
+#   directory and the source home is deleted, so ``newer_transcript`` finds a
+#   conversation the move would lose.  Newer means a later modification time.
+# - Sub-agent transcripts are not conversations of the user: Claude names them
+#   other than by a session UUID, Codex marks them in the first line's source.
+#   A file that cannot be classified counts as a conversation.
 """Carry the selected logical binding's transcript independently of its local projection."""
 
 from __future__ import annotations
@@ -21,6 +29,50 @@ def _safe_id(value):
     ):
         raise ValueError("Invalid native session identifier")
     return value
+
+
+def _is_subagent_rollout(path):
+    try:
+        with path.open("rb") as stream:
+            source = json.loads(stream.readline())["payload"]["source"]
+    except (ValueError, KeyError, TypeError):
+        return False
+    return isinstance(source, dict) and "subagent" in source
+
+
+def newer_transcript(spec, home):
+    """The newest conversation of the binding, when it is not the recorded one."""
+
+    root = binding_directory(spec, home)
+    ref = spec.session_ref
+    if spec.harness == "claude":
+        found = [
+            path
+            for path in (root / "claude/projects").glob("*/*.jsonl")
+            if re.fullmatch(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", path.stem)
+        ]
+        recorded = f"{ref}.jsonl"
+    elif spec.harness == "codex":
+        found = [
+            path
+            for path in (root / "sessions").rglob("rollout-*.jsonl")
+            if not _is_subagent_rollout(path)
+        ]
+        recorded = f"-{ref}.jsonl"
+    elif spec.harness == "pi":
+        from mobe.core.edge.adapters.harness.pi.interface import pi_session_id
+
+        found = list((root / "sessions").glob("*.jsonl"))
+        recorded = f"_{pi_session_id(ref)}.jsonl" if ref else ""
+    else:
+        raise ValueError("Unsupported transcript format")
+    times = {path: path.stat().st_mtime_ns for path in found}
+    kept = max(
+        (when for path, when in times.items() if ref and path.name.endswith(recorded)),
+        default=-1,
+    )
+    others = [path for path, when in times.items() if when > kept]
+    return max(others, key=times.__getitem__, default=None)
 
 
 def export_transcript(spec, home):

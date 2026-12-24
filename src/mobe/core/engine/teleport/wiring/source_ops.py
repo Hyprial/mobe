@@ -15,6 +15,8 @@
 #   tags non-headless rows as ``ENTRYPOINT_TERMINAL`` and ``desired_spec``
 #   admits claude/codex/pi terminal rows (``agy`` remains refused).  The proof
 #   that a terminal member ended lives in ``source_proof``.
+# - ``refuse_newer_conversation`` runs before anything is stopped and again
+#   before the export: losing a conversation is worse than a refusal.
 # - ``restart_terminal`` launches again only when the agent ran before and every
 #   known program is proven ended; a second program beside the first would
 #   write the same session.  Otherwise, and when the launch fails, the row is
@@ -28,9 +30,11 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import mobe.core.engine.teleport as _teleport_switch
+from mobe.core.engine.teleport.source import SourceRefusal
 from mobe.core.engine.teleport.wiring.source_proof import TerminalProof, start_command
 from mobe.kernel import HarnessLaunchSpec
 
@@ -137,6 +141,31 @@ def desired_spec(app: Any, name: str, harness: str | None) -> HarnessLaunchSpec:
             "worker; only streaming workers carry a resumable sessionRef",
         )
     return spec
+
+
+def refuse_newer_conversation(spec: HarnessLaunchSpec, home: Path | None) -> None:
+    """Refuse a terminal agent whose newest conversation is not the recorded one."""
+
+    from mobe.core.engine.teleport.stream.sessions import newer_transcript
+    from mobe.core.engine.transfer.archive.session_files import SessionFileError
+
+    if spec.headless or spec.model_binding is None or home is None:
+        return
+    try:
+        newer = newer_transcript(spec, Path(home))
+    except (OSError, ValueError, SessionFileError) as error:
+        raise SourceRefusal(
+            f"the saved conversations of agent {spec.name!r} could not be checked"
+        ) from error
+    if newer is None:
+        return
+    raise SourceRefusal(
+        f"agent {spec.name!r} has a newer conversation ({newer.name}) than the "
+        f"recorded one ({spec.session_ref}); the move carries only the recorded "
+        "one, and the newer one would be deleted. Copy what you still need from "
+        "it, open the recorded conversation again in the agent's terminal, "
+        "continue it there, then retry"
+    )
 
 
 def quiesce(

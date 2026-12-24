@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +23,8 @@ from mobe.core.engine.teleport.source import (
     TeleportRunError,
 )
 from mobe.core.engine.teleport.wiring import source as source_wiring
+from mobe.core.runtime.ports.interface import binding_directory
+from mobe.kernel import write_private_file_atomic
 
 from ..source.fakes import (
     MANIFEST_DIGEST,
@@ -32,6 +36,7 @@ from ..source.fakes import (
 from .support import World, held_by_connector, running_member
 
 START = "`mobe agent start claude --name w1`"
+NEWER = "6f1c9b3e-52a4-4d0e-9d5c-0b7f6d2a8e11"
 
 
 def _service(
@@ -177,3 +182,55 @@ def test_terminal_that_ends_after_the_prepare_starts_nothing(
     assert f"start the agent first with {START}" in error.message
     assert app.kinds == [] and _asked(link) == ["prepare", "abort"]
     assert app.desired_state.load().harnesses == before
+
+
+def _start_new_conversation(app: Any) -> None:
+    (spec,) = app.desired_state.load().harnesses
+    home = Path(app._agent_registry.home_receipt("w1").path)
+    path = binding_directory(spec, home) / "claude/projects/-w" / f"{NEWER}.jsonl"
+    write_private_file_atomic(path, b"{}\n")
+
+
+def _bind(app: Any) -> None:
+    (spec,) = app.desired_state.load().harnesses
+    app.desired_state.remove_harness(spec.harness, spec.name)
+    app.desired_state.upsert_harness(
+        replace(
+            spec,
+            model="group/work",
+            model_binding={"bindingRef": "source", "bindingRevision": 1},
+        )
+    )
+
+
+def test_newer_conversation_is_refused_before_anything_is_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, world = running_member(tmp_path, monkeypatch)
+    _bind(app)
+    _start_new_conversation(app)
+    service, link = _service(app, monkeypatch)
+    error = _refused(service)
+    assert error.code == "TELEPORT_RUNTIME_UNSUPPORTED"
+    assert NEWER in error.message
+    assert app.kinds == [] and _asked(link) == []
+    assert world.programs[101].killed is False
+
+
+def test_conversation_begun_after_the_preflight_is_refused_at_the_export(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _world = running_member(tmp_path, monkeypatch)
+    _bind(app)
+    export = source_wiring.AppSourceHost.export_stream
+    service, link = _service(app, monkeypatch)
+    monkeypatch.setattr(
+        service._host, "export_stream", partial(export, service._host)
+    )
+    link.gate = lambda _request: _start_new_conversation(app)
+    error = _refused(service)
+    assert error.code == "TELEPORT_SOURCE_NOT_QUIESCED"
+    assert error.message.startswith("could not export agent 'w1': ")
+    assert NEWER in error.message
+    assert app.kinds == [LifecycleKind.DEACTIVATE, LifecycleKind.CREATE]
+    assert _asked(link) == ["prepare", "abort"]
