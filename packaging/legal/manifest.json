@@ -8662,6 +8662,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/windows-sys/license-apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "windows-sys",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.61.2"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -10839,7 +10853,7 @@
   "inputs": {
     "clients/native/Cargo.lock": "ee9df2289841b15fdfb4c0ee4d46680f37dc99d1b24b25adda4d63c53bd01f50",
     "clients/native/src-tauri/Cargo.lock": "5bee1d7c2d8767039d1851e962487c823d75f58555b612a9ffb905e03284ffa2",
-    "crates/Cargo.lock": "0fed23651046bfb42e37f70291d5e179d967f59f926d29ffa8db648965ea7fd4",
+    "crates/Cargo.lock": "96817194da9155c79d9e9e497cdc858a1dc046c41d1327bf13a47347c9f562a5",
     "gui/package-lock.json": "2bff009c540623db856768b42db205b6a5b850c5284c1d3277f6d3b42a05510a",
     "packaging/legal/about.toml": "826c8dd61be2ea7a844f1696d475266cac569092c40e475e76d91b25eedc0316",
     "packaging/legal/overrides.json": "5c5af8aaaddcdbdc787ceb80677dde619b72a0ec7e6e3a8905efacbc47ebad24",

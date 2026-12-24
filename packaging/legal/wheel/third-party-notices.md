@@ -564,6 +564,12 @@ license/NOTICE texts reproduced under `third-party/`.
 - NOTICE: absent-upstream
 - `third-party/cargo/windows-link/license-apache-2.0`
 
+### windows-sys 0.61.2 (cargo)
+
+- License: MIT OR Apache-2.0
+- NOTICE: absent-upstream
+- `third-party/cargo/windows-sys/license-apache-2.0`
+
 ### wit-bindgen 0.57.1 (cargo)
 
 - License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
