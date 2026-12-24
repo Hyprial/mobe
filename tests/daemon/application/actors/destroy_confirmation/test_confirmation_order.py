@@ -197,7 +197,7 @@ def test_orderly_stop_leaves_deletion_eligible_for_startup(tmp_path, app, monkey
         return stop_runtime(*args, **kwargs)
 
     monkeypatch.setattr(reopened, "_stop_agent_runtime", continuing)
-    reopened._restore_then_open_gate(lambda _callback, _phase: None)
+    reopened._open_gate_then_restore(lambda _callback, _phase: None)
     assert attempts == ["Automatic continuation interrupted"]
     assert reopened.agents.current("worker") is None
     assert reopened.agents.find_destroy_plan("worker") is None

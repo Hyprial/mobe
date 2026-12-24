@@ -237,7 +237,7 @@ def test_ping_answers_during_restore(
         # The gate opens when restore completes, and the probe says so.
         blocked.release.set()
         assert app._restore_done.wait(2.0), "gate never opened after restore"
-        result = _ipc_call(app.socket_path, "ping")["result"]
+        result = _ipc_call(app.socket_path, "ping", timeout=_ANSWER_TIMEOUT)["result"]
         assert result["phase"] == "serving"
         assert result["restorePending"] is False
     finally:
@@ -260,7 +260,7 @@ def test_heavy_methods_rejected_while_restoring(
         # Once the gate opens the same methods are served normally.
         blocked.release.set()
         assert app._restore_done.wait(2.0), "gate never opened after restore"
-        response = _ipc_call(app.socket_path, "ps")
+        response = _ipc_call(app.socket_path, "ps", timeout=_ANSWER_TIMEOUT)
         assert response["result"]["daemon"]["running"] is True
     finally:
         _stop(app, daemon, blocked)
