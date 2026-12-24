@@ -838,17 +838,17 @@ textarea.ui-native-control {
 /* Dialog */
 .ui-dialog-layer {
   position: fixed;
-  inset: 0 0 var(--ui-notice-dock);
+  inset: 0;
   z-index: var(--ui-z-dialog);
 }
 
 .ui-dialog-backdrop {
   position: fixed;
-  inset: 0 0 var(--ui-notice-dock);
+  inset: 0;
   z-index: var(--ui-z-dialog);
   display: grid;
   place-items: center;
-  padding: max(var(--ui-space-4), env(safe-area-inset-top)) max(var(--ui-space-4), env(safe-area-inset-right)) max(var(--ui-space-4), env(safe-area-inset-bottom)) max(var(--ui-space-4), env(safe-area-inset-left));
+  padding: max(var(--ui-space-4), env(safe-area-inset-top)) max(var(--ui-space-4), env(safe-area-inset-right)) calc(max(var(--ui-space-4), env(safe-area-inset-bottom)) + var(--ui-notice-dock)) max(var(--ui-space-4), env(safe-area-inset-left));
   background: var(--ui-overlay);
 }
 

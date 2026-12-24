@@ -14,7 +14,8 @@
  * Decision record (#2881, 2026-12-25): a toast that stays until it is closed is docked in the page instead of floating
  * over it, where it hid the chat composer. One rule, `leavesOnItsOwn`, decides both the timer and the place. The dock
  * publishes how far it reaches up from the bottom of the window as `--ui-notice-dock`; dialogs, phone panels and the
- * floating toasts end above that line, so a toast raised from a dialog is seen without covering the dialog.
+ * floating toasts end above that line, so a toast raised from a dialog is seen without covering the dialog. The dialog's
+ * backdrop still covers the whole window, or the page beside the dock would stay usable behind a modal.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import type { Dispatch } from 'react';

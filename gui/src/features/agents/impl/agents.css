@@ -792,11 +792,11 @@
 
 .agent-dialog-layer {
   position: fixed;
-  inset: 0 0 var(--ui-notice-dock);
+  inset: 0;
   z-index: var(--ui-z-overlay);
   display: grid;
   place-items: center;
-  padding: var(--ui-space-4);
+  padding: var(--ui-space-4) var(--ui-space-4) calc(var(--ui-space-4) + var(--ui-notice-dock));
   background: var(--ui-overlay);
 }
 
