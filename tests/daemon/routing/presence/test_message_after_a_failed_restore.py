@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import replace
+from threading import Timer
 from uuid import uuid4
 
 import pytest
@@ -256,3 +257,51 @@ def test_a_registration_answered_too_late_does_not_block_the_agent(not_restored)
     seen = world.measure("registration accepted, answer too late", late=late)
     assert late and late[0], seen
     assert seen["running"] and seen["starts"] == 1, seen
+
+
+@pytest.mark.parametrize("harness", ["claude", "pi", "codex"])
+def test_a_start_by_hand_gives_the_reason_while_the_host_is_silent(not_restored, harness) -> None:
+    """The program may still run in a host that does not answer, so nothing is started."""
+    world = not_restored(harness)
+    world.start_host()
+    world.host.silent = True
+    refused = world.start_by_hand()
+    seen = world.measure("start by hand, host silent", answer=refused)
+    assert not refused["ok"] and refused["code"] == "TERMINAL_HOST_UNAVAILABLE", seen
+    assert "did not answer" in refused["error"], seen
+    assert seen["starts"] == 0 and seen["stored"] == "running", seen
+    world.host.silent = False
+    answer = world.start_by_hand()
+    world.wait(world.running)
+    seen = world.measure("start by hand, host answers again", answer=answer)
+    assert answer["ok"] and seen["running"] and seen["starts"] == 1, seen
+    assert world.session in world.starts()[0], seen
+
+
+def test_a_start_by_hand_while_it_runs_is_still_refused(not_restored) -> None:
+    world = not_restored("claude")
+    _host_later(world, "still-absent")
+    assert world.start_by_hand()["ok"]
+    assert world.wait(world.running), world.measure("not back")
+    refused = world.start_by_hand()
+    seen = world.measure("second start by hand", answer=refused)
+    assert not refused["ok"] and refused["code"] == "AGENT_ALREADY_RUNNING", seen
+    assert seen["running"] and seen["starts"] == 1, seen
+
+
+def test_a_start_by_hand_during_a_message_retry_starts_it_once(not_restored) -> None:
+    world = not_restored("claude")
+    _host_later(world, "still-absent")
+    world.host_is_installed.clear()
+    world.send("hello")
+    supervisor = world.app._member_terminal_supervisor
+    assert world.wait(lambda: not supervisor._acquire_future.done()), world.measure("no retry")
+    release = Timer(SETTLE_SECONDS, world.host_is_installed.set)
+    release.start()
+    answer = world.start_by_hand()
+    release.join()
+    world.wait(world.running)
+    time.sleep(SETTLE_SECONDS)
+    seen = world.measure("message and start by hand together", answer=answer)
+    assert answer["ok"], seen
+    assert seen["running"] and seen["starts"] == 1 and seen["hostStarts"] == 2, seen
