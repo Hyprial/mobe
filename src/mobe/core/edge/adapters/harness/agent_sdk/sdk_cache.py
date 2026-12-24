@@ -19,6 +19,7 @@ from mobe.kernel import Logger, OwnedProcessGroup
 
 OFFLINE_CHECK_SECONDS = 20.0
 _REAP_SECONDS = 1.0
+_ENDED_FROM_OUTSIDE = frozenset({-15, -9, 128 + 15, 128 + 9})
 
 
 def offline_commands(command: tuple[str, ...]) -> tuple[tuple[str, tuple[str, ...]], ...]:
@@ -46,6 +47,7 @@ async def choose_sdk_cache(
     command: tuple[str, ...],
     *,
     spawn: Callable[..., Awaitable[asyncio.subprocess.Process]],
+    started: Callable[[asyncio.subprocess.Process], None],
     group: OwnedProcessGroup,
     env: Mapping[str, str],
     logger: Logger | None,
@@ -73,7 +75,9 @@ async def choose_sdk_cache(
         await _settled(group)
         if loop.time() >= checks_end:
             break
-        if await _starts_offline(candidate, spawn=spawn, group=group, env=env, checks_end=checks_end):
+        if await _starts_offline(
+            candidate, spawn=spawn, started=started, group=group, env=env, checks_end=checks_end
+        ):
             source, command = name, candidate
             break
     await _settled(group)
@@ -105,6 +109,7 @@ async def _starts_offline(
     command: tuple[str, ...],
     *,
     spawn: Callable[..., Awaitable[asyncio.subprocess.Process]],
+    started: Callable[[asyncio.subprocess.Process], None],
     group: OwnedProcessGroup,
     env: Mapping[str, str],
     checks_end: float,
@@ -113,27 +118,44 @@ async def _starts_offline(
 
     uv builds the environment of the real start and runs ``python --version``
     in it instead of the worker. With an empty cache uv returns at once. Any
-    error means "not available"; a real fault is reported by the start that
-    follows. ``checks_end`` (loop time) limits the start of the check and the
+    error of the check means "not available"; a real fault is reported by the
+    start that follows. ``checks_end`` (loop time) limits the start of the check and the
     wait for it, not its cleanup. The check belongs to the worker's process
     group, so a stop ends it as well. The group refuses a check that is over
     before it is registered; its exit code still counts.
+
+    ``started`` puts a registered check in the custody of the daemon, whose
+    final cleanup ends only what it knows; its error ends this start. That
+    cleanup sends SIGTERM, then SIGKILL, and does not tell the group. uv reports
+    a signal that ended its child as 128 + signal. A check that ended this way
+    says nothing about the cache, and a process started after it could outlive
+    the daemon, so it ends this start too, which is retried like any failed one.
     """
 
     quiet = asyncio.subprocess.DEVNULL
     process = None
     try:
         async with asyncio.timeout_at(checks_end):
-            process = await spawn(
-                (*command[:-1], "--version"), stdin=quiet, stdout=quiet, stderr=quiet, env=env
-            )
-            with suppress(ConnectionError):
+            try:
+                process = await spawn(
+                    (*command[:-1], "--version"), stdin=quiet, stdout=quiet, stderr=quiet, env=env
+                )
+            except Exception:  # noqa: BLE001 - every failed check falls back to today's start
+                return False
+            try:
                 group.register(process.pid)
-            return await process.wait() == 0
-    except Exception:  # noqa: BLE001 - every failed check falls back to today's start
+            except ConnectionError:
+                pass
+            else:
+                started(process)
+            code = await process.wait()
+    except TimeoutError:
         return False
     finally:
         if process is not None:
             group.signal(process.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
             with suppress(TimeoutError):
                 await asyncio.wait_for(process.wait(), timeout=_REAP_SECONDS)
+    if code in _ENDED_FROM_OUTSIDE and not group.stop_requested:
+        raise ConnectionError("the check for a cached Claude SDK was ended from outside")
+    return code == 0

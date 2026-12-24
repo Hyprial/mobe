@@ -463,6 +463,7 @@ class IsolatedAgentSdkClient:
         self._logger = logger
         self.last_ready: dict[str, object] | None = None
         self._process: asyncio.subprocess.Process | None = None
+        self._cache_check: asyncio.subprocess.Process | None = None
         self._stderr_task: asyncio.Task[None] | None = None
         self._exit_task: asyncio.Task[None] | None = None
         self._stderr_tail = bytearray()
@@ -476,7 +477,7 @@ class IsolatedAgentSdkClient:
 
     @property
     def pid(self) -> int | None:
-        process = self._process
+        process = self._process or self._cache_check
         if process is None or process.returncode is not None:
             return None
         return process.pid
@@ -500,10 +501,16 @@ class IsolatedAgentSdkClient:
             *command, **spawn_kwargs(), **options
         )
 
+    def _cache_check_started(self, process: asyncio.subprocess.Process) -> None:
+        self._cache_check = process
+        if self._on_created is not None:
+            self._on_created()
+
     async def __aenter__(self) -> Self:
         self.command = await choose_sdk_cache(
             self.command,
             spawn=self._spawn,
+            started=self._cache_check_started,
             group=self._process_group,
             env=self._env,
             logger=self._logger,
