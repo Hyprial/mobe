@@ -103,6 +103,7 @@ Frontend work: [frontend components](guides/frontend-components.md),
 - [Architecture overview](design/design.md) — the original three-layer design
   (adapter/connector · harness network · Zenoh). Later records refine it.
 - [Architecture boundaries and dependency rules](design/architecture-boundaries-2026-12-03.md) — concise conceptual architecture, Deep Module boundaries, Agent Runtime → Provider Port direction, and CI-checkable dependency rules.
+- [Harness lifecycle and Codex carrier boundaries](design/harness-lifecycle-boundaries-2026-12-24.md) — who owns turns, connections and sessions, and the ports that let harness adapters stop importing the runtime.
 - [Target module structure and migration](design/module-structure-target-2026-12-03.md) — Cell-centred `core` with domain / runtime / edge rings, clients at the top level, concept-to-code map and migration order.
 - [Tauri desktop and mobile client architecture](design/tauri-mobile-client-core-2026-12-06.md) — proposed `mobe-client-core`, host daemon responsibilities, remote admission and release gates.
 - [AST migration toolchain](design/ast-migration-toolchain-2026-12-03.md) — per-step LibCST coverage, boundary gates and a read-only PAC migration preview.
