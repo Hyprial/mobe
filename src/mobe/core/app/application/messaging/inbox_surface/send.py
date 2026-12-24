@@ -39,6 +39,9 @@ Decision notes:
   for a send without an id, namely always true: such a send is keyed by its
   operation, never by the default id, which would make only a pair's first
   send ever count as opening.
+- The receipts of earlier attempts are read for every target before the first
+  submit (#2762): a key reused with other content for any one target refuses
+  the whole call, so no other target receives the refused content.
 - The bound UID receives through the local inbox. An optional sender Cell
   copy has its own push receipt. Replaying that send reads its receipt and
   never reposts the text or attachments.
@@ -366,6 +369,25 @@ class _MessageSendMixin(_SendReceiptsMixin):
             str(params["conversationId"]) if params.get("conversationId") else None
         )
         operation_id = str(operation_key or uuid4())
+        legacy_message_ids = tuple(
+            str(uuid5(NAMESPACE_URL, f"mobe:send:{operation_id}:{target}:{index}"))
+            for index, target in enumerate(requested_targets)
+        )
+        content = {
+            "text": text, "summary": summary, "conversation_id": explicit_conversation,
+            "reply_to": reply_to, "topic": params.get("topic"), "block": block,
+        }
+        replays: list[JsonObject | None] = []
+        for target, legacy_message_id in zip(requested_targets, legacy_message_ids, strict=True):
+            replay_id = None
+            if target == local_target or classify_target_identity(target) == TARGET_KIND_AGENT:
+                replay_id = recorded_message_id or legacy_message_id
+            elif agent_direct and (operation_key or recorded_message_id is not None):
+                replay_id = legacy_message_id
+            replays.append(
+                None if replay_id is None
+                else self._replay_delivery(replay_id, target=target, content=content)
+            )
         gate_conversation = explicit_conversation or f"operation:{operation_id}"
         # Gate condition (a) (spec-dispatch-gate-classifier-2026-09-04):
         # only a send that OPENS its conversation can dispatch; later
@@ -447,12 +469,12 @@ class _MessageSendMixin(_SendReceiptsMixin):
             spans.append((len(deliveries), conversation))
             target_key = f"{operation_id}:{target}"
             agent_key = f"{target_key}:{index}"
-            legacy_message_id = str(uuid5(NAMESPACE_URL, f"mobe:send:{agent_key}"))
+            legacy_message_id = legacy_message_ids[index]
             message_id = recorded_message_id or legacy_message_id
             request = None
             direct_pin = direct_pins.get(target)
             if direct_pin is not None and agent_direct and (operation_key or recorded_message_id is not None):
-                legacy_replay = self._replay_delivery(legacy_message_id, target=target)
+                legacy_replay = replays[index]
                 if legacy_replay is not None:
                     deliveries.append(legacy_replay)
                     continue
@@ -499,7 +521,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
                     "agent:<owner>:<machine>:<agent> and user:<owner>",
                     {"target": target},
                 )
-            replay = None if direct_pin is not None else self._replay_delivery(message_id, target=target)
+            replay = None if direct_pin is not None else replays[index]
             if request is not None:
                 push_copy = partial(
                     push_recorded_uid_message, self, request, caller=caller, resources=resources,

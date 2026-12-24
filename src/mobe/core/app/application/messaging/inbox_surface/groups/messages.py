@@ -21,7 +21,8 @@ brief GC3):
   the agent-target formula with the group id as target.  The same key from
   the same author is a replay: nothing is written and the one delivery says
   ``duplicate: true``. Replays require current membership. The same key from another author
-  names a message that is not the caller's and is ``INVALID_ARGUMENT``.
+  names a message that is not the caller's and is ``INVALID_ARGUMENT``; so is the same key
+  with other content (#2762), compared with the entry as first written, before block edits.
 - ``mentions`` are member ids of current members, each once.  ``replyTo``
   names an interaction entry of this group; ``replyTo.from`` and the
   excerpt (the first 120 characters of its text) are copied into the new
@@ -231,6 +232,20 @@ def _send_answer(sender: str, operation_id: str, group_id: str, message_id: str,
     }
 
 
+def _other_content(stored: GroupEntry, params: dict[str, Any], *, text: str,
+                   summary: str, block: dict[str, Any]) -> bool:
+    """Whether a repeated key carries other content than the entry it names."""
+
+    replied = None if stored.reply_to is None else stored.reply_to.message_id
+    return (
+        (not stored.body_omitted and stored.body != text.encode("utf-8", "surrogatepass"))
+        or (bool(stored.summary) and stored.summary != summary)
+        or replied != params.get("replyTo")
+        or list(stored.mentions) != (params.get("mentions") or [])
+        or (stored.kind, tuple(stored.tags)) != (block.get("kind", "message"), tuple(block.get("tags", ())))
+    )
+
+
 def require_group_sender(group_id: str, author: str | None, member) -> None:
     if author is None or member(author) is None:
         raise _not_member(group_id)
@@ -262,6 +277,9 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
     if stored is not None:
         if stored.sender != author:
             raise _invalid("idempotencyKey already names another sender's message")
+        if _other_content(stored, params, text=text, summary=summary, block=block):
+            raise _invalid("idempotencyKey already names a message with different content; "
+                           "the new content was not sent")
         return _send_answer(sender, operation_id, group_id, entry_id, duplicate=True)
     feed_block_id = params.get("feedBlockId")
     if feed_block_id is not None and (not params.get("replyTo") or block.get("kind", "message") != "message"):

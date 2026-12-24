@@ -19,6 +19,11 @@ Decision notes (CM-PLAN.md「T1b 摘掉调用」, owner rulings 2026-11-19 and
   Text and data shapes are the ones ``links/service/gate.py`` used, so
   callers cannot tell the check moved.  Scope is unchanged too: internal
   actors and non-agent senders are not checked.
+- A key that already sent one content cannot send another (#2762).  The
+  receipt is found by message id alone, so ``_replay_delivery`` also asks the
+  stored copy whether the content differs and refuses with the code the
+  direct user path uses.  An honest repeat, a send with nothing left to
+  compare and a comparison that fails to read all answer the first result.
 """
 
 from __future__ import annotations
@@ -78,14 +83,25 @@ class _SendReceiptsMixin:
             )
         return value
 
+    def _content_conflicts(self, message_id: str, content: JsonObject) -> bool:
+        compare = getattr(self._inbox, "send_conflicts", None)
+        if not callable(compare):
+            return False
+        try:
+            return compare(message_id, **content) is True
+        except Exception as error:  # noqa: BLE001 - an unreadable copy proves no difference
+            self._log("warn", "daemon", "send.replay_compare_failed",
+                      messageId=message_id, error=type(error).__name__)
+            return False
+
     def _replay_delivery(
-        self, message_id: str, *, target: str
+        self, message_id: str, *, target: str, content: JsonObject
     ) -> dict[str, Any] | None:
         """The durable receipt of an earlier identical send, or None (B6).
 
         The message id is derived from the operation id, so a replayed send
         reaches the same id.  A receipt short-circuits the whole boundary: no
-        second delivery attempt.
+        second delivery attempt.  Other *content* under that id is refused.
         """
 
         reader = getattr(self._inbox, "submission_result_for_message", None)
@@ -97,6 +113,13 @@ class _SendReceiptsMixin:
             return None
         if receipt is None:
             return None
+        if self._content_conflicts(message_id, content):
+            raise DaemonRequestError(
+                ipc_errors.INVALID_ARGUMENT,
+                f"idempotencyKey already sent different content to {target!r}; "
+                "the new content was not sent",
+                {"target": target, "messageId": message_id},
+            )
         fields: dict[str, Any] = {
             "target": target,
             "messageId": message_id,

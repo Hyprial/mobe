@@ -1,13 +1,31 @@
-"""Read acceptance evidence without submitting, fetching or acknowledging mail."""
+"""Read acceptance evidence without submitting, fetching or acknowledging mail.
+
+``send_conflicts`` answers whether a repeated operation key carries other
+content than the send it already names:
+
+- It compares only what a caller writes: text, summary, topic, reply target,
+  block kind and tags, and a conversation the caller named.  The origin, the
+  creation time and a derived conversation are the daemon's and never count.
+- Only a proven difference is a conflict.  A field the stored copy cannot
+  show is skipped: no copy at all, a released body (its text digest stays),
+  a reply stored before the body carried ``replyTo``.
+- A sender copy has no summary column.  The submission receipt's digest covers
+  the whole command, so the stored copy is digested again with the summary of
+  this call.  A receipt that matches the copy without any summary was written
+  before summaries were digested, and leaves the summary unknown.
+"""
 
 from __future__ import annotations
 
+import json
 import sqlite3
+from dataclasses import replace
 
 from mobe.core.domain.messaging.delivery import INVALID_TEXT_DIGEST, digest_text, text_sha256
 from mobe.kernel import parse_agent_uri, parse_user_uri
 
 _EMPTY_TEXT_DIGEST = digest_text("")
+_BLOCK_KEYS = ("kind", "tags")
 
 
 def _stored_text_digest(payload: object, dropped_at_ms: object, text_digest: object) -> str | None:
@@ -23,6 +41,61 @@ def _stored_text_digest(payload: object, dropped_at_ms: object, text_digest: obj
     if not isinstance(text_digest, str) or text_digest == INVALID_TEXT_DIGEST:
         return None
     return text_digest
+
+
+def send_conflicts(
+    connection: sqlite3.Connection,
+    *,
+    message_id: str,
+    text: str,
+    summary: str,
+    conversation_id: str | None,
+    reply_to: str | None,
+    topic: object,
+    block: dict[str, object],
+) -> bool:
+    """Whether the stored send *message_id* provably differs from this content."""
+
+    row = connection.execute(
+        "SELECT * FROM sender_copies WHERE message_id = ?", (message_id,)
+    ).fetchone()
+    if row is None:
+        return False
+    if conversation_id is not None and row["conversation_id"] != conversation_id:
+        return True
+    dropped = row["body_dropped_at_ms"] is not None
+    text_digest = _stored_text_digest(
+        row["payload"], row["body_dropped_at_ms"], row["body_text_sha256"]
+    )
+    if text_digest is not None and text_digest != digest_text(text):
+        return True
+    body = json.loads(row["payload"])
+    if (row["intent"] != "reply" or "replyTo" in body) and body.get("replyTo") != reply_to:
+        return True
+    if dropped:
+        return False
+    if "topic" in body and body["topic"] != topic:
+        return True
+    if {key: body[key] for key in _BLOCK_KEYS if key in body} != block:
+        return True
+    return _summary_differs(connection, row, summary)
+
+
+def _summary_differs(connection: sqlite3.Connection, row: sqlite3.Row, summary: str) -> bool:
+    from mobe.core.domain.messaging.inbox.actor.custody.submit import DeliveryCustodySubmitMixin
+    from mobe.core.domain.messaging.inbox.envelope import stored_message
+
+    digests = {
+        str(receipt["command_digest"]) for receipt in connection.execute(
+            "SELECT command_digest FROM actor_submission_receipts WHERE message_id = ?",
+            (row["message_id"],),
+        )
+    }
+    stored = stored_message(row)
+    return bool(digests) and digests.isdisjoint(
+        DeliveryCustodySubmitMixin._submission_command_digest(replace(stored, summary=value))
+        for value in (summary, None)
+    )
 
 
 def lookup_send(
