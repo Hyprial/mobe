@@ -66,7 +66,6 @@ class _FakeTerminal:
             "finished_ms": self.finished_ms,
             "cols": self.cols,
             "rows": self.rows,
-            "keep": self.keep,
         }
 
 
