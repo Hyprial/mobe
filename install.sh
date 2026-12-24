@@ -42,7 +42,8 @@
 # the tool from that cache with `--offline`. The folder is inside the cache: uv
 # can link the files there, while TMPDIR may be another or an in-memory disk.
 # Without a cache, by environment or uv.toml, `uv cache dir` names a new folder
-# each time; the tool is then installed directly.
+# each time; the tool is then installed directly. When the offline step fails, the
+# tool may already be removed, so it is installed once more with the network.
 set -eu
 fail() { printf 'mobe install: %s\n' "$*" >&2; exit 1; }
 
@@ -460,9 +461,12 @@ else
         rm -rf "$fetch_stage"
         fetch_stage=''
         printf 'Installing the downloaded packages\n'
-        install_wheel --offline || fail 'uv tool install failed'
+        if ! install_wheel --offline; then
+            printf 'Installing from the downloaded packages failed; trying again with the network\n'
+            install_wheel || fail 'uv tool install failed. The old mobe may no longer be there; run the installer again when the network works.'
+        fi
     else
-        install_wheel || fail 'uv tool install failed'
+        install_wheel || fail 'uv tool install failed. The old mobe may no longer be there; run the installer again when the network works.'
     fi
 fi
 

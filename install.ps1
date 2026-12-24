@@ -39,7 +39,9 @@
 # then replaced from that cache with `--offline`. The folder is inside the cache,
 # so uv can link the files, and its name is short because of the path length
 # limit. Without a cache, by environment or uv.toml, `uv cache dir` names a new
-# folder each time; the tool is then installed directly.
+# folder each time; the tool is then installed directly. When the offline step
+# fails, the tool may already be removed, so it is installed once more with the
+# network. The private folder is recorded for removal only after this run made it.
 # The packages are downloaded before the check for running programs: the daemon is
 # not stopped for a download that fails, and nothing can start during it.
 $ErrorActionPreference = 'Stop'
@@ -257,8 +259,10 @@ try {
     $uvCacheAgain = [string](& uv cache dir)
     if ($LASTEXITCODE -eq 0 -and $uvCache -and $uvCache -ceq $uvCacheAgain) {
         Write-Output 'Downloading the packages first; an installed mobe is not touched until they are complete'
-        $fetchStage = Join-Path $uvCache ('mi-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
-        New-Item -ItemType Directory -Force -Path $fetchStage | Out-Null
+        New-Item -ItemType Directory -Force -Path $uvCache | Out-Null
+        $newStage = Join-Path $uvCache ('mi-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+        New-Item -ItemType Directory -Path $newStage | Out-Null
+        $fetchStage = $newStage
         $oldPath = $env:PATH
         try {
             $env:UV_TOOL_DIR = Join-Path $fetchStage 'tools'
@@ -325,10 +329,17 @@ try {
         }
     }
     Write-Output "Installing verified $wheel from track $track with uv tool install --force"
-    $offlineArgs = @()
-    if ($fetchStage) { $offlineArgs = @('--offline') }
-    & uv tool install --force @pythonArgs @offlineArgs $wheelPath
-    if ($LASTEXITCODE -ne 0) { throw 'uv tool install failed' }
+    $installed = $false
+    if ($fetchStage) {
+        & uv tool install --force @pythonArgs --offline $wheelPath
+        $installed = $LASTEXITCODE -eq 0
+        if (-not $installed) { Write-Output 'Installing from the downloaded packages failed; trying again with the network' }
+    }
+    if (-not $installed) {
+        & uv tool install --force @pythonArgs $wheelPath
+        $installed = $LASTEXITCODE -eq 0
+    }
+    if (-not $installed) { throw 'uv tool install failed. The old mobe may no longer be there; run the installer again when the network works.' }
     $version = $wheel -replace '^mobe-', '' -replace '-(?:py3-none|cp312-abi3)-.*$', ''
     $toolDir = & $getToolDir
     $toolPython = Join-Path $toolDir 'mobe/Scripts/python.exe'

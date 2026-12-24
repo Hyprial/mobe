@@ -452,7 +452,7 @@ def test_powershell_verified_install_and_receipt(sandbox, tmp_path, track, versi
 def test_powershell_in_use_guard_static_contract():
     text = (ROOT / "install.ps1").read_text(encoding="utf-8")
     verify_idx = text.index("SHA-256 mismatch")
-    install_idx = text.index("& uv tool install --force @pythonArgs @offlineArgs $wheelPath")
+    install_idx = text.index("& uv tool install --force @pythonArgs --offline $wheelPath")
     guard_idx = text.index("[IO.FileShare]::None")
     assert verify_idx < guard_idx < install_idx
     for token in (

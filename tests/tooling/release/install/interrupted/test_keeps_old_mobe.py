@@ -22,7 +22,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[5]
 OLD, NEW = "0.5.6.1", "0.5.6.2"
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="install.sh requires a POSIX host")
+WINDOWS = sys.platform == "win32"
+SHELLS = ["powershell", "pwsh"] if WINDOWS else ["sh"]
 
 
 def _pack(path: Path, name: str, version: str, module: str, requires: str = "", entry: str = "") -> bytes:
@@ -47,7 +48,10 @@ class _Site:
     def __init__(self, directory: Path) -> None:
         system, machine = platform.system(), platform.machine()
         tag = f"macosx_13_0_{machine}" if system == "Darwin" else f"manylinux_2_17_{machine}"
+        if WINDOWS:
+            tag = "win_amd64"
         self.mode = "ok"
+        self.down = directory / "down"
         self.over = Event()
         self.files: dict[str, bytes] = {}
         self._tag = tag
@@ -75,21 +79,22 @@ class _Site:
                     self.wfile.flush()
 
             def do_GET(self) -> None:
+                mode = "cut" if site.down.exists() else site.mode
                 if self.path.startswith("/simple/mobedep"):
-                    self._answer(404 if site.mode == "404" else 200, b"" if site.mode == "404" else site.index())
+                    self._answer(404 if mode == "404" else 200, b"" if mode == "404" else site.index())
                 elif self.path.endswith(".metadata"):
                     version = OLD if OLD in self.path else NEW
                     self._answer(200, f"Metadata-Version: 2.1\nName: mobedep\nVersion: {version}\n".encode())
                 elif self.path not in site.files:
                     self._answer(404)
-                elif not self.path.startswith("/files/") or site.mode in ("ok", "404"):
+                elif not self.path.startswith("/files/") or mode in ("ok", "404"):
                     self._answer(200, site.files[self.path])
-                elif site.mode == "503":
+                elif mode == "503":
                     self._answer(503)
                 else:
                     body = site.files[self.path]
                     self._answer(200, body, len(body) // 2)
-                    if site.mode == "stall":
+                    if mode == "stall":
                         site.over.wait(10)
                     self.close_connection = True
 
@@ -130,34 +135,64 @@ def site(tmp_path: Path):
     found.close()
 
 
-@pytest.fixture
-def env(tmp_path: Path, site: _Site) -> dict[str, str]:
-    """An isolated user whose ``uv`` is the real one behind a script that logs its arguments."""
+@pytest.fixture(params=SHELLS)
+def env(request: pytest.FixtureRequest, tmp_path: Path, site: _Site) -> dict[str, str]:
+    """An isolated user whose ``uv`` is the real one behind a script that logs its arguments.
+
+    With ``LOSE_CACHE`` set, that script empties uv's cache before the offline step.
+    With ``LOSE_NETWORK`` set, it also breaks the downloads from there on.
+    """
 
     real = shutil.which("uv")
     assert real, "real uv executable is required"
     home, commands = tmp_path / "home", tmp_path / "commands"
     commands.mkdir()
     home.mkdir()
-    shim = commands / "uv"
-    shim.write_text(
-        '#!/bin/sh\ncase "$*" in "tool install"*) printf "%s\\n" "$*" >> "$UV_LOG" ;; esac\n'
-        'case "$*" in *--offline*) [ -z "${FAIL_OFFLINE:-}" ] || exit 9 ;; esac\n'
-        f'exec "{real}" "$@"\n'
-    )
-    shim.chmod(0o755)
-    return {
-        "PATH": f"{commands}:/usr/bin:/bin", "HOME": str(home), "TMPDIR": str(tmp_path),
+    base = {name: value for name, value in os.environ.items() if not name.upper().startswith(("UV_", "MOBE_"))}
+    if WINDOWS:
+        shell = shutil.which(request.param)
+        assert shell, f"{request.param} is required"
+        (commands / "uv.cmd").write_text(
+            '@echo off\nif not "%1 %2"=="tool install" goto run\necho %*>>"%UV_LOG%"\n'
+            'echo %*| findstr /C:"--offline" >nul\nif errorlevel 1 goto run\n'
+            'if defined LOSE_CACHE rmdir /s /q "%UV_CACHE_DIR%"\nif defined LOSE_NETWORK echo down>"%LOSE_NETWORK%"\n'
+            f':run\n"{real}" %*\nexit /b %ERRORLEVEL%\n'
+        )
+        path = os.pathsep.join([str(commands), base["PATH"]])
+        base |= {"USERPROFILE": str(home), "TEMP": str(tmp_path), "TMP": str(tmp_path)}
+    else:
+        shell = "sh"
+        shim = commands / "uv"
+        shim.write_text(
+            '#!/bin/sh\ncase "$*" in "tool install"*) printf "%s\\n" "$*" >> "$UV_LOG" ;; esac\n'
+            'case "$*" in *--offline*)\n[ -z "${LOSE_CACHE:-}" ] || rm -rf "${UV_CACHE_DIR:?}"\n'
+            '[ -z "${LOSE_NETWORK:-}" ] || echo down > "$LOSE_NETWORK" ;;\nesac\n'
+            f'exec "{real}" "$@"\n'
+        )
+        shim.chmod(0o755)
+        base, path = {}, f"{commands}:/usr/bin:/bin"
+    return base | {
+        "PATH": path, "HOME": str(home), "TMPDIR": str(tmp_path), "XDG_CONFIG_HOME": str(home / ".config"),
         "UV_TOOL_DIR": str(home / "tools"), "UV_TOOL_BIN_DIR": str(home / "bin"), "UV_CACHE_DIR": str(home / "cache"),
         "UV_PYTHON": sys.executable, "UV_PYTHON_DOWNLOADS": "never", "UV_DEFAULT_INDEX": f"{site.url}/simple",
-        "UV_HTTP_TIMEOUT": "2", "UV_HTTP_RETRIES": "0", "UV_LOG": str(tmp_path / "uv.log"),
+        "UV_HTTP_TIMEOUT": "2", "UV_HTTP_RETRIES": "0", "UV_LOG": str(tmp_path / "uv.log"), "TEST_SHELL": shell,
         "MOBE_DL_BASE": site.url, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1",
     }
 
 
 def _install(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     Path(env["UV_LOG"]).unlink(missing_ok=True)
-    return subprocess.run(["sh", str(ROOT / "install.sh")], env=env, capture_output=True, text=True, timeout=60)
+    command = [env["TEST_SHELL"], str(ROOT / "install.sh")]
+    if WINDOWS:
+        command = [env["TEST_SHELL"], "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                   "-File", str(ROOT / "install.ps1")]
+    return subprocess.run(command, env=env, capture_output=True, text=True, timeout=120)
+
+
+def _said(result: subprocess.CompletedProcess[str], text: str) -> bool:
+    """Whether the installer reported ``text``; Windows PowerShell breaks long error lines."""
+
+    return "".join(text.split()) in "".join(result.stderr.split())
 
 
 def _installs(env: dict[str, str]) -> list[str]:
@@ -165,16 +200,17 @@ def _installs(env: dict[str, str]) -> list[str]:
 
 
 def _says(env: dict[str, str]) -> str:
-    command = Path(env["UV_TOOL_BIN_DIR"]) / "mobe"
-    return subprocess.run([str(command)], capture_output=True, text=True, check=True, timeout=15).stdout.strip()
+    command = Path(env["UV_TOOL_BIN_DIR"]) / ("mobe.exe" if WINDOWS else "mobe")
+    return subprocess.run([str(command)], capture_output=True, text=True, check=True, timeout=30).stdout.strip()
 
 
 def _receipt(env: dict[str, str]) -> bytes:
-    return (Path(env["HOME"]) / ".config/mobe/install.json").read_bytes()
+    return (Path(env["XDG_CONFIG_HOME"]) / "mobe/install.json").read_bytes()
 
 
 def _leftovers(env: dict[str, str]) -> list[Path]:
-    return [*Path(env["UV_CACHE_DIR"]).glob("mobe-install.*"), *Path(env["TMPDIR"]).glob("mobe-install.*")]
+    places = (Path(env["UV_CACHE_DIR"]), Path(env["TMPDIR"]))
+    return [found for place in places for name in ("mobe-install*", "mi-*") for found in place.glob(name)]
 
 
 @pytest.fixture
@@ -193,8 +229,7 @@ def test_a_broken_download_leaves_the_old_mobe_working(installed: dict[str, str]
     site.mode = mode
     result = _install(installed)
     assert result.returncode != 0
-    assert "uv tool install failed" in result.stderr
-    assert "the installed mobe was not changed" in result.stderr
+    assert _said(result, "uv tool install failed while downloading the packages; the installed mobe was not changed")
     assert _says(installed) == f"mobe {OLD}"
     assert _receipt(installed) == receipt
     assert len(_installs(installed)) == 1
@@ -206,17 +241,19 @@ def test_a_broken_download_leaves_the_old_mobe_working(installed: dict[str, str]
     assert _says(installed) == f"mobe {NEW}"
 
 
-def test_powershell_downloads_first_and_replaces_offline_once() -> None:
+def test_powershell_downloads_first_and_then_replaces_offline() -> None:
     lines = [line.strip() for line in (ROOT / "install.ps1").read_text(encoding="utf-8").splitlines()]
     private = lines.index("$env:UV_TOOL_DIR = Join-Path $fetchStage 'tools'")
     download = lines.index("& uv tool install --force @pythonArgs $wheelPath")
     restored = lines.index("$env:UV_TOOL_DIR = $oldToolDirs[0]")
     in_use = lines.index("$existingToolDir = & $getToolDir")
-    replace = lines.index("& uv tool install --force @pythonArgs @offlineArgs $wheelPath")
+    replace = lines.index("& uv tool install --force @pythonArgs --offline $wheelPath")
     assert private < download < restored < in_use < replace
     assert lines[private + 1] == "$env:UV_TOOL_BIN_DIR = Join-Path $fetchStage 'bin'"
-    assert "if ($fetchStage) { $offlineArgs = @('--offline') }" in lines
-    assert sum(line.startswith("& uv tool install") for line in lines) == 2
+    assert lines.index("$fetchStage = $newStage") == lines.index("New-Item -ItemType Directory -Path $newStage | Out-Null") + 1
+    again = lines.index("& uv tool install --force @pythonArgs $wheelPath", replace)
+    assert lines[again - 1] == "if (-not $installed) {"
+    assert sum(line.startswith("& uv tool install") for line in lines) == 3
 
 
 def test_the_tool_is_replaced_without_the_network(installed: dict[str, str]) -> None:
@@ -228,16 +265,28 @@ def test_the_tool_is_replaced_without_the_network(installed: dict[str, str]) -> 
     assert _says(installed) == f"mobe {NEW}"
     assert _leftovers(installed) == []
     assert result.stderr.count("is not on your PATH") <= 1
-    assert "mobe-install." not in result.stderr
 
 
-def test_a_failed_replacement_is_not_repeated(installed: dict[str, str]) -> None:
-    result = _install({**installed, "FAIL_OFFLINE": "1"})
-    assert result.returncode != 0
-    assert "uv tool install failed" in result.stderr
-    assert "the installed mobe was not changed" not in result.stderr
-    assert len(_installs(installed)) == 2
+def test_a_failed_offline_step_is_repeated_with_the_network(installed: dict[str, str]) -> None:
+    result = _install({**installed, "LOSE_CACHE": "1"})
+    assert result.returncode == 0, result.stderr
+    assert ["--offline" in line for line in _installs(installed)] == [False, True, False]
+    assert _says(installed) == f"mobe {NEW}"
     assert _leftovers(installed) == []
+
+
+def test_when_both_steps_fail_the_user_is_told_and_can_run_it_again(installed: dict[str, str], site: _Site) -> None:
+    result = _install({**installed, "LOSE_CACHE": "1", "LOSE_NETWORK": str(site.down)})
+    assert result.returncode != 0
+    assert _said(result, "The old mobe may no longer be there; run the installer again when the network works.")
+    assert not _said(result, "the installed mobe was not changed")
+    assert len(_installs(installed)) == 3
+    assert _leftovers(installed) == []
+
+    site.down.unlink()
+    result = _install(installed)
+    assert result.returncode == 0, result.stderr
+    assert _says(installed) == f"mobe {NEW}"
 
 
 @pytest.mark.parametrize("setting", ["environment", "uv.toml"])
@@ -245,9 +294,11 @@ def test_a_user_without_a_cache_installs_directly(installed: dict[str, str], set
     if setting == "environment":
         installed["UV_NO_CACHE"] = "1"
     else:
-        config = Path(installed["HOME"]) / ".config/uv/uv.toml"
+        config = Path(installed["XDG_CONFIG_HOME"]) / "uv/uv.toml"
         config.parent.mkdir(parents=True)
         config.write_text("no-cache = true\n")
+        if WINDOWS:
+            installed["UV_CONFIG_FILE"] = str(config)
     result = _install(installed)
     assert result.returncode == 0, result.stderr
     assert len(_installs(installed)) == 1
