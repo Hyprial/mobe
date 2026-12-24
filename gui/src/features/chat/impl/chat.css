@@ -350,8 +350,16 @@
   display: flex;
   gap: var(--ui-space-2);
   align-items: center;
+  align-self: flex-start;
+  position: relative;
+  flex-wrap: wrap;
   color: var(--ui-ink-3);
   font-size: var(--ui-text-xs);
+}
+
+.chat-message--me .chat-message__meta {
+  align-self: flex-end;
+  justify-content: flex-end;
 }
 
 .chat-message__state {
@@ -378,7 +386,9 @@
   gap: var(--ui-space-1);
 }
 
-.chat-reactions__chip {
+.chat-reactions__chip.chat-reactions__chip {
+  min-height: var(--ui-space-6);
+  height: var(--ui-space-6);
   padding: 0 var(--ui-space-2);
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius-pill);
@@ -390,21 +400,38 @@
 }
 
 .chat-reactions__picker {
-  position: relative;
+  display: contents;
 }
 
-.chat-reactions__add {
+.chat-reactions__add.chat-reactions__add {
+  position: absolute;
+  top: 0;
+  left: 100%;
+  min-height: var(--ui-space-6);
+  height: var(--ui-space-6);
   color: var(--ui-ink-3);
+  white-space: nowrap;
+  opacity: 0;
+}
+
+.chat-message--me .chat-reactions__add.chat-reactions__add {
+  right: 100%;
+  left: auto;
+}
+
+.chat-message:hover .chat-reactions__add.chat-reactions__add,
+.chat-reactions__add.chat-reactions__add:focus-visible,
+.chat-reactions__picker[data-open] .chat-reactions__add.chat-reactions__add {
+  opacity: 1;
 }
 
 .chat-reactions__popover {
   position: absolute;
   z-index: 1;
-  bottom: 100%;
+  top: 100%;
   left: 0;
   display: flex;
   align-items: center;
-  gap: var(--ui-space-1);
   padding: var(--ui-space-1);
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius-pill);
@@ -418,18 +445,25 @@
 }
 
 @media (hover: hover) {
-  .chat-reactions__add {
-    opacity: 0;
-  }
-
-  .chat-message:hover .chat-reactions__add,
-  .chat-reactions__add:focus-visible,
-  .chat-reactions__picker[data-open] .chat-reactions__add {
-    opacity: 1;
-  }
-
   .chat-reactions__copy {
     display: none;
+  }
+}
+
+@media (hover: none) {
+  .chat-reactions__chip.chat-reactions__chip {
+    min-height: var(--ui-space-8);
+    height: var(--ui-space-8);
+  }
+
+  .chat-reactions__add.chat-reactions__add {
+    width: 1px;
+    min-width: 0;
+    height: 1px;
+    min-height: 0;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 

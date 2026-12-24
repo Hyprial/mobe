@@ -4,8 +4,11 @@
  *   daemon and not drawn.
  * - The chips show who chose what as a count; pressing a chip sets or clears the reader's own. Without `onReact`
  *   they are plain text and there is no picker.
- * - The picker opens from the 加表情 button and, on a touch screen, from a long press on the bubble. A long press no
- *   longer selects text there, so the picker offers 复制文字 in its place.
+ * - The picker opens from the 加表情 button, shown while the pointer is on the message, and on a touch screen from a
+ *   long press on the bubble; there the button stays for the keyboard and screen readers only. It takes no room in
+ *   the row, so the states stay at the edge of the bubble. A long press no longer selects text, so the picker offers
+ *   复制文字 in its place.
+ * - The picker opens below the message, never over its text, and is scrolled into view under the last message.
  */
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { Button } from '../../../../components/primitives';
@@ -80,10 +83,12 @@ export function ReactionPicker({ text, open, onOpenChange, onPick }: {
   readonly onPick: (label: string) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
+  const popover = useRef<HTMLDivElement>(null);
   const [copyFailed, setCopyFailed] = useState(false);
   useEffect(() => {
     if (!open) return undefined;
     setCopyFailed(false);
+    popover.current?.scrollIntoView?.({ block: 'nearest' });
     const outside = (event: Event) => {
       if (!root.current?.contains(event.target as Node)) onOpenChange(false);
     };
@@ -112,7 +117,7 @@ export function ReactionPicker({ text, open, onOpenChange, onPick }: {
       <Button variant="text" size="sm" className="chat-reactions__add" aria-expanded={open}
         onClick={() => onOpenChange(!open)}>加表情</Button>
       {open && (
-        <div className="chat-reactions__popover" role="group" aria-label="选择表情">
+        <div ref={popover} className="chat-reactions__popover" role="group" aria-label="选择表情">
           {REACTIONS.map(({ label, emoji, name }) => (
             <Button key={label} variant="ghost" size="sm" className="chat-reactions__option" aria-label={name}
               onClick={() => { onOpenChange(false); onPick(label); }}>{emoji}</Button>
