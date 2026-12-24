@@ -246,13 +246,7 @@ impl SessionOwner {
         } = reopen;
         rebuild.set_producer();
         let _attempt = self.shared.rebuild.begin();
-        if let Some(opened) = old_session.as_ref() {
-            opened.session.mark_closing("reconfigure");
-        }
-        let closed = self.finish_retiring_session(factory.as_ref(), old_session.clone(), generation);
-        if let Some(opened) = old_session.as_ref() {
-            self.emit_closed(opened, "reconfigure");
-        }
+        let closed = self.close_retiring(factory.as_ref(), &old_session, generation);
         let session = match closed.and_then(|_| factory.open(&config)) {
             Ok(session) => session,
             Err(error) => {

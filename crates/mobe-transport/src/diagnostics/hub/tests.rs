@@ -109,11 +109,14 @@ fn a_stop_that_cannot_finish_can_be_retried() {
         "a parked sink leaves the worker unfinished, without failing the close"
     );
     leave.send(()).unwrap();
-    hub.stop(Instant::now() + Duration::from_secs(5));
+    assert!(
+        hub.stop(Instant::now() + Duration::from_secs(5)),
+        "the retry finishes the drain the first stop could not"
+    );
     assert_eq!(
         names(&seen),
         vec!["zenoh.transport.event", "zenoh.transport.event"],
-        "a retry finishes the drain the first stop could not"
+        "both events are delivered by the retried stop"
     );
 }
 
@@ -263,23 +266,44 @@ fn dropping_the_hub_flushes_the_drop_report_and_releases_the_sink() {
 
 #[test]
 fn completion_is_signalled_after_the_sink_is_released() {
-    struct Marker(Arc<AtomicBool>);
-    impl Drop for Marker {
+    struct BlockingDrop {
+        dropping: mpsc::Sender<()>,
+        leave: Mutex<mpsc::Receiver<()>>,
+    }
+    impl Drop for BlockingDrop {
         fn drop(&mut self) {
-            self.0.store(true, AtomicOrdering::SeqCst);
+            self.dropping.send(()).unwrap();
+            lock(&self.leave).recv().unwrap();
         }
     }
-    let released = Arc::new(AtomicBool::new(false));
-    let marker = Marker(Arc::clone(&released));
+    let (dropping, dropping_rx) = mpsc::channel();
+    let (leave, leave_rx) = mpsc::channel();
+    let guard = BlockingDrop {
+        dropping,
+        leave: Mutex::new(leave_rx),
+    };
     let hub = DiagnosticHub::new(Some(Arc::new(move |_| {
-        let _ = &marker;
+        let _ = &guard;
     })))
     .unwrap();
     hub.session_opened("zid", &crate::TransportConfig::default(), "initial");
-    assert!(hub.stop(Instant::now() + Duration::from_secs(5)));
+    let (done, done_rx) = mpsc::channel();
+    let stopping = Arc::clone(&hub);
+    thread::spawn(move || {
+        done.send(stopping.stop(Instant::now() + Duration::from_secs(10)))
+            .unwrap();
+    });
+    dropping_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the worker releases the sink after the last delivery");
     assert!(
-        released.load(AtomicOrdering::SeqCst),
-        "completion came before the sink was dropped"
+        done_rx.recv_timeout(Duration::from_millis(200)).is_err(),
+        "completion was signalled while the sink was still being dropped"
+    );
+    leave.send(()).unwrap();
+    assert!(
+        done_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        "completion follows the sink release"
     );
 }
 

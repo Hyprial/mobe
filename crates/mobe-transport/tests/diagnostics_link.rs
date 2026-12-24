@@ -19,10 +19,10 @@ fn put_event(event: DiagnosticEvent) -> mobe_transport::diagnostics::LinkEvent {
 
 #[test]
 fn put_then_delete_uses_put_attribution_and_age() {
-    let mut diagnostics = LinkDiagnostics::new(16);
-    diagnostics.set_endpoint_peers([("peer-a".to_owned(), "tcp/127.0.0.1:7447".to_owned())]);
+    let mut diagnostics = LinkDiagnostics::new();
+    let _ = diagnostics.set_endpoint_peers([("peer-a".to_owned(), "tcp/127.0.0.1:7447".to_owned())]);
     let started = Instant::now();
-    diagnostics.record_put(link("tcp/127.0.0.1:50000", "tcp/127.0.0.1:7447"), started);
+    let _ = diagnostics.record_put(link("tcp/127.0.0.1:50000", "tcp/127.0.0.1:7447"), started);
 
     let event = put_event(diagnostics.record_delete(
         link("tcp/127.0.0.1:50000", "tcp/127.0.0.1:7447"),
@@ -42,7 +42,7 @@ fn put_then_delete_uses_put_attribution_and_age() {
 
 #[test]
 fn delete_without_put_and_duplicate_delete_are_counted_with_null_age() {
-    let mut diagnostics = LinkDiagnostics::new(16);
+    let mut diagnostics = LinkDiagnostics::new();
     let identity = link("tcp/127.0.0.1:50001", "tcp/127.0.0.1:7448");
     let first = put_event(diagnostics.record_delete(identity.clone(), Instant::now(), None, None));
     let second = put_event(diagnostics.record_delete(identity, Instant::now(), None, None));
@@ -55,7 +55,7 @@ fn delete_without_put_and_duplicate_delete_are_counted_with_null_age() {
 
 #[test]
 fn native_reason_wins_over_session_close_reason() {
-    let mut diagnostics = LinkDiagnostics::new(16);
+    let mut diagnostics = LinkDiagnostics::new();
     let identity = link("tcp/127.0.0.1:50002", "tcp/127.0.0.1:7449");
 
     let native = put_event(diagnostics.record_delete(
@@ -85,12 +85,12 @@ fn native_reason_wins_over_session_close_reason() {
 
 #[test]
 fn remap_does_not_rewrite_attribution_saved_by_put() {
-    let mut diagnostics = LinkDiagnostics::new(16);
+    let mut diagnostics = LinkDiagnostics::new();
     let started = Instant::now();
     let identity = link("tcp/127.0.0.1:50003", "tcp/127.0.0.1:7450");
-    diagnostics.set_endpoint_peers([("peer-a".to_owned(), "tcp/127.0.0.1:7450".to_owned())]);
-    diagnostics.record_put(identity.clone(), started);
-    diagnostics.set_endpoint_peers([("peer-a".to_owned(), "tcp/127.0.0.1:7451".to_owned())]);
+    let _ = diagnostics.set_endpoint_peers([("peer-a".to_owned(), "tcp/127.0.0.1:7450".to_owned())]);
+    let _ = diagnostics.record_put(identity.clone(), started);
+    let _ = diagnostics.set_endpoint_peers([("peer-a".to_owned(), "tcp/127.0.0.1:7451".to_owned())]);
 
     let event = put_event(diagnostics.record_delete(
         identity,
@@ -105,20 +105,8 @@ fn remap_does_not_rewrite_attribution_saved_by_put() {
 }
 
 #[test]
-fn bounded_queue_counts_dropped_events_and_listener_failure_is_emitted_once() {
-    let mut diagnostics = LinkDiagnostics::new(1);
-    diagnostics.record_put(
-        link("tcp/127.0.0.1:50004", "tcp/127.0.0.1:7452"),
-        Instant::now(),
-    );
-    diagnostics.record_put(
-        link("tcp/127.0.0.1:50005", "tcp/127.0.0.1:7453"),
-        Instant::now(),
-    );
-    diagnostics.listener_failed("declare failed");
-    diagnostics.listener_failed("declare failed again");
-
-    assert_eq!(diagnostics.dropped_count(), 2);
-    let events = diagnostics.drain();
-    assert_eq!(events.len(), 1);
+fn listener_failure_is_emitted_once() {
+    let mut diagnostics = LinkDiagnostics::new();
+    assert!(diagnostics.listener_failed());
+    assert!(!diagnostics.listener_failed());
 }

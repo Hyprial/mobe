@@ -209,8 +209,8 @@ impl SessionOwner {
     ) -> TransportResult<Self> {
         config.lock_wait_duration()?;
         let session = factory.open(&config)?;
-        let zid = session.zid().unwrap_or_else(|| "unavailable".to_owned());
         let opened = Opened::new(session);
+        let zid = opened.zid();
         diagnostics.session_opened(&zid, &config, "initial");
         Ok(Self {
             shared: Arc::new(Shared {
@@ -339,13 +339,7 @@ impl SessionOwner {
             )
         };
 
-        if let Some(opened) = old_session.as_ref() {
-            opened.session.mark_closing("reconfigure");
-        }
-        let closed = self.finish_retiring_session(factory.as_ref(), old_session.clone(), generation);
-        if let Some(opened) = old_session.as_ref() {
-            self.emit_closed(opened, "reconfigure");
-        }
+        let closed = self.close_retiring(factory.as_ref(), &old_session, generation);
         let close_error = match closed {
             Ok(close_error) => close_error,
             Err(error) => {
@@ -486,13 +480,6 @@ impl SessionOwner {
         })
     }
 
-    /// Replace the sink for later events only. Nothing is replayed: the hub
-    /// had its sink before the first session opened.
-    /// One sink for every event of the transport, changed as a queue entry.
-    pub fn set_event_sink(&self, sink: EventSink) {
-        self.shared.diagnostics.set_sink(sink);
-    }
-
     pub(crate) fn diagnostics(&self) -> &Arc<crate::diagnostics::DiagnosticHub> {
         &self.shared.diagnostics
     }
@@ -598,13 +585,9 @@ impl SessionOwner {
     }
 
     pub(crate) fn emit_closed(&self, opened: &Opened, reason: &str) {
-        let zid = opened
-            .session
-            .zid()
-            .unwrap_or_else(|| "unavailable".to_owned());
         self.shared
             .diagnostics
-            .session_closed(&opened.closed, &zid, reason);
+            .session_closed(&opened.closed, &opened.zid(), reason);
     }
 
     fn finish_install(
@@ -662,6 +645,12 @@ impl Opened {
             session,
             closed: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
+    }
+
+    pub(super) fn zid(&self) -> String {
+        self.session
+            .zid()
+            .unwrap_or_else(|| "unavailable".to_owned())
     }
 }
 

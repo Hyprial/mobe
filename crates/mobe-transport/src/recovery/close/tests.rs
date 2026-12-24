@@ -262,7 +262,7 @@ fn closed_is_reported_once_and_only_after_a_successful_native_close() {
         SessionOwner::with_factory(TransportConfig::default(), Arc::new(FlakyFactory)).unwrap();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink_seen = Arc::clone(&seen);
-    owner.set_event_sink(Arc::new(move |event| {
+    owner.diagnostics().set_sink(Arc::new(move |event| {
         if let TransportEvent::Diagnostic { name, .. } = event {
             if name == "zenoh.session.closed" {
                 sink_seen.lock().unwrap().push(name);

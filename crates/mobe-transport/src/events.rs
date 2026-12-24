@@ -29,7 +29,7 @@ impl EventRecorder {
     pub(crate) fn record(&self, event: TransportEvent) {
         self.store(&event);
         if let Some(hub) = self.hub.as_ref() {
-            hub.offer(event.clone(), bounded(&event));
+            hub.offer(event.clone(), frequent(&event));
         }
     }
 
@@ -93,10 +93,6 @@ fn frequent(event: &TransportEvent) -> bool {
             | TransportEvent::QueryableDropFailed
             | TransportEvent::QueryableRetireFailed
     )
-}
-
-fn bounded(event: &TransportEvent) -> bool {
-    frequent(event)
 }
 
 #[cfg(test)]

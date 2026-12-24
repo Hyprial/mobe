@@ -144,6 +144,23 @@ impl SessionOwner {
         Ok(inner)
     }
 
+    /// Close the retired session of a rebuild and publish its close event.
+    pub(super) fn close_retiring(
+        &self,
+        factory: &dyn SessionFactory,
+        old_session: &Option<super::Opened>,
+        generation: u64,
+    ) -> TransportResult<Option<TransportError>> {
+        if let Some(opened) = old_session.as_ref() {
+            opened.session.mark_closing("reconfigure");
+        }
+        let closed = self.finish_retiring_session(factory, old_session.clone(), generation);
+        if let Some(opened) = old_session.as_ref() {
+            self.emit_closed(opened, "reconfigure");
+        }
+        closed
+    }
+
     pub(super) fn finish_retiring_session(
         &self,
         factory: &dyn SessionFactory,

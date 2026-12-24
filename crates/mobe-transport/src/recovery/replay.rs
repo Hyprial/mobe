@@ -25,10 +25,7 @@ impl Inner {
                 registration.disarm();
             }
         }
-        let zid = opened
-            .session
-            .zid()
-            .unwrap_or_else(|| "unavailable".to_owned());
+        let zid = opened.zid();
         let attempts = u64::from(self.recovery_attempts) + 1;
         self.session = Some(opened);
         self.state = SessionState::Open;
@@ -40,26 +37,23 @@ impl Inner {
         }
         self.events.push(event);
         self.reopen_error = None;
-        let replay_error = self.recovery_last_error.clone();
-        let replay_error_type = self.recovery_error_type.clone();
+        let replay_error = if announce.is_some() {
+            self.recovery_last_error.clone()
+        } else {
+            None
+        };
+        if let Some(detail) = replay_error {
+            hub.session_replay_failed(
+                detail,
+                self.recovery_error_type.as_deref().unwrap_or("Native"),
+            );
+        }
         match announce {
             Some(Announce::Reconfigure(reason)) => {
                 hub.session_opened(&zid, &announced, reason);
                 hub.session_rebuilt(&zid, &announced);
-                if let Some(detail) = replay_error {
-                    hub.session_replay_failed(
-                        detail,
-                        replay_error_type.as_deref().unwrap_or("Native"),
-                    );
-                }
             }
             Some(Announce::Recovery) => {
-                if let Some(detail) = replay_error {
-                    hub.session_replay_failed(
-                        detail,
-                        replay_error_type.as_deref().unwrap_or("Native"),
-                    );
-                }
                 hub.session_reopened(&zid, attempts);
             }
             None => {}

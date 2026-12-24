@@ -452,7 +452,7 @@ impl Transport {
         let transport = Arc::clone(&self.inner);
         py.detach(move || transport.close(deadline.map(bounded_wait)))
             .map_err(to_py_err)?;
-        if self.inner.diagnostics_still_running()
+        if self.inner.take_diagnostics_still_running()
             && self.sink_phase.load(Ordering::Acquire) != SINK_LOGGER
         {
             let _ = transport_logger(py).and_then(|logger| {

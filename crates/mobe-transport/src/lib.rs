@@ -310,6 +310,12 @@ impl Transport {
         self.diagnostics_still_running.load(Ordering::Acquire)
     }
 
+    /// Report and clear the flag, so a close logs its slow worker only once
+    /// even when the binding's close path runs again for the same transport.
+    pub fn take_diagnostics_still_running(&self) -> bool {
+        self.diagnostics_still_running.swap(false, Ordering::AcqRel)
+    }
+
     pub fn put(&self, key_expr: &str, payload: &[u8]) -> TransportResult<()> {
         keys::validate_key(key_expr, keys::Operation::Put)?;
         self.ensure_open()?;
@@ -497,7 +503,7 @@ impl Transport {
     }
 
     pub fn set_event_sink(&self, sink: EventSink) {
-        self.owner.set_event_sink(sink);
+        self.owner.diagnostics().set_sink(sink);
     }
 
     pub fn event_count(&self, event: TransportEvent) -> usize {

@@ -4,7 +4,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::test_support::TestFactory;
+use crate::test_support::{diagnostic_workers, wait_for, TestFactory};
 
 
 struct FailingFactory;
@@ -33,6 +33,7 @@ fn a_failed_first_open_leaves_no_worker_and_no_sink() {
     let sink: EventSink = Arc::new(move |_| {
         let _ = &sink_marker;
     });
+    let baseline = diagnostic_workers();
     let result = Transport::with_factory_and_sink(
         TransportConfig::default(),
         Arc::new(FailingFactory),
@@ -45,28 +46,18 @@ fn a_failed_first_open_leaves_no_worker_and_no_sink() {
         assert!(Instant::now() < end, "the failed open kept the sink alive");
         thread::sleep(Duration::from_millis(5));
     }
+    wait_for("no diagnostic worker after a failed open", || {
+        diagnostic_workers() == baseline
+    });
 }
 
 
 #[test]
 fn fifty_opens_and_reopens_leave_no_worker_and_no_sink() {
     struct Marker;
-    fn workers() -> usize {
-        std::fs::read_dir("/proc/self/task")
-            .map(|entries| {
-                entries
-                    .filter_map(|entry| entry.ok())
-                    .filter(|entry| {
-                        std::fs::read_to_string(entry.path().join("comm"))
-                            .map(|name| name.trim() == "mobe-zenoh-events")
-                            .unwrap_or(false)
-                    })
-                    .count()
-            })
-            .unwrap_or(0)
-    }
-    let baseline = workers();
+    let baseline = diagnostic_workers();
     let mut markers = Vec::new();
+    let mut counter_proven = false;
     for _ in 0..50 {
         let marker = Arc::new(Marker);
         markers.push(Arc::downgrade(&marker));
@@ -79,25 +70,29 @@ fn fifty_opens_and_reopens_leave_no_worker_and_no_sink() {
             })),
         )
         .unwrap();
+        if !counter_proven {
+            assert!(
+                diagnostic_workers() > baseline,
+                "the counter must see the live worker of an open transport"
+            );
+            counter_proven = true;
+        }
         transport.reconfigure_connect(Vec::new()).unwrap();
         transport.close(Some(Duration::from_secs(5))).unwrap();
-        assert!(!transport.diagnostics_still_running());
     }
     let end = Instant::now() + Duration::from_secs(5);
     while markers.iter().any(|marker| marker.upgrade().is_some()) {
         assert!(Instant::now() < end, "a closed transport kept a sink");
         thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(
-        workers(),
-        baseline,
-        "fifty opens and fifty reopens left worker threads behind"
-    );
+    wait_for("no diagnostic workers left", || {
+        diagnostic_workers() == baseline
+    });
 }
 
 #[test]
 fn close_returns_ok_while_the_last_event_is_parked_and_delivers_it_later() {
-    let parked = Arc::new(AtomicBool::new(true));
+    let parked = Arc::new(AtomicBool::new(false));
     let release = Arc::new(AtomicBool::new(false));
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink_parked = Arc::clone(&parked);
@@ -107,36 +102,38 @@ fn close_returns_ok_while_the_last_event_is_parked_and_delivers_it_later() {
         TransportConfig::default(),
         Arc::new(TestFactory),
         Some(Arc::new(move |event| {
-            if sink_parked.load(Ordering::SeqCst) {
-                sink_parked.store(false, Ordering::SeqCst);
-                while !sink_release.load(Ordering::SeqCst) {
-                    thread::sleep(Duration::from_millis(1));
-                }
-            }
             if let TransportEvent::Diagnostic { name, .. } = event {
+                if name == "zenoh.session.closed" {
+                    sink_parked.store(true, Ordering::SeqCst);
+                    while !sink_release.load(Ordering::SeqCst) {
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                }
                 sink_seen.lock().unwrap().push(name);
             }
         })),
     )
     .unwrap();
-    let started = Instant::now();
-    transport
-        .close(Some(Duration::from_millis(100)))
+    let transport = Arc::new(transport);
+    let closing = Arc::clone(&transport);
+    let closer = thread::spawn(move || closing.close(Some(Duration::from_secs(30))));
+    wait_for("the last event is parked in the sink", || {
+        parked.load(Ordering::SeqCst)
+    });
+    closer
+        .join()
+        .unwrap()
         .expect("a parked sink must not fail the close");
     assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "close exceeded its budget"
+        transport.diagnostics_still_running(),
+        "close returned while the last event was still parked"
     );
     release.store(true, Ordering::SeqCst);
-    let end = Instant::now() + Duration::from_secs(5);
-    while !seen
-        .lock()
-        .unwrap()
-        .contains(&"zenoh.session.closed")
-    {
-        assert!(Instant::now() < end, "the parked event was never delivered");
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_for("the parked closed event is delivered", || {
+        seen.lock()
+            .unwrap()
+            .contains(&"zenoh.session.closed")
+    });
     let names = seen.lock().unwrap().clone();
     assert_eq!(
         names

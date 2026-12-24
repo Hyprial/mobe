@@ -95,3 +95,20 @@ pub(crate) fn stop(owner: &SessionOwner) {
 pub(crate) fn count(seen: &[&'static str], name: &str) -> usize {
     seen.iter().filter(|current| **current == name).count()
 }
+
+/// Count live diagnostic workers. Linux truncates a thread name to 15 bytes,
+/// so the worker's longer name is compared by that prefix.
+pub(crate) fn diagnostic_workers() -> usize {
+    std::fs::read_dir("/proc/self/task")
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| {
+                    std::fs::read_to_string(entry.path().join("comm"))
+                        .map(|name| name.trim() == "mobe-zenoh-even")
+                        .unwrap_or(false)
+                })
+                .count()
+        })
+        .unwrap_or(0)
+}

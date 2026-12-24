@@ -29,6 +29,7 @@ Decision record (file header; no inline comments by repository rule):
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from dataclasses import replace
@@ -293,7 +294,7 @@ def test_reconfigure_logs_without_a_callable(impl: str, caplog) -> None:
             native.close()
 
 
-def test_close_keeps_its_deadline_while_the_sink_is_slow(impl: str, caplog) -> None:
+def test_close_logs_still_running_once_while_the_sink_is_slow(impl: str, caplog) -> None:
     endpoint = free_endpoint()
     owner_sink = Sink(park_on="zenoh.link.event")
     owner = open_with_sink(impl, owner_sink, listen=(endpoint,))
@@ -305,6 +306,7 @@ def test_close_keeps_its_deadline_while_the_sink_is_slow(impl: str, caplog) -> N
         elapsed = time.monotonic() - started
         assert elapsed < 10.0, f"close waited {elapsed:.1f}s past its budget"
         accepted = len(owner_sink.rows)
+        accepted_rows = list(owner_sink.rows)
         owner_sink.leave.set()
         assert wait_until(
             lambda: any(
@@ -318,10 +320,20 @@ def test_close_keeps_its_deadline_while_the_sink_is_slow(impl: str, caplog) -> N
         closed = owner_sink.named("zenoh.session.closed")
         assert len(closed) == 1, f"closed must arrive exactly once: {closed}"
         assert closed[0]["reason"] == "transport-close"
-        assert len(owner_sink.rows) >= accepted, "a queued event was discarded"
+        assert owner_sink.rows[:accepted] == accepted_rows, (
+            f"an accepted event was discarded or reordered on {impl}"
+        )
         assert owner_sink.rows[-1][0] == "zenoh.session.closed", (
             f"delivery kept acceptance order on {impl}: {owner_sink.rows}"
         )
+        if impl == "rust":
+            owner.close()
+            warnings = [
+                record
+                for record in caplog.records
+                if record.getMessage().startswith("zenoh.thread.still_running")
+            ]
+            assert len(warnings) == 1, "a repeated close must not warn again"
     finally:
         owner_sink.leave.set()
         peer.close()
@@ -391,18 +403,21 @@ def test_a_mapped_link_reports_its_peer_and_both_ports(impl: str) -> None:
         owner.close()
 
 
-def test_a_sink_may_close_the_session_through_the_authority() -> None:
+def test_a_sink_may_close_the_session_through_the_authority(caplog) -> None:
     """The indirect close of queue rule 7, on the real authority (rust only).
 
     The sink runs on the event thread, not on an authority lane, so its close
     is executed by the authority's control lane while the event thread waits
     for it: the cycle a thread-id check alone cannot see. Close must finish
-    within its own budget; the event thread skips its own drain wait. The
-    trigger is ``rebuilt``: the Python transport delivers the initial
-    ``opened`` synchronously while the session is still being constructed.
-    Measured on Python, which stays unchanged: the same close raises the
-    authority's ``TimeoutError`` (``transport operation ... remains
-    accepted``), so this behavior is a Rust contract, not a parity one.
+    within its own five-second budget. The control lane is not the event
+    thread, so its drain wait applies: it waits at most one second, reports
+    the busy worker with exactly one ``zenoh.thread.still_running`` warning
+    and succeeds. The trigger is ``rebuilt``: the Python transport delivers
+    the initial ``opened`` synchronously while the session is still being
+    constructed. Measured on Python, which stays unchanged: the same close
+    raises the authority's ``TimeoutError`` (``transport operation ...
+    remains accepted``), so this behavior is a Rust contract, not a parity
+    one.
     """
 
     outcome = SimpleQueue()
@@ -425,7 +440,56 @@ def test_a_sink_may_close_the_session_through_the_authority() -> None:
         session.reconfigure_connect((free_endpoint(),))
         error, elapsed = outcome.get(timeout=WAIT)
         assert error is None, f"close from the sink failed: {error}"
-        assert elapsed < WAIT / 2, f"close took {elapsed:.1f}s"
+        assert elapsed < 5.0, f"close exceeded its own budget: {elapsed:.1f}s"
         assert session.session_health()["closed"]
+        warnings = [
+            record
+            for record in caplog.records
+            if record.getMessage().startswith("zenoh.thread.still_running")
+        ]
+        assert len(warnings) == 1, (
+            "the worker parked in this sink is reported once: "
+            f"{[r.getMessage() for r in caplog.records]}"
+        )
     finally:
         session.close()
+
+
+def test_close_skips_the_warning_while_the_worker_is_inside_the_logger(caplog) -> None:
+    """Rule 8's logger branch: a worker blocked in the logger is not reported.
+
+    The warning itself would hang on that same logger, so close succeeds in
+    silence instead. Rust only: the Python transport has no sink phases.
+    """
+
+    class ParkingHandler(logging.Handler):
+        def __init__(self) -> None:
+            super().__init__()
+            self.entered = threading.Event()
+            self.leave = threading.Event()
+
+        def emit(self, record: logging.LogRecord) -> None:
+            self.entered.set()
+            self.leave.wait(WAIT)
+
+    logger = logging.getLogger(
+        "mobe.core.edge.adapters.transport.transport.zenoh.transport"
+    )
+    handler = ParkingHandler()
+    logger.addHandler(handler)
+    native = build_native_transport(
+        replace(_default_config(), listen=()), implementation="rust", event_sink=None
+    )
+    try:
+        assert handler.entered.wait(WAIT), "the event worker never reached the logger"
+        started = time.monotonic()
+        native.close()
+        assert time.monotonic() - started < 10.0, "close hung on the parked logger"
+        assert not any(
+            record.getMessage().startswith("zenoh.thread.still_running")
+            for record in caplog.records
+        ), "a worker inside the logger must not be warned about"
+    finally:
+        handler.leave.set()
+        logger.removeHandler(handler)
+        native.close()

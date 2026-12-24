@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::time::Instant;
 
 mod hub;
@@ -43,12 +43,6 @@ pub enum DiagnosticEvent {
         current_endpoint: String,
         count: u64,
     },
-    Unavailable {
-        reason: String,
-    },
-    Dropped {
-        count: u64,
-    },
 }
 
 struct OpenedLink {
@@ -64,28 +58,22 @@ pub struct LinkDiagnostics {
     opened_links: HashMap<LinkIdentity, OpenedLink>,
     map_peer_remap_count: u64,
     zenoh_link_delete_count: u64,
-    queue: VecDeque<DiagnosticEvent>,
-    capacity: usize,
-    dropped_count: u64,
     listener_failure_emitted: bool,
 }
 
 impl LinkDiagnostics {
-    pub fn new(capacity: usize) -> Self {
+    pub fn new() -> Self {
         Self {
             endpoint_peers: HashMap::new(),
             peer_endpoint_history: HashMap::new(),
             opened_links: HashMap::new(),
             map_peer_remap_count: 0,
             zenoh_link_delete_count: 0,
-            queue: VecDeque::new(),
-            capacity,
-            dropped_count: 0,
             listener_failure_emitted: false,
         }
     }
 
-    pub fn set_endpoint_peers<I>(&mut self, peers: I)
+    pub fn set_endpoint_peers<I>(&mut self, peers: I) -> Vec<DiagnosticEvent>
     where
         I: IntoIterator<Item = (String, String)>,
     {
@@ -93,6 +81,7 @@ impl LinkDiagnostics {
             .into_iter()
             .map(|(peer_node, endpoint)| (endpoint, peer_node))
             .collect::<HashMap<_, _>>();
+        let mut events = Vec::new();
         for (endpoint, peer_node) in &current {
             let previous = self
                 .peer_endpoint_history
@@ -100,7 +89,7 @@ impl LinkDiagnostics {
             if let Some(previous_endpoint) = previous {
                 if previous_endpoint != *endpoint {
                     self.map_peer_remap_count += 1;
-                    self.offer(DiagnosticEvent::MapPeerRemap {
+                    events.push(DiagnosticEvent::MapPeerRemap {
                         peer_node: peer_node.clone(),
                         previous_endpoint,
                         current_endpoint: endpoint.clone(),
@@ -110,9 +99,10 @@ impl LinkDiagnostics {
             }
         }
         self.endpoint_peers = current;
+        events
     }
 
-    pub fn record_put(&mut self, identity: LinkIdentity, opened_at: Instant) {
+    pub fn record_put(&mut self, identity: LinkIdentity, opened_at: Instant) -> DiagnosticEvent {
         let (peer_node, local_ephemeral_port, peer_map_port) = self.attribution(&identity);
         self.opened_links.insert(
             identity.clone(),
@@ -123,7 +113,7 @@ impl LinkDiagnostics {
                 peer_map_port,
             },
         );
-        self.offer(DiagnosticEvent::Link(LinkEvent {
+        DiagnosticEvent::Link(LinkEvent {
             kind: LinkKind::Put,
             zid: identity.zid,
             src: identity.src,
@@ -135,7 +125,7 @@ impl LinkDiagnostics {
             peer_map_port,
             zenoh_link_delete_count: self.zenoh_link_delete_count,
             map_peer_remap_count: self.map_peer_remap_count,
-        }));
+        })
     }
 
     pub fn record_delete(
@@ -181,17 +171,11 @@ impl LinkDiagnostics {
             zenoh_link_delete_count: self.zenoh_link_delete_count,
             map_peer_remap_count: self.map_peer_remap_count,
         });
-        self.offer(event.clone());
         event
     }
 
-    pub fn listener_failed(&mut self, reason: &str) {
-        if !self.listener_failure_emitted {
-            self.listener_failure_emitted = true;
-            self.offer(DiagnosticEvent::Unavailable {
-                reason: reason.to_owned(),
-            });
-        }
+    pub fn listener_failed(&mut self) -> bool {
+        !std::mem::replace(&mut self.listener_failure_emitted, true)
     }
 
     pub fn map_peer_remap_count(&self) -> u64 {
@@ -200,14 +184,6 @@ impl LinkDiagnostics {
 
     pub fn zenoh_link_delete_count(&self) -> u64 {
         self.zenoh_link_delete_count
-    }
-
-    pub fn dropped_count(&self) -> u64 {
-        self.dropped_count
-    }
-
-    pub fn drain(&mut self) -> Vec<DiagnosticEvent> {
-        self.queue.drain(..).collect()
     }
 
     fn attribution(&self, identity: &LinkIdentity) -> (Option<String>, Option<u16>, Option<u16>) {
@@ -225,14 +201,6 @@ impl LinkDiagnostics {
         };
         let local_ephemeral_port = peer_node.as_ref().and_then(|_| locator_port(other));
         (peer_node, local_ephemeral_port, peer_map_port)
-    }
-
-    fn offer(&mut self, event: DiagnosticEvent) {
-        if self.queue.len() >= self.capacity {
-            self.dropped_count += 1;
-            return;
-        }
-        self.queue.push_back(event);
     }
 }
 

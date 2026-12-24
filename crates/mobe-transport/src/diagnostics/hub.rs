@@ -88,7 +88,7 @@ impl DiagnosticHub {
             })?;
         Ok(Arc::new(Self {
             sender: Mutex::new(Some(sender)),
-            links: Mutex::new(LinkDiagnostics::new(usize::MAX)),
+            links: Mutex::new(LinkDiagnostics::new()),
             pending,
             dropped: AtomicU64::new(0),
             completion,
@@ -97,9 +97,12 @@ impl DiagnosticHub {
     }
 
     /// A sink change is an entry in the queue, after a pending drop report.
+    /// A sink offered after the end is dropped here, behind the same fence
+    /// the worker uses, because dropping it can run arbitrary Python.
     pub(crate) fn set_sink(&self, sink: EventSink) {
         let sender = lock(&self.sender);
         let Some(sender) = sender.as_ref() else {
+            release_sink(Some(sink));
             return;
         };
         self.flush_dropped(sender);
@@ -116,26 +119,24 @@ impl DiagnosticHub {
 
     pub(crate) fn set_endpoint_peers(&self, peers: Vec<(String, String)>) {
         let mut links = lock(&self.links);
-        links.set_endpoint_peers(peers);
-        for event in links.drain() {
+        for event in links.set_endpoint_peers(peers) {
             self.dispatch(event);
         }
     }
 
     pub(crate) fn link_put(&self, identity: LinkIdentity) {
-        let mut links = lock(&self.links);
-        links.record_put(identity, Instant::now());
-        for event in links.drain() {
-            self.dispatch(event);
-        }
+        let event = lock(&self.links).record_put(identity, Instant::now());
+        self.dispatch(event);
     }
 
     pub(crate) fn link_delete(&self, identity: LinkIdentity, close_reason: Option<String>) {
-        let mut links = lock(&self.links);
-        links.record_delete(identity, Instant::now(), None, close_reason.as_deref());
-        for event in links.drain() {
-            self.dispatch(event);
-        }
+        let event = lock(&self.links).record_delete(
+            identity,
+            Instant::now(),
+            None,
+            close_reason.as_deref(),
+        );
+        self.dispatch(event);
     }
 
     pub(crate) fn transport_event(&self, kind: &'static str, zid: String, whatami: String) {
@@ -153,12 +154,9 @@ impl DiagnosticHub {
     }
 
     pub(crate) fn listener_failed(&self, error: &str) {
-        let mut links = lock(&self.links);
-        links.listener_failed("declare_failed");
-        if links.drain().is_empty() {
+        if !lock(&self.links).listener_failed() {
             return;
         }
-        drop(links);
         self.offer(
             TransportEvent::Diagnostic {
                 name: "zenoh.diagnostic.unavailable",
@@ -327,20 +325,6 @@ impl DiagnosticHub {
                 },
                 false,
             ),
-            DiagnosticEvent::Unavailable { reason } => self.offer(
-                TransportEvent::Diagnostic {
-                    name: "zenoh.diagnostic.unavailable",
-                    fields: vec![("reason", DiagnosticValue::Text(reason))],
-                },
-                false,
-            ),
-            DiagnosticEvent::Dropped { count } => self.offer(
-                TransportEvent::Diagnostic {
-                    name: "zenoh.diagnostic.dropped",
-                    fields: vec![("count", DiagnosticValue::Integer(count as i64))],
-                },
-                false,
-            ),
         }
     }
 }
@@ -377,34 +361,29 @@ fn run(
     completion: Arc<Completion>,
 ) {
     let _finish = Finish(completion);
-    let delivered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut sink = sink;
-        for message in receiver {
-            match message {
-                Message::SetSink(new) => {
-                    let old = sink.replace(new);
-                    release_sink(old);
+    let mut sink = sink;
+    for message in receiver {
+        match message {
+            Message::SetSink(new) => {
+                let old = sink.replace(new);
+                release_sink(old);
+            }
+            Message::Dropped(count) => deliver(
+                &sink,
+                TransportEvent::Diagnostic {
+                    name: "zenoh.diagnostic.dropped",
+                    fields: vec![("count", DiagnosticValue::Integer(count as i64))],
+                },
+            ),
+            Message::Event(event, bounded) => {
+                if bounded {
+                    pending.fetch_sub(1, Ordering::AcqRel);
                 }
-                Message::Dropped(count) => deliver(
-                    &sink,
-                    TransportEvent::Diagnostic {
-                        name: "zenoh.diagnostic.dropped",
-                        fields: vec![("count", DiagnosticValue::Integer(count as i64))],
-                    },
-                ),
-                Message::Event(event, bounded) => {
-                    if bounded {
-                        pending.fetch_sub(1, Ordering::AcqRel);
-                    }
-                    deliver(&sink, event);
-                }
+                deliver(&sink, event);
             }
         }
-        release_sink(sink);
-    }));
-    if delivered.is_err() {
-        eprintln!("zenoh diagnostic worker ended after a sink panic");
     }
+    release_sink(sink);
 }
 
 struct Finish(Arc<Completion>);
