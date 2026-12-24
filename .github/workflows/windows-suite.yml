@@ -199,8 +199,8 @@ jobs:
         name: Install the pinned Pi SDK
         timeout-minutes: 5
         run: |
-          $version = "0.85.1"
-          npm install --global --prefix "$env:RUNNER_TEMP\suite-pi-sdk" --cache "$env:RUNNER_TEMP\suite-pi-cache" --no-audit --no-fund "@earendil-works/pi-coding-agent@$version"
+          $version = "1.11.0"
+          npm install --global --prefix "$env:RUNNER_TEMP\suite-pi-sdk" --cache "$env:RUNNER_TEMP\suite-pi-cache" --ignore-scripts --no-audit --no-fund "@earendil-works/pi-coding-agent@$version"
           $code = $LASTEXITCODE
           exit $code
       - &verify-suite-pi-sdk
@@ -209,7 +209,7 @@ jobs:
           $prefix = (Resolve-Path -LiteralPath "$env:RUNNER_TEMP\suite-pi-sdk").Path
           $sdk = (Resolve-Path -LiteralPath "$prefix\node_modules\@earendil-works\pi-coding-agent").Path
           $manifest = Get-Content -LiteralPath "$sdk\package.json" -Raw | ConvertFrom-Json
-          if ($manifest.name -cne '@earendil-works/pi-coding-agent' -or $manifest.version -cne '0.85.1' -or
+          if ($manifest.name -cne '@earendil-works/pi-coding-agent' -or $manifest.version -cne '1.11.0' -or
               -not (Test-Path -LiteralPath "$sdk\dist\index.js" -PathType Leaf) -or
               -not (Test-Path -LiteralPath "$prefix\pi.cmd" -PathType Leaf)) {
             throw "Pinned Pi SDK installation is incomplete or has the wrong package version"
