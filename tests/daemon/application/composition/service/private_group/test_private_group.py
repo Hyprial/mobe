@@ -258,9 +258,9 @@ def test_the_commands_show_the_refusal_of_the_real_service_code(
 
     result = CliRunner().invoke(app, ["daemon", "service", "install", "--yes", "--json"])
     assert result.exit_code == 1
-    error = json.loads(result.stdout)["error"]
-    assert error["code"] == "SERVICE_OWNERSHIP_REFUSED"
-    assert remedy in error["message"]
+    payload = json.loads(result.stdout)
+    assert payload["code"] == "SERVICE_OWNERSHIP_REFUSED"
+    assert remedy in payload["error"]
     assert not manager.unit_path.exists()
 
 
