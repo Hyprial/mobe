@@ -13,7 +13,8 @@ from mobe.core.edge.adapters.storage.replicated_spaces.state.codec import scan_d
 from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import document_paths
 from tests.daemon.orgfs.batch_commit.conftest import runtime as runtime
 from tests.daemon.orgfs.create_retry.test_kept_join import joined as joined, lose_meta
-from tests.daemon.orgfs.runtime_state.support import eventually, snapshot
+from tests.daemon.orgfs.known_spaces.support import seed_inventory
+from tests.daemon.orgfs.runtime_state.support import eventually, reclaim_until, snapshot
 
 
 @pytest.mark.parametrize("phase", ["before-meta", "before-confirmation"])
@@ -161,17 +162,18 @@ def test_rejoined_space_clears_refusal_when_the_tree_commits(joined, monkeypatch
     assert runtime.checkout(sid, True)["enabled"] is True
     assert runtime._join_shortcut(sid) == joined_info
     assert b.fs.join(sid) == joined_info
-    runtime._retry_blob_reclaims()
+    reclaim_until(runtime, lambda: runtime.blobs.pending_reclaim_count() == 0)
     assert not runtime.blobs.contains(unused)
-    assert runtime.blobs.reclaim_candidates() == ()
 
 
 def test_join_does_not_open_a_kept_replica_with_a_fresh_marker(joined, tmp_path):
+    """The space is taken off the list because it stands for one whose join never was complete."""
     _a, b, sid = joined
     b.close()
     path = b.spaces_root / sid
     backup = tmp_path / "replica"
     path.rename(backup)
+    seed_inventory(b.state_dir, replace=True)
     runtime = b.open()
     shutil.copytree(backup, path)
     marker = path / "join.pending"

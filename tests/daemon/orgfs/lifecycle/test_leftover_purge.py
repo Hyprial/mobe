@@ -92,7 +92,10 @@ def _assert_refused(runtime, sid, path, reason):
         runtime.purge_space(sid)
     assert refused.value.details["reason"] == reason
     if reason in REFUSAL_MESSAGES:
-        assert refused.value.message == REFUSAL_MESSAGES[reason]
+        expected = REFUSAL_MESSAGES[reason]
+        if reason != "unreadable-acl-binding" and not (path / "space.json").exists():
+            expected += " The file space.json is missing. Put it back and restart the daemon."
+        assert refused.value.message == expected
     assert snapshot(path) == before
     assert not runtime._intent_path(sid).exists()
 
