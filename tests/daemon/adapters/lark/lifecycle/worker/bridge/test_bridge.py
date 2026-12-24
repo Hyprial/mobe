@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import pytest
 import mobe.core.edge.adapters.platform.lark.worker.entry as lark_worker
+from mobe.kernel import ChildChannels
 from mobe.core.edge.adapters.platform.lark.worker import bridge as lark_worker_bridge
 from mobe.core.edge.adapters.platform.lark import ActorTarget, HarnessDelivery
 from mobe.core.edge.adapters.platform.lark.worker.process import LarkWorkerProcess
@@ -461,10 +462,12 @@ def test_a_real_worker_process_dies_with_its_daemon_link(tmp_path: Path) -> None
         ),
         encoding="utf-8",
     )
-    child = subprocess.Popen(
-        [sys.executable, str(script), str(worker_end.fileno())],
-        pass_fds=(worker_end.fileno(),),
-    )
+    with ChildChannels.inherit(worker_end) as (names, descriptors, startupinfo):
+        child = subprocess.Popen(
+            [sys.executable, str(script), *names],
+            pass_fds=descriptors,
+            startupinfo=startupinfo,
+        )
     try:
         worker_end.close()
         time.sleep(0.5)

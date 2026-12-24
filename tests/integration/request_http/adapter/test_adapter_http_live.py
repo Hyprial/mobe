@@ -9,6 +9,7 @@ import urllib.error
 
 import pytest
 
+from tests.daemon.adapters.lark.lifecycle.worker.support import ADOPT_READY_FD
 from tests.integration.request_http.conftest import DaemonProcess, running_http
 
 
@@ -31,6 +32,7 @@ def configured_adapter_http(isolation):
         )
     worker = isolation.root / "adapter-worker.py"
     worker.write_text(
+        ADOPT_READY_FD +
         "import json, os, sys, time\n"
         "from pathlib import Path\n"
         "name = sys.argv[1]\n"

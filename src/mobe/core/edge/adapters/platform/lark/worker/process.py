@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Mapping, Sequence
 
-from mobe.kernel import child_state_environment
+from mobe.kernel import ChildChannels, child_state_environment
 from mobe.kernel import Logger
 from mobe.kernel import (
     LarkGatewayConfig,
@@ -67,12 +67,13 @@ def _wait_readable(ready_fd: int, timeout: float) -> bool:
     number reaches ``FD_SETSIZE`` (1024 on macOS) -- not a slowdown, a hard
     failure, and a long-lived daemon accumulates descriptors past that line
     (observed in the field: a readiness pipe landed on fd 1148).  The default
-    selector uses kqueue/epoll and has no such ceiling.
+    selector uses kqueue/epoll and has no such ceiling.  Windows selectors
+    accept only sockets, so there the pipe is peeked until data or its end.
     """
 
     if timeout <= 0:
         return False
-    with selectors.DefaultSelector() as selector:
+    with ChildChannels.pipe_selector() as selector:
         selector.register(ready_fd, selectors.EVENT_READ)
         return bool(selector.select(timeout))
 
@@ -691,24 +692,27 @@ class LarkWorkerLauncher:
         # be confused with SDK logging on stdout/stderr.
         ready_read, ready_write = os.pipe()
         control_parent, control_child = socket.socketpair()
-        environment[READY_FD_ENV_VAR] = str(ready_write)
-        environment[CONTROL_FD_ENV_VAR] = str(control_child.fileno())
         try:
-            process = subprocess.Popen(
-                [*self.command, gateway.name],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                # stderr joins the drained stdout: a worker that dies before
-                # ready (e.g. "cannot obtain Lark tenant token (10014)") used
-                # to say why to /dev/null, leaving only "failed before
-                # becoming online" (allen-channel, 2026-09-26).
-                stderr=subprocess.STDOUT,
-                text=True,
-                bufsize=1,
-                env=environment,
-                close_fds=True,
-                pass_fds=(ready_write, control_child.fileno()),
-            )
+            with ChildChannels.inherit(ready_write, control_child) as (
+                names, descriptors, startupinfo,
+            ):
+                environment[READY_FD_ENV_VAR], environment[CONTROL_FD_ENV_VAR] = names
+                process = subprocess.Popen(
+                    [*self.command, gateway.name],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    # stderr joins the drained stdout: a worker that dies before
+                    # ready (e.g. "cannot obtain Lark tenant token (10014)") used
+                    # to say why to /dev/null, leaving only "failed before
+                    # becoming online" (allen-channel, 2026-09-26).
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    bufsize=1,
+                    env=environment,
+                    close_fds=True,
+                    pass_fds=descriptors,
+                    startupinfo=startupinfo,
+                )
         except BaseException:
             os.close(ready_read)
             os.close(ready_write)

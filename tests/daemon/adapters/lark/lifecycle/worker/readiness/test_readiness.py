@@ -11,8 +11,10 @@ from __future__ import annotations
 import json
 import os
 import select
+import signal
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 import pytest
 from mobe.core.edge.adapters.platform.lark.contracts.errors import AdapterStartError
@@ -485,3 +487,40 @@ def test_ready_is_logged_before_start_returns_even_when_the_write_is_slow(
         for event in events
         if event in {"adapter.started", "adapter.ready", "adapter.stopped"}
     ] == ["adapter.started", "adapter.ready", "adapter.stopped"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="requires Windows handle inheritance")
+def test_a_process_the_worker_starts_does_not_hold_the_ready_channel(
+    tmp_path: Path, actor_host,
+) -> None:
+    script = _write(
+        tmp_path,
+        """
+        import msvcrt, os, subprocess, sys
+        from pathlib import Path
+
+        os.environ["MOBE_LARK_READY_FD"]
+        for descriptor in (1, 2):
+            os.set_handle_inheritable(msvcrt.get_osfhandle(descriptor), False)
+        sleeper = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=False,
+        )
+        Path(__file__).with_suffix(".pid").write_text(str(sleeper.pid))
+        raise SystemExit(3)
+        """,
+    )
+    launcher = _launcher(tmp_path, script, startup_timeout=45.0, actor_host=actor_host)
+    started = time.monotonic()
+    try:
+        with pytest.raises(AdapterStartError, match="failed before becoming online"):
+            launcher.start(_gateway())
+        assert time.monotonic() - started < 30.0
+    finally:
+        sleeper = script.with_suffix(".pid")
+        if sleeper.exists():
+            with suppress(OSError):
+                os.kill(int(sleeper.read_text()), signal.SIGTERM)
