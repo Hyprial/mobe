@@ -10,6 +10,9 @@
 # - Only an arriving message starts a program that ended. Unread messages alone never do, so a program that fails at
 #   its start is not started again and again.
 # - Starts wait for each other at the width the daemon already uses, because a start beyond its queue is refused.
+# - A typed line is no proof that the message was read: the tools may be missing in that turn, or the model may fail.
+#   When a turn ends and the message is still open, the line is typed again, at most _MORE_LINES times until another
+#   message arrives. "Open" includes read but not answered, so an Agent that keeps a request open sees the line again too.
 # - The line has no character that a shell would act on.
 """One notice per member when a message has arrived."""
 
@@ -23,6 +26,7 @@ NOTICE = (
     "and call harness_ack for each message that needs no reply."
 )
 _LATER_SECONDS = 6.0
+_MORE_LINES = 2
 _REPORTED = (AgentActivity.IDLE, AgentActivity.WORKING, AgentActivity.ERROR)
 
 
@@ -42,6 +46,8 @@ class AgentNotices:
         self._busy = set()
         self._again = set()
         self._delayed = set()
+        self._lines = {}
+        self._worked = set()
         self._starts = BoundedSemaphore(START_ADMISSION_WIDTH_DEFAULT)
 
     def attach(self, address, terminal):
@@ -60,9 +66,11 @@ class AgentNotices:
                 del self._members[address]
                 self._owed.discard(address)
                 self._delayed.discard(address)
+                self._lines.pop(address, None)
 
     def arrived(self, address):
         with self._lock:
+            self._lines.pop(address, None)
             if address in self._members:
                 self._owed.add(address)
             self._work(address)
@@ -73,8 +81,25 @@ class AgentNotices:
             if state.activity in _REPORTED:
                 for address in self._owed.intersection(addresses):
                     self._work(address)
+            ended = ()
+            if state.activity is AgentActivity.WORKING:
+                self._worked.update(addresses)
+            elif state.activity in _REPORTED:
+                ended = [address for address in self._worked.intersection(addresses)
+                         if 0 < self._lines.get(address, 0) <= _MORE_LINES]
+                self._worked.difference_update(addresses)
+        for address in ended:
+            if self._pending(address):
+                self._again_after_a_turn(address, terminal_key=key)
         for address in addresses:
             self._changed(address)
+
+    def _again_after_a_turn(self, address, *, terminal_key):
+        with self._lock:
+            terminal = self._members.get(address)
+            if terminal is not None and terminal.key == terminal_key and self._lines.get(address):
+                self._owed.add(address)
+                self._work(address)
 
     def _later(self, address):
         with self._lock:
@@ -110,7 +135,11 @@ class AgentNotices:
         try:
             if self._terminals.state(key).activity not in _REPORTED:
                 return False
+            with self._lock:
+                self._worked.discard(address)
             self._terminals.notice(key, NOTICE)
+            with self._lock:
+                self._lines[address] = self._lines.get(address, 0) + 1
         except AgentBlocked:
             return False
         except AgentNotReady:
