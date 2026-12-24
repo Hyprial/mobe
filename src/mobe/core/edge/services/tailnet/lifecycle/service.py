@@ -377,6 +377,17 @@ class TailnetService:
             deadline=deadline,
         )
 
+    def read_signed_roster(self, target: Binding, deadline: float) -> tuple[str | None, tuple[bytes, ...]]:
+        """The signing key this device's list trusts and its rows, as the sidecar keeps them."""
+        return read_signed_roster(self._rpc, target.tailnet_id, deadline)
+
+    def put_signed_roster(
+        self, target: Binding, deadline: float, *,
+        signer: str | None = None, rows: Sequence[tuple[bytes, bytes]] = (),
+    ) -> None:
+        """Take part in the exchange; with ``signer``, also as the device that signs the rows."""
+        put_signed_roster(self._rpc, target.tailnet_id, deadline, signer=signer, rows=rows)
+
     def retry_degraded_redemption(
         self,
         *,

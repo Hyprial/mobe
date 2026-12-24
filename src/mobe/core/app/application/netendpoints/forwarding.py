@@ -515,6 +515,9 @@ class _ForwardingOpsMixin(ForwardingRedialMixin):
         offer_tick = getattr(self, "_offer_service_admission_tick", None)
         if callable(offer_tick):
             offer_tick()
+        signed_roster = getattr(self, "_signed_roster", None)
+        if signed_roster is not None:
+            signed_roster.run()
 
     def _reconcile_forwarding_endpoints(self) -> None:
         backend = self._forwarding_backend()

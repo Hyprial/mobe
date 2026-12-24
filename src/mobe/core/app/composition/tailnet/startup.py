@@ -17,8 +17,21 @@ from mobe.core.runtime.ports import AllLocal, PreparedSpaceImport, TailnetError
 from mobe.identity import org_from_space_name
 
 
-def build_tailnet_service(app: Any) -> TailnetService:
+def open_signed_roster(app: Any) -> None:
+    """Let org maintenance keep the signed device list (#2699). Only tests call this yet."""
+    from functools import partial
+
+    from mobe.core.app.application.netendpoints.reconciliation.roster_issue import SignedRosters
+    from mobe.core.app.composition.cell_delivery.owner import sign_roster_rows
+
+    app._signed_roster = SignedRosters(app, sign=partial(sign_roster_rows, app))
+
+
+def build_tailnet_service(app: Any, *, signed_roster: bool = False) -> TailnetService:
     """Bind independent device operations and mesh to this home's live supervisor."""
+    if signed_roster:
+        open_signed_roster(app)
+
     def supervisor():
         return getattr(app, "_forwarding_supervisor", None)
 
