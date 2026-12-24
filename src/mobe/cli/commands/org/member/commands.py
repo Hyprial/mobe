@@ -50,7 +50,6 @@ from mobe.cli.commands.org.member.render import (
     request_progress,
 )
 from mobe.cli.output import CliResult, notice
-from mobe.core.app.invites.join import request_join
 from mobe.error import codes
 
 sleep = time.sleep
@@ -198,6 +197,8 @@ def _org_join_via_ipc(
     services = get_services()
 
     def operation() -> JsonObject:
+        from mobe.core.app.invites.join import request_join
+
         services = get_services()
         base_announce = announce or join_progress(json_output=json_output)
 
