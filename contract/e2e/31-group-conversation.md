@@ -26,8 +26,8 @@ except when that author is human, the replier itself, or no longer a member;
   root, with its own `MOBE_HOME`, `HARNESS_STATE_DIR`, socket and loopback
   ports, `MOBE_NETWORK_ISOLATED=1`. The runner refuses a home equal to
   `$HOME/.mobe` and never touches the production daemon.
-- Agents A, B and C are daemon-started headless members: `agent start codex
-  --headless` launches the deterministic fake Codex app server
+- Agents A, B and C are daemon-started members: `agent start codex
+  --json` launches the deterministic fake Codex app server
   (`tests/fixtures/harnesses/fake_codex_app_server.py`, `member-commands` mode)
   through a recording wrapper on the daemon's `PATH`. The daemon mints each
   member's session. The fixture signals receipt of the exact inbox row in
@@ -58,7 +58,7 @@ except when that author is human, the replier itself, or no longer a member;
   (`kind:user`, `self`) and A, B (`kind:agent`); `message group list` lists the
   group. An `IPC_TIMEOUT` answer is a FAIL even when the group lands later; the
   runner then continues with the group it finds by title.
-- **GC-00b sessions**: `agent start codex --name <X> --cwd <X>-cwd --headless`
+- **GC-00b sessions**: `agent start codex --name <X> --cwd <X>-cwd --json`
   for each agent; the runner takes the pair the daemon minted for each member
   from the wrapper's record (after GC-01, as before).
 - **GC-02 owner send**: `message send --from user:<owner> --conversation <g>
@@ -118,7 +118,7 @@ except when that author is human, the replier itself, or no longer a member;
   reply to M4 in that order; the system entries are created, A added, B added,
   C added, B removed.
 - **GC-11 harness turn (opt-in, `--harness pi`)**: two agents P1, P2 configured
-  as the loopback gate configures its Pi agent, started `--headless`; a group of
+  as the loopback gate configures its Pi agent, started with `--json`; a group of
   the owner, P1 and P2; one owner message with `--mention P1 --mention P2`.
   Within 120 s history holds a reply to it from each of P1 and P2 (the mock
   model calls `harness_read` then `harness_reply`): exactly one entry per

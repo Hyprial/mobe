@@ -235,7 +235,7 @@ def build_checks(runner: Runner, include_live: bool) -> list[Check]:
         for harness, effort in (("codex", "bogus"), ("claude", "ultra"), ("pi", "high")):
             result = runner.invoke(
                 "agent", "start", harness, "--name", "effort-contract",
-                "--effort", effort, "--headless", "--json", isolated=True,
+                "--effort", effort, "--json", isolated=True,
                 exits=(1,),
             )
             require(result.get("ok") is False, "invalid effort must fail")

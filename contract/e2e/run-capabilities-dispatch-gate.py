@@ -110,7 +110,7 @@ def main() -> int:
 
             # Acceptance 1: public headless startup followed by public agent list.
             started = daemon.command(
-                "agent", "start", "pi", "--name", HEADLESS, "--headless",
+                "agent", "start", "pi", "--name", HEADLESS,
                 "--provider", MODEL_PROVIDER, "--model", MODEL, "--json", "--", "--approve",
                 timeout=90,
             )

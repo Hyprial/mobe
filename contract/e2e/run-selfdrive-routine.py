@@ -81,7 +81,7 @@ def personality(daemon):
 def start_member(daemon, name, workspace):
     member = daemon.command(
         "agent", "start", "codex", "--name", name, "--cwd", str(workspace),
-        "--headless", "--json",
+        "--json",
     )
     assert member.get("ok") and member.get("running") is True, member
 

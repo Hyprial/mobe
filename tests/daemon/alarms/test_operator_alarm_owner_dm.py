@@ -592,7 +592,7 @@ def test_restart_command_selects_the_named_member(tmp_path: Path) -> None:
     command = message.split("确认原因后执行 ", 1)[1].removesuffix("。")
     assert shlex.split(command) == [
         "mobe", "agent", "start", "pi", "--name", "desk", "--member", "copy editor",
-        "--cwd", spec.cwd, "--headless", "--resume", "original",
+        "--cwd", spec.cwd, "--resume", "original",
     ]
     assert "desk 的成员 copy editor 已失败" in message
 
@@ -628,7 +628,7 @@ def test_a_known_harness_failure_names_its_restart_command(tmp_path: Path) -> No
     assert message.endswith(
         "处理：确认原因后执行 mobe agent start codex --name 'worker seven' "
         "--nickname 'operator'\"'\"'s worker' --cwd "
-        f"'{tmp_path / 'working directory'}' --headless "
+        f"'{tmp_path / 'working directory'}' "
         "--provider 'openai compatible' --model 'model'\"'\"'s name' "
         "--resume 'session ref' -- "
         "--dangerously-bypass-approvals-and-sandbox 'prompt with spaces'。"

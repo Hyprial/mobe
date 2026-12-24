@@ -6,7 +6,7 @@
 #   SENDER_NOT_AUTHENTICATED, so the pair is the agent's identity here, not a
 #   shortcut.
 # - S8b (2026-12-07, t1rd ruling A applied to the remaining runners): the pair
-#   is the one the daemon minted when ``agent start codex --headless``
+#   is the one the daemon minted when ``agent start codex``
 #   launched the member, not one registered through the retired
 #   ``session.register`` and kept alive by a heartbeat thread.  The harness is
 #   a deterministic fake codex. Keep the member turn open through the CLI

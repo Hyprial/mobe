@@ -6,7 +6,7 @@ Use `run-selfdrive-routine.py` with Taskwarrior installed. The runner owns an
 isolated TASKDATA, TASKRC, home, daemon and coordinator.
 The coordinator is explicitly created, and its official `a.<id>` URI is read
 from the creation receipt. It is then started with `agent start codex
---headless` on the deterministic fake codex in plain `complete` mode: turns end
+--json` on the deterministic fake codex in plain `complete` mode: turns end
 and no flag is touched. The runner acts with the worker session the daemon
 minted, and after the planned daemon restart it uses the session minted for the
 resumed worker. The retired registration and heartbeat entries are not used.

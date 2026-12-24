@@ -39,7 +39,7 @@ LEFTOVER_WAIT = 15.0
 
 BASE = (
     ("GC-01", "cli:message group create/show/list", ("GC-00",), steps.gc01_create),
-    ("GC-00b", "fixture: agent start codex --headless; daemon-minted sessions", ("GC-00",),
+    ("GC-00b", "fixture: agent start codex; daemon-minted sessions", ("GC-00",),
      steps.sessions),
     ("GC-02", "cli:owner message send --conversation; durable inbox rows", ("GC-00b", "group"),
      steps.gc02_owner_send),

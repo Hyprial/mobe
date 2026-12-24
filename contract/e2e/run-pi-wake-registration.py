@@ -727,7 +727,6 @@ def main() -> int:
                 actor,
                 "--cwd",
                 str(root / "work"),
-                "--headless",
                 "--json",
                 "--",
                 "--provider",

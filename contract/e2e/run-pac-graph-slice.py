@@ -347,7 +347,7 @@ def start_member(daemon: IsolatedDaemon, name: str) -> None:
                           "--cwd", str(workspace), "--json").get("ok")
     started = daemon.command(
         "agent", "start", "codex", "--name", name, "--cwd", str(workspace),
-        "--headless", "--json",
+        "--json",
     )
     assert started.get("ok") and started.get("running") is True, started
 

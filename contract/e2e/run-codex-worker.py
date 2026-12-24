@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """E2E-012: codex app-server worker launch, roundtrip, and recover.
 
-The dedicated Codex gate over the daemon-mediated path: `mobe agent start codex
---headless` (managed app-server), exact schema-v1 desired state, a correlated
+The dedicated Codex gate over the daemon-mediated path: `mobe agent start
+codex`, exact schema-v1 desired state, a correlated
 Harness roundtrip, and daemon-restart recovery with a fresh child PID.  The
 thread-identity assertion is capability-driven: native SESSION_LIFECYCLE
 requires desired state to persist the pre-restart thread and the restarted
@@ -278,7 +278,7 @@ def desired_codex(root: Path, cwd: Path, args: tuple[str, ...]) -> None:
         "name": WORKER_NAME,
         "nickname": WORKER_NICKNAME,
         "cwd": str(cwd.resolve()),
-        "headless": True,
+        "headless": False,
         "ownership": "managed",
         "args": list(args),
         "modelProvider": DEEPSEEK_PROVIDER,
@@ -321,7 +321,6 @@ def codex_session_resume_supported() -> bool:
 
     entry = support(
         "codex",
-        headless=True,
         capability=Capability.SESSION_LIFECYCLE,
     )
     return entry is not None and entry.level is SupportLevel.NATIVE
@@ -589,7 +588,6 @@ def main() -> int:
                 WORKER_NICKNAME,
                 "--cwd",
                 str(root),
-                "--headless",
                 *selection_args(),
                 "--json",
                 "--",

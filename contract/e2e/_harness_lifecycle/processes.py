@@ -384,7 +384,7 @@ def assert_desired_exact(_entry: dict[str, Any], /, root, *, harness, name, nick
         "name": name,
         "nickname": nickname,
         "cwd": str(cwd.resolve()),
-        "headless": True,
+        "headless": False,
         "ownership": "managed",
         "args": list(args),
         "modelProvider": _entry['DEEPSEEK_PROVIDER'],

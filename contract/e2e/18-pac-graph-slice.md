@@ -9,7 +9,7 @@
 
 1. `mobe init`（隔离根）+ `mobe agent create` 建 7 个 owner：feat-bot / pm-helper /
    pm / dev-help / dev / deploy-help / deploy；从 `agent list` 读取各自的正式 `a.<id>` URI，
-   不再用名字构造地址。每个 owner 再以 `mobe agent start codex --headless` 由 daemon 启动，
+   不再用名字构造地址。每个 owner 再以 `mobe agent start codex --json` 由 daemon 启动，
    harness 是确定性 fake codex 的 `complete` 模式（只结束 turn，不代为 complete/reset）；
    PATH 上的包装记下 daemon 为该成员签发的 `MOBE_WORKER_ACTOR` / `MOBE_WORKER_SESSION_REF`。
    不再使用已退役的 `session.register` / `session.heartbeat`。
