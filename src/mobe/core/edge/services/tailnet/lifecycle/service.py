@@ -50,7 +50,7 @@ from mobe.core.runtime.ports import (
 )
 
 from ..receipts import plan_startup_imports, replay_startup_receipts
-from ..sidecar import DeviceKeyReader, NetworkIdentity, SidecarRpc
+from ..sidecar import DeviceKeyReader, NetworkIdentity, SidecarRpc, put_signed_roster, read_signed_roster
 from .bind import bind as bind_scope_impl
 from .create import create_tailnet
 from .departure import (

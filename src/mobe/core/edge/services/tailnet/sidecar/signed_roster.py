@@ -15,8 +15,6 @@ from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 
 from .rpc import SidecarRpc
 
-_BATCH_BYTES = 512 << 10
-
 
 def _invalid(message: str) -> ForwardingSidecarError:
     return ForwardingSidecarError(message, code="INVALID_STATUS")
@@ -48,20 +46,14 @@ def put_signed_roster(
     rpc: SidecarRpc, tailnet_id: str, deadline: float, *,
     signer: str | None, rows: Sequence[tuple[bytes, bytes]],
 ) -> None:
-    batches: list[list[dict[str, str]]] = [[]]
-    size = 0
-    for raw, signature in rows:
-        if batches[-1] and size + len(raw) > _BATCH_BYTES:
-            batches.append([])
-            size = 0
-        size += len(raw)
-        batches[-1].append({"raw": base64.b64encode(raw).decode(), "signature": base64.b64encode(signature).decode()})
-    for batch in batches:
-        params: dict[str, Any] = {"tailnetId": tailnet_id, "rows": batch}
-        if signer is not None:
-            params["signer"] = signer
-        if rpc.request("signed-roster-put", params, deadline=deadline).get("refused") != []:
-            raise _invalid("The sidecar refused a row of the signed device list.")
+    params: dict[str, Any] = {"tailnetId": tailnet_id, "rows": [
+        {"raw": base64.b64encode(raw).decode(), "signature": base64.b64encode(signature).decode()}
+        for raw, signature in rows
+    ]}
+    if signer is not None:
+        params["signer"] = signer
+    if rpc.request("signed-roster-put", params, deadline=deadline).get("refused") != []:
+        raise _invalid("The sidecar refused a row of the signed device list.")
 
 
 __all__ = ["put_signed_roster", "read_signed_roster"]
