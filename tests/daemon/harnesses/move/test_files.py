@@ -148,3 +148,12 @@ def test_inner_folders_names_each_real_folder_of_the_home_once(homes):
 def test_the_longest_moved_folder_decides_the_new_path():
     cell = MovingCell(Path("/new"), (), moved=(("/old", "/new"), ("/old/work", "/work")))
     assert [cell.new_path(path) for path in ("/old/a", "/old/work/b", "/older", "relative")] == ["/new/a", "/work/b", None, None]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes; Windows uses ACLs")
+def test_every_folder_on_the_way_to_a_file_is_private(homes):
+    source, target = homes
+    write(source, "state/config/deeper/file")
+    write_entries(target, [read_entry(source / "state/config/deeper/file", "state/config/deeper/file")])
+    assert {path.name: path.stat().st_mode & 0o777 for path in target.rglob("*") if path.is_dir()} == {
+        "state": 0o700, "config": 0o700, "deeper": 0o700}
