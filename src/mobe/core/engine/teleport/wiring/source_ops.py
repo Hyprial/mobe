@@ -14,24 +14,29 @@
 # - When ``TERMINAL_AGENT_TELEPORT_ENABLED`` is on, ``resolve_source_target``
 #   tags non-headless rows as ``ENTRYPOINT_TERMINAL``, ``desired_spec`` admits
 #   claude/codex/pi terminal rows (``agy`` remains refused), and ``quiesce``
-#   stops any remaining member terminal roles cleanly and waits within a
-#   bounded window until both the terminal observation is gone and every
-#   observed member program PID has exited before reporting quiescent.
+#   stops any remaining member terminal roles cleanly and fails closed unless
+#   this teleport observed the member's terminals from ``hc`` core and proved
+#   every observed live program exited by OS PID and non-empty birth identity
+#   (any probe error other than ``ProcessLookupError`` or any missing birth
+#   identity is treated as not ended; an unreachable ``hc`` core never counts
+#   as gone unless this teleport already observed the member's terminals and
+#   every observed program ended by PID and birth identity, because stored
+#   ``status == "stopped"`` rows are written before or without proving OS PID
+#   and birth-identity exit).  On refusal, ``restart`` restores an already
+#   ``stopped`` terminal row via ``desired_state.upsert_harness`` without
+#   starting a live terminal so the source remains resumable and usable.
 """Source-side host operations of an agent teleport."""
 
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
-from pathlib import Path
+from dataclasses import dataclass, field
 from typing import Any
 
 import mobe.core.engine.teleport as _teleport_switch
 from mobe.core.runtime.ports.interface import MemberTerminalKey, TerminalEvidence
 from mobe.kernel import (
     HarnessLaunchSpec,
-    connect_local_ipc,
-    hc_core_socket_path,
     probe_process,
     process_birth_identity,
     process_exited_unreaped,
@@ -144,63 +149,94 @@ def desired_spec(app: Any, name: str, harness: str | None) -> HarnessLaunchSpec:
     return spec
 
 
-def _socket_alive(path: Path) -> bool:
-    try:
-        stream = connect_local_ipc(path, 1.0)
-    except (OSError, TimeoutError):
-        return False
-    try:
-        stream.close()
-    except OSError:
-        pass
-    return True
+@dataclass
+class _TerminalQuiesceState:
+    saw_snapshot: bool = False
+    confirmed_empty: bool = False
+    unverifiable: bool = False
+    unverified_refs: set[str] = field(default_factory=set)
+    tracked_pids: dict[int, str | None] = field(default_factory=dict)
 
 
-def _active_terminal_supervisor(app: Any) -> Any | None:
+def _terminal_supervisor(app: Any) -> Any | None:
     supervisor = getattr(app, "_member_terminal_supervisor", None)
     if supervisor is not None:
         return supervisor
-    mobe_home = getattr(app, "mobe_home", None)
-    if mobe_home is None or not _socket_alive(hc_core_socket_path(Path(mobe_home))):
-        return None
     connector = getattr(app, "_member_terminal_connector", None)
     supervisor_for = getattr(connector, "supervisor_for", None)
     if callable(supervisor_for):
-        return supervisor_for(app)
+        try:
+            return supervisor_for(app)
+        except Exception:
+            return None
     return None
 
 
-def _supervisor_reachable(supervisor: Any) -> bool:
-    if hasattr(supervisor, "_socket"):
-        return _socket_alive(Path(supervisor._socket))
-    return bool(getattr(supervisor, "running", True))
+def _snapshot_member_roles(
+    supervisor: Any | None,
+    keys: tuple[MemberTerminalKey, ...] | None,
+) -> tuple[Any, ...] | None:
+    if supervisor is None or keys is None:
+        return None
+    if getattr(supervisor, "running", True) is False:
+        return None
+    try:
+        return supervisor.member_roles_snapshot(keys)
+    except Exception:
+        return None
 
 
 def _program_ended(pid: int, birth_marker: str | None) -> bool:
+    if type(pid) is not int or pid <= 0:
+        return False
+    if not isinstance(birth_marker, str) or not birth_marker.strip():
+        return False
     try:
         probe_process(pid)
     except ProcessLookupError:
         return True
-    except PermissionError:
-        pass
     except OSError:
-        return True
-    if process_exited_unreaped(pid):
-        return True
-    if birth_marker is not None:
+        return False
+    try:
         current_birth = process_birth_identity(pid)
-        if current_birth is not None and current_birth != birth_marker:
-            return True
-    return False
+    except OSError:
+        return False
+    if not isinstance(current_birth, str) or not current_birth.strip():
+        return False
+    if current_birth != birth_marker:
+        return True
+    try:
+        return bool(process_exited_unreaped(pid, birth_marker))
+    except OSError:
+        return False
 
 
-def _record_pids(
-    rows: tuple[Any, ...] | None, tracked: dict[int, str | None]
-) -> None:
-    for row in rows or ():
-        pid = getattr(row, "process_pid", None)
-        if isinstance(pid, int) and pid > 0 and pid not in tracked:
-            tracked[pid] = process_birth_identity(pid)
+def _observe_rows(rows: tuple[Any, ...], state: _TerminalQuiesceState) -> None:
+    state.saw_snapshot = True
+    present_refs = {str(getattr(row, "ref", "")) for row in rows}
+    state.unverified_refs.intersection_update(present_refs)
+    if not rows:
+        state.confirmed_empty = True
+        return
+    state.confirmed_empty = False
+    for row in rows:
+        ref = str(getattr(row, "ref", ""))
+        evidence = getattr(row, "evidence", TerminalEvidence.UNKNOWN)
+        if evidence is TerminalEvidence.LIVE:
+            state.unverified_refs.discard(ref)
+            pid = getattr(row, "process_pid", None)
+            if type(pid) is not int or pid <= 0:
+                state.unverifiable = True
+            elif pid not in state.tracked_pids:
+                try:
+                    marker = process_birth_identity(pid)
+                except OSError:
+                    marker = None
+                state.tracked_pids[pid] = marker
+        elif evidence is TerminalEvidence.PROGRAM_ENDED:
+            state.unverified_refs.discard(ref)
+        else:
+            state.unverified_refs.add(ref)
 
 
 def _member_keys(
@@ -222,31 +258,45 @@ def _member_keys(
 def _quiesce_terminal_member(
     app: Any,
     spec: HarnessLaunchSpec,
-    tracked_pids: dict[int, str | None],
+    state: _TerminalQuiesceState,
 ) -> bool:
-    supervisor = _active_terminal_supervisor(app)
+    supervisor = _terminal_supervisor(app)
     keys = _member_keys(app, spec) if supervisor is not None else None
-    if supervisor is not None and keys is None:
+    if supervisor is None or keys is None:
         return False
     deadline = time.monotonic() + TERMINAL_QUIESCE_SECONDS
     while True:
-        terminals_gone = True
-        if supervisor is not None and keys is not None and _supervisor_reachable(supervisor):
-            rows = supervisor.member_roles_snapshot(keys)
-            if rows is None:
-                terminals_gone = not _supervisor_reachable(supervisor)
-            elif rows:
-                terminals_gone = False
-                _record_pids(rows, tracked_pids)
-                if not any(row.evidence is TerminalEvidence.UNKNOWN for row in rows):
-                    for row in rows:
-                        if row.evidence is not TerminalEvidence.ABSENT:
+        rows = _snapshot_member_roles(supervisor, keys)
+        if rows is None:
+            terminals_gone = state.confirmed_empty or (
+                state.saw_snapshot
+                and not state.unverifiable
+                and not state.unverified_refs
+            )
+        else:
+            _observe_rows(rows, state)
+            terminals_gone = not rows
+            if rows and not any(
+                row.evidence is TerminalEvidence.UNKNOWN for row in rows
+            ):
+                for row in rows:
+                    if row.evidence is not TerminalEvidence.ABSENT:
+                        try:
                             supervisor.stop_member_terminal(
                                 row,
-                                ended_only=row.evidence is TerminalEvidence.PROGRAM_ENDED,
+                                ended_only=row.evidence
+                                is TerminalEvidence.PROGRAM_ENDED,
                             )
-        if terminals_gone and all(
-            _program_ended(pid, marker) for pid, marker in tracked_pids.items()
+                        except Exception:
+                            break
+        if (
+            not state.unverifiable
+            and not state.unverified_refs
+            and terminals_gone
+            and all(
+                _program_ended(pid, marker)
+                for pid, marker in state.tracked_pids.items()
+            )
         ):
             return True
         if time.monotonic() >= deadline:
@@ -260,14 +310,15 @@ def quiesce(app: Any, name: str, harness: str | None, operation_id: str) -> tupl
     from mobe.core.app.lifecycle.primitives import quiesce_agent
     from mobe.core.app.lifecycle_manager import LifecycleOperation
 
-    tracked_pids: dict[int, str | None] = {}
+    state = _TerminalQuiesceState()
 
     def stop(spec: HarnessLaunchSpec) -> None:
         if not spec.headless:
-            supervisor = _active_terminal_supervisor(app)
+            supervisor = _terminal_supervisor(app)
             keys = _member_keys(app, spec) if supervisor is not None else None
-            if supervisor is not None and keys is not None and _supervisor_reachable(supervisor):
-                _record_pids(supervisor.member_roles_snapshot(keys), tracked_pids)
+            rows = _snapshot_member_roles(supervisor, keys)
+            if rows is not None:
+                _observe_rows(rows, state)
         app._run_lifecycle_operation(
             LifecycleOperation.deactivate(operation_id, app._lifecycle_spec(spec))
         )
@@ -275,7 +326,7 @@ def quiesce(app: Any, name: str, harness: str | None, operation_id: str) -> tupl
     def prove(spec: HarnessLaunchSpec) -> dict[str, bool]:
         if spec.headless:
             return {"quiescent": True}
-        return {"quiescent": _quiesce_terminal_member(app, spec, tracked_pids)}
+        return {"quiescent": _quiesce_terminal_member(app, spec, state)}
 
     quiescence = quiesce_agent(
         resolve_spec=lambda: desired_spec(app, name, harness),
@@ -292,7 +343,11 @@ def restart(app: Any, spec_json: Any, operation_id: str) -> None:
     from mobe.core.app.lifecycle_manager import LifecycleOperation
 
     spec = HarnessLaunchSpec.from_json(spec_json, "spec")
-    if not spec.headless and spec.status == "stopped":
+    if (
+        _teleport_switch.terminal_agent_teleport_enabled()
+        and not spec.headless
+        and spec.status == "stopped"
+    ):
         app.desired_state.upsert_harness(spec)
         return
     app._run_lifecycle_operation(
