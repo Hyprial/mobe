@@ -78,4 +78,5 @@ def test_unresolved_start_is_starting(composed):
     finally:
         release.set()
         assert app._lifecycle_manager.wait(operation.operation_id, 20).state is LifecycleState.COMPLETED
+        assert app._cell_run_state_rows()[spec.actor]['state'] != 'starting'
     wait_until(lambda: app._lifecycle_manager.read_run_operations() == ())
