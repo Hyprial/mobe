@@ -547,12 +547,9 @@ impl Session for ZenohSession {
         {
             return Err(TransportError::Timeout);
         }
-        if !self
+        let _ = self
             .callback_lanes
-            .shutdown(end.saturating_duration_since(Instant::now()))
-        {
-            return Err(TransportError::Timeout);
-        }
+            .shutdown(end.saturating_duration_since(Instant::now()));
         Ok(())
     }
 
@@ -566,6 +563,10 @@ impl Session for ZenohSession {
 
     fn query_status(&self) -> Vec<(usize, usize)> {
         self.query_pool.status()
+    }
+
+    fn callback_workers_still_running(&self) -> Vec<String> {
+        self.callback_lanes.still_running()
     }
 
     fn event_count(&self, event: crate::TransportEvent) -> usize {

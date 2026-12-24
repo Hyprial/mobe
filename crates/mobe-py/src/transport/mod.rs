@@ -498,6 +498,11 @@ impl Transport {
         let transport = Arc::clone(&self.inner);
         py.detach(move || transport.close(deadline.map(bounded_wait)))
             .map_err(to_py_err)?;
+        for name in self.inner.take_callback_workers_still_running() {
+            let _ = transport_logger(py).and_then(|logger| {
+                logger.call_method1("warning", ("zenoh.thread.still_running name=%s", name))
+            });
+        }
         if self.inner.take_diagnostics_still_running()
             && self.sink_phase.load(Ordering::Acquire) != SINK_LOGGER
         {
@@ -834,7 +839,12 @@ fn log_diagnostic(py: Python<'_>, name: &str, fields: &Bound<'_, PyDict>) {
             .get_item(key)
             .ok()
             .flatten()
-            .and_then(|value| value.str().ok().map(|text| text.to_string_lossy().into_owned()))
+            .and_then(|value| {
+                value
+                    .str()
+                    .ok()
+                    .map(|text| text.to_string_lossy().into_owned())
+            })
             .unwrap_or_default()
     };
     let Some(message) = diagnostic_message(name, &text) else {

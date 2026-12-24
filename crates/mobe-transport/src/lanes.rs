@@ -51,7 +51,7 @@ impl CallbackLanes {
                 let (sender, receiver) = sync_channel(capacity);
                 (CallbackSender::Bounded(sender), receiver)
             };
-            let thread_name = format!("mobe-transport-callback-{lane}");
+            let thread_name = format!("mobe-zenoh-callback-{lane}");
             let worker = thread::Builder::new()
                 .name(thread_name)
                 .spawn(move || {
@@ -102,7 +102,9 @@ impl CallbackLanes {
         } else {
             return false;
         }
-        let end = Instant::now() + deadline;
+        let now = Instant::now();
+        let end = (now + deadline).min(now + Duration::from_secs(1));
+        let current = thread::current().id();
         loop {
             let mut workers = match self.workers.lock() {
                 Ok(workers) => workers,
@@ -110,7 +112,9 @@ impl CallbackLanes {
             };
             let mut remaining = Vec::with_capacity(workers.len());
             for worker in workers.drain(..) {
-                if worker.is_finished() {
+                if worker.thread().id() == current {
+                    remaining.push(worker);
+                } else if worker.is_finished() {
                     let _ = worker.join();
                 } else {
                     remaining.push(worker);
@@ -120,12 +124,29 @@ impl CallbackLanes {
             if workers.is_empty() {
                 return true;
             }
+            if workers.iter().all(|worker| worker.thread().id() == current) {
+                return false;
+            }
             if Instant::now() >= end {
                 return false;
             }
             drop(workers);
             thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    pub(crate) fn still_running(&self) -> Vec<String> {
+        let current = thread::current().id();
+        self.workers
+            .lock()
+            .map(|workers| {
+                workers
+                    .iter()
+                    .filter(|worker| worker.thread().id() != current && !worker.is_finished())
+                    .filter_map(|worker| worker.thread().name().map(ToOwned::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 }
 

@@ -385,10 +385,7 @@ fn full_subscriber_queue_is_reported_end_to_end() {
     transport.put(key, b"dropped").unwrap();
 
     assert_eq!(transport.callback_overflow_count(), 1);
-    assert_eq!(
-        transport.event_count(TransportEvent::SubscriberOverflow),
-        1
-    );
+    assert_eq!(transport.event_count(TransportEvent::SubscriberOverflow), 1);
     assert_eq!(overflow_rx.recv_timeout(Duration::from_secs(5)), Ok(()));
 
     release_tx.send(()).unwrap();
@@ -438,9 +435,18 @@ fn full_subscriber_queue_is_reported_end_to_end() {
     }
     release_tx.send(()).unwrap();
     for (expected, actual) in [
-        (&b"start"[..], delivered_rx.recv_timeout(Duration::from_secs(5)).unwrap()),
-        (&b"q1"[..], delivered_rx.recv_timeout(Duration::from_secs(5)).unwrap()),
-        (&b"q2"[..], delivered_rx.recv_timeout(Duration::from_secs(5)).unwrap()),
+        (
+            &b"start"[..],
+            delivered_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        ),
+        (
+            &b"q1"[..],
+            delivered_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        ),
+        (
+            &b"q2"[..],
+            delivered_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        ),
     ] {
         assert_eq!(actual.as_slice(), expected);
     }
@@ -526,4 +532,100 @@ fn liveliness_callback_putting_back_during_reconfigure_replay_does_not_deadlock(
     client.close(Some(Duration::from_secs(5))).unwrap();
     listener_b.close(Some(Duration::from_secs(5))).unwrap();
     listener_a.close(Some(Duration::from_secs(5))).unwrap();
+}
+
+struct CloseFromCallback {
+    transport: Weak<Transport>,
+    outcome: SyncSender<TransportResult<()>>,
+}
+
+impl Sink for CloseFromCallback {
+    fn send(&self, _: TransportSample) {
+        let transport = self.transport.upgrade().expect("transport remains alive");
+        let _ = self
+            .outcome
+            .send(transport.close(Some(Duration::from_secs(5))));
+    }
+}
+
+#[test]
+fn a_subscriber_callback_can_close_its_own_transport() {
+    let (listener, endpoint) = tcp_listener();
+    let client = client(endpoint);
+    wait_pair_ready(&listener, &client);
+    let (outcome, closed) = sync_channel(1);
+    let mut registration = listener
+        .subscribe(
+            "mobe/v1/inbox/actor/self-close",
+            Arc::new(CloseFromCallback {
+                transport: Arc::downgrade(&listener),
+                outcome,
+            }),
+            1,
+        )
+        .unwrap();
+
+    client
+        .put("mobe/v1/inbox/actor/self-close", b"close")
+        .unwrap();
+
+    assert_eq!(closed.recv_timeout(Duration::from_secs(6)), Ok(Ok(())));
+    assert_eq!(
+        listener.health().state,
+        mobe_transport::SessionState::Closed
+    );
+    assert_eq!(
+        listener.take_callback_workers_still_running(),
+        Vec::<String>::new()
+    );
+    registration.close();
+    client.close(Some(Duration::from_secs(5))).unwrap();
+}
+
+struct BlockedCallback {
+    entered: SyncSender<()>,
+    release: Mutex<Receiver<()>>,
+}
+
+impl Sink for BlockedCallback {
+    fn send(&self, _: TransportSample) {
+        let _ = self.entered.send(());
+        let _ = self.release.lock().unwrap().recv();
+    }
+}
+
+#[test]
+fn close_waits_one_second_for_a_blocked_subscriber_and_succeeds() {
+    let (listener, endpoint) = tcp_listener();
+    let client = client(endpoint);
+    wait_pair_ready(&listener, &client);
+    let (entered, started) = sync_channel(1);
+    let (release, blocked) = sync_channel(1);
+    let mut registration = listener
+        .subscribe(
+            "mobe/v1/inbox/actor/blocked-close",
+            Arc::new(BlockedCallback {
+                entered,
+                release: Mutex::new(blocked),
+            }),
+            1,
+        )
+        .unwrap();
+    client
+        .put("mobe/v1/inbox/actor/blocked-close", b"block")
+        .unwrap();
+    started.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    let began = Instant::now();
+    let result = listener.close(Some(Duration::from_secs(5)));
+
+    assert_eq!(result, Ok(()));
+    assert!(began.elapsed() < Duration::from_secs(3));
+    assert_eq!(
+        listener.take_callback_workers_still_running(),
+        ["mobe-zenoh-callback-0"]
+    );
+    release.send(()).unwrap();
+    registration.close();
+    client.close(Some(Duration::from_secs(5))).unwrap();
 }

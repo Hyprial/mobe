@@ -13,8 +13,8 @@ mod query;
 pub mod recovery;
 pub mod session;
 
-pub use recovery::EventSink;
 pub use deadline::name_current_thread;
+pub use recovery::EventSink;
 pub use session::{Registration, Session, SessionFactory};
 
 /// Who the owner lock report names as blocking the transport.
@@ -291,7 +291,9 @@ impl Transport {
             return Ok(());
         }
         let end = Instant::now() + deadline.unwrap_or(Duration::from_secs(5));
-        let result = self.owner.close(Some(end.saturating_duration_since(Instant::now())));
+        let result = self
+            .owner
+            .close(Some(end.saturating_duration_since(Instant::now())));
         if result.is_ok() {
             self.closed.store(true, Ordering::Release);
             let drained = self.owner.diagnostics().stop(end);
@@ -307,6 +309,10 @@ impl Transport {
     /// one close logs its slow worker once.
     pub fn take_diagnostics_still_running(&self) -> bool {
         self.diagnostics_still_running.swap(false, Ordering::AcqRel)
+    }
+
+    pub fn take_callback_workers_still_running(&self) -> Vec<String> {
+        self.owner.take_callback_workers_still_running()
     }
 
     pub fn put(&self, key_expr: &str, payload: &[u8]) -> TransportResult<()> {

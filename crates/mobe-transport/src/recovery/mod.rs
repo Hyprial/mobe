@@ -143,6 +143,7 @@ struct Shared {
     closing: Mutex<()>,
     query_changed: Condvar,
     recovery: Arc<RecoveryControl>,
+    callback_workers_still_running: Mutex<Vec<String>>,
 }
 
 #[derive(Clone)]
@@ -233,6 +234,7 @@ impl SessionOwner {
                 closing: Mutex::new(()),
                 query_changed: Condvar::new(),
                 recovery: Arc::new(RecoveryControl::new(clock)),
+                callback_workers_still_running: Mutex::new(Vec::new()),
             }),
         })
     }
@@ -421,11 +423,19 @@ impl SessionOwner {
     }
 
     pub fn query_status(&self) -> Vec<(usize, usize)> {
-        self.shared.inner.lock_poison()
+        self.shared
+            .inner
+            .lock_poison()
             .session
             .as_ref()
             .map(|opened| opened.session.query_status())
             .unwrap_or_default()
+    }
+
+    pub fn take_callback_workers_still_running(&self) -> Vec<String> {
+        std::mem::take(&mut *lock_poison(
+            &self.shared.callback_workers_still_running,
+        ))
     }
 
     pub fn set_before_install_hook(&self, hook: Arc<dyn Fn() + Send + Sync>) {

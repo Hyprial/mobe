@@ -52,6 +52,8 @@ impl SessionOwner {
         if let Some(opened) = opened {
             opened.session.mark_closing("transport-close");
             opened.session.close(Some(budget))?;
+            *lock_poison(&self.shared.callback_workers_still_running) =
+                opened.session.callback_workers_still_running();
             opened.emit_closed(&self.shared.diagnostics, "transport-close");
         }
         let mut inner = self.shared.inner.lock_poison();
@@ -68,11 +70,10 @@ impl SessionOwner {
         inner: TrackedGuard<'a, Inner>,
         deadline: Instant,
     ) -> TransportResult<TrackedGuard<'a, Inner>> {
-        let (inner, _) = inner.wait_timeout_while(
-            &self.shared.query_changed,
-            remaining(deadline)?,
-            |inner| inner.draining_for_reconfigure && inner.state == SessionState::Open,
-        );
+        let (inner, _) =
+            inner.wait_timeout_while(&self.shared.query_changed, remaining(deadline)?, |inner| {
+                inner.draining_for_reconfigure && inner.state == SessionState::Open
+            });
         remaining(deadline)?;
         Ok(inner)
     }

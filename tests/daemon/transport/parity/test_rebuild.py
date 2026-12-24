@@ -28,6 +28,9 @@ Decision record (file header; no inline comments by repository rule):
 
 from __future__ import annotations
 
+import threading
+import time
+
 import pytest
 
 from mobe.core.runtime.ports import KeySpace, TransportClosed, TransportControl
@@ -769,3 +772,71 @@ def test_the_native_reopen_hook_runs_after_the_new_session_is_installed(listener
     listener.reconfigure_connect((free_endpoint(),))
     listener.put(keys.inbox(unique_actor("actor"), "after"), b"")
     assert len(generations) == 1, "the hook ran after it was removed"
+
+
+def test_a_subscriber_callback_may_close_its_own_native_transport(native) -> None:
+    finished = threading.Event()
+    failures: list[BaseException] = []
+
+    def close(_sample) -> None:
+        try:
+            native.close()
+        except BaseException as error:
+            failures.append(error)
+        finally:
+            finished.set()
+
+    native.subscribe("mobe/v1/inbox/actor/message", close, generation=1)
+    native.put("mobe/v1/inbox/actor/message", b"close")
+
+    assert finished.wait(6.0)
+    assert failures == []
+    assert native.session_health()["state"] == "closed"
+
+
+def test_a_blocked_subscriber_costs_native_close_a_second_and_one_warning(
+    native, caplog: pytest.LogCaptureFixture
+) -> None:
+    entered, release = threading.Event(), threading.Event()
+
+    def blocked(_sample) -> None:
+        entered.set()
+        release.wait(15.0)
+
+    native.subscribe("mobe/v1/inbox/actor/message", blocked, generation=1)
+    native.put("mobe/v1/inbox/actor/message", b"block")
+    assert entered.wait(5.0)
+    try:
+        started = time.monotonic()
+        native.close()
+        assert time.monotonic() - started < 3.0
+        warnings = [
+            record
+            for record in caplog.records
+            if record.getMessage().startswith("zenoh.thread.still_running name=mobe-zenoh-callback-")
+        ]
+        assert len(warnings) == 1
+    finally:
+        release.set()
+
+
+def test_a_query_handler_that_closes_its_native_transport_times_out(native) -> None:
+    finished = threading.Event()
+    failures: list[BaseException] = []
+
+    def close(_selector):
+        try:
+            native.close()
+        except BaseException as error:
+            failures.append(error)
+        finally:
+            finished.set()
+        return b"after-close"
+
+    native.declare_queryable("mobe/v1/msg/status/node", close, generation=1)
+    native.get("mobe/v1/msg/status/node", timeout=8.0)
+
+    assert finished.is_set()
+    assert len(failures) == 1
+    assert isinstance(failures[0], TimeoutError)
+    assert str(failures[0]) == "native query effects did not drain"

@@ -93,6 +93,10 @@ pub trait Session: Send + Sync {
         Vec::new()
     }
 
+    fn callback_workers_still_running(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     fn event_count(&self, _event: crate::TransportEvent) -> usize {
         0
     }
