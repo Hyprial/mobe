@@ -386,3 +386,86 @@ func TestAnnounceReceiptAloneDoesNotAdmitDM(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDMRosterLoadsANewerRevisionAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, server, _ := dmPair(t, true, false)
+		server.SetAdmissionDescriptionProvider(func(context.Context, membership.AdmissionRead, membership.Sender) (json.RawMessage, error) {
+			return dmProof(f, true), nil
+		})
+		var dials atomic.Int32
+		client := f.client(t, func(context.Context, membership.Authority) (net.Conn, error) {
+			dials.Add(1)
+			a, b := net.Pipe()
+			go server.ServeControl(b, f.peer)
+			return a, nil
+		})
+		execute := func(m *membership.Manager, op string, params any) json.RawMessage {
+			t.Helper()
+			data, err := m.Execute(t.Context(), membership.Request{V: 8, Op: op, RequestID: op, Params: mustJSONBytes(t, params)})
+			if err != nil {
+				t.Fatalf("%s: %v", op, err)
+			}
+			return data
+		}
+		revision := func(data json.RawMessage) uint64 {
+			t.Helper()
+			var roster struct {
+				Revision uint64 `json:"revision"`
+			}
+			if err := json.Unmarshal(data, &roster); err != nil {
+				t.Fatal(err)
+			}
+			return roster.Revision
+		}
+		execute(client, "membership-init", membership.InitParams{
+			OperationID: "init-client", TailnetID: "root", Authority: f.invite.Authority,
+			Migration: membership.Migration{Source: "new", Completed: true}, Members: []membership.Member{},
+		})
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		go client.Run(ctx)
+		synctest.Wait()
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		execute(client, "dm-roster", membership.AdmissionFetchParams{TailnetID: "root", SpaceID: "root"})
+
+		fetch := membership.FetchParams{TailnetID: "root"}
+		old := revision(execute(server, "roster-fetch", fetch))
+		execute(server, "member-announce", membership.AnnounceParams{
+			OperationID: "authority-moved", TailnetID: "root", Address: f.authority.Address, ClientPublicByServer: map[string]string{},
+		})
+		current := revision(execute(server, "roster-fetch", fetch))
+		if current <= old {
+			t.Fatal("the authority's roster did not move")
+		}
+
+		const readers = 5
+		start, before := time.Now(), dials.Load()
+		results := make(chan error, readers)
+		for range readers {
+			go func() {
+				data, err := client.Execute(t.Context(), dmRequest(t, "root"))
+				var roster membership.DMRoster
+				if err == nil {
+					err = membership.DecodeFields(data, &roster)
+				}
+				if err == nil && roster.TailnetRevision != current {
+					err = context.Canceled
+				}
+				results <- err
+			}()
+		}
+		for range readers {
+			if err := <-results; err != nil {
+				t.Errorf("read after a roster change: %v", err)
+			}
+		}
+		if !time.Now().Equal(start) {
+			t.Error("the read waited for a timer")
+		}
+		if loads := dials.Load() - before - 2*readers; loads > 1 {
+			t.Errorf("%d roster loads for one revision", loads)
+		}
+	})
+}

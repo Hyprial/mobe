@@ -196,7 +196,19 @@ func (m *Manager) dmRosterAccessLocked(tn *Tailnet) error {
 	return fail("MEMBER_REVOKED")
 }
 
+// dmRoster reads the authority's roster. When the authority already has a
+// newer revision, the refresh worker loads it at once and the read runs once
+// more, so a roster change does not refuse messages until the next tick.
 func (m *Manager) dmRoster(ctx context.Context, r Request) (json.RawMessage, error) {
+	data, err := m.readDMRoster(ctx, r)
+	var behind *rosterBehind
+	if !errors.As(err, &behind) || !m.awaitRoster(ctx, behind) {
+		return data, err
+	}
+	return m.readDMRoster(ctx, r)
+}
+
+func (m *Manager) readDMRoster(ctx context.Context, r Request) (json.RawMessage, error) {
 	var params DMRosterParams
 	_ = json.Unmarshal(r.Params, &params)
 	m.mu.Lock()
@@ -240,6 +252,9 @@ func (m *Manager) dmRoster(ctx context.Context, r Request) (json.RawMessage, err
 		return nil, fail("AUTHORITY_UNREACHABLE")
 	}
 	if err := checkDMDevices(tn, out, self.DeviceID); err != nil {
+		if out.TailnetRevision > tn.Revision {
+			err = &rosterBehind{err, tn.TailnetID, pendingRoster{pin, out.TailnetRevision}}
+		}
 		return nil, err
 	}
 	if (out.SigningKeys != nil) != params.SigningKeys {
@@ -541,11 +556,15 @@ func (m *Manager) queueAnnouncedRoster(id string, pin Authority, data json.RawMe
 		!sameIdentity(receipt.Member, m.self) || receipt.Revision <= tn.Revision {
 		return
 	}
+	m.queueRosterLocked(id, pendingRoster{pin, receipt.Revision})
+}
+
+func (m *Manager) queueRosterLocked(id string, hint pendingRoster) {
 	if m.pendingRosters == nil {
 		m.pendingRosters = make(map[string]pendingRoster)
 	}
-	if prev := m.pendingRosters[id]; prev.pin != pin || prev.revision < receipt.Revision {
-		m.pendingRosters[id] = pendingRoster{pin, receipt.Revision}
+	if prev := m.pendingRosters[id]; prev.pin != hint.pin || prev.revision < hint.revision {
+		m.pendingRosters[id] = hint
 		select {
 		case m.rosterWake <- struct{}{}:
 		default:

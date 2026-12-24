@@ -83,6 +83,15 @@ continue to work. An authority that has the parameter answers a remote read with
 proof would have given `BAD_REQUEST`. All other codes stay as they are, and so
 do local reads and reads without the parameter.
 
+## A newer revision at the authority
+
+A member can only verify a roster against its own copy of the same tailnet
+revision. When the authority answers with a newer one, the local sidecar loads
+that roster at once and reads one more time. Readers that meet the same
+revision share one load. If it does not arrive within five seconds the read
+fails with `ROSTER_ROLLBACK`, as before. An older revision from the authority
+is refused without a load.
+
 ## Publication
 
 1. The authority checks the registered sender, both public keys and the
