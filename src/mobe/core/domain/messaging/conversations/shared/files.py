@@ -5,9 +5,9 @@
 #   two never meet.  ``SUFFIX`` is the only place that names it.
 # - The homes of one author are read as a union and written to the lowest id,
 #   the rule of every other record in the owner home.
-# - Only ``put_entry``, ``read_entries``, ``entry_keys``, ``listdir``, ``mkdir``
-#   and ``watch`` of the store are used: there is no way here to write a whole
-#   file, and a new entry never decodes the others.
+# - The store is used through the port ``EntryStore`` (``runtime/ports``): there is
+#   no way here to write a whole file, and a new entry never decodes the others.
+#   ``core/app`` hands the store over with ``Placement``.
 """The conversation files of this device, by conversation and entry key."""
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import threading
 from typing import Any, Protocol
 
 from mobe.core.domain.messaging.conversations.record.contracts import unknown_commit_state
-from mobe.core.runtime.ports import StorageError
+from mobe.core.runtime.ports import EntryChange, EntryStore, StorageError, StoreWatch
 
 ROOT = "conversations"
 SUFFIX = ".conversation"
@@ -26,13 +26,13 @@ SUFFIX = ".conversation"
 class Placement(Protocol):
     """Where the local author's records live (``OwnerHomePlacement``)."""
 
-    def fs(self) -> Any: ...
+    def fs(self) -> EntryStore: ...
 
-    def read_fs(self) -> Any: ...
+    def read_fs(self) -> EntryStore: ...
 
     def authority(self) -> str: ...
 
-    def read_spaces(self, fs: Any, authority: str) -> tuple[str, ...]: ...
+    def read_spaces(self, fs: EntryStore, authority: str) -> tuple[str, ...]: ...
 
     def write_space(self, authority: str) -> str | None: ...
 
@@ -46,9 +46,9 @@ class ConversationFiles:
         self._placement = placement
         self._changed = changed
         self._lock = threading.Lock()
-        self._watches: dict[tuple[int, str], Any] = {}
+        self._watches: dict[tuple[int, str], StoreWatch] = {}
 
-    def _open(self) -> tuple[Any, tuple[str, ...]]:
+    def _open(self) -> tuple[EntryStore, tuple[str, ...]]:
         """The store and the home spaces, each watched from its first use."""
 
         fs = self._placement.read_fs()
@@ -59,7 +59,7 @@ class ConversationFiles:
                     self._watches[id(fs), space] = fs.watch(space, f"{ROOT}/*{SUFFIX}", self._notify)
         return fs, spaces
 
-    def _notify(self, event: Any) -> None:
+    def _notify(self, event: EntryChange) -> None:
         name = event.node.path.removeprefix(f"{ROOT}/").removesuffix(SUFFIX)
         self._changed(name, event.entries)
 
@@ -135,7 +135,7 @@ def _present(read: Callable[[], Any], absent: Any) -> Any:
         raise
 
 
-def _make_root(fs: Any, space: str) -> None:
+def _make_root(fs: EntryStore, space: str) -> None:
     try:
         fs.mkdir(space, ROOT)
     except StorageError as error:

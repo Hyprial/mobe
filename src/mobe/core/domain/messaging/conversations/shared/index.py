@@ -15,6 +15,12 @@
 #   reader has replied to is handled whatever the position says, so an older copy
 #   of this table does not bring it back.  Other messages handled since that copy
 #   come again: rather twice than never.
+# - The position in this table is the only record of what a reader is done with but
+#   has not replied to; the file does not hold it until #2698.  So this table is no
+#   mere cache: when all of it is lost, every such message comes again, old ones
+#   too, and none is left out.  Entries, message numbers and the operations of
+#   ``send``, ``edit`` and ``recall`` are in the file and are read from it again; of
+#   ``mark`` the latest ones are, of ``done`` none.
 # - A position names a row and carries that row's random ``mark``.  A table that
 #   was lost or restored has other marks for new rows, so a position it did not
 #   give out is refused instead of pointing at the wrong entry.

@@ -117,6 +117,19 @@ def test_an_old_index_repeats_only_what_was_not_replied_to(devices) -> None:
     assert take(mac, BOB) == ["only read"]
 
 
+def test_a_lost_index_repeats_what_was_done_without_a_reply_and_misses_nothing(devices) -> None:
+    mac, _ = devices
+    replied = mac.talk.send(ANN, BOB, "replied to", operation="1")
+    mac.talk.send(BOB, ANN, "answer", operation="1", reply_to=replied.id)
+    mac.talk.send(ANN, BOB, "only read", operation="2")
+    assert take(mac, BOB) == ["only read"]
+    mac.talk.send(ANN, BOB, "not read yet", operation="3")
+    assert texts(mac.talk.updates(BOB)) == ["not read yet"]
+    mac.lose_index()
+    assert take(mac, BOB) == ["only read", "not read yet"]
+    assert take(mac, BOB) == []
+
+
 def test_unfinished_work_goes_on_after_a_restart_and_is_not_news(devices) -> None:
     mac, _ = devices
     mac.talk.send(ANN, BOB, "one", operation="1")

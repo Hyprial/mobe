@@ -211,6 +211,13 @@ def opening_calls(source: str) -> list[tuple[str, bool]]:
 
 
 def test_no_product_code_turns_the_switch_on() -> None:
+    """Nothing in the product opens conversation files yet.
+
+    Before this test may change, #2698 must be merged: until then what a reader
+    is done with is only in the arrival table of its device, and losing that
+    table gives every message handled without a reply again.
+    """
+
     import mobe
 
     default = inspect.signature(compose_conversation_recorder).parameters["conversation_files"]
