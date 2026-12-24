@@ -321,7 +321,7 @@ def test_a_join_whose_actor_closed_meanwhile_is_checked_once_and_stands(
 def test_a_last_turn_that_comes_too_late_hides_neither_success_nor_deletion(
     tmp_path, host, monkeypatch, gone, code
 ):
-    release = threading.Event()
+    release, refreshed = threading.Event(), threading.Event()
     departed = []
 
     def join(_link):
@@ -335,8 +335,21 @@ def test_a_last_turn_that_comes_too_late_hides_neither_success_nor_deletion(
         actor_module, "depart_if_deleted", lambda _service, org: departed.append(org)
     )
     actor = _actor(_app(tmp_path), join, host)
+    refresh = actor._refresh_snapshot
+
+    def recorded_refresh(**kwargs):
+        snapshot = refresh(**kwargs)
+        refreshed.set()
+        return snapshot
+
+    actor._refresh_snapshot = recorded_refresh
     try:
         assert answer(lambda: actor.org_join("link")) == code
+        assert not refreshed.is_set(), "the last turn was not late"
+        actor._call_timeout_s = 20.0
+        release.set()
+        assert refreshed.wait(20)
+        actor._dispatch(lambda: None)
         assert checks == [(ORG, SPACE)]
         assert departed == ([ORG] if gone else [])
     finally:
