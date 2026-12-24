@@ -82,7 +82,7 @@ class WindowsOwnedProcessGroup(OwnedProcessGroup):
         self._pid = None
         self._identity = None
         self._observed = False
-        self._stop_requested = False
+        self.stop_requested = False
         self._spawning = False
 
     @property
@@ -96,7 +96,7 @@ class WindowsOwnedProcessGroup(OwnedProcessGroup):
         process = None
         failed = True
         with self._lock:
-            if self._stop_requested:
+            if self.stop_requested:
                 raise ConnectionError(f"{self._label} is stopping")
             if self._custody is not None:
                 raise RuntimeError("process generation is already owned")
@@ -165,7 +165,7 @@ class WindowsOwnedProcessGroup(OwnedProcessGroup):
             if state != win32event.WAIT_OBJECT_0:
                 raise ConnectionError("Windows worker did not confirm Job ownership")
             with self._lock:
-                if self._stop_requested:
+                if self.stop_requested:
                     raise ConnectionError(f"{self._label} is stopping")
                 custody.bootstrap = None
                 failed = False
@@ -207,7 +207,7 @@ class WindowsOwnedProcessGroup(OwnedProcessGroup):
         finally:
             with self._lock:
                 self._spawning = False
-                if self._stop_requested:
+                if self.stop_requested:
                     self._terminate_job_locked(custody)
                 if failed:
                     custody.failed = True
@@ -371,7 +371,7 @@ class WindowsOwnedProcessGroup(OwnedProcessGroup):
                 raise ConnectionError(
                     "Windows workers must be spawned through their Job owner"
                 )
-            if self._stop_requested or self._identity is None:
+            if self.stop_requested or self._identity is None:
                 custody = self._custody
                 if custody is not None:
                     self._terminate_job_locked(custody)
@@ -437,7 +437,7 @@ class WindowsOwnedProcessGroup(OwnedProcessGroup):
 
     def force_close(self) -> None:
         with self._lock:
-            self._stop_requested = True
+            self.stop_requested = True
             custody = self._custody
             if custody is not None:
                 self._terminate_job_locked(custody)

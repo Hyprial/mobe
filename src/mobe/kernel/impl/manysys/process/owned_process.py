@@ -23,7 +23,7 @@
 #   `win32:<u64>`) in component matching and fenced termination for zero-skew
 #   upgrade restarts.
 # - OwnedProcessGroup retains rejected/stopping registrations until the entire
-#   PGID is proven gone, keeps _stop_requested sticky across races, and treats a
+#   PGID is proven gone, keeps stop_requested sticky across races, and treats a
 #   live group with an unreadable live leader as ambiguous/not-stopped while
 #   allowing descendant cleanup when the original leader PID has exited.
 # - Process birth marker parsing has one public owner here; daemon identity
@@ -784,7 +784,7 @@ class OwnedProcessGroup:
         self._lock = threading.Lock()
         self._pid: int | None = None
         self._identity: str | None = None
-        self._stop_requested = False
+        self.stop_requested = False
         self._registrations = 0
         self._observed = False
 
@@ -807,7 +807,7 @@ class OwnedProcessGroup:
         try:
             identity = self._process_birth_identity(pid)
             with self._lock:
-                stopping = self._stop_requested
+                stopping = self.stop_requested
                 if identity is not None and not stopping:
                     self._pid = pid
                     self._identity = identity
@@ -922,7 +922,7 @@ class OwnedProcessGroup:
 
     def force_close(self) -> None:
         with self._lock:
-            self._stop_requested = True
+            self.stop_requested = True
             pid = self._pid
         if pid is None:
             return

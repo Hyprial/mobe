@@ -4,7 +4,8 @@
 0.5.6.2 kept one SDK copy per Agent. #1919 moved to one cache shared by a
 MOBE_HOME, which is empty after an update, so the first start had to download
 the whole SDK inside the start limit. A start now uses the Agent's own old
-cache if it is complete, else the shared one, else it downloads as before.
+cache if it is complete, else the shared one, else a copy in the shared one
+that came from a mirror, else it downloads from the source sdk_source chooses.
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ from contextlib import suppress
 
 from mobe.core.runtime.ports.interface import SdkNotDownloadedError
 from mobe.kernel import Logger, OwnedProcessGroup, hidden_subprocess_kwargs
+
+from .sdk_source import choose_sdk_source, mirror_commands
 
 OFFLINE_CHECK_SECONDS = 20.0
 _REAP_SECONDS = 1.0
@@ -70,6 +73,9 @@ async def choose_sdk_cache(
     choices = offline_commands(command)
     if not choices:
         return command
+    choices += tuple(
+        (name, dict(offline_commands(item))["shared"]) for name, item in mirror_commands(command, env)
+    )
     began = time.monotonic()
     source = "network"
     loop = asyncio.get_running_loop()
@@ -80,6 +86,11 @@ async def choose_sdk_cache(
         if await _starts_offline(candidate, spawn=spawn, group=group, env=env, checks_end=checks_end):
             source, command = name, candidate
             break
+    else:
+        command = await choose_sdk_source(
+            command, env=env, seconds=checks_end - loop.time(), logger=logger,
+            stopped=lambda: group.stop_requested,
+        )
     if logger is not None:
         elapsed = round(time.monotonic() - began, 3)
         logger.info("worker.sdk_cache", source=source, elapsedSeconds=elapsed)
@@ -149,18 +160,20 @@ def sdk_is_missing(command: tuple[str, ...], env: Mapping[str, str]) -> bool:
         return False
 
 
-def sdk_not_downloaded_text(command: tuple[str, ...], *, windows: bool) -> str:
+def sdk_not_downloaded_text(command: tuple[str, ...], *, windows: bool, switches: bool = False) -> str:
     """What failed and what to do, with ``--version`` in place of the worker of the real command.
 
     PowerShell runs a quoted program only after ``&``; typographic quotes also
-    end its single-quoted strings.
+    end its single-quoted strings. With ``switches`` the next start uses another
+    source, so starting again is the first choice and the command the second.
     """
 
     argv = (*command[:-1], "--version")
     line = shlex.join(argv)
     if windows:
         line = "& " + " ".join("'" + re.sub("(['‘’‚‛])", r"\1\1", item) + "'" for item in argv)
+    again = "下次启动会换用另一个下载源，请再启动一次；或者先在" if switches else "请先在"
     return (
-        f"{SdkNotDownloadedError.MARK}，所以这个 Agent 没有启动。请先在{'PowerShell' if windows else '终端'}"
+        f"{SdkNotDownloadedError.MARK}，所以这个 Agent 没有启动。{again}{'PowerShell' if windows else '终端'}"
         f"运行下面的命令（需要联网），命令完成后再启动这个 Agent：\n{line}"
     )
