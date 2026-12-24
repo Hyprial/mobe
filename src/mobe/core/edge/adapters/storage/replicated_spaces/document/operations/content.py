@@ -104,7 +104,7 @@ class FacadeContent:
 
     @_facade_locked
     def stat(self, space_id: str, node: NodeRef) -> NodeInfo:
-        space = self._space(space_id)
+        space = self._listed_space(space_id)
         return self._node_info(space, self._one(space, node).node_id)
 
 
@@ -112,7 +112,7 @@ class FacadeContent:
     def listdir(
         self, space_id: str, node: NodeRef, *, recursive: bool = False
     ) -> tuple[NodeInfo, ...]:
-        space = self._space(space_id)
+        space = self._listed_space(space_id)
         parent = self._one(space, node)
         return self._list_projected_children(space, parent, recursive=recursive)
 
@@ -151,7 +151,7 @@ class FacadeContent:
     def _read_text_value(
         self, space_id: str, node: NodeRef
     ) -> tuple[_Space, _Node, str]:
-        space = self._space(space_id)
+        space = self._listed_space(space_id)
         item = self._one(space, node)
         if (
             item.kind != "doc"
@@ -219,7 +219,7 @@ class FacadeContent:
         atomic_json: bool = False,
         guards: tuple[tuple[str, str | None], ...] | None = (),
     ) -> NodeInfo:
-        space = self._space(space_id)
+        space = self._listed_space(space_id)
         self._ensure_writable(space)
         self._check_guards(space, guards or ())
         if atomic_json and blocks:
@@ -357,7 +357,7 @@ class FacadeContent:
 
     @_facade_locked
     def read_bytes(self, space_id: str, node: NodeRef) -> bytes:
-        space = self._space(space_id)
+        space = self._listed_space(space_id)
         item = self._one(space, node)
         if item.kind == "doc":
             content = self._content_doc(space, item.doc_id or "")
@@ -385,7 +385,7 @@ class FacadeContent:
         *,
         expect_version: str | None = None,
     ) -> NodeInfo:
-        space = self._space(space_id)
+        space = self._listed_space(space_id)
         self._ensure_writable(space)
         try:
             existing = self._one(space, node)
@@ -446,7 +446,7 @@ class FacadeContent:
 
     @_facade_locked
     def mkdir(self, space_id: str, path: str) -> NodeInfo:
-        space = self._space(space_id)
+        space = self._listed_space(space_id)
         self._ensure_writable(space)
         try:
             self._one(space, path)
