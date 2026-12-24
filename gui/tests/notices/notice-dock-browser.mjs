@@ -33,12 +33,13 @@ function measure() {
   const toasts = all('.toast').map(toast => ({
     ...toast, top: Math.max(toast.top, clip.top), bottom: Math.min(toast.bottom, clip.bottom),
   })).filter(toast => toast.bottom - toast.top > 0.5);
+  const newest = [...document.querySelectorAll('.toast')].find(element => element.textContent.includes('至少选择一位成员'));
   const main = box(document.querySelector('.app-main'));
   const clipped = button => ({ ...button, top: Math.max(button.top, main.top), bottom: Math.min(button.bottom, main.bottom) });
   const stream = document.querySelector('.chat-stream');
   return {
     view: { width: innerWidth, height: innerHeight }, dock: clip, toasts,
-    count: document.querySelectorAll('.toast').length,
+    count: document.querySelectorAll('.toast').length, newest: newest ? box(newest) : null,
     texts: [...document.querySelectorAll('.toast-text')].map(element => element.textContent),
     composer: all('.app-main .chat-composer-float__row'),
     controls: all('.app-main .chat-composer-float__row button'),
@@ -85,6 +86,8 @@ test('notices that stay never cover the composer, a panel or a dialog', { timeou
           if (covered.includes('composer') && !inside(box, data.view)) problems.push({ label, outside: box });
         }
         if (phone && data.dock.bottom - data.dock.top > data.view.height / 4 + 1) problems.push({ label, dock: data.dock });
+        const { newest, dock } = data;
+        if (newest && (newest.top < dock.top - 0.5 || newest.bottom > dock.bottom + 0.5)) problems.push({ label, newestCut: newest, dock });
         if (shots) await page.screenshot({ path: `${shots}/${name}-${where}.png` });
         return data;
       };

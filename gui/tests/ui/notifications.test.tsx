@@ -125,7 +125,7 @@ describe('useNotifyUnavailable', () => {
     expect(document.querySelectorAll('.toast.toast-warning')).toHaveLength(1);
   });
 
-  it('docks the toasts that stay, floats the ones that leave, and publishes the height only while one is docked', () => {
+  it('docks the toasts that stay with the newest first, floats the ones that leave, and publishes the height only while one is docked', () => {
     const dispatch = vi.fn();
     const notices = [
       { id: 1, tone: 'warning' as const, text: '写入被拒绝。' },
@@ -136,7 +136,7 @@ describe('useNotifyUnavailable', () => {
     const height = () => document.documentElement.style.getPropertyValue('--ui-notice-height');
     const texts = (group: string) => [...document.querySelectorAll(`${group} .toast-text`)].map((node) => node.textContent);
     const view = render(<ToastHost notices={notices} dispatch={dispatch} />);
-    expect(texts('.toast-dock')).toEqual(['写入被拒绝。', '已保存']);
+    expect(texts('.toast-dock')).toEqual(['已保存', '写入被拒绝。']);
     expect(texts('.toast-float')).toEqual(['试聊暂不可用。', '已复制']);
     expect(screen.getAllByRole('status')).toHaveLength(1);
     expect(height()).toBe('0px');
