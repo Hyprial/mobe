@@ -20,6 +20,7 @@ what the artifacts actually contain.
 
 ```
 manifest.json                 # lockfile SHA-256s + every component, with its artifacts tags
+go-platforms.json             # generated: which Go modules each platform's sidecar links
 vendored.json                 # hand-maintained inventory of fonts / vendored UI code
 overrides.json                # crates with no packaged license text: upstream URL at a pinned commit
 about.toml                    # cargo-about accepted-license priority list
@@ -38,10 +39,26 @@ npm ci --prefix gui                              # license-checker reads node_mo
 uv run --no-project --python 3.12 python scripts/ci/third_party_notices.py
 ```
 
-The generator runs cargo-about `--format json --locked`, `go-licenses
-save`/`report` plus `go list -m`, and `npx license-checker@25.0.1
---production --json`, then rewrites both trees and `manifest.json` and finishes
-with the offline check.  It never edits a lockfile.
+The generator runs cargo-about `--format json --locked`, `go list -deps` plus
+`go-licenses save`/`report`, and `npx license-checker@25.0.1 --production
+--json`, then rewrites both trees, `go-platforms.json` and `manifest.json` and
+finishes with the offline check.  It never edits a lockfile.
+
+### Go modules per platform
+
+The sidecar links different modules on darwin, linux and windows, so the
+generator runs the Go tools once per target, each with an explicit `GOOS`,
+`GOARCH` and `CGO_ENABLED`: the five published targets (cgo off) and the two
+darwin targets with cgo on.  It merges the results, so any host produces the
+same files; no C compiler for another platform is needed.  A module's license
+and texts are the union over the targets that link it.  The record sits outside
+`manifest.json` because the architecture review's structured manifest reader
+rejects further keys there.
+
+The Go tools run with `GOENV=off`, so settings stored by `go env -w` are not
+read: pass a needed `GOPROXY` (or `GOPRIVATE`, `GOMODCACHE`) as an environment
+variable.  A module replaced by a local path or by another module path stops the
+generator.
 
 Two failures are meant to stop you, not to be worked around:
 
@@ -69,8 +86,15 @@ miss the wheel.
 
 ## CI (offline)
 
+The release `stage` job checks each wheel with the artifact gate and notice tree
+of the released commit (`SOURCE_SHA`), not those of the branch it was started
+from, so an older commit is judged by its own notices.
+
 - Repository gate: `uv run --no-project --python 3.12 python scripts/ci/check_third_party_notices.py`
-  re-hashes every lockfile input, compares the component sets, enforces the
+  re-hashes every lockfile input, compares the component sets, checks that
+  `go-platforms.json` was made from the current `go.mod` and `go.sum`, records
+  all three platforms and agrees with the Go components in both directions,
+  enforces the
   Apache-2.0 NOTICE rule (`present` with a NOTICE file, or the explicit
   `absent-upstream`), and checks every referenced text exists and is non-empty.
 - Artifact gate: `uv run --no-project --python 3.12 python scripts/verify/verify_third_party_notices.py --wheel dist/mobe-*.whl`

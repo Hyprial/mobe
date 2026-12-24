@@ -52,7 +52,7 @@ def component(
     if artifacts is None:
         artifacts = ["dmg"] if source_lock.startswith("clients/") else ["wheel"]
     files = texts or {f"third-party/{ecosystem}/{notices.safe_name(name)}/LICENSE": f"{name} license text\n"}
-    return {
+    built = {
         "ecosystem": ecosystem,
         "name": name,
         "version": version,
@@ -63,6 +63,9 @@ def component(
         "source_lock": source_lock,
         "_texts": files,
     }
+    if ecosystem == "go":
+        built["_platforms"] = list(notices.GO_PLATFORMS)
+    return built
 
 
 def make_repo(root: Path) -> list[dict]:
