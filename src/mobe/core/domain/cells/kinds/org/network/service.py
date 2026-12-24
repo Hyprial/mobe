@@ -770,7 +770,7 @@ class OrgNetworkService(TailnetLifecycle):
                     and error.details.get("leg") == leg and error.details.get("budgetSeconds") == timeout
                 ):
                     raise kept_error from error
-                error = budget.answer(seat_error, error) if budget is not None else error
+                error = budget.refusal_to_report(seat_error, error) if budget is not None else error
                 reason = error.details.get("reason")
                 roster_error = error if error.code == "not-a-member" and reason == "roster-unavailable" else None
                 awaiting_seat = (

@@ -58,7 +58,7 @@ class JoinBudget:
         """The refusal to report when the join budget ends, rather than its timeout."""
         return roster or (seat if _not_invited(seat) else None)
 
-    def answer(self, kept: RefusalT | None, error: RefusalT) -> RefusalT:
+    def refusal_to_report(self, kept: RefusalT | None, error: RefusalT) -> RefusalT:
         """``kept`` while it is ``not-invited`` and its attempt is still cleaning up."""
         if kept is not None and _not_invited(kept) and error.details.get("cleanupRunning"):
             return kept
