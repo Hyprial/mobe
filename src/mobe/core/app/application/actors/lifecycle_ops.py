@@ -741,7 +741,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             target = replace(
                 self._lifecycle_spec(spec), expected_entity_token=expected_entity_token,
                 retained_stopped=retained_stopped_launch, defer_handover=bool(handover_sources),
-                expected_row=EXPECTED_ROW.get(),
+                expected_row=EXPECTED_ROW.get(None),
             )
             if expected_entity_token is None:
                 operation = LifecycleOperation.create(operation_id, target)
