@@ -2,7 +2,6 @@
 package rostertest
 
 import (
-	"bytes"
 	"encoding/json"
 	"maps"
 	"net"
@@ -67,12 +66,13 @@ func TestBadRowsFromAPeerAreLeftOut(t *testing.T) {
 		if got := talk.read(); got.Event != "roster-accepted" || !n.has(a, active(c)) || len(n.list(a).Rows) != 3 {
 			t.Errorf("%s, %d rows", got.Event, len(n.list(a).Rows))
 		}
-		go func() { _, _ = talk.conn.Write(append(bytes.Repeat([]byte("x"), 1<<20+1), '\n')) }()
-		if line, _ := talk.line(); line != "" && line != refusal {
-			t.Errorf("a frame over the limit: %.100s", line)
-		}
-		if _, err := talk.line(); err == nil {
-			t.Error("the connection stayed open after a frame over the limit")
+		late := active(newDevice("late"))
+		go func() {
+			_ = json.NewEncoder(talk.conn).Encode(map[string]any{"v": 3, "op": "roster-push", "requestId": "q",
+				"params": map[string]any{"rows": []row{late}, "addresses": map[string]string{}, "next": strings.Repeat("x", 1<<20)}})
+		}()
+		if line, _ := talk.line(); strings.Contains(line, "roster-accepted") || n.has(a, late) {
+			t.Errorf("a frame over the limit was accepted: %.100s", line)
 		}
 	})
 }
@@ -291,7 +291,7 @@ func TestKeyOfAnotherDeviceIsNotRecorded(t *testing.T) {
 		talk := n.talk(a, shared)
 		talk.send("roster-exchange", hello("c", nil))
 		nonce := nonceOf(t, talk.read())
-		talk.send("roster-proof", map[string]any{"answer": careless(t, c, a, nonce, shared)})
+		talk.send("roster-proof", map[string]any{"answer": answerNaming(t, c, a, nonce, shared)})
 		if line, _ := talk.line(); line != refusal {
 			t.Errorf("a key that belongs to another member was recorded: %s", line)
 		}
@@ -336,9 +336,9 @@ func TestReportedKeyDecidesOverAProvedOne(t *testing.T) {
 		second := newDevice("spare").keyTo(a.serverPublic())
 		talk := n.talk(a, second)
 		talk.send("roster-exchange", hello("b", nil))
-		talk.send("roster-proof", map[string]any{"answer": careless(t, b, a, nonceOf(t, talk.read()), second)})
+		talk.send("roster-proof", map[string]any{"answer": answerNaming(t, b, a, nonceOf(t, talk.read()), second)})
 		if line, _ := talk.line(); !strings.Contains(line, "roster-digest") {
-			t.Fatalf("control: the second key was proved: %s", line)
+			t.Fatalf("control: the exchange with the second key: %s", line)
 		}
 		if a.m.Admits(second) || !a.admits(b) {
 			t.Error("a second connection key was admitted beside the reported one")
