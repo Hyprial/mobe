@@ -58,9 +58,9 @@ class OwedReplay:
 
 @dataclass
 class OwedDiscovery:
-    """An organization search that failed offline; ``search`` answers whether it is over."""
+    """An organization search that failed offline; ``find_default_organization`` answers whether it is over."""
 
-    search: Callable[[], bool]
+    find_default_organization: Callable[[], bool]
     due_at: float = 0.0
     worker: threading.Thread | None = None
 
@@ -182,12 +182,12 @@ def retry_owed_discovery(app: Any) -> None:
     if supervisor.endpoints() is None:
         return
 
-    def search() -> None:
-        if owed.search():
+    def retry_once() -> None:
+        if owed.find_default_organization():
             app._owed_discovery = None
         else:
             owed.due_at = time.monotonic() + _REPLAY_AGAIN_SECONDS
 
-    worker = threading.Thread(target=search, name="org-discovery-retry", daemon=True)
+    worker = threading.Thread(target=retry_once, name="org-discovery-retry", daemon=True)
     worker.start()
     owed.worker = app._restore_thread = worker

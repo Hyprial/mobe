@@ -255,7 +255,7 @@ class _OnboardingAssemblyMixin:
             failed(error)
             return
 
-        def search() -> bool:
+        def find_default_organization() -> bool:
             """Search once; False while a later try could still find the organization."""
 
             try:
@@ -272,10 +272,10 @@ class _OnboardingAssemblyMixin:
             return False
 
         def discover() -> None:
-            if not search() and offline and not self.stop_event.is_set():
+            if not find_default_organization() and offline and not self.stop_event.is_set():
                 from mobe.core.app.composition.tailnet import OwedDiscovery
 
-                self._owed_discovery = OwedDiscovery(search)
+                self._owed_discovery = OwedDiscovery(find_default_organization)
 
         self._organization_discovery_after_restore = discover
 
