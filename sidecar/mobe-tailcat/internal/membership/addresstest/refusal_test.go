@@ -195,6 +195,7 @@ func TestAnOldNoticeCannotComeBack(t *testing.T) {
 	refused("the same number for another address", same)
 	copied.number = number + 2
 	refused("recorded answer with a higher number", copied)
+	refused("nobody answers at the next address", claim{device: "a", address: a.at(9), number: number + 3, as: a, keys: a})
 	n.set(func() { n.route = nil })
 	if event, _ := n.tell(b, claim{device: "a", address: a.at(3), number: number + 1, as: a, keys: a}); event != "address-saved" || n.bytes(b, ".addresses") != before {
 		t.Fatal("a repeated notice is not confirmed as it is")
@@ -206,6 +207,12 @@ func TestAnOldNoticeCannotComeBack(t *testing.T) {
 
 func TestADeviceRemovedDuringTheNoticeIsRefused(t *testing.T) {
 	t.Parallel()
+	for _, moment := range []string{"before the proof", "during the call back"} {
+		t.Run(moment, func(t *testing.T) { t.Parallel(); removedDuringTheNotice(t, moment == "before the proof") })
+	}
+}
+
+func removedDuringTheNotice(t *testing.T, early bool) {
 	n, a, b, c := quiet(t)
 	n.set(func() {
 		n.route = func(from *device, pin membership.Authority) *device {
@@ -226,9 +233,21 @@ func TestADeviceRemovedDuringTheNoticeIsRefused(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	event, _ := n.tell(b, claim{device: "c", address: c.at(9), number: time.Now().UnixMilli(), as: c, keys: c, during: remove})
-	if event != "error" {
-		t.Fatal(event)
+	said, called := claim{device: "c", address: c.at(9), number: time.Now().UnixMilli(), as: c, keys: c}, false
+	if early {
+		said.during = remove
+	} else {
+		n.set(func() {
+			n.reached = func(from *device, address string) {
+				if from == b && address == c.at(9) {
+					called = true
+					remove()
+				}
+			}
+		})
+	}
+	if event, _ := n.tell(b, said); event != "error" || called == early {
+		t.Fatal(event, called)
 	}
 	n.unchanged("removed device", b, a, before)
 }

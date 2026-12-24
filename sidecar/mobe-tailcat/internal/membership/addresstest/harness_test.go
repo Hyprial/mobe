@@ -62,6 +62,7 @@ type mesh struct {
 	dials   []attempt
 	saved   func(from *device, line []byte) bool
 	route   func(from *device, pin membership.Authority) *device
+	reached func(from *device, address string)
 }
 
 func newMesh(t *testing.T) *mesh { return &mesh{t: t, expires: time.Now().Add(time.Hour).UnixMilli()} }
@@ -132,7 +133,11 @@ func (n *mesh) dial(from *device) membership.Dial {
 				to = other
 			}
 		}
+		reached := n.reached
 		n.mu.Unlock()
+		if to != nil && reached != nil {
+			reached(from, pin.Address)
+		}
 		if to == nil {
 			n.set(func() { n.dials = append(n.dials, attempt{from.id, pin.Address, "", false}) })
 			return nil, &membership.Error{Value: "AUTHORITY_UNREACHABLE"}
