@@ -1,7 +1,9 @@
 """Real launches and resume checks of a member whose harness data an older version stored (#2673)."""
 
+import errno
 import json
 import os
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -153,6 +155,48 @@ def test_a_conversation_left_in_the_old_folder_continues_there_when_both_have_co
     assert missing.value.code == "RESUME_SESSION_NOT_FOUND" and missing.value.data["reason"] == "not-found"
 
 
+@pytest.mark.parametrize("two_folders", ["codex", "claude", "pi"], indirect=True)
+def test_a_folder_that_fails_only_once_is_not_taken_for_an_empty_one(case, two_folders, monkeypatch):
+    app, *_, launch = case
+    row, _, old = two_folders
+    folder, real, failures = converse(old, row, "talk").parent, os.scandir, []
+
+    def scandir(path="."):
+        if not failures and Path(os.fspath(path)) == folder:
+            failures.append(path)
+            raise PermissionError(errno.EACCES, "Permission denied", str(folder))
+        return real(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", scandir)
+        with pytest.raises(DaemonRequestError) as refused:
+            launch(row)
+    assert failures and refused.value.data["reason"] == "unusable" and str(folder) in str(refused.value)
+    assert execution_directory(row, launch(row)) == old
+
+
+@pytest.mark.skipif(not hasattr(os, "killpg"), reason="needs POSIX process groups")
+def test_the_folder_stays_while_the_group_of_an_ended_leader_still_runs(case, saved, monkeypatch):
+    app, *_, launch = case
+    row, home, old = saved
+    leader = subprocess.Popen(["sh", "-c", "sleep 60 >/dev/null 2>&1 &"], start_new_session=True)
+    leader.wait()
+    left = {"harnessId": f"codex:{row.member}", "pid": leader.pid, "marker": "proc:1"}
+    app._harnesses = SimpleNamespace(orphan_status=lambda: (left,))
+
+    def gone(_pid):
+        raise ProcessLookupError
+
+    try:
+        assert launch(row).model_execution.keep_folder
+        with monkeypatch.context() as patch:
+            patch.setattr(admission, "process_birth_identity", gone)
+            assert launch(row).model_execution.keep_folder
+        assert old.is_dir() and not (home / "harness").exists()
+    finally:
+        os.killpg(leader.pid, signal.SIGKILL)
+
+
 @needs_permissions
 @pytest.mark.parametrize("place", ["new", "old", "new conversations", "old conversations"])
 @pytest.mark.parametrize("two_folders", ["codex", "claude", "pi"], indirect=True)
@@ -220,7 +264,9 @@ def test_claude_opens_no_new_conversation_while_an_old_folder_cannot_be_read(tmp
     folder = tmp_path / "model-launch" / unreadable
     folder.chmod(0)
     try:
-        assert not transcript_is_absent(environment, "never-spoken")
+        with pytest.raises(ConnectionError, match="no new one was opened") as refused:
+            transcript_is_absent(environment, "never-spoken")
+        assert str(folder) in str(refused.value) and "Permission denied" in str(refused.value)
     finally:
         folder.chmod(0o700)
     assert transcript_is_absent(environment, "never-spoken")
