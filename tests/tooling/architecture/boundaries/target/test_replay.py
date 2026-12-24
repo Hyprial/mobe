@@ -71,7 +71,7 @@ def test_magpie_has_its_own_concrete_provider_boundary():
     provider = "mobe.core.edge.adapters.provider"
     source = f"{provider}.magpie.service"
     own = f"{provider}.magpie.gateway"
-    other = f"{provider}.provider_keys.policy"
+    other = f"{provider}.provider_auth.policy"
     files = {path(source): f"from {own} import X\n", path(own): "X = 1\n"}
     assert not GATE.judge(files)["red"]
     report = GATE.judge({**files, path(source): f"from {other} import X\n", path(other): "X = 1\n"})

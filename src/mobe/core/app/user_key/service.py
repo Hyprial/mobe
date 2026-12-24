@@ -14,7 +14,6 @@ from .audit import Audit
 from .policy import Caller, RateLimiter, authorize
 
 
-
 class Signer:
     def __init__(self, store, *, trust=UserKey.unavailable_binding,
                  enabled=False, purposes=None, clock=time.time, limiter=None, lock=None):
