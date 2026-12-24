@@ -43,6 +43,7 @@ from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcil
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile_real_manager import (
     real_rig as real_rig,
 )
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 
 class _Recorder:

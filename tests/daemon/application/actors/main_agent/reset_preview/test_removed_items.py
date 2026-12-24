@@ -26,6 +26,7 @@ from tests.identity.agents.registry.entity.support import (
     _close_test_applications as _close_test_applications,
     application,
 )
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 ALLOW, DENY = (list(rules) for rules in load_worker_channel_template("managed-worker").member_rules())
 STRICTER = [*DENY, "Bash(rm:*)"]

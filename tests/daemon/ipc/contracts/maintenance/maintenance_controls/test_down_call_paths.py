@@ -41,6 +41,7 @@ from .support import (
     seed_adapter,
     seed_headless_agent,
 )
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 
 class _RefusingManager:

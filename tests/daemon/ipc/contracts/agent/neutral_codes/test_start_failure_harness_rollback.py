@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 
 from mobe.kernel import DaemonRequestError
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 NEUTRAL_CREDENTIAL_MISSING = "HARNESS_CREDENTIAL_MISSING"
 NEUTRAL_LAUNCH_UNTRUSTED = "HARNESS_LAUNCH_UNTRUSTED"

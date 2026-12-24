@@ -37,6 +37,7 @@ from mobe.core.engine.transfer.archive.session_files import (
 from tests.integration.transfer.lifecycle.daemon_support import _application, _StubLauncher
 from tests.support.identity.tool_profile import TEST_TOOL_PROFILE
 from tests.support.runtime._owned_applications import close_application
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 NODE = "server"
 CWD = "/work"

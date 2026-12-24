@@ -9,6 +9,7 @@ from mobe.kernel import DaemonRequestError
 from tests.support.members.launch_digests import launch_digests as launch_digests
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import rig as rig
 from .test_coordinator import setup as setup
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 
 class Provider:

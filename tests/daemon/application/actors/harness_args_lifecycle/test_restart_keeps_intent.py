@@ -54,6 +54,7 @@ from tests.identity.agents.registry.entity.support import (
     _close_test_applications as _close_test_applications,
     application,
 )
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 _EXTRA_DENY = "Bash(mobe agent stop:*)"
 

@@ -40,6 +40,7 @@ from .support import (
     start_headless,
 )
 from tests.support.pac import TIER_LAUNCHES, load_authored_routine
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 
 

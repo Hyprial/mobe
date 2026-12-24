@@ -20,6 +20,7 @@ from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
 import shutil as _cli_shutil
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 
 @pytest.fixture

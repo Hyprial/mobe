@@ -22,6 +22,7 @@ from tests.identity.agents.registry.entity.support import (
     _close_test_applications as _close_test_applications,
     application,
 )
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 ALLOW = [*load_worker_channel_template("managed-worker").bridge_tools(), "Bash(mobe:*)"]
 DENY = [

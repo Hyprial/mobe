@@ -17,6 +17,7 @@ from tests.identity.agents.registry.entity.support import (
     application,
 )
 from tests.daemon.harnesses.actors.authority.support import _Launcher
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 
 @pytest.fixture

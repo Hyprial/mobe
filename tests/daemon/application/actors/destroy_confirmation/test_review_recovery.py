@@ -35,6 +35,7 @@ from tests.support.agent_destroy import destroy_agent
 
 from .test_protocol import app as app, call
 from .test_protocol import _isolated_environment as _isolated_environment
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 
 def _startup_application(tmp_path):

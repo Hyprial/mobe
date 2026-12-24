@@ -24,6 +24,7 @@ from mobe.core.runtime.agent.desired_state import DesiredState
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.attach.attach_support import attach
 from tests.support.golden.app import golden_daemon as golden_daemon
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 
 def _refused(app: Any, method: str, params: dict[str, Any]) -> DaemonRequestError:

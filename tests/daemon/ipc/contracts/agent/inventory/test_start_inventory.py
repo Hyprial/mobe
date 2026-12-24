@@ -42,6 +42,7 @@ from .enumeration import (
     _inventory_reachable,
     _wire_af_unix,
 )
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 _NEUTRAL_HARNESS_CODES = frozenset(
     {"HARNESS_CREDENTIAL_MISSING", "HARNESS_LAUNCH_UNTRUSTED"}
