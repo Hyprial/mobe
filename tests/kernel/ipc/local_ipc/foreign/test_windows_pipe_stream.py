@@ -341,6 +341,81 @@ def test_an_interrupted_result_read_is_not_taken_for_an_end(
     assert api.violations == []
 
 
+def _interrupt_after_start(
+    monkeypatch: pytest.MonkeyPatch, api: FakeWin32ForeignPipeApi, verb: str
+) -> None:
+    accepted = getattr(api, f"start_{verb}")
+
+    def start(*args: Any) -> None:
+        accepted(*args)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(api, f"start_{verb}", start)
+
+
+def _transfer_of(stream: LocalIpcStream, verb: str) -> Any:
+    return stream.recv(16) if verb == "read" else stream.sendall(b"request")
+
+
+@pytest.mark.parametrize("verb", ["read", "write"])
+def test_an_interrupt_after_an_accepted_start_cancels_the_operation(
+    monkeypatch: pytest.MonkeyPatch, verb: str
+) -> None:
+    api = FakeWin32ForeignPipeApi()
+    api.block_reads = api.block_writes = True
+    stream = _open(api, 1.0)
+    _interrupt_after_start(monkeypatch, api, verb)
+    with pytest.raises(KeyboardInterrupt):
+        _transfer_of(stream, verb)
+    assert api.violations == []
+    assert api.operations[0].cancelled and api.operations[0].closed
+    stream.close()
+    assert api.handles[0].close_count == 1
+    assert api.violations == []
+
+
+@pytest.mark.parametrize("verb", ["read", "write"])
+def test_an_interrupted_start_that_cannot_be_cancelled_keeps_its_buffer(
+    monkeypatch: pytest.MonkeyPatch, verb: str
+) -> None:
+    abandoned = _abandoning(monkeypatch)
+    api = FakeWin32ForeignPipeApi()
+    api.block_reads = api.block_writes = True
+    api.cancel_error = 5
+    stream = _open(api, 1.0)
+    _interrupt_after_start(monkeypatch, api, verb)
+    with pytest.raises(KeyboardInterrupt):
+        _transfer_of(stream, verb)
+    operation = api.operations[0]
+    assert [item[:2] for item in abandoned] == [(api.handles[0], operation)]
+    assert abandoned[0][2] is operation.buffer
+    assert operation.closed is False
+    stream.close()
+    assert api.handles[0].close_count == 0
+    assert api.violations == []
+
+
+def test_a_second_interrupt_during_the_clean_up_keeps_the_operation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    abandoned = _abandoning(monkeypatch)
+    api = FakeWin32ForeignPipeApi()
+    api.block_reads = True
+    stream = _open(api, 1.0)
+
+    def interrupted(*_args: Any) -> bool:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(api, "wait_overlapped", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        stream.recv(16)
+    assert [item[:2] for item in abandoned] == [(api.handles[0], api.operations[0])]
+    assert api.operations[0].closed is False
+    stream.close()
+    assert api.handles[0].close_count == 0
+    assert api.violations == []
+
+
 def test_a_failed_close_is_logged_and_hides_neither_data_nor_errors(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
