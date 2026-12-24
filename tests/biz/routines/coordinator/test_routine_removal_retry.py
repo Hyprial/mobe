@@ -3,12 +3,14 @@
 The routine service, its registry and the coordinator are real; PAC is a double.
 """
 
+import sqlite3
 import threading
 
 import pytest
 
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.domain.pac.routine.execution.coordinator import RoutineCoordinator, RoutineCoordinatorError, remove_command
+from mobe.core.domain.pac.routine.execution.service import RoutineService
 from mobe.kernel import PortAdmission
 from tests.biz.routines.coordinator.test_routine_coordinator_safety import (
     _claim_probe,
@@ -130,3 +132,49 @@ def test_a_start_that_was_not_claimed_does_not_block_the_removal(rig, monkeypatc
     assert planned.wait(3.0)
     assert rig.remove()["removed"] is True
     assert rig.pac.starts == [] and rig.closes == []
+
+
+def test_a_quarantined_routine_with_a_claimed_start_can_be_removed(rig, monkeypatch):
+    """On 9dec63c2bd, the orphaned claim rejects removal although no receipt can complete it."""
+    calling, answer, start = threading.Event(), threading.Event(), rig.pac.start_idempotent
+
+    def held(**kwargs):
+        calling.set()
+        assert answer.wait(10.0)
+        return start(**kwargs)
+
+    monkeypatch.setattr(rig.pac, "start_idempotent", held)
+    try:
+        _inject_start(rig.service, rig.tmp_path)
+        assert calling.wait(3.0)
+        assert rig.claims == [True]
+        assert rig.coordinator.close(3.0)
+        rig.service.close()
+        with sqlite3.connect(rig.tmp_path / "routines.sqlite3") as db:
+            db.execute(
+                "UPDATE routines SET yaml_text=? WHERE name='duty'",
+                ("version: 1\nname: duty\nproduces: not-an-agent\n",),
+            )
+            db.commit()
+            claimed = db.execute(
+                "SELECT attempts FROM routine_effects WHERE routine_name='duty'"
+            ).fetchone()
+        assert claimed == (1,)
+        rig.service = RoutineService(
+            pac=rig.pac, alarm=object(), state_dir=rig.tmp_path,
+            source_query=lambda _filter: [], load_authored=load_authored_routine,
+            actor_host_fallback=standalone_actor_host_registry,
+        )
+        rig.open()
+        assert rig.service.status(name="duty")["readable"] is False
+        assert rig.remove()["removed"] is True
+        with sqlite3.connect(rig.tmp_path / "routines.sqlite3") as db:
+            remaining = db.execute(
+                "SELECT "
+                "(SELECT count(*) FROM routines WHERE name='duty'), "
+                "(SELECT count(*) FROM routine_cycles WHERE routine_name='duty'), "
+                "(SELECT count(*) FROM routine_effects WHERE routine_name='duty')"
+            ).fetchone()
+        assert remaining == (0, 0, 0)
+    finally:
+        answer.set()
