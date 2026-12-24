@@ -289,7 +289,7 @@ fn recovery_waits_for_a_handler_that_outlasts_the_first_close() {
     if retried.recv_timeout(Duration::from_secs(3)).is_err() {
         panic!("no second close: {:?}", outcome.try_recv());
     }
-    held.release_without_reply();
+    held.release();
     assert_eq!(outcome.recv_timeout(WAIT).unwrap(), Ok(()));
     worker.join().unwrap();
 

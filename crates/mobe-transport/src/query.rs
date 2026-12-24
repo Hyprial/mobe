@@ -512,7 +512,8 @@ impl Session for ZenohSession {
         deadline: Option<Duration>,
         force_native: bool,
     ) -> TransportResult<()> {
-        let end = Instant::now() + deadline.unwrap_or(Duration::from_secs(5));
+        let budget = deadline.unwrap_or(Duration::from_secs(5));
+        let end = Instant::now() + budget;
         self.pause_query_admission();
         if !force_native {
             if !self.session.is_closed() {
@@ -520,11 +521,10 @@ impl Session for ZenohSession {
             }
             return self.close_native(end);
         }
-        self.start_native_close(end)?;
         let drained = if self.session.is_closed() {
             Ok(())
         } else {
-            self.query_admission.drain(end, false)
+            self.query_admission.drain(Instant::now() + budget / 2, false)
         };
         let closed = self.close_native(end);
         match (drained, closed) {
