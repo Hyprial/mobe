@@ -26,7 +26,8 @@
 # - ``remove`` ends a terminal agent through its recorded launch, so that the
 #   member that ran is the one removed.  Stopped rows beside it go first: the
 #   removal takes one launch, and a row left behind would be picked up by a new
-#   agent with the name.
+#   agent with the name.  If a row beside it has recorded a conversation by then,
+#   nothing is removed and the copy here stays closed.
 # - ``describe`` force-syncs the harness session refs before it reads the
 #   launch spec, so the ref sent in ``receive`` is the freshest one; a stopped
 #   agent (no managed harness) is described as such and refused by the
@@ -274,7 +275,7 @@ class AppSourceHost:
         )
         operation_id = f"teleport-remove:{uuid4().hex}"
         if not agent.headless:
-            for index, row in enumerate(source_ops.stopped_beside(app, launch)):
+            for index, row in enumerate(source_ops.droppable_beside(app, launch)):
                 app._run_lifecycle_operation(
                     LifecycleOperation.deactivate(
                         f"{operation_id}:{index}", app._lifecycle_spec(row)

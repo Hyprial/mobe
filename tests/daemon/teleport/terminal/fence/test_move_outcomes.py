@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -159,6 +160,22 @@ def test_a_stopped_agent_that_stays_here_is_kept_stopped_without_a_marker(
         assert "do not start it here" in check and START in check
     _start(app)
     assert app.kinds == [STOP, CREATE]
+
+
+def test_a_launch_that_had_failed_is_not_said_to_be_unproven(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _world = running_member(tmp_path, monkeypatch)
+    (row,) = app.desired_state.load().harnesses
+    app.desired_state.upsert_harness(replace(row, status="failed"))
+    service, _link = _service(
+        app, monkeypatch, receive=TeleportError("TELEPORT_TARGET_REJECTED", "refused")
+    )
+    message = _refused(service).message
+    assert "it was already failed before the move" in message and START in message
+    assert "proven ended" not in message
+    assert app.kinds == [STOP]
+    _assert_open(app)
 
 
 def test_a_move_refused_with_the_agent_untouched_leaves_the_marker(

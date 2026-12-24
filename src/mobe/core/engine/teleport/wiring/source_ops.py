@@ -17,10 +17,17 @@
 #   that a terminal member ended lives in ``source_proof``.
 # - A handover leaves the previous launch of an agent as a stopped row.  With
 #   that switch on, one running terminal row beside only stopped ones is the one
-#   that moves.  A headless agent keeps the refusal it has today.
-# - ``mobe agent stop`` deletes the launch rows with their session references, so
-#   ``AmbiguousLaunch`` names each launch with its session before it advises a
-#   stop, and advises none when nothing runs.
+#   that moves, but only if no stopped row records a conversation: the source
+#   home is deleted, and a move must never quietly delete a conversation.  A
+#   headless agent keeps the refusal it has today.
+# - A launch with a model binding keeps its conversations in ``model-launch``,
+#   which the bundle leaves out, so they are deleted with the home unless it is
+#   the launch that moves.  Without a binding they lie elsewhere, in the home
+#   (which travels) or outside it, so the advice claims no deletion for them.
+# - The advice drops launches one by one (``<harness>:<name>``) after the running
+#   terminal was ended.  ``mobe agent stop <name>`` deletes every row, and a
+#   bound conversation cannot be resumed without its row.  Dropping one row
+#   while another launch runs would take the route of the agent away.
 # - ``refuse_newer_conversation`` runs before anything is stopped and again
 #   before the export: losing a conversation is worse than a refusal.
 # - ``refuse_unsaved_conversation`` is for Pi only.  Pi writes its file with the
@@ -78,18 +85,44 @@ class AmbiguousLaunch(AdmissionRefusal):
         self.rows = rows
 
     def advice(self, name: str) -> str:
-        starts = " or ".join(_resume_command(row) for row in self.rows)
-        stop = (
-            ""
-            if all(row.status == "stopped" for row in self.rows)
-            else f"stop them with `mobe agent stop {quote(name)}`, then "
-        )
-        return (
+        text = (
             f"agent {name!r} has more than one launch on this node and a move "
-            f"carries exactly one; keep this text, because it names the "
-            f"conversations; {stop}start only the one that should move, with its "
-            f"conversation: {starts}; then retry"
+            "carries exactly one; keep this text, because it names the conversations. "
         )
+        harnesses = {row.harness for row in self.rows}
+        if len(harnesses) < len(self.rows):
+            text += (
+                "Two of the launches use the same harness and no command drops only "
+                "one of them, so this agent cannot be moved now. The launches are: "
+                f"{', '.join(_resume_command(row) for row in self.rows)}. "
+            )
+        else:
+            if any(row.status == "running" and not row.headless for row in self.rows):
+                text += (
+                    "First end the agent in its own terminal; that keeps its "
+                    "conversation. "
+                )
+            drops = " or ".join(
+                f"`mobe agent stop {quote(f'{row.harness}:{name}')}`" for row in self.rows
+            )
+            starts = " or ".join(_resume_command(row) for row in self.rows)
+            text += (
+                f"Drop every launch except the one that should move: {drops}. Then "
+                f"start the one you kept, with its conversation: {starts}; then retry. "
+            )
+        text += "Only the conversation of the agent that is started moves."
+        lost = ", ".join(
+            f"{row.session_ref} ({row.harness})"
+            for row in self.rows
+            if row.session_ref and row.model_binding is not None
+        )
+        if lost:
+            text += (
+                " When the move succeeds, the other conversations named here are "
+                f"deleted from this machine: {lost}, except the one that moves. Copy "
+                "them first if you still need them."
+            )
+        return text
 
 
 def _resume_command(spec: HarnessLaunchSpec) -> str:
@@ -102,13 +135,14 @@ def _resume_command(spec: HarnessLaunchSpec) -> str:
 
 
 def _running_terminal(rows: list[HarnessLaunchSpec]) -> list[HarnessLaunchSpec]:
-    """The one running terminal launch beside only stopped ones, or all rows."""
+    """The one running terminal launch, if nothing recorded is lost with the others."""
 
     active = [row for row in rows if row.status != "stopped"]
     if (
         len(active) == 1
         and active[0].status == "running"
         and not active[0].headless
+        and not any(row.session_ref for row in rows if row is not active[0])
         and _teleport_switch.terminal_agent_teleport_enabled()
     ):
         return active
@@ -371,6 +405,11 @@ def restart_terminal(app: Any, proof: TerminalProof, operation_id: str) -> str:
     if any(proof.covers(row) for row in _rows_named(app, spec.name)):
         return ""
     _kept, command = _put_back(app, spec)
+    if spec.status != "running" and proof.settled():
+        return (
+            f"the agent was not started again, because it was already {spec.status} "
+            f"before the move; start it with {command}"
+        )
     left = proof.open_programs()
     why = (
         proof.explain(left)
@@ -380,19 +419,25 @@ def restart_terminal(app: Any, proof: TerminalProof, operation_id: str) -> str:
     return f"the agent was not started again: {why}, then start it with {command}"
 
 
-def stopped_beside(app: Any, moved: HarnessLaunchSpec) -> list[HarnessLaunchSpec]:
-    """The stopped launches a handover left beside the one that moved."""
+def droppable_beside(app: Any, moved: HarnessLaunchSpec) -> list[HarnessLaunchSpec]:
+    """The stopped launches beside the one that moved; fails if one has a conversation."""
 
     from mobe.kernel import DECLARED_HARNESSES
 
     slot = (moved.harness, moved.member or moved.name)
-    return [
+    beside = [
         row
         for row in _rows_named(app, moved.name)
-        if row.status == "stopped"
-        and row.harness in DECLARED_HARNESSES
+        if row.harness in DECLARED_HARNESSES
         and (row.harness, row.member or row.name) != slot
     ]
+    kept = [row for row in beside if row.session_ref]
+    if kept:
+        raise RuntimeError(
+            f"agent {moved.name!r} has another conversation here: "
+            f"{', '.join(_resume_command(row) for row in kept)}"
+        )
+    return [row for row in beside if row.status == "stopped"]
 
 
 def _rows_named(app: Any, name: str) -> list[HarnessLaunchSpec]:
