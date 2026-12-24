@@ -7,11 +7,13 @@ program ended later than that, or while no daemon ran, is started again.  What t
 user stopped or deleted through mobe stays away, no matter how its program ended.
 
 ``restart_world`` says which parts are real.  Every case prints ``MEASURED`` lines
-before it checks anything (use ``-rA`` to see them in a pass).
+before it checks anything (use ``-rA`` to see them in a pass).  What must happen is
+waited for, with a time limit; a fixed pause only shows that nothing more happens.
 """
 
 from __future__ import annotations
 
+import threading
 import time
 
 import pytest
@@ -44,12 +46,25 @@ def make_world(tmp_path_factory, monkeypatch):
         world.close()
 
 
-def _next_daemon(world: World) -> dict:
+def _next_daemon(world: World, *, back: bool = True) -> dict:
     world.app.stop_event.set()
     world.reopen()
-    world.restart_daemon(watch=True)
+    world.restart_daemon(watch=back)
+    return _settled(world, "the next daemon has restored", back=back)
+
+
+def _settled(world: World, moment: str, *, back: bool = True, records: int | None = None) -> dict:
+    """Wait until the Agent is back, its row says so and hc keeps *records* terminals; then see that it stays so."""
+    if back:
+        world.wait(lambda: world.running() and world.stored() == "running"
+                   and (records is None or len(world.records()) == records))
     time.sleep(SETTLE_SECONDS)
-    return world.measure("the next daemon has restored")
+    return world.measure(moment, records=None if records is None else world.records())
+
+
+def _clocks_over() -> bool:
+    """No thread is left that waits to call an end final."""
+    return not any(thread.name == "mobe-terminal-end" for thread in threading.enumerate())
 
 
 def _ended(world: World) -> None:
@@ -84,24 +99,62 @@ def test_a_program_that_ended_while_no_daemon_ran_comes_back(make_world, harness
     world.end_programs()
     assert world.stored() == "running", world.measure("no daemon noticed it")
     world.restart_daemon(watch=True)
-    time.sleep(SETTLE_SECONDS)
-    seen = world.measure("ended while no daemon ran")
+    seen = _settled(world, "ended while no daemon ran")
     assert seen["running"] and seen["stored"] == "running" and seen["starts"] == 1, seen
 
 
 def test_an_end_the_daemon_outlived_is_final(make_world) -> None:
     world = make_world(final_after=SOON)
     _ended(world)
-    time.sleep(SOON + SETTLE_SECONDS)
-    seen = _next_daemon(world)
+    assert world.wait(_clocks_over), world.measure("the end did not become final")
+    seen = _next_daemon(world, back=False)
     assert not seen["running"] and seen["stored"] == "stopped" and seen["starts"] == 0, seen
 
 
+def test_the_clock_also_runs_when_the_binding_cannot_be_released(make_world, monkeypatch) -> None:
+    world = make_world(final_after=SOON)
+    clocks = []
+    confirm = members._confirm_end
+    monkeypatch.setattr(members, "_confirm_end", lambda *args: (clocks.append(args), confirm(*args)))
+    refused = []
+
+    def refuse(*_args, **_options):
+        refused.append(None)
+        raise OSError("not released")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(world.app._agent_liveness, "release", refuse)
+        _ended(world)
+        assert world.wait(lambda: refused and clocks and _clocks_over()), world.measure("the clock", clocks=len(clocks))
+    seen = _next_daemon(world, back=False)
+    assert not seen["running"] and seen["stored"] == "stopped", seen
+
+
+def test_an_end_that_cannot_be_stored_as_final_is_tried_again(make_world, monkeypatch) -> None:
+    world = make_world(final_after=SOON)
+    desired = world.app.desired_state
+    confirm, tries = desired.confirm_terminal_end, []
+
+    def fails_twice(token):
+        tries.append(token)
+        if len(tries) < 3:
+            raise OSError("the disk is full")
+        return confirm(token)
+
+    monkeypatch.setattr(type(desired), "confirm_terminal_end", lambda _self, token: fails_twice(token))
+    _ended(world)
+    assert world.wait(lambda: len(tries) == 3 and _clocks_over()), world.measure("the clock", tried=len(tries))
+    told = [event for event, _ in world.events if event == "member.terminal.end_not_confirmed"]
+    assert len(told) == 1, world.events
+    seen = _next_daemon(world, back=False)
+    assert not seen["running"] and seen["stored"] == "stopped", seen
+
+
 def test_a_daemon_that_was_told_to_stop_no_longer_makes_an_end_final(make_world) -> None:
-    world = make_world(final_after=SETTLE_SECONDS)
+    world = make_world()
     _ended(world)
     world.app.stop_event.set()
-    time.sleep(2 * SETTLE_SECONDS)
+    assert world.wait(_clocks_over), world.measure("the clock did not end with the daemon")
     seen = _next_daemon(world)
     assert seen["running"] and seen["starts"] == 1, seen
 
@@ -127,7 +180,7 @@ def test_what_was_stopped_or_deleted_through_mobe_stays_away(make_world, first, 
     else:
         preview = world.app.handle("agent.destroy.preview", {"name": "writer"})
         world.app.handle("agent.destroy", {"operationId": preview["operationId"]})
-    seen = _next_daemon(world)
+    seen = _next_daemon(world, back=False)
     assert not seen["running"] and seen["stored"] != "running" and seen["starts"] == 0, seen
 
 
@@ -154,8 +207,8 @@ def test_every_restart_of_the_computer_brings_the_agent_back(make_world, record,
         world.reopen()
         world.end_programs(record)
         world.restart_daemon(watch=True)
-        time.sleep(SETTLE_SECONDS)
-        seen = world.measure(f"restart {time_}, records {record}", records=world.records())
+        live = 2 if harness == "codex" else 1
+        seen = _settled(world, f"restart {time_}, records {record}", records=live)
         assert seen["running"] and seen["stored"] == "running" and seen["starts"] == 1, seen
         assert set(seen["records"]) == {"live"}, seen
 
@@ -175,8 +228,7 @@ def test_old_records_that_cannot_be_removed_stop_no_start(make_world, monkeypatc
 
         monkeypatch.setattr(world.app._member_terminal_supervisor, "stop_member_terminal", refuse)
         world.restart_daemon(watch=True)
-        time.sleep(SETTLE_SECONDS)
-        seen = world.measure(f"restart {time_}, nothing is removed", records=world.records())
+        seen = _settled(world, f"restart {time_}, nothing is removed", records=time_ + 1)
         assert seen["running"] and seen["starts"] == 1 and len(seen["records"]) == time_ + 1, seen
 
 
