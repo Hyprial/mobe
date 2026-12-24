@@ -622,6 +622,9 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 	if r.Op != "tailnet-forget" {
 		next.Operations[operation] = Receipt{operation, r.Op, id, normal, data}
 	}
+	if r.Op == "tailnet-forget" && m.roster.Keep(func(org string) bool { return org != id }) != nil {
+		return nil, fail("MEMBERSHIP_STORE_INVALID")
+	}
 	if err := m.commit(next); err != nil {
 		return nil, err
 	}
@@ -632,7 +635,6 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 	if r.Op == "tailnet-forget" {
 		delete(m.pendingRosters, id)
 		m.keySchedule.Forget(id)
-		m.roster.Forget(id)
 		delete(m.leases, id)
 		delete(m.suspended, id)
 		delete(m.codes, id)

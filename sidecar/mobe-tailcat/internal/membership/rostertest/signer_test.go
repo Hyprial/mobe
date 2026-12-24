@@ -369,6 +369,7 @@ func TestSeveralManagingDevicesGiveNoFirstKey(t *testing.T) {
 		if err := n.submit(a, owner, nil, active(a)); membership.Code(err) != "AUTHORITY_REQUIRED" {
 			t.Errorf("a key with several managing devices: %v", err)
 		}
+		n.put(c)
 		time.Sleep(2 * time.Minute)
 		if n.list(c).Signer != nil || len(n.seen("c", "a", "roster-exchange"))+len(n.seen("c", "b", "roster-exchange")) != 0 {
 			t.Error("a first key was looked for with several managing devices")
