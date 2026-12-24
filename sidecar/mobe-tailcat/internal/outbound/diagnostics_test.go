@@ -2,9 +2,12 @@ package outbound
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -134,5 +137,30 @@ func TestDiagnosticProbeRequiresBudgetAndSkipsKnownNodes(t *testing.T) {
 	detail.ProbeMissing(ctx, []*tailcfg.DERPRegion{region})
 	if len(detail.Attempts) != 1 || detail.Attempts[0].Source != "" {
 		t.Fatal("known result was reprobed")
+	}
+}
+
+func TestUnreachableTellsNetworkFromConfiguration(t *testing.T) {
+	const list = "https://relay.example/map.json"
+	get := func(err error) error { return &url.Error{Op: "Get", URL: list, Err: err} }
+	for name, tt := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"no name":            {get(&net.OpError{Op: "dial", Err: &net.DNSError{Err: "no such host", IsNotFound: true}}), true},
+		"refused":            {get(&net.OpError{Op: "dial", Err: errors.New("connection refused")}), true},
+		"no answer":          {get(context.DeadlineExceeded), true},
+		"closed early":       {get(io.EOF), true},
+		"proxy is offline":   {get(errors.New("Bad Gateway")), true},
+		"busy server":        {errors.New("fetching " + list + ": 503 Service Unavailable"), true},
+		"proxy wants login":  {get(errors.New("Proxy Authentication Required")), false},
+		"handshake refused":  {get(&net.OpError{Op: "remote error", Err: errors.New("tls: bad certificate")}), false},
+		"wrong address":      {errors.New("fetching " + list + ": 404 Not Found"), false},
+		"unreadable content": {errors.New("invalid DERP map JSON from " + list), false},
+		"no error":           {nil, false},
+	} {
+		if got := Unreachable(tt.err, list); got != tt.want {
+			t.Errorf("%s: %v, want %v", name, got, tt.want)
+		}
 	}
 }

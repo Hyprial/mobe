@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/engine"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/exposuregate"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/labrelay"
@@ -517,4 +518,11 @@ func TestMobileExposeThroughServe(t *testing.T) {
 
 	s.send(t, vFrame(`"op":"down"`))
 	s.finish(t)
+}
+
+func TestAMissingNetworkHasItsOwnCode(t *testing.T) {
+	err := fmt.Errorf("%w: %w", engine.ErrRelayMapUnreachable, context.DeadlineExceeded)
+	if got := codeFor(err, proto.CodeStartFailed); got != "RELAY_MAP_UNREACHABLE" {
+		t.Fatalf("code %s", got)
+	}
 }

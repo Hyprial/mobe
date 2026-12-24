@@ -47600,6 +47600,12 @@
    "resultSchema": {
     "additionalProperties": false,
     "properties": {
+     "network": {
+      "enum": [
+       "waiting"
+      ],
+      "type": "string"
+     },
      "phase": {
       "enum": [
        "serving",

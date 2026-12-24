@@ -75,6 +75,7 @@ from mobe.core.runtime.ports import LocalReferences, Scope, TailnetDeviceKeyPort
 #: How often an owner/admin daemon fulfils org leave requests (§4.3).
 _ORG_LEAVE_INTERVAL_SECONDS = 30.0
 _ORG_KEY_PUBLICATION_INTERVAL_SECONDS = 10.0
+_WAITING_NETWORK_DETAIL = "正在等网络，恢复后会自动连接 (waiting for the network; reconnects by itself)"
 
 
 def _project_forwarding_environment(
@@ -359,7 +360,7 @@ class _ForwardingOpsMixin(ForwardingRedialMixin):
         A forwarding daemon used to have no state surface at all: a dead
         sidecar looked exactly like a healthy one with no peers. The state
         words are the supervisor's (running / degraded / restarting /
-        failed); "off" is the not-configured answer, which is a fact about
+        waiting-network / failed); "off" is the not-configured answer, which is a fact about
         this node rather than a missing field.
 
         ``endpoints`` vs ``dialed`` answers the question the process state
@@ -383,6 +384,8 @@ class _ForwardingOpsMixin(ForwardingRedialMixin):
                 "failures": supervisor.failures,
                 "pid": supervisor.current_pid,
             }
+            if status["state"] == "waiting-network":
+                status["detail"] = _WAITING_NETWORK_DETAIL
         elif self._forwarding_discovery is not None:
             status = {"state": "running", "failures": 0, "pid": None}
         else:

@@ -64,6 +64,8 @@ const (
 	CodeDialFailed     = "DIAL_FAILED"
 	CodePortInUse      = "PORT_IN_USE"
 	CodeInternal       = "INTERNAL"
+
+	CodeRelayMapUnreachable = "RELAY_MAP_UNREACHABLE"
 )
 
 // DefaultPeerPort is the Tailcat-side service port used when an up or

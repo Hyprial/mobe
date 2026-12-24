@@ -123,6 +123,13 @@ describe('device page for this machine', () => {
     expect(within(block).getAllByRole('button').map((button) => button.textContent)).toEqual(['平台接入', '服务更新与迁移记录']);
   });
 
+  it('says it waits for the network and does not ask for a restart', async () => {
+    const status = vi.fn(async () => ({ network: 'waiting' as const, phase: 'reconciled' as const, running: true as const, version: '2.0.0' }));
+    renderWithNotifications(<Page apis={localApis({ status })} />);
+    expect(await screen.findByText('运行中 · 正在等网络')).toBeInTheDocument();
+    expect(screen.queryByText(/重启/)).toBeNull();
+  });
+
   it('says the daemon is restoring without claiming it stopped', async () => {
     const status = vi.fn(async () => { throw new DomainError('DAEMON_RESTORING', 'x', null, diagnostics('daemon.status', 'not-dispatched')); });
     renderWithNotifications(<Page apis={localApis({ status })} />);

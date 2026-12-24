@@ -14,8 +14,10 @@
 //
 // keepRegion pins the server to the relay region peers already know (package
 // homeregion). It runs before Start, which overwrites the address file. Without a
-// previous region, Start selects as before. A failed fetch of the default list ends
-// Up here: Start would only fetch it a second time.
+// usable previous region it picks the nearest one the way Start would. Doing it here
+// keeps the fetch and the measurement inside homeregion.StartBudget, so Up answers
+// before the daemon stops waiting even when a server accepts and never replies.
+// A failure for lack of a network ends Up with ErrRelayMapUnreachable.
 package engine
 
 import (
@@ -111,6 +113,9 @@ var (
 	ErrMailboxBoxInvalid = keys.ErrMailboxBoxInvalid
 	ErrMailboxBoxExpired = keys.ErrMailboxBoxExpired
 )
+
+// ErrRelayMapUnreachable is a start that only lacks a network; trying later may work.
+var ErrRelayMapUnreachable = errors.New("relay list is unreachable")
 
 type connPair struct {
 	left, right net.Conn
@@ -218,22 +223,35 @@ func regionFromOverride(d *DERPOverride) *tailcfg.DERPRegion {
 	}
 }
 
-func (e *Engine) keepRegion(ctx context.Context, cfg UpConfig, server *tailcat.Server, dm *tailcfg.DERPMap) error {
-	previous := homeregion.Previous(cfg.MembershipStore, cfg.AddressFile, server.Key.Public().String())
-	if len(previous) == 0 {
-		return nil
+func relayMapError(err error, listURL string) error {
+	if outbound.Unreachable(err, listURL) {
+		return fmt.Errorf("%w: %w", ErrRelayMapUnreachable, err)
 	}
+	return fmt.Errorf("fetch DERP map: %w", err)
+}
+
+func (e *Engine) keepRegion(ctx context.Context, cfg UpConfig, server *tailcat.Server, dm *tailcfg.DERPMap) error {
 	if dm == nil {
 		fetched, err := homeregion.Default.Fetch(ctx)
 		if err != nil {
-			return fmt.Errorf("fetch DERP map: %w", err)
+			return relayMapError(err, tailcat.DefaultDERPMapURL)
 		}
 		dm = fetched
 	}
-	region, reason := homeregion.Default.Choose(ctx, dm, previous)
-	server.Region = region
-	if e.Logf != nil {
-		e.Logf("%s", reason)
+	previous := homeregion.Previous(cfg.MembershipStore, cfg.AddressFile, server.Key.Public().String())
+	if len(previous) > 0 {
+		region, reason := homeregion.Default.Choose(ctx, dm, previous)
+		server.Region = region
+		if e.Logf != nil {
+			e.Logf("%s", reason)
+		}
+	}
+	if server.Region == nil {
+		nearest := tailcat.ConnInfo{RegionID: -1}
+		if err := nearest.Expand(ctx, dm); err != nil {
+			return relayMapError(err, "")
+		}
+		server.Region = nearest.Region[0]
 	}
 	return nil
 }
@@ -286,13 +304,13 @@ func (e *Engine) Up(ctx context.Context, cfg UpConfig) (serverPublic, clientPubl
 			cache = diskDERPMapCache{dir: cfg.DERPMapCacheDir}
 		}
 		fetched, fetchErr := tailcat.FetchDERPMap(
-			context.Background(),
+			budget,
 			tailcat.DERPMapURL(cfg.DERPMapURL),
 			tailcat.ExpandForServer,
 			cache,
 		)
 		if fetchErr != nil {
-			return "", "", fmt.Errorf("fetch DERP map: %w", fetchErr)
+			return "", "", relayMapError(fetchErr, cfg.DERPMapURL)
 		}
 		if err := validateDERPMap(fetched); err != nil {
 			return "", "", err

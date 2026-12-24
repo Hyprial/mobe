@@ -1,0 +1,242 @@
+"""A start without a network waits for it instead of spending the restart budget.
+
+The supervisor cases drive the real scheduler with recorded timers, once with
+the lock-owned state and once with the state actor the daemon uses. The daemon
+cases run the subprocess fixture, whose ``up`` answers RELAY_MAP_UNREACHABLE
+while the marker file exists (#2766).
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import time
+from contextlib import redirect_stdout
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from mobe.core.app.bootstrap.discovery import ForwardingEndpoints
+from mobe.core.edge.services.forwarding import ForwardingSidecarError, ForwardingSidecarSupervisor
+from mobe.kernel import GenerationScheduler
+from tests.daemon.forwarding.review.test_forwarding_review_fixes import (
+    _app,
+    _drive_reconcile_until,
+    _terminate_sidecar,
+    _watch,
+)
+from tests.daemon.forwarding.supervisor.test_forwarding_supervisor import (
+    _Controller,
+    _slots,
+    _TimerRecorder,
+)
+from tests.support.runtime._owned_applications import owned_applications as owned_applications
+
+OFFLINE = "RELAY_MAP_UNREACHABLE"
+BROKEN = "START_FAILED"
+WAITING = "zenoh.forwarding.waiting_network"
+BACK = "zenoh.forwarding.network_back"
+
+
+class _Starts:
+    """Answers each start with the next scripted error code, then succeeds."""
+
+    def __init__(self, *codes: str) -> None:
+        self.codes = list(codes)
+        self.calls = 0
+        self.exits: list[Any] = []
+
+    def __call__(self, _environ: Any, on_exit: Any) -> _Controller:
+        self.calls += 1
+        self.exits.append(on_exit)
+        if self.codes:
+            code = self.codes.pop(0)
+            raise ForwardingSidecarError(f"start answered {code}", code=code)
+        return _Controller()
+
+
+@pytest.fixture(params=["lock", "actor"])
+def supervise(request: pytest.FixtureRequest, actor_host: Any):
+    host = actor_host if request.param == "actor" else None
+    built: list[ForwardingSidecarSupervisor] = []
+
+    def build(starts: _Starts):
+        events: list[str] = []
+        timers = _TimerRecorder()
+        supervisor = ForwardingSidecarSupervisor(
+            {},
+            event_log=lambda _level, event, **_fields: events.append(event),
+            controller_factory=starts,
+            scheduler=GenerationScheduler(timer_factory=timers),
+            jitter_source=lambda: 0.5,
+            slots=_slots,
+            endpoints_factory=ForwardingEndpoints,
+            **({"own_io": True, "actor_host": host} if host is not None else {}),
+        )
+        built.append(supervisor)
+        return supervisor, timers, events
+
+    yield build
+    for supervisor in built:
+        supervisor.close()
+
+
+def _delays(timers: _TimerRecorder) -> list[float]:
+    return [timer.delay for timer in timers.timers]
+
+
+def test_offline_starts_are_never_counted_and_slow_down_to_a_minute(supervise) -> None:
+    starts = _Starts(*[OFFLINE] * 20)
+    supervisor, timers, events = supervise(starts)
+    assert supervisor.ensure_started() is None
+    for attempt in range(20):
+        assert supervisor.state == "waiting-network"
+        assert supervisor.failures == 0
+        assert len(timers.timers) == attempt + 1
+        timers.timers[-1].fire()
+
+    assert starts.calls == 21
+    assert _delays(timers) == [5.0, 10.0, 20.0, 40.0] + [60.0] * 16
+    assert supervisor.state == "running"
+    assert supervisor.failures == 0
+    assert events == [WAITING, BACK]
+
+
+def test_the_delay_starts_over_after_a_successful_start(supervise) -> None:
+    starts = _Starts(OFFLINE, OFFLINE, OFFLINE)
+    supervisor, timers, events = supervise(starts)
+    supervisor.ensure_started()
+    for _ in range(3):
+        timers.timers[-1].fire()
+    assert supervisor.state == "running"
+
+    starts.codes = [OFFLINE]
+    starts.exits[-1](1)
+    timers.timers[-1].fire()
+    assert supervisor.state == "waiting-network"
+    assert timers.timers[-1].delay == 5.0
+    assert supervisor.failures == 1
+    timers.timers[-1].fire()
+    assert supervisor.state == "running"
+    assert events.count(WAITING) == events.count(BACK) == 2
+
+
+def test_a_broken_configuration_still_stops_at_the_third_failure(supervise) -> None:
+    starts = _Starts(*[BROKEN] * 4)
+    supervisor, timers, events = supervise(starts)
+    supervisor.ensure_started()
+    timers.timers[-1].fire()
+    timers.timers[-1].fire()
+    assert starts.calls == 3
+    assert len(timers.timers) == 2
+    assert supervisor.state == "failed"
+    assert events[-1] == "zenoh.forwarding.failed"
+
+
+def test_waiting_between_failures_takes_none_of_the_budget(supervise) -> None:
+    starts = _Starts(OFFLINE, BROKEN, OFFLINE, OFFLINE, BROKEN, OFFLINE, BROKEN)
+    supervisor, timers, events = supervise(starts)
+    supervisor.ensure_started()
+    seen = [(supervisor.state, supervisor.failures)]
+    for _ in range(6):
+        timers.timers[-1].fire()
+        seen.append((supervisor.state, supervisor.failures))
+    assert seen == [
+        ("waiting-network", 0), ("restarting", 1),
+        ("waiting-network", 1), ("waiting-network", 1), ("restarting", 2),
+        ("waiting-network", 2), ("failed", 3),
+    ]
+    assert len(timers.timers) == 6
+    assert events.count(WAITING) == 3
+
+
+def test_closing_while_waiting_starts_nothing_more(supervise) -> None:
+    starts = _Starts(*[OFFLINE] * 3)
+    supervisor, timers, _events = supervise(starts)
+    supervisor.ensure_started()
+    supervisor.close()
+    timers.timers[-1].fire()
+    assert starts.calls == 1
+    assert len(timers.timers) == 1
+
+
+def _ups(tmp_path: Path) -> int:
+    lines = (tmp_path / "receipt.jsonl").read_text(encoding="utf-8").splitlines()
+    return sum(json.loads(line)["op"] == "up" for line in lines)
+
+
+def test_daemon_started_offline_connects_when_the_network_returns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, forwarding_slots
+) -> None:
+    offline = tmp_path / "offline"
+    offline.touch()
+    app = _app(tmp_path, monkeypatch, extra_env={"FAKE_FORWARD_OFFLINE": str(offline)})
+    events = _watch(app, monkeypatch)
+    try:
+        app._discover_peer_endpoints()
+        assert app._forwarding_status_json()["state"] == "waiting-network"
+        monkeypatch.setattr(
+            "mobe.core.edge.services.forwarding.relaunch.NETWORK_WAIT_FIRST_SECONDS", 0.05
+        )
+        deadline = time.monotonic() + 30.0
+        while _ups(tmp_path) < 5:
+            assert time.monotonic() < deadline, "the daemon stopped trying"
+            time.sleep(0.05)
+        assert app._forwarding_status_json()["state"] == "waiting-network"
+        offline.unlink()
+        _drive_reconcile_until(app, "running")
+        assert app._forwarding_status_json()["failures"] == 0
+        assert [event for event, _fields in events].count(WAITING) == 1
+        assert [event for event, _fields in events].count(BACK) == 1
+    finally:
+        app._close()
+
+
+def test_sidecar_lost_while_offline_after_sleep_comes_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, forwarding_slots
+) -> None:
+    offline = tmp_path / "offline"
+    app = _app(tmp_path, monkeypatch, extra_env={"FAKE_FORWARD_OFFLINE": str(offline)})
+    _watch(app, monkeypatch)
+    try:
+        assert app._discover_peer_endpoints() == forwarding_slots.running
+        offline.touch()
+        app._reconcile_forwarding_endpoints()
+        assert app._forwarding_status_json()["state"] == "running"
+
+        _terminate_sidecar(app)
+        _drive_reconcile_until(app, "waiting-network")
+        offline.unlink()
+        _drive_reconcile_until(app, "running")
+        assert app._discover_peer_endpoints() == forwarding_slots.running
+    finally:
+        app._close()
+
+
+def test_status_says_waiting_and_never_asks_for_a_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, forwarding_slots
+) -> None:
+    from mobe.cli.output import CliResult, emit_result
+
+    offline = tmp_path / "offline"
+    offline.touch()
+    app = _app(tmp_path, monkeypatch, extra_env={"FAKE_FORWARD_OFFLINE": str(offline)})
+    _watch(app, monkeypatch)
+    try:
+        app._discover_peer_endpoints()
+        daemon = app.handle("ps", {})["daemon"]
+        assert daemon["forwarding"]["state"] == "waiting-network"
+        detail = daemon["forwarding"]["detail"]
+        assert "正在等网络" in detail
+        assert "重启" not in detail and "restart" not in detail
+        assert daemon["forwarding"]["restartRequired"] is False
+        assert app.handle("daemon.status", {})["network"] == "waiting"
+        for as_json in (True, False):
+            printed = io.StringIO()
+            with redirect_stdout(printed):
+                emit_result(CliResult({"ok": True, "daemon": daemon}), json_output=as_json)
+            assert "waiting-network" in printed.getvalue()
+            assert "正在等网络" in printed.getvalue()
+    finally:
+        app._close()
