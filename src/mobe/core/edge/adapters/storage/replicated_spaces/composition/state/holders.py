@@ -31,13 +31,19 @@
 #   the list only if it never answered busy or not-ready.  When the list is
 #   empty or cannot be read, the previous one is used.  With only busy holders
 #   left, only those are asked again.
-# - Devices never asked and the rest get a short time only: it starts at
+# - The time of a question in a round after a not-ready answer: the only device
+#   to ask may use all the time that is left; with more than one, each gets a
+#   short time, whatever it answered before, so that one device cannot take the
+#   question of another.  The short time starts at
 #   ``OTHER_HOLDER_TIMEOUT_SECONDS`` and doubles with each round of asking
-#   again, so that a reply which is slow to arrive still gets in.  A device
-#   that answered busy or not-ready in the last round gets all the time that is
-#   left, also if it then stays silent (accepted): only a busy answer proves
-#   the space, but a not-ready device is still the most likely holder, the
-#   owner that has not opened its sync yet.
+#   again, so that a reply which is slow to arrive still gets in.  A busy
+#   device keeps all the time that is left (it has the space), and rounds with
+#   only busy holders are as before #2588.
+# - A device that answered not-ready in this join and then used up its short
+#   time counts as not ready again: the asking goes on and it gets the longer
+#   time.  Used up means nine tenths of it, as a transport timeout may end a
+#   moment early.  A quick answer that it does not hold the space counts as
+#   such, as before.
 # - Lead ruling r2 (2026-12-22), the commit point: after a holder's pages
 #   have been taken in, the join is kept only if a caller still waits at that
 #   moment.  A caller that left before it gets its timeout and the space is
@@ -215,13 +221,15 @@ class HolderRounds:
         self._candidates = candidates
         self._unready = False
         self._answered: dict[str, None] = {}
+        self._busy: set[str] = set()
+        self._not_ready: set[str] = set()
         self._pause = pause
         self._callers = callers
         self._deadline: float | None = None
         self._again: list[str] = []
         self._final = False
         self.unwaited = False
-        self._asked: tuple[float, bool] | None = None
+        self._asked: tuple[float, bool, float | None] | None = None
         self._cut = False
         self._stopped = False
 
@@ -229,15 +237,24 @@ class HolderRounds:
         """Note why ``holder`` did not serve the join."""
 
         rank = join_error_rank(error)
+        spent = False
         if self._asked is not None:
-            until, from_callers = self._asked
+            until, from_callers, short = self._asked
             self._cut = from_callers and rank < _NOT_READY_RANK and time.monotonic() >= until
+            spent = short is not None and time.monotonic() >= until - short / 10
+        if rank < _NOT_READY_RANK and spent and holder in self._not_ready:
+            self._again.append(holder)
+            self._unready = True
         if _NOT_READY_RANK <= rank <= _BUSY_RANK:
             self._again.append(holder)
             self._answered[holder] = None
-            self._unready = self._unready or rank == _NOT_READY_RANK
-            if rank == _BUSY_RANK and self._deadline is None:
-                self._deadline = time.monotonic() + JOIN_ROUND_TIMEOUT_SECONDS
+            if rank == _NOT_READY_RANK:
+                self._unready = True
+                self._not_ready.add(holder)
+            else:
+                self._busy.add(holder)
+                if self._deadline is None:
+                    self._deadline = time.monotonic() + JOIN_ROUND_TIMEOUT_SECONDS
         self._final = self._final or _BUSY_RANK < rank < _ROSTER_RANK
 
     def awaited(self) -> bool:
@@ -263,9 +280,10 @@ class HolderRounds:
         limit = now + JOIN_ROUND_TIMEOUT_SECONDS if self._deadline is None else self._deadline
         if limit <= now:
             return None
+        short = most if most is not None and now + most < min(limit, callers) else None
         if most is not None:
             limit = min(limit, now + most)
-        self._asked = (min(callers, limit), callers <= limit)
+        self._asked = (min(callers, limit), callers <= limit, short)
         return self._asked[0]
 
     def _ask(self, holder: str, most: float | None = None) -> Iterator[tuple[str, float]]:
@@ -318,6 +336,7 @@ class HolderRounds:
                 return
             again, self._again = self._again, []
             unready, self._unready = self._unready, False
+            busy, self._busy = self._busy, set()
             others: list[str] = []
             if unready:
                 seconds = self._time_left()
@@ -328,11 +347,11 @@ class HolderRounds:
                 others += [holder for holder in dict.fromkeys((*known, *self._answered))
                            if holder in asked and holder not in again]
                 asked.update(others)
-            turns = [(holder, None) for holder in again]
-            turns += [(holder, short) for holder in others]
-            short *= 2
-            for holder, most in turns:
-                yield from self._ask(holder, most)
+            turns = [*again, *others]
+            limited = unready and len(turns) > 1
+            most, short = short, 2 * short
+            for holder in turns:
+                yield from self._ask(holder, most if limited and holder not in busy else None)
                 if self._stopped:
                     return
 

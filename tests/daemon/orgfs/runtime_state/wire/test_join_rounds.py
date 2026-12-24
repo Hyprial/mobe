@@ -177,6 +177,82 @@ def test_a_refusal_in_a_busy_round_does_not_take_the_next_holder(monkeypatch: py
     assert asked == ["node-b", "node-c", "node-b", "node-c"]
 
 
+def test_a_silent_not_ready_device_does_not_take_the_turn_of_another(monkeypatch: pytest.MonkeyPatch) -> None:
+    now, pause = _frozen_clock(monkeypatch)
+    asking = holders.HolderRounds(["node-b", "node-c"], pause, candidates=_listing("node-b", "node-c"))
+    asked: list[str] = []
+    for name, until in asking:
+        asked.append(name)
+        if len(asked) <= 2:
+            asking.failed(name, _not_ready())
+        elif name == "node-b":
+            now[0] = until
+            asking.failed(name, _no_holder())
+        else:
+            break
+    assert asked == ["node-b", "node-c", "node-b", "node-c"]
+
+
+def test_a_not_ready_device_cut_at_the_short_limit_is_asked_with_a_longer_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    now, pause = _frozen_clock(monkeypatch)
+    asking = holders.HolderRounds(["node-b", "node-c"], pause, candidates=_listing("node-b", "node-c"))
+    given: list[float] = []
+    for name, until in asking:
+        if name == "node-c":
+            now[0] = until
+            asking.failed(name, _no_holder())
+            continue
+        given.append(until - now[0])
+        if len(given) == 1:
+            asking.failed(name, _not_ready())
+        elif given[-1] < 3.0:
+            now[0] = until
+            asking.failed(name, _no_holder())
+        else:
+            break
+    assert given[1:] == pytest.approx([2.0, 4.0])
+
+
+def test_a_single_not_ready_device_gets_all_the_time_left(monkeypatch: pytest.MonkeyPatch) -> None:
+    now, pause = _frozen_clock(monkeypatch)
+    asking = holders.HolderRounds(["node-b"], pause, candidates=_listing("node-b"))
+    given: list[float] = []
+    for name, until in asking:
+        given.append(until - now[0])
+        if len(given) == 2:
+            break
+        asking.failed(name, _not_ready())
+    assert given[1] == pytest.approx(holders.JOIN_ROUND_TIMEOUT_SECONDS - PAUSE)
+
+
+@pytest.mark.parametrize(("callers", "end"), [(float("inf"), 20.0), (14.0, 14.0)])
+def test_a_not_ready_device_that_turns_silent_does_not_prolong_the_asking(
+    monkeypatch: pytest.MonkeyPatch, callers: float, end: float,
+) -> None:
+    now, pause = _frozen_clock(monkeypatch)
+    asking = holders.HolderRounds(["node-b", "node-c"], pause, lambda: callers, _listing("node-b", "node-c"))
+    asked: list[tuple[str, float]] = []
+    for name, until in asking:
+        asked.append((name, until))
+        if len(asked) == 1:
+            asking.failed(name, _not_ready())
+        else:
+            now[0] = until
+            asking.failed(name, _no_holder())
+    assert [name for name, _until in asked].count("node-b") >= 2
+    assert max(until for _name, until in asked) <= end and now[0] <= end
+
+
+def test_a_quick_answer_without_the_space_ends_the_asking(monkeypatch: pytest.MonkeyPatch) -> None:
+    _now, pause = _frozen_clock(monkeypatch)
+    asking = holders.HolderRounds(["node-b", "node-c"], pause, candidates=_listing("node-b", "node-c"))
+    asked: list[str] = []
+    for name, _until in asking:
+        asked.append(name)
+        asking.failed(name, _not_ready() if len(asked) == 1 else _no_holder())
+    assert asked == ["node-b", "node-c", "node-b", "node-c"]
+
+
 def _unreadable(_seconds: float) -> tuple[str, ...]:
     raise OSError("unreadable")
 
