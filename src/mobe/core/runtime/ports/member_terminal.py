@@ -21,6 +21,8 @@ class MemberTerminalKey:
 
 @dataclass(frozen=True, slots=True)
 class ObservedTerminal:
+    """``kept``: hc may have put a shell in the place of the lost program."""
+
     key: MemberTerminalKey
     ref: str
     evidence: TerminalEvidence
@@ -28,6 +30,7 @@ class ObservedTerminal:
     core_id: str | None = None
     launch_id: str | None = None
     process_pid: int | None = None
+    kept: bool = False
 
     def __post_init__(self) -> None:
         if self.evidence is TerminalEvidence.ABSENT:

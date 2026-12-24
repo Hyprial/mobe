@@ -70,6 +70,7 @@ class TerminalRecord:
     finished_ms: int | None
     cols: int
     rows: int
+    keep: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,6 +187,7 @@ def parse_terminal(value: Mapping[str, Any]) -> TerminalRecord:
         finished_ms=_optional_int(value.get("finished_ms")),
         cols=int(value.get("cols", 120)),
         rows=int(value.get("rows", 40)),
+        keep=value.get("keep") is True,
     )
 
 

@@ -83,3 +83,13 @@ def test_unreachable_host_defers_without_starting_it(host):
     supervisor, _, server = host
     server.close()
     assert decision(supervisor) == RestoreDecision("defer")
+
+
+@pytest.mark.parametrize("keep", [False, True])
+def test_reports_a_terminal_that_may_hold_a_shell(host, keep):
+    supervisor, client, _ = host
+    parts = (KEY.agent_id, KEY.member, KEY.role)
+    client.terminal_run(["claude"], name=member_terminal_name(*parts),
+                        labels=member_terminal_labels(*parts, DIGEST), keep=keep)
+    (observed,) = supervisor.member_snapshot(KEY)
+    assert observed.kept is keep

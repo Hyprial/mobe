@@ -50,6 +50,7 @@ class Supervisor:
     def ensure_running_and_run_terminal(self, argv, **kwargs):
         self.launches.append((argv, kwargs))
         key = MemberTerminalKey(kwargs['agent_id'], kwargs['member'], kwargs['role'])
+        assert not any(row.key == key and row.evidence is TerminalEvidence.LIVE for row in self.rows)
         row = ObservedTerminal(key, str(len(self.launches)), TerminalEvidence.LIVE,
                                kwargs['spec_digest'], 'core', kwargs['launch_id'].hex, process_pid=os.getpid())
         self.rows = (*self.rows, row)
@@ -112,7 +113,7 @@ def test_fresh_adopt_then_fenced_exit(rig):
     connector, launcher = rig.boot()
     process = launcher.start(rig.spec)
     argv, kwargs = rig.host.launches[0]
-    assert kwargs['agent_id'] == 'durable-id' and kwargs['member'] == 'editor' and kwargs['keep']
+    assert kwargs['agent_id'] == 'durable-id' and kwargs['member'] == 'editor' and kwargs['keep'] is False
     assert argv[argv.index('--session-id') + 1] == process.session_ref
     assert kwargs['env']['MOBE_WORKER_ACTOR'] == 'agent:owner:node:worker'
     cfg = Path(argv[argv.index('--mcp-config') + 1])
@@ -268,6 +269,29 @@ def test_completion_scope_follows_adopted_launch_and_changes_on_relaunch(rig):
     assert replacement.session_ref == first.session_ref
     assert replacement.binding.launch_id != first.binding.launch_id
     assert finish(replacement, 'one')['turnCount'] == 1
+
+
+@pytest.mark.parametrize('ended_before', [False, True])
+def test_a_terminal_that_may_hold_a_shell_is_replaced_not_adopted(rig, ended_before):
+    """hc puts a shell in the place of a lost kept program, under the labels of the old launch."""
+    spec = replace(rig.spec, session_ref=str(uuid4()))
+    rig.desired.upsert_harness(spec)
+    connector, launcher = rig.boot()
+    launcher.start(spec)
+    connector.close()
+    live, = rig.host.rows
+    shell = replace(live, kept=True)
+    earlier = replace(live, ref='earlier', launch_id=uuid4().hex, evidence=TerminalEvidence.PROGRAM_ENDED)
+    rig.host.rows = (shell, earlier) if ended_before else (shell,)
+
+    _, launcher = rig.boot()
+    process = launcher.start(spec)
+
+    assert rig.host.removed == [shell]
+    assert process.binding.launch_id != live.launch_id and process.session_ref == spec.session_ref
+    argv, kwargs = rig.host.launches[1]
+    assert argv[argv.index('--resume') + 1] == spec.session_ref and kwargs['keep'] is False
+    assert process.running and rig.desired.load().harnesses == (spec,)
 
 
 def test_resume_host_loss_and_stale_exit(rig):
