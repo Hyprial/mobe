@@ -107,6 +107,9 @@ class _AgentStartMixin:
         return start_viewer(self, params, terminal_ref, tty_fd, peer_pid)
 
     def start_agent(self, params) -> Any:
+        from mobe.core.app.application.model_binding.admission import require_terminal_support
+
+        require_terminal_support(params.get("mode"))
         confirm_deadline = time.monotonic() + LIFECYCLE_WAIT_MARGIN_SECONDS
         plain_name = _required_string(params.get("name"), "name")
         agent = self.agents.get(plain_name)

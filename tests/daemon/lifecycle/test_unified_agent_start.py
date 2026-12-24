@@ -24,6 +24,13 @@ from mobe.kernel import DaemonRequestError, HarnessLaunchSpec, ipc_errors
 from tests.daemon.ipc.contracts.agent.inventory.enumeration import _application
 
 
+@pytest.fixture(autouse=True)
+def terminal_agents(monkeypatch):
+    """These cases start or save terminal Agents, which Windows refuses first (#2772)."""
+
+    monkeypatch.setattr("mobe.core.app.application.model_binding.admission.terminal_agents_supported", lambda: True)
+
+
 @pytest.fixture
 def app(tmp_path_factory, monkeypatch):
     original = shutil.which

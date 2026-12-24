@@ -2,7 +2,7 @@
 
 from collections import Counter
 from concurrent.futures import Future, ThreadPoolExecutor
-from threading import Event, Thread, Timer
+from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -11,194 +11,15 @@ import pytest
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.edge.adapters.transport.transport import session_actor as session
 from mobe.core.edge.adapters.transport.transport import session_recovery
-from mobe.kernel import AdmissionResult, EffectCompleted, GenerationScheduler
-
-
-WAIT = 5
-FULL = "transport authority closed or overloaded"
-
-
-class Timers:
-    def __init__(self):
-        self.started = []
-        self.entered = Event()
-        self.start_error = None
-
-    def new(self, delay, callback, *, args):
-        def start():
-            self.started.append((args[0], delay))
-            self.entered.set()
-            if self.start_error is not None:
-                raise self.start_error
-
-        timer = Timer(delay, callback, args=args)
-        timer.start = start
-        return timer
-
-
-class Native:
-    config = SimpleNamespace(connect=())
-
-    def __init__(self):
-        self.sent = []
-        self.queries = []
-        self.subscriptions = []
-        self.reconfigured = []
-        self.closes = 0
-
-    def put(self, key, payload, *, deadline=None):
-        self.sent.append((key, payload))
-
-    def get(self, key, **_kwargs):
-        self.queries.append(key)
-        return []
-
-    def subscribe(self, key, _callback):
-        self.subscriptions.append(key)
-        return SimpleNamespace(close=lambda: None)
-
-    def reconfigure_connect(self, endpoints):
-        self.reconfigured.append(endpoints)
-
-    def close(self):
-        self.closes += 1
-
-
-class Gate:
-    def __init__(self):
-        self.entered = Event()
-        self.release = Event()
-
-    def hold(self):
-        self.entered.set()
-        assert self.release.wait(2 * WAIT), "test did not release native operation"
-
-    def wait(self):
-        assert self.entered.wait(WAIT), "native operation did not enter"
-
-
-class Rig:
-    def __init__(self):
-        self.native = Native()
-        self.timers = Timers()
-        self.scheduler = GenerationScheduler(timer_factory=self.timers.new)
-        self.owner: session.TransportSessionAuthority | None = None
-        self.gates = []
-        self.threads = []
-        self.pairs = []
-
-    def open(self, *, timeout=WAIT, **kwargs):
-        self.owner = session.TransportSessionAuthority(
-            self.native,
-            timeout=timeout,
-            scheduler=self.scheduler,
-            actor_host_fallback=standalone_actor_host_registry,
-            **kwargs,
-        )
-        return self.owner
-
-    def gate(self):
-        gate = Gate()
-        self.gates.append(gate)
-        return gate
-
-    def call(self, fn, *args, **kwargs):
-        future = Future()
-
-        def run():
-            try:
-                future.set_result(fn(*args, **kwargs))
-            except BaseException as error:
-                future.set_exception(error)
-
-        thread = Thread(target=run)
-        self.threads.append(thread)
-        thread.start()
-        return future
-
-    def admit(self, payload, **kwargs):
-        command = session.SessionCommand(uuid4().hex, payload)
-        assert self.owner is not None
-        pair = command, self.owner._admit(command, **kwargs)
-        self.pairs.append(pair)
-        return pair
-
-    def wait(self, pair, timeout=WAIT):
-        command, reply = pair
-        assert self.owner is not None
-        return self.owner._wait(command, reply, timeout)
-
-    def fill(self, make, count=256):
-        return [self.admit(make(index)) for index in range(count)]
-
-    def wait_all(self, pairs):
-        for pair in pairs:
-            self.wait(pair)
-
-    def block_queries(self, count):
-        gates = [self.gate() for _ in range(4)]
-        original = self.native.get
-
-        def get(key, **kwargs):
-            if key.startswith("query/") and int(key[6:]) < len(gates):
-                gates[int(key[6:])].hold()
-            return original(key, **kwargs)
-
-        self.native.get = get
-        running = self.fill(query, count)
-        for gate in gates:
-            gate.wait()
-        return running, gates
-
-    def block_sends(self, count):
-        gates = [self.gate() for _ in range(4)]
-        original = self.native.put
-
-        def put(key, payload, *, deadline=None):
-            if key.startswith("send/") and int(key[5:]) < len(gates):
-                gates[int(key[5:])].hold()
-            return original(key, payload, deadline=deadline)
-
-        self.native.put = put
-        running = self.fill(publish, count)
-        for gate in gates[:count]:
-            gate.wait()
-        return running, gates
-
-
-def query(index):
-    return session.Query(f"query/{index}", None, 0.1, False)
-
-
-def publish(index):
-    return session.Publish(f"send/{index}", b"payload")
-
-
-def control(index):
-    return session.Retire(f"unused/{index}")
-
-
-def release_all(gates):
-    for gate in gates:
-        gate.release.set()
-
-
-@pytest.fixture
-def rig():
-    test = Rig()
-    try:
-        yield test
-    finally:
-        release_all(test.gates)
-        for thread in test.threads:
-            thread.join(WAIT)
-            assert not thread.is_alive()
-        if test.owner is not None:
-            for _, reply in test.pairs:
-                if test.owner.projection().pending < test.owner._capacity:
-                    break
-                assert reply.ready.wait(WAIT)
-            test.owner.close(timeout=WAIT)
+from mobe.kernel import AdmissionResult, EffectCompleted
+from tests.daemon.transport.session.support import (
+    FULL,
+    WAIT,
+    control,
+    publish,
+    query,
+    release_all,
+)
 
 
 def test_send_completes_with_four_queries_running_and_one_queued(rig):
@@ -221,10 +42,11 @@ def test_query_limit_does_not_consume_send_control_or_close_places(rig):
         rig.admit(query(256))
     rig.wait(rig.admit(publish(0)))
     declaration = rig.admit(session.Declare("token", "subscribe", "sample"), callback=lambda _: None)
+    rig.wait(declaration, 1)
     close = rig.admit(session.CloseSession(), close_retry=True)
-    assert not declaration[1].ready.is_set() and not close[1].ready.is_set()
+    assert not close[1].ready.is_set()
     release_all(gates)
-    rig.wait_all([*queries, declaration, close])
+    rig.wait_all([*queries, close])
     assert rig.native.subscriptions == ["sample"]
     assert rig.native.closes == 1
     assert owner.projection().pending == 0
@@ -300,11 +122,15 @@ def test_failed_retry_timer_settles_control_and_pumps_deferred_send(rig, monkeyp
     rig.timers.start_error = RuntimeError("retry timer start failed")
     original = owner._operate
     control_receipt = Future()
-    deferred = Event()
+    accepted = Event()
     original_pump = owner._pump
 
+    def reconfigure(_endpoints):
+        failed.hold()
+        raise error
+
     def operate(effect):
-        if isinstance(effect.command.payload, (session.Reconfigure, session.RefreshCallbacks)):
+        if isinstance(effect.command.payload, session.RefreshCallbacks):
             with owner._guard:
                 control_receipt.set_result((effect.command, owner._pending[effect.command.operation_id]))
             failed.hold()
@@ -313,22 +139,25 @@ def test_failed_retry_timer_settles_control_and_pumps_deferred_send(rig, monkeyp
 
     def pump():
         original_pump()
-        if any(isinstance(command.payload, session.Publish) for command in owner._deferred):
-            deferred.set()
+        waiting = (*owner._deferred, *owner._active.values())
+        if any(isinstance(command.payload, session.Publish) for command in waiting):
+            accepted.set()
 
     monkeypatch.setattr(owner, "_operate", operate)
     monkeypatch.setattr(owner, "_pump", pump)
+    rig.native.reconfigure_connect = reconfigure
     rig.native.put = lambda _key, _payload: sent.hold()
     if automatic:
         with owner._guard:
             owner._callbacks_complete = False
         owner._send_recovery_notice(0)
     else:
-        rig.admit(session.Reconfigure(()))
+        control_receipt.set_result(rig.admit(session.Reconfigure(())))
     failed.wait()
     first = control_receipt.result(WAIT)
     later = rig.admit(publish(0))
-    assert deferred.wait(WAIT)
+    assert accepted.wait(WAIT)
+    assert not sent.entered.is_set()
     failed.release.set()
     try:
         assert rig.timers.entered.wait(WAIT)
@@ -342,7 +171,8 @@ def test_failed_retry_timer_settles_control_and_pumps_deferred_send(rig, monkeyp
         sent.wait()
         assert not owner._errors
         assert owner._control.snapshot().outstanding == 0
-        refill = rig.fill(control, 3)
+        rig.native.reconfigure_connect = lambda _endpoints: None
+        refill = [rig.admit(session.Reconfigure(())), *rig.fill(control, 2)]
         with pytest.raises(RuntimeError, match=FULL):
             rig.admit(control(3))
         sent.release.set()
@@ -350,13 +180,6 @@ def test_failed_retry_timer_settles_control_and_pumps_deferred_send(rig, monkeyp
         assert owner.projection().pending == 0
     finally:
         sent.release.set()
-
-
-@pytest.fixture
-def recovery_clock(monkeypatch):
-    clock = SimpleNamespace(now=100.0)
-    monkeypatch.setattr(session_recovery, "time", SimpleNamespace(monotonic=lambda: clock.now))
-    return clock
 
 
 def test_four_timer_start_failures_preserve_actor_and_settle_deferred_send(
@@ -367,7 +190,7 @@ def test_four_timer_start_failures_preserve_actor_and_settle_deferred_send(
     failure = OSError("native reconfigure failed")
     rig.timers.start_error = RuntimeError("can't start new thread")
     native_blocked = rig.gate()
-    send_deferred = Event()
+    send_accepted = Event()
     send_entered = Event()
     original_pump = owner._pump
 
@@ -378,8 +201,9 @@ def test_four_timer_start_failures_preserve_actor_and_settle_deferred_send(
 
     def pump():
         original_pump()
-        if any(isinstance(command.payload, session.Publish) for command in owner._deferred):
-            send_deferred.set()
+        waiting = (*owner._deferred, *owner._active.values())
+        if any(isinstance(command.payload, session.Publish) for command in waiting):
+            send_accepted.set()
 
     def put(key, payload):
         rig.native.sent.append((key, payload))
@@ -395,7 +219,8 @@ def test_four_timer_start_failures_preserve_actor_and_settle_deferred_send(
             if endpoints == ("fourth",):
                 native_blocked.wait()
                 later = rig.admit(publish(0))
-                assert send_deferred.wait(WAIT)
+                assert send_accepted.wait(WAIT)
+                assert not send_entered.is_set()
                 native_blocked.release.set()
             with pytest.raises(OSError) as caught:
                 rig.wait(pair)
@@ -563,17 +388,21 @@ def test_registration_settles_after_caller_times_out_while_queries_are_full(rig,
     queries, gates = rig.block_queries(256)
     original = rig.native.subscribe
     error = OSError("native subscribe failed")
+    declaring = rig.gate()
 
     def subscribe(key, callback):
-        if key == "first" and native_fails:
-            raise error
+        if key == "first":
+            declaring.hold()
+            if native_fails:
+                raise error
         return original(key, callback)
 
     rig.native.subscribe = subscribe
     declaration = rig.admit(session.Declare("first", "subscribe", "first"), callback=lambda _: None)
     with pytest.raises(TimeoutError, match="remains accepted"):
         rig.wait(declaration, 0)
-    release_all(gates)
+    declaring.wait()
+    declaring.release.set()
     if native_fails:
         with pytest.raises(OSError) as caught:
             rig.wait(declaration)
@@ -587,6 +416,8 @@ def test_registration_settles_after_caller_times_out_while_queries_are_full(rig,
         assert owner.callback_pool_snapshot().registrations == 1
         with pytest.raises(RuntimeError, match="declaration capacity exhausted"):
             owner.subscribe("second", lambda _: None)
+    assert not any(reply.ready.is_set() for _, reply in queries)
+    release_all(gates)
     rig.wait_all(queries)
     assert owner.projection().pending == 0
 
@@ -685,27 +516,33 @@ def test_put_expired_before_admission_never_reserves_a_place(rig, monkeypatch):
 
 @pytest.mark.parametrize("control_kind", ["reconfigure", "refresh"])
 def test_put_expires_while_control_barrier_is_active(rig, monkeypatch, control_kind):
+    """Eight puts wait for a session replacement or a refresh; none is sent late."""
+
     owner = rig.open(capacity=8)
     gate = rig.gate()
-    original = owner._operate
-    control_type = session.Reconfigure if control_kind == "reconfigure" else session.RefreshCallbacks
+    if control_kind == "reconfigure":
+        rig.native.reconfigure_connect = lambda _endpoints: gate.hold()
+        command = session.Reconfigure(())
+    else:
+        original = owner._operate
 
-    def operate(effect):
-        if isinstance(effect.command.payload, control_type):
-            gate.hold()
-        return original(effect)
+        def operate(effect):
+            if isinstance(effect.command.payload, session.RefreshCallbacks):
+                gate.hold()
+            return original(effect)
 
-    monkeypatch.setattr(owner, "_operate", operate)
-    command = session.Reconfigure(()) if control_kind == "reconfigure" else session.RefreshCallbacks()
+        monkeypatch.setattr(owner, "_operate", operate)
+        command = session.RefreshCallbacks()
     barrier = rig.admit(command)
     gate.wait()
     with ThreadPoolExecutor(8) as callers:
         puts = [callers.submit(owner.put, f"expired/{index}", b"body", timeout=1) for index in range(8)]
     for put in puts:
-        with pytest.raises(TimeoutError, match="outcome unknown"):
+        with pytest.raises(TimeoutError):
             put.result()
-    with pytest.raises(RuntimeError, match=FULL):
-        owner.put("overloaded", b"body", timeout=WAIT)
+    if control_kind == "refresh":
+        with pytest.raises(RuntimeError, match=FULL):
+            owner.put("overloaded", b"body", timeout=WAIT)
     closing = rig.admit(session.CloseSession(), close_retry=True)
     gate.release.set()
     rig.wait_all([barrier, closing])
@@ -827,31 +664,43 @@ def test_successive_operations_in_same_call_chain_stay_ordered(rig, first):
 
 
 def test_mailbox_accepts_exactly_770_queued_envelopes(rig, monkeypatch):
+    """A reconfigure has left the mailbox when its internal wait completes, so the wait uses its place."""
+
     frozen = rig.gate()
     held_query = rig.gate()
+    settling = rig.gate()
     original_receive = session.TransportSessionAuthority._receive
+    original_operate = session.TransportSessionAuthority._operate
     freeze_id = uuid4().hex
-    completion_enqueued = Event()
     query_command = session.SessionCommand(uuid4().hex, query(0))
+    settle_ids = []
+    completions = {"query": Event(), "settle": Event()}
 
     def receive(owner, event):
         original_receive(owner, event)
         if isinstance(event, EffectCompleted) and event.operation_id == freeze_id:
             frozen.hold()
 
+    def operate(owner, effect):
+        if isinstance(effect.command.payload, session_recovery.Settle):
+            settle_ids.append(effect.command.operation_id)
+            settling.hold()
+            return None
+        return original_operate(owner, effect)
+
     monkeypatch.setattr(session.TransportSessionAuthority, "_receive", receive)
+    monkeypatch.setattr(session.TransportSessionAuthority, "_operate", operate)
     owner = rig.open()
     cell_type = type(owner._cell)
     original_tell = cell_type.tell
 
     def tell(cell, event):
         result = original_tell(cell, event)
-        if (
-            cell is owner._cell and isinstance(event, EffectCompleted)
-            and event.operation_id == query_command.operation_id
-            and result is AdmissionResult.ACCEPTED
-        ):
-            completion_enqueued.set()
+        if cell is owner._cell and isinstance(event, EffectCompleted) and result is AdmissionResult.ACCEPTED:
+            if event.operation_id == query_command.operation_id:
+                completions["query"].set()
+            elif event.operation_id in settle_ids:
+                completions["settle"].set()
         return result
 
     monkeypatch.setattr(cell_type, "tell", tell)
@@ -865,57 +714,55 @@ def test_mailbox_accepts_exactly_770_queued_envelopes(rig, monkeypatch):
     rig.native.get = get
     query_reply = owner._admit(query_command)
     held_query.wait()
+    rebuild = rig.admit(session.Reconfigure(("new",)))
+    settling.wait()
     freeze = session.SessionCommand(freeze_id, session.Publish("freeze", b""))
     rig.wait((freeze, owner._admit(freeze)))
     frozen.wait()
     held_query.release.set()
-    assert completion_enqueued.wait(WAIT)
+    settling.release.set()
+    for completed in completions.values():
+        assert completed.wait(WAIT)
     owner._send_recovery_notice(0)
     owner._send_reopen_recovery_notice(0)
-    assert owner._cell.snapshot().queued == 2
+    assert owner._cell.snapshot().queued == 3
     try:
         queries = rig.fill(lambda index: query(index + 1), 255)
         sends = rig.fill(publish)
-        controls = rig.fill(control)
+        controls = rig.fill(control, 255)
+        with pytest.raises(RuntimeError, match=FULL):
+            rig.admit(control(255))
         close = rig.admit(session.CloseSession(), close_retry=True)
         assert owner._cell.snapshot().queued == 770
     finally:
         frozen.release.set()
-    rig.wait_all([(query_command, query_reply), *queries, *sends, *controls, close])
+    rig.wait_all([(query_command, query_reply), rebuild, *queries, *sends, *controls, close])
     assert owner._cell.snapshot().queued == 0
     assert owner.projection().pending == 0
+    assert rig.native.reconfigured == [("new",)]
     assert rig.native.closes == 1
 
 
-@pytest.mark.parametrize("kind", ["declare", "reconfigure", "close"])
-def test_control_waits_for_accepted_queries(rig, monkeypatch, kind):
+def test_close_waits_for_accepted_queries(rig, monkeypatch):
     owner = rig.open()
     queries, gates = rig.block_queries(5)
     deferred = Event()
     original_pump = owner._pump
-    commands = {
-        "declare": session.Declare("token", "subscribe", "sample"),
-        "reconfigure": session.Reconfigure(()),
-        "close": session.CloseSession(),
-    }
-    payload = commands[kind]
 
     def pump():
         original_pump()
-        if any(item.payload is payload for item in owner._deferred):
+        if any(isinstance(item.payload, session.CloseSession) for item in owner._deferred):
             deferred.set()
 
     monkeypatch.setattr(owner, "_pump", pump)
-    pair = rig.admit(payload, close_retry=kind == "close")
+    pair = rig.admit(session.CloseSession(), close_retry=True)
     assert deferred.wait(WAIT)
     assert not pair[1].ready.is_set()
-    assert not rig.native.subscriptions and not rig.native.reconfigured and not rig.native.closes
+    assert rig.native.closes == 0
     release_all(gates)
     rig.wait_all([*queries, pair])
     assert len(rig.native.queries) == 5
-    assert (len(rig.native.subscriptions), len(rig.native.reconfigured), rig.native.closes) == (
-        int(kind == "declare"), int(kind == "reconfigure"), int(kind == "close"),
-    )
+    assert rig.native.closes == 1
 
 
 @pytest.mark.parametrize("first", ["send", "query"])

@@ -66,7 +66,7 @@ def test_restore_completion_starts_the_owner_once(golden_daemon, monkeypatch):
                  "_start_maintenance_scheduler", "_start_held_reminder"):
         monkeypatch.setattr(app, name, lambda: None)
     assert getattr(app, "_agent_directory", None) is None
-    app._restore_then_open_gate(lambda operation, _phase: operation())
+    app._open_gate_then_restore(lambda operation, _phase: operation())
     owner = app._agent_directory
     assert owner._thread.is_alive()
     start_agent_directory(app)

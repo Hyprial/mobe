@@ -70,7 +70,7 @@ def test_startup_skips_binding_planned_agents_and_continues_deletion(tmp_path, m
     assert not app._seeded_member_routes
     assert all(agent.uri not in app._routes.registered() for agent in agents)
     assert all(app._agent_liveness.binding(agent.uri) is None for agent in agents)
-    app._restore_then_open_gate(
+    app._open_gate_then_restore(
         lambda restore, phase: restore() if phase is DaemonStartupPhase.RESTORE_HARNESSES else None
     )
     assert app._restore_done.is_set()

@@ -24,6 +24,7 @@ from mobe.kernel.interface import (
     executable_filename as executable_filename,
     file_modes_are_significant as file_modes_are_significant,
     native_app_uses_applications_folder as native_app_uses_applications_folder,
+    terminal_agents_supported as terminal_agents_supported,
     host_hc_release_target as host_hc_release_target,
     user_service_manager as user_service_manager,
     MachineIdentity as MachineIdentity,
