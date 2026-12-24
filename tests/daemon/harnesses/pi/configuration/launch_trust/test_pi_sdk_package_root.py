@@ -5,7 +5,10 @@ an ancestor of the resolved command.  Windows npm writes ``pi.cmd``/``pi``
 shims into the prefix directory and keeps the package in the sibling
 ``node_modules`` (KP-134 symptom A); that sibling is trusted only when the
 command's text names the SDK path, as npm's cmd/ps1/sh shims (reproduced
-here) do.  The shim layouts are built with plain files; the symlink layout
+here) do.  The official Pi installer writes ``<agent>/bin/pi`` launchers and keeps
+the package in ``<agent>/install/releases/<current-version>/node_modules``;
+a broken install of that kind is refused with the reason (#2563).  The shim
+layouts are built with plain files; the symlink layout
 creates a real symlink and is skipped, with the reason, on a machine whose
 account cannot create one.  No test has a platform branch.
 """
@@ -199,3 +202,141 @@ def test_node_modules_outside_the_command_directory_is_not_searched(
 
     with pytest.raises(PiStartPreconditionError, match="Pi SDK package root not found"):
         find_pi_package_root((str(shim),), {})
+
+
+_MARKER = {"kind": "pi-managed-install", "schemaVersion": 1, "layout": "releases-v1"}
+_MANAGED_LAUNCHERS = ("pi", "pi.cmd", "pi.ps1")
+
+
+def _release(agent: Path, version: str, name: str = _PACKAGE) -> Path:
+    modules = agent / "install" / "releases" / version / "node_modules"
+    return _package(modules / "@earendil-works" / "pi-coding-agent", name)
+
+
+def _managed_install(agent: Path, *versions: str) -> Path:
+    """The files that ``install.sh`` and ``install.ps1`` of pi.dev leave behind.
+
+    The launcher texts are shortened: like the real ones they read
+    ``current-version`` and never name the package directory.
+    """
+
+    (agent / "bin").mkdir(parents=True)
+    for launcher in (*_MANAGED_LAUNCHERS, "pi-launcher.js"):
+        path = agent / "bin" / launcher
+        path.write_text("pi_current_file=$pi_agent_dir/install/current-version\n", encoding="utf-8")
+        path.chmod(0o755)
+    for version in versions:
+        _release(agent, version)
+    install = agent / "install"
+    (install / "staging").mkdir()
+    (install / "managed-install.json").write_text(json.dumps(_MARKER) + "\n", encoding="utf-8")
+    (install / "current-version").write_text(versions[0] + "\n", encoding="utf-8")
+    return install
+
+
+@pytest.mark.parametrize("launcher", _MANAGED_LAUNCHERS)
+def test_a_managed_install_resolves_to_the_current_release(tmp_path: Path, launcher: str) -> None:
+    agent = tmp_path / "agent"
+    install = _managed_install(agent, "1.9.0", "1.11.0")
+
+    found = find_pi_package_root((str(agent / "bin" / launcher),), {})
+
+    assert found == (install / "releases" / "1.9.0" / "node_modules" / _PACKAGE).resolve()
+
+
+def test_a_managed_install_is_found_through_a_link_on_path(tmp_path: Path) -> None:
+    agent = tmp_path / "agent"
+    install = _managed_install(agent, "1.9.0")
+    entry = tmp_path / "local-bin" / "pi"
+    entry.parent.mkdir()
+    try:
+        entry.symlink_to(agent / "bin" / "pi")
+    except (OSError, NotImplementedError) as error:
+        pytest.skip(f"this machine does not let the test create a symlink: {error}")
+
+    found = find_pi_package_root(("pi",), {"PATH": str(entry.parent)})
+
+    assert found == (install / "releases" / "1.9.0" / "node_modules" / _PACKAGE).resolve()
+
+
+def test_managed_files_written_by_windows_powershell_are_read(tmp_path: Path) -> None:
+    agent = tmp_path / "agent"
+    install = _managed_install(agent, "1.9.0")
+    (install / "managed-install.json").write_bytes(b"\xef\xbb\xbf" + json.dumps(_MARKER).encode() + b"\r\n")
+    (install / "current-version").write_bytes(b"\xef\xbb\xbf1.9.0\r\n")
+
+    assert find_pi_package_root((str(agent / "bin" / "pi.cmd"),), {}).is_relative_to(
+        (install / "releases" / "1.9.0").resolve()
+    )
+
+
+@pytest.mark.parametrize(
+    ("file", "content", "reason"),
+    [
+        ("current-version", None, "current-version is missing"),
+        ("current-version", b"", "does not hold a valid version"),
+        ("current-version", b"\xff\xfe1", "current-version is missing or not readable"),
+        ("current-version", b"..\n", "does not hold a valid version"),
+        ("current-version", b"../../elsewhere\n", "does not hold a valid version"),
+        ("current-version", b"1.9.0\n1.11.0\n", "does not hold a valid version"),
+        ("current-version", b"2.0.0\n", "release 2.0.0 does not contain"),
+        ("managed-install.json", b"{", "managed-install.json is not readable"),
+        ("managed-install.json", b'{"layout": "releases-v2"}', "unknown layout"),
+    ],
+)
+def test_a_broken_managed_install_is_refused_with_the_reason(
+    tmp_path: Path, file: str, content: bytes | None, reason: str
+) -> None:
+    """A valid release is there each time, and it is never picked by guessing."""
+
+    agent = tmp_path / "agent"
+    install = _managed_install(agent, "1.9.0", "1.11.0")
+    if content is None:
+        (install / file).unlink()
+    else:
+        (install / file).write_bytes(content)
+
+    with pytest.raises(PiStartPreconditionError, match="Pi SDK package root not found") as caught:
+        find_pi_package_root((str(agent / "bin" / "pi"),), {})
+
+    assert reason in str(caught.value)
+
+
+def test_another_package_in_the_managed_release_is_refused(tmp_path: Path) -> None:
+    agent = tmp_path / "agent"
+    install = _managed_install(agent, "1.9.0")
+    _release(agent, "1.9.1", "not-pi")
+    (install / "current-version").write_text("1.9.1\n", encoding="utf-8")
+
+    with pytest.raises(PiStartPreconditionError, match=f"release 1.9.1 is not {_PACKAGE}"):
+        find_pi_package_root((str(agent / "bin" / "pi"),), {})
+
+
+def test_a_managed_release_that_leads_outside_is_refused(tmp_path: Path) -> None:
+    agent = tmp_path / "agent"
+    install = _managed_install(agent, "1.9.0")
+    _package(tmp_path / "elsewhere" / "node_modules" / "@earendil-works" / "pi-coding-agent")
+    try:
+        (install / "releases" / "1.9.1").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    except (OSError, NotImplementedError) as error:
+        pytest.skip(f"this machine does not let the test create a symlink: {error}")
+    (install / "current-version").write_text("1.9.1\n", encoding="utf-8")
+
+    with pytest.raises(PiStartPreconditionError, match="release 1.9.1 leads outside"):
+        find_pi_package_root((str(agent / "bin" / "pi"),), {})
+
+
+@pytest.mark.parametrize("case", ["another command", "no marker"])
+def test_a_command_that_is_no_managed_launcher_does_not_use_the_release(
+    tmp_path: Path, case: str
+) -> None:
+    agent = tmp_path / "agent"
+    install = _managed_install(agent, "1.9.0")
+    command = agent / "bin" / "pi"
+    if case == "no marker":
+        (install / "managed-install.json").unlink()
+    else:
+        command = command.rename(agent / "bin" / "other")
+
+    with pytest.raises(PiStartPreconditionError, match="Pi SDK package root not found beside [^(]*;"):
+        find_pi_package_root((str(command),), {})

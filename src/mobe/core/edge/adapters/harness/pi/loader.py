@@ -497,11 +497,15 @@ def find_pi_package_root(
     if candidate is None:
         raise PiStartPreconditionError(f"Pi command is unavailable: {executable!r}")
     path = Path(candidate)
-    root = find_npm_package_root(path, _PI_SDK_PACKAGE)
+    reason = ""
+    try:
+        root = find_npm_package_root(path, _PI_SDK_PACKAGE)
+    except ValueError as error:
+        root, reason = None, f" ({error})"
     if root is not None:
         return root
     raise PiStartPreconditionError(
-        f"Pi SDK package root not found beside {path.resolve()}; a pi installation "
+        f"Pi SDK package root not found beside {path.resolve()}{reason}; a pi installation "
         f"with the {_PI_SDK_PACKAGE} SDK is required for P2 launches"
     )
 
