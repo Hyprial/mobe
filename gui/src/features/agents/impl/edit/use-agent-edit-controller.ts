@@ -65,6 +65,7 @@ import {
   setMemberData,
   setResponsibility,
   uniqueRef,
+  harnessStem,
   type CellDocument,
   type CellDraft,
 } from './cell-draft';
@@ -911,7 +912,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         if (publishing.current) return;
         patch((s) => {
           if (s.publish.state !== 'idle') return {};
-          const ref = uniqueRef(s.draft, 'harness');
+          const ref = uniqueRef(s.draft, harnessStem());
           return {
             draft: addHarnessMember(s.draft, { ref, role: HARNESS_ROLE, data: null }),
             editor: { kind: 'member', ref },
