@@ -466,7 +466,7 @@ class StateLifecycle:
         """Hook: ``SpaceSync.maintain``, verification, and a pull when behind."""
 
         self._retry_deferred_checkouts()
-        self._retry_blob_reclaims()
+        self._maintain_known_spaces()
         self._start_missing_syncs()
         with self._resource_lock:
             syncs = tuple(self._meshes.items())

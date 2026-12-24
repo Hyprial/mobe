@@ -101,6 +101,7 @@ class LocalOrgFs(
         self.space_room = None
         self._before_space_load: Callable[[str], None] | None = None
         self._on_space_ready: Callable[[], None] | None = None
+        self._on_space_published: Callable[[str], None] = lambda _space_id: None
         self.blobs = blobs
         self.author = author
         self.actor = actor
