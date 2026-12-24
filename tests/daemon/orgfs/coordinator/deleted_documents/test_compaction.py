@@ -166,7 +166,7 @@ def test_an_offline_edit_that_wins_keeps_the_document_until_it_is_deleted_again(
 
     kept = [node.fs.read_text(space_id, PATH)[0] for node in (a, b)]
     assert kept[0] == kept[1] and kept[0] not in ("", "{}")
-    assert a.fs.trash(space_id) == b.fs.trash(space_id) == []
+    assert a.fs.trash(space_id) == b.fs.trash(space_id) == ()
     assert b.on_disk(space_id)
 
     withdraw(a, space_id)
