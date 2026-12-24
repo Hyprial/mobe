@@ -15,10 +15,11 @@
  *   non-zero count is given only when the Agent is known not to be main; otherwise it is null and not shown.
  * - Connection options follow the daemon's routing rule without copying the parser: `user` goes to an adapter member,
  *   `done` / `ask` go to another harness member. The daemon still decides validity on publish.
- * - A saved harness member shows the CLI command that opens its terminal. Jev runs inside the daemon and has none;
- *   the create page has no Agent name to put in it.
- * - A member whose terminal reports `blocked` says what it waits for, from the reported kind only; a kind that is
- *   missing or unknown says that the reason was not reported.
+ * - A saved harness member shows the CLI command that opens its terminal, when its harness has a screen. The daemon
+ *   publishes no such capability to the GUI, so `HARNESSES_WITH_SCREEN` lists them. A member not saved in the cell,
+ *   and the create page, have nothing to open.
+ * - A member the page shows as running (ready or online) whose terminal reports `blocked` says what it waits for,
+ *   from the reported kind only; a kind that is missing or unknown says that the reason was not reported.
  */
 import type { AvatarSubject, MobeLook } from '../../../../components/avatar';
 import type { AgentCellGetResult } from '../../../../client/generated/types';
@@ -345,9 +346,9 @@ function snapshotMember(snapshot: CellSnapshot | null, ref: string) {
 
 const WAITING_TEXT = { permission: '等你确认权限', question: '等你回答问题', auth: '等你登录' } as const;
 
-function waitingOf(snapshot: CellSnapshot | null, ref: string): string | undefined {
+function waitingOf(snapshot: CellSnapshot | null, ref: string, runtime: HarnessRuntime | undefined): string | undefined {
   const terminal = snapshotMember(snapshot, ref)?.terminal;
-  if (terminal?.status !== 'blocked') return undefined;
+  if ((runtime !== 'ready' && runtime !== 'online') || terminal?.status !== 'blocked') return undefined;
   return WAITING_TEXT[terminal.statusKind as keyof typeof WAITING_TEXT] ?? '在等你处理（原因没有报告）';
 }
 
@@ -431,9 +432,12 @@ function connectionEditor(source: AgentEditSource, index: number): AgentEditEdit
   };
 }
 
+const HARNESSES_WITH_SCREEN: readonly string[] = ['claude', 'codex', 'pi'];
+
 function attachCommand(source: AgentEditSource, ref: string, kind: string | null): string | null {
   const agent = directoryAgent(source);
-  if (agent === null || kind === null || kind === 'jev') return null;
+  const saved = source.base?.members.some((member) => member.ref === ref);
+  if (agent === null || !saved || kind === null || !HARNESSES_WITH_SCREEN.includes(kind)) return null;
   const word = (value: string) => /^[\w.:-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
   const member = ref === agent.uri ? '' : ` --member ${word(ref)}`;
   return `mobe agent tui attach ${word(agent.actor)}${member}`;
@@ -455,7 +459,7 @@ function editorOf(source: AgentEditSource, harness: readonly HarnessMemberRow[])
     harness: kind,
     model: source.modelEditor?.selection?.model ?? stringField(member.data, 'model'),
     attachCommand: attachCommand(source, member.ref, kind),
-    waiting: waitingOf(source.snapshot, member.ref),
+    waiting: waitingOf(source.snapshot, member.ref, row?.runtime),
     activeModel: source.modelEditor?.active ?? null,
     modelSaveBlocked: source.modelEditor?.saveBlocked ?? null,
     allow: ruleCount(member.data, 'allow'),
@@ -515,7 +519,7 @@ export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewM
         isEntry: member.ref === entry,
         runtime,
         lastError: runtime === 'failed' ? live?.lastError ?? null : null,
-        waiting: waitingOf(snapshot, member.ref),
+        waiting: waitingOf(snapshot, member.ref, runtime),
       };
     });
   const adapters = draft.members

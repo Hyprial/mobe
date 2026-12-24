@@ -17,7 +17,7 @@ import type {
   AgentCellUpdateResult,
 } from '../../../../client/generated/types';
 import type { AgentEditTab, GuiRoute } from '../../../../state/routes';
-import { directoryRow, useOnlineMembers, type ReadTargets } from '../launch/online-entry';
+import { directoryRow, useOnlineMembers, useTerminalReread, type ReadTargets } from '../launch/online-entry';
 import { UNKNOWN_AGENT_HOST, type AgentDirectoryRow } from '../api';
 import {
   CELL_GET_DECLARED_ERROR_TEXT,
@@ -433,6 +433,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     });
     return () => { live = false; };
   }, [agentId, cellRevision, memberInEditor, patch, readModel, savedHarnessInEditor]);
+
+  useTerminalReread(savedHarnessInEditor ? memberInEditor : null, agentId, ports?.cellGet, loadSeq, patch);
 
   useEffect(() => {
     if (drafts && state.status === 'ready' && !state.unconfirmed) drafts.set(key, retainedDraft(state));

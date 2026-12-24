@@ -179,6 +179,9 @@ describe('agent edit view model', () => {
     expect(open('lead', { modelEditor: { selection: { harness: 'jev', model: '' }, active: null, saveBlocked: null } }))
       .toMatchObject({ attachCommand: null });
     expect(open('lead', { mode: { kind: 'create' }, agentId: null, agentDirectory: null })).toMatchObject({ attachCommand: null });
+    expect(open('lead', { modelEditor: { selection: { harness: 'agy' as 'jev', model: '' }, active: null, saveBlocked: null } }))
+      .toMatchObject({ attachCommand: null });
+    expect(open('lead', { base: null })).toMatchObject({ attachCommand: null });
   });
 
   it.each([
@@ -192,6 +195,25 @@ describe('agent edit view model', () => {
     const model = buildAgentEditViewModel(source({ editor: { kind: 'member', ref: 'lead' }, snapshot: { ...live, members } }));
     expect(model.editor).toMatchObject({ waiting: text });
     expect(model.members.harness.map((row) => row.waiting)).toEqual([text, undefined]);
+  });
+
+  it.each([
+    ['ready and waiting', 'ready', 'blocked', [], '等你确认权限'],
+    ['only online through the directory', 'missing', 'blocked', ['lead'], '等你确认权限'],
+    ['not running', 'missing', 'blocked', [], undefined],
+    ['stopped', 'stopped', 'blocked', ['lead'], undefined],
+    ['failed', 'failed', 'blocked', ['lead'], undefined],
+    ['running again', 'in-turn', 'working', [], undefined],
+    ['without a terminal field', 'ready', null, [], undefined],
+  ])('shows a wait only for a running member: %s', (_case, phase, status, onlineMembers, text) => {
+    const live = snapshot([{ name: 'lead', phase }])!;
+    const terminal = status === null ? undefined
+      : { status: status as 'blocked', statusKind: 'permission' as const, statusSinceMs: null, waitingForTurnEnd: false };
+    const model = buildAgentEditViewModel(source({
+      editor: { kind: 'member', ref: 'lead' }, onlineMembers, snapshot: { ...live, members: [{ ...live.members[0]!, terminal }] },
+    }));
+    expect((model.editor as { waiting?: string }).waiting).toBe(text);
+    expect(model.members.harness[0]!.waiting).toBe(text);
   });
 
   it('gives no deny count unless the Agent is known to be an ordinary one', () => {
