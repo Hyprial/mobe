@@ -3,6 +3,9 @@
 // An announcement after a verified join can advance the authority's revision.
 // Wake the refresh loop on a newer revision, even while another network is slow.
 // The receipt alone never refreshes a lease or allows a direct message.
+// currentDMRoster: when the authority already has a newer revision, the refresh
+// worker loads it at once and the read runs once more, so a roster change does not
+// refuse messages until the next tick. Both reads and the wait share one read's limit.
 package membership
 
 import (
@@ -197,22 +200,18 @@ func (m *Manager) dmRosterAccessLocked(tn *Tailnet) error {
 	return fail("MEMBER_REVOKED")
 }
 
-// dmRoster reads the authority's roster. When the authority already has a
-// newer revision, the refresh worker loads it at once and the read runs once
-// more, so a roster change does not refuse messages until the next tick.
-// Both reads and the wait share the time limit of a single read.
-func (m *Manager) dmRoster(ctx context.Context, r Request) (json.RawMessage, error) {
+func (m *Manager) currentDMRoster(ctx context.Context, r Request) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
-	data, err := m.readDMRoster(ctx, r)
+	data, err := m.dmRoster(ctx, r)
 	var behind *rosterBehind
 	if !errors.As(err, &behind) || !m.awaitRoster(ctx, behind) {
 		return data, err
 	}
-	return m.readDMRoster(ctx, r)
+	return m.dmRoster(ctx, r)
 }
 
-func (m *Manager) readDMRoster(ctx context.Context, r Request) (json.RawMessage, error) {
+func (m *Manager) dmRoster(ctx context.Context, r Request) (json.RawMessage, error) {
 	var params DMRosterParams
 	_ = json.Unmarshal(r.Params, &params)
 	m.mu.Lock()

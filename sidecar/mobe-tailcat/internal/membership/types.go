@@ -4,6 +4,8 @@
 // record a refusal as an error of the network and stop direct messages.
 // Error.Remote marks a refusal the peer itself sent; only such a BAD_REQUEST means
 // an authority without signing keys, since the request was checked here first.
+// awaitRoster queues one load of the revision the authority named and waits up to
+// five seconds for it. Readers that meet the same revision share it.
 package membership
 
 import (
@@ -831,8 +833,6 @@ type rosterBehind struct {
 
 func (e *rosterBehind) Unwrap() error { return e.error }
 
-// awaitRoster queues one load of the revision the authority named and waits
-// up to five seconds for it. Readers that meet the same revision share it.
 func (m *Manager) awaitRoster(ctx context.Context, behind *rosterBehind) bool {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
