@@ -89,8 +89,9 @@ A member can only verify a roster against its own copy of the same tailnet
 revision. When the authority answers with a newer one, the local sidecar loads
 that roster at once and reads one more time. Readers that meet the same
 revision share one load. If it does not arrive within five seconds the read
-fails with `ROSTER_ROLLBACK`, as before. An older revision from the authority
-is refused without a load.
+fails with `ROSTER_ROLLBACK`, as before. Both reads and the wait share the
+30-second limit of one read. An older revision from the authority is refused
+without a load.
 
 ## Publication
 

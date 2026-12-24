@@ -388,14 +388,26 @@ func TestAnnounceReceiptAloneDoesNotAdmitDM(t *testing.T) {
 }
 
 func TestDMRosterLoadsANewerRevisionAtOnce(t *testing.T) {
+	t.Run("prompt", func(t *testing.T) { readAfterRosterChange(t, false) })
+	t.Run("slow", func(t *testing.T) { readAfterRosterChange(t, true) })
+}
+
+func readAfterRosterChange(t *testing.T, slow bool) {
 	synctest.Test(t, func(t *testing.T) {
 		f, server, _ := dmPair(t, true, false)
 		server.SetAdmissionDescriptionProvider(func(context.Context, membership.AdmissionRead, membership.Sender) (json.RawMessage, error) {
 			return dmProof(f, true), nil
 		})
-		var dials atomic.Int32
-		client := f.client(t, func(context.Context, membership.Authority) (net.Conn, error) {
-			dials.Add(1)
+		var dials, slowAfter atomic.Int32
+		slowAfter.Store(1 << 30)
+		client := f.client(t, func(ctx context.Context, _ membership.Authority) (net.Conn, error) {
+			if n := dials.Add(1) - slowAfter.Load(); n == 1 || n == 3 {
+				select {
+				case <-time.After(membership.Timeout - 2*time.Second):
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
 			a, b := net.Pipe()
 			go server.ServeControl(b, f.peer)
 			return a, nil
@@ -438,6 +450,20 @@ func TestDMRosterLoadsANewerRevisionAtOnce(t *testing.T) {
 		current := revision(execute(server, "roster-fetch", fetch))
 		if current <= old {
 			t.Fatal("the authority's roster did not move")
+		}
+
+		if slow {
+			start, before := time.Now(), dials.Load()
+			slowAfter.Store(before)
+			_, err := client.Execute(t.Context(), dmRequest(t, "root"))
+			requireCode(t, err, "AUTHORITY_UNREACHABLE")
+			if n := dials.Load() - before; n != 3 {
+				t.Errorf("%d connections for a read, a load and a second read", n)
+			}
+			if spent := time.Since(start); spent > membership.Timeout {
+				t.Errorf("the read took %s", spent)
+			}
+			return
 		}
 
 		const readers = 5

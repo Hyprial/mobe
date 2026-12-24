@@ -200,7 +200,10 @@ func (m *Manager) dmRosterAccessLocked(tn *Tailnet) error {
 // dmRoster reads the authority's roster. When the authority already has a
 // newer revision, the refresh worker loads it at once and the read runs once
 // more, so a roster change does not refuse messages until the next tick.
+// Both reads and the wait share the time limit of a single read.
 func (m *Manager) dmRoster(ctx context.Context, r Request) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	defer cancel()
 	data, err := m.readDMRoster(ctx, r)
 	var behind *rosterBehind
 	if !errors.As(err, &behind) || !m.awaitRoster(ctx, behind) {
