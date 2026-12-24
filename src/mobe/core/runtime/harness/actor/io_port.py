@@ -662,6 +662,8 @@ class ProcessIoPort:
             and identity.marker is not None
         ):
             verdict = self._recorded_identity_verdict(identity)
+            if verdict == "reused" and self._capture_pid(getattr(process, "custody_source", process)) not in (None, identity.pid):
+                verdict = "dead"
             if verdict == "reused":
                 if isinstance(process, OwnedHarnessProcess):
                     if process.detach(1.0):

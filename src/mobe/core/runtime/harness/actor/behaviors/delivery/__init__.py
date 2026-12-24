@@ -61,6 +61,7 @@ from mobe.core.runtime.harness.runtime.ports  import (
 )
 from mobe.kernel import ipc_errors
 
+from ...io_port import _PID_REUSED
 from ...contracts import (
     ProcessIdentity,
     _ClaimScan,
@@ -416,7 +417,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
                 stopped, detail = self._io._stop_checked(
                     process, identity, harness_id=harness_id.split(" ")[0]
                 )
-                if stopped:
+                if stopped or detail == _PID_REUSED:
                     stopped_ids.append(harness_id)
                 else:
                     errors.append(detail or "harness did not stop")
@@ -548,7 +549,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
             fence = self._lifecycle_ensure_failure_fences.get(attempt_token)
             if fence is None:
                 return
-            if not event.stopped:
+            if not event.stopped and event.detail != _PID_REUSED:
                 fence.unstopped.append(
                     (harness_id, generation, process, identity)
                 )

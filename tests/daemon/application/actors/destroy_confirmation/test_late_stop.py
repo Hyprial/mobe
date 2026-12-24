@@ -16,6 +16,7 @@ from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.app.lifecycle_manager import LifecycleOperation
 from mobe.core.edge.adapters.harness.agent_sdk import ClaudeAgentSdkProcess
 from mobe.core.edge.api.request_catalog.agent.destroy.specs import ERROR_CODES
+from mobe.core.runtime.harness.runtime.ports import HarnessesStopped, StopHarnessesCommand
 from mobe.core.runtime.harness.streaming import StreamingTurnProcess
 from mobe.error.domain import DomainCommandError
 from mobe.kernel import DaemonRequestError, OwnedProcessGroup, ProcessLiveness, ProcessLivenessState
@@ -346,6 +347,49 @@ def test_the_deletion_stays_refused_without_a_confirmed_end(slow, monkeypatch, k
         late.collect()
         slow.client.reconcile()
         late.refused()
+    late.may_stop = True
+
+
+@pytest.fixture
+def stranger():
+    program = Popen(["sleep", "120"])
+    yield program
+    program.kill()
+    program.wait()
+
+
+def _pid_goes_to(late, stranger):
+    """The saved pid is now the one of a program that is not ours; the saved birth stays."""
+
+    ((start, event),) = late.harness._late_processes.items()
+    assert event.identity_marker is not None
+    late.harness._late_processes[start] = replace(event, pid=stranger.pid)
+
+
+@pytest.mark.parametrize("shutdown", [False, True], ids=["tick", "shutdown"])
+def test_a_pid_that_another_program_has_now_is_the_end(slow, real, stranger, shutdown):
+    _end(real)
+    _pid_goes_to(real, stranger)
+    real.real._client.pid = stranger.pid
+    if shutdown:
+        command = StopHarnessesCommand("stop", int((monotonic() + 5) * 1000))
+        stopped = slow.client.call(command, HarnessesStopped, timeout=10)
+        assert stopped.drain_complete and not stopped.remaining
+    else:
+        wait_until(real.settled, timeout=5)
+        slow.finish()
+    assert stranger.poll() is None
+
+
+def test_a_newer_child_still_counts_when_the_old_pid_is_taken(slow, real, stranger):
+    _pid_goes_to(real, stranger)
+    real.look()
+    real.refused()
+    assert real.lives()
+    real.deadly = True
+    wait_until(real.settled, timeout=5)
+    assert not real.lives() and stranger.poll() is None
+    slow.finish()
 
 
 def test_automatic_starts_wait_for_the_end_of_the_late_process(slow, monkeypatch):

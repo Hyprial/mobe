@@ -33,15 +33,32 @@ def _start(rig, spec, errors):
     return thread
 
 
-@pytest.mark.parametrize("managed", [False, True], ids=["direct", "managed"])
-def test_a_reused_pid_means_that_the_old_process_has_ended(rig, monkeypatch, managed):
-    rig.begin(managed=managed)
+def _reuse_the_pid(rig, monkeypatch):
     rig.record.identity = reused = ProcessIdentity(4242, "old-marker")
     verdict = rig.harness._io._recorded_identity_verdict
     monkeypatch.setattr(
         rig.harness._io, "_recorded_identity_verdict",
         lambda identity: "reused" if identity == reused else verdict(identity),
     )
+
+
+@pytest.mark.parametrize("managed", [False, True], ids=["direct", "managed"])
+def test_an_agent_whose_pid_another_program_has_can_be_stopped(rig, monkeypatch, managed):
+    rig.begin(managed=managed)
+    _reuse_the_pid(rig, monkeypatch)
+    if managed:
+        assert KEY in rig.app.handle("agent.stop", {"name": "worker"})["removed"]
+    else:
+        assert rig.client.remove("pi", "worker")
+    rig.tick(1)
+    wait_until(lambda: not rig.harness._late_processes, timeout=5)
+    assert rig.record is None and not rig.stops
+
+
+@pytest.mark.parametrize("managed", [False, True], ids=["direct", "managed"])
+def test_a_reused_pid_means_that_the_old_process_has_ended(rig, monkeypatch, managed):
+    rig.begin(managed=managed)
+    _reuse_the_pid(rig, monkeypatch)
     if managed:
         rig.run(rig.new)
     else:
@@ -49,6 +66,8 @@ def test_a_reused_pid_means_that_the_old_process_has_ended(rig, monkeypatch, man
     assert rig.record.process is not rig.owned
     rig.run(rig.new)
     assert rig.record.usable_process.running and rig.record.spec == rig.new
+    rig.tick(1)
+    wait_until(lambda: not rig.harness._late_processes, timeout=5)
     assert not rig.stops and len(rig.processes) == 2
 
 
