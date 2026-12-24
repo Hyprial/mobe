@@ -269,11 +269,13 @@ class _OrgFsBridgeMixin:
                 TailnetDeviceOwners,
                 space_tailnet,
             )
+            from mobe.core.edge.services.tailnet import stored_removals
 
             self._orgfs_runtime.bind_device_owner_hint(TailnetDeviceOwners(
                 lambda: self._tailnet_service.status(AllLocal(), deadline=_TAILNET_STATUS_TIMEOUT_S),
                 log=self._orgfs_runtime.logger,
                 tailnet_of=lambda space_id: space_tailnet(self._orgfs_runtime.facade, space_id),
+                stored=lambda: stored_removals(self.mobe_home),
             ))
         return self._orgfs_runtime
 

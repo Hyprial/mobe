@@ -16,6 +16,13 @@
 #   under, so an answer that arrives late never counts for a newer roster.  It
 #   is looked up again after the lifetime of a roster, also while no roster can
 #   be read; a failed search is repeated after a short wait.
+# - Removals after a restart (coordinator ruling t1rd, 2026-12-25): until the
+#   sidecar answers, removals come from the roster it stored on this disk.  That
+#   file is read before the first answer and after each failed read, and it only
+#   refuses devices: whether a device is a member still needs an answer.  An
+#   answer always replaces what the file said, also with a lower revision, as
+#   after leaving an organization and joining it again.  A file with a lower
+#   revision than the last answer is not used for that organization.
 """What the daemon tells OrgFS before it binds its spaces (#1808, O1)."""
 
 from __future__ import annotations
@@ -120,13 +127,20 @@ class TailnetDeviceOwners:
         clock: Callable[[], float] = time.monotonic,
         log: Callable[..., None] | None = None,
         tailnet_of: Callable[[str], str | None] | None = None,
+        stored: Callable[[], dict[str, tuple[int, frozenset[str]]] | None] | None = None,
     ) -> None:
         self._status = status
+        self._stored = stored
+        self._recalled = stored is None
+        self._answers = 0
+        self._revisions: dict[str, int] = {}
         self._tailnet_of = tailnet_of
         self._tailnets: dict[str, tuple[object, str | None, float]] = {}
         self._unresolved: set[str] = set()
         self._resolving = local()
-        self._removals = None if tailnet_of is None else TailnetDeviceOwners(status, ttl=ttl, clock=clock, log=log)
+        self._removals = None if tailnet_of is None else TailnetDeviceOwners(
+            status, ttl=ttl, clock=clock, log=log, stored=stored,
+        )
         self._removed: dict[str, frozenset[str]] = {}
         self._ttl = ttl
         self._clock = clock
@@ -152,6 +166,8 @@ class TailnetDeviceOwners:
 
         if self._tailnet_of is None or self._removals is None:
             return frozenset()
+        if not self._removals._recalled:
+            self._removals._recall()
         if self._clock() >= self._retry_at or not self._removals._failures:
             self._removals._current()
         with self._removals._lock:
@@ -229,6 +245,8 @@ class TailnetDeviceOwners:
         with self._lock:
             self._owners = owners
             self._removed = removed
+            self._revisions = {str(row.get("tailnetId")): row.get("revision") or 0 for row in rows.get("tailnets") or ()}
+            self._answers += 1
             self._expires = self._clock() + self._ttl
             self._failures = 0
             self._retry_at = float("-inf")
@@ -243,6 +261,36 @@ class TailnetDeviceOwners:
         if cause is not None:
             fields["cause"] = cause
         self._emit("orgfs.gate.roster-unavailable", **fields)
+        if self._tailnet_of is None:
+            self._recall()
+
+    def _recall(self) -> None:
+        """Take the removals of the stored roster; keep what is known where the file is older or unreadable."""
+
+        if self._stored is None:
+            return
+        with self._lock:
+            answers = self._answers
+        try:
+            stored = self._stored()
+        except Exception as exc:  # noqa: BLE001 - an unreadable file removes nobody and restores nobody
+            self._emit("orgfs.gate.stored-roster-unreadable", code=getattr(exc, "code", type(exc).__name__))
+            stored = None
+        with self._lock:
+            self._recalled = True
+            if stored is None or self._answers != answers:
+                return
+            older = {tailnet for tailnet, (revision, _) in stored.items() if revision < self._revisions.get(tailnet, 0)}
+            removed = {
+                tailnet: self._removed.get(tailnet, frozenset()) if tailnet in older else devices
+                for tailnet, (_, devices) in stored.items()
+            }
+            self._revisions = {
+                tailnet: self._revisions[tailnet] if tailnet in older else revision
+                for tailnet, (revision, _) in stored.items()
+            }
+            if removed != self._removed:
+                self._removed = removed
 
     def _parse(self, status: MembershipSnapshot | dict[str, Any]) -> dict[str, str | None]:
         from mobe.core.edge.services.tailnet import active_members
