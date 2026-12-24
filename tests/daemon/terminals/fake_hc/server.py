@@ -25,6 +25,9 @@ Endpoints:
 - On POSIX the server listens on the given socket path. On Windows hc serves a
   raw named pipe, so tests pass their path through ``fake_hc_endpoint``, and a
   pipe name is served by ``raw_pipe`` with hc's own access rule.
+- ``server.stop`` ends the subscriptions before it answers, and on a pipe without
+  waiting until their events are read. The supervisor asks for the stop on the
+  thread that reads the events, so such a wait would hold back the answer.
 """
 
 from __future__ import annotations
@@ -594,7 +597,10 @@ class FakeHcServer:
             subscriptions = list(self._subscriptions)
             self._subscriptions.clear()
         for subscription in subscriptions:
-            subscription.stream.close()
+            if _is_pipe(self.endpoint):
+                subscription.stream.abort()
+            else:
+                subscription.stream.close()
         return {"stopped": True}
 
     def _finish(self, address: str, exit_code: int | None, signal: int | None, reason: str) -> None:
