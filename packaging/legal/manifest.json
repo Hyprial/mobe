@@ -16,6 +16,48 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/adler2/LICENSE-APACHE"
+      ],
+      "license": "0BSD OR MIT OR Apache-2.0",
+      "name": "adler2",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "2.0.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/aes/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "aes",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.8.4"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/ahash/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "ahash",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.8.17"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -26,6 +68,21 @@
       "name": "aho-corasick",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "1.1.5"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/aho-corasick/COPYING",
+        "third-party/cargo/aho-corasick/LICENSE-MIT"
+      ],
+      "license": "Unlicense OR MIT",
+      "name": "aho-corasick",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "1.1.5"
     },
     {
@@ -58,6 +115,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/allocator-api2/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "allocator-api2",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.2.22"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -73,6 +144,21 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/android_system_properties/LICENSE-APACHE",
+        "third-party/cargo/android_system_properties/LICENSE-MIT"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "android_system_properties",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.1.7"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -84,6 +170,62 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "1.0.104"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/anyhow/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "anyhow",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.0.105"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/ar_archive_writer/LICENSE.txt"
+      ],
+      "license": "Apache-2.0 WITH LLVM-exception",
+      "name": "ar_archive_writer",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.5.5"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/arc-swap/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "arc-swap",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.5"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/array-init/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "array-init",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "2.1.0"
     },
     {
       "artifacts": [
@@ -227,6 +369,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/async-trait/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "async-trait",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.1.92"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -283,6 +439,21 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/autocfg/LICENSE-APACHE",
+        "third-party/cargo/autocfg/LICENSE-MIT"
+      ],
+      "license": "Apache-2.0 OR MIT",
+      "name": "autocfg",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.5.2"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -307,6 +478,21 @@
       "name": "base64",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.23.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/base64/LICENSE-APACHE",
+        "third-party/cargo/base64/LICENSE-MIT"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "base64",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.23.1"
     },
     {
@@ -423,6 +609,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/bitflags/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "bitflags",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "2.13.2"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -433,6 +633,20 @@
       "name": "block-buffer",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.10.4"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/block-buffer/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "block-buffer",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.10.4"
     },
     {
@@ -479,6 +693,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/block-buffer/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "block-buffer",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.12.1"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -515,6 +743,34 @@
       ],
       "license": "MIT OR Apache-2.0",
       "name": "bon",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "3.10.3"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/bon/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "bon",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "3.10.3"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/bon-macros/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "bon-macros",
       "notice": "absent-upstream",
       "source_lock": "crates/Cargo.lock",
       "version": "3.10.3"
@@ -576,6 +832,35 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.5.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/bs58/LICENSE-APACHE",
+        "third-party/cargo/bs58/LICENSE-MIT"
+      ],
+      "license": "MIT/Apache-2.0",
+      "name": "bs58",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.5.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/bumpalo/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "bumpalo",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "3.20.3"
     },
     {
       "artifacts": [
@@ -659,6 +944,20 @@
       "name": "bytes",
       "notice": "absent-upstream",
       "source_lock": "clients/native/Cargo.lock",
+      "version": "1.12.2"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/bytes/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "bytes",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "1.12.2"
     },
     {
@@ -761,6 +1060,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/cc/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "cc",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.15.0"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -859,6 +1172,35 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/cfg-if/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "cfg-if",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.0.5"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/cfg_aliases/LICENSE",
+        "third-party/cargo/cfg_aliases/NOTICES.md"
+      ],
+      "license": "MIT",
+      "name": "cfg_aliases",
+      "notice": "present",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.2.2"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -870,6 +1212,34 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.4.45"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/chrono/LICENSE.txt"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "chrono",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.4.46"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/cipher/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "cipher",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.4.4"
     },
     {
       "artifacts": [
@@ -911,6 +1281,20 @@
       "name": "cmov",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.5.4"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/cmov/LICENSE-APACHE"
+      ],
+      "license": "Apache-2.0 OR MIT",
+      "name": "cmov",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.5.4"
     },
     {
@@ -999,6 +1383,48 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/const-oid/LICENSE-APACHE"
+      ],
+      "license": "Apache-2.0 OR MIT",
+      "name": "const-oid",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.10.3"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/const_format/LICENSE-ZLIB.md"
+      ],
+      "license": "Zlib",
+      "name": "const_format",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.2.37"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/const_format_proc_macros/LICENSE-ZLIB.md"
+      ],
+      "license": "Zlib",
+      "name": "const_format_proc_macros",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.2.37"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -1037,6 +1463,21 @@
       "name": "core-foundation-sys",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.8.7"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/core-foundation-sys/LICENSE-APACHE",
+        "third-party/cargo/core-foundation-sys/LICENSE-MIT"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "core-foundation-sys",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.8.7"
     },
     {
@@ -1093,6 +1534,20 @@
       "name": "cpufeatures",
       "notice": "absent-upstream",
       "source_lock": "crates/Cargo.lock",
+      "version": "0.2.17"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/cpufeatures/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "cpufeatures",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.3.1"
     },
     {
@@ -1125,6 +1580,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/cpufeatures/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "cpufeatures",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.3.1"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -1139,6 +1608,34 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/crc32fast/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "crc32fast",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.5.6"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/crossbeam/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "crossbeam",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.8.5"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -1150,6 +1647,62 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.5.17"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/crossbeam-channel/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "crossbeam-channel",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.5.17"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/crossbeam-deque/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "crossbeam-deque",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.8.8"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/crossbeam-epoch/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "crossbeam-epoch",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.9.21"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/crossbeam-queue/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "crossbeam-queue",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.3.14"
     },
     {
       "artifacts": [
@@ -1181,6 +1734,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/crossbeam-utils/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "crossbeam-utils",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.8.23"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -1191,6 +1758,20 @@
       "name": "crypto-common",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.1.7"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/crypto-common/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "crypto-common",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.1.7"
     },
     {
@@ -1233,6 +1814,20 @@
       "name": "crypto-common",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.2.2"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/crypto-common/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "crypto-common",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.2.2"
     },
     {
@@ -1339,6 +1934,20 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/ctutils/LICENSE-APACHE"
+      ],
+      "license": "Apache-2.0 OR MIT",
+      "name": "ctutils",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.4.9"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/curve25519-dalek/LICENSE"
       ],
       "license": "BSD-3-Clause",
@@ -1381,6 +1990,20 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/curve25519-dalek/LICENSE"
+      ],
+      "license": "BSD-3-Clause",
+      "name": "curve25519-dalek",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "5.1.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/curve25519-dalek-derive/LICENSE-APACHE"
       ],
       "license": "MIT OR Apache-2.0",
@@ -1423,6 +2046,20 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/curve25519-dalek-derive/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "curve25519-dalek-derive",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.1.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/darling/LICENSE"
       ],
       "license": "MIT",
@@ -1443,6 +2080,20 @@
       "name": "darling",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.24.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/darling/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "darling",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.24.1"
     },
     {
@@ -1479,6 +2130,20 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/darling_core/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "darling_core",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.24.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/darling_macro/LICENSE"
       ],
       "license": "MIT",
@@ -1500,6 +2165,34 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.24.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/darling_macro/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "darling_macro",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.24.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/dashmap/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "dashmap",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "6.2.1"
     },
     {
       "artifacts": [
@@ -1541,6 +2234,20 @@
       "name": "deranged",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.5.9"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/deranged/LICENSE-Apache"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "deranged",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.5.9"
     },
     {
@@ -1597,6 +2304,20 @@
       "name": "digest",
       "notice": "absent-upstream",
       "source_lock": "crates/Cargo.lock",
+      "version": "0.10.7"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/digest/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "digest",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.11.3"
     },
     {
@@ -1629,6 +2350,34 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/digest/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "digest",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.11.3"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/dirs/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "dirs",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "6.0.0"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -1653,6 +2402,20 @@
       "name": "dirs-sys",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.5.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/dirs-sys/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "dirs-sys",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.5.0"
     },
     {
@@ -1826,6 +2589,34 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/dyn-clone/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "dyn-clone",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.0.20"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/either/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "either",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.19.0"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -1910,6 +2701,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/equivalent/LICENSE-APACHE"
+      ],
+      "license": "Apache-2.0 OR MIT",
+      "name": "equivalent",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.0.3"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -1966,6 +2771,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/event-listener/LICENSE-APACHE"
+      ],
+      "license": "Apache-2.0 OR MIT",
+      "name": "event-listener",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "5.4.2"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -2004,6 +2823,20 @@
       "name": "fastrand",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "2.5.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/fastrand/LICENSE-APACHE"
+      ],
+      "license": "Apache-2.0 OR MIT",
+      "name": "fastrand",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "2.5.0"
     },
     {
@@ -2064,6 +2897,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/fiat-crypto/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0 OR BSD-1-Clause",
+      "name": "fiat-crypto",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.3.0"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -2092,6 +2939,34 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/find-msvc-tools/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "find-msvc-tools",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.1.18"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/fixedbitset/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "fixedbitset",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.5.9"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -2103,6 +2978,34 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "1.1.11"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/flate2/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "flate2",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.1.11"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/flume/LICENSE-APACHE"
+      ],
+      "license": "Apache-2.0 OR MIT",
+      "name": "flume",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.11.1"
     },
     {
       "artifacts": [
@@ -2120,6 +3023,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/foldhash/LICENSE"
+      ],
+      "license": "Zlib",
+      "name": "foldhash",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.1.5"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -2130,6 +3047,20 @@
       "name": "foldhash",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.2.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/foldhash/LICENSE"
+      ],
+      "license": "Zlib",
+      "name": "foldhash",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.2.0"
     },
     {
@@ -2222,6 +3153,20 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/futures/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "futures",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.3.34"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/futures-channel/LICENSE-APACHE"
       ],
       "license": "MIT OR Apache-2.0",
@@ -2242,6 +3187,20 @@
       "name": "futures-channel",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.3.34"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/futures-channel/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "futures-channel",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.3.34"
     },
     {
@@ -2278,6 +3237,20 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/futures-core/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "futures-core",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.3.34"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/futures-executor/LICENSE-APACHE"
       ],
       "license": "MIT OR Apache-2.0",
@@ -2306,6 +3279,20 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/futures-executor/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "futures-executor",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.3.34"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/futures-io/LICENSE-APACHE"
       ],
       "license": "MIT OR Apache-2.0",
@@ -2326,6 +3313,20 @@
       "name": "futures-io",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.3.34"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/futures-io/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "futures-io",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.3.34"
     },
     {
@@ -2376,6 +3377,20 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/futures-macro/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "futures-macro",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.3.34"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/futures-sink/LICENSE-APACHE"
       ],
       "license": "MIT OR Apache-2.0",
@@ -2396,6 +3411,20 @@
       "name": "futures-sink",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.3.34"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/futures-sink/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "futures-sink",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.3.34"
     },
     {
@@ -2432,6 +3461,20 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/futures-task/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "futures-task",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.3.34"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/futures-util/LICENSE-APACHE"
       ],
       "license": "MIT OR Apache-2.0",
@@ -2452,6 +3495,20 @@
       "name": "futures-util",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.3.34"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/futures-util/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "futures-util",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.3.34"
     },
     {
@@ -2572,6 +3629,34 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/generic-array/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "generic-array",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.14.7"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/getrandom/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "getrandom",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.2.17"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/getrandom/LICENSE-APACHE"
       ],
       "license": "MIT OR Apache-2.0",
@@ -2610,6 +3695,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/getrandom/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "getrandom",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.3.4"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -2638,6 +3737,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/getrandom/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "getrandom",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.4.4"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -2663,6 +3776,34 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.18.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/git-version/COPYING"
+      ],
+      "license": "BSD-2-Clause",
+      "name": "git-version",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.3.9"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/git-version-macro/COPYING"
+      ],
+      "license": "BSD-2-Clause",
+      "name": "git-version-macro",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.3.9"
     },
     {
       "artifacts": [
@@ -2796,6 +3937,21 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/hashbrown/LICENSE-APACHE",
+        "third-party/cargo/hashbrown/LICENSE-MIT"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "hashbrown",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.12.3"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/hashbrown/LICENSE-APACHE"
       ],
       "license": "MIT OR Apache-2.0",
@@ -2803,6 +3959,48 @@
       "notice": "absent-upstream",
       "source_lock": "crates/Cargo.lock",
       "version": "0.14.5"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/hashbrown/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "hashbrown",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.14.5"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/hashbrown/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "hashbrown",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.15.5"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/hashbrown/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "hashbrown",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.16.1"
     },
     {
       "artifacts": [
@@ -2817,6 +4015,20 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.17.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/hashbrown/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "hashbrown",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.17.2"
     },
     {
       "artifacts": [
@@ -2862,6 +4074,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/heck/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "heck",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.5.0"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -2876,6 +4102,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/hermit-abi/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "hermit-abi",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.5.3"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -2886,6 +4126,21 @@
       "name": "hex",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.4.3"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/hex/LICENSE-APACHE",
+        "third-party/cargo/hex/LICENSE-MIT"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "hex",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.4.3"
     },
     {
@@ -2936,6 +4191,34 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/hkdf/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "hkdf",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.13.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/hmac/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "hmac",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.12.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/hmac/LICENSE-APACHE"
       ],
       "license": "MIT OR Apache-2.0",
@@ -2971,6 +4254,34 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.13.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/hmac/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "hmac",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.13.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/home/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "home",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.5.12"
     },
     {
       "artifacts": [
@@ -3062,6 +4373,20 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/humantime/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "humantime",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "2.4.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/hybrid-array/LICENSE-APACHE"
       ],
       "license": "MIT OR Apache-2.0",
@@ -3096,6 +4421,20 @@
       "name": "hybrid-array",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.4.15"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/hybrid-array/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "hybrid-array",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.4.15"
     },
     {
@@ -3143,6 +4482,21 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/iana-time-zone/LICENSE-APACHE",
+        "third-party/cargo/iana-time-zone/LICENSE-MIT"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "iana-time-zone",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.1.65"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -3154,6 +4508,21 @@
       "name": "iana-time-zone-haiku",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.1.2"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/iana-time-zone-haiku/LICENSE-APACHE",
+        "third-party/cargo/iana-time-zone-haiku/LICENSE-MIT"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "iana-time-zone-haiku",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.1.2"
     },
     {
@@ -3396,6 +4765,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/ident_case/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "ident_case",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.0.1"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -3466,6 +4849,21 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/indexmap/LICENSE-APACHE",
+        "third-party/cargo/indexmap/LICENSE-MIT"
+      ],
+      "license": "Apache-2.0 OR MIT",
+      "name": "indexmap",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.3"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -3477,6 +4875,20 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "2.14.2"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/indexmap/LICENSE-APACHE"
+      ],
+      "license": "Apache-2.0 OR MIT",
+      "name": "indexmap",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "2.15.0"
     },
     {
       "artifacts": [
@@ -3494,6 +4906,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/inout/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "inout",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.1.4"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -3505,6 +4931,20 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "2.12.2"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/ipnetwork/LICENSE-APACHE.md"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "ipnetwork",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.20.0"
     },
     {
       "artifacts": [
@@ -3533,6 +4973,20 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.4.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/itertools/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "itertools",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.14.0"
     },
     {
       "artifacts": [
@@ -3574,6 +5028,20 @@
       "name": "itoa",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "1.0.19"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/itoa/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "itoa",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "1.0.19"
     },
     {
@@ -3621,6 +5089,36 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/jiff/COPYING",
+        "third-party/cargo/jiff/LICENSE-MIT"
+      ],
+      "license": "Unlicense OR MIT",
+      "name": "jiff",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.2.46"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/jiff/COPYING",
+        "third-party/cargo/jiff/LICENSE-MIT"
+      ],
+      "license": "Unlicense OR MIT",
+      "name": "jiff",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.1.1"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -3633,6 +5131,36 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.1.7"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/jiff-core/COPYING",
+        "third-party/cargo/jiff-core/LICENSE-MIT"
+      ],
+      "license": "Unlicense OR MIT",
+      "name": "jiff-core",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.1.8"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/jiff-core/COPYING",
+        "third-party/cargo/jiff-core/LICENSE-MIT"
+      ],
+      "license": "Unlicense OR MIT",
+      "name": "jiff-core",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.1.1"
     },
     {
       "artifacts": [
@@ -3651,6 +5179,36 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/jiff-static/COPYING",
+        "third-party/cargo/jiff-static/LICENSE-MIT"
+      ],
+      "license": "Unlicense OR MIT",
+      "name": "jiff-static",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.2.46"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/jiff-static/COPYING",
+        "third-party/cargo/jiff-static/LICENSE-MIT"
+      ],
+      "license": "Unlicense OR MIT",
+      "name": "jiff-static",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.1.1"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -3666,6 +5224,36 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/jiff-tzdb/COPYING",
+        "third-party/cargo/jiff-tzdb/LICENSE-MIT"
+      ],
+      "license": "Unlicense OR MIT",
+      "name": "jiff-tzdb",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.1.10"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/jiff-tzdb/COPYING",
+        "third-party/cargo/jiff-tzdb/LICENSE-MIT"
+      ],
+      "license": "Unlicense OR MIT",
+      "name": "jiff-tzdb",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.0.0"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -3678,6 +5266,36 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.1.3"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/jiff-tzdb-platform/COPYING",
+        "third-party/cargo/jiff-tzdb-platform/LICENSE-MIT"
+      ],
+      "license": "Unlicense OR MIT",
+      "name": "jiff-tzdb-platform",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.1.3"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/jiff-tzdb-platform/COPYING",
+        "third-party/cargo/jiff-tzdb-platform/LICENSE-MIT"
+      ],
+      "license": "Unlicense OR MIT",
+      "name": "jiff-tzdb-platform",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.0.0"
     },
     {
       "artifacts": [
@@ -3821,6 +5439,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/js-sys/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "js-sys",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.3.107"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -3832,6 +5464,20 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "4.2.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/json5/LICENCE"
+      ],
+      "license": "ISC",
+      "name": "json5",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.4.1"
     },
     {
       "artifacts": [
@@ -3849,6 +5495,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/keccak/LICENSE-APACHE"
+      ],
+      "license": "Apache-2.0 OR MIT",
+      "name": "keccak",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.1.6"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -3860,6 +5520,62 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.8.3"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/keyed-set/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "keyed-set",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.1.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/konst/LICENSE-ZLIB.md"
+      ],
+      "license": "Zlib",
+      "name": "konst",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.2.20"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/konst_macro_rules/LICENSE-ZLIB.md"
+      ],
+      "license": "Zlib",
+      "name": "konst_macro_rules",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.2.19"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/lazy_static/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "lazy_static",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.5.1"
     },
     {
       "artifacts": [
@@ -3935,6 +5651,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/libc/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "libc",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.2.191"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -3963,6 +5693,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/libloading/LICENSE"
+      ],
+      "license": "ISC",
+      "name": "libloading",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.8.9"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -3973,6 +5717,20 @@
       "name": "libredox",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.1.25"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/libredox/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "libredox",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.1.25"
     },
     {
@@ -4077,6 +5835,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/lock_api/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "lock_api",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.4.14"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -4105,6 +5877,34 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/log/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "log",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.4.35"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/lz4_flex/LICENSE-MIT"
+      ],
+      "license": "MIT",
+      "name": "lz4_flex",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.10.0"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -4130,6 +5930,20 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.40.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/matchers/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "matchers",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.2.0"
     },
     {
       "artifacts": [
@@ -4171,6 +5985,20 @@
       "name": "memchr",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "2.8.3"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/memchr/LICENSE-MIT"
+      ],
+      "license": "Unlicense OR MIT",
+      "name": "memchr",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "2.8.3"
     },
     {
@@ -4231,6 +6059,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/miniz_oxide/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Zlib OR Apache-2.0",
+      "name": "miniz_oxide",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.9.1"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -4245,6 +6087,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/mio/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "mio",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.2.6"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -4256,6 +6112,21 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.20.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/nanorand/LICENSE.md",
+        "third-party/cargo/nanorand/README.tpl"
+      ],
+      "license": "Zlib",
+      "name": "nanorand",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.7.0"
     },
     {
       "artifacts": [
@@ -4329,6 +6200,62 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/nix/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "nix",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.29.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/no-std-net/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "no-std-net",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.6.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/nonempty-collections/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "nonempty-collections",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.3.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/nu-ansi-term/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "nu-ansi-term",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.50.3"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -4339,6 +6266,20 @@
       "name": "num-conv",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.2.2"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/num-conv/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "num-conv",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.2.2"
     },
     {
@@ -4355,6 +6296,35 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.2.19"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/num-traits/LICENSE-APACHE",
+        "third-party/cargo/num-traits/LICENSE-MIT"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "num-traits",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.2.19"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/num_cpus/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "num_cpus",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.17.0"
     },
     {
       "artifacts": [
@@ -4630,6 +6600,20 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/object/LICENSE-APACHE"
+      ],
+      "license": "Apache-2.0 OR MIT",
+      "name": "object",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.39.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/once_cell/LICENSE-APACHE"
       ],
       "license": "MIT OR Apache-2.0",
@@ -4668,6 +6652,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/once_cell/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "once_cell",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.21.4"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -4692,6 +6690,20 @@
       "name": "option-ext",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.2.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/option-ext/LICENSE.txt"
+      ],
+      "license": "MPL-2.0",
+      "name": "option-ext",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.2.0"
     },
     {
@@ -4752,6 +6764,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/parking/LICENSE-APACHE"
+      ],
+      "license": "Apache-2.0 OR MIT",
+      "name": "parking",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "2.2.1"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -4794,6 +6820,34 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/parking_lot_core/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "parking_lot_core",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.9.12"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/paste/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "paste",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.0.15"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -4822,6 +6876,90 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/pest/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "pest",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "2.9.7"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/pest_derive/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "pest_derive",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "2.9.7"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/pest_generator/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "pest_generator",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "2.9.7"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/pest_meta/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "pest_meta",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "2.9.7"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/pest_stack_guard/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "pest_stack_guard",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.0.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/petgraph/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "petgraph",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.8.3"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -4832,6 +6970,20 @@
       "name": "phf",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.13.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/phf/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "phf",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.13.1"
     },
     {
@@ -4888,6 +7040,20 @@
       "name": "phf_generator",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.13.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/phf_generator/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "phf_generator",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.13.1"
     },
     {
@@ -4916,6 +7082,20 @@
       "name": "phf_macros",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.13.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/phf_macros/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "phf_macros",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.13.1"
     },
     {
@@ -4944,6 +7124,20 @@
       "name": "phf_shared",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.13.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/phf_shared/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "phf_shared",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.13.1"
     },
     {
@@ -4986,6 +7180,20 @@
       "name": "pin-project-lite",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.2.17"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/pin-project-lite/LICENSE-Apache-2.0"
+      ],
+      "license": "Apache-2.0 OR MIT",
+      "name": "pin-project-lite",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.2.17"
     },
     {
@@ -5029,6 +7237,48 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "1.10.3"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/pnet_base/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "pnet_base",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.35.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/pnet_datalink/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "pnet_datalink",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.35.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/pnet_sys/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "pnet_sys",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.35.0"
     },
     {
       "artifacts": [
@@ -5089,6 +7339,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/portable-atomic/LICENSE-Apache-2.0"
+      ],
+      "license": "Apache-2.0 OR MIT",
+      "name": "portable-atomic",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.15.0"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -5100,6 +7364,21 @@
       "name": "portable-atomic-util",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.2.8"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/portable-atomic-util/LICENSE-APACHE",
+        "third-party/cargo/portable-atomic-util/LICENSE-MIT"
+      ],
+      "license": "Apache-2.0 OR MIT",
+      "name": "portable-atomic-util",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.2.8"
     },
     {
@@ -5146,6 +7425,34 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/powerfmt/LICENSE-Apache"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "powerfmt",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.2.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/ppv-lite86/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "ppv-lite86",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.2.21"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -5157,6 +7464,20 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.1.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/prettyplease/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "prettyplease",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.3.0"
     },
     {
       "artifacts": [
@@ -5212,6 +7533,20 @@
       "name": "proc-macro-crate",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "3.5.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/proc-macro-crate/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "proc-macro-crate",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "3.5.0"
     },
     {
@@ -5290,10 +7625,66 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/proc-macro2/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "proc-macro2",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.0.107"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/psm/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "psm",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.1.32"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/pyo3/LICENSE-Apache-2.0"
       ],
       "license": "MIT OR Apache-2.0",
       "name": "pyo3",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.30.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/pyo3/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "pyo3",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.30.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/pyo3-build-config/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "pyo3-build-config",
       "notice": "absent-upstream",
       "source_lock": "crates/Cargo.lock",
       "version": "0.30.1"
@@ -5332,10 +7723,52 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/pyo3-ffi/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "pyo3-ffi",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.30.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/pyo3-macros/LICENSE-Apache-2.0"
       ],
       "license": "MIT OR Apache-2.0",
       "name": "pyo3-macros",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.30.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/pyo3-macros/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "pyo3-macros",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.30.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/pyo3-macros-backend/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "pyo3-macros-backend",
       "notice": "absent-upstream",
       "source_lock": "crates/Cargo.lock",
       "version": "0.30.1"
@@ -5416,6 +7849,20 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/quote/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "quote",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.0.47"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/r-efi/LICENSE-Apache-2.0"
       ],
       "license": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
@@ -5454,6 +7901,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/r-efi/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
+      "name": "r-efi",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "5.3.0"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -5479,6 +7940,20 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "6.0.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/r-efi/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
+      "name": "r-efi",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "7.2.0"
     },
     {
       "artifacts": [
@@ -5500,6 +7975,48 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/ractor/LICENSE-MIT"
+      ],
+      "license": "MIT",
+      "name": "ractor",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.16.5"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/rand/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "rand",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.8.8"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/rand_chacha/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "rand_chacha",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.3.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/rand_core/LICENSE-APACHE"
       ],
       "license": "MIT OR Apache-2.0",
@@ -5535,6 +8052,34 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.10.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/rand_core/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "rand_core",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.10.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/rand_core/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "rand_core",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.6.4"
     },
     {
       "artifacts": [
@@ -5580,6 +8125,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/redox_syscall/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "redox_syscall",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.5.18"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -5590,6 +8149,20 @@
       "name": "redox_users",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.5.3"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/redox_users/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "redox_users",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.5.3"
     },
     {
@@ -5609,6 +8182,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/ref-cast/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "ref-cast",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.0.27"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -5620,6 +8207,20 @@
       "name": "ref-cast-impl",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "1.0.27"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/ref-cast-impl/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "ref-cast-impl",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "1.0.27"
     },
     {
@@ -5652,6 +8253,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/regex-automata/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "regex-automata",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.4.19"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -5666,6 +8281,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/regex-syntax/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "regex-syntax",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.8.12"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -5677,6 +8306,34 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.13.5"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/ringbuffer-spsc/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "ringbuffer-spsc",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.1.15"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/ron/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "ron",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.12.3"
     },
     {
       "artifacts": [
@@ -5736,6 +8393,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/rustc_version/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "rustc_version",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.4.1"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -5790,6 +8461,34 @@
       "name": "rustversion",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "1.0.23"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/rustversion/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "rustversion",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.0.23"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/ryu/LICENSE-Apache-2.0"
+      ],
+      "license": "Apache-2.0 OR BSL-1.0",
+      "name": "ryu",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "1.0.23"
     },
     {
@@ -5850,6 +8549,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/schemars/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "schemars",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.9.0"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -5860,6 +8573,21 @@
       "name": "schemars",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "1.2.3"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/schemars/LICENSE",
+        "third-party/cargo/schemars/regex_syntax.rs"
+      ],
+      "license": "MIT",
+      "name": "schemars",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "1.2.3"
     },
     {
@@ -5876,6 +8604,20 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.8.22"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/schemars_derive/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "schemars_derive",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.2.3"
     },
     {
       "artifacts": [
@@ -5904,6 +8646,34 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "1.2.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/scopeguard/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "scopeguard",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.2.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/secrecy/LICENSE-APACHE"
+      ],
+      "license": "Apache-2.0 OR MIT",
+      "name": "secrecy",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.8.0"
     },
     {
       "artifacts": [
@@ -5981,6 +8751,20 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/semver/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "semver",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.0.28"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/serde/LICENSE-Apache-2.0"
       ],
       "license": "MIT OR Apache-2.0",
@@ -6015,6 +8799,20 @@
       "name": "serde",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "1.0.229"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/serde/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "serde",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "1.0.229"
     },
     {
@@ -6079,6 +8877,20 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/serde_core/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "serde_core",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.0.229"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/serde_derive/LICENSE-Apache-2.0"
       ],
       "license": "MIT OR Apache-2.0",
@@ -6117,6 +8929,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/serde_derive/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "serde_derive",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.0.229"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -6128,6 +8954,20 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.29.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/serde_derive_internals/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "serde_derive_internals",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.30.0"
     },
     {
       "artifacts": [
@@ -6156,6 +8996,20 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "1.0.154"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/serde_json/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "serde_json",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.0.157"
     },
     {
       "artifacts": [
@@ -6215,6 +9069,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/serde_spanned/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "serde_spanned",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.1.3"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -6229,6 +9097,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/serde_with/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "serde_with",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "3.25.0"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -6240,6 +9122,34 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "3.24.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/serde_with_macros/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "serde_with_macros",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "3.25.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/serde_yaml/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "serde_yaml",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.9.34+deprecated"
     },
     {
       "artifacts": [
@@ -6355,6 +9265,76 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/sha2/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "sha2",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.11.3"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/sha2-const-stable/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "sha2-const-stable",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.1.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/sha3/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "sha3",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.10.9"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/sharded-slab/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "sharded-slab",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.1.7"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/shellexpand/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "shellexpand",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "3.1.2"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -6365,6 +9345,20 @@
       "name": "shlex",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "2.0.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/shlex/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "shlex",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "2.0.1"
     },
     {
@@ -6397,6 +9391,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/simd-adler32/LICENSE.md"
+      ],
+      "license": "MIT",
+      "name": "simd-adler32",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.3.10"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -6408,6 +9416,20 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "1.0.4"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/siphasher/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "siphasher",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.0.5"
     },
     {
       "artifacts": [
@@ -6436,6 +9458,34 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.4.12"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/slab/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "slab",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.4.12"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/smallvec/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "smallvec",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.16.4"
     },
     {
       "artifacts": [
@@ -6481,6 +9531,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/socket2/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "socket2",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.5.10"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -6492,6 +9556,20 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.6.5"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/socket2/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "socket2",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.6.7"
     },
     {
       "artifacts": [
@@ -6537,6 +9615,76 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/spin/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "spin",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.10.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/spin/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "spin",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.9.9"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/stabby/LICENSE-Apache-2.0"
+      ],
+      "license": " EPL-2.0 OR Apache-2.0",
+      "name": "stabby",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "72.1.16"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/stabby-abi/LICENSE-Apache-2.0"
+      ],
+      "license": " EPL-2.0 OR Apache-2.0",
+      "name": "stabby-abi",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "72.1.16"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/stabby-macros/LICENSE-Apache-2.0"
+      ],
+      "license": " EPL-2.0 OR Apache-2.0",
+      "name": "stabby-macros",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "72.1.16"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -6562,6 +9710,34 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "1.2.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/stacker/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "stacker",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.1.25"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/static_assertions/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "static_assertions",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.1.0"
     },
     {
       "artifacts": [
@@ -6667,10 +9843,52 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/strsim/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "strsim",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.11.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/strum/LICENSE"
       ],
       "license": "MIT",
       "name": "strum",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.28.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/strum/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "strum",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.28.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/strum_macros/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "strum_macros",
       "notice": "absent-upstream",
       "source_lock": "crates/Cargo.lock",
       "version": "0.28.0"
@@ -6729,6 +9947,20 @@
       "name": "subtle",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "2.6.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/subtle/LICENSE"
+      ],
+      "license": "BSD-3-Clause",
+      "name": "subtle",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "2.6.1"
     },
     {
@@ -6803,6 +10035,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/syn/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "syn",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "2.0.119"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -6828,6 +10074,20 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "3.0.10"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/syn/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "syn",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "3.0.9"
     },
     {
       "artifacts": [
@@ -6940,6 +10200,20 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.12.16"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/target-lexicon/LICENSE"
+      ],
+      "license": "Apache-2.0 WITH LLVM-exception",
+      "name": "target-lexicon",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.13.5"
     },
     {
       "artifacts": [
@@ -7167,6 +10441,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/thiserror/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "thiserror",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "2.0.21"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -7209,6 +10497,34 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/thiserror-impl/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "thiserror-impl",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "2.0.21"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/thread_local/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "thread_local",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.1.10"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -7219,6 +10535,20 @@
       "name": "time",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.3.55"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/time/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "time",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.3.55"
     },
     {
@@ -7237,6 +10567,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/time-core/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "time-core",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.1.9"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -7247,6 +10591,21 @@
       "name": "time-macros",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.2.32"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/time-macros/LICENSE-Apache",
+        "third-party/cargo/time-macros/LICENSE-MIT"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "time-macros",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.2.32"
     },
     {
@@ -7299,6 +10658,36 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/tinyvec/LICENSE-APACHE.md",
+        "third-party/cargo/tinyvec/LICENSE-MIT.md",
+        "third-party/cargo/tinyvec/LICENSE-ZLIB.md"
+      ],
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "name": "tinyvec",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.13.3"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/token-cell/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "token-cell",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "2.1.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/tokio/LICENSE"
       ],
       "license": "MIT",
@@ -7320,6 +10709,34 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "1.54.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/tokio/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "tokio",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.54.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/tokio-macros/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "tokio-macros",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "2.7.2"
     },
     {
       "artifacts": [
@@ -7355,10 +10772,52 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/tokio-util/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "tokio-util",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.7.20"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/tokio_with_wasm/LICENSE-MIT"
       ],
       "license": "MIT",
       "name": "tokio_with_wasm",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.9.2"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/tokio_with_wasm/LICENSE-MIT"
+      ],
+      "license": "MIT",
+      "name": "tokio_with_wasm",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.9.2"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/tokio_with_wasm_proc/LICENSE-MIT"
+      ],
+      "license": "MIT",
+      "name": "tokio_with_wasm_proc",
       "notice": "absent-upstream",
       "source_lock": "crates/Cargo.lock",
       "version": "0.9.2"
@@ -7393,6 +10852,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/toml/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "toml",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.9.12+spec-1.1.0"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -7421,6 +10894,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/toml_datetime/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "toml_datetime",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.7.5+spec-1.1.0"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -7431,6 +10918,20 @@
       "name": "toml_datetime",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "1.1.3+spec-1.1.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/toml_datetime/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "toml_datetime",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "1.1.3+spec-1.1.0"
     },
     {
@@ -7477,6 +10978,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/toml_edit/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "toml_edit",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.25.22+spec-1.1.0"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -7491,6 +11006,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/toml_parser/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "toml_parser",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.1.7+spec-1.1.0"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -7501,6 +11030,20 @@
       "name": "toml_writer",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "1.2.0+spec-1.1.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/toml_writer/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "toml_writer",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "1.2.0+spec-1.1.0"
     },
     {
@@ -7593,6 +11136,20 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/tracing/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "tracing",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.1.44"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/tracing-attributes/LICENSE"
       ],
       "license": "MIT",
@@ -7613,6 +11170,20 @@
       "name": "tracing-attributes",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.1.31"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/tracing-attributes/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "tracing-attributes",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.1.31"
     },
     {
@@ -7642,6 +11213,62 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.1.36"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/tracing-core/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "tracing-core",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.1.36"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/tracing-log/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "tracing-log",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.2.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/tracing-serde/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "tracing-serde",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.2.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/tracing-subscriber/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "tracing-subscriber",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.3.24"
     },
     {
       "artifacts": [
@@ -7675,6 +11302,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/twox-hash/LICENSE.txt"
+      ],
+      "license": "MIT",
+      "name": "twox-hash",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.6.3"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -7685,6 +11326,20 @@
       "name": "typeid",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "1.0.3"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/typeid/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "typeid",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "1.0.3"
     },
     {
@@ -7731,6 +11386,34 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/typenum/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "typenum",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.20.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/ucd-trie/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "ucd-trie",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.1.8"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -7742,6 +11425,20 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "1.2.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/uhlc/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "uhlc",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.8.2"
     },
     {
       "artifacts": [
@@ -7790,6 +11487,21 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/unicode-ident/LICENSE-Apache-2.0",
+        "third-party/cargo/unicode-ident/LICENSE-UNICODE"
+      ],
+      "license": "(MIT OR Apache-2.0) AND Unicode-3.0",
+      "name": "unicode-ident",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.0.27"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -7801,6 +11513,48 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "1.13.3"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/unicode-xid/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "unicode-xid",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.2.6"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/unsafe-libyaml/LICENSE-MIT"
+      ],
+      "license": "MIT",
+      "name": "unsafe-libyaml",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.2.11"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/unzip-n/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "unzip-n",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.1.4"
     },
     {
       "artifacts": [
@@ -7916,6 +11670,76 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/uuid/LICENSE-APACHE"
+      ],
+      "license": "Apache-2.0 OR MIT",
+      "name": "uuid",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.29.3"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/validated_struct/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "validated_struct",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "2.2.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/validated_struct_macros/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "validated_struct_macros",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "2.2.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/valuable/LICENSE"
+      ],
+      "license": "MIT",
+      "name": "valuable",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.1.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/vec_map/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "vec_map",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.8.2"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -7940,6 +11764,20 @@
       "name": "version_check",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.9.5"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/version_check/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "version_check",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.9.5"
     },
     {
@@ -8033,6 +11871,21 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/wasi/LICENSE",
+        "third-party/cargo/wasi/LICENSE-APACHE"
+      ],
+      "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "name": "wasi",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.11.1+wasi-snapshot-preview1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/wasip2/LICENSE",
         "third-party/cargo/wasip2/LICENSE-APACHE"
       ],
@@ -8078,6 +11931,21 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/wasip2/LICENSE",
+        "third-party/cargo/wasip2/LICENSE-APACHE"
+      ],
+      "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "name": "wasip2",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.0.4+wasi-0.2.12"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/wasm-bindgen/LICENSE-APACHE"
       ],
       "license": "MIT OR Apache-2.0",
@@ -8098,6 +11966,20 @@
       "name": "wasm-bindgen",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.2.130"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/wasm-bindgen/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "wasm-bindgen",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.2.130"
     },
     {
@@ -8134,6 +12016,20 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/wasm-bindgen-futures/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "wasm-bindgen-futures",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.4.80"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/wasm-bindgen-macro/LICENSE-APACHE"
       ],
       "license": "MIT OR Apache-2.0",
@@ -8154,6 +12050,20 @@
       "name": "wasm-bindgen-macro",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.2.130"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/wasm-bindgen-macro/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "wasm-bindgen-macro",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.2.130"
     },
     {
@@ -8190,6 +12100,20 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/wasm-bindgen-macro-support/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "wasm-bindgen-macro-support",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.2.130"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/wasm-bindgen-shared/LICENSE-APACHE"
       ],
       "license": "MIT OR Apache-2.0",
@@ -8210,6 +12134,20 @@
       "name": "wasm-bindgen-shared",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.2.130"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/wasm-bindgen-shared/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "wasm-bindgen-shared",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.2.130"
     },
     {
@@ -8260,6 +12198,20 @@
       ],
       "ecosystem": "cargo",
       "files": [
+        "third-party/cargo/web-sys/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "web-sys",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.3.107"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
         "third-party/cargo/web-time/LICENSE-APACHE"
       ],
       "license": "MIT OR Apache-2.0",
@@ -8280,6 +12232,20 @@
       "name": "web-time",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "1.1.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/web-time/LICENSE-APACHE"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "web-time",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "1.1.0"
     },
     {
@@ -8396,6 +12362,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/winapi/LICENSE-APACHE.md"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "winapi",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.3.9"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -8406,6 +12386,20 @@
       "name": "winapi-i686-pc-windows-gnu",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.4.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/winapi-i686-pc-windows-gnu/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "winapi-i686-pc-windows-gnu",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.4.0"
     },
     {
@@ -8448,6 +12442,20 @@
       "name": "winapi-x86_64-pc-windows-gnu",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.4.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/winapi-x86_64-pc-windows-gnu/LICENSE-Apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "winapi-x86_64-pc-windows-gnu",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.4.0"
     },
     {
@@ -8508,6 +12516,21 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/windows-core/license-apache-2.0",
+        "third-party/cargo/windows-core/license-mit"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "windows-core",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.62.2"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -8536,6 +12559,21 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/windows-implement/license-apache-2.0",
+        "third-party/cargo/windows-implement/license-mit"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "windows-implement",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.60.2"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -8547,6 +12585,35 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.59.3"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/windows-interface/license-apache-2.0",
+        "third-party/cargo/windows-interface/license-mit"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "windows-interface",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.59.3"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/windows-link/license-apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "windows-link",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.101.0"
     },
     {
       "artifacts": [
@@ -8592,6 +12659,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/windows-link/license-apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "windows-link",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.2.1"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -8620,6 +12701,21 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/windows-result/license-apache-2.0",
+        "third-party/cargo/windows-result/license-mit"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "windows-result",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.4.1"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -8634,6 +12730,35 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/windows-strings/license-apache-2.0",
+        "third-party/cargo/windows-strings/license-mit"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "windows-strings",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.5.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/windows-sys/license-apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "windows-sys",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.101.0"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -8659,6 +12784,20 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.45.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/windows-sys/license-apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "windows-sys",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.52.0"
     },
     {
       "artifacts": [
@@ -8690,6 +12829,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/windows-sys/license-apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "windows-sys",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.61.2"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -8715,6 +12868,20 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.42.2"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/windows-targets/license-apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "windows-targets",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.52.6"
     },
     {
       "artifacts": [
@@ -8774,6 +12941,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/windows_aarch64_gnullvm/license-apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "windows_aarch64_gnullvm",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.52.6"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -8799,6 +12980,20 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.42.2"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/windows_aarch64_msvc/license-apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "windows_aarch64_msvc",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.52.6"
     },
     {
       "artifacts": [
@@ -8830,6 +13025,34 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/windows_i686_gnu/license-apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "windows_i686_gnu",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.52.6"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/windows_i686_gnullvm/license-apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "windows_i686_gnullvm",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.52.6"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -8855,6 +13078,20 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.42.2"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/windows_i686_msvc/license-apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "windows_i686_msvc",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.52.6"
     },
     {
       "artifacts": [
@@ -8886,6 +13123,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/windows_x86_64_gnu/license-apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "windows_x86_64_gnu",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.52.6"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -8914,6 +13165,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/windows_x86_64_gnullvm/license-apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "windows_x86_64_gnullvm",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.52.6"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -8939,6 +13204,20 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.42.2"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/windows_x86_64_msvc/license-apache-2.0"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "name": "windows_x86_64_msvc",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.52.6"
     },
     {
       "artifacts": [
@@ -8956,6 +13235,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/winnow/LICENSE-MIT"
+      ],
+      "license": "MIT",
+      "name": "winnow",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.7.15"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -8966,6 +13259,20 @@
       "name": "winnow",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "1.0.5"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/winnow/LICENSE-MIT"
+      ],
+      "license": "MIT",
+      "name": "winnow",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "1.0.5"
     },
     {
@@ -9025,6 +13332,21 @@
       "name": "wit-bindgen",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "0.57.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/wit-bindgen/LICENSE",
+        "third-party/cargo/wit-bindgen/LICENSE-APACHE"
+      ],
+      "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "name": "wit-bindgen",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "0.57.1"
     },
     {
@@ -9141,6 +13463,20 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/x25519-dalek/LICENSE"
+      ],
+      "license": "BSD-3-Clause",
+      "name": "x25519-dalek",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "3.0.0"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -9253,6 +13589,330 @@
     },
     {
       "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zenoh/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "zenoh",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zenoh-buffers/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "zenoh-buffers",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zenoh-codec/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "zenoh-codec",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zenoh-collections/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "zenoh-collections",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zenoh-config/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "zenoh-config",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zenoh-core/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "zenoh-core",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zenoh-crypto/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "zenoh-crypto",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zenoh-keyexpr/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "zenoh-keyexpr",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zenoh-link/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "zenoh-link",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zenoh-link-commons/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "zenoh-link-commons",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zenoh-link-tcp/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "zenoh-link-tcp",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zenoh-link-unixsock_stream/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "zenoh-link-unixsock_stream",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zenoh-macros/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "zenoh-macros",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zenoh-plugin-trait/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "zenoh-plugin-trait",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zenoh-protocol/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "zenoh-protocol",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zenoh-result/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "zenoh-result",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zenoh-runtime/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "zenoh-runtime",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zenoh-sync/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "zenoh-sync",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zenoh-task/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "zenoh-task",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zenoh-transport/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "zenoh-transport",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zenoh-util/LICENSE-Apache-2.0"
+      ],
+      "license": "EPL-2.0 OR Apache-2.0",
+      "name": "zenoh-util",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.0"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zerocopy/LICENSE-APACHE"
+      ],
+      "license": "BSD-2-Clause OR Apache-2.0 OR MIT",
+      "name": "zerocopy",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.8.66"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zerocopy-derive/LICENSE-APACHE",
+        "third-party/cargo/zerocopy-derive/LICENSE-BSD",
+        "third-party/cargo/zerocopy-derive/LICENSE-MIT"
+      ],
+      "license": "BSD-2-Clause OR Apache-2.0 OR MIT",
+      "name": "zerocopy-derive",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.8.66"
+    },
+    {
+      "artifacts": [
         "dmg"
       ],
       "ecosystem": "cargo",
@@ -9306,6 +13966,20 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.1.8"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zeroize/LICENSE-APACHE"
+      ],
+      "license": "Apache-2.0 OR MIT",
+      "name": "zeroize",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "1.9.2"
     },
     {
       "artifacts": [
@@ -9390,6 +14064,20 @@
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
       "version": "0.11.7"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zlib-rs/LICENSE"
+      ],
+      "license": "Zlib",
+      "name": "zlib-rs",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
+      "version": "0.6.10"
     },
     {
       "artifacts": [
@@ -9445,6 +14133,20 @@
       "name": "zmij",
       "notice": "absent-upstream",
       "source_lock": "clients/native/src-tauri/Cargo.lock",
+      "version": "1.0.23"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "cargo",
+      "files": [
+        "third-party/cargo/zmij/LICENSE-MIT"
+      ],
+      "license": "MIT",
+      "name": "zmij",
+      "notice": "absent-upstream",
+      "source_lock": "crates/Cargo.lock",
       "version": "1.0.23"
     },
     {
@@ -10799,6 +15501,34 @@
       ],
       "ecosystem": "vendored",
       "files": [
+        "third-party/vendored/Geist/OFL.txt"
+      ],
+      "license": "OFL-1.1",
+      "name": "Geist",
+      "notice": "absent-upstream",
+      "source_lock": "packaging/legal/vendored.json",
+      "version": "bundled geist-latin.woff2"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "vendored",
+      "files": [
+        "third-party/vendored/NotoSansSC/OFL.txt"
+      ],
+      "license": "OFL-1.1",
+      "name": "Noto Sans SC",
+      "notice": "absent-upstream",
+      "source_lock": "packaging/legal/vendored.json",
+      "version": "5.3.1"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "vendored",
+      "files": [
         "third-party/vendored/NotoSansSC/OFL.txt"
       ],
       "license": "OFL-1.1",
@@ -10827,6 +15557,34 @@
       ],
       "ecosystem": "vendored",
       "files": [
+        "third-party/vendored/PhosphorIcons/LICENSE.txt"
+      ],
+      "license": "MIT",
+      "name": "Phosphor Icons",
+      "notice": "absent-upstream",
+      "source_lock": "packaging/legal/vendored.json",
+      "version": "2.1.10"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "vendored",
+      "files": [
+        "third-party/vendored/shadcn-ui/LICENSE.txt"
+      ],
+      "license": "MIT",
+      "name": "shadcn/ui",
+      "notice": "absent-upstream",
+      "source_lock": "packaging/legal/vendored.json",
+      "version": "vendored UI code"
+    },
+    {
+      "artifacts": [
+        "wheel"
+      ],
+      "ecosystem": "vendored",
+      "files": [
         "third-party/vendored/shadcn-ui/LICENSE.txt"
       ],
       "license": "MIT",
@@ -10839,10 +15597,10 @@
   "inputs": {
     "clients/native/Cargo.lock": "ee9df2289841b15fdfb4c0ee4d46680f37dc99d1b24b25adda4d63c53bd01f50",
     "clients/native/src-tauri/Cargo.lock": "5bee1d7c2d8767039d1851e962487c823d75f58555b612a9ffb905e03284ffa2",
-    "crates/Cargo.lock": "0fed23651046bfb42e37f70291d5e179d967f59f926d29ffa8db648965ea7fd4",
+    "crates/Cargo.lock": "8b559d8c1c89ee62cd03560fd329b3d0dc2379012144c4363235cb6c20d57c4f",
     "gui/package-lock.json": "2bff009c540623db856768b42db205b6a5b850c5284c1d3277f6d3b42a05510a",
     "packaging/legal/about.toml": "826c8dd61be2ea7a844f1696d475266cac569092c40e475e76d91b25eedc0316",
-    "packaging/legal/overrides.json": "5c5af8aaaddcdbdc787ceb80677dde619b72a0ec7e6e3a8905efacbc47ebad24",
+    "packaging/legal/overrides.json": "c4f0a555fe9d600c0e4221ed226bbf9d68518a0849ec2f145275e51ff10a952b",
     "packaging/legal/vendored.json": "e32e55fd2f7cdf80d2737b204e2469de8c4837a3e1c3ff5fb65427e97f9d9d70",
     "sidecar/mobe-tailcat/go.mod": "9a64875eeaf918c3a00d95ca67b2900be26cbf78bc11e3e8c082bbb06390a10a",
     "sidecar/mobe-tailcat/go.sum": "a82e139dade6ad6793ab0a9cbe48d1b36cf9d8b1e69f43280c678b1d57a5bb67"

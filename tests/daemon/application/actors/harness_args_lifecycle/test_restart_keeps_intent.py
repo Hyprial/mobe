@@ -16,6 +16,7 @@ import shutil
 import sqlite3
 import threading
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -28,7 +29,7 @@ from mobe.core.app.composition.harness_ports import HarnessPortClient
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness.actor import HarnessRuntimeActor
 from mobe.core.runtime.ports.interface import SdkDownloadPending, SdkNotDownloadedError
-from mobe.kernel import StateDatabase
+from mobe.kernel import HarnessLaunchSpec, StateDatabase
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import (
     _cell,
     _digest,
@@ -168,6 +169,16 @@ def _downloading(launcher: Any, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, l
     return download, asked
 
 
+def _reconciled_until(app: Any, reached: Any) -> None:
+    """Run the periodic reconcile of the daemon until ``reached``."""
+
+    def tick() -> bool:
+        app._harnesses.reconcile()
+        return bool(reached())
+
+    wait_until(tick, timeout=30.0)
+
+
 def _waits(app: Any, cell_id: str) -> None:
     wait_until(lambda: (member := _member(app, cell_id)) is not None
                and (member.last_error or "").startswith(SdkDownloadPending.MARK), timeout=30.0)
@@ -190,18 +201,18 @@ def test_the_cell_follows_an_agent_that_waited_for_the_sdk(
     download.failure, download.running = failure, False
 
     if failure is None:
-        wait_until(lambda: (member := _member(app, cell.cell_id)).last_error is None
-                   and member.admitting_work, timeout=30.0)
+        _reconciled_until(app, lambda: (member := _member(app, cell.cell_id)).last_error is None
+                          and member.admitting_work)
         assert [row.running for row in _rows(app, "foo")] == [True]
         assert len(launcher.launches) == 1
     else:
-        wait_until(lambda: _member(app, cell.cell_id).last_error == failure, timeout=30.0)
+        _reconciled_until(app, lambda: _member(app, cell.cell_id).last_error == failure)
         allow, deny = _template_rules()
         _set_rules(app, "foo", allow=allow, deny=[*deny, _EXTRA_DENY])
         assert len(asked) == 1
         _start(app)
-        wait_until(lambda: (member := _member(app, cell.cell_id)).admitting_work
-                   and member.policy_digest == _digest(allow, [*deny, _EXTRA_DENY]), timeout=30.0)
+        _reconciled_until(app, lambda: (member := _member(app, cell.cell_id)).admitting_work
+                          and member.policy_digest == _digest(allow, [*deny, _EXTRA_DENY]))
     _manager_healthy(app)
 
 
@@ -219,7 +230,7 @@ def test_a_member_removed_while_it_waits_for_the_sdk_does_not_start(
     wait_until(lambda: _rows(app, "foo") == [], timeout=30.0)
     download.running = False
     for _ in range(3):
-        app._harnesses.actor.reconcile()
+        app._harnesses.reconcile()
 
     assert len(asked) == 1
     assert launcher.launches == []
@@ -240,12 +251,61 @@ def test_a_policy_changed_while_the_sdk_is_missing_starts_once_with_the_new_rule
     assert len(asked) == 1
 
     download.running = False
-    wait_until(lambda: (member := _member(app, cell.cell_id)).admitting_work
-               and member.policy_digest == _digest(allow, [*deny, _EXTRA_DENY]), timeout=30.0)
+    _reconciled_until(app, lambda: (member := _member(app, cell.cell_id)).admitting_work
+                      and member.policy_digest == _digest(allow, [*deny, _EXTRA_DENY]))
 
     assert len(launcher.launches) == launched + 1
     assert launcher.launches[-1][1]["disallowedTools"] == [*deny, _EXTRA_DENY]
     _manager_healthy(app)
+
+
+def _started_unsettled(app: Any, launcher: Any, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, HarnessLaunchSpec]:
+    """A member that started by itself after the download, before the next reconcile took it over."""
+
+    client, download = app._harnesses, _downloading(launcher, monkeypatch)[0]
+    app.handle("agent.create", {"name": "worker"})
+    spec = HarnessLaunchSpec("pi", "worker", True, member="helper", cwd=app.test_workspace)
+    client.start(spec)
+    assert launcher.launches == []
+    download.running = False
+    client.reconcile()
+    wait_until(lambda: client.actor._records["pi:helper"].completed_start is not None, timeout=10.0)
+    return client, spec
+
+
+def _running(launcher: Any) -> list[Any]:
+    return [process for _spec, _options, process in launcher.launches if process.running]
+
+
+@pytest.mark.parametrize("model", [None, "another-model"], ids=["same", "changed"])
+def test_a_start_before_the_reconcile_after_the_download_leaves_one_program(
+    real_rig: Any, monkeypatch: pytest.MonkeyPatch, model: str | None
+) -> None:
+    app, launcher = real_rig
+    client, spec = _started_unsettled(app, launcher, monkeypatch)
+    assert len(_running(launcher)) == 1
+
+    client.start(replace(spec, model=model))
+    client.reconcile()
+
+    wait_until(lambda: len(_running(launcher)) == 1, timeout=10.0)
+    assert client.actor._records["pi:helper"].process.running
+    assert launcher.launches[-1][0].model == model
+
+
+def test_a_stop_before_the_reconcile_after_the_download_leaves_no_program(
+    real_rig: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, launcher = real_rig
+    client, _spec = _started_unsettled(app, launcher, monkeypatch)
+    assert len(_running(launcher)) == 1
+
+    client.remove("pi", "worker", "helper")
+    client.reconcile()
+
+    wait_until(lambda: _running(launcher) == [], timeout=10.0)
+    assert client.actor.read_harness("pi:helper") is None
+    assert len(launcher.launches) == 1
 
 
 def test_a_first_compose_ensure_whose_starts_fail_keeps_a_restorable_launch_intent(

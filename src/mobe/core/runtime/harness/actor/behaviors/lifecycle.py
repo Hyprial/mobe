@@ -148,7 +148,7 @@ class _LifecycleBehavior:
             isinstance(payload, EnsureHarnessCommand)
             and record is not None
             and record.spec == _launch_spec(payload.spec)
-            and record.process is not None
+            and record.usable_process is not None
             and record.process.running
             and not record.starting
         )
@@ -156,15 +156,18 @@ class _LifecycleBehavior:
             if self._reject_stale_resume(request, record):
                 return
         fenced_noop = not provenance.changed and request.expected_resource_token is not None
-        if not provenance.changed and (
-            isinstance(payload, RemoveHarnessCommand) or runtime_satisfied or fenced_noop
-        ):
+        deleting_runtime = isinstance(payload, RemoveHarnessCommand) and request.operation_id.startswith("agent-destroy-runtime:")
+        if runtime_satisfied:
+            record.last_error = None
+        if (deleting_runtime and self.has_inflight_start(spec.name)) or (not provenance.changed and (
+            isinstance(payload, RemoveHarnessCommand) and (not deleting_runtime or record is None) or runtime_satisfied or fenced_noop
+        )):
             base = HarnessMutationCompleted(
                 request.correlation_id,
                 self._handler_generation,
                 self._version,
                 harness_id,
-                False,
+                provenance.changed,
             )
             if isinstance(payload, EnsureHarnessCommand) and not fenced_noop:
                 # U0b: even the no-op "already running" completion must own
@@ -297,6 +300,7 @@ class _LifecycleBehavior:
             )
             return
         record.generation += 1
+        self._redeliver_completed_start(record)
         process = record.process
         binding = record.liveness_binding
         correlation = self._register_call(
@@ -629,13 +633,15 @@ class _LifecycleBehavior:
             )
             return
         record = self._records.get(key)
+        self._redeliver_completed_start(record)
         if (
             record is not None
             and record.spec == spec
-            and record.process is not None
+            and record.usable_process is not None
             and record.process.running
             and not record.starting
         ):
+            record.last_error = None
             # Already running IS the disposition for an ensure: the target
             # was examined and needed no action.  Report it ready.
             self._report_readiness(key, "ready")
@@ -647,6 +653,12 @@ class _LifecycleBehavior:
                     key,
                     False,
                 )
+            )
+            return
+        if record is not None and record.retiring:
+            self._reject_correlation(
+                command.correlation_id, ipc_errors.HARNESS_LIFECYCLE_IN_PROGRESS,
+                "the previous start is still replacing the running process; try again when it has settled",
             )
             return
         if record is None:
@@ -679,6 +691,7 @@ class _LifecycleBehavior:
                 self._version,
                 lambda binding=old_binding: binding.close(),
             )
+        self._remember_run(record)
         record.spec = spec
         record.failures = 0
         record.early_exits = 0
@@ -721,6 +734,7 @@ class _LifecycleBehavior:
             )
             return
         record.generation += 1
+        self._redeliver_completed_start(record)
         process = record.process
         binding = record.liveness_binding
         if process is None and binding is None:

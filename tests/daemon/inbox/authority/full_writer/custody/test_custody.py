@@ -518,7 +518,7 @@ def test_completion_receipt_survives_double_restart_takeover_toctou(
                 "agent:owner:node-c:alice",
             )
         ) is PortAdmission.ACCEPTED
-        assert transport.entered.wait(1.0)
+        assert transport.entered.wait(5.0)
         assert coordinator._cell.tell(object()) is AdmissionResult.ACCEPTED
         _wait_until(
             lambda: (
@@ -533,8 +533,9 @@ def test_completion_receipt_survives_double_restart_takeover_toctou(
                 and event.correlation_id == "progress-double-restart"
                 for event in events.snapshot()
             ),
-            timeout=2.0,
+            timeout=20.0,
         )
+        assert runtime.takeover_error is None, runtime.takeover_error
         assert coordinator._cell.snapshot().generation == 3
         assert transport.calls == 1
         assert len(

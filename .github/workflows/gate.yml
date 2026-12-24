@@ -215,6 +215,18 @@ jobs:
           git fetch --no-tags --depth=1 origin "${CRDT_ACCESS_BASE_SHA}"
           uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_crdt_access.py \
             --base-ref "${CRDT_ACCESS_BASE_SHA}"
+      - name: Conversation writes (no new one-by-one delivery)
+        env:
+          CONVERSATION_WRITES_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${CONVERSATION_WRITES_BASE_SHA}" =~ ^[0-9a-f]{40}$ || "${CONVERSATION_WRITES_BASE_SHA}" =~ ^0+$ ]]; then
+            echo "Invalid conversation writes base SHA from the GitHub event" >&2
+            exit 1
+          fi
+          git fetch --no-tags --depth=1 origin "${CONVERSATION_WRITES_BASE_SHA}"
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_conversation_writes.py \
+            --base-ref "${CONVERSATION_WRITES_BASE_SHA}"
       - name: Test modules that leave actor engines open (ledger only shrinks)
         env:
           ENGINE_LEAKS_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -237,6 +249,20 @@ jobs:
             echo "== ${gate}"
             uv run --no-project --python "${PYTHON_VERSION}" python "scripts/ci/${gate}.py"
           done
+      - name: Zenoh transport guards
+        env:
+          ZENOH_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${ZENOH_BASE_SHA}" =~ ^[0-9a-f]{40}$ || "${ZENOH_BASE_SHA}" =~ ^0+$ ]]; then
+            echo "Invalid Zenoh ledger base SHA from the GitHub event" >&2
+            exit 1
+          fi
+          git fetch --no-tags --depth=1 origin "${ZENOH_BASE_SHA}"
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/gen_transport_families.py --check
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_no_python_zenoh.py \
+            --base-ref "${ZENOH_BASE_SHA}"
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_rust_zenoh_deps.py
       - name: Remind about new inline comments (warning only)
         env:
           INLINE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}

@@ -110,9 +110,10 @@ def _snapshot(app, route, cid, lines):
             parsed = parse_agent_uri(member.address or "")
             if not parsed or parsed[2] != member.member_id:
                 return None
-            if parsed[0] == app.owner and member.member_id not in allowed:
+            on_this_device = parsed[:2] == (app.owner, app.node_id)
+            if on_this_device and member.member_id not in allowed:
                 return None
-            if parsed[0] != app.owner and app.agents.get(member.member_id) is not None:
+            if not on_this_device and app.agents.get(member.member_id) is not None:
                 return None
     for row in read.entries:
         if row.system:
