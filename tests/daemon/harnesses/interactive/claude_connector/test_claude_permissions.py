@@ -453,7 +453,7 @@ def test_the_note_names_only_a_trust_that_was_really_given(tmp_path, own, monkey
             raise OSError("disk is full")
 
     monkeypatch.setattr(claude_terminal, "write_private_file_atomic", failing)
-    assert prepare(tmp_path, permissions="ask", **own)
+    assert prepare(tmp_path, permissions="ask", **own).trust_question_expected is not landed
     monkeypatch.setattr(claude_terminal, "write_private_file_atomic", write)
     assert json.loads(note.read_bytes()) == ({key: True} if landed else {})
     if not landed:

@@ -306,8 +306,10 @@ def _settle_trust(config: Path, workspace: Path, *, ahead: bool, required: bool)
         except _FILE_ERRORS as error:
             with contextlib.suppress(*_FILE_ERRORS):
                 found = _json_object(path).get("projects", {})
-                if isinstance(found, dict) and _trust_entry(found, key).get(_TRUST_KEY) is not True:
-                    save(notes_path, notes)
+                if isinstance(found, dict):
+                    projects = found
+                    if _trust_entry(found, key).get(_TRUST_KEY) is not True:
+                        save(notes_path, notes)
             if required:
                 raise _trust_refused(path, workspace, required=required) from error
     root = _trust_root(workspace)
