@@ -21,6 +21,7 @@ import shutil
 import threading
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -165,7 +166,8 @@ def test_readiness_managed_start_repairs_same_identity_before_teleport(
     assert app.agents.require("foo").uri == agent.uri
     assert home_check()["status"] == "pass"
     source = AppSourceHost(app)
-    check_agent(source.describe("foo"), to="other-node", node_id=source.node_id)
+    admitted = replace(source.describe("foo"), headless=True)
+    check_agent(admitted, to="other-node", node_id=source.node_id)
 
 
 def _template_rules() -> tuple[list[str], list[str]]:

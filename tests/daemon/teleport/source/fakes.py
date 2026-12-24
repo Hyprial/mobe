@@ -1,5 +1,9 @@
 """Fake ports and a fake link for the slice 5 source-side teleport tests.
 
+``make_agent`` builds a headless claude Agent, a state the product no longer
+has; it keeps the steps behind the refusal testable until teleport is rebuilt
+(#2716).
+
 Interface contract pinned by the tests in this package (decisions on the
 details docs/design/agent-teleport-protocol.md leaves open are marked D):
 
@@ -135,7 +139,7 @@ def make_agent(home: Path | None, **overrides: Any) -> Any:
         "name": AGENT,
         "uri": SOURCE_URI,
         "harness": "claude",
-        "headless": False,
+        "headless": True,
         "args": ARGS,
         "session_ref": SESSION_REF,
         "cwd": None if home is None else home / "workspace",
