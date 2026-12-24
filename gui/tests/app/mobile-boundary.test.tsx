@@ -223,7 +223,7 @@ describe('mobile GUI runtime boundary guard', () => {
       const members = await screen.findByRole('list', { name: '群聊成员' });
       await within(members).findByText('worker');
       expect(invokeSpy.mock.calls).toContainEqual(request('conversations.get', { conversationId: group }));
-      expect(screen.queryByRole('button', { name: /添加成员/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /添加成员|管理成员/ })).toBeNull();
     }
     const composer = screen.getByRole('textbox', { name: '发消息' });
     fireEvent.change(composer, { target: { value: 'hello' } });
