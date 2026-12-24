@@ -13,6 +13,8 @@
 #   local state every 75 seconds so they can pick up a replicated policy change.
 # - Shutdown and logout invalidate queued and in-flight calls immediately via
 #   ``cancel_event`` and account-generation checks.
+# - The switch and an existing seat are checked again immediately before every
+#   approval is sent (2026-12-24, ``invitations/delivery.py``).
 # - Missing ``ports.precheck`` always fails closed (deferred, zero issuance).
 # - BetterAuth v1.1 enforces uniqueness over live (pending+replied) requests
 #   and ends delivered replies in ``completed``.  Authority keeps only

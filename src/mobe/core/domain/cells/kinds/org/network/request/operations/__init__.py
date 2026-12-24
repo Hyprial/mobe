@@ -21,7 +21,7 @@ from ..issuer import build_org_credential_issuer
 from ..store import matches_invitation_issuance
 from ..policy import (
     _require_authority_device, execute_mailbox_create, notify_request_policy_enabled, org_address,
-    org_mailbox_locator, policy_operation_lock,
+    org_mailbox_locator, policy_operation_lock, require_waiting_address,
 )
 
 
@@ -76,6 +76,15 @@ def ipc_org_authority_configure(app: Any, params: dict[str, Any]) -> dict[str, A
         raise ipc._translate(error) from error
 
 
+def _waiting_payload(org: str, address: Any) -> dict[str, Any]:
+    from ..address import encode_address_v2
+
+    return {
+        "org": org, "issuer": address.issuer, "mailboxId": address.mailbox_id,
+        "authorityServerPublic": address.authority_server_public, "address": encode_address_v2(address),
+    }
+
+
 def ipc_org_address(app: Any, params: Any) -> dict[str, Any]:
     """``org.address``: read-only shareable address for ``params.org``."""
     from ... import ipc
@@ -85,13 +94,8 @@ def ipc_org_address(app: Any, params: Any) -> dict[str, Any]:
     try:
         for pending in waiting(app).values():
             if pending.org == org:
-                from ..address import encode_address_v2
-
-                address = pending.address
-                return {
-                    "org": org, "issuer": address.issuer, "mailboxId": address.mailbox_id,
-                    "authorityServerPublic": address.authority_server_public, "address": encode_address_v2(address),
-                }
+                require_waiting_address(ipc._request_service(app)._fs, pending.address.org_id, org)
+                return _waiting_payload(org, pending.address)
         return org_address(ipc._request_service(app), org)
     except (ipc.OrgFsError, ipc.InviteError, ipc.OrgNetworkError, ipc.ForwardingSidecarError, ValueError) as error:
         raise ipc._translate(error) from error
@@ -104,13 +108,7 @@ def ipc_org_mailbox_locator(app: Any, org: str) -> dict[str, Any] | None:
     try:
         for pending in waiting(app).values():
             if pending.org == org:
-                from ..address import encode_address_v2
-
-                address = pending.address
-                return {
-                    "org": org, "issuer": address.issuer, "mailboxId": address.mailbox_id,
-                    "authorityServerPublic": address.authority_server_public, "address": encode_address_v2(address),
-                }
+                return _waiting_payload(org, pending.address)
         return org_mailbox_locator(ipc._request_service(app), org)
     except (ipc.OrgFsError, ipc.InviteError, ipc.OrgNetworkError, ipc.ForwardingSidecarError, ValueError) as error:
         raise ipc._translate(error) from error

@@ -42,6 +42,13 @@ it again answers 200. The daemon therefore:
   hourly. The account that registered the organization is the only writer.
 - drops the local record of an invitation mailbox found closed. Its
   outstanding invitations stop working.
+- finishes a replacement that was saved but not yet committed to the directory,
+  for instance after a restart. The daemon commits the saved mailbox and creates
+  no other one, only while the directory still publishes the mailbox it replaces.
+  A mailbox that another device published since is left alone.
+- opens missing mailboxes one organization at a time. An organization refused
+  because the account has no free mailbox is tried again after six to seven
+  hours, without delaying the others for that long.
 
 ## Closing by the daemon
 
@@ -51,6 +58,15 @@ it again answers 200. The daemon therefore:
   closed first and the create is repeated once.
 - Setting `acceptRequests` to false does not close the organization's public
   mailbox; it only rejects non-member requests and hides `org.address`.
+- An approval is checked again immediately before it is sent. A non-member is
+  refused with `org_requests_closed` once requests are closed. A credential for
+  an existing member, from either kind of mailbox, is sent only while the same
+  seat is still proven; otherwise the request is refused, or deferred when the
+  authority cannot answer.
+- A device that is waiting for its organization to sync answers `org.address`
+  only from a readable directory that accepts requests. It answers
+  `ORG_REQUESTS_CLOSED` when requests are closed and `AUTHORITY_UNREACHABLE`
+  while the directory is not yet readable.
 - `org.network` answers an optional `requestMailboxOpen` map, organization to
   boolean: true when the directory publishes a request mailbox. An organization
   that is unavailable or whose directory cannot say has no key, and an older

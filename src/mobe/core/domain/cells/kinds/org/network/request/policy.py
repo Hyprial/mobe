@@ -18,6 +18,10 @@
 # - Closing ``acceptRequests`` writes only ``acceptRequests: False`` and keeps
 #   ``requestMailbox`` open so existing members' new devices can still join.
 #   Only organization deletion closes the mailbox.
+# - A private record saved before its directory commit names the published
+#   mailbox it replaces, so backfill can finish that commit (2026-12-24).
+# - While an authority waits for its organization to sync, ``org.address``
+#   answers only from a readable directory that accepts requests (2026-12-24).
 # - A saved mailbox is reused only after the issuer confirms it is open
 #   (2026-12-21); issuer and local failures carry ``{phase, reason}``.
 """Org-cell join-request policy, public address read, and actor-safe transitions."""
@@ -243,6 +247,18 @@ def org_request_mailbox_open(fs: Any, org: str) -> bool | None:
     if record is None or record.get("state") in _NON_ACTIVE_STATES:
         return None
     return read_request_mailbox_ref(fs, space_id) is not None
+
+
+def require_waiting_address(fs: Any, space_id: str, org: str) -> None:
+    """Gate ``org.address`` of an authority still waiting for its organization to sync."""
+
+    from ..service import OrgNetworkError
+
+    record = _read_org_meta(fs, space_id)
+    if record is None:
+        raise OrgNetworkError("AUTHORITY_UNREACHABLE", f"org {org!r} is still syncing")
+    if record.get("state") in _NON_ACTIVE_STATES or record.get("acceptRequests") is not True:
+        raise OrgNetworkError(ipc_errors.ORG_REQUESTS_CLOSED, f"org {org!r} is not accepting join requests")
 
 
 def _org_address_payload(service: Any, org: str, *, require_accept: bool) -> dict[str, Any] | None:
@@ -674,6 +690,7 @@ __all__ = [
     "policy_operation_lock",
     "prepare_request_policy_set",
     "read_accept_requests",
+    "require_waiting_address",
     "read_request_mailbox_ref",
     "set_request_policy",
 ]
