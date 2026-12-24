@@ -130,12 +130,14 @@ def message_reader(app, address):
     return app._agent_address(member_actor_uri(agent.actor, entry), agent.owner)
 
 
-def has_unread(app, inbox, address):
+def has_unread(app, inbox, address, *, taken=True):
+    """Whether a message waits for this member; with ``taken=False`` only one that nobody has read yet."""
     parsed = parse_agent_uri(address)
     named = member_actor_parts(parsed[2]) if parsed is not None else None
     agent = app.agents.get(named[0]) if named is not None else None
     sources = {address} if agent is None else {address, agent.uri}
-    return any(inbox.has_pending_work(source) and message_reader(app, source) == address for source in sources)
+    waiting = inbox.has_pending_work if taken else {row[0] for row in inbox.unfetched_recipient_stats()}.__contains__
+    return any(waiting(source) and message_reader(app, source) == address for source in sources)
 
 
 def announce_unread(app):

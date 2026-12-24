@@ -54,6 +54,7 @@ class MemberTerminalConnector:
         self.observe = observe
         self.notices = AgentNotices(
             lambda: HcAgentTerminals(self.supervisor_for(app)), pending=self._unread,
+            unread=lambda address: has_unread(app, self.inbox, address, taken=False),
             start=partial(start_ended_member, app), changed=partial(notify_agent_directory, app),
             refused=self._notice_refused)
         self._processes = set()

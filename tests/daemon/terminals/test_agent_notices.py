@@ -28,8 +28,9 @@ class Desk:
         self.server = FakeHcServer(fake_hc_endpoint(home / "state" / "hc" / "core" / "hc.sock"), **server_options)
         self.supervisor = PrivateCoreSupervisor(home, lock=_lock(), active_launch_rows=[("a", "m")])
         self.terminals = HcAgentTerminals(self.supervisor)
-        self.unread, self.started, self.changed, self.refused = set(), [], [], []
+        self.unread, self.untaken, self.started, self.changed, self.refused = set(), set(), [], [], []
         self.notices = AgentNotices(lambda: self.terminals, pending=self.unread.__contains__,
+                                    unread=self.untaken.__contains__,
                                     start=self.started.append, changed=self.changed.append,
                                     refused=lambda *words: self.refused.append(words))
 
@@ -138,12 +139,13 @@ def _turn(item, row, end="idle"):
 
 
 @pytest.mark.parametrize("end", ["idle", "done", "error"])
-def test_a_turn_that_left_the_message_open_gets_the_line_again_up_to_the_limit(desk, end):
+def test_a_turn_that_did_not_read_the_message_gets_the_line_again_up_to_the_limit(desk, end):
     item = desk()
     row = item.run()
     item.report(row, "idle")
     item.notices.attach(ADDRESS, row)
     item.unread.add(ADDRESS)
+    item.untaken.add(ADDRESS)
     item.notices.arrived(ADDRESS)
     for lines in (1, 2, 3):
         _wait_until(lambda lines=lines: len(item.tries()) == lines)
@@ -160,17 +162,18 @@ def test_a_turn_that_left_the_message_open_gets_the_line_again_up_to_the_limit(d
     _wait_until(lambda: len(item.tries()) == 5)
 
 
-def test_a_turn_that_handled_the_message_gets_no_second_line(desk):
+def test_a_message_that_was_read_but_not_answered_gets_no_second_line(desk):
     item = desk()
     row = item.run()
     item.report(row, "idle")
     item.notices.attach(ADDRESS, row)
     item.unread.add(ADDRESS)
+    item.untaken.add(ADDRESS)
     item.notices.arrived(ADDRESS)
     _wait_until(lambda: len(item.tries()) == 1)
     time.sleep(QUIET_SECONDS)
     item.report(row, "working")
-    item.unread.clear()
+    item.untaken.clear()
     item.report(row, "idle")
     time.sleep(QUIET_SECONDS)
     assert len(item.tries()) == 1
@@ -182,6 +185,7 @@ def test_no_second_line_before_the_program_worked(desk):
     item.report(row, "idle")
     item.notices.attach(ADDRESS, row)
     item.unread.add(ADDRESS)
+    item.untaken.add(ADDRESS)
     item.notices.arrived(ADDRESS)
     _wait_until(lambda: len(item.tries()) == 1)
     time.sleep(QUIET_SECONDS)
@@ -189,6 +193,26 @@ def test_no_second_line_before_the_program_worked(desk):
     item.report(row, "idle")
     time.sleep(QUIET_SECONDS)
     assert len(item.tries()) == 1
+
+
+def test_no_further_line_piles_up_while_hc_holds_one_back(desk):
+    """hc keeps a line back while a person has unsent text in the program."""
+    item = desk()
+    row = item.run()
+    item.report(row, "idle")
+    item.notices.attach(ADDRESS, row)
+    item.unread.add(ADDRESS)
+    item.untaken.add(ADDRESS)
+    item.notices.arrived(ADDRESS)
+    _wait_until(lambda: len(item.tries()) == 1)
+    time.sleep(QUIET_SECONDS)
+    item.server._response_delays["terminal.send"] = 1.5
+    _turn(item, row)
+    _wait_until(lambda: len(item.tries()) == 2)
+    for _ in range(3):
+        _turn(item, row)
+    time.sleep(QUIET_SECONDS)
+    assert len(item.tries()) == 2
 
 
 def test_messages_during_one_open_send_need_one_line(desk):

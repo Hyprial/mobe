@@ -11,8 +11,9 @@
 #   its start is not started again and again.
 # - Starts wait for each other at the width the daemon already uses, because a start beyond its queue is refused.
 # - A typed line is no proof that the message was read: the tools may be missing in that turn, or the model may fail.
-#   When a turn ends and the message is still open, the line is typed again, at most _MORE_LINES times until another
-#   message arrives. "Open" includes read but not answered, so an Agent that keeps a request open sees the line again too.
+#   When a turn ends and nobody has read the message, the line is typed again, at most _MORE_LINES times until another
+#   message arrives. A message that was read but not answered gets no further line: the Agent may keep it on purpose.
+# - The end of a turn is hc's "working" followed by another report. A program that never reports "working" gets one line.
 # - The line has no character that a shell would act on.
 """One notice per member when a message has arrived."""
 
@@ -33,12 +34,13 @@ _REPORTED = (AgentActivity.IDLE, AgentActivity.WORKING, AgentActivity.ERROR)
 class AgentNotices:
     """``pending(address)`` reads the inbox; ``start(address)`` starts a member whose program ended by itself.
 
-    ``refused(address, text)`` shows what hc said.
+    ``refused(address, text)`` shows what hc said.  ``unread(address)`` says whether a message was not read yet; unlike
+    ``pending`` it is false once the Agent has read it.
     """
 
-    def __init__(self, terminals, *, pending, start, changed, refused):
+    def __init__(self, terminals, *, pending, unread, start, changed, refused):
         self._open, self._pending, self._start, self._changed = terminals, pending, start, changed
-        self._refused = refused
+        self._refused, self._unread = refused, unread
         self._terminals = None
         self._lock = Lock()
         self._members = {}
@@ -89,15 +91,16 @@ class AgentNotices:
                          if 0 < self._lines.get(address, 0) <= _MORE_LINES]
                 self._worked.difference_update(addresses)
         for address in ended:
-            if self._pending(address):
-                self._again_after_a_turn(address, terminal_key=key)
+            Thread(target=self._after_a_turn, args=(address, key), name="agent-notice", daemon=True).start()
         for address in addresses:
             self._changed(address)
 
-    def _again_after_a_turn(self, address, *, terminal_key):
+    def _after_a_turn(self, address, key):
+        if not self._unread(address):
+            return
         with self._lock:
             terminal = self._members.get(address)
-            if terminal is not None and terminal.key == terminal_key and self._lines.get(address):
+            if terminal is not None and terminal.key == key and self._lines.get(address):
                 self._owed.add(address)
                 self._work(address)
 
