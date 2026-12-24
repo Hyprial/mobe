@@ -624,9 +624,9 @@ def test_a_dead_native_session_reports_closed_health_and_allows_authority_close(
 ) -> None:
     """When the native session dies underneath, health reports closed on both transports.
 
-    Shared fields match identically; the only recorded difference is that
-    ``counters`` contains only ``zenoh_link_delete`` on python while rust also
-    includes ``map_peer_remap``. Closing the authority afterwards remains safe.
+    Shared fields match identically, including ``counters``: both transports
+    report only ``zenoh_link_delete`` there, as the Python transport does.
+    Closing the authority afterwards remains safe.
     """
 
     listener._native.close()
@@ -640,12 +640,7 @@ def test_a_dead_native_session_reports_closed_health_and_allows_authority_close(
     assert health["recoveryAttempts"] == 0
     assert health["recoveryLastError"] is None
     assert health["generation"] == 0
-    expected_counters = (
-        {"map_peer_remap": 0, "zenoh_link_delete": 0}
-        if impl == "rust"
-        else {"zenoh_link_delete": 0}
-    )
-    assert health["counters"] == expected_counters
+    assert health["counters"] == {"zenoh_link_delete": 0}
 
     listener.close()
 

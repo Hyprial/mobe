@@ -19,16 +19,17 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::close::REBUILD_QUERY_DRAIN_BUDGET;
-use super::{lock_poison, Inner, SessionOwner};
+use super::{Inner, Opened, SessionOwner};
 use crate::query::{Admission, QueryAdmission};
-use crate::{Session, SessionState, TransportError, TransportResult};
+use crate::{SessionState, TransportError, TransportResult};
 
 impl Inner {
-    pub(super) fn retire_session(&mut self) -> Option<Arc<dyn Session>> {
-        if let Some(session) = self.session.take() {
-            session.pause_query_admission();
-            self.replaced_queries.extend(session.query_admission());
-            self.retiring_session = Some(session);
+    pub(super) fn retire_session(&mut self) -> Option<Opened> {
+        if let Some(opened) = self.session.take() {
+            opened.session.pause_query_admission();
+            self.replaced_queries
+                .extend(opened.session.query_admission());
+            self.retiring_session = Some(opened);
         }
         self.retiring_session.clone()
     }
@@ -39,8 +40,8 @@ impl Inner {
     }
 
     pub(super) fn stop_query_admission(&self) {
-        for session in self.session.iter().chain(&self.retiring_session) {
-            session.stop_query_admission();
+        for opened in self.session.iter().chain(&self.retiring_session) {
+            opened.session.stop_query_admission();
         }
         for queries in &self.replaced_queries {
             queries.set_mode(Admission::Closed);
@@ -51,17 +52,17 @@ impl Inner {
         if self.queries_held || self.draining_for_reconfigure {
             return;
         }
-        if let Some(session) = &self.session {
-            session.resume_query_admission();
+        if let Some(opened) = &self.session {
+            opened.session.resume_query_admission();
         }
     }
 
     fn hold_queries(&mut self) -> Vec<Arc<QueryAdmission>> {
         self.queries_held = true;
         let mut accepted = self.replaced_queries.clone();
-        if let Some(session) = &self.session {
-            session.pause_query_admission();
-            accepted.extend(session.query_admission());
+        if let Some(opened) = &self.session {
+            opened.session.pause_query_admission();
+            accepted.extend(opened.session.query_admission());
         }
         accepted
     }
@@ -71,7 +72,7 @@ impl SessionOwner {
     pub fn drain_queries(&self) -> TransportResult<()> {
         let end = Instant::now() + REBUILD_QUERY_DRAIN_BUDGET;
         let accepted = {
-            let mut inner = lock_poison(&self.shared.inner);
+            let mut inner = self.shared.inner.lock_poison();
             if matches!(inner.state, SessionState::Closing | SessionState::Closed) {
                 return Err(TransportError::RebuildQueryDrainTimeout);
             }
@@ -86,7 +87,7 @@ impl SessionOwner {
     }
 
     pub fn resume_queries(&self) {
-        let mut inner = lock_poison(&self.shared.inner);
+        let mut inner = self.shared.inner.lock_poison();
         inner.queries_held = false;
         inner.resume_query_admission();
     }

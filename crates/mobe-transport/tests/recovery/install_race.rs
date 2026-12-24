@@ -155,20 +155,11 @@ fn recovery_discards_candidate_that_would_fail_replay_while_closing() {
 }
 
 #[test]
-fn overlapping_rebuild_closes_losing_candidate_without_replaying_declarations() {
+fn recovery_does_not_start_while_a_foreground_rebuild_is_reserved() {
     let (owner, trace) = test_owner(false);
-    let reconfigure_gate = Arc::new(HookGate::new());
-    let recovery_gate = Arc::new(HookGate::new());
-    let reconfigure_pause = Arc::clone(&reconfigure_gate);
-    let recovery_pause = Arc::clone(&recovery_gate);
-    let hook_calls = AtomicUsize::new(0);
-    let _before = owner.on_rebuild(Arc::new(move || {
-        match hook_calls.fetch_add(1, Ordering::Relaxed) {
-            0 => reconfigure_pause.pause(),
-            1 => recovery_pause.pause(),
-            _ => (),
-        }
-    }));
+    let gate = Arc::new(HookGate::new());
+    let pause = Arc::clone(&gate);
+    let before = owner.on_rebuild(Arc::new(move || pause.pause()));
     let completed = Arc::new(AtomicUsize::new(0));
     let completed_by_hook = Arc::clone(&completed);
     let _after = owner.on_rebuild_complete(Arc::new(move || {
@@ -182,48 +173,36 @@ fn overlapping_rebuild_closes_losing_candidate_without_replaying_declarations() 
     let reconfiguring = owner.clone();
     let new_config = config.clone();
     let reconfigure = thread::spawn(move || reconfiguring.reconfigure(new_config));
-    reconfigure_gate.entered.wait();
-    let recovering = owner.clone();
-    let recovery = thread::spawn(move || recovering.recover());
-    recovery_gate.entered.wait();
-    reconfigure_gate.release.wait();
-    let reconfigured = reconfigure.join().unwrap();
-    recovery_gate.release.wait();
-    let recovered = recovery.join().unwrap();
-    let health = owner.health();
-    let actual_config = owner.config();
+    gate.entered.wait();
+
+    assert_eq!(
+        owner.recover(),
+        Err(TransportError::Native("transport unavailable".to_owned())),
+        "recovery opens no candidate while a foreground rebuild is reserved"
+    );
+    assert_eq!(trace.opens.load(Ordering::Relaxed), 2);
+    assert_eq!(trace.closes.lock().unwrap().len(), 1);
+
+    gate.release.wait();
+    reconfigure.join().unwrap().unwrap();
+    assert_eq!(owner.config(), config);
+    assert_eq!(owner.health().generation, 1);
+    assert_eq!(completed.load(Ordering::Relaxed), 1);
+
+    drop(before);
+    owner.recover().unwrap();
+    assert_eq!(owner.health().generation, 2);
+    assert_eq!(trace.opens.load(Ordering::Relaxed), 3);
     owner.close(Some(DEADLINE)).unwrap();
 
-    reconfigured.unwrap();
-    let closes = trace.closes.lock().unwrap();
-    assert_eq!(closes.len(), 3);
-    assert_eq!(
-        closes[..2],
-        [
-            (0, Some(Duration::from_secs(5))),
-            (2, Some(Duration::from_secs(5))),
-        ],
-    );
-    let (id, remaining) = closes[2];
-    assert_eq!(id, 1);
-    assert!(remaining.is_some_and(|budget| !budget.is_zero() && budget <= DEADLINE));
-    assert_eq!(
-        recovered,
-        Err(TransportError::Native(
-            "transport rebuild superseded".to_owned()
-        ))
-    );
-    assert_eq!(actual_config, config);
-    assert_eq!(health.state, SessionState::Open);
-    assert_eq!(health.generation, 1);
-    assert_eq!(owner.event_count(TransportEvent::SessionRebuilt), 1);
-    assert_eq!(owner.event_count(TransportEvent::SessionReopened), 0);
-    assert_eq!(completed.load(Ordering::Relaxed), 1);
     assert_eq!(
         *trace.declarations.lock().unwrap(),
         [
             (0, DECLARATION.to_owned(), 47),
-            (1, DECLARATION.to_owned(), 47)
-        ],
+            (1, DECLARATION.to_owned(), 47),
+            (2, DECLARATION.to_owned(), 47)
+        ]
     );
+    assert_eq!(owner.event_count(TransportEvent::SessionRebuilt), 1);
+    assert_eq!(owner.event_count(TransportEvent::SessionReopened), 1);
 }

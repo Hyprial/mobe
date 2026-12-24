@@ -203,6 +203,16 @@ class NativeTransport(Protocol):
 
     def close(self, deadline: float | None = None) -> None: ...
 
+    def callback_overflow_count(self) -> int: ...
+
+    def lock_holder(self) -> dict[str, object] | None: ...
+
+    def reconfigure_connect(self, endpoints: tuple[str, ...]) -> None: ...
+
+    def on_rebuild(
+        self, hook: Callable[[], None]
+    ) -> Callable[[], None] | Registration: ...
+
 
 @runtime_checkable
 class TransportControl(Protocol):

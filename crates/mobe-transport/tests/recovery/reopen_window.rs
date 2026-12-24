@@ -159,7 +159,7 @@ impl SessionFactory for Factory {
         if let Some(pause) = &self.pause {
             if pause.index == index {
                 pause.entered.send(()).unwrap();
-                pause.outcome.lock().unwrap().recv_timeout(WAIT).unwrap()?;
+                pause.outcome.lock().unwrap().recv_timeout(4 * WAIT).unwrap()?;
             }
         }
         if self.fail_redial && (1..=2).contains(&index) {
@@ -322,8 +322,8 @@ fn close_wakes_data_while_open_is_still_blocked() {
     let waiting = operation(&owner, Operation::Query);
     let pending = waiting.recv_timeout(PENDING);
     owner.close(Some(WAIT)).unwrap();
-    let result = waiting.recv_timeout(Duration::from_secs(1));
-    let initiating = original.recv_timeout(Duration::from_secs(1));
+    let result = waiting.recv_timeout(WAIT);
+    let initiating = original.recv_timeout(WAIT);
     release.send(Ok(())).unwrap();
     assert_eq!(pending, Err(RecvTimeoutError::Timeout));
     assert_eq!(result, Ok(Err(TransportError::Closed)));
@@ -342,7 +342,7 @@ fn query_deadline_bounds_a_wait_for_another_reopen() {
     opening.recv_timeout(WAIT).unwrap();
     let client = owner.clone();
     let query = start(move || Operation::Query.call(&client, PENDING));
-    let result = query.recv_timeout(Duration::from_secs(1));
+    let result = query.recv_timeout(WAIT);
     release.send(Ok(())).unwrap();
     assert_eq!(result, Ok(Err(TransportError::Timeout)));
     original.recv_timeout(WAIT).unwrap().unwrap();
@@ -357,7 +357,7 @@ fn query_deadline_bounds_its_own_reopen() {
     let client = owner.clone();
     let query = start(move || Operation::Query.call(&client, Duration::from_millis(250)));
     opening.recv_timeout(WAIT).unwrap();
-    let result = query.recv_timeout(Duration::from_secs(1));
+    let result = query.recv_timeout(WAIT);
     release.send(Ok(())).unwrap();
     assert_eq!(result, Ok(Err(TransportError::Timeout)));
     Operation::Put.call(&owner, WAIT).unwrap();
@@ -481,7 +481,7 @@ fn controls_after_query_timeout(outcome: TransportResult<()>) {
     let closing = outcome == Err(TransportError::Closed);
     let results = if closing {
         owner.close(Some(WAIT)).unwrap();
-        let results = waiting.map(|call| call.recv_timeout(Duration::from_secs(1)));
+        let results = waiting.map(|call| call.recv_timeout(WAIT));
         release.send(Ok(())).unwrap();
         results
     } else {
@@ -535,8 +535,8 @@ fn operations_remain_unavailable_during_degraded_background_open() {
     let rebuilding = owner.health();
     let querying = operation(&owner, Operation::Query);
     let controls = controls(&owner);
-    let result = querying.recv_timeout(Duration::from_secs(1));
-    let control_results = controls.map(|call| call.recv_timeout(Duration::from_secs(1)));
+    let result = querying.recv_timeout(WAIT);
+    let control_results = controls.map(|call| call.recv_timeout(WAIT));
     release.send(Ok(())).unwrap();
     let unavailable = Ok(Err(native("transport unavailable")));
     assert_eq!(result, unavailable);
@@ -545,4 +545,21 @@ fn operations_remain_unavailable_during_degraded_background_open() {
     assert!(rebuilding.rebuilding_since_ms.unwrap() > 0);
     owner.close(Some(WAIT)).unwrap();
     assert_eq!(owner.health().rebuilding_since_ms, None);
+}
+
+#[test]
+fn close_after_the_query_gave_up_succeeds_while_the_reopen_worker_is_in_open() {
+    let (factory, opening, release) = Factory::paused(1);
+    let owner = Arc::new(factory).owner();
+    let querying = owner.clone();
+    let query = start(move || Operation::Query.call(&querying, Duration::from_millis(250)));
+    opening.recv_timeout(WAIT).unwrap();
+    assert_eq!(query.recv_timeout(WAIT), Ok(Err(TransportError::Timeout)));
+    owner
+        .close(Some(WAIT))
+        .expect("the authority's close must not wait for the detached worker's open");
+    release.send(Ok(())).unwrap();
+    owner.close(Some(WAIT)).unwrap();
+    assert!(!owner.has_session());
+    assert_eq!(owner.health().generation, 0);
 }

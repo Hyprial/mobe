@@ -24,7 +24,7 @@ fn open_session() -> ZenohSession {
     let config = zenoh::Config::from_json5(&config.to_json5().unwrap()).unwrap();
     ZenohSession {
         session: zenoh::open(config).wait().unwrap(),
-        overflow_count: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        drops: Arc::new(crate::session::CallbackDrops::default()),
         events: crate::events::EventRecorder::default(),
         callback_lanes: Arc::new(
             crate::lanes::CallbackLanes::new(TransportConfig::DEFAULT_CALLBACK_QUEUE_CAPACITY)
@@ -33,8 +33,9 @@ fn open_session() -> ZenohSession {
         query_pool: Arc::new(
             QueryPool::new(TransportConfig::DEFAULT_QUERY_QUEUE_CAPACITY).unwrap(),
         ),
-        link_counters: Mutex::new(crate::LinkCounters::default()),
         native_close: Mutex::new(crate::session::NativeClose::Ready),
+        closing: crate::diagnostics::zenoh::close_reason(),
+        listeners: None,
     }
 }
 
@@ -171,7 +172,8 @@ fn rebuild_keeps_the_old_session_open_for_running_and_queued_queries() {
         Err(std::sync::mpsc::TryRecvError::Empty)
     );
     expect_drop(submit(&native.session, "queued"));
-    assert_eq!(native.callback_overflow_count(), 1);
+    assert_eq!(native.query_overflow_count(), 1);
+    assert_eq!(native.callback_overflow_count(), 0);
     assert_eq!(native.event_count(TransportEvent::QueryableOverflow), 1);
     held.release();
     expect_reply(queued);
@@ -317,7 +319,8 @@ fn flooded_handler_has_256_outstanding_and_leaves_room_for_another_handler() {
         .collect();
     let rejected = submit(&session.session, "flood/queued");
     let other = submit(&session.session, "other");
-    assert_eq!(session.callback_overflow_count(), 1);
+    assert_eq!(session.query_overflow_count(), 1);
+    assert_eq!(session.callback_overflow_count(), 0);
     expect_drop(rejected);
     registration.close();
     registration.close();
@@ -357,9 +360,11 @@ fn two_flooded_handlers_fill_exactly_512_queued_queries() {
         })
         .collect();
     assert_eq!(session.query_status(), vec![(4, 512)]);
+    assert_eq!(session.query_overflow_count(), 0);
     assert_eq!(session.callback_overflow_count(), 0);
     expect_drop(submit(&session.session, "third"));
-    assert_eq!(session.callback_overflow_count(), 1);
+    assert_eq!(session.query_overflow_count(), 1);
+    assert_eq!(session.callback_overflow_count(), 0);
     held.release();
     for reply in backlog {
         expect_reply(reply);
@@ -369,7 +374,8 @@ fn two_flooded_handlers_fill_exactly_512_queued_queries() {
     let retry: Vec<_> = (0..256)
         .map(|_| submit(&session.session, "third"))
         .collect();
-    assert_eq!(session.callback_overflow_count(), 1);
+    assert_eq!(session.query_overflow_count(), 1);
+    assert_eq!(session.callback_overflow_count(), 0);
     held.release();
     for reply in retry {
         expect_reply(reply);
@@ -399,20 +405,22 @@ fn queued_queries_can_reply_or_finish_silently_after_the_native_callback_returns
 
 #[test]
 fn overflow_reporting_does_not_wait_for_the_event_sink() {
-    let session = open_session();
+    let mut session = open_session();
     let held = hold_workers(&session, 4);
-    let _registration = session
-        .declare_queryable("flood", Box::new(|_| Ok(Some(b"ok".to_vec()))), 0)
-        .unwrap();
     let (entered, started) = channel();
     let (release, blocked) = channel::<()>();
     let blocked = Mutex::new(blocked);
-    session.set_event_sink(Arc::new(move |event| {
+    let hub = crate::diagnostics::DiagnosticHub::new(Some(Arc::new(move |event| {
         if event == TransportEvent::QueryableOverflow {
             entered.send(()).unwrap();
             let _ = blocked.lock().unwrap().recv();
         }
-    }));
+    })))
+    .unwrap();
+    session.events = crate::events::EventRecorder::with_hub(hub);
+    let _registration = session
+        .declare_queryable("flood", Box::new(|_| Ok(Some(b"ok".to_vec()))), 0)
+        .unwrap();
     let backlog: Vec<_> = (0..256)
         .map(|_| submit(&session.session, "flood"))
         .collect();
@@ -508,6 +516,7 @@ fn error_and_panic_return_handler_places_and_leave_workers_available() {
         1024
     );
     assert_eq!(session.callback_overflow_count(), 0);
+    assert_eq!(session.query_overflow_count(), 0);
     session.close(Some(WAIT)).unwrap();
 }
 

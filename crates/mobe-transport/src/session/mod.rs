@@ -5,13 +5,48 @@
 // the retiring session no longer owns any listeners. Err keeps it quarantined.
 // `Session::retired` is that confirmation: the native close has succeeded, and
 // what is left, such as a handler still running, does not hold up a rebuild.
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::{QueryHandler, QueryableHandler, TransportConfig, TransportError, TransportResult};
+
+/// What a session's hand-off queues dropped, split by what was lost.
+///
+/// The session authority reads ``callbacks`` after every projection and
+/// re-reads history as soon as it moves: a dropped subscriber callback is
+/// lost inbox data. A dropped query is refused work that the caller sees at
+/// once, so it is counted apart and never reported as a lost callback. Both
+/// counts only ever rise. The record is shared by every session one
+/// transport opens, so a rebuild does not reset what the authority has
+/// already seen.
+#[derive(Debug, Default)]
+pub struct CallbackDrops {
+    callbacks: AtomicU64,
+    queries: AtomicU64,
+}
+
+impl CallbackDrops {
+    pub(crate) fn drop_callback(&self) {
+        self.callbacks.fetch_add(1, AtomicOrdering::Relaxed);
+    }
+
+    pub(crate) fn drop_query(&self) {
+        self.queries.fetch_add(1, AtomicOrdering::Relaxed);
+    }
+
+    /// Subscriber and liveliness callbacks dropped since the transport opened.
+    pub fn callbacks(&self) -> u64 {
+        self.callbacks.load(AtomicOrdering::Acquire)
+    }
+
+    /// Queries dropped since the transport opened.
+    pub fn queries(&self) -> u64 {
+        self.queries.load(AtomicOrdering::Acquire)
+    }
+}
 
 pub trait Session: Send + Sync {
     fn close(&self, deadline: Option<Duration>) -> TransportResult<()>;
@@ -42,6 +77,10 @@ pub trait Session: Send + Sync {
         0
     }
 
+    fn query_overflow_count(&self) -> u64 {
+        0
+    }
+
     fn query_status(&self) -> Vec<(usize, usize)> {
         Vec::new()
     }
@@ -50,12 +89,12 @@ pub trait Session: Send + Sync {
         0
     }
 
-    fn set_event_sink(&self, _sink: Arc<dyn Fn(crate::TransportEvent) + Send + Sync>) {}
+    /// Record why this session is being closed, for link DELETEs that arrive
+    /// afterwards. Called before the native close starts.
+    fn mark_closing(&self, _reason: &str) {}
 
-    fn set_endpoint_peers(&self, _peers: Vec<(String, String)>) {}
-
-    fn link_diagnostic_counters(&self) -> crate::LinkCounters {
-        crate::LinkCounters::default()
+    fn zid(&self) -> Option<String> {
+        None
     }
 
     fn put(&self, _key: &str, _payload: &[u8]) -> TransportResult<()> {
@@ -181,6 +220,17 @@ pub trait SessionFactory: Send + Sync {
             Err(error) => Err(error),
         }
     }
+
+    /// Hand every session this factory opens from now on the record of what
+    /// the transport dropped. Called once by the transport that owns the
+    /// factory, before the first session is opened. A factory that does not
+    /// implement it opens sessions that each count their own drops.
+    fn share_drops(&self, _drops: Arc<CallbackDrops>) {}
+
+    /// Hand every session this factory opens the transport's diagnostics hub.
+    /// Called once by the transport that owns the factory, before the first
+    /// session is opened; without it a session reports no link diagnostics.
+    fn share_diagnostics(&self, _diagnostics: Arc<crate::diagnostics::DiagnosticHub>) {}
 }
 
 pub struct Registration {
@@ -217,7 +267,11 @@ impl Drop for Registration {
     }
 }
 
-pub struct ZenohSessionFactory;
+#[derive(Default)]
+pub struct ZenohSessionFactory {
+    drops: Mutex<Option<Arc<CallbackDrops>>>,
+    diagnostics: Mutex<Option<Arc<crate::diagnostics::DiagnosticHub>>>,
+}
 
 impl SessionFactory for ZenohSessionFactory {
     fn open(&self, config: &TransportConfig) -> TransportResult<Arc<dyn Session>> {
@@ -228,21 +282,53 @@ impl SessionFactory for ZenohSessionFactory {
         let session = zenoh::open(native_config)
             .wait()
             .map_err(|error| TransportError::Native(error.to_string()))?;
-        let overflow_count = Arc::new(AtomicU64::new(0));
-        let events = crate::events::EventRecorder::default();
+        let drops = self
+            .drops
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .unwrap_or_default();
         let callback_lanes = Arc::new(crate::lanes::CallbackLanes::new(
             config.callback_queue_capacity,
         )?);
         let query_pool = Arc::new(crate::query::QueryPool::new(config.query_queue_capacity)?);
+        let diagnostics = self
+            .diagnostics
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let events = diagnostics
+            .as_ref()
+            .map(|hub| crate::events::EventRecorder::with_hub(Arc::clone(hub)))
+            .unwrap_or_default();
+        let closing = crate::diagnostics::zenoh::close_reason();
+        let listeners = diagnostics
+            .as_ref()
+            .map(|hub| crate::diagnostics::zenoh::declare(&session, hub, Arc::clone(&closing)));
         Ok(Arc::new(ZenohSession {
             session,
-            overflow_count,
+            drops,
             events,
             callback_lanes,
             query_pool,
-            link_counters: Mutex::new(crate::LinkCounters::default()),
             native_close: Mutex::new(NativeClose::Ready),
+            closing,
+            listeners,
         }))
+    }
+
+    fn share_drops(&self, drops: Arc<CallbackDrops>) {
+        *self
+            .drops
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(drops);
+    }
+
+    fn share_diagnostics(&self, diagnostics: Arc<crate::diagnostics::DiagnosticHub>) {
+        *self
+            .diagnostics
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(diagnostics);
     }
 
     fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()> {
@@ -258,12 +344,14 @@ pub(crate) enum NativeClose {
 
 pub(crate) struct ZenohSession {
     pub(crate) session: zenoh::Session,
-    pub(crate) overflow_count: Arc<AtomicU64>,
+    pub(crate) drops: Arc<CallbackDrops>,
     pub(crate) events: crate::events::EventRecorder,
     pub(crate) callback_lanes: Arc<crate::lanes::CallbackLanes>,
     pub(crate) query_pool: Arc<crate::query::QueryPool>,
-    pub(crate) link_counters: Mutex<crate::LinkCounters>,
     pub(crate) native_close: Mutex<NativeClose>,
+    pub(crate) closing: crate::diagnostics::zenoh::CloseReason,
+    #[allow(dead_code)]
+    pub(crate) listeners: Option<crate::diagnostics::zenoh::Listeners>,
 }
 
 impl ZenohSession {

@@ -69,9 +69,8 @@ class RustTransport:
             put_slow_seconds=tuning.put_slow_seconds,
             callback_queue_capacity=tuning.callback_queue_capacity,
             query_queue_capacity=tuning.query_queue_capacity,
+            event_sink=event_sink,
         )
-        if event_sink is not None:
-            self._call(self._native.set_event_sink, event_sink)
 
     @property
     def config(self):
@@ -197,6 +196,12 @@ class RustTransport:
 
     def link_diagnostic_counters(self):
         return self._native.link_diagnostic_counters()
+
+    def callback_overflow_count(self):
+        return self._native.callback_overflow_count()
+
+    def lock_holder(self):
+        return self._call(self._native.lock_holder)
 
     def close(self, deadline=None):
         return self._call(self._native.close, deadline)

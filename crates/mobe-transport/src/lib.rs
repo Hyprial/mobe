@@ -14,7 +14,28 @@ pub mod recovery;
 pub mod session;
 
 pub use recovery::EventSink;
+pub use deadline::name_current_thread;
 pub use session::{Registration, Session, SessionFactory};
+
+/// Who the owner lock report names as blocking the transport.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LockRole {
+    Lock,
+    Rebuild,
+}
+
+/// The holder of the owner lock, or of a rebuild that runs without it.
+///
+/// ``python_thread`` is the Python thread identifier when the holder entered
+/// through the binding; a reader uses it to show that thread's Python stack.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LockHolder {
+    pub thread: String,
+    pub role: LockRole,
+    pub since: Instant,
+    pub acquired_at: Option<&'static std::panic::Location<'static>>,
+    pub python_thread: Option<u64>,
+}
 
 pub type TransportResult<T> = Result<T, TransportError>;
 
@@ -120,6 +141,24 @@ pub enum TransportEvent {
         elapsed_seconds: f64,
         threshold_seconds: f64,
     },
+    /// One diagnostic event with the fields the Python transport reports.
+    ///
+    /// ``name`` is the Python event name, for instance ``zenoh.link.event``.
+    /// The unit variants above stay what the recovery bookkeeping counts;
+    /// this variant is what a sink receives when an event carries fields.
+    Diagnostic {
+        name: &'static str,
+        fields: Vec<(&'static str, DiagnosticValue)>,
+    },
+}
+
+/// One field of a diagnostic event: text, a count or port, or Python's None.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DiagnosticValue {
+    Text(String),
+    Strings(Vec<String>),
+    Integer(i64),
+    Missing,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -193,14 +232,15 @@ pub trait Sink: Send + Sync {
 
 pub struct Transport {
     initial_config: TransportConfig,
-    factory: Arc<dyn SessionFactory>,
     owner: recovery::SessionOwner,
+    drops: Arc<session::CallbackDrops>,
     closed: AtomicBool,
+    diagnostics_still_running: AtomicBool,
 }
 
 impl Transport {
     pub fn new(config: TransportConfig) -> Self {
-        Self::with_factory(config, Arc::new(session::ZenohSessionFactory))
+        Self::with_factory(config, Arc::new(session::ZenohSessionFactory::default()))
             .expect("the default transport configuration should open")
     }
 
@@ -208,13 +248,32 @@ impl Transport {
         config: TransportConfig,
         factory: Arc<dyn SessionFactory>,
     ) -> TransportResult<Self> {
+        Self::with_factory_and_sink(config, factory, None)
+    }
+
+    /// Open a transport whose diagnostics hub already has its sink, so the
+    /// first session and its listeners report to it from the start.
+    pub fn with_factory_and_sink(
+        config: TransportConfig,
+        factory: Arc<dyn SessionFactory>,
+        sink: Option<EventSink>,
+    ) -> TransportResult<Self> {
         config.validate()?;
-        let owner = recovery::SessionOwner::with_factory(config.clone(), Arc::clone(&factory))?;
+        let drops = Arc::new(session::CallbackDrops::default());
+        factory.share_drops(Arc::clone(&drops));
+        let diagnostics = diagnostics::DiagnosticHub::new(sink.clone())?;
+        factory.share_diagnostics(Arc::clone(&diagnostics));
+        let owner = recovery::SessionOwner::with_factory_and_diagnostics(
+            config.clone(),
+            factory,
+            diagnostics,
+        )?;
         Ok(Self {
             initial_config: config,
-            factory,
             owner,
+            drops,
             closed: AtomicBool::new(false),
+            diagnostics_still_running: AtomicBool::new(false),
         })
     }
 
@@ -222,15 +281,32 @@ impl Transport {
         self.owner.config()
     }
 
+    /// Close follows Python: once the native session is closed the transport
+    /// is Closed. The diagnostics sender is then taken and the closer waits
+    /// at most one second or the rest of its deadline for the backlog. A
+    /// worker still busy is reported through ``take_diagnostics_still_running``
+    /// and close succeeds; the worker drains by itself.
     pub fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
         if self.closed.load(Ordering::Acquire) {
             return Ok(());
         }
-        let result = self.owner.close(deadline);
+        let end = Instant::now() + deadline.unwrap_or(Duration::from_secs(5));
+        let result = self.owner.close(Some(end.saturating_duration_since(Instant::now())));
         if result.is_ok() {
             self.closed.store(true, Ordering::Release);
+            let drained = self.owner.diagnostics().stop(end);
+            self.diagnostics_still_running
+                .store(!drained, Ordering::Release);
         }
         result
+    }
+
+    /// Whether the event worker was still busy when close stopped waiting.
+    /// The binding logs Python's ``zenoh.thread.still_running`` for it, unless
+    /// the worker sits inside that same logger. Reading clears the answer, so
+    /// one close logs its slow worker once.
+    pub fn take_diagnostics_still_running(&self) -> bool {
+        self.diagnostics_still_running.swap(false, Ordering::AcqRel)
     }
 
     pub fn put(&self, key_expr: &str, payload: &[u8]) -> TransportResult<()> {
@@ -426,12 +502,27 @@ impl Transport {
         self.owner.link_diagnostic_counters()
     }
 
+    /// Subscriber callbacks the hand-off lanes dropped since the transport opened.
+    ///
+    /// Read from the transport's own record, not from the current session, so
+    /// the count is the same before and after a rebuild and does not fall back
+    /// to zero while the transport is closing. The session authority compares
+    /// it with its last reading: a rise means lost inbox data.
     pub fn callback_overflow_count(&self) -> u64 {
-        self.owner.callback_overflow_count()
+        self.drops.callbacks()
     }
 
-    pub fn lock_holder(&self) -> Option<std::collections::BTreeMap<String, String>> {
-        None
+    /// Queries the handler queues dropped since the transport opened.
+    ///
+    /// Counted apart from ``callback_overflow_count``: the session authority
+    /// treats that count as lost inbox data and re-reads history, which a
+    /// refused query does not call for.
+    pub fn query_overflow_count(&self) -> u64 {
+        self.drops.queries()
+    }
+
+    pub fn lock_holder(&self) -> Option<LockHolder> {
+        self.owner.lock_holder()
     }
 
     pub fn query_status(&self) -> Vec<(usize, usize)> {
@@ -439,7 +530,7 @@ impl Transport {
     }
 
     pub fn set_event_sink(&self, sink: EventSink) {
-        self.owner.set_event_sink(sink);
+        self.owner.diagnostics().set_sink(sink);
     }
 
     pub fn event_count(&self, event: TransportEvent) -> usize {
@@ -453,10 +544,6 @@ impl Transport {
             Ok(())
         }
     }
-
-    pub fn session_factory(&self) -> &Arc<dyn SessionFactory> {
-        &self.factory
-    }
 }
 
 pub type QueryableHandler = Box<dyn Fn(&str) -> TransportResult<Option<Vec<u8>>> + Send + Sync>;
@@ -465,3 +552,6 @@ pub type QueryHandler =
 pub type QueryReply<'a> = dyn FnMut(String, Vec<u8>) -> TransportResult<()> + Send + 'a;
 pub type StreamingQueryHandler =
     dyn Fn(&str, Option<&[u8]>, &mut QueryReply<'_>) -> TransportResult<()> + Send + Sync;
+
+#[cfg(test)]
+mod test_support;

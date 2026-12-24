@@ -257,7 +257,7 @@ fn declare_handler(
     let sender = session.query_pool.sender()?;
     let admission = session.query_pool.admission.clone();
     let outstanding = Arc::new(AtomicUsize::new(0));
-    let overflow_count = Arc::clone(&session.overflow_count);
+    let drops = Arc::clone(&session.drops);
     let events = session.events.clone();
     let overflow_key = key_expr.to_owned();
     let queryable = session
@@ -282,7 +282,7 @@ fn declare_handler(
                 }
             };
             if submit() == Err(TransportError::Overloaded) {
-                overflow_count.fetch_add(1, Ordering::Relaxed);
+                drops.drop_query();
                 events.record_query_overflow(&overflow_key);
             }
         })
@@ -464,8 +464,11 @@ impl Session for ZenohSession {
     }
 
     fn callback_overflow_count(&self) -> u64 {
-        self.overflow_count
-            .load(std::sync::atomic::Ordering::Acquire)
+        self.drops.callbacks()
+    }
+
+    fn query_overflow_count(&self) -> u64 {
+        self.drops.queries()
     }
 
     fn query_status(&self) -> Vec<(usize, usize)> {
@@ -476,17 +479,12 @@ impl Session for ZenohSession {
         self.events.count(event)
     }
 
-    fn set_event_sink(&self, sink: Arc<dyn Fn(crate::TransportEvent) + Send + Sync>) {
-        self.events.set_sink(sink);
+    fn mark_closing(&self, reason: &str) {
+        crate::diagnostics::zenoh::mark_closing(&self.closing, reason);
     }
 
-    fn set_endpoint_peers(&self, _peers: Vec<(String, String)>) {}
-
-    fn link_diagnostic_counters(&self) -> crate::LinkCounters {
-        self.link_counters
-            .lock()
-            .map(|counters| counters.clone())
-            .unwrap_or_default()
+    fn zid(&self) -> Option<String> {
+        Some(crate::diagnostics::zenoh::zid(&self.session))
     }
 
     fn put(&self, key: &str, payload: &[u8]) -> TransportResult<()> {

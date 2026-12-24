@@ -14,8 +14,9 @@
 //! - `WitnessFactory` opens real sessions, keeps an `Arc` to each one and
 //!   hands the same `Arc` to the owner: no wrapper, so the owner drives the
 //!   real session and a test can close that session while the transport
-//!   keeps using it. The factory only forwards `open`, `close` and
-//!   `close_for_rebuild`, to stay thin against factory changes elsewhere.
+//!   keeps using it. The factory only forwards: `open`, `close`,
+//!   `close_for_rebuild`, and the drop record and the diagnostics hub the
+//!   transport shares with its sessions.
 //! - `Pair` is the transport under test, which dials, and a peer that
 //!   listens, with every kind of declaration made on both. Its proofs are
 //!   polled with a deadline: a declaration reaches the other session only
@@ -34,7 +35,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use mobe_transport::session::ZenohSessionFactory;
+use mobe_transport::diagnostics::DiagnosticHub;
+use mobe_transport::session::{CallbackDrops, ZenohSessionFactory};
 use mobe_transport::{
     Registration, SampleKind, Session, SessionFactory, SessionState, Sink, Transport,
     TransportConfig, TransportError, TransportEvent, TransportResult, TransportSample,
@@ -547,7 +549,7 @@ pub struct WitnessFactory {
 impl WitnessFactory {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
-            real: ZenohSessionFactory,
+            real: ZenohSessionFactory::default(),
             opened: Arc::new(Opened::default()),
         })
     }
@@ -577,6 +579,14 @@ impl SessionFactory for WitnessFactory {
         deadline: Option<Duration>,
     ) -> TransportResult<Option<TransportError>> {
         self.real.close_for_rebuild(session, deadline)
+    }
+
+    fn share_drops(&self, drops: Arc<CallbackDrops>) {
+        self.real.share_drops(drops);
+    }
+
+    fn share_diagnostics(&self, diagnostics: Arc<DiagnosticHub>) {
+        self.real.share_diagnostics(diagnostics);
     }
 }
 
