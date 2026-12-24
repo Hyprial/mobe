@@ -165,7 +165,8 @@ describe('agent.start declared error codes have honest UI wording (implS2)', () 
     ));
     expect(text).toContain('撤掉');
     expect(text).toContain('Magpie');
-    expect(text).not.toMatch(/登录|not-for-ui/);
+    expect(text).toContain('程序自己的登录');
+    expect(text).not.toMatch(/先在运行它的电脑上登录|not-for-ui/);
   });
 
   it('missing runtime points to installation and daemon PATH without exposing raw errors', () => {
@@ -179,18 +180,6 @@ describe('agent.start declared error codes have honest UI wording (implS2)', () 
     expect(startFailureMessage(new AgentRequestError(
       'HARNESS_BINARY_MISSING', 'private-path-and-key-sentinel', 'unknown', null, true,
     )).text).toContain('结果未知');
-  });
-
-  it('a missing runtime is named from the harness asked for, not from the replaced daemon message', () => {
-    const link = document.createElement('a');
-    link.id = 'tool-codex';
-    link.setAttribute('href', 'https://example.invalid/codex');
-    document.body.append(link);
-    const { text } = startFailureMessage(new AgentRequestError(
-      'HARNESS_BINARY_MISSING', 'the daemon refused the request', 'dispatched', null, true,
-    ), 'codex');
-    link.remove();
-    expect(text).toContain('没找到 codex，请先安装：https://example.invalid/codex');
   });
 
   it('DAEMON_NOT_READY stays undeclared and unmapped across the write corpus', () => {

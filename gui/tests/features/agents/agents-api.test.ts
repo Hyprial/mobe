@@ -9,6 +9,7 @@ import {
   grantRowsToProviderGrants,
 } from '../../../src/features/agents/impl/api';
 import { DomainError, TransportError } from '../../../src/client';
+import { startFailureMessage } from '../../../src/features/agents/impl/api/agent-writes';
 import {
   AGENTS_LIST_ROW_NO_RUNSTATE,
   AGENTS_LIST_ROWS_DATA,
@@ -922,4 +923,16 @@ it.each([
   }]);
   const [row] = await createAgentsApi(port).list();
   expect(row.startupFailure?.message).toContain(words);
+});
+
+it('a missing runtime is named from the harness asked for, not from the replaced daemon message', () => {
+  const link = document.createElement('a');
+  link.id = 'tool-codex';
+  link.setAttribute('href', 'https://example.invalid/codex');
+  document.body.append(link);
+  const { text } = startFailureMessage(new AgentRequestError(
+    'HARNESS_BINARY_MISSING', 'the daemon refused the request', 'dispatched', null, true,
+  ), 'codex');
+  link.remove();
+  expect(text).toContain('没找到 codex，请先安装：https://example.invalid/codex');
 });

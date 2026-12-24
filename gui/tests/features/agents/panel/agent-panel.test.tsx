@@ -288,7 +288,7 @@ describe('Agent panel on fake ports', () => {
     const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({
       tone: 'error', text: '没找到 claude，请先安装。', dispatched: false, code: 'HARNESS_BINARY_MISSING',
     });
-    const { shell } = mount({ ...launchPorts(), list: async () => [row('offline')], runtime }, { agentId: 'a.worker', onOpenTools });
+    const { shell } = mount({ ...launchPorts(), list: async () => [row('offline')], runtime }, { onOpenTools });
     await act(async () => { fireEvent.click(await screen.findByRole('switch', { name: '启用' })); });
 
     await waitFor(() => expect(shell.notify).toHaveBeenCalledTimes(1));
