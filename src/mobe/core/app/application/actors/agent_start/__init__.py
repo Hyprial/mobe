@@ -57,6 +57,9 @@ wrapped here.
 the request and the Agent's saved model configuration name none, as it already
 did with its folder, command and arguments.  The harness alone decides how a
 member runs: Jev is a worker inside the daemon, every other one gets a terminal.
+The check before the start sees that model and provider too when the member has a
+name of its own: what the Agent holds is not its choice.  The Agent's own member
+is judged by the Agent.
 """
 
 from __future__ import annotations
@@ -200,8 +203,13 @@ class _AgentStartMixin:
                 f"{', '.join(sorted(DECLARED_HARNESSES))}",
             )
         stored_args = () if agent is None or params.get("ignoreStoredHarnessArgs") is True else agent.args_for(harness)
+        kept = {} if (retained is None or retained.model_binding is not None or requested_model is not None
+                      or requested_provider is not None) else {
+            key: value for key, value in (("model", retained.model), ("model_provider", retained.model_provider))
+            if value is not None}
+        own_choice = kept if selected.model_binding is None and requested_member not in (None, name) else {}
         check_member(
-            self, agent, replace(selected, args=(*stored_args, *params.get("args", ()))), members,
+            self, agent, replace(selected, **own_choice, args=(*stored_args, *params.get("args", ()))), members,
             logical=binding is not None,
             confirm_deadline=confirm_deadline,
         )
@@ -297,10 +305,8 @@ class _AgentStartMixin:
             launch["modelProvider"] = requested_provider
         if requested_model is not None:
             launch["model"] = requested_model
-        elif retained is not None and retained.model_binding is None and "modelProvider" not in launch:
-            launch.update({key: value for key, value in (
-                ("model", retained.model), ("modelProvider", retained.model_provider),
-            ) if value is not None})
+        else:
+            launch.update({"modelProvider" if key == "model_provider" else key: value for key, value in kept.items()})
         if selected.model_binding is not None:
             launch.update(modelBinding=dict(selected.model_binding), model=selected.model,
                           modelProvider=selected.model_provider)
