@@ -1,17 +1,25 @@
 """Organization-bound membership over a golden daemon's real group root."""
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+import json
+from threading import Barrier, local
 
 import pytest
 
 from mobe.core.app.application.messaging.direct_users.peer import Route
 from mobe.core.app.application.messaging.inbox_surface.groups import requests
+from mobe.core.runtime.ports import StorageError
+from mobe.kernel import DaemonRequestError
+from tests.daemon.conversations.conversation_support import home_space
 from tests.daemon.conversations.group_requests.group_request_support import OWNER, group_daemon, member_ids
 from tests.support.golden.app import golden_daemon as golden_daemon
 
 BOT = 'a.' + 'r' * 26
 ADDRESS = 'agent:guest:node-b:' + BOT
 ADD = 'conversations.members.add'
+REMOVE = 'conversations.members.remove'
+GUEST = 'org/support/user:guest'
 
 
 def _setup(golden, patch):
@@ -40,6 +48,7 @@ def _routes(boot, patch):
     routes = [route]
     targets = [dict(agentId=BOT, targetUri=ADDRESS, displayName='Pat', orgs=['support'], deliverable=True)]
     patch.setattr(seats, 'routes_for', lambda app: routes)
+    patch.setattr(seats, 'local_rosters', lambda app: [(route.org, route.view, route.local, [route.local])])
     patch.setattr(seats, 'chat_targets_for_app', lambda app: targets)
     return routes, targets
 
@@ -178,3 +187,255 @@ def test_invalid_scoped_member_explains_verification_without_disclosing_roster(g
     assert "authority device" in str(result)
     assert "guest" not in str(result)
     assert log.read(cid) == before
+
+
+def _race_after_read(boot, patch, method, cid, pair, *, allow_conflict=False):
+    original = requests._existing_read
+    both_read = Barrier(2, timeout=10)
+    seen = local()
+
+    def together(log, group, **kwargs):
+        result = original(log, group, **kwargs)
+        if group == cid and not getattr(seen, "ready", False):
+            seen.ready = True
+            both_read.wait()
+        return result
+
+    def submit(args):
+        try:
+            return boot.call(method, conversationId=cid, **args)
+        except DaemonRequestError as error:
+            if allow_conflict and error.code == "INVALID_ARGUMENT":
+                return None
+            raise
+
+    with patch.context() as race, ThreadPoolExecutor(max_workers=2) as workers:
+        race.setattr(requests, "_existing_read", together)
+        jobs = [workers.submit(submit, args) for args in pair]
+        return [job.result(timeout=15) for job in jobs]
+
+
+@pytest.mark.parametrize("second_key", ["first", "other"])
+def test_concurrent_adds_change_the_root_once(golden_daemon, monkeypatch, second_key):
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    _routes(boot, monkeypatch)
+    changes = []
+    monkeypatch.setattr(requests, "notify_history", lambda app, group, backfill, members: changes.append(group))
+    pair = [dict(member=GUEST, idempotencyKey=key) for key in ("first", second_key)]
+    answers = _race_after_read(boot, monkeypatch, ADD, cid, pair)
+    expected = [OWNER, boot.agent_id("alpha"), "user:guest"]
+    assert [member_ids(answer) for answer in answers] == [expected, expected]
+    rows = [row for row in requests.group_log(boot.app).read(cid)
+            if row.system and row.system.member_id == "user:guest"]
+    assert len(rows) == 1
+    assert changes == [cid]
+    assert {answer["entryId"] for answer in answers} == (
+        {rows[0].entry_id} if second_key == "first" else {None, rows[0].entry_id}
+    )
+    boot.call(REMOVE, conversationId=cid, memberId="user:guest", idempotencyKey="remove")
+    for args, answer in zip(pair, answers, strict=True):
+        replay = boot.call(ADD, conversationId=cid, **args)
+        assert replay["entryId"] == answer["entryId"]
+        assert member_ids(replay) == expected[:-1]
+    assert changes == [cid, cid]
+
+
+def test_no_change_add_binds_key_and_never_restores_a_removed_member(golden_daemon, monkeypatch):
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    _routes(boot, monkeypatch)
+    boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey="first")
+    again = dict(conversationId=cid, member=GUEST, idempotencyKey="no-change")
+    assert boot.call(ADD, **again)["entryId"] is None
+    before = requests.group_log(boot.app).read(cid)
+    assert boot.refused(ADD, **{**again, "member": "beta"}).code == "INVALID_ARGUMENT"
+    assert requests.group_log(boot.app).read(cid) == before
+    removed = boot.call(REMOVE, conversationId=cid, memberId="user:guest", idempotencyKey="gone")
+    replay = boot.call(ADD, **again)
+    assert replay == {**removed, "entryId": None}
+    assert len(requests.group_log(boot.app).read(cid)) == len(before) + 1
+
+
+def test_delayed_add_cannot_restore_a_member_who_joined_and_left(golden_daemon, monkeypatch):
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    _routes(boot, monkeypatch)
+    original = requests._existing_read
+
+    def interleave(*args, **kwargs):
+        result = original(*args, **kwargs)
+        monkeypatch.setattr(requests, "_existing_read", original)
+        boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey="inside")
+        boot.call(REMOVE, conversationId=cid, memberId="user:guest", idempotencyKey="undo")
+        return result
+
+    monkeypatch.setattr(requests, "_existing_read", interleave)
+    for _ in range(2):
+        error = boot.refused(ADD, conversationId=cid, member=GUEST, idempotencyKey="delayed")
+        assert error.code == "INVALID_ARGUMENT"
+    assert "user:guest" not in member_ids(boot.call("conversations.get", conversationId=cid))
+    assert len(requests.group_log(boot.app).read(cid)) == 4
+
+
+@pytest.mark.parametrize("key", ["local", "again", "new-local"])
+def test_shared_root_rechecks_owner_before_a_local_add_or_replay(golden_daemon, monkeypatch, key):
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    routes, _ = _routes(boot, monkeypatch)
+    boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey="share")
+    for op in ("local", "again"):
+        boot.call(ADD, conversationId=cid, member="beta", idempotencyKey=op)
+    before = requests.group_log(boot.app).read(cid)
+    _change_space_owner(boot, monkeypatch, routes[0])
+    member = "gamma" if key == "new-local" else "beta"
+    error = boot.refused(ADD, conversationId=cid, member=member, idempotencyKey=key)
+    assert error.code == "CALLER_NOT_AUTHORIZED"
+    assert requests.group_log(boot.app).read(cid) == before
+
+
+def test_stale_document_rechecks_the_original_seat_before_retry(golden_daemon, monkeypatch):
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    routes, _ = _routes(boot, monkeypatch)
+    original = boot.fs.write_text
+    writes = []
+
+    def replace_seat(*args, **kwargs):
+        writes.append(1)
+        if len(writes) == 1:
+            routes[0].peer["addedAt"] = "48"
+            raise StorageError("stale-write")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(boot.fs, "stored_writes_available", lambda: False, raising=False)
+    monkeypatch.setattr(boot.fs, "write_text", replace_seat)
+    error = boot.refused(ADD, conversationId=cid, member=GUEST, idempotencyKey="stale")
+    assert error.code == "UNSUPPORTED_TARGET"
+    assert writes == [1]
+    assert len(requests.group_log(boot.app).read(cid)) == 2
+
+
+def test_unchanged_add_survives_the_arrival_of_a_lower_home(golden_daemon, monkeypatch):
+    from mobe.core.app.composition.conversations.placement import OwnerHomeGroupPlacement
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    operation = dict(conversationId=cid, member="alpha", idempotencyKey="no-change")
+    assert boot.call(ADD, **operation)["entryId"] is None
+    original = OwnerHomeGroupPlacement.read_spaces
+    other = boot.fs.create_space("other-home").space_id
+    monkeypatch.setattr(OwnerHomeGroupPlacement, "read_spaces", lambda self, fs: (other, *original(self, fs)))
+    monkeypatch.setattr(OwnerHomeGroupPlacement, "write_space", lambda self: other)
+    boot.call(REMOVE, conversationId=cid, memberId=boot.agent_id("alpha"), idempotencyKey="release")
+    answer = boot.call(ADD, **operation)
+    assert answer["entryId"] is None
+    assert member_ids(answer) == [OWNER]
+
+
+def _root_blocks(boot, cid):
+    return boot.fs.read_text(home_space(boot.fs), f"conversations/{cid}.blocks")
+
+
+def test_no_change_receipts_are_private_bounded_and_stable(golden_daemon, monkeypatch):
+    from mobe.core.app.application.messaging.inbox_surface.groups.remote import exchange
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    routes, _ = _routes(boot, monkeypatch)
+    boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey="share")
+    before = _root_blocks(boot, cid)[0]
+    log = requests.group_log(boot.app)
+    projected = exchange._project(log.read_status(cid), routes[0])
+    assert projected and len(projected) == 3
+    keys = [f"private-retry-key-{i}" for i in range(8)]
+    for key in keys:
+        assert boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey=key)["entryId"] is None
+    after, version = _root_blocks(boot, cid)
+    added = json.loads(after).items() - json.loads(before).items()
+    assert len(added) == len(keys)
+    assert len(after.encode()) - len(before.encode()) < 192 * len(keys)
+    assert all("private-retry" not in key + value and "guest" not in key + value for key, value in added)
+    assert all(json.loads(value)["outcome"] == "unchanged" for _, value in added)
+    assert exchange._project(log.read_status(cid), routes[0]) == projected
+    for key in reversed(keys):
+        assert boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey=key)["entryId"] is None
+    assert _root_blocks(boot, cid) == (after, version)
+
+
+def _fail_write(boot, patch, *, after_save):
+    original = boot.fs.write_text
+    attempts = []
+
+    def interrupt(*args, **kwargs):
+        attempts.append(1)
+        if after_save:
+            original(*args, **kwargs)
+            raise StorageError("SUBMIT_OUTCOME_UNKNOWN", {"commitState": "unknown"})
+        raise StorageError("unavailable")
+
+    patch.setattr(boot.fs, "stored_writes_available", lambda: False, raising=False)
+    patch.setattr(boot.fs, "write_text", interrupt)
+    return attempts
+
+
+@pytest.mark.parametrize("already_added", [False, True])
+@pytest.mark.parametrize("saved", [False, True])
+def test_add_failure_is_not_retried_and_never_revives_a_confirmed_result(
+    golden_daemon, monkeypatch, already_added, saved,
+):
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    _routes(boot, monkeypatch)
+    if already_added:
+        boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey="first")
+    before = _root_blocks(boot, cid)
+    args = dict(conversationId=cid, member=GUEST, idempotencyKey="interrupted")
+    with monkeypatch.context() as patch:
+        writes = _fail_write(boot, patch, after_save=saved)
+        error = boot.refused(ADD, **args)
+    assert writes == [1]
+    assert error.code == ("SUBMIT_OUTCOME_UNKNOWN" if saved else "DAEMON_UNAVAILABLE")
+    observed = boot.call("conversations.get", conversationId=cid)
+    assert ("user:guest" in member_ids(observed)) == (already_added or saved)
+    if saved:
+        assert error.data == {"commitState": "unknown"}
+        boot.call(REMOVE, conversationId=cid, memberId="user:guest", idempotencyKey="undo")
+    else:
+        assert _root_blocks(boot, cid) == before
+    replay = boot.call(ADD, **args)
+    assert ("user:guest" in member_ids(replay)) == (not saved)
+    assert (replay["entryId"] is None) == already_added
+    rows = requests.group_log(boot.app).read(cid)
+    assert sum(row.system.event == "member-added" and row.system.member_id == "user:guest" for row in rows) == 1
+
+
+def test_distinct_agents_with_the_same_label_and_one_user_on_two_devices(golden_daemon, monkeypatch):
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    routes, targets = _routes(boot, monkeypatch)
+    routes.append(replace(routes[0], peer={**routes[0].peer, "deviceId": "node-c"}))
+    other = "a." + "d" * 26
+    targets.append({**targets[0], "targetUri": "agent:guest:node-c:" + other, "agentId": other})
+    chosen = boot.call(ADD, conversationId=cid, member="org/support/" + ADDRESS, idempotencyKey="selected")
+    assert member_ids(chosen) == [OWNER, boot.agent_id("alpha"), BOT]
+    assert chosen["members"][-1]["displayName"] == targets[1]["displayName"]
+    user = boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey="account")
+    routes.reverse()
+    assert boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey="account") == user
+    assert boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey="again")["entryId"] is None
+    assert member_ids(user) == [OWNER, boot.agent_id("alpha"), BOT, "user:guest"]
+
+
+def test_one_concurrent_key_cannot_confirm_two_targets(golden_daemon, monkeypatch):
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    pair = [dict(member=name, idempotencyKey="one") for name in ("beta", "gamma")]
+    answers = _race_after_read(boot, monkeypatch, ADD, cid, pair, allow_conflict=True)
+    assert answers.count(None) == 1
+    winner = 1 - answers.index(None)
+    assert member_ids(answers[winner]) == [OWNER, boot.agent_id("alpha"), boot.agent_id(pair[winner]["member"])]
+    rows = requests.group_log(boot.app).read(cid)
+    assert len(rows) == 3 and rows[-1].entry_id == answers[winner]["entryId"]
+
+
+def test_other_concurrent_members_use_strictly_increasing_join_times(golden_daemon, monkeypatch):
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    monkeypatch.setattr(requests, "_stamp", lambda rows: rows[-1].created_at_ms + 1)
+    pair = [dict(member=name, idempotencyKey=name) for name in ("beta", "gamma")]
+    answers = _race_after_read(boot, monkeypatch, ADD, cid, pair)
+    rows = requests.group_log(boot.app).read(cid)
+    assert len(rows) == 4
+    assert {row.entry_id for row in rows[-2:]} == {answer["entryId"] for answer in answers}
+    assert rows[-2].created_at_ms < rows[-1].created_at_ms
+    assert all(row.created_at_ms == row.recorded_at_ms == row.system.member.joined_at_ms for row in rows)

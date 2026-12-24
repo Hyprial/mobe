@@ -350,18 +350,19 @@ class SharedLog(GroupLog):
             return remote[2]
         return read
 
-    def append(self, group_id, entries, *, feed_block_id=None):
+    def append(self, group_id, entries, *, feed_block_id=None, member_snapshot=None):
         remote = self.exchange.current().get(group_id)
         if remote is None:
             if not super().read_status(group_id).state.created_by and not any(
                 item.system and item.system.event == EVENT_CREATED for item in entries
             ):
                 raise RecordUnavailable("missing-group-root")
-            result = super().append(group_id, entries, feed_block_id=feed_block_id)
-            self.exchange.changed.set()
+            result = super().append(group_id, entries, feed_block_id=feed_block_id, member_snapshot=member_snapshot)
+            if member_snapshot is None or result:
+                self.exchange.changed.set()
             return result
         _, route, read = remote
-        if len(entries) != 1 or entries[0].system or feed_block_id:
+        if len(entries) != 1 or entries[0].system or feed_block_id or member_snapshot is not None:
             raise RecordUnavailable("unsupported-remote-group-operation")
         item = entries[0]
         allowed = _admitted(read, route, receiving=True)
