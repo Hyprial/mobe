@@ -52,6 +52,25 @@ MIGRATED_EVENT = "agent_uri.stores_migrated"
 FAILED_EVENT = "agent_uri.store_migration_failed"
 
 
+def saved_key_refusal(name: str) -> DaemonRequestError:
+    return DaemonRequestError(
+        "ROUTINE_COORDINATOR_UNAVAILABLE",
+        f"Agent {name} is configured with a saved key, which an Agent in a terminal cannot use. "
+        "Switch it to a Magpie model with 'mobe agent model configure', then start it again.",
+    )
+
+
+def _uses_saved_key(app: Any, agent: Any, spec: Any) -> bool:
+    from mobe.core.app.composition.cells.reconcile import launch_member_name
+
+    try:
+        binding = app.desired_state.model_binding_store.status(
+            agent.agent_id, launch_member_name(agent, spec)).binding
+    except Exception:  # noqa: BLE001 - only explains a refusal that is raised anyway
+        return False
+    return getattr(getattr(binding, "configuration", None), "auth_kind", None) == "connection"
+
+
 def resolve_routine_target(app: Any, name: str, target: str) -> str:
     """Publish the current official identity of this routine's owned worker."""
 
@@ -71,8 +90,7 @@ def resolve_routine_target(app: Any, name: str, target: str) -> str:
     if (agent is not None and binding is not None and spec is not None
             and (target == agent.uri if is_agent_id_segment(parsed[2]) else agent.actor == parsed[2])
             and (agent.owner, agent.machine) == parsed[:2]
-            and spec.headless and spec.nickname == marker
-            and binding.runtime == "headless" and binding.harness == spec.harness
+            and spec.nickname == marker and binding.harness == spec.harness
             and runtime is not None):
         observation = runtime.projection.read_observation_source(
             f"{spec.harness}:{agent.actor}", agent.entity_token, binding.revision,
@@ -84,6 +102,8 @@ def resolve_routine_target(app: Any, name: str, target: str) -> str:
             or runtime.projection.read_observation_source(
                 f"{spec.harness}:{agent.actor}", agent.entity_token, binding.revision,
             ) != observation):
+        if agent is not None and spec is not None and _uses_saved_key(app, agent, spec):
+            raise saved_key_refusal(agent.actor)
         raise DaemonRequestError("ROUTINE_COORDINATOR_IDENTITY_MISMATCH",
                                  "routine coordinator has no current owned process identity")
     return agent.uri

@@ -282,10 +282,9 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   会被停掉并收敛到 `complete`；只有外来标记/外来 entity token 持续 attention，需人工核对。
   失败重试按 attempts 指数退避（5 分钟起翻倍，上限 6 小时）；扫描每 30 秒一轮，在途（含 graph authority effect 池）+新放行的重试最多 2 个；只限重试，首次评估（部署时约 186 个回填）、
   worktree-cleanup、expansion-preflight 不计入，开放图不保证有空闲 effect 线程。
-  `worker_in_use`：agent 的 cell 绑定了 adapter（绑定未知按已绑定），或有已注册交互会话且在线（presence 缺失/报错按在用处理；
-  已接线但未就绪的重启窗口读作离线，可能被 stop、不会被删），GC pass 报告如实记录 destroy 复核拒绝原因，
+  `worker_in_use`：agent 的 cell 绑定了 adapter（绑定未知按已绑定）；worker 都在终端里运行，终端开着不算在用。GC pass 报告如实记录 destroy 复核拒绝原因，
   cleanup 不停、GC 跳过、destroy 复核拒绝（`worker-in-use`），`lastObservation.inUse` 说明原因；
-  释放（从 cell 去掉 adapter 成员/退出会话）后下一轮自动继续，否则由人决定。
+  释放（从 cell 去掉 adapter 成员）后下一轮自动继续，否则由人决定。
 - 工作流 YAML format 2 使用 name/nodes/edges/workers/defaults/on_failure。旧 targets/await/retry/report_to 执行格式已退役。
 - 节点默认独立临时 worker，显式 worker 键共享上下文，owner 全 URI 显式借用已有 actor。
 - 图结束回收所属 worker；借用对象不被接管或停止。完成是显式 flag，不解释回复文本。
