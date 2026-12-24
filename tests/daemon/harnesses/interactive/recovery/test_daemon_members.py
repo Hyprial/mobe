@@ -14,7 +14,7 @@ from tests.daemon.application.restore.test_daemon_harness_recovery import _appli
 from tests.daemon.terminals.fake_hc.server import FakeHcServer
 
 
-@pytest.fixture(params=("claude", "pi", "codex"))
+@pytest.fixture(params=("claude", "pi", "codex", "agy"))
 def member(request, tmp_path_factory, own_daemon_application, monkeypatch):
     app = own_daemon_application(_application(tmp_path_factory.mktemp("hc")))
     row = HarnessLaunchSpec(request.param, "writer", False, member="editor", session_ref=uuid4().hex)

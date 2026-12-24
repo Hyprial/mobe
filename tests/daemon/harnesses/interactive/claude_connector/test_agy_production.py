@@ -13,6 +13,7 @@ from mobe.core.runtime.agent.home.environment import ChildEnvironmentLaunch, bui
 from mobe.core.runtime.harness import HarnessLauncher
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
 from mobe.core.runtime.ports import TerminalEvidence
+from tests.daemon.harnesses.interactive.claude_connector.test_production import assert_one_line_after_the_first_state
 from tests.daemon.harnesses.interactive.claude_connector.test_production import authority as authority
 from tests.daemon.harnesses.interactive.claude_connector.test_production import rig as rig
 
@@ -158,6 +159,15 @@ def test_members_named_by_the_gui_are_told_about_each_other(agy):
     first, second = ((agy.home(name) / '.gemini' / 'GEMINI.md').read_text() for name in names)
     assert "You are member 'harness' of Agent 'worker'" in first and "Next member: 'harness-2'" in first
     assert "You are member 'harness-2' of Agent 'worker'" in second and "Next member: 'harness'" in second
+
+
+def test_unread_messages_are_announced_in_one_line_after_the_first_state(agy):
+    connector, launcher = agy.boot()
+    connector.notices._pending = {ACTOR}.__contains__
+    spec = replace(agy.member('editor'), session_ref=str(uuid4()))
+    agy.desired.upsert_harness(spec)
+
+    assert_one_line_after_the_first_state(agy.host, launcher.start(spec))
 
 
 def test_two_members_of_one_agent_have_separate_homes(agy):

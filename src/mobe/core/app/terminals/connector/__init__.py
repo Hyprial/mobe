@@ -170,7 +170,7 @@ class MemberTerminalConnector:
         try:
             if observed.evidence is not TerminalEvidence.LIVE:
                 raise RuntimeError('Member program did not reach a live terminal')
-            process = MemberProcess(self, supervisor, observed, running_spec, token, channel, directory, None)
+            process = MemberProcess(self, supervisor, observed, running_spec, token, channel, directory)
             process.launch_binding = binding
             process.startup_warnings = getattr(prepared, 'startup_warnings', ())
             return self._register(process)

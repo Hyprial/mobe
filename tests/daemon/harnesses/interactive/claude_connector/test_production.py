@@ -325,27 +325,31 @@ def test_the_start_text_follows_the_channel_text(rig, tmp_path, monkeypatch, har
     assert asked == [('durable-id', 'editor')]
 
 
-@pytest.mark.parametrize('harness', ['claude', 'pi'])
-def test_a_member_with_unread_messages_gets_one_line_after_its_first_state(rig, tmp_path, harness):
+def assert_one_line_after_the_first_state(host, process):
+    """For a started member whose unread messages the connector was told about before the start."""
     from mobe.core.app.terminals.notices import NOTICE
 
+    assert process.running and process.dispatch_ready
+    time.sleep(0.1)
+    assert host.sent == []
+    host.report(process.observed.launch_id, 'idle')
+    deadline = time.monotonic() + 5
+    while not host.sent and time.monotonic() < deadline:
+        time.sleep(0.01)
+    host.report(process.observed.launch_id, 'working')
+    host.report(process.observed.launch_id, 'done')
+    time.sleep(0.1)
+    assert host.sent == [(process.observed.ref, NOTICE)]
+
+
+@pytest.mark.parametrize('harness', ['claude', 'pi'])
+def test_a_member_with_unread_messages_gets_one_line_after_its_first_state(rig, tmp_path, harness):
     spec, context = _pi_launch_inputs(rig, tmp_path) if harness == 'pi' else (rig.spec, None)
     spec = replace(spec, session_ref=str(uuid4()))
     rig.desired.upsert_harness(spec)
     connector, launcher = rig.boot(harness, context)
     connector.notices._pending = {'agent:owner:node:worker'}.__contains__
-    process = launcher.start(spec)
-    assert process.dispatch_ready
-    time.sleep(0.1)
-    assert rig.host.sent == []
-    rig.host.report(process.observed.launch_id, 'idle')
-    deadline = time.monotonic() + 5
-    while not rig.host.sent and time.monotonic() < deadline:
-        time.sleep(0.01)
-    rig.host.report(process.observed.launch_id, 'working')
-    rig.host.report(process.observed.launch_id, 'done')
-    time.sleep(0.1)
-    assert rig.host.sent == [(process.observed.ref, NOTICE)]
+    assert_one_line_after_the_first_state(rig.host, launcher.start(spec))
 
 
 def test_resume_host_loss_and_stale_exit(rig):

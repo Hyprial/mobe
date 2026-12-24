@@ -311,7 +311,7 @@ class AppLocalMemberFacts(LocalMemberFactsPort):
 
     def turns_for(self, spec: DesiredMemberSpec) -> MemberTurnSet | None:
         row = _desired_row(self._app, spec.key.agent_id, spec.key.member)
-        interactive = any(item is not None and item.harness in {'claude', 'pi', 'codex'} and not item.headless
+        interactive = any(item is not None and item.harness in {'claude', 'pi', 'codex', 'agy'} and not item.headless
                           for item in (spec, row))
         if not interactive:
             return None

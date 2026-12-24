@@ -1,4 +1,4 @@
-"""A daemon's observation and relay for one identified terminal generation."""
+"""A daemon's observation of one identified terminal generation, by hc's state alone."""
 
 from dataclasses import replace
 from shutil import rmtree
@@ -15,7 +15,7 @@ _AT_WORK = ("working", "blocked")
 
 
 class MemberProcess:
-    def __init__(self, connector, supervisor, observed, spec, token, channel, directory, endpoint):
+    def __init__(self, connector, supervisor, observed, spec, token, channel, directory):
         self.connector = connector
         self.supervisor = supervisor
         self.observed = observed
@@ -33,11 +33,6 @@ class MemberProcess:
             raise RuntimeError("Member terminal has no verifiable process identity")
         self.binding = MemberCarrierBinding(channel.actor, observed.key.member, observed.launch_id,
                                             self.session_ref, self.pid, marker)
-        self.relay = self._make_relay(endpoint)
-
-    def _make_relay(self, endpoint):
-        """A harness that still has its own message carrier returns it here."""
-        return None
 
     def identities(self):
         return ((self.pid, self.binding.process_identity),)
@@ -78,30 +73,24 @@ class MemberProcess:
     def bind_if_confirmed(self):
         with self._lock:
             if not self._listening and self._current() is not None:
-                if self.relay is None:
-                    self.connector.notices.attach(self.binding.actor, self.observed)
-                else:
-                    self.relay.start()
+                self.connector.notices.attach(self.binding.actor, self.observed)
                 self._listening = True
 
     @property
     def dispatch_ready(self):
-        return not self._closed and (self._listening if self.relay is None else self.relay.reports.ready)
+        return not self._closed and self._listening
 
     def read_run_facts(self):
         with self._lock:
             status = None if self._closed else self.supervisor.member_status(self.observed)
             state, kind, since = status or (None, None, None)
-            facts = self.relay.reports.snapshot() if self.relay is not None else RunFacts(
+            return RunFacts(
                 source_epoch=self.binding.launch_id, known=state is not None, running=not self._closed,
-                open_count=int(state in _AT_WORK), since_ms=since)
-            return replace(facts, terminal_observed=True, terminal_status=state,
-                           terminal_status_kind=kind, terminal_status_since_ms=since)
+                open_count=int(state in _AT_WORK), since_ms=since, terminal_observed=True, terminal_status=state,
+                terminal_status_kind=kind, terminal_status_since_ms=since)
 
     def open_turns(self):
-        """Whether a restart would interrupt work, by the carrier's reports or by hc's state."""
-        if self.relay is not None:
-            return self.relay.open_turns()
+        """Whether a restart would interrupt work, by hc's state."""
         status = self.supervisor.member_status(self.observed)
         return MemberTurnSet(self.observed.launch_id, complete=status is not None and status[0] not in _AT_WORK)
 
@@ -155,10 +144,7 @@ class MemberProcess:
         if self._closed:
             return
         self._closed = True
-        if self.relay is None:
-            self.connector.notices.detach(self.binding.actor, self.observed)
-        else:
-            self.relay.close()
+        self.connector.notices.detach(self.binding.actor, self.observed)
         self.connector.forget(self)
         if cleanup and self.directory.exists():
             rmtree(self.directory)

@@ -7,7 +7,8 @@ Decision record (hc-only, #2465, 2026-12-25):
 - Codex's ID is looked for at each liveness check until it is found; the daemon's
   session-ref pass then stores it in the member's row. A program that ended keeps
   its row until that has happened. mobe never guesses between two sessions.
-- mobe follows no turns here. hc's state is all there is.
+- mobe follows no turns here. hc's state is all there is, and new messages are
+  announced as for every other member.
 """
 
 from contextlib import nullcontext
@@ -21,39 +22,12 @@ from uuid import UUID, uuid4
 from mobe.core.app.composition.cells.member_rows import member_start_text
 from mobe.core.app.composition.cells.reconcile import launch_member_name
 from mobe.core.app.plugins import codex_plan, load_manifest, materialize_codex_skill_root, selects_operator_skill
-from mobe.core.domain.cells.ports import MemberTurnSet
 from mobe.core.runtime.harness import reconcile_snapshot
-from mobe.core.runtime.ports import RunFacts, TerminalEvidence
+from mobe.core.runtime.ports import TerminalEvidence
 from mobe.kernel import read_private_file, secure_private_directory, write_private_file_atomic
 
 from ..members import member_launch_binding, shelve_member_launch
 from .process import MemberProcess
-
-
-class _TerminalRelay:
-    """What the shared member process asks of a relay, answered from hc's state alone."""
-
-    def __init__(self, process):
-        self.process = process
-        self.reports = self
-
-    def start(self):
-        pass
-
-    close = start
-    snapshot = staticmethod(RunFacts)
-
-    @property
-    def ready(self):
-        return self._status() is not None
-
-    def _status(self):
-        return self.process.supervisor.member_status(self.process.observed)
-
-    def open_turns(self):
-        status = self._status()
-        return MemberTurnSet(self.process.binding.launch_id, (self.process.connector.app.epoch, '', 0),
-                             status is None or status[0] != 'working')
 
 
 class CodexMemberProcess(MemberProcess):
@@ -62,14 +36,11 @@ class CodexMemberProcess(MemberProcess):
     def __init__(self, owner, supervisor, observed, spec, token, channel, directory):
         signing, _ = read_private_file(directory / 'session-ref', max_bytes=256)
         super().__init__(owner, supervisor, observed, replace(spec, session_ref=signing.decode()), token, channel,
-                         directory, None)
+                         directory)
         self.spec, self.session_ref = spec, spec.session_ref
         self.sessions = None
         if self.session_ref is None:
             self.sessions = json.loads((directory / 'sessions-before.json').read_text(encoding='utf-8'))
-
-    def _make_relay(self, endpoint):
-        return _TerminalRelay(self)
 
     def liveness(self):
         with self._lock:

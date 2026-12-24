@@ -13,6 +13,7 @@ from mobe.core.domain.cells.ports import MemberTurnSet
 from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection
 from mobe.core.runtime.ports import MemberTerminalKey, ObservedTerminal, TerminalEvidence
 from mobe.kernel import ProcessLivenessState
+from tests.daemon.harnesses.interactive.claude_connector.test_production import assert_one_line_after_the_first_state
 from tests.daemon.harnesses.interactive.claude_connector.test_production import rig as rig
 from tests.daemon.inbox.authority.full_writer.support import authority as authority
 from tests.daemon.lifecycle.lifecycle.ports.support import _request
@@ -31,7 +32,7 @@ def codex_rig(rig, tmp_path):
 
     def boot(is_main=False):
         connector, launcher = rig.boot('codex', context)
-        connector.app.agents = SimpleNamespace(find_destroy_plan=lambda _: None,
+        connector.app.agents = SimpleNamespace(find_destroy_plan=lambda _: None, get=lambda _: None,
                                                require=lambda _: SimpleNamespace(agent_id='durable-id', is_main=is_main))
         connector.app._agent_runtime_launch_custody = lambda _: nullcontext()
         return connector, launcher._worker_channel_factory
@@ -177,14 +178,19 @@ def test_an_ended_program_keeps_its_row_until_the_session_is_stored(rig, codex_r
     assert (row.status, row.session_ref) == ('stopped', 'native-1') and not rig.host.rows
 
 
-@pytest.mark.parametrize('status, ready, may_restart', [
-    (None, False, True), (('idle', None, 1), True, True), (('working', None, 1), True, False),
-    (('blocked', 'permission', 1), True, True),
+def test_unread_messages_are_announced_in_one_line_after_the_first_state(rig, codex_rig):
+    owner, channel = codex_rig.boot()
+    owner.notices._pending = {'agent:owner:node:worker'}.__contains__
+    assert_one_line_after_the_first_state(rig.host, codex_rig(connector=(owner, channel)).process)
+
+
+@pytest.mark.parametrize('status, may_restart', [
+    (None, False), (('idle', None, 1), True), (('working', None, 1), False), (('blocked', 'permission', 1), False),
 ])
-def test_only_what_hc_reports_counts(rig, codex_rig, status, ready, may_restart):
+def test_a_restart_waits_for_the_state_hc_reports(rig, codex_rig, status, may_restart):
     member = codex_rig()
+    assert member.process.running and member.process.dispatch_ready
     rig.host.status[member.process.observed.launch_id] = status
-    assert member.process.dispatch_ready is ready
     assert member.process.read_run_facts().terminal_status == (status and status[0])
     turns = member.connector[0].open_turns('durable-id', 'editor')
     assert isinstance(turns, MemberTurnSet) and turns.complete is may_restart

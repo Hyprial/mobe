@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import subprocess
+import tomllib
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,6 +18,7 @@ from mobe.core.app.application.wiring.delivery_hooks import python_worker_delive
 from mobe.core.app.composition.cells.reconcile import CellReconcileStartBarrier
 from mobe.core.app.terminals.connector import MemberTerminalConnector
 from mobe.core.domain.cells.reconcile import ReconcileMemberPhase
+from mobe.core.runtime.agent.home.environment import ChildEnvironmentLaunch, build_complete_child_environment
 from mobe.core.runtime.harness import HarnessLauncher
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
 from mobe.core.runtime.ports.interface import MOBE_MESSAGE_TOOLS
@@ -39,7 +42,9 @@ def cell_start(tmp_path_factory, authority):
             path.mkdir(mode=0o700)
         (paths["sdk"] / "package.json").write_text('{"name":"@earendil-works/pi-coding-agent"}')
         binary = paths["sdk"] / harness
-        binary.touch()
+        binary.touch(mode=0o700)
+        for folder in ("secrets", "secrets/native", "secrets/native/agy"):
+            (paths["tool"] / folder).mkdir(mode=0o700)
         world = _World(home, barrier=CellReconcileStartBarrier(opened=False), row={
             "harness": harness, "headless": False, "session_ref": str(uuid4()), "command": (str(binary),), "model": None,
         })
@@ -50,16 +55,27 @@ def cell_start(tmp_path_factory, authority):
         app.epoch = "daemon-a"
         app.agents.require = app.agents.get
         app._harness_entry_member = lambda _agent: None
+        app._agent_runtime_launch_custody = lambda _context: nullcontext()
+        app._member_terminal_supervisor = world.host = host
         app._agent_session_domains = SimpleNamespace(agent=SimpleNamespace(resolve_workspace_path=lambda _: paths["own"]))
         connector = MemberTerminalConnector(
             app, inbox=authority[0], supervisor_for=lambda _: host, drain_member_turns=lambda: None)
         app._member_terminal_connector = connector
         opened.append((connector, world))
-        context = None if harness != "pi" else SimpleNamespace(harness="pi", roots=SimpleNamespace(
+        context = None if harness not in ("pi", "codex") else SimpleNamespace(harness=harness, roots=SimpleNamespace(
             workspace_root=paths["own"], native_root=paths["native"], projection_root=paths["projection"],
-            session_root=paths["sessions"], agent_home=paths["tool"],
+            session_root=paths["sessions"], agent_home=paths["tool"], tool_home=paths["tool"],
         ), environment=lambda: {"HOME": str(paths["tool"]), "PI_CODING_AGENT_DIR": str(paths["native"])})
+
+        def complete(_spec, worker):
+            homes = {"HOME": str(paths["tool"]), "CODEX_HOME": str(paths["native"])} if harness == "codex" else {}
+            return ChildEnvironmentLaunch(environment=build_complete_child_environment(
+                base={"PATH": "/usr/bin:/bin", **homes},
+                generated={**worker.identity_environment(), "MOBE_AGENT_DIR": str(paths["tool"])},
+            ), actor=worker.actor)
+
         world.launcher.start = HarnessLauncher(
+            child_environment_factory=complete if harness in ("codex", "agy") else None,
             interactive_connectors={harness: connector},
             worker_channel_factory=lambda spec: build_worker_channel(
                 actor=world.worker.uri, session_ref=spec.session_ref, mobe_home=app.mobe_home, state_dir=app.state_dir,
@@ -92,6 +108,30 @@ def test_a_claude_member_started_from_its_cell_judges_itself_and_may_use_mobes_t
     assert argv[argv.index("--permission-mode") + 1] == "auto"
     rules = json.loads(Path(argv[argv.index("--settings") + 1]).read_text())["permissions"]
     assert {f"mcp__mobe__{name}" for name in MOBE_MESSAGE_TOOLS} <= {*rules["allow"]}
+
+
+def test_a_codex_member_started_from_its_cell_reviews_itself_and_may_use_mobes_tools(cell_start):
+    _, argv = cell_start("codex")
+    given = tomllib.loads("\n".join(argv[index + 1] for index, value in enumerate(argv) if value == "-c"))
+    assert argv[argv.index("--ask-for-approval") + 1] == "on-request"
+    assert argv[argv.index("--sandbox") + 1] == "workspace-write" and given["approvals_reviewer"] == "auto_review"
+    assert given["mcp_servers"]["mobe"]["tools"] == {name: {"approval_mode": "approve"} for name in MOBE_MESSAGE_TOOLS}
+
+
+def test_an_agy_member_started_from_its_cell_decides_itself_and_may_use_mobes_tools(cell_start):
+    world, argv = cell_start("agy")
+    home = Path(world.host.launches[0][1]["env"]["HOME"])
+    rules = json.loads((home / ".gemini" / "antigravity-cli" / "settings.json").read_text())["permissions"]
+    assert argv[argv.index("--mode") + 1] == "auto"
+    assert rules == {"allow": [f"mcp(mobe/{name})" for name in MOBE_MESSAGE_TOOLS]}
+
+
+@pytest.mark.parametrize("harness", ["claude", "pi", "codex", "agy"])
+def test_changed_settings_wait_while_hc_has_reported_nothing(cell_start, harness):
+    world, _ = cell_start(harness)
+    world.declare_member({"model": "another"})
+    wait_until(lambda: bool(world.host.removed) or world.member().waiting_for_restart_turn)
+    assert not world.host.removed and world.member().waiting_for_restart_turn
 
 
 def test_a_restored_pi_row_is_approved_only_for_the_folder_it_names(cell_start, tmp_path):
