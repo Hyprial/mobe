@@ -549,6 +549,12 @@ class ProcessOwner:
         if not self._effects.close(1.0) or not self._cell.stop(1.0):
             raise TimeoutError("process owner did not drain after stop")
 
+    def ended(self):
+        """A stop worked, and the program was not seen alive after it."""
+        reply, facts = self._stop_reply, self.facts()
+        return (reply is not None and reply.ready.is_set() and reply.error is None and not facts.running
+                and getattr(facts.liveness, "state", None) is not ProcessLivenessState.ALIVE)
+
     def detach(self, timeout=1.0):
         """Drain adapter custody without signaling a native process.
 
