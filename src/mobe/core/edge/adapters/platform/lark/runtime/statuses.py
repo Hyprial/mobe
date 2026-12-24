@@ -41,7 +41,7 @@ def _is_online(authority: "_Authority", name: str) -> bool:
     )
 
 
-def _start_in_flight(observation: _Observation | None) -> bool:
+def _worker_not_yet_seen(observation: _Observation | None) -> bool:
     """Whether a start was asked for and its worker has not been observed yet.
 
     An observed worker carries its attempt token.  One that exited before it
@@ -94,7 +94,7 @@ def _build_statuses(
             status = STARTING
         elif name in authority.errors:
             status = ERROR
-        elif name in authority.desired and _start_in_flight(observation):
+        elif name in authority.desired and _worker_not_yet_seen(observation):
             status = STARTING
         else:
             status = "stopped"

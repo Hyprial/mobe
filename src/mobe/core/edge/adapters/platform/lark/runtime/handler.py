@@ -51,7 +51,7 @@ from mobe.core.edge.adapters.platform.lark.runtime.statuses import (
     _Authority,
     _ProjectionStore,
     _build_statuses,
-    _start_in_flight,
+    _worker_not_yet_seen,
 )
 from mobe.core.edge.adapters.platform.lark.worker.process import (
     ONLINE,
@@ -247,7 +247,7 @@ class _AdapterHandler:
             and result.name in self._transitions
             and result.observation is not None
             and result.observation.attempt_token is None
-            and _start_in_flight(self._observations.get(result.name))
+            and _worker_not_yet_seen(self._observations.get(result.name))
         )
 
     def _next_version(self, name: str) -> int:
