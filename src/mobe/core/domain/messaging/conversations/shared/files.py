@@ -63,6 +63,11 @@ class ConversationFiles:
         name = event.node.path.removeprefix(f"{ROOT}/").removesuffix(SUFFIX)
         self._changed(name, event.entries)
 
+    def authority(self) -> str:
+        """The local author, under whom the records of today are filed too."""
+
+        return self._placement.authority()
+
     def names(self) -> list[str]:
         """Every conversation that has a file here."""
 

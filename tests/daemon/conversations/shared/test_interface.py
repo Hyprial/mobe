@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import sqlite3
 
 import pytest
 
@@ -15,6 +16,10 @@ from mobe.core.domain.messaging.conversations.interface import (
     Unavailable,
     Unknown,
 )
+from mobe.core.domain.messaging.conversations.keys import direct_key
+from mobe.core.domain.messaging.conversations.read import row_conversation
+from mobe.core.domain.messaging.conversations.record.contracts import conversation_cell_id
+from mobe.core.domain.messaging.conversations.shared.index import ArrivalIndex
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 from tests.daemon.conversations.shared.shared_support import ANN, BOB, GROUP, HELPER, Device, texts
 
@@ -236,6 +241,60 @@ def test_a_message_the_reader_replied_to_is_handled(device) -> None:
     assert texts(device.talk.updates(HELPER)) == ["one", "two", "three"]
     device.talk.send(HELPER, ANN, "done with one", operation="1", reply_to=first.id)
     assert texts(device.talk.updates(HELPER)) == ["two", "three"]
+
+
+def old_id(sender: str, recipient: str, conversation: str) -> str:
+    """The ``c.`` id the page derives for a private conversation on this device."""
+
+    thread, _ = row_conversation(sender, recipient, None, direct_key)
+    return conversation_cell_id("user:home", thread, conversation)
+
+
+@pytest.mark.parametrize("other", [BOB, HELPER])
+def test_an_old_id_names_the_conversation_also_after_a_restart(device, other) -> None:
+    sent = device.talk.send(ANN, other, "hello", operation="1")
+    old = old_id(ANN, other, sent.conversation)
+    assert old == old_id(other, ANN, sent.conversation)
+    assert texts(device.talk.history(other, old)) == ["hello"]
+    device.restart()
+    assert texts(device.talk.history(ANN, old)) == ["hello"]
+    assert device.talk.send(ANN, old, "more", operation="2").conversation == sent.conversation
+    assert [message.to for message in device.talk.history(ANN, old)] == [other, other]
+    assert texts(device.talk.updates(other, old)) == ["hello", "more"]
+
+
+def test_an_old_id_works_for_a_file_without_its_row(device) -> None:
+    sent = device.talk.send(ANN, BOB, "from before", operation="1")
+    device._close()
+    with sqlite3.connect(device.path / "mac.sqlite3") as database:
+        assert database.execute("DELETE FROM old_ids").rowcount == 1
+    database.close()
+    device._start()
+    assert texts(device.talk.history(BOB, old_id(ANN, BOB, sent.conversation))) == ["from before"]
+
+
+def test_an_old_id_is_no_way_in_and_its_origin_stays_out_of_errors(device) -> None:
+    sent = device.talk.send(ANN, BOB, "private", operation="1")
+    old = old_id(ANN, BOB, sent.conversation)
+    unknown = old_id(ANN, HELPER, sent.conversation)
+    for person, name, failure in ((HELPER, old, NotAllowed), (ANN, unknown, NotFound)):
+        with pytest.raises(failure) as refused:
+            device.talk.history(person, name)
+        assert "user:home" not in str(refused.value) and name not in str(refused.value)
+
+
+def test_a_missed_old_id_does_not_undo_a_saved_message(device, monkeypatch) -> None:
+    told: list[str] = []
+    device.talk.watch(told.append)
+
+    def fail(*arguments) -> None:
+        raise sqlite3.OperationalError("disk is full")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(ArrivalIndex, "link", fail)
+        sent = device.talk.send(ANN, BOB, "hello", operation="1")
+        assert (sent.state, set(told)) == ("saved", {sent.conversation})
+    assert texts(device.talk.history(BOB, old_id(ANN, BOB, sent.conversation))) == ["hello"]
 
 
 def test_entries_of_a_later_version_are_kept_and_shown_as_unknown(device) -> None:

@@ -53,7 +53,7 @@ def test_two_people_talk_through_send_and_history(booted) -> None:
     again = say(booted, FRIEND, "hello", "k1")
     assert first["messageId"] == again["messageId"]
     second = say(booted, FRIEND, "more", "k2", replyTo=first["messageId"])
-    booted.app._conversation_files.conversations.send(
+    booted.app._conversation_files.send(
         FRIEND, BOUND_TARGET, "their answer", operation="theirs", reply_to=second["messageId"])
     document = cell(booted, first, BOUND_TARGET, FRIEND)
     page = handle(booted, "conversations.history", BOUND_TARGET, conversationId=document)
@@ -71,6 +71,27 @@ def test_two_people_talk_through_send_and_history(booted) -> None:
                    cursor=tail["headCursor"])
     assert [entry["message"] for entry in newer["entries"]] == ["last"]
     assert booted.app._inbox.outbox_items() == ()
+
+
+def test_history_of_a_quiet_conversation_after_a_restart(booted) -> None:
+    from mobe.core.app.composition.conversations.wiring import _open_conversation_files
+
+    app = booted.app
+    document = cell(booted, say(booted, FRIEND, "long ago", "k1"), BOUND_TARGET, FRIEND)
+    app._close_conversation_files()
+    _open_conversation_files(app, app._conversation_placement, booted.clock.ms)
+    page = handle(booted, "conversations.history", BOUND_TARGET, conversationId=document)
+    assert [entry["message"] for entry in page["entries"]] == ["long ago"]
+
+
+def test_history_keeps_its_answers_for_strangers_and_unknown_ids(booted) -> None:
+    alpha = booted.address("alpha")
+    sent = say(booted, FRIEND, "private", "k1")
+    with pytest.raises(DaemonRequestError) as refused:
+        handle(booted, "conversations.history", "alpha", conversationId=cell(booted, sent, BOUND_TARGET, FRIEND))
+    assert refused.value.code == "CONVERSATION_NOT_MEMBER"
+    unknown = cell(booted, sent, BOUND_TARGET, alpha)
+    assert shared_files.history_from_file(booted.app, {}, BOUND_TARGET, unknown) is None
 
 
 def test_a_key_used_for_other_content_is_refused(booted) -> None:

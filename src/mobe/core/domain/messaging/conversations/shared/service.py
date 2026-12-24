@@ -17,6 +17,12 @@
 #   them then.
 # - An Agent address names a device.  Only the reader at that address has the
 #   message to handle; the same Agent elsewhere just stores the conversation.
+# - Transitional: a conversation may also be named by its old ``c.`` id, which
+#   the page still uses.  Only this device can derive it (its authority is part
+#   of it), so the arrival index keeps old id -> shared ID for the two ends of
+#   every private message; a missing row is added when the file is compared.
+#   ``_shared_id``, ``_link`` and ``old_ids`` go away once the page uses the
+#   shared ID.  Neither the authority nor an old id is put into an error.
 # - No lock is held while the store writes: its notifications come back on
 #   another thread before the write returns.
 """The conversation interface: nine verbs over conversation files."""
@@ -37,7 +43,13 @@ from mobe.core.domain.messaging.conversations.ids import (
     default_conversation_id,
     endpoint_key,
 )
+from mobe.core.domain.messaging.conversations.keys import direct_key
 from mobe.core.domain.messaging.conversations.record.blocks import ENTRY_MAX_BYTES
+from mobe.core.domain.messaging.conversations.record.contracts import (
+    RecordUnavailable,
+    conversation_attribution,
+    conversation_cell_id,
+)
 from mobe.core.domain.messaging.conversations.shared import entries as stored
 from mobe.core.domain.messaging.conversations.shared.entries import Edit, Entry, Message, Unknown
 from mobe.core.domain.messaging.conversations.shared.failures import (
@@ -53,6 +65,7 @@ from mobe.kernel import is_group_id_segment, parse_agent_uri, parse_user_uri
 
 PAGE_MAX = 500
 _CHUNK = 200
+_OLD_PREFIX = "c."
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +125,7 @@ class Conversations:
         self._changes: dict[str, int] = {}
         self._compared: dict[str, int] = {}
         self._ends: dict[str, frozenset[str]] = {}
+        self._links: set[tuple[str, str, str]] = set()
         self._watches: dict[Watch, Callable[[str], None]] = {}
 
     def send(
@@ -275,11 +289,38 @@ class Conversations:
             return to
         if _is_address(to):
             return default_conversation_id(endpoint_key(caller), endpoint_key(to))
+        if to.startswith(_OLD_PREFIX):
+            to = self._shared_id(to)
         if not to.startswith(DEFAULT_CONVERSATION_PREFIX) or not self._members(to):
             raise NotFound("no such conversation")
         if endpoint_key(caller) not in self._members(to):
             raise NotAllowed("not a member of this conversation")
         return to
+
+    def _shared_id(self, old: str) -> str:
+        """The conversation an old ``c.`` id stands for."""
+
+        if (name := self._index.linked(old)) is None:
+            for each in self._files.names():
+                self._compare(each)
+            name = self._index.linked(old)
+        if name is None:
+            raise NotFound("no such conversation")
+        return name
+
+    def _link(self, name: str, ends: Iterable[tuple[str, str | None]]) -> None:
+        """Keep the old ``c.`` id of each pair of ends; a failure is made up at the next comparison."""
+
+        try:
+            for author, peer in dict.fromkeys(ends):
+                if peer is None or (name, author, peer) in self._links or not _is_pair(name, author, peer):
+                    continue
+                key = direct_key(author, peer)
+                if thread := conversation_attribution(None if key is None else key.id, author, peer):
+                    self._index.link(conversation_cell_id(self._files.authority(), thread, name), name)
+                self._links.add((name, author, peer))
+        except (OSError, sqlite3.Error, RecordUnavailable, StorageError):
+            self._stale(name)
 
     def _members(self, name: str) -> frozenset[str]:
         """The two ends of a private conversation; its ID proves them."""
@@ -292,7 +333,7 @@ class Conversations:
         return self._ends.get(name, frozenset())
 
     def _other_end(self, sender: str, to: str, name: str) -> str:
-        if to != name:
+        if _is_address(to):
             return to
         for author, peer in self._index.ends(name):
             if _is_pair(name, author, peer):
@@ -454,6 +495,7 @@ class Conversations:
         missing = self._index.missing(name, keys)
         if missing:
             self._index.add(name, self._entries(name, missing).values())
+        self._link(name, self._index.ends(name))
         if keys:
             self._compared[name] = change
         if missing:
@@ -463,11 +505,13 @@ class Conversations:
     def _arrived(self, name: str, values: Mapping[str, str]) -> bool:
         """Record saved entries; when that fails the next comparison does it."""
 
+        entries = [stored.decode(key, raw) for key, raw in values.items()]
         try:
-            self._index.add(name, [stored.decode(key, raw) for key, raw in values.items()])
+            self._index.add(name, entries)
         except sqlite3.Error:
             self._stale(name)
             return False
+        self._link(name, [(entry.by, entry.fields.get("to")) for entry in entries if entry.kind == stored.MESSAGE])
         return True
 
     def _stale(self, name: str) -> None:

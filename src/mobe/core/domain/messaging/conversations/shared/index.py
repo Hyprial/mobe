@@ -48,6 +48,7 @@ CREATE INDEX IF NOT EXISTS entries_time ON entries(file, at, key);
 CREATE INDEX IF NOT EXISTS entries_target ON entries(file, target) WHERE target IS NOT NULL;
 CREATE TABLE IF NOT EXISTS positions (
     reader TEXT NOT NULL, file TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (reader, file));
+CREATE TABLE IF NOT EXISTS old_ids (old TEXT PRIMARY KEY, file TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, content TEXT NOT NULL);
 """
 _OVERLAY = "({})".format(", ".join(f"'{kind}'" for kind in OVERLAYS))
@@ -117,6 +118,18 @@ class ArrivalIndex:
         return self._rows(
             "SELECT DISTINCT author, peer FROM entries WHERE file = ? AND peer IS NOT NULL", (file,)
         )
+
+    def link(self, old: str, file: str) -> None:
+        """Remember the file an old ``c.`` id stands for."""
+
+        with self._transaction() as db:
+            db.execute("INSERT OR IGNORE INTO old_ids VALUES (?, ?)", (old, file))
+
+    def linked(self, old: str) -> str | None:
+        """The file an old ``c.`` id stands for, or None."""
+
+        found = self._rows("SELECT file FROM old_ids WHERE old = ?", (old,))
+        return found[0][0] if found else None
 
     def locate(self, key: str) -> str | None:
         """The file an entry is in, or None."""

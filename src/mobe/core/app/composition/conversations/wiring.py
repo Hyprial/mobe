@@ -226,13 +226,11 @@ def compose_conversation_recorder(
 def _open_conversation_files(
     app: Any, placement: OwnerHomePlacement, clock_ms: Callable[[], int] | None
 ) -> None:
-    from mobe.core.app.application.messaging.inbox_surface.shared_files import ConversationFilesSwitch
     from mobe.core.domain.messaging.conversations.interface import open_conversations
 
-    conversations, app._close_conversation_files = open_conversations(
+    app._conversation_files, app._close_conversation_files = open_conversations(
         placement, Path(app.state_dir) / ARRIVALS_DATABASE, device=app.node_id, clock_ms=clock_ms,
     )
-    app._conversation_files = ConversationFilesSwitch(conversations)
 
 
 def close_conversation_recorder(app: Any) -> None:

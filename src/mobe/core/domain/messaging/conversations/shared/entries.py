@@ -2,8 +2,8 @@
 # - One key per entry.  A message, an edit and a recall are never overwritten
 #   and no key is ever deleted.  A mark has one key per person, message and
 #   label and is the only entry whose value its writer replaces.
-# - A key is derived from the author and the operation ID, so a repeated call
-#   finds its own entry again instead of adding a second one.
+# - A key is derived from author, writing device and operation ID, so a repeated
+#   call finds its own entry again instead of adding a second one.
 # - ``at`` is the sender's clock in milliseconds.  It orders the history, never
 #   what is new on this device (``index``).
 # - An entry this version cannot read is ``Unknown``: it is shown as such and
