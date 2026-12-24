@@ -1,36 +1,16 @@
+# Temporary on test/relay-wheel: Linux x86_64 wheel of 3f42d918d7 for a relay test. No secrets, nothing is published.
 name: wheel-build
 
 on:
-  pull_request:
-    branches: [dev]
-    paths:
-      - uv.lock
-      - pyproject.toml
-      - src/mobe/gui_build_hook.py
-      - src/mobe/cli/packaging/locked_dependencies.py
-      - scripts/build/locked_dependencies.py
-      - .github/workflows/wheel-build.yml
-      - .github/workflows/wheel-release.yml
-      - scripts/build/build-wheel.sh
-      - scripts/build/wheel-manylinux.sh
-      - scripts/build/wheel-manylinux.Dockerfile
-  workflow_call:
-    inputs:
-      source_sha:
-        type: string
-        required: true
-      track:
-        type: string
-        required: true
-      expected_version:
-        type: string
-        required: true
+  push:
+    branches:
+      - test/relay-wheel
 
 permissions:
   contents: read
 
 env:
-  SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
+  SOURCE_SHA: 3f42d918d707e1e29f1a55b37138cf8a72b9ed4d
   MOBE_RELEASE_TRACK: ${{ inputs.track || 'internal' }}
   UV_VERSION: "0.11.7"
   RUSTUP_TOOLCHAIN: "1.93.1"
@@ -43,17 +23,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {runner: macos-15, target: darwin/arm64, slug: darwin-arm64}
-          - {runner: macos-15-intel, target: darwin/amd64, slug: darwin-amd64}
-          - {runner: windows-2025, target: windows/amd64, slug: windows-amd64}
           - runner: ubuntu-24.04
             target: linux/amd64
             slug: linux-amd64
             image: quay.io/pypa/manylinux2014_x86_64@sha256:8519110f0fe4b92533ca2a75f9207491ca15cca74a26937de3e21897d9f5f7ab
-          - runner: ubuntu-24.04-arm
-            target: linux/arm64
-            slug: linux-arm64
-            image: quay.io/pypa/manylinux2014_aarch64@sha256:54f092237039c3772945045afc19e9ff6786bf1eb4590b1b754c240506c6c23e
     defaults:
       run:
         shell: bash
@@ -129,8 +102,7 @@ jobs:
           "$venv_python" -I "$source_root/scripts/build/locked_dependencies.py" wheels wheels --source-sha "$SOURCE_SHA"
           "$venv_python" -I "$source_root/scripts/build/locked_dependencies.py" installed
           MOBE_HOME="$RUNNER_TEMP/smoke-home" MOBE_NETWORK_ISOLATED=1 "$bin/mobe" version --json
-      - if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: wheel-part-${{ matrix.slug }}
           overwrite: true
