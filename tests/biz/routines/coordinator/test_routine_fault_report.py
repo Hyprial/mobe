@@ -1,7 +1,8 @@
 """A routine that cannot be restored at startup tells its escalation recipient why.
 
 The report uses the routine's own durable alarm queue: a sender that is not
-ready yet is retried, and the original error text reaches the reader.
+ready yet is retried, and the original error text reaches the reader.  A
+report is not awaited; ``pause`` runs behind it in the same queue.
 """
 
 from __future__ import annotations
@@ -65,7 +66,8 @@ def test_an_unknown_routine_reports_nothing(tmp_path: Path) -> None:
     service, calls = _service(tmp_path, Clock(), [])
     try:
         assert service.report_fault(name="gone", code="X", detail="y")
-        assert service.status(name="nightly")["enabled"] is True
+        service.pause(name="nightly")
+        assert _attempts(tmp_path) == []
         assert calls == []
     finally:
         service.close()
@@ -113,7 +115,7 @@ def test_restarts_do_not_pile_up_undelivered_reports(tmp_path: Path) -> None:
     service, _calls = _service(tmp_path, clock, ["failed"] * 50, add=False)
     try:
         service.report_fault(name="nightly", code="X", detail="second start")
-        assert service.status(name="nightly")["enabled"] is True
+        service.pause(name="nightly")
         assert len(_attempts(tmp_path)) == 1
     finally:
         service.close()
