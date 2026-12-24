@@ -10,7 +10,9 @@ verified them.  ``next_numbers`` gives ``join`` and ``n`` of the row that follow
 winning row; its cases are in ``next.json`` beside the shared rows.
 
 ``sign_change`` and ``verify_changes`` are for the declaration with which an old
-signing key confirms the next one; their cases are in ``signer-changes.json``.
+signing key confirms the next one; their cases are in ``signer-changes.json``.  R2 does
+not call them: there a changed key always needs a new pinning.  They are kept for R2c,
+which accepts another managing device with the same declaration.
 
 The raw bytes of a row are what is signed, stored and passed on.  Encode a row
 once, when it is signed, and never again.

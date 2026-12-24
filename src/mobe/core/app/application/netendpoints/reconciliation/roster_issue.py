@@ -10,16 +10,21 @@
 #   and keys, and rises to a further removal but never falls back by itself.
 # - A removed device becomes active again only with an invitation that no earlier
 #   row used. The list has no invitation, so ``signed-roster.json`` keeps for each
-#   device the last invitation and the ``join`` of its row. It is written before
-#   the rows are handed over: when that fails, the row still has a lower ``join``
-#   and the invitation counts as unused. Without a record nothing is admitted.
+#   device the last invitation and the ``join`` that belongs to it. The invitation
+#   is unused while the row has a lower ``join``. The record is written before the
+#   rows are handed over, so a failed hand-over does not use the invitation up.
+# - A lost record admits nothing: the invitation found then counts as used, and the
+#   next one admits. A record that cannot be read stops the signing.
+# - A lost list starts again at 1, and higher rows come back from other devices. The
+#   record keeps its ``join``, so a device whose old removed row comes back rises
+#   to that ``join`` again, one step per cycle, without another invitation.
 # - A row made with an earlier signing key is made again. All of them go in one
-#   request (at most 1 MiB, ``_ROW_BYTES`` is a row's part besides ``raw``), because
-#   the sidecar drops the ones that are missing. After a new
-#   pinning the sidecar trusts no key, so the key is handed over even without a
-#   changed row. While the list
-#   still trusts another key, this device signs nothing: the earlier private key is
-#   gone when a new one is made, so the managing device has to be pinned again.
+#   request, because the sidecar drops the ones that are missing. Known limit: a
+#   list above one request (1 MiB, about 800 to 1200 rows) cannot change its key.
+#   After a new pinning the sidecar trusts no key, so the key is handed over even
+#   without a changed row.
+# - While the list trusts another key, this device signs nothing: the earlier
+#   private key is gone when a new one is made. R2 always needs a new pinning then.
 # - AUTHORITY_REQUIRED means that this network does not use the list. It is asked
 #   again only after its device table changes.
 # - No login credential is read here (rule T11); the private key stays with ``sign``.
@@ -82,9 +87,16 @@ def plan(
             state = _MEMBER_REMOVED
         else:
             state = _ACTIVE if live else _DEVICE_REMOVED
+        reached = old["join"] if old else 0
         known = record.get(name)
-        used = known is None or (known[0] == device.admission and old is not None and old["join"] >= known[1])
-        fresh = old is not None and state == _ACTIVE and device.admission is not None and not used
+        if known is None:
+            record[name] = [device.admission, max(1, reached)]
+        elif device.admission not in (None, known[0]):
+            record[name] = [device.admission, max(reached, known[1]) + 1]
+        fresh = (
+            old is not None and state == _ACTIVE and device.admission is not None
+            and reached < record[name][1]
+        )
         if fresh and device.row.org not in content.read:
             waiting.append(name)
             continue
@@ -93,12 +105,8 @@ def plan(
         elif old is not None and _RANK(old["state"]) > _RANK(state):
             if state == _ACTIVE:
                 waiting.append(name)
-                if known is None:
-                    continue
             state = old["state"]
         after[name] = _content(device, content, old, state)
-        if fresh or known is None or old is None:
-            record[name] = [device.admission if live else None, (old["join"] if old else 1) + fresh]
     here = {row["uid"] for row in after.values() if row["state"] == _ACTIVE}
     gone = {row["uid"] for row in after.values() if row["state"] == _MEMBER_REMOVED} - here - {None}
     changed = []
@@ -112,6 +120,18 @@ def plan(
         join, n = signed_roster.next_numbers(old, row["state"], admit=name in admitted)
         changed.append(row | {"join": join, "n": n})
     return changed, record, waiting
+
+
+def _invitations(path: Path) -> dict[str, Invitations]:
+    """Read the record; a missing file is empty and anything else that is not a record is refused."""
+    if not path.exists():
+        return {}
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    for devices in stored.values():
+        for invitation, join in devices.values():
+            if not (invitation is None or isinstance(invitation, str)) or type(join) is not int or join < 1:
+                raise ValueError("the invitation record is not valid")
+    return stored
 
 
 class SignedRosters:
@@ -172,7 +192,7 @@ class SignedRosters:
             self._report("signing_key_changed", root, "authority-repin is needed")
             return
         path = Path(self._app.mobe_home) / "state" / "org" / "signed-roster.json"
-        stored = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        stored = _invitations(path)
         rows = {row["device"]: row for row in map(signed_roster.read_row, raws)}
         changed, record, waiting = plan(org_roster_devices(self._app, root), rows, stored.get(root, {}), signer)
         if waiting:

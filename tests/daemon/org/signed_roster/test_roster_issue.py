@@ -173,6 +173,70 @@ def test_without_an_invitation_record_a_removed_device_stays_removed(network):
     assert numbers(network.pass_with(device("a", invite=None), device("b", invite="i-3"))["b"]) == (ACTIVE, 2, 3)
 
 
+def test_after_a_lost_record_the_next_invitation_admits_without_another_removal(network):
+    network.pass_with(device("b"))
+    network.pass_with(gone("b"))
+    network.record.unlink()
+    for _ in range(2):
+        assert network.pass_with(device("b", invite="i-2")) == {}
+    assert network.log[-1] == ("org.signed_roster.not_admitted", {"tailnetId": ROOT, "cause": ("b",)})
+    assert numbers(network.pass_with(device("b", invite="i-3"))["b"]) == (ACTIVE, 2, 3)
+    assert network.pass_with(device("b", invite="i-3")) == {}
+
+
+def test_a_lost_list_that_comes_back_keeps_every_removal(network):
+    network.pass_with(device("b"), device("c"), device("d"), device("e", "u.eve"))
+    network.pass_with(device("b"), gone("c"), gone("d"), device("e", "u.eve", seat="none"))
+    now = (device("b"), gone("c"), device("d", invite="i-2"), device("e", "u.eve"))
+    network.pass_with(*now)
+    before = network.sidecar.read()
+    assert {name: numbers(row) for name, row in before.items()} == {
+        "b": (ACTIVE, 1, 1), "c": (DEVICE_REMOVED, 1, 2), "d": (ACTIVE, 2, 3), "e": (MEMBER_REMOVED, 1, 2),
+    }
+    kept = network.sidecar.lose()
+    assert {row["n"] for row in network.pass_with(*now).values()} == {1}
+    network.sidecar.receive(kept)
+    for _ in range(3):
+        assert network.pass_with(*now) == {}
+    after = network.sidecar.read()
+    assert {name: numbers(row) for name, row in after.items()} == {name: numbers(row) for name, row in before.items()}
+
+
+def test_after_a_lost_list_an_old_removed_row_does_not_shut_out_a_readmitted_device(network):
+    network.pass_with(device("b"), device("c"))
+    network.pass_with(gone("b"), gone("c"))
+    old = dict(network.sidecar.rows)
+    network.pass_with(device("b", invite="i-2"), gone("c"))
+    network.sidecar.lose()
+    now = (device("b", invite="i-2"), device("c", invite="i-9"))
+    network.pass_with(*now)
+    network.sidecar.receive(old)
+    assert {row["state"] for row in network.sidecar.read().values()} == {DEVICE_REMOVED}
+    back = network.pass_with(*now)
+    assert {name: numbers(row) for name, row in back.items()} == dict.fromkeys("bc", (ACTIVE, 2, 3))
+    network.sidecar.receive(old)
+    assert network.pass_with(*now) == {}
+
+
+@pytest.mark.parametrize("damaged", [
+    b"{", b"\xff", b"[]", b'{"group-root": []}', b'{"group-root": {"b": ["i-1"]}}', b'{"group-root": {"b": ["i-1", 0]}}',
+])
+def test_a_damaged_record_stops_the_signing_and_nothing_else(network, damaged):
+    network.pass_with(device("b"), device("c"))
+    network.pass_with(gone("b"), device("c"))
+    network.record.write_bytes(damaged)
+    network.sidecar.memberships.add("group-other")
+    network.tables.append(table("group-other", "member"))
+    puts = len(network.sidecar.puts)
+    for _ in range(3):
+        assert network.pass_with(device("b", invite="i-2"), gone("c")) == {}
+    assert [params["tailnetId"] for params in network.sidecar.puts[puts:]] == ["group-other"]
+    assert [event for event, _ in network.log] == ["org.signed_roster.failed"]
+    assert network.record.read_bytes() == damaged
+    network.record.unlink()
+    assert set(network.pass_with(device("b", invite="i-2"), gone("c"))) == {"c"}
+
+
 def test_the_record_holds_only_the_invitation_and_the_join(network):
     network.pass_with(device("a", invite=None), device("b"))
     assert json.loads(network.record.read_text()) == {ROOT: {"a": [None, 1], "b": ["i-1", 1]}}

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from mobe.core.app.application.netendpoints.reconciliation.roster_issue import SignedRosters
-from mobe.core.domain.cells.kinds.org.signed_roster import sign_row, verify_row
+from mobe.core.domain.cells.kinds.org.signed_roster import STATES, sign_row, verify_row
 from mobe.core.edge.services.forwarding import ForwardingSidecarError
 
 
@@ -22,14 +22,21 @@ def public(label):
 
 
 class RosterSidecar:
-    """One device's stored list. ``failure`` is raised by the next put instead of storing."""
+    """One device's stored list. ``failure`` is raised by the next put instead of storing.
+
+    In the networks of ``memberships`` this device is an ordinary member.
+    """
 
     def __init__(self, org, page=2):
         self.org, self.page = org, page
         self.signer, self.rows, self.calls, self.failure = None, {}, [], None
+        self.memberships = set()
 
     def __call__(self, op, params, *, timeout=None):
         self.calls.append((op, params))
+        if params["tailnetId"] in self.memberships:
+            assert op == "signed-roster-put" and "signer" not in params and params["rows"] == []
+            return {"tailnetId": params["tailnetId"], "digest": "d", "refused": []}
         assert params["tailnetId"] == self.org
         return self.get(params) if op == "signed-roster-get" else self.put(params)
 
@@ -70,6 +77,22 @@ class RosterSidecar:
 
     def repin(self):
         self.signer = None
+
+    def lose(self):
+        """Forget everything and return the rows as another device still holds them."""
+        kept, self.rows, self.signer = self.rows, {}, None
+        return kept
+
+    def receive(self, rows):
+        """Merge rows from another device: ``join``, then the further removal, then ``n``."""
+        for device, item in rows.items():
+            mine = self.rows.get(device)
+            if mine is None or self._place(item[1]) > self._place(mine[1]):
+                self.rows[device] = item
+
+    @staticmethod
+    def _place(row):
+        return row["join"], STATES.index(row["state"]), row["n"]
 
 
 def table(root, role="authority", **fields):
