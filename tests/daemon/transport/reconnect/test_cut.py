@@ -10,9 +10,9 @@ Decision record (file header; no inline comments by repository rule):
 - The sessions use a lease of two seconds. The cut lasts the lease, one
   keep-alive interval (a quarter of the lease) and a margin.
 - The lease is measured from the last byte the relay forwarded, not from the
-  cut, and with no timing margin: each session closes its side no earlier than
-  one lease after the last byte it received, and the relay's write guard makes
-  the last forwarded byte the last byte either session could have received.
+  cut, and with no timing margin: the relay stamps that byte before writing
+  it, so no byte a session received is newer than the stamp, and each session
+  closes its side no earlier than one lease after the last byte it received.
   How long the cut itself lasted is asserted separately.
 - The output is the evidence that the cut happened, in this order:
   1. before the cut, the relay carried bytes in both directions and every

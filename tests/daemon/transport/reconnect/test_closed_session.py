@@ -58,18 +58,25 @@ Decision record (file header; no inline comments by repository rule):
   ``LivelinessDirectory`` must forget a peer that dropped its token during the
   outage. No stand-in session and no port-stealing race: the failing bind is a
   real operating-system error, identical on both implementations.
-- That redial test watches two peers, one that stays and one that leaves. The
-  departing peer dials the transport's own unix listen endpoint, so both are
-  direct peers of the transport rather than neighbours through a third
-  session. Both are seen online before the fault, and the redial asks for a
-  connect target that differs from the old one. The failure message must carry the bind error
-  of the requested open and of the fallback open, and the recovered session
-  must hold the restored (old) configuration. After the background recovery
-  the test waits for the transport's callbacks to be current, then requires
-  the staying peer to be online, in the projection and answering a liveliness
-  query, and the departed peer to be absent from all three; both are checked
-  again after more traffic. Without the staying peer the departed peer's
-  absence would also hold for an empty directory.
+- That redial test watches three peers: one the transport dials (staying), and
+  two that dial the transport's own unix listen endpoint, of which one leaves
+  (departed) and one stays (inbound). All three are direct peers of the
+  transport rather than neighbours through a third session, and all three are
+  seen online before the fault. The redial asks for a connect target that
+  differs from the old one. The failure message must carry the bind error of
+  the requested open and of the fallback open, and the recovered session must
+  hold the restored (old) configuration. The departing peer closes before the
+  socket directory is recreated.
+- After the background recovery the order of the assertions matters. First a
+  living peer that dials the transport must be online, in the projection and
+  answering a liveliness query, waited for with a deadline: only then is the
+  inbound side live, so an absence on that same link means something. Then the
+  staying peer on the dialled link gets the same three assertions. Only then
+  must the departed peer be absent from all three, and "never present" is
+  polled for a fixed window of two maximum redial periods
+  (``2 * CONNECT_RETRY_MAX_MS``), one sighting failing the test, with both
+  living peers required to stay present through the window. A first true poll
+  alone would pass before a living peer had time to redial.
 - The unix socket path is kept short (a socket path is limited to about 108
   bytes), and the test is skipped on Windows, where a unix socket listen
   endpoint does not exist.
@@ -96,9 +103,9 @@ from mobe.core.edge.adapters.transport.transport import LivelinessDirectory
 from mobe.core.edge.adapters.transport.transport.session_recovery import session_closed
 from mobe.core.runtime.ports import KeySpace
 
-from .conftest import open_session
+from .conftest import CONNECT_RETRY_MAX_MS, open_session
 from .relay import endpoint, free_port
-from .support import ANSWER_SECONDS, Collector, Pair, closing, unique, unique_name, wait_until
+from .support import ANSWER_SECONDS, POLL_SECONDS, Collector, Pair, closing, unique, unique_name, wait_until
 
 CONCURRENT = 8
 HOOK_SECONDS = 5.0
@@ -344,7 +351,8 @@ def test_a_redial_that_fails_on_both_configurations_recovers_and_forgets_a_depar
         listen = (f"unixsock-stream/{socket_file}",)
         old_target = free_port()
         new_target = free_port()
-        assert new_target != old_target, "the redial must ask for another target"
+        while new_target == old_target:
+            new_target = free_port()
         pair = cleanup.enter_context(
             closing(Pair(impl, dial=endpoint(old_target), target=old_target, listen=listen))
         )
@@ -373,10 +381,29 @@ def test_a_redial_that_fails_on_both_configurations_recovers_and_forgets_a_depar
 
         cleanup.callback(close_departed_token)
         cleanup.enter_context(closing(pair.peer.declare_liveliness(staying_key)))
+        inbound = cleanup.enter_context(closing(open_session(impl, connect=listen)))
+        inbound_actor = unique_name("inbound")
+        inbound_key = pair.keys.actor_liveliness(inbound_actor)
+        cleanup.enter_context(closing(inbound.declare_liveliness(inbound_key)))
+
+        def present(actor: str, key: str) -> bool:
+            return (
+                directory.actor_online(actor)
+                and actor in directory.presence_projection().actors
+                and [sample.key for sample in pair.transport.get_liveliness(key, timeout=ANSWER_SECONDS)]
+                == [key]
+            )
+
+        def absent(actor: str, key: str) -> bool:
+            return (
+                not directory.actor_online(actor)
+                and actor not in directory.presence_projection().actors
+                and pair.transport.get_liveliness(key, timeout=ANSWER_SECONDS) == []
+            )
 
         assert all(pair.every_proof("before the redial")), "the pair does not work before the redial"
         assert socket_file.exists(), "the transport is not listening on its unix socket"
-        for stage, actor in (("staying", staying), ("departed", departed)):
+        for stage, actor in (("staying", staying), ("departed", departed), ("inbound", inbound_actor)):
             assert pair.proof(
                 f"before the redial: the directory sees the {stage} peer online",
                 lambda actor=actor: directory.actor_online(actor),
@@ -410,7 +437,7 @@ def test_a_redial_that_fails_on_both_configurations_recovers_and_forgets_a_depar
 
         close_departing()
         print("  the departing peer closed its session during the outage", flush=True)
-        socket_dir.mkdir()
+        socket_dir.mkdir(mode=0o700)
         print("  the listen socket's parent directory exists again", flush=True)
 
         def recovered() -> bool:
@@ -440,6 +467,14 @@ def test_a_redial_that_fails_on_both_configurations_recovers_and_forgets_a_depar
         assert all(pair.every_proof("after the recovery")), "a declaration does not work after the recovery"
 
         assert pair.proof(
+            "after the recovery: a living peer that dials the transport is online, projected and answering",
+            lambda: present(inbound_actor, inbound_key),
+        ), (
+            "the inbound peer never became visible again, so the inbound side is not live; "
+            "an absent peer on that same link would prove nothing"
+        )
+
+        assert pair.proof(
             "after the recovery: the staying peer is online in the directory",
             lambda: directory.actor_online(staying),
         ), "the peer that stayed is not online after the recovery"
@@ -448,20 +483,28 @@ def test_a_redial_that_fails_on_both_configurations_recovers_and_forgets_a_depar
             staying_key
         ], "the staying peer does not answer a liveliness query"
 
-        def departed_offline() -> bool:
-            return (
-                not directory.actor_online(departed)
-                and departed not in directory.presence_projection().actors
-                and pair.transport.get_liveliness(departed_key, timeout=ANSWER_SECONDS) == []
-            )
+        assert pair.proof(
+            "after the recovery: the departed peer is absent everywhere",
+            lambda: absent(departed, departed_key),
+        ), "a peer that left during the outage is still present after the recovery"
 
-        assert pair.proof("after the recovery: the departed peer is absent everywhere", departed_offline), (
-            "a peer that left during the outage is still present after the recovery"
+        window = 2 * CONNECT_RETRY_MAX_MS / 1000
+        deadline = time.monotonic() + window
+        seen_again = False
+        while time.monotonic() < deadline and not seen_again:
+            seen_again = not absent(departed, departed_key)
+            if not seen_again:
+                time.sleep(POLL_SECONDS)
+        print(
+            f"  the departed peer was watched for {window:.2f}s, two maximum redial periods of "
+            f"{CONNECT_RETRY_MAX_MS} ms, while the inbound and staying peers were present",
+            flush=True,
         )
+        assert not seen_again, "a peer that left during the outage is still present after the recovery"
+        assert present(inbound_actor, inbound_key), "the inbound peer went away during the watch"
+        assert present(staying, staying_key), "the staying peer went away during the watch"
         assert all(pair.messages_both_ways("after the recovery")), "messages do not flow after the recovery"
-        assert departed_offline(), "the departed peer came back while other traffic flowed"
-        assert directory.actor_online(staying), "the staying peer went offline while traffic flowed"
-        assert [sample.key for sample in pair.transport.get_liveliness(staying_key, timeout=ANSWER_SECONDS)] == [
-            staying_key
-        ], "the staying peer stopped answering liveliness queries"
+        assert absent(departed, departed_key), "the departed peer came back while other traffic flowed"
+        assert present(staying, staying_key), "the staying peer went away while traffic flowed"
+        assert present(inbound_actor, inbound_key), "the inbound peer went away while traffic flowed"
         print(f"  the directory at the end: {directory.presence_projection().actors}", flush=True)

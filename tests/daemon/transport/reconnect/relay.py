@@ -22,13 +22,16 @@ Decision record (file header; no inline comments by repository rule):
   releases it for someone else to take.
 - One write guard covers the forwarding check, the write, the byte counter and
   the time of the last forwarded byte, and also the cut's flag, timestamp and
-  snapshot. No chunk is half forwarded across a cut, so the last forwarded byte
-  is really the last byte either session received before the cut. Each session
-  closes its side no earlier than one lease after the last byte it received, so
-  ``idle_at_close`` (the close of the last open connection minus the last
-  forwarded byte) is at least the lease, with no timing margin.
-- Every thread and every accepted socket is registered, and ``close`` cuts,
-  shuts the sockets down and joins the threads, so nothing outlives the test.
+  snapshot. No chunk is half forwarded across a cut. The stamp is taken BEFORE
+  the write, so a byte a session received can never be newer than the stamp:
+  each session closes its side no earlier than one lease after the last byte
+  it received, so ``idle_at_close`` (the close of the last open connection
+  minus the last forwarded byte) is at least the lease, by construction and
+  with no timing margin.
+- Every accepted socket is registered before anything else can raise, and one
+  failed upstream connect only drops that one connection: the accept loop
+  keeps accepting. Every thread is registered, and ``close`` cuts, shuts the
+  sockets down and joins the threads, so nothing outlives the test.
 - Every wait in this module has a deadline.
 """
 
@@ -187,16 +190,18 @@ class Relay:
             if not self._forwarding.is_set():
                 dialed.close()
                 return
+            with self._guard:
+                self._streams.append(dialed)
             try:
                 upstream = socket.create_connection(self._target, timeout=JOIN_SECONDS)
             except OSError:
                 dialed.close()
-                return
+                continue
+            with self._guard:
+                self._streams.append(upstream)
             upstream.settimeout(None)
             dialed.settimeout(None)
             self._add(connections=1, open=1)
-            with self._guard:
-                self._streams.extend([dialed, upstream])
             bridge = threading.Thread(
                 target=self._bridge,
                 args=(dialed, upstream, epoch),
@@ -254,12 +259,13 @@ class Relay:
                 if not self._forwarding.is_set() or epoch != self._epoch:
                     self._add(discarded=len(data))
                     continue
+                stamp = time.monotonic()
                 try:
                     sink.sendall(data)
                 except OSError:
                     return
                 self._add(**{counter: len(data)})
-                self.last_activity = time.monotonic()
+                self.last_activity = stamp
 
     def seconds_since_cut(self) -> float:
         assert self.cut_at is not None, "the relay was not cut"

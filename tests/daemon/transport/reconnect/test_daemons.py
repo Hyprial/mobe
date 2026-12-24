@@ -40,13 +40,16 @@ Decision record (file header; no inline comments by repository rule):
   other holders over the mesh for the terminal record of one message. That
   answer echoes the asked message id even when nothing was found, so the
   assertion requires a ``fetched`` record for that id whose holder is one of
-  the mesh holders the answer names, with at least one mesh responder. An
-  echoed id alone does not pass.
+  the mesh holders the answer names and is NOT the asking daemon, with at
+  least one mesh responder other than the asking daemon. An echoed id, or a
+  record the asking daemon holds itself, does not pass.
 - Both daemons are stopped at the end and the stop is printed, including the
   runner's full teardown boundary (the daemon lock is free). Cleanup goes
   through an ExitStack, so the daemons, the relay and the temporary root are
-  dealt with however the test ends. If a stop fails, the runner's ``sigterm``
-  fallback is used on that daemon's own recorded pid, the daemon's folder is
+  dealt with however the test ends. If a stop fails, the ``sigterm`` fallback
+  is guarded: it signals only while the daemon's lock is still held and the
+  pid in its state file is the pid recorded right after that daemon's start,
+  and it never signals a daemon that never started. The daemon's folder is
   kept for forensics instead of deleted, and the failure is raised.
 - Linux only: the issue's acceptance asks for one run with two isolated
   daemons on Linux and an honest UNKNOWN for macOS and Windows. Skipping on
@@ -65,6 +68,8 @@ from contextlib import ExitStack
 from pathlib import Path
 
 import pytest
+
+from mobe.kernel import ProcessFileLock
 
 from .conftest import CONNECT_RETRY_INITIAL_MS, CONNECT_RETRY_MAX_MS, LEASE_MS
 from .relay import Relay, endpoint, free_port, nothing_listens
@@ -179,15 +184,17 @@ def delivery_query(daemon: IsolatedDaemon, sender: str, message_id: str) -> None
         if item.get("messageId") == message_id
         and item.get("state") == "fetched"
         and str(item.get("holder")) in holders
+        and str(item.get("holder")) != daemon.node_id
     ]
-    if result.get("ok") is not True or not fetched or not responders:
+    other_responders = responders - {daemon.node_id}
+    if result.get("ok") is not True or not fetched or not other_responders:
         raise AssertionError(
-            f"the delivery-status query did not fetch {message_id} from another holder: "
-            f"{json.dumps(result)[:2000]}"
+            f"the delivery-status query did not fetch {message_id} from a holder other than "
+            f"{daemon.node_id}: {json.dumps(result)[:2000]}"
         )
     print(
         f"  the delivery-status query on {sender} fetched {message_id} from holder "
-        f"{fetched[0].get('holder')}; mesh responders: {sorted(responders)}",
+        f"{fetched[0].get('holder')}; other mesh responders: {sorted(other_responders)}",
         flush=True,
     )
 
@@ -227,6 +234,30 @@ def stop_and_show(daemon: IsolatedDaemon) -> None:
     print(f"  {daemon.node_id}: daemon stopped and its lock is free", flush=True)
 
 
+def guarded_sigterm(daemon: IsolatedDaemon, recorded_pids: dict[str, int]) -> None:
+    """Signal only the process this test started, while it still holds its lock."""
+
+    expected = recorded_pids.get(daemon.node_id)
+    if expected is None:
+        print(f"  {daemon.node_id}: never started, so nothing is signalled", flush=True)
+        return
+    lock = ProcessFileLock(daemon.root / "state" / "daemon.lock")
+    if lock.probe() == "free":
+        print(f"  {daemon.node_id}: its lock is free, so no signal is sent", flush=True)
+        return
+    try:
+        current = daemon_pid(daemon)
+    except (OSError, ValueError, AssertionError) as error:
+        print(f"  {daemon.node_id}: its pid cannot be confirmed ({error}), no signal", flush=True)
+        return
+    if current != expected:
+        print(f"  {daemon.node_id}: pid {current} is not the started pid {expected}, no signal", flush=True)
+        return
+    daemon.sigterm()
+    daemon.wait_stopped(timeout=60.0)
+    print(f"  {daemon.node_id}: stopped through the guarded sigterm fallback", flush=True)
+
+
 def test_two_isolated_daemons_recover_from_a_real_cut_without_a_restart(
     impl: str,
     monkeypatch: pytest.MonkeyPatch,
@@ -237,6 +268,7 @@ def test_two_isolated_daemons_recover_from_a_real_cut_without_a_restart(
     assert executable.exists(), f"this checkout's mobe executable is missing: {executable}"
     monkeypatch.setenv("MOBE_BIN", str(executable))
     stop_failures: list[Exception] = []
+    recorded_pids: dict[str, int] = {}
     keep_root = False
     with ExitStack() as cleanup:
         root = Path(tempfile.mkdtemp(prefix="mobe-reopen-daemons-"))
@@ -263,9 +295,7 @@ def test_two_isolated_daemons_recover_from_a_real_cut_without_a_restart(
                     stop_failures.append(error)
                     print(f"  {daemon.node_id}: stop failed: {error}", flush=True)
                     try:
-                        daemon.sigterm()
-                        daemon.wait_stopped(timeout=60.0)
-                        print(f"  {daemon.node_id}: stopped through the sigterm fallback", flush=True)
+                        guarded_sigterm(daemon, recorded_pids)
                     except Exception as fallback:  # noqa: BLE001 - reported, not hidden
                         print(f"  {daemon.node_id}: the sigterm fallback failed: {fallback}", flush=True)
 
@@ -276,10 +306,12 @@ def test_two_isolated_daemons_recover_from_a_real_cut_without_a_restart(
             flush=True,
         )
         left.start()
+        recorded_pids[left.node_id] = daemon_pid(left)
         right.start()
+        recorded_pids[right.node_id] = daemon_pid(right)
         running_transport(left, impl)
         running_transport(right, impl)
-        pids_before = {daemon.node_id: daemon_pid(daemon) for daemon in (left, right)}
+        pids_before = dict(recorded_pids)
         print(f"  daemon process ids before the cut: {pids_before}", flush=True)
         left_name = label("left-actor")
         right_name = label("right-actor")

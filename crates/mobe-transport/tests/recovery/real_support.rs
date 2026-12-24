@@ -324,7 +324,9 @@ impl Relay {
 
     /// How long after the last byte the relay forwarded the sessions had
     /// closed every connection. The lease runs from the last traffic, not
-    /// from the cut, so this is the duration to compare with it.
+    /// from the cut, so this is the duration to compare with it. The stamp
+    /// is taken before the write, so no received byte is newer than it and
+    /// the comparison holds by construction, without a margin.
     pub fn idle_at_close(&self) -> Option<Duration> {
         let closed = self.closed_at()?;
         let last = *self.counters.last_activity.lock().unwrap();
@@ -396,14 +398,14 @@ impl Relay {
             if !forwarding.load(Ordering::Acquire) {
                 return;
             }
-            let upstream = TcpStream::connect(target).expect("the relay reaches its target");
+            streams.lock().unwrap().push(dialed.try_clone().unwrap());
+            let upstream = match TcpStream::connect(target) {
+                Ok(upstream) => upstream,
+                Err(_) => continue,
+            };
+            streams.lock().unwrap().push(upstream.try_clone().unwrap());
             counters.connections.fetch_add(1, Ordering::Relaxed);
             counters.open.fetch_add(1, Ordering::Relaxed);
-            {
-                let mut kept = streams.lock().unwrap();
-                kept.push(dialed.try_clone().unwrap());
-                kept.push(upstream.try_clone().unwrap());
-            }
             let bridge = thread::Builder::new()
                 .name("test-relay-bridge".to_owned())
                 .spawn({
@@ -492,6 +494,7 @@ impl Relay {
             };
             let _guard = write_guard.lock().unwrap();
             if forwarding.load(Ordering::Acquire) && epoch.load(Ordering::Acquire) == accepted_in {
+                let stamp = Instant::now();
                 if to.write_all(&buffer[..read]).is_err() {
                     return;
                 }
@@ -501,7 +504,7 @@ impl Relay {
                     &counters.bytes_from_listening
                 };
                 forwarded.fetch_add(read as u64, Ordering::Relaxed);
-                *counters.last_activity.lock().unwrap() = Some(Instant::now());
+                *counters.last_activity.lock().unwrap() = Some(stamp);
             } else {
                 counters
                     .bytes_discarded
