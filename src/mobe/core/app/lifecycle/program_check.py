@@ -62,10 +62,14 @@ def row_stands(app, generation: str) -> bool:
     return any(desired_generation(row) == generation for row in app.desired_state.load().harnesses)
 
 
+def _file_name(stored: str) -> str:
+    return re.split(r"[\\/]", stored)[-1]
+
+
 def _own_name(harness: str, stored: str) -> bool:
     """Whether *stored* is the program under its own name, as an update leaves it, and not a wrapper of the user's."""
 
-    return re.split(r"[\\/]", stored)[-1].lower() in (harness, f"{harness}.exe", f"{harness}.cmd")
+    return _file_name(stored).lower() in (harness, f"{harness}.exe", f"{harness}.cmd")
 
 
 def program_to_run(harness: str, command: object) -> str | None:
@@ -77,7 +81,7 @@ def program_to_run(harness: str, command: object) -> str | None:
 
     stored = command[0] if command else None
     if stored:
-        if Path(stored).exists() or (os.path.basename(stored) == stored and shutil.which(stored) is not None):
+        if Path(stored).exists() or (_file_name(stored) == stored and shutil.which(stored) is not None):
             return stored
         if not _own_name(harness, stored):
             return None

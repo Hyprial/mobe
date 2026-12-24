@@ -102,10 +102,16 @@ def test_a_restore_marks_the_row_failed_when_the_refusal_cannot_be_kept(app, int
 def test_a_configured_claude_program_is_enough_without_one_on_path(app, interactive_member, monkeypatch, tmp_path):
     supervisor, _, _ = interactive_member
     _which_without(monkeypatch, "claude")
-    monkeypatch.setenv("MOBE_CLAUDE_EXECUTABLE", "/fake/configured/claude-build")
+    configured = tmp_path / "configured" / "claude-build"
+    configured.parent.mkdir()
+    configured.write_text("#!/bin/sh\n")
+    configured.chmod(0o755)
+    monkeypatch.setenv("MOBE_CLAUDE_EXECUTABLE", str(configured))
+    fake = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: name if name == str(configured) else fake(name, *a, **k))
     app.agents.create("other")
     app.handle("agent.start", {"name": "other", "harness": "claude", "cwd": str(tmp_path)})
-    assert supervisor.launches[-1][0][0].endswith("/configured/claude-build")
+    assert supervisor.launches[-1][0][0] == str(configured)
 
 
 @pytest.mark.parametrize("path", ["by-hand", "message", "restore"])
