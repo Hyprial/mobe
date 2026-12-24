@@ -770,9 +770,14 @@ class LifecycleCoordinator:
                     _plan(reservation.operation)
                 except _UNPLANNABLE_ERRORS as error:
                     unreadable = _fault_name(error)
+                except Exception as error:
+                    fault = fault or error
+                    continue
                 else:
                     reservations.append(reservation)
                     continue
+            if self._closed:
+                break
             try:
                 self._settle_unreadable(operation_id, unreadable)
             except Exception as error:
