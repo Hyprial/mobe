@@ -622,6 +622,7 @@ class _ProcessEventsBehavior:
         # Durable intent first, then memory, with no actor handoff in between.
         # Neither decision depends on a pid or on whether stop returned.
         if owns_resource and owns_custody and not request.operation_id.startswith("agent-destroy-runtime:"):
+            self._let_go(key, self._records.get(key))
             self._redeliver_completed_start(self._records.pop(key, None))
         if owns_custody:
             self._lifecycle_effect_resources.discard(key)
@@ -699,6 +700,7 @@ class _ProcessEventsBehavior:
         )
         if owns_custody:
             if (record := self._records.get(key)) is None or record.process is None or record.launch_attempt_token == request.attempt_token:
+                self._let_go(key, record)
                 self._redeliver_completed_start(self._records.pop(key, None))
             self._lifecycle_effect_resources.discard(key)
             self._lifecycle_effect_requests.pop(key, None)
