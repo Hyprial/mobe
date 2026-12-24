@@ -9,6 +9,7 @@ import pytest
 from mobe.core.app.composition.conversations import compose_conversation_recorder
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.app.application import DaemonRequestError
+from mobe.core.app.application.messaging.inbox_surface import shared_files
 from mobe.core.app.application.messaging.inbox_surface.shared_files import edit_in_file
 from tests.daemon.conversations.conversation_support import FlakyOrgFs
 from tests.daemon.conversations.group_messages.group_message_support import handle
@@ -153,3 +154,17 @@ def test_without_the_switch_nothing_goes_to_a_file(golden_daemon, monkeypatch) -
     for space in plain.fs.spaces():
         names = [node.name for node in plain.fs.listdir(space.space_id, "", recursive=True)]
         assert not [name for name in names if name.endswith(".conversation")]
+
+
+def test_without_the_switch_every_hook_leaves_the_request_alone() -> None:
+    app = SimpleNamespace()
+    sent = shared_files.send_to_file(
+        app, source=BOUND_TARGET, targets=(FRIEND,), params={}, block={}, text="hello", operation="k1", reply_to=None,
+    )
+    assert sent is None
+    assert shared_files.history_from_file(app, {}, BOUND_TARGET, "c.any") is None
+    assert shared_files.edit_in_file(app, BOUND_TARGET, "c.any", "m", "text") is None
+    assert shared_files.pending_from_files(app, BOUND_TARGET) == []
+    assert shared_files.body_from_file(app, BOUND_TARGET, "m") is None
+    assert shared_files.ack_in_file(app, BOUND_TARGET, "m") is None
+    assert vars(app) == {}

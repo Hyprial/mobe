@@ -230,7 +230,7 @@ def _open_conversation_files(
     from mobe.core.domain.messaging.conversations.interface import open_conversations
 
     conversations, app._close_conversation_files = open_conversations(
-        placement, Path(app.state_dir) / ARRIVALS_DATABASE, clock_ms=clock_ms,
+        placement, Path(app.state_dir) / ARRIVALS_DATABASE, device=app.node_id, clock_ms=clock_ms,
     )
     app._conversation_files = ConversationFilesSwitch(conversations)
 

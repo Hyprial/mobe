@@ -44,7 +44,8 @@ class Device:
     def _start(self) -> None:
         self.talk: Conversations
         self.talk, self._close = open_conversations(
-            Placement(self.node.fs, self.space), self.path / f"{self.name}.sqlite3", clock_ms=self.clock,
+            Placement(self.node.fs, self.space), self.path / f"{self.name}.sqlite3",
+            device=self.name, clock_ms=self.clock,
         )
 
     def clock(self) -> int:

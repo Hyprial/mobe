@@ -6,7 +6,7 @@ import threading
 
 import pytest
 
-from mobe.core.domain.messaging.conversations.interface import NotFound
+from mobe.core.domain.messaging.conversations.interface import InvalidContent, NotFound
 from mobe.core.domain.messaging.conversations.shared.index import ArrivalIndex
 from mobe.core.domain.messaging.conversations.shared import entries
 from tests.daemon.conversations.shared.shared_support import ANN, BOB, Device, texts
@@ -160,14 +160,21 @@ def test_two_copies_made_separately_agree_and_report_each_entry_once(devices) ->
     assert mac.talk.history(ANN, name) == pc.talk.history(ANN, name)
 
 
-def test_the_same_operation_on_two_devices_is_one_message(devices) -> None:
+def test_the_same_operation_on_two_offline_devices_is_two_messages(devices) -> None:
     mac, pc = devices
-    first = mac.talk.send(ANN, BOB, "once", operation="same")
-    assert pc.talk.send(ANN, BOB, "once", operation="same").id == first.id
+    first = mac.talk.send(ANN, BOB, "from the mac", operation="same")
+    second = pc.talk.send(ANN, BOB, "from the pc", operation="same")
+    assert first.id != second.id
     mac.pull(pc, first.conversation)
     pc.pull(mac, first.conversation)
-    assert mac.talk.history(ANN, BOB) == pc.talk.history(ANN, BOB)
-    assert len(mac.talk.history(ANN, BOB)) == 1
+    for device, own, text in ((mac, first, "from the mac"), (pc, second, "from the pc")):
+        assert sorted(texts(device.talk.history(ANN, BOB))) == ["from the mac", "from the pc"]
+        assert sorted(take(device, BOB)) == ["from the mac", "from the pc"]
+        assert device.talk.send(ANN, BOB, text, operation="same") == own
+        assert device.talk.find(ANN, "same").message.id == own.id
+        with pytest.raises(InvalidContent, match="the operation ID was used for other content"):
+            device.talk.send(ANN, BOB, "something else", operation="same")
+        assert len(device.talk.history(ANN, BOB)) == 2
 
 
 def test_two_threads_append_at_once(devices) -> None:

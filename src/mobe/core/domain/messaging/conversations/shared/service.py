@@ -6,9 +6,11 @@
 # - Saved means saved: a write returns after the entry is on disk.  Whatever
 #   follows (the arrival index, the operation record) cannot turn it into a
 #   failure; the index is then compared with the file at the next use.
-# - The same operation ID with the same content is one write.  The key of an
-#   entry is derived from author and operation, so the entry itself is the
-#   record of its operation, also after a crash.  ``done`` and ``mark`` leave no
+# - The same operation ID with the same content is one write on one device.  The
+#   key of an entry is derived from author, writing device and operation, so the
+#   entry itself is the record of its operation, also after a crash, and two
+#   devices that were offline never write the same key: a chosen ID used on both
+#   gives two entries, and the merge keeps both.  ``done`` and ``mark`` leave no
 #   such entry; theirs are in the ``operations`` table.
 # - New content is told to watchers only after its arrival is recorded on disk
 #   (``index``).  When recording fails, the next comparison records it and tells
@@ -95,11 +97,15 @@ class Conversations:
 
     A conversation is named by its ID or, for a private one, by the address of
     the other person or Agent.  Every write takes an ``operation`` ID chosen by
-    the caller: repeating it with the same content is the same write.
+    the caller: repeating it on this device with the same content is the same
+    write, and with other content it is refused.
     """
 
-    def __init__(self, placement: Placement, index: ArrivalIndex, clock_ms: Callable[[], int]) -> None:
+    def __init__(
+        self, placement: Placement, index: ArrivalIndex, device: str, clock_ms: Callable[[], int]
+    ) -> None:
         self._index = index
+        self._device = _nonempty(device, "device")
         self._clock_ms = clock_ms
         self._files = ConversationFiles(placement, self._changed)
         self._lock = threading.Lock()
@@ -182,13 +188,13 @@ class Conversations:
             return tuple(self._folded(name, keys))
 
     def find(self, reader: str, id: str) -> Found:
-        """One message by its ID, or by the operation ID the reader sent or changed it with."""
+        """One message by its ID, or by the operation ID the reader sent or changed it with here."""
 
         with storage_failures():
             try:
                 name, entry = self._reach(reader, id)
             except NotFound:
-                name, entry = self._reach(reader, stored.entry_key(stored.OWN, endpoint_key(reader), id))
+                name, entry = self._reach(reader, self._own_key(reader, id))
             replies = self._index.replies(name, entry.key)
             keys = [entry.key, *replies, *([entry.target] if entry.target else [])]
             shown = {item.id: item for item in self._folded(name, keys) if isinstance(item, Message)}
@@ -376,7 +382,7 @@ class Conversations:
     ) -> Written:
         """Save one new entry under the key of its author and operation."""
 
-        key = stored.entry_key(stored.OWN, endpoint_key(by), _nonempty(operation, "operation"))
+        key = self._own_key(by, _nonempty(operation, "operation"))
         if self._index.operation(self._scope(by, operation)) or self._index.locate(key) not in (None, name):
             raise InvalidContent("the operation ID was used for other content")
         self._put(name, key, {**fields, "by": by, "at": self._after(last)})
@@ -407,6 +413,9 @@ class Conversations:
         now = self._clock_ms()
         return now if last is None else min(max(now, last.at + 1), stored.MAX_AT - 1)
 
+    def _own_key(self, by: str, operation: str) -> str:
+        return stored.entry_key(stored.OWN, endpoint_key(by), self._device, operation)
+
     def _scope(self, by: str, operation: str) -> str:
         return f"{endpoint_key(by)}\0{operation}"
 
@@ -425,8 +434,7 @@ class Conversations:
 
         scope, content = self._fingerprint(by, name, fields, _nonempty(operation, "operation"))
         earlier = self._index.operation(scope)
-        entry = stored.entry_key(stored.OWN, endpoint_key(by), operation)
-        if self._index.locate(entry) is not None or earlier not in (None, content):
+        if self._index.locate(self._own_key(by, operation)) is not None or earlier not in (None, content):
             raise InvalidContent("the operation ID was used for other content")
         return earlier is not None, content
 
@@ -512,16 +520,19 @@ def _limit(value: int) -> int:
 
 
 def open_conversations(
-    placement: Placement, database: Path, *, clock_ms: Callable[[], int] | None = None
+    placement: Placement, database: Path, *, device: str, clock_ms: Callable[[], int] | None = None
 ) -> tuple[Conversations, Callable[[], None]]:
     """The conversations of this device and the function that closes them.
 
-    For the daemon's composition only, which keeps the second value.
+    For the daemon's composition only, which keeps the second value.  ``device``
+    is this device's lasting ID, the same after a restart or a restored backup.
     """
 
     with storage_failures():
         index = ArrivalIndex(database)
-    conversations = Conversations(placement, index, clock_ms or (lambda: time.time_ns() // 1_000_000))
+    conversations = Conversations(
+        placement, index, device, clock_ms or (lambda: time.time_ns() // 1_000_000)
+    )
 
     def close() -> None:
         conversations._files.close()
