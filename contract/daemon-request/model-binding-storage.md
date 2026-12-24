@@ -1,9 +1,8 @@
 # Local model binding storage, runtime admission and configuration
 
-The authority is the existing desired-state SQLite database. Stage 4a composes
-persisted Pi connection bindings into the common managed launch path. Stage 4b
-adds three MethodSpecs projected through the existing IPC/HTTP transport and CLI;
-it adds no separate transport or storage authority. GUI integration is later.
+The authority is the existing desired-state SQLite database. Three MethodSpecs
+are projected through the existing IPC/HTTP transport and CLI; they add no separate
+transport or storage authority.
 
 `DesiredStateStore.model_binding_store` provides prepare/finalize/cancel, status,
 agent cleanup marking/takeover/rollback and destroyed-agent purge. The caller must
@@ -18,12 +17,21 @@ new row. Legacy stores remain schema 3. Schema 4 survives cancellation and empty
 purge; unknown versions and unknown binding fields are rejected. JSON projection
 requires three arrays: `modelBindings`, `modelBindingOperations`,
 `modelAgentLifecycle`. Existing fields retain their meanings. New configuration
-fields are references plus exact model/Harness/mode/member-intent digest; no secrets.
+fields are the exact model, harness and member-intent digest; no secrets.
 
 Bindings have `(agentId, memberId)`, a stable `bindingRef`, `bindingRevision`,
-`configuration`, `operationId` and `phase=active`. Configuration contains authKind
-`connection` with connectionRef/configRevision, or `native` with nativeAuthRef;
-both contain model, harness, mode and intentDigest. Model IDs are not normalized.
+`configuration`, `operationId` and `phase=active`. Configuration contains
+`schemaVersion=2`, model, harness and intentDigest. Model IDs are not normalized.
+
+### Records of older versions (#2464)
+
+- A logical record with a `mode` field is read as it is. The mode is ignored and
+  the model is used. The member-intent digest never covered the mode, so it stays
+  valid; the digest of the old operation receipt is kept as written and is not
+  recomputed. The field goes away the next time the row is written.
+- A connection or native record (`authKind`) has no reader any more. Opening the
+  store deletes it with its operations, and clears the model of the launch row that
+  referred to it. The agent stays; the user selects a Magpie model for it.
 
 Operations retain `(agentId, memberId, operationId)`, requestDigest, expectedRevision,
 bindingRef, candidate, phase and resultRevision. The digest is SHA-256 of UTF-8
@@ -39,17 +47,13 @@ reversible downgrade. A residual legacy JSON import cannot overwrite schema 4.
 Adding the nullable launch column alone leaves a legacy root at schema 3; old
 readers ignore that column. It does not repeat historical ghost-row migration.
 
-## Logical binding format for S1
+## Logical binding format
 
-S1 adds a closed configuration record to the same SQLite tables and operation log. The desired-state envelope stays at version 4. The new configuration record has integer `schemaVersion=2`, `model`, `harness`, `mode`, and `intentDigest`. An earlier reader rejects this shape. The runtime derives the digest from the stable member ID, harness and exact logical model. The durable request digest also covers mode, expected revision and the Cell coordination plan. Gateway endpoints live only in the in-process execution result. A home with retained operations of another configuration format rejects new writes across all agents and members.
+The configuration record is closed: integer `schemaVersion=2`, `model`, `harness` and `intentDigest`. The runtime derives the digest from the stable member ID, harness and exact logical model. The durable request digest also covers the expected revision and the Cell coordination plan. Gateway endpoints live only in the in-process execution result.
 
-S2 can resolve an owned agent and member with `gateway_binding(app, params, supports=...)`. The daemon supplies the harness/mode capability predicate. Pass the closed selection to the returned coordinator's `configure_selection` method. Use `status` or `cancel` for the same member. New operations and prepared retries check the live directory. A terminal replay reads the original receipt while the gateway is offline. Before launch, `GatewayModels.prepare_launch` checks the pinned binding, pending and cleanup markers, and Cell intent on both sides of provider I/O. For session recovery, pass the session's saved logical model ID. A change to the resolved group member preserves that ID. A renamed or missing ID requires explicit reconfiguration.
+A caller resolves an owned agent and member with `gateway_binding(app, params, supports=...)`. The daemon supplies the harness capability predicate. Pass the closed selection to the returned coordinator's `configure_selection` method. Use `status` or `cancel` for the same member. New operations and prepared retries check the live directory. A terminal replay reads the original receipt while the gateway is offline. Before launch, `GatewayModels.prepare_launch` checks the pinned binding, pending and cleanup markers, and Cell intent on both sides of provider I/O. For session recovery, pass the session's saved logical model ID. A change to the resolved group member preserves that ID. A renamed or missing ID requires explicit reconfiguration.
 
 A saved session uses its original member, harness, session reference and logical model ID. Reconfiguring that same ID on the same binding preserves the private transcript root. Restore pins the current revision for the new launch and checks it before and after gateway preparation.
-
-### Operator cutover
-
-At the S2 public cutover, create a new private home using `mobe init`, log in to that home, configure the provider in Magpie and explicitly select the harness, mode and current logical model. Keep the previous home intact. S1 exposes the new format internally for isolated fresh homes. The existing public configure and launch methods continue to use stage 4b until their coordinated switch. No automatic recovery step converts old connection or native references into a gateway selection.
 
 ## Transaction boundaries
 
@@ -77,10 +81,10 @@ invalid-connection or operation-limit-setting), conflict (bind / revision-mismat
 operation-digest-mismatch, operation-already-completed), incomplete (bind /
 operation-in-progress, destroy-cleanup-pending), capacity-exceeded (bind /
 operation-capacity). Data is a closed classification, never exception/upstream text.
-Stage 4a maps incomplete configuration to HTTP 409. The existing `agent.start`
+The gateway maps incomplete configuration to HTTP 409. The existing `agent.start`
 MethodSpec declares its closed phase/reason diagnostics; no new transport is added.
 
-## Runtime admission and destruction (stage 4a)
+## Runtime admission and destruction
 
 Application writes use typed commands through the existing StatePersistenceAuthority.
 An accepted cleanup write joins its original settlement before releasing the destroy
@@ -92,15 +96,12 @@ absent/stale snapshot. Cell facts also read the binding before the first success
 launch; the selected member's harness/model must match its recorded intent digest.
 The digest includes binding revision, never grant state or Key bytes. Key rotation
 and revocation do not become configuration drift or trigger a reconcile restart.
-The runtime resolves the existing Secret/grant exactly once per launch, requiring
-one matching authorized connection and configRevision, then rechecks binding admission.
 No legacy model default or ambient credential fallback is allowed for bound launches.
 
-This increment accepts only Pi/headless connection bindings. New native-auth bindings,
-custom TUI and unsupported combinations refuse MODEL_COMBINATION_UNSUPPORTED;
-existing unbound native Auth behavior is unchanged. Native-auth selection belongs
-to stage 4c. Public configure/status/cancel
-coordination for Pi connections is described below.
+An agent in a terminal cannot use a key that was entered directly, because the
+terminal host stores its environment on disk. Such a start is refused with
+`INTERACTIVE_KEY_CONNECTION_UNSUPPORTED`, which names Magpie. Unbound launches with
+the sign-in of the program itself are unchanged.
 
 Destroy marks cleanupPending by immutable Agent.agent_id before destructive effects,
 even with zero bindings; every member's new configure/start is blocked. Failure before
@@ -121,14 +122,14 @@ MODEL_CONFIGURATION_INCOMPLETE / bind / destroy-cleanup-pending and entityDelete
 
 ## Agy and schemaVersion 2 logical model bindings
 
-Selecting an Agy logical model in headless or interactive mode returns
+Selecting an Agy logical model returns
 `MODEL_COMBINATION_UNSUPPORTED` with `phase=admission` and `reason=runtime-option`
 before provider lookup, binding preparation or a Cell write. Starting or restoring
 an existing Agy logical binding returns the same error before worker launch. The
 result carries no gateway address or credentials. Native Agy launches without a
 logical binding continue to use the existing harness configuration.
 
-## Public configuration (stage 4b)
+## Public configuration
 
 `agent.model.configure`, `agent.model.status` and `agent.model.cancel` require the
 trusted local operator and an owned local agent. `name` resolves to its immutable
@@ -140,15 +141,11 @@ projections. There is no worker permission or caller-provided trusted identity.
 Configure requires `operationId`, `expectedBindingRevision` (zero for an initial
 binding), `expectedCellRevision` and one of these closed configurations.
 
-- A saved Pi connection uses `authKind=connection`, `harness=pi`, `mode=headless`,
-  `model`, `connectionRef` and `configRevision`. Grant authorization precedes
-  preparation and repeats when a pending operation resumes.
-- Pi, Claude and Codex accept a logical selection with `harness`, `mode` and the
-  exact `model` from the gateway catalog. Both `headless` and `interactive` are
-  supported. A missing model returns `TARGET_NOT_FOUND` with `phase=validate`
+- Pi, Claude and Codex accept a logical selection with `harness` and the
+  exact `model` from the gateway catalog. A missing model returns `TARGET_NOT_FOUND` with `phase=validate`
   and `reason=model-not-found` before preparation. Status returns the saved
   logical configuration with `schemaVersion=2` and the binding revision.
-- A Jev selection uses `harness=jev`, `mode=headless` and an instance-qualified
+- A Jev selection uses `harness=jev` and an instance-qualified
   `model`. A single ordinary gateway inference to `/v1/systemone` validates the
   selection before preparation. A gateway refusal returns `SERVICE_UNAVAILABLE`
   with `phase=validate`, `reason=gateway-refused` and numeric `gatewayStatus`.

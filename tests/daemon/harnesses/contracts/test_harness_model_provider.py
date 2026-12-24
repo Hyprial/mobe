@@ -317,7 +317,6 @@ def test_every_p2_pi_launch_carries_the_model_provider_definitions(
             "environment": environment,
         },
         trust=PiProjectTrustReceipt(tmp_path, tmp_path, True),
-        mode="tui",
         session_id="p2-carries-models",
         pi_package_root=roots["pkg"],
     )

@@ -7,7 +7,7 @@ import pytest
 
 from mobe.core.domain.cells.model import CellBinding, CellMember, thaw_json
 from mobe.core.domain.cells.ports import CellSpec
-from mobe.core.runtime.agent.desired_state.bindings.models import Configuration
+from mobe.core.runtime.agent.desired_state.bindings.models import LogicalConfiguration
 from mobe.core.runtime.agent.desired_state.store import DesiredStateStore
 from mobe.kernel import DaemonRequestError
 from tests.daemon.cells.runtime.cell_runtime_support import org_fs, runtime
@@ -15,7 +15,8 @@ from tests.daemon.cells.runtime.cell_runtime_support import org_fs, runtime
 
 @pytest.fixture
 def setup(tmp_path):
-    from mobe.core.app.application.model_binding.configure.coordinator import Coordinator
+    from mobe.core.app.application.model_binding.configure.cell import CellIntent
+    from mobe.core.runtime.agent.interface import Coordinator
 
     fs, _ = org_fs()
     cells, _ = runtime(tmp_path, fs)
@@ -33,11 +34,14 @@ def setup(tmp_path):
         agents=SimpleNamespace(get=lambda _name: agent),
     )
     app.dispatch_model_action = lambda action, params: operate_model_binding(app, action, params)
-    config = Configuration("connection", "hy4-flash", "pi", "headless", "a" * 64, "ref", 1)
+    config = LogicalConfiguration("hy4-flash", "pi", "a" * 64)
     authorized = []
 
     def build():
-        return Coordinator(app, agent, "member", authorize=lambda c: authorized.append(c))
+        return Coordinator(
+            app, agent.agent_id, "member", store=app.desired_state.model_binding_store,
+            cell=CellIntent(app, agent, "member"), authorize=authorized.append,
+        )
 
     yield app, agent, config, build, authorized
     cells.close()

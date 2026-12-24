@@ -9,7 +9,33 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from mobe.core.edge.adapters.harness.pi.loader import PiStartPreconditionError, find_pi_package_root
 from mobe.kernel import listen_local_ipc, native_profile_environment
+
+PI_RPC_DRIVER = Path(__file__).resolve().parents[5] / "tests/fixtures/harnesses/pi_rpc_driver.mjs"
+
+
+def sdk_root(*, required=True):
+    override = os.environ.get("MOBE_TEST_PI_PACKAGE_ROOT")
+    if override is not None:
+        root = Path(override)
+        try:
+            manifest = json.loads((root / "package.json").read_text(encoding="utf-8")) if root.is_absolute() else None
+        except (OSError, ValueError):
+            manifest = None
+        if (
+            isinstance(manifest, dict)
+            and manifest.get("name") == "@earendil-works/pi-coding-agent"
+            and (root / "dist" / "index.js").is_file()
+        ):
+            return root.resolve()
+        raise RuntimeError("MOBE_TEST_PI_PACKAGE_ROOT must name an installed Pi SDK package")
+    try:
+        return find_pi_package_root(("pi",), os.environ)
+    except (PiStartPreconditionError, OSError) as error:
+        if required:
+            raise RuntimeError("the real Pi SDK is required") from error
+        return None
 
 
 def node_environment(home: Path, overrides: dict[str, str] | None = None) -> dict[str, str]:

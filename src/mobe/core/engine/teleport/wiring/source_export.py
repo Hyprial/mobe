@@ -26,7 +26,6 @@ def export_agent_stream(
     )
     from mobe.core.engine.teleport.stream import pack_bundle
     from mobe.core.engine.teleport.stream.sessions import export_transcript
-    from mobe.core.runtime.agent.interface import LogicalConfiguration
     from mobe.core.engine.transfer.archive.bundle import (
         MANIFEST_DIGEST_FIELD,
         export_bundle,
@@ -42,7 +41,7 @@ def export_agent_stream(
     extra_files = {}
     if binding is not None:
         config = binding.configuration
-        if binding.agent_id != record.agent_id or not isinstance(config, LogicalConfiguration):
+        if binding.agent_id != record.agent_id:
             raise ValueError("Teleport requires a committed logical selection")
         location, extra_files = export_transcript(spec, home)
         selection = {"model": config.model, "harness": config.harness, "transcript": location}

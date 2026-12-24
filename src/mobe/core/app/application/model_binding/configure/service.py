@@ -1,20 +1,16 @@
-"""Public model operations select an owned incarnation before reading credentials.
+"""Public model operations select an owned incarnation.
 
 Saving a Jev binding verifies the selected model with one gateway request. Runtime
 authorization is rechecked by the common launch authority on every launch.
 """
 
 from mobe.error import codes
-from mobe.identity import AgentError, SecretResolutionError, resolve_agent_secrets
+from mobe.identity import AgentError
 from mobe.kernel import DaemonRequestError
 from mobe.core.app.application.actors.cell_admin.service import _resolve_agent
-from mobe.core.runtime.agent.desired_state.bindings.models import Configuration, ModelBindingError, text
-from mobe.core.runtime.agent.model_routes.connection import select_secret
-from mobe.core.edge.adapters.harness.pi.bindings.errors import PiModelBindingError
-from mobe.core.edge.adapters.provider.provider_key_management.launch import launch_resolver
+from mobe.core.runtime.agent.desired_state.bindings.models import ModelBindingError, text
 from ..admission import intent_digest
 from .cell import refuse
-from .coordinator import Coordinator
 from .settings import operation_limit
 
 
@@ -37,51 +33,22 @@ def target(app, params):
     return agent, text(member)
 
 
-def launchable(harness, mode):
-    return harness in ("pi", "claude", "codex") or (harness, mode) == ("jev", "headless")
+def launchable(harness):
+    return harness in ("pi", "claude", "codex", "jev")
 
 
 def gateway_binding(app, params, *, supports):
     """Open the S1 runtime for an owned incarnation using daemon-provided capabilities."""
-    from mobe.core.runtime.agent.interface import LogicalConfiguration
-    from mobe.core.runtime.agent.interface import Coordinator as RuntimeCoordinator, GatewayModels
+    from mobe.core.runtime.agent.interface import Coordinator, GatewayModels
     from .cell import CellIntent
 
     agent, member = target(app, params)
     gateway = GatewayModels(app.model_provider, supports)
-    coordinator = RuntimeCoordinator(
+    coordinator = Coordinator(
         app, agent.agent_id, member, store=app.desired_state.model_binding_store,
         cell=CellIntent(app, agent, member), authorize=gateway.authorize,
-        configuration_type=LogicalConfiguration,
     )
     return coordinator, gateway
-
-
-def authorize(app, agent, config):
-    try:
-        secrets = resolve_agent_secrets(
-            registry=app._agent_registry, mobe_home=app.mobe_home,
-            agent_name=agent.actor,
-            owner_secrets=launch_resolver(app, registry=app._agent_registry),
-        )
-        select_secret(config, secrets)
-    except PiModelBindingError as error:
-        refuse(error.code, error.data["reason"], error.data["phase"])
-    except SecretResolutionError as error:
-        reason = "revoked" if error.category in {"revoked", "grant-revoked"} else "unreadable"
-        refuse(codes.MODEL_AUTH_UNAVAILABLE, reason, "authorize")
-
-
-def configuration(raw, member):
-    data = dict(raw)
-    data["configRevision"] = integer(data["configRevision"])
-    data["intentDigest"] = intent_digest(member, data["harness"], data["model"])
-    config = Configuration.from_json(data)
-    if config.auth_kind != "connection" or config.harness != "pi":
-        refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "runtime-option", "admission")
-    if config.mode != "headless":
-        refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "mode", "admission")
-    return config
 
 
 def operation_json(operation):
@@ -132,36 +99,19 @@ def report(coordinator, operation_id=None, result=None):
 
 
 def handle(app, method, params):
-    from mobe.core.runtime.agent.interface import LogicalConfiguration
-
     try:
-        agent, member = target(app, params)
-        coordinator = Coordinator(app, agent, member, authorize=lambda c: authorize(app, agent, c))
+        coordinator, _ = gateway_binding(app, params, supports=launchable)
         operation_id = params.get("operationId")
         if operation_id is not None:
             text(operation_id)
-        selection = params.get("configuration", {})
-        logical = method == "configure" and "authKind" not in selection
-        if method in ("status", "cancel"):
-            state = coordinator.read_status()
-            logical = (state.binding is not None and isinstance(state.binding.configuration, LogicalConfiguration)
-                       or any(isinstance(op.candidate, LogicalConfiguration) for op in state.operations))
-        if logical:
-            coordinator, _ = gateway_binding(app, params, supports=launchable)
         if method == "status":
             return report(coordinator, operation_id)
         expected = integer(params["expectedBindingRevision"])
         if method == "cancel":
             result = coordinator.cancel(operation_id, expected)
-        elif logical:
-            result = coordinator.configure_selection(
-                operation_id, expected, integer(params["expectedCellRevision"]), selection,
-                operation_limit=operation_limit(app.mobe_home),
-            )
         else:
-            config = configuration(params["configuration"], member)
-            result = coordinator.configure(
-                operation_id, expected, integer(params["expectedCellRevision"]), config,
+            result = coordinator.configure_selection(
+                operation_id, expected, integer(params["expectedCellRevision"]), params["configuration"],
                 operation_limit=operation_limit(app.mobe_home),
             )
         return report(coordinator, result=result)

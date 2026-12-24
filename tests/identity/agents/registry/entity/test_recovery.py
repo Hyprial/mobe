@@ -637,12 +637,9 @@ def _seed_destroy_loss_state(tmp_path: Path):
         "destroy-loss",
         0,
         {
-            "authKind": "connection",
-            "connectionRef": "destroy-loss",
-            "configRevision": 1,
+            "schemaVersion": 2,
             "model": "hy4-flash",
             "harness": "pi",
-            "mode": "headless",
             "intentDigest": "b" * 64,
         },
     )

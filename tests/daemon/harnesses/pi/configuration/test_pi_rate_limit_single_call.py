@@ -28,6 +28,7 @@ from pathlib import Path
 import pytest
 
 from mobe.core.edge.adapters.harness.pi.loader import PI_CONTROLLED_LOADER
+from tests.daemon.harnesses.pi.extension._pi_test_support import PI_RPC_DRIVER
 
 ROOT = Path(__file__).resolve().parents[5]
 NODE = shutil.which("node")
@@ -175,8 +176,8 @@ def test_one_rate_limited_completion_makes_exactly_one_provider_call(
         process = subprocess.Popen(
             [
                 NODE or "node",
+                str(PI_RPC_DRIVER),
                 str(PI_CONTROLLED_LOADER),
-                "run-rpc",
                 json.dumps(payload, separators=(",", ":")),
             ],
             stdin=subprocess.PIPE,

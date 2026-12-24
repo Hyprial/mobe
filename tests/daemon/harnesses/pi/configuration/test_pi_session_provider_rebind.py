@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from mobe.core.edge.adapters.harness.pi.loader import PI_CONTROLLED_LOADER
+from tests.daemon.harnesses.pi.extension._pi_test_support import PI_RPC_DRIVER
 
 NODE = shutil.which("node")
 PI = shutil.which("pi")
@@ -111,11 +112,13 @@ def _selection_entries(provider: str, model: str) -> list[dict[str, object]]:
     ]
 
 
-def _session_state(tmp_path: Path, recorded: tuple[str, str] | None):
+def _session_state(tmp_path: Path, recorded: tuple[str, str] | None, *, selected_model: bool = False):
     """Run the real loader over a session recording ``recorded``.
 
     The agent configuration is deepseek; ``recorded`` is what the session file
-    claims.  Returns the ``get_state`` row, stderr, and the session file.
+    claims.  Returns the ``get_state`` row, stderr, and the session file.  With
+    ``selected_model`` the launch carries a model the user chose for the agent,
+    and the shipped terminal command runs, which has to refuse before it opens.
     """
 
     fixture = tmp_path / "fixture"
@@ -196,12 +199,12 @@ def _session_state(tmp_path: Path, recorded: tuple[str, str] | None):
             "deepseek": _model_definition("deepseek-flash"),
             "zai-coding-cn": _model_definition("glm-4.6"),
         },
+        "logicalModelBinding": selected_model,
     }
     completed = subprocess.run(
         [
             NODE or "node",
-            str(PI_CONTROLLED_LOADER),
-            "run-rpc",
+            *((str(PI_CONTROLLED_LOADER), "run-tui") if selected_model else (str(PI_RPC_DRIVER), str(PI_CONTROLLED_LOADER))),
             json.dumps(payload, separators=(",", ":")),
         ],
         input='{"id":"state","type":"get_state"}\n',
@@ -273,6 +276,17 @@ def test_a_stale_session_provider_is_rebound_to_the_agent_configuration(
         and entry.get("modelId") == "deepseek-flash"
         for entry in selections
     )
+
+
+def test_a_session_of_another_model_is_refused_for_a_selected_model(tmp_path: Path) -> None:
+    state, stderr, session_file = _session_state(
+        tmp_path, ("zai-coding-cn", "glm-4.6"), selected_model=True
+    )
+
+    assert state is None
+    assert "MOBE_PI_START_FAILURE:MODEL_RESUME_MISMATCH" in stderr.splitlines()
+    assert "sk-fake" not in stderr
+    assert "deepseek" not in session_file.read_text(encoding="utf-8")
 
 
 def test_a_matching_session_provider_is_left_alone(tmp_path: Path) -> None:

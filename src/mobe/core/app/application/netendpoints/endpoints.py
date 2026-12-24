@@ -327,26 +327,20 @@ def compose_daemon_worker_launch(
     from mobe.core.edge.adapters.provider.provider_key_management.launch import launch_resolver
     from mobe.core.runtime.agent.model_routes import route_environment
 
-    from mobe.core.app.application.model_binding.admission import select
-    from mobe.core.runtime.agent.model_routes.connection import attach, resolve
+    from mobe.core.app.application.model_binding.admission import saved_session_model, select
+    from mobe.core.app.application.model_binding.configure.service import gateway_binding, launchable
     from mobe.core.edge.adapters.harness.pi.bindings.errors import PiModelBindingError
     from mobe.error import codes
-    from mobe.identity import SecretResolutionError
     from mobe.kernel import DaemonRequestError
 
     if app is None and spec.model_binding is not None:
         raise PiModelBindingError(codes.MODEL_AUTH_UNAVAILABLE, "authorize", "unreadable")
     binding = None if app is None else select(app, spec)
-    from mobe.core.runtime.agent.interface import LogicalConfiguration
-
-    if binding is not None and isinstance(binding.configuration, LogicalConfiguration):
-        from mobe.core.app.application.model_binding.configure.service import gateway_binding, launchable
-
+    if binding is not None:
         runtime, gateway = gateway_binding(
             app, {"name": spec.name, "member": binding.member_id},
             supports=launchable,
         )
-        from mobe.core.app.application.model_binding.admission import saved_session_model
         saved = saved_session_model(app.desired_state.load().harnesses, spec) if spec.session_ref else None
         execution = gateway.prepare_launch(runtime, binding.binding_ref, binding.binding_revision,
                                            resume_model=saved)
@@ -357,40 +351,16 @@ def compose_daemon_worker_launch(
         return launch
     if spec.harness == "jev":
         raise DaemonRequestError(codes.INVALID_ARGUMENT, "Configure a Jev binding with agent.model.configure before starting.")
-    resolved_binding = None
-
-    def admit(secrets):
-        nonlocal resolved_binding
-        if binding is None:
-            return route_environment(spec, secrets)
-        resolved_binding = resolve(binding, secrets)
-        return {"MOBE_OPENAI_BASE_URL": resolved_binding.connection.endpoint}
-
-    try:
-        launch = compose_worker_child_launch(
-            registry=registry,
-            mobe_home=mobe_home,
-            channel=channel,
-            environ=environ,
-            agent_name=spec.name,
-            harness=spec.harness,
-            owner_secrets=None if app is None else launch_resolver(app, registry=registry),
-            model_service_admission=admit,
-        )
-    except SecretResolutionError as error:
-        if binding is None:
-            raise
-        reason = "revoked" if error.category in {"revoked", "grant-revoked"} else "unreadable"
-        raise PiModelBindingError(codes.MODEL_AUTH_UNAVAILABLE, "authorize", reason) from None
-    if binding is None:
-        return launch
-    if resolved_binding is None:
-        raise PiModelBindingError(codes.MODEL_AUTH_UNAVAILABLE, "authorize", "missing")
-    try:
-        select(app, spec)
-    except DaemonRequestError as error:
-        raise PiModelBindingError(error.code, error.data["phase"], error.data["reason"]) from None
-    return attach(launch, resolved_binding)
+    return compose_worker_child_launch(
+        registry=registry,
+        mobe_home=mobe_home,
+        channel=channel,
+        environ=environ,
+        agent_name=spec.name,
+        harness=spec.harness,
+        owner_secrets=None if app is None else launch_resolver(app, registry=registry),
+        model_service_admission=lambda secrets: route_environment(spec, secrets),
+    )
 
 def _resolve_forwarding(
     mobe_home: Path,

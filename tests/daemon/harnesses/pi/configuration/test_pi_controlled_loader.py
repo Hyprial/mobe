@@ -40,8 +40,7 @@ from mobe.core.engine.transfer.archive.session_files import (
     locate_session_file,
     session_target_path,
 )
-from tests.daemon.harnesses.pi.connections.support import sdk_root
-from tests.daemon.harnesses.pi.extension._pi_test_support import node_environment
+from tests.daemon.harnesses.pi.extension._pi_test_support import PI_RPC_DRIVER, node_environment, sdk_root
 from tests.support.identity.tool_profile import TEST_TOOL_PROFILE
 
 NODE = shutil.which("node")
@@ -337,14 +336,12 @@ def _run_sdk_rpc(
     payload: dict[str, object],
     cwd: Path,
     environment: dict[str, str],
-    *,
-    loader: Path = PI_CONTROLLED_LOADER,
 ) -> dict[str, object]:
     completed = subprocess.run(
         [
             NODE or "node",
-            str(loader),
-            "run-rpc",
+            str(PI_RPC_DRIVER),
+            str(PI_CONTROLLED_LOADER),
             json.dumps(payload, separators=(",", ":")),
         ],
         input=(
@@ -415,11 +412,16 @@ def test_t13_real_sdk_rpc_uses_explicit_session_root_and_cold_resume(
 
     # Node canonicalizes a symlinked main-module path in ``import.meta.url``.
     # The loader's entry guard must canonicalize argv too; otherwise it returns
-    # rc=0 without reading RPC stdin, which made /tmp -> /private/tmp launches
-    # reconnect forever without reaching ready on macOS.
+    # rc=0 without doing anything, so a /tmp -> /private/tmp launch never
+    # reached ready on macOS.
     loader_alias = tmp_path / "pi-controlled-loader.mjs"
     loader_alias.symlink_to(PI_CONTROLLED_LOADER)
-    first = _run_sdk_rpc(payload, cwd, environment, loader=loader_alias)
+    probed = subprocess.run(
+        [NODE or "node", str(loader_alias), "probe", json.dumps(payload)],
+        check=True, cwd=cwd, env=environment, capture_output=True, encoding="utf-8", timeout=30,
+    )
+    assert json.loads(probed.stdout)["schema"] == PI_LOADER_RECEIPT_SCHEMA
+    first = _run_sdk_rpc(payload, cwd, environment)
     assert first["state"]["success"] is True
     assert first["state"]["data"]["sessionId"] == "p23-pi-rpc-session"
     assert first["state"]["data"]["model"]["provider"] == "openai"
@@ -681,7 +683,6 @@ def test_p22_context_consumer_uses_all_three_roots_without_derivation(
         launch = pi_sdk_launch_from_runtime_context(
             context,
             trust=PiProjectTrustReceipt(cwd, repository, True),
-            mode="rpc",
             session_id="session:one",
             pi_package_root=PI_ROOT or Path("/missing"),
         )
@@ -712,7 +713,6 @@ def test_p22_context_consumer_rejects_native_root_environment_drift(
             pi_sdk_launch_from_runtime_context(
                 drifted,
                 trust=PiProjectTrustReceipt(cwd, repository, True),
-                mode="rpc",
                 session_id="session-one",
                 pi_package_root=PI_ROOT or Path("/missing"),
             )

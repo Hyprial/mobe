@@ -37,9 +37,10 @@ _OLD_NAMES = {"cc": "claude"}
 _RETIRED = frozenset({*DECLARED_HARNESSES, *_OLD_NAMES} - {WORKER_HARNESS})
 _NAMES = ",".join(f"'{name}'" for name in sorted(_RETIRED))
 _RETIRED_ROW = f"headless=1 AND harness IN ({_NAMES})"
+_STORED_HARNESS = "provider"
 _RETIRED_RESOURCE = (
     "domain='harness' AND CASE WHEN json_valid(payload_json) THEN "
-    f"json_extract(payload_json,'$.headless')=1 AND json_extract(payload_json,'$.provider') IN ({_NAMES}) END"
+    f"json_extract(payload_json,'$.headless')=1 AND json_extract(payload_json,'$.{_STORED_HARNESS}') IN ({_NAMES}) END"
 )
 _CODEX_BYPASS = frozenset({"--yolo", "--dangerously-bypass-approvals-and-sandbox"})
 _CODEX_APPROVAL = frozenset({"-a", "--ask-for-approval"})
@@ -85,12 +86,12 @@ def ended_terminals(record: dict[str, Any]) -> dict[str, Any]:
     """The same document with every run without a terminal turned into an ended terminal."""
 
     result = dict(record)
-    providers, resources = record.get("providers"), record.get("lifecycleResources")
+    launches, resources = record.get("providers"), record.get("lifecycleResources")
     receipts = record.get("lifecycleReceipts")
-    if isinstance(providers, list) and any(map(_retired, providers)):
+    if isinstance(launches, list) and any(map(_retired, launches)):
         result["providers"] = [
-            _ended(row) if _retired(row) else row for row in providers
-            if not (_retired(row) and row.get("status") == "stopped" and _taken_over(row, providers))
+            _ended(row) if _retired(row) else row for row in launches
+            if not (_retired(row) and row.get("status") == "stopped" and _taken_over(row, launches))
         ]
     if isinstance(resources, list):
         dropped = [row for row in resources if isinstance(row, dict) and _retired(row.get("payload"))]

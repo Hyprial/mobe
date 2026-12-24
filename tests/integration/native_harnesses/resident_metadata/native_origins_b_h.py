@@ -485,6 +485,7 @@ NATIVE_ORIGINS_PART = {
     "core/edge/services/forwarding/slots/telemetry.py": ("resident", ("new-module: bounded connection telemetry parser split from forwarding controller",)),
     "core/edge/services/forwarding/slots/mobile_expose.py": ("resident", ("new-module: mobile-expose-v1 wire operations mixin for forwarding controller",)),
     "core/edge/adapters/provider/magpie/grants.py": ("resident", ("new-module: recipient Magpie provider for a model-gateway service grant (D4 slice 4)",)),
+    "core/runtime/agent/desired_state/retired_runs/__init__.py": ("resident", ("new-module: stored runs without a terminal become ended terminals (#2464)",)),
     "core/runtime/agent/desired_state/registrations.py": ("resident", ("new-module: desired-state agent registration helpers moved out of the retired sessions.py (S9 layer F3)",)),
     "core/runtime/ports/platform/__init__.py": ("resident", ("new-module: staged adapter library from bfbf09540",)),
     "core/runtime/ports/platform/content.py": ("resident", ("new-module: staged adapter library from bfbf09540",)),

@@ -196,11 +196,8 @@ class _AgentStartMixin:
                 f"unknown harness {harness!r}; expected one of "
                 f"{', '.join(sorted(DECLARED_HARNESSES))}",
             )
-        from mobe.core.runtime.agent.interface import LogicalConfiguration
-
-        logical = binding is not None and isinstance(binding.configuration, LogicalConfiguration)
         check_member(
-            self, agent, selected, members, logical=logical,
+            self, agent, selected, members, logical=binding is not None,
             confirm_deadline=confirm_deadline,
         )
         prior = next((item for item in members if item.harness == harness), None)
@@ -281,10 +278,9 @@ class _AgentStartMixin:
             session_ref = retained.session_ref
         if selected.model_binding is not None and session_ref is not None:
             from mobe.core.app.application.model_binding.admission import saved_session_model, refuse
-            if logical:
-                saved = saved_session_model(members, replace(selected, session_ref=session_ref))
-                if saved != selected.model:
-                    refuse(ipc_errors.MODEL_RESUME_MISMATCH, 'admission', 'model-mismatch')
+            saved = saved_session_model(members, replace(selected, session_ref=session_ref))
+            if saved != selected.model:
+                refuse(ipc_errors.MODEL_RESUME_MISMATCH, 'admission', 'model-mismatch')
         launch: JsonObject = {
             "provider": harness,
             "name": name,
@@ -301,7 +297,7 @@ class _AgentStartMixin:
             launch["modelProvider"] = requested_provider
         if requested_model is not None:
             launch["model"] = requested_model
-        elif requested_provider is None and retained is not None and retained.model_binding is None:
+        elif retained is not None and retained.model_binding is None and "modelProvider" not in launch:
             launch.update({key: value for key, value in (
                 ("model", retained.model), ("modelProvider", retained.model_provider),
             ) if value is not None})

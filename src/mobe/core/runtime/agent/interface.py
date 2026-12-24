@@ -1,6 +1,6 @@
 """Agent Runtime's binding operations for daemon composition and persistence."""
 
-from .desired_state.bindings.models import LogicalConfiguration, stored_configuration
+from .desired_state.bindings.models import LogicalConfiguration
 from .desired_state.retired_runs import NEW_CONVERSATION_NOTE, take_replaced_session
 from .desired_state.store import DesiredStateStore
 from .desired_state_io import (
@@ -30,6 +30,5 @@ __all__ = [
     "intent_digest",
     "logical_configuration",
     "refuse",
-    "stored_configuration",
     "take_replaced_session",
 ]

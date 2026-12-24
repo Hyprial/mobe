@@ -23,7 +23,7 @@ def test_model_methods_cross_http_ipc_with_exact_errors_and_no_runtime(configure
     from mobe.kernel.impl.ipc import client
     from mobe.core.runtime.agent.desired_state.bindings.store import ModelBindingStore
 
-    app, _, _, _, cell = configured
+    app, _, _, cell = configured
     calls, threads = [], []
     owner = _IpcServerMixin()
     owner._ipc_peer = threading.local()
@@ -98,7 +98,7 @@ def test_model_methods_cross_http_ipc_with_exact_errors_and_no_runtime(configure
         assert calls == []
         status, result = call("configure", request)
         assert status == 200, result
-        assert result["result"]["binding"]["configuration"]["model"] == "qwen3.7-flash"
+        assert result["result"]["binding"]["configuration"]["model"] == "group/other"
         assert result["result"]["runtime"] == "not-verified"
         status, result = call("status", {"name": "worker"})
         assert status == 200 and result["result"]["cell"]["intentMatches"]
@@ -107,23 +107,22 @@ def test_model_methods_cross_http_ipc_with_exact_errors_and_no_runtime(configure
         assert result["data"] == {"phase": "bind", "reason": "revision-mismatch"}
         request = {**request, "operationId": "pending", "expectedBindingRevision": 2,
                    "expectedCellRevision": cell.revision}
-        request["configuration"] = {**request["configuration"], "model": "hy4-flash"}
+        request["configuration"] = {**request["configuration"], "model": "group/work"}
         monkeypatch.setattr(ModelBindingStore, "finalize", lambda *a: (_ for _ in ()).throw(OSError()))
         status, result = call("configure", request)
         assert status == 409 and result["code"] == "MODEL_CONFIGURATION_INCOMPLETE"
         status, result = call("status", {"name": "worker"})
         assert status == 200 and result["result"]["operation"]["phase"] == "prepared"
-        app._agent_registry.revoke_secret_grant("worker", "model")
+        app.model_provider.models = ()
         status, result = call("cancel", {"name": "worker", "operationId": "pending",
                                           "expectedBindingRevision": 2})
         assert status == 200 and result["result"]["operation"]["phase"] == "cancelled"
         assert result["result"]["binding"]["bindingRevision"] == 2
         assert result["result"]["cell"]["intentMatches"] is True
-        status, result = call("configure", {**request, "operationId": "revoked",
+        status, result = call("configure", {**request, "operationId": "missing",
                                               "expectedCellRevision": cell.revision})
-        assert status == 403 and result["code"] == "MODEL_AUTH_UNAVAILABLE"
+        assert status == 404 and result["code"] == "TARGET_NOT_FOUND"
         assert app.desired_state.load().harnesses == ()
-        assert "synthetic-bound-key" not in json.dumps(result)
         assert calls.count("agent.model.configure") == 4
     finally:
         server.shutdown()

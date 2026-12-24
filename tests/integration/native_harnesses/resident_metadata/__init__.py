@@ -63,6 +63,8 @@ moved to the install-script channel (2026-12-10).
 daemon/impl/configuration/ownership.py moved to kernel/impl/configuration/ownership.py
 (#1332, 2026-12-19) so daemon ownership fencing is available through mobe.kernel without
 core/app imports.
+The worker modules of the Claude, Codex, Pi and agy adapters, their credential handover and
+the model connection launch were retired when every Agent moved into a terminal (#2464).
 """
 HISTORICAL_ROWS = frozenset(
     {
@@ -353,6 +355,24 @@ HISTORICAL_ROWS = frozenset(
         "daemon/impl/forwarding/membership/hardening/store.py",
         "daemon/impl/forwarding/membership/settings.py",
         "daemon/impl/api.py",
+        "daemon/impl/application/model_binding/configure/coordinator.py",
+        "daemon/impl/harnesses/agent_sdk/__init__.py",
+        "daemon/impl/harnesses/agent_sdk/_agent_sdk_worker.py",
+        "daemon/impl/harnesses/agent_sdk/authority_model.py",
+        "daemon/impl/harnesses/agent_sdk/missing_session.py",
+        "daemon/impl/harnesses/agent_sdk/previous_cache.py",
+        "daemon/impl/harnesses/agent_sdk/readiness.py",
+        "daemon/impl/harnesses/agy/acp_client.py",
+        "daemon/impl/harnesses/agy/process.py",
+        "daemon/impl/harnesses/agy/protocol.py",
+        "daemon/impl/harnesses/codex/client.py",
+        "daemon/impl/harnesses/pi/bindings/launch.py",
+        "daemon/impl/harnesses/pi/messages.py",
+        "daemon/impl/harnesses/pi/rpc_client.py",
+        "daemon/impl/harnesses/pi/rpc_process.py",
+        "daemon/impl/harnesses/pi/stderr_warnings.py",
+        "daemon/impl/harnesses/model_routes/connection.py",
+        "daemon/impl/harnesses/runtime/native_auth.py",
     }
 )
 

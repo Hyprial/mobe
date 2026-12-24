@@ -1,10 +1,15 @@
-"""SQLite row projection; callers supply the existing StateDatabase transaction."""
+"""SQLite row projection; callers supply the existing StateDatabase transaction.
+
+Pi's own model connections are gone (#2464).  ``drop_connection_bindings`` takes
+their records out when a store opens, because nothing can read or run them.  The
+Agent stays; its start uses no saved model until the user selects one again.
+"""
 
 import json
 
 from mobe.kernel import DesiredStateError
 from .codec import ROOTS, parse, project
-from .models import Binding, Cleanup, Coordination, Operation, canonical, fail, record, stored_configuration
+from .models import Binding, Cleanup, Coordination, LogicalConfiguration, Operation, canonical, fail, record
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS model_bindings (
@@ -39,6 +44,31 @@ def migrate_launch_reference(state_db):
             db.execute("ALTER TABLE harnesses ADD COLUMN model_binding_json TEXT")
 
 
+def drop_connection_bindings(state_db):
+    if not state_db.exists():
+        return
+    bound = "CASE WHEN json_valid(configuration_json) THEN json_extract(configuration_json,'$.authKind') END IS NOT NULL"
+    changed = (
+        "CASE WHEN json_valid(candidate_json) THEN coalesce(json_extract(candidate_json,'$.configuration.authKind'),"
+        "json_extract(candidate_json,'$.authKind')) END IS NOT NULL"
+    )
+    with state_db.read() as db:
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {"harnesses", "model_bindings", "model_binding_operations"} <= tables or not any(
+            db.execute(f"SELECT 1 FROM {table} WHERE {where} LIMIT 1").fetchone()
+            for table, where in (("model_bindings", bound), ("model_binding_operations", changed))
+        ):
+            return
+    with state_db.transaction() as db:
+        db.execute(
+            "UPDATE harnesses SET model_binding_json=NULL,model=NULL,model_vendor=NULL "
+            "WHERE CASE WHEN json_valid(model_binding_json) THEN json_extract(model_binding_json,'$.bindingRef') END IN "
+            f"(SELECT binding_ref FROM model_bindings WHERE {bound})"
+        )
+        db.execute(f"DELETE FROM model_bindings WHERE {bound}")
+        db.execute(f"DELETE FROM model_binding_operations WHERE {changed}")
+
+
 def binding(row):
     if row is None:
         return None
@@ -47,7 +77,7 @@ def binding(row):
         row[1],
         row[2],
         row[3],
-        stored_configuration(json.loads(row[4])),
+        LogicalConfiguration.from_json(json.loads(row[4])),
         row[5],
     )
     return Binding.from_json(value.to_json())
@@ -66,7 +96,7 @@ def operation(row):
             invalid()
         coordination = Coordination.from_json(raw["coordination"])
         raw = raw["configuration"]
-    value = Operation(*row[:6], stored_configuration(raw), *row[7:], coordination)
+    value = Operation(*row[:6], LogicalConfiguration.from_json(raw), *row[7:], coordination)
     return Operation.from_json(value.to_json())
 
 

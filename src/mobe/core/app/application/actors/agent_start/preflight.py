@@ -98,9 +98,8 @@ def check_codex_launch(app, spec, agent, receipt):
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, 'Invalid plugin manifest for this member launch.') from error
     if spec.model_binding is not None:
         from mobe.core.app.application.model_binding.admission import select
-        from mobe.core.runtime.agent.interface import LogicalConfiguration
-        if isinstance(select(app, spec).configuration, LogicalConfiguration):
-            return
+        select(app, spec)
+        return
     try:
         preflight_member_credential(spec, agent, receipt)
     except AgentRuntimeError as error:
@@ -226,7 +225,8 @@ def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_dead
     if not spec.headless and requires_secret(app, agent, spec.harness, logical=logical):
         raise DaemonRequestError(
             ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
-            "Interactive launches require native authentication without injected credentials.",
+            "An Agent in a terminal cannot use a key that was entered directly. "
+            "Use Magpie or the program's own sign-in.",
         )
     if agent is not None and app._harnesses is not None:
         for row in _confirmed_status(app._harnesses, spec, confirm_deadline):

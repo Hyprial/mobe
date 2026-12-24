@@ -28,8 +28,7 @@ import pytest
 
 from mobe.core.edge.adapters.harness.pi import PI_HARNESS_ATTACH_EXTENSION
 from mobe.kernel import link_directory
-from tests.daemon.harnesses.pi.connections.support import sdk_root
-from tests.daemon.harnesses.pi.extension._pi_test_support import RecordingDaemon, node_environment
+from tests.daemon.harnesses.pi.extension._pi_test_support import RecordingDaemon, node_environment, sdk_root
 
 PI_MOBE_EXTENSION = PI_HARNESS_ATTACH_EXTENSION.with_name("pi_mobe.ts")
 PI_DAEMON_IPC = PI_MOBE_EXTENSION.with_name("pi_daemon_ipc.ts")

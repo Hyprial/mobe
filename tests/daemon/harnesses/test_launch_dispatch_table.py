@@ -6,14 +6,11 @@ import threading
 
 import pytest
 
-from mobe.core.runtime.agent.model_routes.connection import BoundChildEnvironmentLaunch
-from mobe.core.edge.adapters.harness.pi.bindings import PiModelBinding
 from mobe.core.runtime.harness.protocol.common import HarnessStartError
 from mobe.core.runtime.harness.runtime.launcher import HarnessLauncher
 from mobe.core.runtime.harness.worker_channel import WorkerChannel
 from mobe.error import codes
 from mobe.identity import ChildEnvironmentLaunch
-from mobe.core.runtime.ports import ModelConnection
 from mobe.core.runtime.agent.home.environment import (
     CompleteChildEnvironment,
     build_complete_child_environment,
@@ -175,21 +172,14 @@ def test_a_harness_without_its_terminal_reports_a_typed_failure(harness):
 
 
 @pytest.mark.parametrize(
-    "source", ["binding", "pinned", "grant", "complete-env", "explicit-env", "oauth-env", "gateway-url"],
+    "source", ["pinned", "grant", "complete-env", "explicit-env", "oauth-env", "gateway-url"],
 )
 def test_interactive_key_material_is_refused_before_connector(source, channel):
     credential = "synthetic-key"
     env = {"ANTHROPIC_API_KEY": credential}
     spec = HarnessLaunchSpec("pi", "agent")
     launch = ChildEnvironmentLaunch(CompleteChildEnvironment(()), channel.actor)
-    if source == "binding":
-        connection = ModelConnection(
-            "http://localhost:3425/v1", "openai-completions", "openai-chat-completions/v1", "0" * 32, 1,
-        )
-        launch = BoundChildEnvironmentLaunch(
-            launch.environment, launch.actor, model_binding=PiModelBinding("binding", 1, connection, "model", credential),
-        )
-    elif source == "pinned":
+    if source == "pinned":
         spec = HarnessLaunchSpec("pi", "agent", model_binding={"bindingRef": "binding", "bindingRevision": 1})
     elif source == "grant":
         launch = ChildEnvironmentLaunch(
@@ -215,6 +205,7 @@ def test_interactive_key_material_is_refused_before_connector(source, channel):
     assert exc.value.code == codes.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED
     assert exc.value.code in ipc_errors.ALL_CODES
     assert credential not in str(exc.value)
+    assert "use Magpie" in str(exc.value)
     connector.assert_not_called()
 
 

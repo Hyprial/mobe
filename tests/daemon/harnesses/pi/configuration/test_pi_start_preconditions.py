@@ -15,7 +15,6 @@ from mobe.core.edge.adapters.harness.pi.loader import (
 
 _COMMAND = {
     "command_name": "worker one",
-    "command_headless": True,
     "command_model_provider": "deepseek",
     "command_model": "deepseek-chat",
 }
@@ -33,9 +32,9 @@ def test_missing_approve_keeps_code_and_gives_a_full_command(tmp_path: Path) -> 
 
     assert caught.value.code == "HARNESS_LAUNCH_UNTRUSTED"
     message = str(caught.value)
-    assert "Pi P2 headless launch requires explicit --approve trust" in message
+    assert "Pi P2 launch requires explicit --approve trust" in message
     assert (
-        "mobe agent start pi --name 'worker one' --headless --cwd " in message
+        "mobe agent start pi --name 'worker one' --cwd " in message
     )
     assert "--provider deepseek --model deepseek-chat -- --approve" in message
 
@@ -50,10 +49,7 @@ def test_non_git_cwd_keeps_code_and_names_qualification_and_command(
         resolve_approved_pi_project(
             cwd=str(cwd),
             runtime_args=("--approve",),
-            **{
-                **_COMMAND,
-                "command_headless": False,
-            },
+            **_COMMAND,
         )
 
     assert caught.value.code == "HARNESS_LAUNCH_UNTRUSTED"

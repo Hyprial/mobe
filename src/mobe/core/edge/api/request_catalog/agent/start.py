@@ -370,7 +370,7 @@ def _model_launch_errors() -> tuple[MethodError, ...]:
         "properties": {"lastError": {"type": "string"}, "phase": {"const": phase},
                        "reason": {"type": "string", "enum": list(reasons)}},
         "dependentRequired": {"phase": ["reason"], "reason": ["phase"]},
-    }, description="The Pi connection/session precondition refused this start without credential fallback.")
+    }, description="The saved model of this member refused the start; nothing started.")
         for code, (phase, reasons) in MODEL_START_FAILURES.items())
 
 
@@ -411,7 +411,7 @@ _START_ERRORS = _WRITE_ERRORS + (
             "adapter start command instead."
         ),
     ),
-    MethodError(ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED, data_schema=_START_ERROR_DATA, description="Interactive launches require native authentication or a gateway without injected credentials."),
+    MethodError(ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED, data_schema=_START_ERROR_DATA, description="An Agent in a terminal cannot use a key that was entered directly; use Magpie or the program's own sign-in."),
     MethodError(ipc_errors.TERMINAL_STILL_FINISHING, data_schema=_START_ERROR_DATA, description="The previous member terminal is still exiting."),
     MethodError(ipc_errors.TERMINAL_HOST_UNAVAILABLE, data_schema=_START_ERROR_DATA, description="The private terminal host could not serve the launch."),
     MethodError(ipc_errors.TERMINAL_SOCKET_PATH_TOO_LONG, data_schema=_START_ERROR_DATA, description="The terminal socket path exceeds the platform limit."),

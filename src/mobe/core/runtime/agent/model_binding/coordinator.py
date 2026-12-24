@@ -13,9 +13,7 @@ from typing import Protocol
 
 from mobe.error import codes
 from mobe.core.runtime.agent.desired_state.bindings.models import (
-    Configuration,
     Coordination,
-    LogicalConfiguration,
     ModelBindingError,
     MODEL_BINDING_OPERATION_LIMIT,
     request_digest,
@@ -71,12 +69,10 @@ class Coordinator:
         store,
         cell: CellIntentPort,
         authorize,
-        configuration_type=Configuration,
     ):
         self.scope, self.agent_id, self.member = scope, agent_id, member
         self.store, self.cell = store, cell
         self.authorize = authorize
-        self.configuration_type = configuration_type
 
     def _call(self, method, *args, **kwargs):
         try:
@@ -86,21 +82,8 @@ class Coordinator:
         except Exception:
             refuse(codes.MODEL_CONFIGURATION_INCOMPLETE, "state-unreadable")
 
-    def read_status(self):
-        return self._call("status", self.agent_id, self.member)
-
     def status(self):
-        result = self.read_status()
-        if (
-            result.binding is not None
-            and not isinstance(result.binding.configuration, self.configuration_type)
-            or any(
-                not isinstance(op.candidate, self.configuration_type)
-                for op in result.operations
-            )
-        ):
-            refuse(codes.MODEL_CONFIGURATION_INVALID, "binding-format")
-        return result
+        return self._call("status", self.agent_id, self.member)
 
     def active_status(self):
         state = self.status()
@@ -137,8 +120,6 @@ class Coordinator:
     ):
         from .logical import logical_configuration
 
-        if self.configuration_type is not LogicalConfiguration:
-            refuse(codes.MODEL_CONFIGURATION_INVALID, "binding-format")
         try:
             config = logical_configuration(self.member, selection)
         except ModelBindingError:
@@ -172,10 +153,10 @@ class Coordinator:
 
         if self.agent_id != agent_id or self.member != member:
             refuse(codes.MODEL_CONFIGURATION_CONFLICT, "agent-incarnation-changed")
-        if self.configuration_type is not LogicalConfiguration or harness not in {"claude", "codex", "pi"}:
+        if harness not in {"claude", "codex", "pi"}:
             refuse(codes.MODEL_CONFIGURATION_INVALID, "invalid-selection", "validate")
         try:
-            config = logical_configuration(member, {"model": model, "harness": harness, "mode": "headless"})
+            config = logical_configuration(member, {"model": model, "harness": harness})
         except ModelBindingError:
             refuse(codes.MODEL_CONFIGURATION_INVALID, "invalid-selection", "validate")
         with cell_fence(self.scope, self.cell.cell_id):
@@ -190,8 +171,6 @@ class Coordinator:
     def _commit(self, operation_id, expected_binding, expected_cell, config, operation_limit, authorize):
         with cell_fence(self.scope, self.cell.cell_id):
             state = self.active_status()
-            if not isinstance(config, self.configuration_type):
-                refuse(codes.MODEL_CONFIGURATION_INVALID, "binding-format")
             old = next(
                 (
                     item
@@ -250,8 +229,7 @@ class Coordinator:
                     coordination=plan.to_json(),
                 )
             if state.pending is not None and authorize is not None:
-                already_probed = isinstance(config, LogicalConfiguration) and config.harness == 'jev'
-                if not already_probed:
+                if config.harness != 'jev':
                     authorize(config)
             return self._apply(old)
 

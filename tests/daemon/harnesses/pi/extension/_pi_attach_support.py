@@ -42,8 +42,7 @@ from mobe.kernel import (
     link_directory,
     listen_local_ipc,
 )
-from tests.daemon.harnesses.pi.connections.support import sdk_root
-from tests.daemon.harnesses.pi.extension._pi_test_support import node_environment
+from tests.daemon.harnesses.pi.extension._pi_test_support import node_environment, sdk_root
 
 NODE = shutil.which("node")
 PI_MOBE_EXTENSION = PI_HARNESS_ATTACH_EXTENSION.with_name("pi_mobe.ts")

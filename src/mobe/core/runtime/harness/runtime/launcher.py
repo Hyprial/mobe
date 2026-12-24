@@ -11,7 +11,7 @@ from mobe.kernel import ManagedHarnessProcess
 from mobe.kernel import WORKER_HARNESS, HarnessLaunchSpec
 
 from mobe.core.runtime.harness.protocol.common  import HarnessStartError
-from mobe.core.runtime.ports.interface import DeliveryEnqueueGate, PI_CONNECTION_KEY_ENV
+from mobe.core.runtime.ports.interface import DeliveryEnqueueGate
 from mobe.core.edge.adapters.harness.python_worker  import (
     PYTHON_WORKER_STARTUP_TIMEOUT_SECONDS_DEFAULT,
     PythonHarnessProcess,
@@ -19,7 +19,6 @@ from mobe.core.edge.adapters.harness.python_worker  import (
 from mobe.core.runtime.harness.streaming.protocol  import TurnCompletedObserver
 from mobe.identity import ChildEnvironmentLaunch
 from .interactive_env import project_interactive_environment
-from mobe.core.runtime.agent.model_routes.connection import BoundChildEnvironmentLaunch
 from mobe.core.runtime.harness.worker_channel  import WorkerChannel
 
 WorkerChannelFactory = Callable[[HarnessLaunchSpec], WorkerChannel | None]
@@ -48,7 +47,7 @@ class InteractiveHarnessStartError(HarnessStartError):
 
 def _has_interactive_credentials(environment: Mapping[str, str]) -> bool:
     return any(
-        value and (name.upper() == PI_CONNECTION_KEY_ENV or name.upper().endswith(_CREDENTIAL_SUFFIXES))
+        value and name.upper().endswith(_CREDENTIAL_SUFFIXES)
         for name, value in environment.items()
     )
 
@@ -57,7 +56,7 @@ def _interactive_key_refusal(spec: HarnessLaunchSpec) -> InteractiveHarnessStart
     return InteractiveHarnessStartError(
         codes.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
         spec,
-        "an Agent in a terminal needs native authentication or a gateway without an injected key",
+        "an Agent in a terminal cannot use a key that was entered directly; use Magpie or the program's own sign-in",
     )
 
 
@@ -117,14 +116,10 @@ class HarnessLauncher:
 
         launch = (None if self._child_environment_factory is None or channel is None
                   else self._child_environment_factory(spec, channel))
-        if (spec.model_binding is not None
-                and isinstance(launch, ChildEnvironmentLaunch) and launch.model_execution is not None
-                and launch.model_execution.model_id == spec.model and spec.model_provider is None):
-            return launch
-        if spec.model_binding is not None and (
-            not isinstance(launch, BoundChildEnvironmentLaunch) or launch.model_binding is None
+        if spec.model_binding is not None and not (
+            isinstance(launch, ChildEnvironmentLaunch) and launch.model_execution is not None
+            and launch.model_execution.model_id == spec.model and spec.model_provider is None
         ):
-            from mobe.error import codes
             from mobe.core.edge.adapters.harness.pi.bindings.errors import PiModelBindingError
 
             raise PiModelBindingError(codes.MODEL_AUTH_UNAVAILABLE, "authorize", "unreadable")
@@ -181,10 +176,7 @@ class HarnessLauncher:
 
         channel = self._worker_channel_for(spec)
         launch = self._complete_launch_for(spec, channel)
-        if launch is not None and (
-            launch.grants
-            or (isinstance(launch, BoundChildEnvironmentLaunch) and launch.model_binding is not None)
-        ):
+        if launch is not None and launch.grants:
             raise _interactive_key_refusal(spec)
         environment = (self._legacy_env or {}) if launch is None else launch.environment.for_exec()
         if _has_interactive_credentials(environment):
