@@ -65,15 +65,23 @@ it again answers 200. The daemon therefore:
 - decides by the registered address when a device that registered one before it
   had a directory receives the directory. The device publishes its mailbox if the
   registry still names it, also in place of one another device published, or if
-  the directory names none or one the rule above would open again. Otherwise the
-  published mailbox stays. The registry is read last, right before the write. If
+  the directory names none or one the rule above would open again. In these last
+  two cases it publishes even when the registry names another device. Otherwise
+  the published mailbox stays. The registry is read last, right before the write. If
   the registry or the directory cannot be read, the device keeps waiting.
 - keeps serving its own mailbox after another device replaced it, also after a
   restart, while it is an authority. It closes that mailbox only when a listing
   leaves nothing to answer, the registry does not name it, and the directory
   still names another one. It asks the registry only once the listing is empty,
   and at most every five minutes. If any of this cannot be read, the mailbox
-  stays open.
+  stays open. A mailbox it holds a credential for, but neither recorded nor
+  finds published, is served and closed the same way, each on its own.
+- asks the registry and the directory again right before it closes a public
+  mailbox of an active organization. If either names the mailbox, it is served
+  again; if either cannot be read, the close is retried later. After an ordinary
+  replacement the old mailbox therefore stays until the new address is
+  registered. Invitation mailboxes and those of a deleted or left organization
+  close without this check.
 - registers an address only for a mailbox it answers itself, because the address
   carries the key of the answering device.
 - opens missing mailboxes one organization at a time. An organization refused
@@ -88,7 +96,11 @@ mailbox the directory names writes its address again, at the latest when its
 daemon next starts. A mailbox created just before a crash, whose credential
 was not saved yet, stays open at the issuer and no device can close it; opening
 another one needs room on the account. A request that reaches a replaced mailbox
-after its last empty listing and before it closes is not answered. A replaced
+after its last empty listing and before it closes is not answered. The
+registry and the directory can also start to name a mailbox between the last
+check and its close. If the directory does, the check for missing mailboxes
+opens another one; if only the registry does, applicants get no answer until an
+address is written again. A replaced
 mailbox whose saved credential is unusable is neither served nor closed; if the
 registry still names it, applicants get no answer until an address is written
 again.

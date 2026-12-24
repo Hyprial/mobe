@@ -3,13 +3,19 @@
 #   directory names another one, ours was replaced by another device: it is
 #   still polled, marked ``replaced``, until ``release_replaced`` lets it go.
 #   Both facts come from saved records, so a restart changes nothing.
+# - A public mailbox this device holds a credential for, but neither recorded nor
+#   published, is served the same way: the power may have failed between its
+#   publication and its record. It rests on that credential and on the absence
+#   of a release marker, and it has no saved cursor.
 """Keep public application and private invitation mailboxes separate, including their cursors."""
 
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..address import validate_issuer
 from ..policy import read_request_mailbox_ref
+from ..ports import RequestMailboxPorts
 from ..store import MailboxStoreError, mailbox_space_lock, read_private_mailbox, write_private_mailbox
 from .ledger import invitation_box
 from .upkeep import releasing
@@ -22,10 +28,13 @@ class PollTarget:
     cursor: str | None
     invitation_only: bool
     replaced: bool = False
+    recorded: bool = True
 
     def active(self, home: Path, space_id: str, now_ms: int) -> bool:
         if releasing(home, self.mailbox_id):
             return False
+        if not self.recorded:
+            return True
         public = read_private_mailbox(home, space_id)
         box = invitation_box(home, space_id)
         if self.invitation_only:
@@ -39,6 +48,8 @@ class PollTarget:
         )
 
     def advance(self, home: Path, org: str, space_id: str, cursor: str | None, now_ms: int) -> None:
+        if not self.recorded:
+            return
         with mailbox_space_lock(home, space_id):
             if not self.active(home, space_id, now_ms):
                 return
@@ -75,7 +86,25 @@ def accepts_invitations(fs: Any, space_id: str) -> bool:
     )
 
 
-def poll_targets(home: Path, fs: Any, space_id: str, now_ms: int) -> list[PollTarget]:
+def _unrecorded(ports: RequestMailboxPorts, space_id: str, known: set[str]) -> list[PollTarget]:
+    """Public mailboxes held besides the ``known`` ones; none while the credentials cannot be read."""
+
+    try:
+        issuer = validate_issuer(ports.deployed_issuer())
+        return [
+            PollTarget(issuer, row.mailbox_id, None, False, replaced=True, recorded=False)
+            for row in ports.mailbox.local_mailboxes()
+            if row.org_id == space_id and row.mailbox_id not in known
+        ]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def poll_targets(
+    home: Path, fs: Any, space_id: str, now_ms: int, ports: RequestMailboxPorts | None = None,
+) -> list[PollTarget]:
+    """The mailboxes to poll; only with ``ports`` those held without a record."""
+
     public_ref = read_request_mailbox_ref(fs, space_id)
     invited = has_active_invitations(home, space_id, now_ms) and accepts_invitations(fs, space_id)
     if not public_ref and not invited:
@@ -87,6 +116,8 @@ def poll_targets(home: Path, fs: Any, space_id: str, now_ms: int) -> list[PollTa
             if public_ref and public:
                 ours = public["issuer"], public["mailboxId"]
                 targets.append(PollTarget(*ours, public.get("cursor"), False, replaced=ours != public_ref))
+            if public_ref and ports is not None:
+                targets += _unrecorded(ports, space_id, {public_ref[1], *([public["mailboxId"]] if public else [])})
             box = invitation_box(home, space_id)
             if invited and box:
                 targets.append(PollTarget(box.address.issuer, box.address.mailbox_id, box.cursor, True))

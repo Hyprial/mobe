@@ -8,7 +8,10 @@
 #   mailbox stays. Only the waiting entry is dropped; the worker serves and
 #   releases our mailbox like any other replaced one
 #   (request/invitations/upkeep.py).
-# - The registry is read last, under the policy lock and right before the write.
+# - The registry is read last, under the policy lock and right before the write,
+#   so that an address another device registers meanwhile is seen as late as
+#   possible. Other policy changes of the organization wait for that read, at
+#   most five seconds.
 #   Anything unreadable or changed meanwhile leaves the entry waiting, and the
 #   next poll finishes it.
 """Introduce an existing replica to an account authority without an OrgFS copy."""

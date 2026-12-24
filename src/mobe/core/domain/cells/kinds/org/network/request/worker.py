@@ -56,7 +56,7 @@ from .invitations import resolve_proof
 from .invitations.polling import PollTarget, has_active_invitations, poll_targets
 from .invitations.upkeep import (
     credential_is_refused, forget_closed_mailbox, mailbox_backfill, mailbox_is_gone, mailbox_upkeep,
-    maintain_public_address, release_replaced,
+    maintain_public_address, owner_matches, release_replaced,
 )
 from .invitations.delivery import DEFER, delivery_refusal, expires_too_soon, renewed_attempt
 from .policy import read_accept_requests
@@ -552,8 +552,8 @@ def process_org_mailbox_once(
     """Run one non-actor poll pass.
 
     ``closed_mailbox`` names a public mailbox to replace: the issuer closed it or
-    refuses its credential. ``emptied_mailbox`` names a replaced one this pass
-    found nothing left to do in. ``now_ms`` fixes the clock for the whole pass.
+    refuses its credential. ``emptied_mailboxes`` names each replaced one this
+    pass found nothing left to do in. ``now_ms`` fixes the clock for the whole pass.
     """
 
     log = logger or (lambda *_a, **_k: None)
@@ -568,7 +568,7 @@ def process_org_mailbox_once(
         expected_issuer = validate_issuer(deployed)
     except ValueError:
         return counts
-    for target in poll_targets(home, fs, space_id, ts_ms):
+    for target in poll_targets(home, fs, space_id, ts_ms, ports):
         operation = "invitation" if target.invitation_only else "mailbox"
         if mailbox is not None and mailbox != MailboxKey(space_id, target.mailbox_id, operation):
             continue
@@ -590,7 +590,10 @@ def process_org_mailbox_once(
                 except Exception:  # noqa: BLE001
                     pass
             elif not target.invitation_only and (mailbox_is_gone(error) or credential_is_refused(error)):
-                counts["emptied_mailbox" if target.replaced else "closed_mailbox"] = target.mailbox_id
+                if target.replaced:
+                    counts.setdefault("emptied_mailboxes", []).append(target.mailbox_id)
+                else:
+                    counts["closed_mailbox"] = target.mailbox_id
             if polls is None:
                 log("warn", "org", "org.request.list_failed")
             counts["list_failed"] = 1
@@ -610,7 +613,7 @@ def process_org_mailbox_once(
             deferred |= outcome == "deferred"
             emptied &= outcome == "skipped"
         if emptied and not _is_cancelled(cancel_event, expected_gen, gen_reader):
-            counts["emptied_mailbox"] = target.mailbox_id
+            counts.setdefault("emptied_mailboxes", []).append(target.mailbox_id)
         if page.next_cursor != target.cursor and not deferred and not _is_cancelled(cancel_event, expected_gen, gen_reader):
             try:
                 target.advance(home, org, space_id, page.next_cursor, ts_ms)
@@ -756,24 +759,11 @@ def _app_account_generation(app: Any) -> tuple[object, object, object, object]:
     return (getattr(app, "owner", None), getattr(app, "user_id", None), issuer, login_gen)
 
 
-def _local_owner_matches(app: Any, space_owner: object) -> bool:
-    if not isinstance(space_owner, str) or not space_owner:
-        return False
-    bare = space_owner.removeprefix("user:")
-    candidates: set[str] = set()
-    owner = getattr(app, "owner", None)
-    if isinstance(owner, str) and owner:
-        candidates.add(owner.removeprefix("user:"))
-    user_id = getattr(app, "user_id", None)
-    if isinstance(user_id, str) and user_id:
-        candidates.add(user_id if user_id.startswith("u.") else f"u.{user_id}")
-    return bare in candidates
-
-
 def _is_local_authority_space(app: Any, fs: Any, home: Path, space: Any) -> bool:
-    if not _local_owner_matches(app, getattr(space, "owner", None)):
+    if not owner_matches(app, getattr(space, "owner", None)):
         return False
-    return bool(poll_targets(home, fs, space.space_id, _now_ms(None)))
+    ports = getattr(app, "_request_mailbox_ports", None)
+    return bool(poll_targets(home, fs, space.space_id, _now_ms(None), ports))
 
 
 def _is_live_tailnet_authority(app: Any, tailnet_id: str) -> bool:
@@ -805,7 +795,7 @@ def _discover_active_spaces(app: Any) -> set[str]:
     active: set[str] = set()
     try:
         for space in fs.spaces():
-            if org_from_space_name(space.name, space_id=space.space_id) and _local_owner_matches(app, space.owner):
+            if org_from_space_name(space.name, space_id=space.space_id) and owner_matches(app, space.owner):
                 active.add(space.space_id)
     except Exception:  # noqa: BLE001
         return set()
@@ -869,7 +859,7 @@ def _poll_space_for_app(
     )
     if tailnet_id == space_id and not (cancel_event and cancel_event.is_set()):
         offer_to_new_device(app, space_id, fs, polls=polls)
-    if emptied := counts.get("emptied_mailbox"):
+    for emptied in counts.get("emptied_mailboxes", ()):
         release_replaced(app, org, space_id, emptied)
     closed = counts.get("closed_mailbox")
     if (closed or not counts.get("list_failed")) and not (cancel_event and cancel_event.is_set()):

@@ -17,6 +17,7 @@ from ...lifecycle.registry import (
 )
 from ...rename import ipc_org_rename
 from ..address import validate_org_name
+from ..invitations.upkeep import still_named as still_named
 from ..issuer import build_org_credential_issuer
 from ..ports import ScannedMailbox
 from ..store import matches_invitation_issuance

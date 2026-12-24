@@ -42,6 +42,7 @@ from mobe.core.domain.cells.kinds.org.network.request.operations import (
     ipc_org_request_policy_set,
     join_approved_request,
     org_credential_issuer_for_app,
+    still_named,
 )
 from mobe.core.domain.cells.kinds.user.interface import (
     MailboxConflict, MailboxPrincipal, MailboxRateLimited, OrgRequestMailboxPort,
@@ -110,6 +111,7 @@ class OrgRequestAdmission:
             verifier=verifier, issuer=org_credential_issuer_for_app(app, seat_version=self.seat_version), precheck=self,
             deployed_issuer=lambda: app.user_issuer,
             seat_version=self.seat_version,
+            still_named=lambda space_id, mailbox_id: still_named(app, space_id, mailbox_id),
         )
 
     def authority_service(self):

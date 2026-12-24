@@ -28,7 +28,15 @@
 #   released only after a poll left nothing to do in it, when the registry does
 #   not name it, and when a fresh read under the policy lock still finds another
 #   mailbox published. The registry is read only once the first holds, and at
-#   most every five minutes. The caller polls only as a live authority.
+#   most every five minutes. The caller polls only as a live authority. Each
+#   mailbox is released on its own, never together with another one.
+# - An address may reach the registry after its mailbox was marked. A public
+#   mailbox of an active organization is therefore looked up again right before
+#   it is closed, here and when making room for another one. If the registry or
+#   the directory names it, the marker is removed and it is served again; if
+#   either cannot be read, nothing is closed. After an ordinary replacement this
+#   keeps the old mailbox until the new address is registered; the worker or the
+#   next backfill scan then marks it again.
 # - Only the issuer's exact answer that a credential is invalid makes it
 #   unusable. A public mailbox is then replaced like a closed one, and its
 #   credential is dropped here, since this device can never close it. Invitation
@@ -221,6 +229,27 @@ def registered_address(app: Any, space_id: str) -> str | None:
     return registry.get_join_address(space_id, timeout=_REMOTE_SECONDS)
 
 
+def still_named(app: Any, space_id: str, mailbox_id: str) -> bool:
+    """Whether the registry or the directory of an active organization names the mailbox.
+
+    Raise when either cannot be read. The registry is asked with no lock held.
+    """
+
+    from ...directory import space_state_details
+    from ..policy import published_mailbox
+
+    fs = app._orgfs_runtime.facade
+    if all(space.space_id != space_id for space in fs.spaces()):
+        return False
+    if space_state_details(fs, space_id, org=space_id)[0] not in {"active", "legacy-active"}:
+        return False
+    registered = registered_address(app, space_id)
+    if registered is not None and decode_address_v2(registered).mailbox_id == mailbox_id:
+        return True
+    published = published_mailbox(fs, space_id)
+    return published is not None and published[1] == mailbox_id
+
+
 def release_replaced(
     app: Any, org: str, space_id: str, mailbox_id: str, *, clock: Callable[[], float] = time.monotonic,
 ) -> None:
@@ -247,7 +276,9 @@ def release_replaced(
         with policy_operation_lock(home, org, timeout=0.0):
             published = published_mailbox(app._orgfs_runtime.facade, space_id)
             if published is not None and published[1] != mailbox_id:
-                retire_leftovers(home, app._request_mailbox_ports, space_id, published[1])
+                with mailbox_space_lock(home, space_id, timeout=_LOCK_SECONDS):
+                    if not releasing(home, mailbox_id):
+                        _mark(home, space_id, mailbox_id)
     except Exception as error:  # noqa: BLE001
         _release_failed(app._log, error)
 
@@ -301,6 +332,10 @@ def _release(
             if now_ms - _idle_since(home, space_id, row) < idle_ms:
                 return None
             _mark(home, space_id, row.mailbox_id)
+    if _named_again(ports, space_id, row.mailbox_id):
+        with mailbox_space_lock(home, space_id, timeout=_LOCK_SECONDS):
+            _marker_path(home, row.mailbox_id).unlink(missing_ok=True)
+        return None
     event = _close_remote(ports, row.mailbox_id)
     _settle(home, space_id, row.mailbox_id, now_ms)
     return event
@@ -319,6 +354,14 @@ def _close_remote(ports: RequestMailboxPorts, mailbox_id: str) -> str:
             event = _DROPPED
         ports.mailbox.forget_mailbox_capability(mailbox_id)
     return event
+
+
+def _named_again(ports: RequestMailboxPorts, space_id: str, mailbox_id: str) -> bool:
+    """Whether a marked public mailbox must stay after all; raise when that cannot be told."""
+
+    return (
+        ports.still_named is not None and _is_public(ports, mailbox_id) and ports.still_named(space_id, mailbox_id)
+    )
 
 
 def _is_public(ports: RequestMailboxPorts, mailbox_id: str) -> bool:
@@ -415,6 +458,12 @@ def _background_release(
             _mark(home, space_id, mailbox_id)
     if not running():
         return None
+    if _named_again(ports, space_id, mailbox_id):
+        with _upkeep_space_lock(home, space_id):
+            _marker_path(home, mailbox_id).unlink(missing_ok=True)
+        return None
+    if not running():
+        return None
     event = _CLOSED
     try:
         event = _close_remote(ports, mailbox_id)
@@ -453,9 +502,9 @@ def mailbox_upkeep(
 ) -> Callable[[], float | None]:
     """Run one close after each poll round and return when the next is due.
 
-    The wait per round is bounded by one issuer call (five seconds). Both
-    space-lock attempts are nonblocking, and the issuer call holds no space
-    lock. The hourly scan has its own quota for newly idle invitation
+    The wait per round is bounded by one registry and one issuer call (five
+    seconds each). The space-lock attempts are nonblocking, and neither call
+    holds a space lock. The hourly scan has its own quota for newly idle invitation
     mailboxes. When both queues are ready, alternate between them. Keep a
     recovered binding until settlement, since closing can drop its capability
     before the local space lock is available.
@@ -572,7 +621,7 @@ def maintain_public_address(
     states[org] = (closed_mailbox or replacing, clock(), published)
 
 
-def _owner_matches(app: Any, space_owner: object) -> bool:
+def owner_matches(app: Any, space_owner: object) -> bool:
     if not isinstance(space_owner, str) or not space_owner:
         return False
     bare = space_owner.removeprefix("user:")
@@ -682,7 +731,7 @@ def _backfill_candidates(
         if space_id in capped or space_id in waiting_ids:
             continue
         org = org_from_space_name(space.name, space_id=space_id)
-        if org is None or not _owner_matches(app, getattr(space, "owner", None)):
+        if org is None or not owner_matches(app, getattr(space, "owner", None)):
             continue
         if not accepts_invitations(fs, space_id):
             continue
