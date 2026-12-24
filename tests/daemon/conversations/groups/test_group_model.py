@@ -18,6 +18,7 @@ from mobe.core.domain.messaging.conversations.groups import (
     member_id_for,
     ordered,
 )
+from mobe.core.domain.messaging.conversations.groups.model import fold_ordered
 from mobe.core.domain.cells.user_agent.naming import USER_AGENT_NAME
 from mobe.kernel import SUMMARY_MAX_BYTES, is_group_id_segment
 from tests.daemon.conversations.groups.group_support import (
@@ -282,6 +283,19 @@ def test_fold_create_add_remove_leave() -> None:
     assert state.members[0].manager is True and state.members[0].kind == "user"
     assert state.members[1].joined_at_ms == 6
     assert state.member(REVIEWER) is not None and state.member(WORKER) is None
+
+
+def test_departures_name_the_last_effective_removal() -> None:
+    again = removed(WORKER, at=7)
+    entries = [
+        created(1), added(WORKER, at=2), added(REVIEWER, at=3), left(REVIEWER, at=4), removed(WORKER, at=5),
+        added(WORKER, at=6, entry_id="e-back"), again, removed(WORKER, at=8),
+    ]
+    state = fold_ordered(ordered(reversed(entries)))
+    assert state == fold_group(entries)
+    assert dict(state.departures) == {REVIEWER: entries[3].entry_id, WORKER: again.entry_id}
+    assert state.last_change(WORKER) == again.entry_id and state.last_change(OWNER) == entries[0].entry_id
+    assert dict(fold_group(entries[:6]).departures) == {REVIEWER: entries[3].entry_id}
 
 
 def test_fold_of_nothing_is_an_unknown_group() -> None:
