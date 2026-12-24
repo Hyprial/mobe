@@ -699,7 +699,9 @@ class _ProcessEventsBehavior:
             active is None or active[0].attempt_token == request.attempt_token
         )
         if owns_custody:
-            if (record := self._records.get(key)) is None or record.process is None or record.launch_attempt_token == request.attempt_token:
+            record = self._records.get(key)
+            own = record is None or record.launch_attempt_token == request.attempt_token
+            if own or record.process is None and not record.starting:
                 self._let_go(key, record)
                 self._redeliver_completed_start(self._records.pop(key, None))
             self._lifecycle_effect_resources.discard(key)

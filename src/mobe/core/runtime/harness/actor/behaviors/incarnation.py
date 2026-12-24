@@ -18,6 +18,8 @@ Undoing a failed start ends only a process of that same start (launch_attempt_to
 _late_processes holds each late process until a stop of it worked, see ProcessOwner.ended.
 Nothing else counts as its end: a pid can name an earlier child of the same process.
 A process that a record loses joins them (_let_go), but blocks only a deletion.
+While a launcher call is open, nothing launches that Agent again (_start_unfinished): it may
+have started its program already. A managed start waits for its one call.
 _left_rows: the rows an earlier daemon saved, as found at start; a new start can take one over.
 """
 

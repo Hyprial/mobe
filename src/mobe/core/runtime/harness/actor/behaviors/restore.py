@@ -188,4 +188,5 @@ class _RestoreBehavior:
             record is not None
             and record.starting
             and record.attempt_correlation_id == correlation
+            and (self._start_timeout_seconds <= 0 or (key, record.generation) in self._timers)
         )

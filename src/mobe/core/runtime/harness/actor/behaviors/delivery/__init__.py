@@ -523,8 +523,10 @@ class _DeliveryBehavior(_DeliveryGateMixin):
             or record.generation != event.generation
             or record.attempt_correlation_id != event.correlation_id
             or not record.starting
-            or record.process is not None and event.correlation_id in self._lifecycle_ensure_io
         ):
+            return
+        if event.correlation_id in self._lifecycle_ensure_io:
+            record.last_error = f"The start has not answered for {self._start_timeout_seconds:g} s; waiting for it."
             return
         record.starting = False
         record.generation += 1
