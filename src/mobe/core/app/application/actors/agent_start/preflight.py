@@ -31,15 +31,18 @@
 #   message can trigger that start with nobody watching, so the refusal is kept
 #   in ``_refused_starts`` and ``agent.list`` shows it as ``startupFailure``
 #   until the next start of the Agent or of the daemon.
+# - Only a granted model key refuses a start, and only without a Magpie model
+#   (#2827, 2026-12-25). Service keys are left out of the terminal and named in
+#   the start result. A key that is stored but not granted was never given to an
+#   Agent, so it says nothing about a start.
 """Read member launch evidence before changing the Agent or its launch intent."""
 
 import time
-from pathlib import Path
 from shlex import quote
 from uuid import uuid4
 
-from mobe.core.runtime.harness import safe_gateway_setting
-from mobe.identity import AgentAlreadyRunning, AgentHomeError, AgentSecretStore
+from mobe.core.runtime.harness import STORED_MODEL_KEY_REFUSED
+from mobe.identity import AgentAlreadyRunning
 from mobe.kernel import (
     ForeignLocalIpcOwnerError,
     LIFECYCLE_WAIT_MARGIN_SECONDS,
@@ -61,31 +64,14 @@ from mobe.core.app.terminals.supervisor.naming import parse_member_terminal_labe
 
 
 def requires_secret(app, agent, harness, *, logical=False):
-    registry = app._agent_registry
+    """Whether this start would need a stored model key; a bound Magpie model needs none."""
     if logical:
-        return any(grant.logical_launch_purpose() == 'service' for grant in registry.secret_inventory(agent.actor))
+        return False
+    registry = app._agent_registry
     if agent is None:
         default = registry.default_claude_credential() if harness == "claude" else None
         return default is not None and default["kind"] != "native"
-    if registry.secret_inventory(agent.actor):
-        return True
-    if not registry.home_enabled:
-        return False
-    try:
-        receipt = registry.home_receipt(
-            agent.actor, expected_entity_token=agent.entity_token
-        )
-    except AgentHomeError as error:
-        if error.category == "not-provisioned":
-            return False
-        raise
-    home = Path(receipt.path)
-    if not (home / "secrets.sqlite").exists():
-        return False
-    return any(
-        not safe_gateway_setting(item.field, item.value)
-        for item in AgentSecretStore(home, read_only=True).list()
-    )
+    return any(grant.logical_launch_purpose() == "model" for grant in registry.secret_inventory(agent.actor))
 
 
 def _codex_args_remedy(agent):
@@ -250,8 +236,7 @@ def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_dead
     if not spec.headless and requires_secret(app, agent, spec.harness, logical=logical):
         raise DaemonRequestError(
             ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
-            "An Agent in a terminal cannot use a key that was entered directly. "
-            "Use Magpie or the program's own sign-in.",
+            STORED_MODEL_KEY_REFUSED,
         )
     if agent is not None and app._harnesses is not None:
         for row in _confirmed_status(app._harnesses, spec, confirm_deadline):

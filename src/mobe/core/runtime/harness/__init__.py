@@ -10,7 +10,8 @@ if TYPE_CHECKING:
     from .capabilities import running_interactive_members as running_interactive_members
     from .capabilities import support as support
     from .runtime.ports import harness_desired_generation as harness_desired_generation
-    from .runtime.interactive_env import safe_gateway_setting as safe_gateway_setting
+    from .runtime.interactive_env import STORED_MODEL_KEY_REFUSED as STORED_MODEL_KEY_REFUSED
+    from .runtime.interactive_env import withheld_services_text as withheld_services_text
     from mobe.core.edge.adapters.harness.codex.app_server import CodexInteractiveAppServer as CodexInteractiveAppServer
     from mobe.core.runtime.harness.probe import ComboSpec as ComboSpec
     from mobe.core.runtime.harness.probe import ProbeRun as ProbeRun
@@ -36,7 +37,8 @@ _EXPORTS = {
     "launch_model_selection_error": ("mobe.core.runtime.harness.capabilities", "launch_model_selection_error"),
     "running_interactive_members": ("mobe.core.runtime.harness.capabilities", "running_interactive_members"),
     "support": ("mobe.core.runtime.harness.capabilities", "support"),
-    "safe_gateway_setting": ("mobe.core.runtime.harness.runtime.interactive_env", "safe_gateway_setting"),
+    "withheld_services_text": ("mobe.core.runtime.harness.runtime.interactive_env", "withheld_services_text"),
+    "STORED_MODEL_KEY_REFUSED": ("mobe.core.runtime.harness.runtime.interactive_env", "STORED_MODEL_KEY_REFUSED"),
     'CodexInteractiveAppServer': ('mobe.core.edge.adapters.harness.codex.app_server', 'CodexInteractiveAppServer'),
     'ComboSpec': ('mobe.core.runtime.harness.probe', 'ComboSpec'),
     'ProbeRun': ('mobe.core.runtime.harness.probe', 'ProbeRun'),
@@ -78,8 +80,9 @@ __all__ = [
     "probe_combinations",
     "reconcile_snapshot",
     "running_interactive_members",
-    "safe_gateway_setting",
+    "STORED_MODEL_KEY_REFUSED",
     "support",
+    "withheld_services_text",
 ]
 
 

@@ -7,6 +7,10 @@ _GATEWAY_URLS = frozenset({
     "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "MOBE_ANTHROPIC_BASE_URL",
     "MOBE_OPENAI_BASE_URL",
 })
+STORED_MODEL_KEY_REFUSED = (
+    "An Agent in a terminal cannot use a stored model key. Choose a Magpie model for it with "
+    "'mobe agent model configure', or use an Agent that is signed in."
+)
 _NO_PROXY = frozenset({"NO_PROXY", "no_proxy"})
 _LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 _RUNTIME_NAMES = frozenset({
@@ -18,6 +22,10 @@ _RUNTIME_NAMES = frozenset({
     "MOBE_WORKER_ACTOR", "MOBE_WORKER_SESSION_REF", "MOBE_WORKER_SESSION_REF_FILE",
     "MOBE_MANAGED_WORKER", "MOBE_OWNER", "MOBE_NODE_ID", "MOBE_CLAUDE_EXECUTABLE",
 })
+
+
+def withheld_services_text(services: list[str]) -> str:
+    return f"The stored keys of these services were not given to the Agent: {', '.join(services)}."
 
 
 def safe_gateway_setting(name: str, value: str) -> bool:

@@ -165,7 +165,7 @@ def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained
         **({"warnings": warnings} if warnings else {}),
         **{
             key: started[key]
-            for key in ("sessionRef", "harnessHandover", "terminal")
+            for key in ("sessionRef", "harnessHandover", "terminal", "withheldServices")
             if key in started
         },
     }

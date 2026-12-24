@@ -98,6 +98,7 @@ from mobe.core.edge.api.ipc.params import (
 )
 from mobe.core.app.application.actors.agent_start import _AgentStartMixin
 from mobe.core.app.application.actors.agent_start.preflight import matches_member
+from mobe.core.runtime.harness import withheld_services_text
 from mobe.core.app.application.actors.harness_args import _HarnessArgsLifecycleMixin
 
 #: How long lifecycle.start observes the harness actor after the operation
@@ -792,6 +793,8 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             for warning in row.get("warnings", ())
         ]
         warnings.extend(self._note_new_conversation(spec, retained_stopped_launch))
+        withheld = self._withheld_services_field(spec.name)
+        warnings.extend(withheld_services_text(services) for services in withheld.values())
         if stored_args and params.get("ignoreStoredHarnessArgs") is True:
             warnings.append(
                 "Ignoring stored harness_args for this start only; "
@@ -805,6 +808,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         return {
             "ok": True,
             **({"warnings": warnings} if warnings else {}),
+            **withheld,
             "id": f"{harness}:{name}",
             "operationId": operation_id,
             "changed": bool(result.completed_effects),

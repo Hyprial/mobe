@@ -98,10 +98,12 @@ The digest includes binding revision, never grant state or Key bytes. Key rotati
 and revocation do not become configuration drift or trigger a reconcile restart.
 No legacy model default or ambient credential fallback is allowed for bound launches.
 
-An agent in a terminal cannot use a key that was entered directly, because the
-terminal host stores its environment on disk. Such a start is refused with
-`INTERACTIVE_KEY_CONNECTION_UNSUPPORTED`, which names Magpie. Unbound launches with
-the sign-in of the program itself are unchanged.
+No granted key goes into a terminal, because the terminal host stores its environment
+on disk. Without a Magpie model, a granted model key (also `default-claude`) refuses the
+start with `INTERACTIVE_KEY_CONNECTION_UNSUPPORTED`. A granted service key, or one whose
+purpose is unknown, stops no start: `withheldServices` in the result of `agent.start` and
+in the `agent.list` row names its entry. Unbound launches with the sign-in of the program
+itself are unchanged.
 
 Destroy marks cleanupPending by immutable Agent.agent_id before destructive effects,
 even with zero bindings; every member's new configure/start is blocked. Failure before

@@ -16,6 +16,11 @@ composition every harness launch uses, therefore puts the directory of the
 daemon's ``mobe`` entry point (the console script, ``mobe`` or ``mobe.exe``,
 beside ``sys.executable``) first on PATH and drops its later duplicates. An interpreter without a
 ``mobe`` beside it leaves PATH as the daemon has it.
+
+Decision (#2827, 2026-12-25): no key goes into a terminal, because the terminal host
+stores its environment on disk. ``terminal`` leaves granted service keys and keys of
+unknown purpose out, unopened, and names their entries in ``withheld_services``. Model
+keys of an unbound launch are still resolved, so that the launcher refuses the start.
 """
 
 from __future__ import annotations
@@ -82,6 +87,7 @@ def resolve_agent_secrets(
     owner_secrets: OwnerSecrets | None = None,
     logical_model: bool = False,
     decision_worker: bool = False,
+    terminal: bool = False,
 ) -> tuple[ResolvedSecret, ...]:
     """Resolve one exact inventory through the shared grant resolver.
 
@@ -107,6 +113,9 @@ def resolve_agent_secrets(
     observed = tuple((grant.grant_id, grant.revision) for grant in grants)
     if expected_grants is not None and observed != expected_grants:
         raise SecretResolutionError("grant-changed", agent_name, "authorize")
+    if terminal:
+        grants = () if logical_model else tuple(
+            grant for grant in grants if grant.logical_launch_purpose() == 'model')
     resolver = SecretResolver(Path(mobe_home), registry)
     if logical_model:
         service_secrets = []
@@ -282,6 +291,7 @@ def compose_worker_child_launch(
     owner_secrets: OwnerSecrets | None = None,
     model_service_admission: Callable[[tuple[ResolvedSecret, ...]], Mapping[str, str]] | None = None,
     model_execution: ModelExecution | None = None,
+    terminal: bool = False,
 ) -> ChildEnvironmentLaunch:
     """The daemon-side composition of one worker's complete environment (B1).
 
@@ -307,7 +317,14 @@ def compose_worker_child_launch(
     from mobe.core.runtime.agent.home.provisioner  import AgentHomeError
     resolved = resolve_agent_secrets(registry=registry, mobe_home=mobe_home, agent_name=agent_name,
                                      owner_secrets=owner_secrets, logical_model=model_execution is not None,
-                                     decision_worker=harness == "jev")
+                                     decision_worker=harness == "jev", terminal=terminal)
+    withheld = ()
+    if terminal:
+        withheld = tuple(sorted({
+            grant.entry_id for grant in (*registry.secret_inventory(agent_name), *(item.grant for item in resolved))
+            if grant.logical_launch_purpose() != 'model'
+        }))
+        resolved = tuple(item for item in resolved if item.grant.logical_launch_purpose() == 'model')
     generated = dict(channel.identity_environment())
     claude_executable = shutil.which("claude")
     if claude_executable:
@@ -401,6 +418,7 @@ def compose_worker_child_launch(
         model_execution=model_execution,
         environment=complete,
         actor=channel.actor,
+        withheld_services=withheld,
         managed_creation=(
             registry.require(agent_name).capabilities.get("creationOrigin")
             == "managed-launch"

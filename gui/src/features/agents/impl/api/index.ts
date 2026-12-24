@@ -124,6 +124,7 @@ export interface AgentDirectoryRow {
   readonly runState: AgentRunStateFacts;
   readonly startupFailure?: { readonly operationId: string; readonly message: string };
   readonly newSession?: true;
+  readonly withheldServices?: readonly string[];
   /** agent.list 本线消费的 home / 活动事实；未提供时为 null（不推测）。 */
   readonly cwd: string | null;
   readonly homeMtimeMs: number | null;
@@ -446,6 +447,7 @@ function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
     ...(row.status === 'deleting' ? { deleting: true as const } : {}),
     runState: runStateFactsOf(row.runState),
     ...(row.restoreStatus === 'new-session' ? { newSession: true as const } : {}),
+    ...(row.withheldServices?.length ? { withheldServices: row.withheldServices } : {}),
     ...(row.startupFailure && typeof row.startupFailure === 'object'
       && typeof (row.startupFailure as { operationId?: unknown }).operationId === 'string'
       ? { startupFailure: {

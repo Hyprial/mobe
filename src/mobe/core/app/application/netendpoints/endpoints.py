@@ -331,7 +331,7 @@ def compose_daemon_worker_launch(
     from mobe.core.app.application.model_binding.configure.service import gateway_binding, launchable
     from mobe.core.edge.adapters.harness.pi.bindings.errors import PiModelBindingError
     from mobe.error import codes
-    from mobe.kernel import DaemonRequestError
+    from mobe.kernel import WORKER_HARNESS, DaemonRequestError
 
     if app is None and spec.model_binding is not None:
         raise PiModelBindingError(codes.MODEL_AUTH_UNAVAILABLE, "authorize", "unreadable")
@@ -346,6 +346,7 @@ def compose_daemon_worker_launch(
                                            resume_model=saved)
         launch = compose_worker_child_launch(registry=registry, mobe_home=mobe_home, channel=channel,
                                              environ=environ, agent_name=spec.name, harness=spec.harness,
+                                             terminal=spec.harness != WORKER_HARNESS,
                                              model_execution=execution)
         select(app, spec)
         return launch
@@ -358,6 +359,7 @@ def compose_daemon_worker_launch(
         environ=environ,
         agent_name=spec.name,
         harness=spec.harness,
+        terminal=spec.harness != WORKER_HARNESS,
         owner_secrets=None if app is None else launch_resolver(app, registry=registry),
         model_service_admission=lambda secrets: route_environment(spec, secrets),
     )

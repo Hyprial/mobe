@@ -19,7 +19,7 @@ from mobe.core.edge.adapters.harness.python_worker  import (
 )
 from mobe.core.runtime.harness.streaming.protocol  import TurnCompletedObserver
 from mobe.identity import ChildEnvironmentLaunch
-from .interactive_env import project_interactive_environment
+from .interactive_env import STORED_MODEL_KEY_REFUSED, project_interactive_environment
 from mobe.core.runtime.harness.worker_channel  import WorkerChannel
 
 WorkerChannelFactory = Callable[[HarnessLaunchSpec], WorkerChannel | None]
@@ -57,7 +57,7 @@ def _interactive_key_refusal(spec: HarnessLaunchSpec) -> InteractiveHarnessStart
     return InteractiveHarnessStartError(
         codes.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
         spec,
-        "an Agent in a terminal cannot use a key that was entered directly; use Magpie or the program's own sign-in",
+        STORED_MODEL_KEY_REFUSED,
     )
 
 

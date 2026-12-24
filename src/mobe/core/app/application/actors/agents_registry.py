@@ -711,6 +711,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             **self._cell_run_state_field(agent.uri),
             **self._startup_failure_field(agent),
             **self._new_session_field(agent),
+            **self._withheld_services_field(agent.actor),
             **self._restore_agent_projection(
                 agent, now_ms=self._restore_now_ms()
             ),
@@ -726,6 +727,10 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
     def _new_session_field(self, agent: Agent) -> JsonObject:
         opened = agent.actor in getattr(self, "_new_conversations", ())
         return {"restoreStatus": "new-session"} if opened else {}
+
+    def _withheld_services_field(self, name: str) -> JsonObject:
+        services = getattr(self, "_withheld_services", {}).get(name)
+        return {"withheldServices": list(services)} if services else {}
 
     def _restore_agent_projection(
         self, agent: Agent, *, now_ms: int | None = None,

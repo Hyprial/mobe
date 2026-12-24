@@ -83,6 +83,7 @@ from mobe.kernel import (
     ipc_errors,
 )
 
+from .entity import WITHHELD_SERVICES
 from .lifecycle import (
     AGENT_START,
     _CREATE_ERRORS,
@@ -174,6 +175,7 @@ _START_RESULT = {
         "terminal": _STRING,
         "sessionRef": _STRING,
         "harnessHandover": _HANDOVER,
+        "withheldServices": WITHHELD_SERVICES,
         "warnings": {
             "type": "array",
             "items": {"type": "string", "minLength": 1},
@@ -409,7 +411,7 @@ _START_ERRORS = _WRITE_ERRORS + (
             "adapter start command instead."
         ),
     ),
-    MethodError(ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED, data_schema=_START_ERROR_DATA, description="An Agent in a terminal cannot use a key that was entered directly; use Magpie or the program's own sign-in."),
+    MethodError(ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED, data_schema=_START_ERROR_DATA, description="An Agent in a terminal cannot use a stored model key; choose a Magpie model for it, or use an Agent that is signed in."),
     MethodError(ipc_errors.TERMINAL_STILL_FINISHING, data_schema=_START_ERROR_DATA, description="The previous member terminal is still exiting."),
     MethodError(ipc_errors.TERMINAL_HOST_UNAVAILABLE, data_schema=_START_ERROR_DATA, description="The private terminal host could not serve the launch."),
     MethodError(ipc_errors.TERMINAL_SOCKET_PATH_TOO_LONG, data_schema=_START_ERROR_DATA, description="The terminal socket path exceeds the platform limit."),
