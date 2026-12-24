@@ -136,6 +136,7 @@ fn validated(methods: Vec<MethodDescriptor>) -> ValidatedDescriptor {
         .collect();
     let catalog_digest = compute_catalog_digest(&methods).unwrap();
     let hello = HelloOk {
+        owner_name: None,
         wire: WIRE_VERSION.into(),
         kind: "hello-ok".into(),
         request_id: id.clone(),
