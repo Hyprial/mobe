@@ -2,7 +2,8 @@
 
 The fake artefact is text and cannot be imported, so a stand-in ``uv`` records the
 script's last step, the import check, instead of running it. Every other ``uv`` call
-goes to the real one.
+goes to the real one. The recorded check then runs here on a Python source file that
+stands in for the native module, so its code and the version it requires are tested.
 """
 
 from __future__ import annotations
@@ -40,7 +41,7 @@ exec "$@"
 FAKE_UV = """#!/bin/sh
 for arg in "$@"; do
   if [ "$arg" = -c ]; then
-    printf '%s\\n' "PYTHONPATH=$PYTHONPATH $*" >> "$IMPORT_CHECK_LOG"
+    printf '%s\\0' "$@" >> "$IMPORT_CHECK_LOG"
     exit 0
   fi
 done
@@ -77,6 +78,18 @@ def _fake_toolchain(tmp_path: Path) -> Path:
         (fake_bin / name).write_text(text, encoding="utf-8")
         (fake_bin / name).chmod(0o755)
     return fake_bin
+
+
+def _run_check(check: str, tmp_path: Path, *, version: int) -> subprocess.CompletedProcess[str]:
+    module = tmp_path / f"stand_in_{version}.py"
+    module.write_text(f"class transport:\n    TRANSPORT_ABI_VERSION = {version}\n", encoding="utf-8")
+    as_source = "import importlib.machinery as m; m.ExtensionFileLoader = m.SourceFileLoader\n"
+    return subprocess.run(
+        [sys.executable, "-I", "-c", as_source + check, str(module)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
 
 @pytest.mark.parametrize("way", ["CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "config", "default"])
@@ -123,7 +136,10 @@ def test_script_stages_the_artefact_cargo_reports(tmp_path: Path, way: str) -> N
         assert hashlib.sha256(decoy.read_bytes()).hexdigest() == decoy_before
     assert (root / "src/mobe/_core/actors.stamp.json").is_file()
     assert "staged src/mobe/_core/actors.abi3.so (from " in completed.stdout
-    (checked,) = import_check.read_text(encoding="utf-8").splitlines()
-    assert checked.startswith("PYTHONPATH=src ")
-    assert "from mobe._core import actors" in checked
-    assert "TRANSPORT_ABI_VERSION == 1" in checked
+    *command, check, checked, end = import_check.read_text(encoding="utf-8").split("\0")
+    assert command == ["run", "--no-project", "--python", "3.12", "python", "-I", "-c"]
+    assert (checked, end) == ("src/mobe/_core/actors.abi3.so", "")
+    assert _run_check(check, tmp_path, version=1).returncode == 0
+    refused = _run_check(check, tmp_path, version=10)
+    assert refused.returncode == 1
+    assert "reports TRANSPORT_ABI_VERSION 10; this source tree requires 1" in refused.stderr
