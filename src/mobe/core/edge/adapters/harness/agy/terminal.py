@@ -1,69 +1,67 @@
 # Decision record (file header; no inline comments by repository rule):
-# - Nothing registers this module. The product still refuses agy in a terminal
-#   (capabilities row ("agy", False)); wiring it up is a later step.
 # - The member gets a private HOME, so every agy file this module touches is
-#   below <home>/.gemini. The headless ACP driver instead passes --gemini-dir
-#   with the session root; --gemini-dir has only been seen on `agy acp`, not the
-#   TUI. A private HOME does not isolate the system key store: agy is documented
-#   (not measured) to read its sign-in from the OS keyring first, and /logout
-#   there purges it.
-# - Measured in a terminal, agy 1.6.3: --model, --mode, --resume <id>. Everything
-#   else below is from the vendor docs and measured by nobody here:
+#   below <home>/.gemini. A private HOME does not isolate the system key store:
+#   agy is documented (not measured) to read its sign-in from the OS keyring
+#   first, and /logout there purges it.
+# - Measured in a terminal, agy 1.6.3: --model, --mode auto, --resume <id>. The
+#   rest is from the vendor docs and measured by nobody here:
 #     --conversation <id> (--resume is its alias since 1.5.16); --effort,
 #     --sandbox, --agent, --add-dir, --log-file.
 #     <home>/.gemini/config/mcp_config.json; that agy reads it under an
 #     overridden HOME and offers the tools is not measured either.
 #     <home>/.gemini/antigravity-cli/conversations/, SQLite .db files. A trial
 #     also searched .pb, so any entry named by a canonical UUID counts.
-#     <home>/.gemini/antigravity-cli/cache/last_conversations.json maps a
-#     workspace to its latest conversation id only; no reader for it exists here.
 #     trustedWorkspaces in <home>/.gemini/antigravity-cli/settings.json holds
-#     folder trust; this module does not prepare it.
-# - Stored arguments that only the ACP driver understands, the no-ask flag,
-#   --mode accept-edits (it edits without asking) and --log-file (it writes any
-#   host file) are refused. Model or effort given twice, or differently by mobe
-#   and the stored arguments, is refused. Nothing is silently dropped.
-# - --add-dir, --sandbox and --agent are kept, as Claude keeps --add-dir. They
-#   carry permission and must be on the "do not ask" lists before agy gets that
-#   choice.
+#     folder trust. That agy accepts an entry it did not write is assumed.
+# - Starting an agent in a folder is the user's decision to trust it, so the
+#   folder is added to trustedWorkspaces, as given and with links followed. agy
+#   writes settings.json too: only this one list is changed, the rest is kept.
+# - agy starts with its own automatic approval, --mode auto. A stored --mode
+#   default or plan asks more often and wins. The argument is added here because
+#   stored arguments may not choose it. No permission rule is written: agy is
+#   documented to ask before MCP tools also in auto mode, and hc then reports
+#   "blocked".
+# - Stored arguments that only the ACP driver understands, the flag that skips
+#   all permission checks, --mode accept-edits (it edits without asking) and
+#   --log-file (it writes any host file) are refused. Model or effort given
+#   twice, or differently by mobe and the stored arguments, is refused. Nothing
+#   is silently dropped.
 # - Provider keys are refused although agy documents API key sign-in: a terminal
-#   member uses agy's own sign-in. The token is copied into the private HOME; it
-#   is not an argument or variable.
-# - The token copy deletes its target when the source has no token, so before
-#   any write this module refuses the user's own home or agy directory as member
-#   home or sign-in source, and a target that is the source. "User home" is the
-#   one the daemon process sees (Path.home()). Folders are compared as files on
-#   disk, never by name, so paths with . or .. are refused. The gap between the
-#   last check and the copy can only be used by someone who already works as this
-#   user.
-# - agy chooses the conversation id after it starts. Discovery counts the ids
-#   stored in this home that were not there before the launch. A candidate whose
-#   workspace is unknown or contradictory is ambiguous, because "none yet" would
-#   let a caller start over and lose it.
-# - One home holds at most one member. With two, a conversation one member opens
-#   later (/new) could be taken for the other's first one. This module cannot see
-#   a second member, so the caller must give each member its own home. Whether
-#   sub-agent conversations can be told apart is a step 0 question; until then
-#   more than one candidate stays ambiguous.
+#   member uses agy's own sign-in.
+# - The sign-in comes from the agent's own copy or, when the agent shares one
+#   through a link, from the file the caller has checked. That file may be the
+#   user's own, so it is only read. It is copied when the member has none or an
+#   older one: agy renews its token in place, and a person may sign in inside the
+#   terminal. A missing source therefore removes nothing.
+# - Before any write this module refuses the user's own home or agy directory as
+#   member home or agent sign-in folder, and a target that is the source. "User
+#   home" is the one the daemon process sees (Path.home()). Folders are compared
+#   as files on disk, never by name, so paths with . or .. are refused. The gap
+#   between the last check and the copy can only be used by someone who already
+#   works as this user.
+# - agy chooses the conversation id and reports it nowhere. The home belongs to
+#   one member and only its terminals use it. Each new start notes which
+#   conversations are already stored; when a later start of the same mobe session
+#   in the same folder finds exactly one more, that is the member's own and it is
+#   continued. With two or more (/new, or a sub-agent that stored its own) or
+#   after a change of folder nobody can tell, so a new one is started and the
+#   user is told. Not seen: a person who picked an older conversation by hand.
 # - A folder that cannot be read, or that loops, is never taken as "another
-#   folder": the launch is refused, and discovery answers ambiguous.
-# - agy or the user may save mcp_config.json as 0644, so that mode is read too and
+#   folder" or as empty: the launch is refused.
+# - agy or the user may save its JSON files as 0644, so that mode is read too and
 #   the file is written back as 0600. The sign-in token stays 0600 only.
-# - Resuming a conversation created by `agy acp` is UNKNOWN (design step 0), so
-#   only a conversation known to be terminal-made is resumed.
 # - agy reports "not signed in" for a moment while starting; that is left to the
 #   status reader, not handled at launch.
-"""Prepare an agy terminal launch and find the conversation agy opened."""
+"""Prepare an agy terminal launch."""
 
 from __future__ import annotations
 
 import json
 import os
 import stat
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
 from uuid import UUID
 
 from mobe.core.edge.adapters.harness.agy.native_env import (
@@ -71,7 +69,6 @@ from mobe.core.edge.adapters.harness.agy.native_env import (
     AGY_OAUTH_TOKEN_FILENAME,
     sync_agy_oauth_token,
 )
-from mobe.core.edge.adapters.harness.agy.projection import uses_native_sign_in
 from mobe.kernel import (
     HarnessLaunchSpec,
     PrivateAccessUnsupported,
@@ -92,31 +89,22 @@ _TERMINAL_MODES = frozenset({"default", "plan"})
 _MCP_SERVER_KEYS = frozenset({"type", "command", "args", "env"})
 _GEMINI_DIRNAME = ".gemini"
 _MCP_SERVER_NAME = "mobe"
-
-
-class AgyResumeUnsupportedError(ValueError):
-    """The conversation is not known to be resumable in a terminal."""
+_NEW_CONVERSATION = (
+    "agy started a new conversation: mobe could not tell which of the stored conversations is the last one. "
+    "Use /resume in the terminal to pick an earlier one."
+)
+_NO_SIGN_IN = (
+    "This agent has no agy sign-in of its own. If agy asks, sign in inside its terminal, "
+    "or stop the agent and run 'mobe agent provider login agy --actor {name}'."
+)
 
 
 @dataclass(frozen=True, slots=True)
 class PreparedAgyTerminal:
-    agent_id: str
     argv: tuple[str, ...] = field(repr=False)
     cwd: Path = field(repr=False)
     environment: dict[str, str] = field(repr=False)
-    conversations_before: frozenset[str] = field(repr=False)
-
-
-@dataclass(frozen=True, slots=True)
-class AgyConversation:
-    session_ref: str
-    workspace: Path | None
-
-
-@dataclass(frozen=True, slots=True)
-class AgyDiscovery:
-    status: Literal["found", "ambiguous", "none"]
-    session_ref: str | None = None
+    warnings: tuple[str, ...] = ()
 
 
 def _absolute(path: Path) -> Path:
@@ -160,20 +148,28 @@ def _make_private(what: str, path: Path) -> None:
     _require_private(what, lambda folder: secure_private_directory(folder, create=True), path)
 
 
-def _check_sign_in(home: Path, native_root: Path) -> None:
+def _check_sign_in(home: Path, native_root: Path, token: Path) -> None:
     """Refuse a token copy that could reach the user's files or lose the source."""
     gemini = home / _GEMINI_DIRNAME
     target = gemini / AGY_CLI_STATE_DIRNAME
     _refuse_user_folders(home, native_root, target)
-    if _same_directory(target, native_root):
+    if _same_directory(target, native_root) or _same_directory(target, token.parent):
         raise ValueError("agy token target must not be the sign-in source directory")
     for what, folder in (
         ("member home", home), ("member .gemini", gemini), ("token folder", target),
         ("sign-in source", native_root),
     ):
         _require_private(what, secure_private_directory, folder)
-    for what, folder in (("sign-in token", native_root), ("member token", target)):
-        _require_private(what, inspect_private_file, folder / AGY_OAUTH_TOKEN_FILENAME)
+    for what, path in (("sign-in token", token), ("member token", target / AGY_OAUTH_TOKEN_FILENAME)):
+        _require_private(what, inspect_private_file, path)
+
+
+def _copy_sign_in(gemini: Path, native_root: Path, token: Path) -> bool:
+    """Bring a newer sign-in to the member; whether the member now has one."""
+    member = gemini / AGY_CLI_STATE_DIRNAME / AGY_OAUTH_TOKEN_FILENAME
+    if token.exists() and (not member.exists() or token.stat().st_mtime_ns > member.stat().st_mtime_ns):
+        sync_agy_oauth_token(native_root=native_root, session_root=gemini, source=token)
+    return member.exists()
 
 
 def _conversation_id(value: str) -> str | None:
@@ -206,28 +202,10 @@ def _options(spec: HarnessLaunchSpec) -> tuple[str, ...]:
             raise ValueError(f"agy {name} was given more than once")
         if chosen:
             explicit.extend((name, chosen))
-    return merge_harness_launch_args(
+    merged = merge_harness_launch_args(
         stored, validate_harness_launch_args("agy", tuple(explicit)), harness="agy"
     )
-
-
-def _resume_arguments(
-    spec: HarnessLaunchSpec, mode: str, session_ref: str | None, session_origin: str | None,
-) -> tuple[str, ...]:
-    if mode == "fresh":
-        if session_ref is not None or spec.session_ref is not None:
-            raise ValueError("a new agy conversation cannot be given an id")
-        return ()
-    if mode != "resume" or session_ref is None or spec.session_ref not in (None, session_ref):
-        raise ValueError("agy launch mode or retained session reference is inconsistent")
-    if _conversation_id(session_ref) != session_ref:
-        raise ValueError("agy conversation id must be a canonical UUID")
-    if session_origin != "terminal":
-        raise AgyResumeUnsupportedError(
-            "this agy conversation was not made in a terminal; whether an ACP session "
-            "can be resumed in a terminal is unknown, so start a new one"
-        )
-    return ("--conversation", session_ref)
+    return merged if any(_values(stored, "--mode")) else (*merged, "--mode", "auto")
 
 
 def _tool_server(mcp_server: Mapping[str, object]) -> dict[str, object]:
@@ -249,21 +227,51 @@ def _tool_server(mcp_server: Mapping[str, object]) -> dict[str, object]:
     return server
 
 
-def _tool_config(path: Path, server: dict[str, object]) -> bytes:
+def _document(what: str, path: Path) -> dict[str, object]:
     try:
         mode = 0o644 if stat.S_IMODE(path.lstat().st_mode) == 0o644 else 0o600
         document = json.loads(read_private_file(path, mode=mode)[0])
     except FileNotFoundError:
-        document = {}
+        return {}
     except PrivateAccessUnsupported as error:
-        raise ValueError(f"existing agy MCP config is not private: {error}") from error
+        raise ValueError(f"existing agy {what} is not private: {error}") from error
     except ValueError as error:
-        raise ValueError("existing agy MCP config is not valid JSON") from error
-    servers = document.get("mcpServers", {}) if isinstance(document, dict) else None
+        raise ValueError(f"existing agy {what} is not valid JSON") from error
+    if not isinstance(document, dict):
+        raise ValueError(f"existing agy {what} has an unexpected shape")
+    return document
+
+
+def _tool_config(path: Path, server: dict[str, object]) -> bytes:
+    document = _document("MCP config", path)
+    servers = document.get("mcpServers", {})
     if not isinstance(servers, dict):
         raise ValueError("existing agy MCP config has an unexpected shape")
     document["mcpServers"] = {**servers, _MCP_SERVER_NAME: server}
     return json.dumps(document).encode()
+
+
+def _trust(path: Path, cwd: Path) -> bytes:
+    document = _document("settings", path)
+    known = document.get("trustedWorkspaces", [])
+    if not isinstance(known, list) or not all(isinstance(item, str) for item in known):
+        raise ValueError("existing agy settings have an unexpected shape")
+    document["trustedWorkspaces"] = list(dict.fromkeys((*known, str(cwd), str(cwd.resolve()))))
+    return json.dumps(document).encode()
+
+
+def _conversation(
+    path: Path, stored: frozenset[str], session_ref: str, cwd: Path,
+) -> tuple[tuple[str, ...], bytes]:
+    """What this session opened, and the note to write unless exactly that one is continued."""
+    note = _document("conversation note", path)
+    before = note.get("before")
+    opened = ()
+    if note.get("sessionRef") == session_ref and isinstance(before, list):
+        opened = tuple(sorted(stored - set(map(str, before))))
+        if len(opened) == 1 and note.get("cwd") == str(cwd):
+            return opened, b""
+    return opened, json.dumps({"sessionRef": session_ref, "cwd": str(cwd), "before": sorted(stored)}).encode()
 
 
 def _folder_stat(path: Path) -> os.stat_result | None:
@@ -295,55 +303,11 @@ def list_agy_conversations(home: Path) -> frozenset[str]:
     return frozenset(found)
 
 
-def _same_folder(first: Path, second: Path) -> bool | None:
-    """Whether two folders are one after links are followed; None when unknown."""
-    if not first.is_absolute() or not second.is_absolute():
-        return None
-    try:
-        one, other = _folder_stat(first), _folder_stat(second)
-        if one is not None and other is not None:
-            return os.path.samestat(one, other)
-        return first.resolve() == second.resolve()
-    except (OSError, RuntimeError, ValueError):
-        return None
-
-
-def find_agy_conversation(
-    conversations: Iterable[AgyConversation], *, home: Path, before: frozenset[str], workspace: Path,
-) -> AgyDiscovery:
-    """Pick the one conversation opened since the launch in this workspace, or none."""
-    home, workspace = _absolute(home), _absolute(workspace)
-    records = tuple(conversations)
-    try:
-        new = sorted(list_agy_conversations(home) - {item.lower() for item in before})
-    except ValueError:
-        return AgyDiscovery("ambiguous")
-    matches, unknown = [], _same_folder(workspace, workspace) is None
-    for ref in new:
-        folders = [item.workspace for item in records if item.session_ref.lower() == ref]
-        if not folders or None in folders or not all(_same_folder(folders[0], item) for item in folders):
-            unknown = True
-            continue
-        same = _same_folder(folders[0], workspace)
-        if same is None:
-            unknown = True
-        elif same:
-            matches.append(ref)
-    if not matches and not unknown:
-        return AgyDiscovery("none")
-    if len(matches) != 1 or unknown:
-        return AgyDiscovery("ambiguous")
-    return AgyDiscovery("found", matches[0])
-
-
 def prepare_agy_terminal(
     spec: HarnessLaunchSpec,
     *,
-    agent_id: str,
     actor: str,
-    mode: Literal["fresh", "resume"],
-    session_ref: str | None,
-    session_origin: Literal["terminal", "acp"] | None,
+    session_ref: str,
     executable: Path,
     cwd: Path,
     home: Path,
@@ -351,16 +315,17 @@ def prepare_agy_terminal(
     mobe_home: Path,
     state_dir: Path,
     mcp_server: Mapping[str, object],
+    shared_token: Path | None = None,
 ) -> PreparedAgyTerminal:
-    """Validate everything, then write the member's sign-in copy and tool config."""
-    if spec.harness != "agy" or spec.headless or not agent_id or not actor:
+    """Validate everything, then write the member's sign-in copy, trust and tool config."""
+    if spec.harness != "agy" or spec.headless or not actor or not session_ref:
         raise ValueError("agy terminal requires a matching interactive member")
-    if not uses_native_sign_in(spec):
+    if spec.model_provider is not None:
         raise ValueError("an agy terminal member supports native sign-in only")
-    resume = _resume_arguments(spec, mode, session_ref, session_origin)
     options = _options(spec)
     server = _tool_server(mcp_server)
     executable, cwd, home, native_root = map(_absolute, (executable, cwd, home, native_root))
+    token = _absolute(shared_token or native_root / AGY_OAUTH_TOKEN_FILENAME)
     try:
         metadata = _folder_stat(home)
     except OSError as error:
@@ -375,15 +340,22 @@ def prepare_agy_terminal(
     _make_private("member .gemini", gemini)
     _make_private("tool config folder", config.parent)
     _make_private("token folder", gemini / AGY_CLI_STATE_DIRNAME)
-    _check_sign_in(home, native_root)
-    conversations_before = list_agy_conversations(home)
+    _check_sign_in(home, native_root, token)
+    settings = gemini / AGY_CLI_STATE_DIRNAME / "settings.json"
+    trust = _trust(settings, cwd)
+    noted = home / "mobe-conversation.json"
+    opened, note = _conversation(noted, list_agy_conversations(home), session_ref, cwd)
+    resume = () if note else ("--conversation", *opened)
+    warnings = (_NEW_CONVERSATION,) if note and opened else ()
     write_private_file_atomic(config, _tool_config(config, server))
-    _check_sign_in(home, native_root)
-    sync_agy_oauth_token(native_root=native_root, session_root=gemini)
+    write_private_file_atomic(settings, trust)
+    if note:
+        write_private_file_atomic(noted, note)
+    _check_sign_in(home, native_root, token)
+    if not _copy_sign_in(gemini, native_root, token):
+        warnings = (*warnings, _NO_SIGN_IN.format(name=spec.name))
     environment = {
         **state_env, "HOME": str(home), "USERPROFILE": str(home),
         "MOBE_MANAGED_WORKER": "1", "MOBE_WORKER_ACTOR": actor,
     }
-    return PreparedAgyTerminal(
-        agent_id, (str(executable), *options, *resume), cwd, environment, conversations_before,
-    )
+    return PreparedAgyTerminal((str(executable), *options, *resume), cwd, environment, warnings)

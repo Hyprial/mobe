@@ -1,4 +1,4 @@
-"""Terminal launch preparation and session discovery for agy (not registered yet)."""
+"""Terminal launch preparation for agy: files, sign-in, trust and the conversation to continue."""
 
 from __future__ import annotations
 
@@ -10,14 +10,7 @@ from types import MappingProxyType
 import pytest
 
 from mobe.core.edge.adapters.harness.agy import terminal
-from mobe.core.edge.adapters.harness.agy.terminal import (
-    AgyConversation,
-    AgyResumeUnsupportedError,
-    find_agy_conversation,
-    list_agy_conversations,
-    prepare_agy_terminal,
-)
-from mobe.core.runtime.harness.capabilities import Capability, SupportLevel, support
+from mobe.core.edge.adapters.harness.agy.terminal import list_agy_conversations, prepare_agy_terminal
 from mobe.kernel import HarnessLaunchSpec
 
 CONVERSATION = "055a398f-db14-4c5f-abbb-1bf03f8120a7"
@@ -73,11 +66,8 @@ def _inputs(root: Path) -> dict[str, object]:
     for name in ("home", "native", "work", "mobe", "mobe/state"):
         (root / name).mkdir(mode=0o700, parents=True, exist_ok=True)
     return {
-        "agent_id": "a.reviewer",
         "actor": "agent:op:node-1:reviewer",
-        "mode": "fresh",
-        "session_ref": None,
-        "session_origin": None,
+        "session_ref": "mobe-session",
         "executable": root / "bin" / "agy",
         "cwd": root / "work",
         "home": root / "home",
@@ -101,6 +91,7 @@ def test_fresh_launch_builds_program_model_workspace_and_private_environment(tmp
 
     assert prepared.argv == (
         str(tmp_path / "bin" / "agy"), "--model", "gemini-4-neon-high", "--effort", "high", "--sandbox",
+        "--mode", "auto",
     )
     assert prepared.cwd == tmp_path / "work"
     assert prepared.environment == {
@@ -110,7 +101,7 @@ def test_fresh_launch_builds_program_model_workspace_and_private_environment(tmp
         "MOBE_MANAGED_WORKER": "1",
         "MOBE_WORKER_ACTOR": "agent:op:node-1:reviewer",
     }
-    assert prepared.conversations_before == frozenset()
+    assert "mobe-session" not in prepared.argv
 
 
 def test_launch_registers_the_mobe_tools_and_keeps_other_servers(tmp_path: Path) -> None:
@@ -228,7 +219,9 @@ def test_stored_arguments_a_terminal_cannot_honour_are_refused(
     [("--mode", "default"), ("--mode", "plan"), ("--add-dir", "/more"), ("--sandbox",), ("--agent", "x")],
 )
 def test_the_permission_options_a_terminal_keeps(tmp_path: Path, stored: tuple[str, ...]) -> None:
-    assert _prepare(tmp_path, _spec(args=stored)).argv[1:] == stored
+    expected = stored if "--mode" in stored else (*stored, "--mode", "auto")
+
+    assert _prepare(tmp_path, _spec(args=stored)).argv[1:] == expected
 
 
 @pytest.mark.parametrize(("name", "value", "other"), [("model", "a", "b"), ("effort", "low", "high")])
@@ -240,7 +233,7 @@ def test_model_and_effort_must_agree_with_the_stored_arguments(
 
     prepared = _prepare(tmp_path, _spec(**{name: value, "args": (f"--{name}", value)}))
 
-    assert prepared.argv[1:] == (f"--{name}", value)
+    assert prepared.argv[1:] == (f"--{name}", value, "--mode", "auto")
 
 
 @pytest.mark.parametrize("provider", ["google", "openai"])
@@ -253,42 +246,6 @@ def test_provider_keys_never_reach_a_terminal(tmp_path: Path, provider: str) -> 
 def test_only_a_terminal_agy_member_is_prepared(tmp_path: Path, options: dict[str, object]) -> None:
     with pytest.raises(ValueError):
         _prepare(tmp_path, _spec(**options))
-
-
-def test_resume_names_the_known_terminal_conversation(tmp_path: Path) -> None:
-    prepared = _prepare(tmp_path, mode="resume", session_ref=CONVERSATION, session_origin="terminal")
-
-    assert prepared.argv[-2:] == ("--conversation", CONVERSATION)
-
-
-@pytest.mark.parametrize("origin", ["acp", None])
-def test_resume_of_a_conversation_not_made_in_a_terminal_is_refused(tmp_path: Path, origin: str | None) -> None:
-    with pytest.raises(AgyResumeUnsupportedError, match="ACP"):
-        _prepare(tmp_path, mode="resume", session_ref=CONVERSATION, session_origin=origin)
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AgyResumeUnsupportedError,
-    reason="OPEN (hc-only step 0): can `agy --conversation <id>` resume a session created by `agy acp`?",
-)
-def test_old_acp_session_resumes_in_a_terminal(tmp_path: Path) -> None:
-    prepared = _prepare(tmp_path, mode="resume", session_ref=CONVERSATION, session_origin="acp")
-
-    assert prepared.argv[-2:] == ("--conversation", CONVERSATION)
-
-
-@pytest.mark.parametrize(
-    "options",
-    [
-        {"mode": "resume", "session_ref": None, "session_origin": "terminal"},
-        {"mode": "resume", "session_ref": "--continue", "session_origin": "terminal"},
-        {"mode": "fresh", "session_ref": CONVERSATION},
-    ],
-)
-def test_inconsistent_session_inputs_are_refused(tmp_path: Path, options: dict[str, object]) -> None:
-    with pytest.raises(ValueError):
-        _prepare(tmp_path, **options)
 
 
 def test_listing_counts_each_conversation_once_and_skips_links(tmp_path: Path) -> None:
@@ -323,56 +280,103 @@ def _store(home: Path, *refs: str) -> Path:
     return home
 
 
-@pytest.mark.parametrize(
-    ("current", "status", "found"),
-    [
-        ([], "none", None),
-        ([(OTHER, "work")], "none", None),
-        ([(CONVERSATION, "work")], "found", CONVERSATION),
-        ([(CONVERSATION.upper(), "work")], "found", CONVERSATION),
-        ([(CONVERSATION, "elsewhere")], "none", None),
-        ([(CONVERSATION, None)], "ambiguous", None),
-        ([(CONVERSATION, "work"), (CONVERSATION, "work")], "found", CONVERSATION),
-        ([(CONVERSATION, None), (CONVERSATION, "work")], "ambiguous", None),
-        ([(CONVERSATION, "elsewhere"), (CONVERSATION, "work")], "ambiguous", None),
-        ([(CONVERSATION, "work"), (THIRD, "elsewhere")], "found", CONVERSATION),
-        ([(CONVERSATION, "work"), (THIRD, "work")], "ambiguous", None),
-        ([(CONVERSATION, "work"), (THIRD, None)], "ambiguous", None),
-    ],
-)
-def test_discovery_never_guesses(
-    tmp_path: Path, current: list[tuple[str, str | None]], status: str, found: str | None
-) -> None:
-    home = _store(tmp_path / "home", *{ref.lower() for ref, _ in current})
-    conversations = [AgyConversation(ref, None if cwd is None else tmp_path / cwd) for ref, cwd in current]
+def test_a_restart_continues_the_one_conversation_of_this_session(tmp_path: Path) -> None:
+    home = _store(tmp_path / "home", OTHER)
+    _inputs(tmp_path)
+    home.chmod(0o700)
+    first = _prepare(tmp_path)
+    _store(home, CONVERSATION)
 
-    result = find_agy_conversation(
-        conversations, home=home, before=frozenset({OTHER.upper()}), workspace=tmp_path / "work"
-    )
+    for _ in range(2):
+        again = _prepare(tmp_path)
+        assert again.argv[-2:] == ("--conversation", CONVERSATION)
+        assert "new conversation" not in " ".join(again.warnings)
 
-    assert (result.status, result.session_ref) == (status, found)
+    assert "--conversation" not in first.argv
+    assert "new conversation" not in " ".join(first.warnings)
 
 
-def test_discovery_compares_workspaces_after_following_links(tmp_path: Path) -> None:
-    (tmp_path / "work").mkdir()
-    (tmp_path / "alias").symlink_to(tmp_path / "work")
-    home = _store(tmp_path / "home", CONVERSATION)
-    conversations = [AgyConversation(CONVERSATION, tmp_path / "work")]
+@pytest.mark.parametrize("change", ["two", "folder", "session"])
+def test_a_conversation_that_is_not_certain_is_never_continued(tmp_path: Path, change: str) -> None:
+    _prepare(tmp_path)
+    _store(tmp_path / "home", CONVERSATION, *((THIRD,) if change == "two" else ()))
+    (tmp_path / "other").mkdir()
+    options = {"two": {}, "folder": {"cwd": tmp_path / "other"}, "session": {"session_ref": "later"}}[change]
 
-    result = find_agy_conversation(conversations, home=home, before=frozenset(), workspace=tmp_path / "alias")
+    prepared = _prepare(tmp_path, **options)
 
-    assert result.session_ref == CONVERSATION
+    assert "--conversation" not in prepared.argv
+    assert ("new conversation" in " ".join(prepared.warnings)) == (change != "session")
+
+    _store(tmp_path / "home", OTHER)
+    assert _prepare(tmp_path, **options).argv[-2:] == ("--conversation", OTHER)
 
 
-def test_only_conversations_stored_in_this_home_count(tmp_path: Path) -> None:
-    conversations = [AgyConversation(CONVERSATION, tmp_path / "work")]
-    home = _store(tmp_path / "home")
+def test_the_started_folder_is_trusted_and_other_settings_stay(tmp_path: Path) -> None:
+    settings = tmp_path / "home" / ".gemini" / "antigravity-cli" / "settings.json"
+    _inputs(tmp_path)
+    _private_file(settings, json.dumps({"trustedWorkspaces": ["/mine"], "theme": "x"}).encode())
 
-    foreign = find_agy_conversation(conversations, home=home, before=frozenset(), workspace=tmp_path / "work")
-    _store(home, THIRD)
-    unreported = find_agy_conversation([], home=home, before=frozenset(), workspace=tmp_path / "work")
+    _prepare(tmp_path)
+    _prepare(tmp_path)
 
-    assert (foreign.status, unreported.status) == ("none", "ambiguous")
+    written = json.loads(settings.read_text())
+    assert written["theme"] == "x"
+    assert written["trustedWorkspaces"] == list(dict.fromkeys(
+        ("/mine", str(tmp_path / "work"), str((tmp_path / "work").resolve()))
+    ))
+    assert set(written) == {"trustedWorkspaces", "theme"}
+
+
+@pytest.mark.parametrize("content", ["not json", "[]", json.dumps({"trustedWorkspaces": "x"})])
+def test_unreadable_settings_are_refused_and_left_alone(tmp_path: Path, content: str) -> None:
+    settings = tmp_path / "home" / ".gemini" / "antigravity-cli" / "settings.json"
+    _inputs(tmp_path)
+    _private_file(settings, content.encode())
+
+    with pytest.raises(ValueError, match="settings"):
+        _prepare(tmp_path)
+
+    assert settings.read_text() == content
+    assert not _config(tmp_path).exists()
+
+
+@pytest.mark.parametrize("age", ["older", "newer"])
+def test_only_a_newer_sign_in_replaces_the_one_of_the_member(tmp_path: Path, age: str) -> None:
+    _inputs(tmp_path)
+    source = _private_file(tmp_path / "native" / TOKEN, b"synthetic-source")
+    member = _private_file(tmp_path / "home" / ".gemini" / "antigravity-cli" / TOKEN, b"synthetic-member")
+    os.utime(member, ns=(10**18, 10**18))
+    os.utime(source, ns=(10**18 + (10**9 if age == "newer" else -(10**9)),) * 2)
+
+    _prepare(tmp_path)
+
+    assert member.read_bytes() == (b"synthetic-source" if age == "newer" else b"synthetic-member")
+
+
+def test_a_sign_in_made_inside_the_terminal_survives_a_restart(tmp_path: Path) -> None:
+    first = _prepare(tmp_path)
+    member = _private_file(tmp_path / "home" / ".gemini" / "antigravity-cli" / TOKEN, b"synthetic-member")
+
+    again = _prepare(tmp_path)
+
+    assert "provider login agy --actor reviewer" in " ".join(first.warnings)
+    assert member.read_bytes() == b"synthetic-member"
+    assert again.warnings == ()
+
+
+@_POSIX_ONLY
+def test_a_shared_sign_in_is_copied_from_its_target_and_the_target_stays(tmp_path: Path, _user_home: Path) -> None:
+    shared = _user_token(_user_home)
+    _inputs(tmp_path)
+    (tmp_path / "native" / TOKEN).symlink_to(shared)
+
+    prepared = _prepare(tmp_path, shared_token=shared)
+
+    copy = tmp_path / "home" / ".gemini" / "antigravity-cli" / TOKEN
+    assert copy.read_bytes() == shared.read_bytes() == b"synthetic-user-token"
+    assert not copy.is_symlink()
+    assert prepared.warnings == ()
 
 
 @pytest.mark.parametrize(
@@ -491,12 +495,14 @@ def test_the_folders_are_compared_again_before_the_token_is_written(
 
 def test_the_tool_file_is_written_before_the_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     order: list[str] = []
-    monkeypatch.setattr(terminal, "write_private_file_atomic", lambda *_: order.append("tools"))
+    _inputs(tmp_path)
+    _private_file(tmp_path / "native" / TOKEN, b"synthetic-token")
+    monkeypatch.setattr(terminal, "write_private_file_atomic", lambda path, _: order.append(path.name))
     monkeypatch.setattr(terminal, "sync_agy_oauth_token", lambda **_: order.append("token"))
 
     _prepare(tmp_path)
 
-    assert order == ["tools", "token"]
+    assert order == ["mcp_config.json", "settings.json", "mobe-conversation.json", "token"]
 
 
 @_POSIX_ONLY
@@ -557,16 +563,9 @@ def test_the_tool_server_is_written_as_plain_lists_and_dicts(tmp_path: Path) -> 
     }
 
 
-def test_discovery_needs_an_absolute_workspace(tmp_path: Path) -> None:
-    home = _store(tmp_path / "home", CONVERSATION)
-
+def test_listing_needs_an_absolute_home() -> None:
     with pytest.raises(ValueError, match="absolute"):
-        find_agy_conversation([], home=home, before=frozenset(), workspace=Path("work"))
-
-
-def test_discovery_needs_an_absolute_home(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="absolute"):
-        find_agy_conversation([], home=Path("home"), before=frozenset(), workspace=tmp_path / "work")
+        list_agy_conversations(Path("home"))
 
 
 @_POSIX_ONLY
@@ -580,39 +579,13 @@ def test_a_0644_tool_file_with_two_names_is_still_refused(tmp_path: Path) -> Non
         _prepare(tmp_path)
 
 
-@pytest.mark.parametrize("looping", ["workspace", "conversation", "both", "nothing new"])
-def test_a_looping_folder_makes_discovery_ambiguous(tmp_path: Path, looping: str) -> None:
-    loop = _loop(tmp_path / "loop")
-    refs = () if looping == "nothing new" else (CONVERSATION,)
-    home = _store(tmp_path / "home", *refs)
-    workspace = tmp_path / "work" if looping == "conversation" else loop
-    folder = tmp_path / "work" if looping == "workspace" else loop
-    conversations = [AgyConversation(ref, folder) for ref in refs]
-
-    result = find_agy_conversation(conversations, home=home, before=frozenset(), workspace=workspace)
-
-    assert result.status == "ambiguous"
-
-
-@_NEEDS_DENIAL
-def test_an_unreadable_folder_makes_discovery_ambiguous(tmp_path: Path, denied: Path) -> None:
-    home = _store(tmp_path / "home", CONVERSATION, THIRD)
-    conversations = [AgyConversation(CONVERSATION, tmp_path / "work"), AgyConversation(THIRD, denied)]
-
-    result = find_agy_conversation(conversations, home=home, before=frozenset(), workspace=tmp_path / "work")
-
-    assert result.status == "ambiguous"
-
-
 def test_a_conversation_store_that_cannot_be_read_is_not_an_empty_one(tmp_path: Path) -> None:
     _inputs(tmp_path)
     _loop(tmp_path / "home" / ".gemini" / "antigravity-cli" / "conversations")
 
-    result = find_agy_conversation([], home=tmp_path / "home", before=frozenset(), workspace=tmp_path / "work")
     with pytest.raises(ValueError, match="conversation store"):
         _prepare(tmp_path)
 
-    assert result.status == "ambiguous"
     assert not _config(tmp_path).exists()
 
 
@@ -634,9 +607,3 @@ def test_an_unreadable_folder_refuses_the_launch(tmp_path: Path, denied: Path, o
         _prepare(tmp_path, **{option: denied})
 
     assert not (tmp_path / "home" / ".gemini").exists()
-
-
-def test_agy_in_a_terminal_is_still_refused_by_the_product() -> None:
-    declared = support("agy", headless=False, capability=Capability.INTERACTIVE_ATTACH)
-
-    assert declared is not None and declared.level is SupportLevel.UNSUPPORTED
