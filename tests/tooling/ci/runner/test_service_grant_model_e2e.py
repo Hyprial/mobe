@@ -7,6 +7,8 @@ import os
 import runpy
 import subprocess
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -93,7 +95,7 @@ import json, os, sys
 from pathlib import Path
 config = Path(os.environ["XDG_CONFIG_HOME"]) / "magpie"
 if sys.argv[1] == "presets":
-    for ident in os.environ.get("STAND_IN_PRESETS", "deepseek synthetic").split():
+    for ident in os.environ.get("STAND_IN_PRESETS", "anthropic deepseek openai openrouter synthetic").split():
         print(f"  {{ident}}  magpie provider add {{ident}} <key>")
     raise SystemExit(int(os.environ.get("STAND_IN_PRESETS_EXIT", "0")))
 config.mkdir(parents=True, exist_ok=True)
@@ -120,7 +122,9 @@ def test_the_written_provider_is_no_preset_and_only_loopback(runner, tmp_path):
 
 
 @pytest.mark.parametrize("behaviour", [
-    {"STAND_IN_PRESETS": "deepseek mobe-e2e-local"},
+    {"STAND_IN_PRESETS": "anthropic deepseek openai openrouter synthetic mobe-e2e-local"},
+    {"STAND_IN_PRESETS": "anthropic deepseek openai openrouter"},
+    {"STAND_IN_PRESETS": "deepseek"},
     {"STAND_IN_PRESETS": ""},
     {"STAND_IN_PRESETS_EXIT": "1"},
 ])
@@ -142,6 +146,8 @@ def test_a_preset_name_or_unreadable_list_stops_before_the_add(runner, tmp_path,
     {"STAND_IN_ROW": '{"id": "another"}'},
     {"STAND_IN_FILE": "not json"},
     {"STAND_IN_FILE": '{"providers": []}'},
+    {"STAND_IN_FILE": json.dumps({"providers": [{"id": "mobe-e2e-local", "chat": "http://127.0.0.1:2/v1"}] * 2})},
+    {"STAND_IN_ROW": '{"chat": "http://127.0.0.1:3/v1"}'},
 ])
 def test_a_stored_provider_that_could_send_outside_is_refused(runner, tmp_path, behaviour):
     fixture, magpie = stand_in(tmp_path, **behaviour)
@@ -158,9 +164,11 @@ def test_every_loopback_spelling_and_a_named_host_pass(runner, tmp_path):
         {"id": "b", "chat": "https://api.example.test/v1"},
     ]
     (tmp_path / "magpie/providers.json").write_text(json.dumps({"providers": rows}))
-    fixture.require_local_providers(tmp_path, frozenset(), {"a": (), "b": ("api.example.test",)})
-    with pytest.raises(fixture.UnsafeProvider):
-        fixture.require_local_providers(tmp_path, frozenset(), {"a": (), "b": ()})
+    ports, hosts = {"a": 1, "b": None}, {"b": ("api.example.test",)}
+    fixture.require_local_providers(tmp_path, frozenset(), ports, allowed_hosts=hosts)
+    for refused in ({"ports": ports}, {"ports": {"a": 2, "b": None}, "allowed_hosts": hosts}):
+        with pytest.raises(fixture.UnsafeProvider):
+            fixture.require_local_providers(tmp_path, frozenset(), **refused)
 
 
 def test_magpie_processes_get_a_refusing_proxy_that_notes_hosts(runner, tmp_path):
@@ -180,6 +188,119 @@ def test_magpie_processes_get_a_refusing_proxy_that_notes_hosts(runner, tmp_path
         magpie.stop()
 
 
+@pytest.fixture
+def gateway(runner, tmp_path):
+    """A loopback server standing where a Magpie listens; it keeps every prompt it is sent."""
+
+    posts: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args: object) -> None:
+            return None
+
+        def do_POST(self) -> None:
+            posts.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield SimpleNamespace(port=server.server_address[1], posts=posts)
+    server.shutdown()
+    server.server_close()
+
+
+def guarded(root: Path, port: int, rows: list[dict[str, object]], *, proxy: bool = False):
+    """A real IsolatedMagpie over ``rows``, expecting the provider "p" on loopback port 7."""
+
+    root.mkdir(exist_ok=True)
+    fixture, stand = stand_in(root)
+    magpie = fixture.IsolatedMagpie(
+        stand.binary, {**stand.env, "MAGPIE_ADDR": f"127.0.0.1:{port}"}, root / "log", proxy=proxy,
+    )
+    store(root, rows)
+    magpie.expect("p", 7)
+    return fixture, magpie
+
+
+def store(root: Path, rows: list[dict[str, object]]) -> None:
+    (root / "config/magpie").mkdir(parents=True, exist_ok=True)
+    (root / "config/magpie/providers.json").write_text(json.dumps({"providers": rows}))
+
+
+LOCAL = {"id": "p", "chat": "http://127.0.0.1:7/v1"}
+OUTSIDE = {"id": "p", "chat": "https://api.example.test/v1"}
+
+
+@pytest.mark.parametrize("rows", [
+    [OUTSIDE], [{**LOCAL, "anthropic": "https://api.example.test"}], [{"id": "p", "chat": "http://127.0.0.1:8/v1"}],
+    [LOCAL, LOCAL], [LOCAL, {"id": "q", "chat": "http://127.0.0.1:7/v1"}], [{**LOCAL, "proxy": "example.test:1"}],
+])
+def test_neither_send_issues_a_request_when_the_stored_provider_is_wrong(gateway, tmp_path, rows):
+    fixture, magpie = guarded(tmp_path / "bob", gateway.port, rows)
+    with pytest.raises(fixture.UnsafeProvider):
+        magpie.chat("p/m", "prompt")
+    with pytest.raises(fixture.UnsafeProvider):
+        fixture.StreamWatch(magpie, "p/m", "prompt")
+    assert gateway.posts == []
+
+
+def test_a_local_provider_is_checked_before_every_send(gateway, tmp_path):
+    fixture, magpie = guarded(tmp_path / "bob", gateway.port, [LOCAL])
+    magpie.chat("p/m", "one")
+    fixture.StreamWatch(magpie, "p/m", "two").join(10)
+    store(tmp_path / "bob", [])
+    magpie.chat("p/m", "withdrawn")
+    assert len(gateway.posts) == 3
+    store(tmp_path / "bob", [OUTSIDE])
+    with pytest.raises(fixture.UnsafeProvider):
+        magpie.chat("p/m", "three")
+    store(tmp_path / "bob", [LOCAL])
+    with pytest.raises(fixture.UnsafeProvider):
+        magpie.chat("p/m", "after the file was put back")
+    assert len(gateway.posts) == 3
+
+
+def test_the_hop_behind_and_the_proxy_record_also_stop_a_send(gateway, tmp_path):
+    fixture, bob = guarded(tmp_path / "bob", gateway.port, [LOCAL])
+    _, bob.behind = guarded(tmp_path / "alice", gateway.port, [OUTSIDE])
+    with pytest.raises(fixture.UnsafeProvider):
+        bob.chat("p/m", "prompt")
+    _, noted = guarded(tmp_path / "noted", gateway.port, [LOCAL], proxy=True)
+    try:
+        noted.proxy.hosts.add("api.example.test")
+        with pytest.raises(fixture.UnsafeProvider):
+            noted.chat("p/m", "prompt")
+    finally:
+        noted.stop()
+    assert gateway.posts == []
+
+
+def test_after_one_refused_send_a_later_phase_sends_nothing(scenario, gateway, tmp_path):
+    _, magpie = guarded(tmp_path / "bob", gateway.port, [OUTSIDE])
+    branch = scenario.model_branch
+    branch.magpies["b"], branch.model, branch.upstream = magpie, "p/m", SimpleNamespace(calls=[])
+    scenario.devices["a"] = SimpleNamespace(owner=GRANTOR)
+    scenario._run_phase("14-model-turn-renew-no-plaintext", branch.phase_turn)
+    store(tmp_path / "bob", [LOCAL])
+    scenario._run_phase("16-model-revoke-withdraws", branch.phase_revoke)
+    assert [row["status"] for row in scenario.results] == ["FAIL", "FAIL"]
+    assert gateway.posts == []
+
+
+def test_one_failing_stop_does_not_keep_the_others_from_running(runner):
+    fixture = importlib.import_module("_model_gateway_fixture")
+    stopped: list[str] = []
+
+    def broken() -> None:
+        raise OSError("stop failed")
+
+    failed = fixture.close_all({"a": broken, "b": lambda: stopped.append("b"), "c": lambda: stopped.append("c")})
+    assert failed == ["a"] and stopped == ["b", "c"]
+
+
 class FakeMagpie:
     """Stands in for one isolated gateway: Alice's chat goes to the real synthetic upstream."""
 
@@ -197,9 +318,12 @@ class FakeMagpie:
     def unexpected_hosts(self) -> list[str]:
         return []
 
+    def expect(self, name: str, port: int) -> None:
+        return None
+
     def cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         if args == ("presets",):
-            return subprocess.CompletedProcess(args, 0, "magpie provider add deepseek <key>\n", "")
+            return subprocess.CompletedProcess(args, 0, "".join(f"magpie provider add {name} <key>\n" for name in "anthropic deepseek openai openrouter synthetic".split()), "")
         values = dict(arg.split("=", 1) for arg in args if "=" in arg)
         self.url, self.key = values["url"], values["key"]
         config = Path(self.env["XDG_CONFIG_HOME"]) / "magpie"
@@ -277,7 +401,9 @@ def prepare_recipient(scenario, provider: dict[str, object], *, ledger_mode: int
     ledger.write_text(json.dumps({"version": 1, "owned": [["group-demo", GRANTOR, GRANT]]}))
     ledger.chmod(ledger_mode)
     rows = {ident: {"id": ident, "name": ident, **provider}}
+    branch.expected = {}
     branch.magpies["b"] = SimpleNamespace(
+        expect=branch.expected.__setitem__,
         models=lambda: [f"{ident}/mobe-e2e-local/e2e-model"],
         providers=lambda token: rows if token == ADMIN else {},
     )
@@ -298,6 +424,7 @@ def test_recipient_phase_accepts_one_key_less_provider_and_protects_the_admin_ke
     row = recipient_phase(scenario, monkeypatch)
     assert row["status"] == "PASS", row
     assert row["providerId"] == ident
+    assert scenario.model_branch.expected == {ident: 30001}
     assert row["modelId"] == "/mobe-e2e-local/e2e-model"
     assert row["ledgerMode"] == "0o600"
     assert ADMIN in scenario.protected
