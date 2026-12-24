@@ -288,3 +288,12 @@ def test_routine_migration_leaves_a_missing_database_uncreated(tmp_path: Path) -
     path = tmp_path / "routines.sqlite3"
     assert migrate_routine_agent_uris(path, MAPPING, at_ms=1) is None
     assert not path.exists()
+
+
+def test_one_routine_text_is_rewritten_like_the_stored_ones() -> None:
+    from mobe.core.domain.pac.routine.storage.agent_uris import rewritten_routine
+
+    lead = rewritten_routine(PRODUCES_SPEC, MAPPING)
+    assert f"produces: {ID_URI}" in lead and f"escalate_to: {ID_URI}" in lead and NAME_URI not in lead
+    assert rewritten_routine(PRODUCES_SPEC, {USER: ID_URI}.get) == PRODUCES_SPEC
+    assert rewritten_routine("{ not yaml", MAPPING) == "{ not yaml"
