@@ -14,7 +14,8 @@
 // The caller owns the random number: it picks a fresh Nonce for one connection and
 // accepts one answer for it. These functions keep no state and cannot tell that a
 // Nonce was used before. The caller also decides whether the connecting row is one
-// it admits.
+// it admits, stores the proved key together with that row's join, which the proof
+// does not cover, and deletes it when the row changes, as the contract says.
 package connproof
 
 import (

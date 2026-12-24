@@ -223,10 +223,12 @@ func TestMalformedExchangeIsRefusedWithACorrectMAC(t *testing.T) {
 		}
 		return mac
 	}
-	longest := good
-	longest.Org = strings.Repeat("o", 1024)
-	if !Verify(private("b/server"), longest, signed(longest)) {
-		t.Fatal("control: the helper's answer was refused")
+	for field := range 3 {
+		longest := good
+		*[]*string{&longest.Org, &longest.ConnectingDevice, &longest.AcceptingDevice}[field] = strings.Repeat("o", 1024)
+		if !Verify(private("b/server"), longest, signed(longest)) {
+			t.Fatalf("control: the helper's answer was refused for text field %d", field)
+		}
 	}
 	refused := func(name string, e Exchange) {
 		t.Helper()

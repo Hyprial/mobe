@@ -104,5 +104,16 @@ public key from its own derivation. The accepting device also refuses when its s
 key does not match its `serverPublic`, and compares the answer in constant time. It uses each
 random number for one answer only; the functions keep no state.
 
+The caller keeps the result, bound to more than the message says:
+
+- A proof counts only for a row that the merge rules keep and whose state is `active`. After it
+  succeeds, the accepting device stores the connection public key under `org`, `device`, the
+  row's `join`, its `masterPublic` and its `serverPublic`. `join` is not in the message, so the
+  caller takes it from the row that it checked the proof against.
+- When the row it keeps for the device is no longer `active`, or has another `join` or another
+  long-term key, it deletes the stored key and closes the connection at once. The device has to
+  prove the connection key again.
+- The two directions between two devices are proved and stored separately.
+
 `contract/fixtures/connection-proof/examples.json` is read by the Go tests
 (`sidecar/mobe-tailcat/internal/connproof/`). `reissue.py` beside it writes the file.
