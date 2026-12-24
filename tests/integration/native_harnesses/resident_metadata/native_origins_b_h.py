@@ -774,4 +774,5 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/teleport/__init__.py": ("binding", ("new-module: encrypted transfer between two devices of one user (#2720)",)),
     "core/edge/adapters/teleport/channel.py": ("resident", ("new-module: encrypted blocks of one Agent move (#2720)",)),
     "core/edge/adapters/teleport/devices.py": ("resident", ("new-module: confirm own devices and hand over the content key (#2720)",)),
+    "core/app/composition/device_move/__init__.py": ("resident", ("new-module: confirmed rosters for the Agent move (#2720)",)),
 }
