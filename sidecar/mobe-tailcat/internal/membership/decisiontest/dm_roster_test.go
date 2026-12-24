@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -566,6 +567,93 @@ func readAfterRosterChange(t *testing.T, during string) {
 		}
 		if loads := dials.Load() - before - readers; loads > 1 {
 			t.Errorf("%d roster loads for one revision", loads)
+		}
+	})
+}
+
+func TestRosterFetchIsTriedAgainSoonAfterAFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, server, _ := dmPair(t, true, false)
+		server.SetAdmissionDescriptionProvider(func(context.Context, membership.AdmissionRead, membership.Sender) (json.RawMessage, error) {
+			return dmProof(f, true), nil
+		})
+		var away atomic.Bool
+		var dials []time.Duration
+		start := time.Now()
+		client := f.client(t, func(context.Context, membership.Authority) (net.Conn, error) {
+			if away.Load() {
+				dials = append(dials, time.Since(start))
+				return nil, net.ErrClosed
+			}
+			a, b := net.Pipe()
+			go server.ServeControl(b, f.peer)
+			return a, nil
+		})
+		if _, err := client.Execute(t.Context(), membership.Request{V: 8, Op: "membership-init", RequestID: "init", Params: mustJSONBytes(t, membership.InitParams{
+			OperationID: "init", TailnetID: "root", Authority: f.invite.Authority,
+			Migration: membership.Migration{Source: "new", Completed: true}, Members: []membership.Member{},
+		})}); err != nil {
+			t.Fatal(err)
+		}
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		go client.Run(ctx)
+		until := func(at time.Duration) {
+			time.Sleep(at - time.Since(start))
+			synctest.Wait()
+		}
+		read := func() error {
+			_, err := client.Execute(t.Context(), dmRequest(t, "root"))
+			return err
+		}
+		local := func() error {
+			_, err := client.RosterEvidence(membership.AdmissionFetchParams{TailnetID: "root", SpaceID: "root"}, "")
+			return err
+		}
+		until(30 * time.Second)
+		if err := read(); err != nil {
+			t.Fatal(err)
+		}
+
+		away.Store(true)
+		until(61 * time.Second)
+		if len(dials) != 1 {
+			t.Fatalf("expected the regular fetch to fail once, got %v", dials)
+		}
+		if err := local(); err != nil {
+			t.Errorf("a roster within its lease was refused before the next try: %v", err)
+		}
+		away.Store(false)
+		if err := read(); err != nil {
+			t.Errorf("a read was refused although the authority answers again: %v", err)
+		}
+
+		until(63 * time.Second)
+		away.Store(true)
+		until(118 * time.Second)
+		if err := local(); err != nil {
+			t.Fatalf("the next try did not clear the failure: %v", err)
+		}
+		dials = nil
+		until(179 * time.Second)
+		seconds := []int{}
+		for _, at := range dials {
+			seconds = append(seconds, int(at.Seconds()))
+		}
+		if want := []int{120, 122, 126, 134}; !slices.Equal(seconds, want) {
+			t.Errorf("fetches at %v seconds, want %v", seconds, want)
+		}
+		requireCode(t, local(), "AUTHORITY_UNREACHABLE")
+		dials = nil
+		until(239 * time.Second)
+		if len(dials) != 1 {
+			t.Errorf("after the tries only the regular fetch runs, got %v", dials)
+		}
+		requireCode(t, local(), "AUTHORITY_UNREACHABLE")
+		away.Store(false)
+		until(241 * time.Second)
+		if err := read(); err != nil {
+			t.Errorf("the regular fetch did not recover: %v", err)
 		}
 	})
 }

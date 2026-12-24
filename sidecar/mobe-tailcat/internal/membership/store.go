@@ -975,3 +975,20 @@ func (m *DecisionStore) Project(r Request) (json.RawMessage, error) {
 	m.enabled[row.Generation] = row.Projection.Revision
 	return marshal(out), nil
 }
+
+func (m *Manager) retryRosterLocked(id, code string) {
+	retry := m.retries[id]
+	if m.codes[id] == "" {
+		retry = rosterRetry{}
+	}
+	if code == "AUTHORITY_UNREACHABLE" && retry.due.IsZero() && retry.tries <= len(rosterRetryDelays) {
+		if retry.tries < len(rosterRetryDelays) {
+			retry.due = time.Now().Add(rosterRetryDelays[retry.tries])
+		}
+		retry.tries++
+	}
+	if m.retries == nil {
+		m.retries = make(map[string]rosterRetry)
+	}
+	m.retries[id] = retry
+}
