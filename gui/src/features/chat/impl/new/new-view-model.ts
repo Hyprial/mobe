@@ -6,6 +6,8 @@
  *   one selected member before calling `conversations.create` (§1.12). Both missing-title and missing-member cases
  *   yield the exact toast strings specified in §1.12.
  * - Member rows format agent candidates as `名 · Agent` and person candidates as `名` (§1.12).
+ * - (#2565) A picker row never shows an address: titles come from `directNames`, and the subtitle says 本机, another
+ *   device or the owner's name. This device lists first; rows still alike add the address's last four characters.
  * - Avatars resolve through `features/avatar` keys and fall back cleanly to `defaultMobeLook`.
  * - DEV-UI-04 (2026-12-12): adds search filtering (`visibleCandidates`), search-independent `selectedItems`,
  *   factual `attribution` (owner/device when available), and surfaced rejection detail (`rejected`, distinguishing
@@ -13,9 +15,12 @@
  */
 import { defaultMobeLook, type AvatarSubject } from '../../../../components/avatar';
 import { avatarKey, type AvatarKey, type ResolvedAvatar } from '../../../avatar';
-import type { GroupCreateMutationState } from '../../../chat-channels';
+import { directNames, type GroupCreateMutationState } from '../../../chat-channels';
+import { sameUser } from '../../../org';
+import type { ConversationPerson } from '../ports';
 import type { SessionTarget } from '../../../../state/gui-view-model';
-import { formatAgentAttribution, matchesMemberQuery } from './group-draft';
+import { formatAgentAttribution, matchesMemberQuery, parseAgentUriAttribution } from './group-draft';
+import { deviceText, ownerName, type SelfDevice } from './peer-identity';
 
 export const GROUP_TITLE_MAX_LENGTH = 200;
 
@@ -64,7 +69,7 @@ export interface ChatNewTargetItem {
   readonly id: string;
   readonly title: string;
   readonly kind: 'agent' | 'person';
-  readonly role: string | null;
+  readonly subtitle: string;
   readonly avatar: AvatarSubject;
 }
 
@@ -77,7 +82,6 @@ export interface ChatNewViewModel {
 }
 
 export interface ChatNewActions {
-  readonly applicationFor?: (id: string) => import('../admission/Admission').Apply | undefined;
   readonly onPickTarget: (targetId: string) => void;
   readonly onRetry?: () => void;
   readonly onBack?: () => void;
@@ -98,17 +102,36 @@ export function targetAvatarKey(target: Pick<SessionTarget, 'id' | 'kind' | 'age
   return avatarKey({ kind: 'agent', agentId: target.agentId ?? target.id });
 }
 
+export interface PickerIdentity {
+  readonly self: SelfDevice | null;
+  readonly people: readonly ConversationPerson[];
+}
+
+function placeOf(target: SessionTarget, { self, people }: PickerIdentity): { subtitle: string; here: boolean } {
+  if (target.kind === 'human') return { subtitle: target.role || '成员', here: false };
+  const { owner, device } = parseAgentUriAttribution(target.id);
+  if (!self || !owner || !device) return { subtitle: 'Agent', here: false };
+  if (!sameUser(owner, self.owner)) return { subtitle: `${ownerName(owner, people)} 的 Agent`, here: false };
+  return device === self.id ? { subtitle: '本机', here: true } : { subtitle: deviceText(device), here: false };
+}
+
 /** Projects deliverable targets onto the new-chat picker view model. */
 export function chatNewViewModel(
   source: ChatNewSource | null,
   avatars?: ReadonlyMap<AvatarKey, ResolvedAvatar>,
+  identity: PickerIdentity = { self: null, people: [] },
 ): ChatNewViewModel {
   if (!source) return { status: 'unavailable', targets: [], error: null };
-  const items: ChatNewTargetItem[] = source.targets
-    .filter((target) => target.kind !== 'group')
-    .map((target) => {
+  const listed = source.targets.filter((target) => target.kind !== 'group');
+  const names = directNames(listed.map((target) => target.id), listed, undefined);
+  const rows = listed.map((target) => ({ target, title: names.get(target.id)!.title, ...placeOf(target, identity) }));
+  const alike = (row: (typeof rows)[number]) =>
+    rows.filter((other) => other.title === row.title && other.subtitle === row.subtitle).length > 1;
+  const items: ChatNewTargetItem[] = [...rows]
+    .sort((left, right) => Number(right.here) - Number(left.here))
+    .map((row) => {
+      const { target, title } = row;
       const kind: 'agent' | 'person' = target.kind === 'human' ? 'person' : 'agent';
-      const title = target.displayName || target.id;
       const key = targetAvatarKey(target);
       const resolved = avatars?.get(key);
       const stableId = target.agentId ?? target.id;
@@ -116,7 +139,7 @@ export function chatNewViewModel(
         id: target.id,
         title,
         kind,
-        role: target.role || null,
+        subtitle: alike(row) ? `${row.subtitle} · ${target.id.slice(-4)}` : row.subtitle,
         avatar: {
           kind,
           name: title,

@@ -32,7 +32,7 @@ import {
   isCanonicalAgentUri,
   type ConnectedChatPort,
 } from '../../../chat-channels';
-import { resolveViewedOrgId, useOrgDomain } from '../../../org';
+import { useOrgDomain } from '../../../org';
 import { useSharedConnectedChat } from '../controller/shared-connected-chat';
 import { useSharedGroupAdmin } from '../controller/shared-group-admin';
 import type { ConversationPorts } from '../ports';
@@ -43,6 +43,7 @@ import {
   revalidateDraftMembers,
   saveGroupDraft,
 } from './group-draft';
+import { useViewedOrgSelf } from './peer-identity';
 import { personName, useConversationPeople } from './use-conversation-people';
 import {
   candidateAvatarKey,
@@ -154,6 +155,7 @@ export interface ChatNewControllerInput {
   readonly navigate: (route: GuiRoute) => void;
   readonly backToChat?: () => void;
   readonly avatar?: AvatarPorts;
+  readonly people?: ConversationPorts['people'];
 }
 
 export interface ChatNewController {
@@ -168,6 +170,7 @@ export function useChatNewController({
   navigate,
   backToChat,
   avatar,
+  people,
 }: ChatNewControllerInput): ChatNewController {
   const notifyUnavailable = useNotifyUnavailable();
   const reporterRef = useRef(notifyUnavailable);
@@ -182,22 +185,11 @@ export function useChatNewController({
   );
   const avatars = useAvatars(avatar, avatarKeys);
 
-  const model = useMemo(
-    () => chatNewViewModel(capabilities.chatSend ? feed.source : null, avatars),
-    [capabilities.chatSend, feed.source, avatars],
-  );
+  const { self } = useViewedOrgSelf(currentOrgId ?? null);
+  const { rows: peopleRows } = useConversationPeople(self ? people : undefined);
+  const model = chatNewViewModel(capabilities.chatSend ? feed.source : null, avatars, { self, people: peopleRows });
 
-  const { snapshot } = useOrgDomain();
-  const org = resolveViewedOrgId(currentOrgId ?? null, snapshot);
-  const send = capabilities.groupAdmin?.admission;
   const actions: ChatNewActions = {
-    applicationFor: id => {
-      if (!org || !send) return;
-      const target = targets.find(row => row.id === id && row.kind === 'agent');
-      const agent = snapshot.orgAgentDirectory?.[org]?.find(row => row.id === target?.agentId && row.chatTargetId === id);
-      if (!agent || agent.mine) return;
-      return { send, org, owner: agent.ownerLabel, machine: agent.machineLabel };
-    },
     onPickTarget: (targetId) => navigate({ page: 'chat', targetUri: targetId }),
     onRetry: feed.retry,
     onBack: backToChat,
