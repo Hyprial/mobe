@@ -65,6 +65,7 @@
 import { ClientError, DomainError, MethodRefusedError } from '../../../../client';
 import type { DispatchState, RequestDiagnostics } from '../../../../client';
 import type { AgentDirectoryRow } from './index';
+import { piVersionText } from './pi-version';
 
 export interface AgentStartOptions {
   readonly member?: string;
@@ -540,6 +541,10 @@ export function startFailureMessage(error: unknown): AgentStartFailureMessage {
   }
   if (error.dispatch === 'unknown') {
     return { tone: 'error', text: UNKNOWN_OUTCOME_TEXT, dispatch: 'unknown', runningBinding: null };
+  }
+  const piVersion = piVersionText(error.message, (error.data as { lastError?: unknown } | null)?.lastError);
+  if (piVersion) {
+    return { tone: 'error', text: piVersion, dispatch: error.dispatch, runningBinding: null };
   }
   if (error.code === 'HARNESS_START_FAILED') {
     const detail = (error.data as { lastError?: unknown } | null)?.lastError;

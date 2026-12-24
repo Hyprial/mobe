@@ -9,22 +9,24 @@ to start.
 
 - A silent host closes each connection without an answer, like a core that hangs
   or is just being replaced.  ``host.silent = False`` lets it answer.
-- The Agent is made with ``agent.create``, as a user's is.  Only that gives it the
-  settings folder from which a restore builds the environment of Pi and Codex.
+- The Agents are made with ``agent.create``, as a user's are.  Only that gives them
+  the settings folder from which a restore builds the environment of Pi and Codex.
   A daemon answers it only with its runtime (inbox, harnesses, presence), so an
-  earlier daemon over the same home makes it and ends before the case begins.
+  earlier daemon over the same home makes them and ends before the case begins.
+- ``agent.create`` makes the Agent's own member the entry of its cell, and mobe refuses
+  a message to another one.  ``World.send`` lets the published cell name the member as
+  its entry; the stored cell stays as it is.
 - A World whose set-up fails closes what it opened.
 - ``World.reopen`` ends the daemon and builds a new one over the same home.  The
   terminal host stays as it is, as at a real daemon restart.
 - ``WAIT_SECONDS`` is how long a case waits for an Agent before it says "never".
   It is the shorter one of the restore round's limit and 20 seconds.
-- The file uses only names that exist before and after the removal of headless
-  mode, so the same file measures both.  Before it, Codex runs in a pair of
-  terminals (app-server and viewer) that the restore reads with ``observe_pair``;
-  ``stand_in_for_the_codex_pair`` then replaces the connection to the app-server,
-  which the stand-in host cannot offer, and keeps the check of the environment.
-  ``member-report.sha256`` is read by the
-  older connector only.
+- ``host_can_start = False`` makes a start of the host have no effect: its program
+  is asked for and nothing ever answers.
+- ``host_is_installed`` is an event: while it is clear, the installation of the host
+  is under way.  ``host_install_error`` ends it with that error, and
+  ``host_exit_code`` is what the start command of the host ends with.
+  ``starts_before_serving`` counts host starts before the daemon serves.
 """
 
 from __future__ import annotations
@@ -33,10 +35,13 @@ import json
 import socket
 import subprocess
 import sys
+import threading
 import time
+import traceback
 from contextlib import ExitStack
+from dataclasses import replace
 from pathlib import Path
-from threading import Timer
+from threading import Event, Timer
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -47,8 +52,8 @@ from mobe.core.app.terminals import members
 from mobe.core.app.terminals.client.rpc import HcClient
 from mobe.core.app.terminals.supervisor.naming import member_terminal_labels, member_terminal_name
 from mobe.core.app.terminals.supervisor.supervisor import PrivateCoreSupervisor
-from mobe.core.edge.adapters.harness.codex import interface as codex
-from mobe.kernel import HarnessLaunchSpec, hc_core_socket_path, write_private_file_atomic
+from mobe.core.engine.transfer.archive.session_files import claude_session_target_in_session_root
+from mobe.kernel import DaemonRequestError, HarnessLaunchSpec, hc_core_socket_path, write_private_file_atomic
 from tests.daemon.terminals.fake_hc.server import FakeHcServer
 from tests.daemon.terminals.supervisor.test_supervisor_lifecycle import _lock
 from tests.support.runtime.environment import UNIT_USER_ID
@@ -57,6 +62,7 @@ RESTORE_SECONDS = 80
 LATER_SECONDS = 15
 SETTLE_SECONDS = 2
 STARTING_SECONDS = 4
+IDLE_MS = 400 * 24 * 60 * 60 * 1000
 WAIT_SECONDS = min(RESTORE_ROUND_SECONDS, 20.0)
 
 
@@ -80,7 +86,9 @@ class Host(FakeHcServer):
 
 
 class World:
-    def __init__(self, home: Path, member: str = "editor", harness: str = "claude") -> None:
+    def __init__(
+        self, home: Path, member: str = "editor", harness: str = "claude", others: tuple[str, ...] = (),
+    ) -> None:
         self.home = home
         self.member = member
         self.harness = harness
@@ -88,24 +96,32 @@ class World:
         self.programs: list[subprocess.Popen] = []
         self.hosts: list[Host] = []
         self.host_starts = 0
+        self.host_can_start = True
+        self.host_is_installed = Event()
+        self.host_is_installed.set()
+        self.host_install_error: Exception | None = None
+        self.host_exit_code: int | None = None
+        self.starts_before_serving = 0
         self.known_launches: set[str] = set()
         self.terminal: str | None = None
         self.seconds: float | str | None = None
         self.events: list[tuple[str, dict]] = []
+        self.answers: list[dict] = []
         self.timers: list[Timer] = []
         self.endpoint = hc_core_socket_path(home)
         self.app: DaemonApplication | None = None
         try:
-            self._create_the_agent()
+            self._create_agents(("writer", *others))
             self._declare_writer()
         except BaseException:
             self.close()
             raise
 
-    def _create_the_agent(self) -> None:
+    def _create_agents(self, names: tuple[str, ...]) -> None:
         self.app = self._daemon()
         self.app._start_runtime()
-        self.app.handle("agent.create", {"name": "writer"})
+        for name in names:
+            self.app.handle("agent.create", {"name": name})
         self.reopen()
 
     def _declare_writer(self) -> None:
@@ -117,6 +133,16 @@ class World:
         )
         self.app.desired_state.upsert_harness(self.row)
         self.address = self.app._canonical_harness_uri("writer", self.row)
+
+    def add_agent(self, name: str, harness: str | None = None) -> str:
+        """A row for one of ``others``, with the same program file; returns the id of its status row."""
+        self.app.agents.require(name)
+        row = replace(self.row, harness=harness or self.harness, name=name, member=name, session_ref=str(uuid4()))
+        self.app.desired_state.upsert_harness(row)
+        return f"{row.harness}:{name}"
+
+    def running_rows(self) -> set[str]:
+        return {row["id"] for row in self.app._harnesses.status() if row["running"]}
 
     def _program(self) -> tuple[Path, tuple[str, ...], Path]:
         """The program file, its arguments and its folder; Pi asks for a package and a git folder."""
@@ -153,7 +179,7 @@ class World:
 
         app._log = log
         app._member_terminal_supervisor = PrivateCoreSupervisor(
-            self.home, lock=_lock(), acquirer=lambda: self.home / "hc", launcher=lambda *_: self._launch_host(),
+            self.home, lock=_lock(), acquirer=self._installed_host, launcher=lambda *_: self._launch_host(),
             active_launch_rows_source=lambda: members._active_members(app),
         )
         return app
@@ -162,9 +188,18 @@ class World:
     def host(self) -> Host | None:
         return self.hosts[-1] if self.hosts else None
 
-    def _launch_host(self) -> None:
+    def _installed_host(self) -> Path:
+        self.host_is_installed.wait(RESTORE_SECONDS)
+        if self.host_install_error is not None:
+            raise self.host_install_error
+        return self.home / "hc"
+
+    def _launch_host(self) -> SimpleNamespace:
         self.host_starts += 1
-        self.start_host()
+        self.starts_before_serving += not self.app._restore_done.is_set()
+        if self.host_can_start and self.host_exit_code is None:
+            self.start_host()
+        return SimpleNamespace(poll=lambda: self.host_exit_code)
 
     def start_host(self) -> None:
         if self.host is None or not self.host.socket_alive:
@@ -204,6 +239,15 @@ class World:
         self.terminal = HcClient(self.endpoint).terminal_run(
             ["claude"], labels=labels, name=member_terminal_name(*identity)).address
 
+    def save_the_conversation(self) -> None:
+        """The file a program writes in its first turn, where the daemon looks for it before it resumes one."""
+        context = self.app._agent_session_domains.agent.prepare_runtime_context(
+            "writer", self.harness, self.row.cwd, None, legacy_reporter=self.app._report_legacy_agent_home)
+        file = claude_session_target_in_session_root(context.roots.session_root, self.row.cwd, self.session)
+        file.parent.mkdir(mode=0o700, exist_ok=True)
+        file.write_text("{}\n")
+        file.chmod(0o600)
+
     def end_program(self) -> None:
         """The program of the member ends by itself."""
         live = [row for row in HcClient(self.endpoint).terminal_list(all=True) if row.state == "live"]
@@ -216,16 +260,25 @@ class World:
 
         With *watch* it first notes after how many seconds the Agent ran.
         """
-        self.app._start_runtime()
+        begun = self.begin_restart()
+        if watch:
+            ran = self.wait(self.running, WAIT_SECONDS)
+            self.seconds = round(time.monotonic() - begun, 1) if ran else "never"
+        self.end_restart()
+
+    def begin_restart(self) -> float:
+        """Start the runtime, unless the case did, and the restore round, and return at once."""
+        if self.app._inbox is None:
+            self.app._start_runtime()
         for timer in self.timers:
             if not timer.is_alive() and not timer.finished.is_set():
                 timer.start()
         begun = time.monotonic()
         self.app._start_restore_thread(self.app._startup_step)
-        if watch:
-            ran = self.wait(self.running, WAIT_SECONDS)
-            self.seconds = round(time.monotonic() - begun, 1) if ran else "never"
-        self.app._restore_thread.join(RESTORE_SECONDS)
+        return begun
+
+    def end_restart(self, seconds: float = RESTORE_SECONDS) -> None:
+        self.app._restore_thread.join(seconds)
         assert not self.app._restore_thread.is_alive(), self.events[-20:]
         assert self.app._restore_error is None and self.app._restore_done.is_set()
 
@@ -235,6 +288,55 @@ class World:
         self.app._close()
         self.app._close_home_lease()
         self.app = self._daemon()
+
+    def send(self, text: str, *, may_be_refused: bool = False) -> dict:
+        """A message of the user to the Agent, on the path a client uses; a refused one ends the case."""
+        self._make_the_member_the_entry()
+        answer = self._answer("message.send", {
+            "from": "user:owner", "to": [self.address], "message": text, "summary": text, "idempotencyKey": uuid4().hex,
+        })
+        assert may_be_refused or answer["ok"], self.measure(f"the message {text!r} was refused", answer=answer)
+        return answer
+
+    def _make_the_member_the_entry(self) -> None:
+        registry = getattr(self.app, "_cell_actor_registry", None)
+        if self.member == "writer" or registry is None:
+            return
+        read = type(registry).snapshot
+
+        def snapshot(cell_id):
+            seen = read(registry, cell_id)
+            return seen if seen is None or cell_id != self.agent.cell_id else replace(seen, entry_member=self.member)
+
+        registry.snapshot = snapshot
+
+    def start_by_hand(self, **more) -> dict:
+        """What ``mobe agent start <program> --name writer --member <member>`` asks the daemon."""
+        return self._answer("agent.start", {
+            "name": "writer", "harness": self.harness, "member": self.member, **more})
+
+    def leave_the_agent_idle(self) -> None:
+        """Now is so late that the daemon would leave the Agent alone after a restart."""
+        later = time.time_ns() // 1_000_000 + IDLE_MS
+        self.app._restore_now_ms = lambda: later
+
+    def _answer(self, method: str, params: dict) -> dict:
+        try:
+            answer = self.app.handle(method, params, _trusted_message_origin="ipc")
+        except DaemonRequestError as error:
+            answer = {"ok": False, "code": error.code, "error": str(error)}
+        self.answers.append({"method": method, "answer": answer})
+        return answer
+
+    def tries(self) -> dict:
+        """The refused restores, the tries under way, and where a try stands."""
+        frames = sys._current_frames()
+        return {
+            "refused": sorted(self.app.__dict__.get("_not_restored", {})),
+            "underWay": dict(self.app.__dict__.get("_restoring_on_message", {})),
+            "standing": [traceback.format_stack(frames[thread.ident])[-6:] for thread in threading.enumerate()
+                         if thread.name == "mobe-restore-on-message" and thread.ident in frames],
+        }
 
     def published(self) -> bool:
         return self.address in self.app._routes.registered()
@@ -251,7 +353,7 @@ class World:
                      if (row.name, row.member) == ("writer", self.member)), None)
 
     def _launches(self) -> dict[str, str]:
-        """The commands of each launch the host was asked for; a Codex pair is one launch."""
+        """The commands of each launch the host was asked for."""
         launches: dict[str, str] = {}
         for host in self.hosts:
             for frame in tuple(host.frames):
@@ -270,22 +372,19 @@ class World:
             time.sleep(0.05)
         return condition()
 
-    def path(self) -> str:
-        """How the restore reads the terminals of this member."""
-        pair = self.harness == "codex" and hasattr(members, "observe_pair")
-        return "observe_pair" if pair else "member_snapshot"
-
-    def measure(self, moment: str) -> dict:
+    def measure(self, moment: str, **more) -> dict:
         names = {"writer", self.agent.uri}
         seen = {
-            "moment": moment, "harness": self.harness, "path": self.path(), "member": self.member,
+            "moment": moment, "harness": self.harness, "member": self.member,
             "secondsUntilRunning": self.seconds, "waitLimit": WAIT_SECONDS,
             "published": self.published(), "running": self.running(), "stored": self.stored(),
             "starts": len(self.starts()), "hostStarts": self.host_starts, "status": self.status(),
+            "address": self.address, "answers": self.answers, "tries": self.tries(),
             "agentList": [row for row in self.app.handle("agent.list", {})["agents"]
                           if names & {row.get("actor"), row.get("name"), row.get("uri")}],
             "log": [event for event in self.events
                     if event[0].startswith(("harness.", "member.", "cell.reconcile", "daemon.restore"))],
+            **more,
         }
         print("MEASURED", json.dumps(seen, default=str))
         return seen
@@ -302,30 +401,4 @@ class World:
             if self.app is not None:
                 stack.callback(self.app._close_home_lease)
                 stack.callback(self.app._close)
-
-
-def stand_in_for_the_codex_pair(monkeypatch, world: World) -> None:
-    """Answer for the Codex app-server where Codex still runs as a pair; else change nothing."""
-    if not hasattr(codex, "prepare_codex_terminals"):
-        return
-
-    def client():
-        return SimpleNamespace(
-            connect=lambda: None, disconnect=lambda: None, member_thread=lambda expected=None: world.session)
-
-    def prepare(spec, *, context, session_ref, **_options):
-        if context is None or context.harness != "codex":
-            raise ValueError("Codex pair requires an interactive Codex runtime context")
-        program = spec.command[0]
-        return SimpleNamespace(
-            server_argv=(program, "app-server"), tui_argv=(program, "resume", str(session_ref)),
-            environment={}, client=client())
-
-    def carrier(_client, *, submission_port, worker_request, **_options):
-        return SimpleNamespace(
-            submission_port=submission_port, worker_request=worker_request, start=lambda: None,
-            stop=lambda *, disconnect=lambda: None: disconnect())
-
-    monkeypatch.setattr(codex, "prepare_codex_terminals", prepare)
-    monkeypatch.setattr(codex, "connect_codex_member", lambda *_args, **_options: client())
-    monkeypatch.setattr(codex, "create_member_carrier", carrier)
+            stack.callback(self.host_is_installed.set)

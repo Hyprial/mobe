@@ -61,6 +61,7 @@ type mesh struct {
 	held    chan struct{}
 	release chan struct{}
 	pause   *deliveryPause
+	answer  func(membership.Roster) membership.Roster
 }
 
 func newMesh(t *testing.T) *mesh {
@@ -138,6 +139,15 @@ func (n *mesh) relay(from, to string, conn net.Conn, target *membership.Manager,
 		return
 	}
 	go func() { _, _ = io.Copy(up, reader) }()
+	if r.Op == "roster-fetch" && n.answer != nil {
+		var reply membership.Response
+		var given membership.Roster
+		if json.NewDecoder(up).Decode(&reply) == nil && json.Unmarshal(reply.Data, &given) == nil {
+			reply.Data, _ = json.Marshal(n.answer(given))
+			_ = json.NewEncoder(conn).Encode(reply)
+		}
+		return
+	}
 	if r.Op == "member-signing-key" && n.pause != nil {
 		answer, err := bufio.NewReader(up).ReadBytes('\n')
 		if err == nil && !n.pause.at("reply", from, to) {
@@ -225,6 +235,11 @@ func (n *mesh) join(authority string, id testIdentity, subject string, existing 
 
 func (n *mesh) admit(authority string, id testIdentity, space, subject string, existing bool) {
 	n.t.Helper()
+	n.run(id.device, "invite-redeem", n.invitation(authority, id, space, subject, existing))
+}
+
+func (n *mesh) invitation(authority string, id testIdentity, space, subject string, existing bool) membership.RedeemParams {
+	n.t.Helper()
 	p := membership.CreateParams{OperationID: "issue-" + space + id.device, TailnetID: "root", SpaceID: space,
 		ExpiresAtMs: time.Now().Add(15 * time.Minute).UnixMilli(), ExistingMember: existing}
 	if subject != "" {
@@ -237,7 +252,7 @@ func (n *mesh) admit(authority string, id testIdentity, space, subject string, e
 	if err := json.Unmarshal(n.run(authority, "invite-create", p), &created); err != nil {
 		n.t.Fatal(err)
 	}
-	n.run(id.device, "invite-redeem", membership.RedeemParams{OperationID: "redeem-" + space + id.device, Invite: created.Invite})
+	return membership.RedeemParams{OperationID: "redeem-" + space + id.device, Invite: created.Invite}
 }
 
 func (n *mesh) seats(authority string, uids map[string]string) {

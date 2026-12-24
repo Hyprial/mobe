@@ -20,9 +20,12 @@ import {
   type AgentEditControllerInput,
   type AgentEditPorts,
 } from '../../../../src/features/agents/impl/edit/use-agent-edit-controller';
+import { prepareLaunch } from '../../../../src/features/agents/impl/launch/prepare';
 import { describeCatalogFailure } from '../../../../src/features/agents/impl/edit/model/failure';
 import { createAgentPorts } from '../../../../src/features/agents/impl/ports/agent-ports';
 import type { Selection } from '../../../../src/dev/contract-mock/index';
+
+const added = expect.stringMatching(/^harness-[0-9a-z]{4}$/);
 
 function fakeShell() {
   return { navigate: vi.fn(), toast: vi.fn(), notify: vi.fn() };
@@ -84,8 +87,24 @@ describe('edit controller against the Contract Mock', () => {
 
     act(() => result.current.actions.onAddHarness?.());
 
-    expect(result.current.model.members.entry).toEqual({ value: 'lead', options: ['lead', 'harness'] });
+    expect(result.current.model.members.entry).toEqual({ value: 'lead', options: ['lead', added] });
     expect(drafts.get('agent:a.lead')?.draft.entry).toBe('lead');
+  });
+
+  it('gives the member added to each draft a name of its own', async () => {
+    const refs: string[] = [];
+    for (const agentId of ['a.one', 'a.two']) {
+      const { result } = harness({
+        mode: { kind: 'edit', agentId },
+        ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn() },
+        modelPorts: { readMember: vi.fn(), configureMember: vi.fn() },
+      });
+      await waitFor(() => expect(result.current.model.status).toBe('ready'));
+      act(() => result.current.actions.onAddHarness?.());
+      refs.push((result.current.model.editor as { ref: string }).ref);
+    }
+    expect(refs).toEqual([added, added]);
+    expect(refs[0]).not.toBe(refs[1]);
   });
 
   it('loads the cell, adds a platform member, reviews and publishes to the next revision', async () => {
@@ -199,6 +218,45 @@ describe('manual model edits', () => {
     };
   }
 
+  it('replaces a member named harness with a new name that is the entry and can start', async () => {
+    let cell: CellDocument = {
+      cellId: 'c.1', revision: 3, members: [{ ref: 'harness', role: 'harness' }],
+      params: { 'cell.members': { harness: { kind: 'claude' } }, 'cell.entry': 'harness' },
+    };
+    let bound: AgentModelStatus | undefined;
+    const cellUpdate = vi.fn(async (params: Parameters<NonNullable<AgentEditPorts['cellUpdate']>>[0]) => {
+      cell = { ...cell, revision: 4, members: params.members!, params: params.params! } as CellDocument;
+      return { revision: 4, ok: true as const, appliedRevision: 4, cellId: cell.cellId, state: 'active' as const };
+    });
+    const readMember = vi.fn(async ({ member }: { member: string }) => bound
+      ?? { ...unbound, member, cell: { revision: cell.revision, intentMatches: null } });
+    const configureMember = vi.fn(async (request: AgentModelConfigureRequest) => {
+      cell = { ...cell, revision: 6, params: { ...cell.params, 'cell.members': { [request.member]: { kind: 'claude', model: 'test/m1' } } } };
+      bound = receipt(request, 6);
+      return bound;
+    });
+    const { result } = harness({
+      ports: { cellGet: async () => got(cell), cellUpdate }, modelPorts: { readMember, configureMember },
+    });
+    await waitFor(() => expect(result.current.model.status).toBe('ready'));
+
+    act(() => result.current.actions.onRemoveMember?.('harness'));
+    act(() => result.current.actions.onAddHarness?.());
+    const ref = (result.current.model.editor as { ref: string }).ref;
+    expect(ref).toEqual(added);
+    act(() => result.current.actions.onSetModel?.(ref, 'test/m1'));
+    await act(async () => { result.current.actions.onPublish?.(); });
+
+    expect(cellUpdate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ members: [{ ref, role: 'harness' }] }));
+    const sent = cellUpdate.mock.calls[0]![0].params!;
+    expect([ref, undefined]).toContain(sent['cell.entry']);
+    expect(Object.keys(sent['cell.members'] as object)).not.toContain('harness');
+    const agent = { actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', preferredHarness: null } as never;
+    await expect(prepareLaunch({ agent, name: 'a.lead', cell: cell as never, readMember: readMember as never, readCell: undefined,
+      approve: async () => true, active: () => true }))
+      .resolves.toEqual({ options: { member: ref, harness: 'claude' } });
+  });
+
   it('sends the trimmed selection only at publish and keeps refused input over the committed cell', async () => {
     const cellUpdate = vi.fn();
     const readMember = vi.fn(async () => unbound);
@@ -287,9 +345,9 @@ describe('manual model edits', () => {
       return { revision: 4, ok: true as const, appliedRevision: 4, cellId: cell.cellId, state: 'active' as const };
     });
     const start = vi.fn(async () => ({ accepted: true, running: true, warnings: [] }));
-    const readMember = vi.fn(async () => bound ?? { ...unbound, member: 'harness' });
+    const readMember = vi.fn(async ({ member }: { member: string }) => bound ?? { ...unbound, member });
     const configureMember = vi.fn(async (request: AgentModelConfigureRequest) => {
-      cell = { ...cell, revision: 6, params: { ...cell.params, 'cell.members': { harness: { kind: 'claude', model: 'test/m1' } } } };
+      cell = { ...cell, revision: 6, params: { ...cell.params, 'cell.members': { [request.member]: { kind: 'claude', model: 'test/m1' } } } };
       bound = receipt(request, 6);
       return bound;
     });
@@ -300,17 +358,19 @@ describe('manual model edits', () => {
     });
     act(() => result.current.actions.onName?.('lead'));
     act(() => result.current.actions.onAddHarness?.());
-    act(() => result.current.actions.onSetModel?.('harness', 'test/m1'));
+    const ref = (result.current.model.editor as { ref: string }).ref;
+    expect(ref).toEqual(added);
+    act(() => result.current.actions.onSetModel?.(ref, 'test/m1'));
     act(() => result.current.actions.onStartAfterCreate?.(enabled));
     await act(async () => {
       result.current.actions.onCreate?.();
       result.current.actions.onCreate?.();
     });
     expect(configureMember).toHaveBeenCalledTimes(1);
-    expect(cell.params['cell.entry']).toBe('harness');
+    expect(cell.params['cell.entry']).toBe(ref);
     expect(drafts.creation?.launch).toBe(enabled ? '启动成功，运行中。' : '未请求启动。');
     if (enabled) {
-      expect(start).toHaveBeenCalledExactlyOnceWith('a.lead', { member: 'harness', harness: 'claude' });
+      expect(start).toHaveBeenCalledExactlyOnceWith('a.lead', { member: ref, harness: 'claude' });
     } else {
       expect(start).not.toHaveBeenCalled();
     }
@@ -322,7 +382,7 @@ describe('manual model edits', () => {
       ok: true, revision: 4, appliedRevision: 3, cellId: 'c.1', state: 'active',
     }));
     const start = vi.fn();
-    const readMember = vi.fn(async () => ({ ...unbound, member: 'harness' }));
+    const readMember = vi.fn(async ({ member }: { member: string }) => ({ ...unbound, member }));
     const configureMember = vi.fn(async (_request: AgentModelConfigureRequest) => {
       throw new AgentRequestError('TARGET_NOT_FOUND', 'raw error', 'dispatched', { reason: 'model-not-found' });
     });
@@ -335,14 +395,16 @@ describe('manual model edits', () => {
     act(() => result.current.actions.onAddHarness?.());
     await act(async () => { result.current.actions.onCreate?.(); });
     expect(create).not.toHaveBeenCalled();
-    act(() => result.current.actions.onSetHarnessKind?.('harness', 'jev'));
-    act(() => result.current.actions.onSetModel?.('harness', '  typesafe/jev-latest  '));
+    const ref = (result.current.model.editor as { ref: string }).ref;
+    expect(ref).toEqual(added);
+    act(() => result.current.actions.onSetHarnessKind?.(ref, 'jev'));
+    act(() => result.current.actions.onSetModel?.(ref, '  typesafe/jev-latest  '));
     await act(async () => {
       result.current.actions.onCreate?.();
       result.current.actions.onCreate?.();
     });
     expect(create).toHaveBeenCalledTimes(1);
-    expect(cellUpdate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ members: [{ ref: 'harness', role: 'harness' }] }));
+    expect(cellUpdate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ members: [{ ref, role: 'harness' }] }));
     expect(cellUpdate.mock.calls).toHaveLength(1);
     expect(configureMember).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       expectedCellRevision: 4, configuration: { harness: 'jev', model: 'typesafe/jev-latest' },
@@ -351,7 +413,7 @@ describe('manual model edits', () => {
     expect(shell.toast).not.toHaveBeenCalled();
     expect(shell.navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: 'a.lead', focusTitle: true });
     expect(drafts.get('agent:a.lead')).toMatchObject({
-      base: { revision: 4 }, modelEdits: { harness: { harness: 'jev', model: '  typesafe/jev-latest  ' } },
+      base: { revision: 4 }, modelEdits: { [ref]: { harness: 'jev', model: '  typesafe/jev-latest  ' } },
     });
   });
 

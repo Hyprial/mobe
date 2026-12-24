@@ -27,6 +27,7 @@
 import type { AvatarSubject, MobeLook } from '../../../../components/avatar';
 import type { AgentCellGetResult } from '../../../../client/generated/types';
 import type { AgentEditTab } from '../../../../state/routes';
+import { piVersionText } from '../api/pi-version';
 import {
   ADAPTER_ROLE,
   adapterRoute,
@@ -530,7 +531,7 @@ export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewM
         isDefault,
         isEntry: member.ref === entry,
         runtime,
-        lastError: runtime === 'failed' ? live?.lastError ?? null : null,
+        lastError: runtime === 'failed' ? piVersionText(live?.lastError) ?? live?.lastError ?? null : null,
         waiting: waitingOf(snapshot, member.ref, runtime),
       };
     });

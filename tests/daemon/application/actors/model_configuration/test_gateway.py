@@ -3,6 +3,7 @@
 import pytest
 
 from mobe.core.app.application.model_binding.configure.service import gateway_binding
+from mobe.core.edge.adapters.harness.pi.interface import OLD_PI_VERSION_TEXT, PI_VERSION_TEXT
 from mobe.core.runtime.agent.interface import logical_configuration
 from mobe.core.runtime.ports import ModelExecution, ModelProviderError
 from mobe.kernel import DaemonRequestError
@@ -138,12 +139,12 @@ def test_start_failure_uses_current_member_model_without_profile_or_gateway_read
     desired = app.desired_state.load()
     calls = provider.lookups
 
-    def read(launch=spec, state=desired):
+    def read(launch=spec, state=desired, error="private worker output"):
         operation = replace(LifecycleOperation.create("failed", replace(target, harness=launch)),
                             observed_entity_token="incarnation")
         view = _WorkerStatusSnapshot(
             statuses=(), running_by_actor={}, session_ref_by_actor={}, desired=state,
-            start_failures={agent.uri: (operation, "private worker output", 42)},
+            start_failures={agent.uri: (operation, error, 42)},
         )
         app._current_worker_snapshot = lambda: view
         return _WorkerSnapshotMixin._startup_failure_field(app, agent)
@@ -153,6 +154,9 @@ def test_start_failure_uses_current_member_model_without_profile_or_gateway_read
         failure = read()["startupFailure"]
         assert failure["operationId"] == "failed" and failure["code"] == "HARNESS_START_FAILED"
         assert "private worker output" not in str(failure)
+        for saved in (PI_VERSION_TEXT, OLD_PI_VERSION_TEXT):
+            refused = read(error=f"private worker output {saved}")["startupFailure"]
+            assert refused == {**failure, "message": PI_VERSION_TEXT}
         assert spec.model not in str(failure)
         assert provider.lookups == calls
         assert read(replace(spec, model=None, model_binding=None)) == {}

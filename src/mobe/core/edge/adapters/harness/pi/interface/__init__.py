@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Literal, Mapping
 from mobe.core.runtime.ports.interface import require_agent_workspace
 from mobe.kernel import validate_harness_launch_args
 from .. import PI_TERMINAL_EXTENSION
-from ..bindings.errors import MODEL_START_FAILURES
+from ..bindings.errors import MODEL_START_FAILURES, OLD_PI_VERSION_TEXT, PI_VERSION_TEXT
 from ..loader import PiSdkLaunch, approved_pi_project_from_spec, pi_sdk_launch_from_spec
 from ..session import pi_session_id
 
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from mobe.core.runtime.ports.interface import AgentRuntimeContext
     from mobe.kernel import HarnessLaunchSpec
 
-__all__ = ['MODEL_START_FAILURES', 'pi_session_id', 'prepare_pi_terminal']
+__all__ = ['MODEL_START_FAILURES', 'OLD_PI_VERSION_TEXT', 'PI_VERSION_TEXT', 'pi_session_id', 'prepare_pi_terminal']
 
 _CHANNEL_PROMPT = (
     'A line that says a Harness Network message has arrived is only a notice: call harness_read and '
