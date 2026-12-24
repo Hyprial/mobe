@@ -12,6 +12,7 @@ import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -21,6 +22,7 @@ from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.app.terminals.connector import MemberTerminalConnector
 from mobe.core.app.terminals.members import _active_members
 from mobe.core.app.terminals.supervisor.supervisor import PrivateCoreSupervisor
+from mobe.core.edge.adapters.harness.codex import interface
 from mobe.core.runtime.harness import HarnessLauncher
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
 from mobe.kernel import DaemonRequestError, hc_core_socket_path
@@ -76,16 +78,17 @@ def terminals(app, pinned_binary, lifecycle_host, tmp_path):
                                     mobe_home=app.mobe_home, state_dir=app.state_dir)
 
     launcher = HarnessLauncher(
-        interactive_connectors={"claude": connector}, worker_channel_factory=channel,
+        interactive_connectors={"claude": connector, "codex": connector}, worker_channel_factory=channel,
         actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate,
         recorded_codex_versions=recorded_codex_versions,
     )
     lifecycle_host(launcher.start, automatic_restore_allowed=connector.automatic_restore_allowed)
+    service.program = program
 
-    def start(name):
+    def start(name, harness="claude"):
         if service.servers:
             service.servers[-1]._next_pid = program.pid
-        request = {"name": name, "harness": "claude", "mode": "interactive", "cwd": str(tmp_path)}
+        request = {"name": name, "harness": harness, "mode": "interactive", "cwd": str(tmp_path)}
         assert app.handle("agent.start", request)["running"]
 
     try:
@@ -103,18 +106,108 @@ def _names(app):
     return sorted(row.name for row in app.desired_state.load().harnesses)
 
 
-@pytest.mark.parametrize("program", ["keeps", "lost"])
-def test_stop_starts_the_service_once_and_asks_again(terminals, program):
+def _delete(app, name):
+    preview = app.handle("agent.destroy.preview", {"name": name}, _trusted_message_origin="ipc")
+    return app.handle("agent.destroy", {"operationId": preview["operationId"]}, _trusted_message_origin="ipc")
+
+
+def test_stop_starts_the_service_once_and_asks_again(terminals):
     app, service, start = terminals
     start("worker")
-    service.restart = program
     service.die()
 
     assert app.handle("agent.stop", {"name": "worker"})["ok"]
 
     assert service.starts == 2 and _names(app) == []
-    ended = 1 if program == "keeps" else 0
-    assert service.methods().count("terminal.kill") == service.methods().count("terminal.rm") == ended
+    assert service.methods().count("terminal.kill") == service.methods().count("terminal.rm") == 1
+
+
+def test_an_unlisted_program_that_still_runs_is_not_stopped(terminals):
+    app, service, start = terminals
+    start("worker")
+    service.restart = "lost"
+    service.die()
+    app._member_terminal_supervisor.ensure_running()
+    app._harnesses.actor._records["claude:worker"].process.observe_facts()
+    app._harnesses.reconcile()
+
+    assert app._harnesses.actor.read_harness("claude:worker").running
+    for _ in range(2):
+        with pytest.raises(DaemonRequestError, match="terminal"):
+            app.handle("agent.stop", {"name": "worker"})
+        assert _names(app) == ["worker"]
+
+    service.program.kill()
+    service.program.wait()
+    assert app.handle("agent.stop", {"name": "worker"})["ok"]
+    assert _names(app) == [] and "terminal.kill" not in service.methods()
+
+
+def test_a_refused_deletion_works_with_a_new_preview(terminals):
+    app, service, start = terminals
+    start("worker")
+    service.restart = "broken"
+    service.die()
+
+    with pytest.raises(DaemonRequestError, match="terminal service cannot be checked"):
+        _delete(app, "worker")
+    assert app.agents.get("worker") is not None and _names(app) == ["worker"]
+
+    service.restart = "keeps"
+    assert _delete(app, "worker")["destroyed"] and app.agents.get("worker") is None
+
+
+def test_an_unlisted_codex_app_server_blocks_the_stop_and_the_deletion(terminals, monkeypatch):
+    app, service, start = terminals
+    session = "codex-thread"
+    client = SimpleNamespace(member_thread=lambda expected=None: session, connect=lambda: None, disconnect=lambda: None)
+    prepared = SimpleNamespace(server_argv=("codex", "app-server"), tui_argv=("codex", "--remote"),
+                               environment={}, client=client)
+    carrier = SimpleNamespace(start=lambda: None, stop=lambda *, disconnect: disconnect())
+    monkeypatch.setattr(interface, "prepare_codex_terminals", lambda spec, **_: prepared)
+    monkeypatch.setattr(interface, "create_member_carrier", lambda *args, **kwargs: carrier)
+    programs = {role: subprocess.Popen(["sleep", "600"]) for role in ("app-server", "tui")}
+    supervisor = app._member_terminal_supervisor
+    run = supervisor.ensure_running_and_run_terminal
+
+    def run_role(argv, **kwargs):
+        service.servers[-1]._next_pid = programs[kwargs["role"]].pid
+        return run(argv, **kwargs)
+
+    try:
+        supervisor.ensure_running()
+        monkeypatch.setattr(supervisor, "ensure_running_and_run_terminal", run_role)
+        start("worker", "codex")
+        programs["tui"].kill()
+        programs["tui"].wait()
+        service.restart = "lost"
+        service.die()
+
+        with pytest.raises(DaemonRequestError):
+            app.handle("agent.stop", {"name": "worker"})
+        with pytest.raises(DaemonRequestError, match="was not deleted"):
+            _delete(app, "worker")
+        assert app.agents.get("worker") is not None and programs["app-server"].poll() is None
+
+        programs["app-server"].kill()
+        programs["app-server"].wait()
+        assert _delete(app, "worker")["destroyed"] and app.agents.get("worker") is None
+    finally:
+        for process in programs.values():
+            process.kill()
+            process.wait()
+
+
+def test_stop_starts_the_service_once_and_the_program_is_gone(terminals):
+    app, service, start = terminals
+    start("worker")
+    service.restart = "lost"
+    service.die()
+    service.program.kill()
+    service.program.wait()
+
+    assert app.handle("agent.stop", {"name": "worker"})["ok"]
+    assert service.starts == 2 and _names(app) == []
 
 
 def test_an_ended_program_beside_a_new_one_still_stops_without_a_start(terminals, monkeypatch):
@@ -156,10 +249,7 @@ def test_delete_starts_the_service_for_a_running_member(terminals):
     start("worker")
     service.die()
 
-    preview = app.handle("agent.destroy.preview", {"name": "worker"}, _trusted_message_origin="ipc")
-    result = app.handle("agent.destroy", {"operationId": preview["operationId"]}, _trusted_message_origin="ipc")
-
-    assert result["destroyed"] and app.agents.get("worker") is None
+    assert _delete(app, "worker")["destroyed"] and app.agents.get("worker") is None
     assert service.starts == 2 and service.methods().count("terminal.kill") == 1
 
 
