@@ -43,6 +43,7 @@ from .enumeration import (
     _wire_af_unix,
 )
 from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
+from tests.support.providers.codex_login import codex_login as codex_login
 
 _NEUTRAL_HARNESS_CODES = frozenset(
     {"HARNESS_CREDENTIAL_MISSING", "HARNESS_LAUNCH_UNTRUSTED"}
@@ -225,7 +226,7 @@ def test_member_refuses_duplicate_then_hands_over_after_stop(
 
 
 def test_only_one_connector_runs_for_an_agent_across_harness_changes(
-    app, pinned_binary, lifecycle_host, tmp_path,
+    app, pinned_binary, lifecycle_host, tmp_path, codex_login,
 ):
     """S9 layer F3 (2026-12-09) deleted ``DesiredState.interactive_sessions``.
 

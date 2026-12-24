@@ -19,6 +19,7 @@ from mobe.core.app.application.wiring.delivery_hooks import python_worker_delive
 import pytest
 
 from .enumeration import _wire_af_unix
+from tests.support.providers.codex_login import codex_login as codex_login
 
 
 @pytest.mark.parametrize(("error", "expected"), [
@@ -97,7 +98,7 @@ def test_interactive_codex_admission_through_agent_start(app, pinned_binary, tmp
 ])
 @pytest.mark.parametrize("legacy_row", [False, True], ids=["fresh", "legacy-no-command"])
 def test_start_persists_launch_selection(
-    app, lifecycle_host, tmp_path, monkeypatch, harness, effort, expected_args, legacy_row,
+    app, lifecycle_host, tmp_path, monkeypatch, harness, effort, expected_args, legacy_row, codex_login,
 ):
     import shutil
 

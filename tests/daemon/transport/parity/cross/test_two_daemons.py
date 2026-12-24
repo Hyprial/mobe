@@ -41,6 +41,7 @@ from contract.e2e._daemon_runner import IsolatedDaemon, mobe_executable
 from contract.e2e._fake_codex_member import (
     MEMBER_START_TIMEOUT,
     install_fake_codex,
+    login_arguments,
     minted_session,
     start_arguments,
 )
@@ -110,6 +111,7 @@ def _prepare(daemons: Daemons) -> Daemons:
     left, right = daemons.left, daemons.right
     daemons.sender = _create(left, DRIVER, daemons.personalities["left"])
     daemons.member = _create(right, MEMBER, daemons.personalities["right"])
+    right.command(*login_arguments(MEMBER, right.root))
     workspace = right.root / "workspace"
     workspace.mkdir(parents=True, exist_ok=True)
     started = right.command(*start_arguments(MEMBER, workspace), timeout=MEMBER_START_TIMEOUT)

@@ -38,6 +38,7 @@ from tests.integration.transfer.lifecycle.daemon_support import _application, _S
 from tests.support.identity.tool_profile import TEST_TOOL_PROFILE
 from tests.support.runtime._owned_applications import close_application
 from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
+from tests.support.providers.codex_login import codex_login as codex_login
 
 NODE = "server"
 CWD = "/work"
@@ -169,7 +170,7 @@ def test_the_pre_check_reads_pi_agent_dir_like_pi_does(
 
 @pytest.mark.parametrize("harness", ["claude", "codex", "pi"])
 def test_p2_resume_reads_the_authorized_session_root_not_host_home(
-    make_app, home: Path, tmp_path: Path, harness: str
+    make_app, home: Path, tmp_path: Path, harness: str, codex_login
 ) -> None:
     config = tmp_path / f"{harness}-config"
     config.mkdir()

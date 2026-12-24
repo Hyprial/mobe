@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from _daemon_runner import E2E_TEST_ISSUER, E2E_TEST_OWNER, paired_user_id
-from _fake_codex_member import MEMBER_START_TIMEOUT, install_fake_codex, minted_session, start_arguments
+from _fake_codex_member import MEMBER_START_TIMEOUT, install_fake_codex, login_arguments, minted_session, start_arguments
 from feishu.evidence import ContractBlocked, ContractFailure, safe_cli_error
 from mobe.identity import OIDC_IDENTITY_MODE, HomeBinding, write_settings_identity
 from mobe.kernel import canonical_user_uri
@@ -179,6 +179,7 @@ def prepare_outbound_daemon(
     actor = agent.get("uri") if isinstance(agent, dict) else None
     if not isinstance(actor, str) or not actor:
         raise ContractFailure("outbound sender create returned no agent uri")
+    _ports.mobe_cli(executable, environment, *login_arguments(_ports.OUTBOUND_SENDER, daemon_root))
     started = _ports.mobe_cli(
         executable,
         environment,

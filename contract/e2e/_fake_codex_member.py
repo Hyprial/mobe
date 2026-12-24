@@ -8,6 +8,8 @@
 #   under the minted pair is what reads, replies and acknowledges.
 # - The pair is read from a recording wrapper the daemon launches as
 #   ``codex``; nothing reads the daemon's private session store.
+# - A start is refused without a native Codex login, so each created agent logs
+#   in with the public command from a synthetic file under the daemon root.
 """A daemon-started fake Codex member whose minted session a runner can act under."""
 
 from __future__ import annotations
@@ -64,7 +66,17 @@ def install_fake_codex(
     config.parent.mkdir(parents=True)
     config.write_text('cli_auth_credentials_store = "ephemeral"\nmodel = "fixture"\n')
     config.chmod(0o600)
+    credential = root / "codex-auth.json"
+    credential.write_text('{"OPENAI_API_KEY": "synthetic"}\n')
+    credential.chmod(0o600)
     return personality
+
+
+def login_arguments(name: str, root: Path) -> tuple[str, ...]:
+    """The public CLI login of one created agent with the synthetic credential."""
+
+    return ("agent", "provider", "login", "codex", "--actor", name,
+            "--source", str(root / "codex-auth.json"), "--json")
 
 
 def start_arguments(name: str, cwd: Path) -> tuple[str, ...]:
@@ -95,6 +107,7 @@ __all__ = [
     "FAKE_CODEX",
     "MEMBER_START_TIMEOUT",
     "install_fake_codex",
+    "login_arguments",
     "minted_session",
     "start_arguments",
 ]

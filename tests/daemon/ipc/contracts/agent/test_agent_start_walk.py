@@ -19,6 +19,7 @@ import tempfile
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.core.edge.api.request_catalog.agent import lifecycle as lifecycle_catalog
 from mobe.kernel import HarnessLaunchSpec, ipc_errors, PortAdmission
+from tests.support.providers.codex_login import codex_login as codex_login
 
 
 class _Unused:
@@ -375,7 +376,7 @@ def test_agent_start_over_af_unix_is_accepted_with_evidence(app) -> None:
 
 
 def test_agent_start_pins_the_harness_binary_into_the_launch(
-    app, monkeypatch
+    app, monkeypatch, codex_login
 ) -> None:
     import shutil as shutil_module
 
