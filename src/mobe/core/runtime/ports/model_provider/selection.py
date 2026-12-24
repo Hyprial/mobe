@@ -307,7 +307,7 @@ _DEEPSEEK_WITHOUT_KEY = (
 class TerminalProviderUnsupported(ModelProviderError):
     """A terminal program would ignore the chosen provider; a retry cannot change that."""
 
-    code = "INTERACTIVE_PROVIDER_UNSUPPORTED"
+    code = ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED
     permanent_start_failure = True
 
 
