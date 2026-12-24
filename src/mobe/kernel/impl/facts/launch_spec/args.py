@@ -9,7 +9,8 @@ Decision record (hc-only step 2, #2463, 2026-12-24):
   None, is off: the result is exactly what the stored arguments give.  No caller
   passes it yet.
 - ``ask`` keeps the questions, ``no-ask-any`` runs every tool, ``no-ask-listed``
-  runs only the member's listed tools and refuses the rest.
+  runs only the member's listed tools, and reading files in its folder, and
+  refuses the rest.
   ``_PERMISSION_ARGS`` is the only table that turns a policy into a flag.
 - The flag is added to the returned argv only.  A stored spelling is judged
   before it, so a typed no-ask flag stays refused and nothing reaches the row.

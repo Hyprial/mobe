@@ -8,6 +8,11 @@ Decision record (hc-only step 2, #2463, 2026-12-24):
   passes ``no-ask-listed`` when the user changed the allow list or when that is
   unknown, and ``no-ask-any`` otherwise.  The list is not judged here.  Deny
   rules reach the settings file in every mode.
+- ``no-ask-listed`` has to mean "only these tools, and reading files in its
+  folder"; Claude reads there without a rule.  ``--agents`` and ``--add-dir`` are
+  refused with it, because they add tools or folders.  Claude also reads the
+  settings file of the agent's own config directory, so allow rules, further
+  folders or hooks in it, or a file that cannot be read, refuse the launch.
 - The bypass warning is answered in this generation's own settings file.
 - Claude has no trust flag.  Trust is one key in ``.claude.json`` of the config
   directory, which has to lie inside this agent's home; without such a
@@ -65,6 +70,7 @@ _MANAGED_OPTIONS = frozenset({
     "--mcp-config", "--permission-mode", "--plugin-dir", "--setting-sources",
     "--settings", "--strict-mcp-config",
 })
+_BEYOND_THE_LIST = ("--agents", "--add-dir")
 _TRUST_KEY = "hasTrustDialogAccepted"
 _TRUST_NOTES = "mobe-folder-trust.json"
 _FILE_ERRORS = (OSError, RuntimeError, ValueError)
@@ -149,6 +155,37 @@ def _json_object(path: Path) -> dict:
     if not isinstance(value, dict):
         raise ValueError("Claude config file has an unexpected shape")
     return value
+
+
+def _require_only_listed_tools(spec: HarnessLaunchSpec, config: Path) -> None:
+    """Refuse a launch whose options or user settings allow more than the member's list."""
+
+    advice = "or let this member ask."
+    typed = {token.partition("=")[0] for token in spec.args}
+    for option in _BEYOND_THE_LIST:
+        if option in typed:
+            raise ValueError(
+                f"Claude cannot run without asking and with a tool list while {option} is set, because {option} "
+                f"allows more than the list. Remove {option}, {advice}"
+            )
+    path = config / "settings.json"
+    try:
+        settings = _json_object(path)
+        rules = settings.get("permissions", {})
+        if not isinstance(rules, dict):
+            raise ValueError("Claude config file has an unexpected shape")
+    except _FILE_ERRORS as error:
+        raise ValueError(
+            f"Claude cannot run without asking and with a tool list, because {path} cannot be read and may allow "
+            f"more than the list. Make it a readable file with valid JSON, {advice}"
+        ) from error
+    found = [f"permissions.{name}" for name in ("allow", "additionalDirectories") if rules.get(name)]
+    found += ["hooks"] if settings.get("hooks") else []
+    if found:
+        raise ValueError(
+            f"Claude cannot run without asking and with a tool list, because {path} has {' and '.join(found)}, "
+            f"which allow more than the list. Remove them there, {advice}"
+        )
 
 
 def _trust_root(workspace: Path) -> Path:
@@ -304,6 +341,8 @@ def prepare_claude_terminal(
     if permissions is not None:
         trust = _own_config_directory(config_dir, agent_home), _trust_ahead(
             cwd, agent_home, permissions=permissions, mobe_workspace=mobe_workspace)
+        if permissions == "no-ask-listed":
+            _require_only_listed_tools(spec, trust[0])
     configs = tuple(str(_absolute(path)) for path in plugin_mcp_configs)
     plugins = tuple(arg for path in plugin_dirs for arg in ("--plugin-dir", str(_absolute(path))))
     state_env = child_state_environment(mobe_home, state_dir)

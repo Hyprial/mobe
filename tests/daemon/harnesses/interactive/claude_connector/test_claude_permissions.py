@@ -113,6 +113,39 @@ def test_a_typed_flag_stays_refused_under_every_policy(tmp_path, member, permiss
         prepare(tmp_path, args=args, permissions=permissions, **member)
 
 
+@pytest.mark.parametrize("args", [
+    ("--agents", "{}"), ("--agents={}",), ("--add-dir", "/tmp"), ("--model", "a", "--add-dir=/tmp"),
+])
+def test_options_that_allow_more_than_the_list_are_refused_with_a_list_only(tmp_path, member, args):
+    with pytest.raises(ValueError, match=r"more than the list\. Remove --a.*or let this member ask"):
+        prepare(tmp_path, args=args, permissions="no-ask-listed", **member)
+    assert not (tmp_path / "state").exists() and not list(member["config_dir"].iterdir())
+    for permissions in ("no-ask-any", "ask", None):
+        assert args[-1] in prepare(tmp_path, args=args, permissions=permissions, **member).argv
+
+
+@pytest.mark.parametrize("settings,named", [
+    ({"permissions": {"allow": ["Bash"]}}, r"permissions\.allow"),
+    ({"permissions": {"additionalDirectories": ["/"]}}, r"permissions\.additionalDirectories"),
+    ({"hooks": {"Stop": []}}, "hooks"),
+    ({"permissions": []}, "cannot be read"), ("[]", "cannot be read"), ("not json", "cannot be read"),
+    ("folder", "cannot be read"), ("link", "cannot be read"),
+])
+def test_user_settings_that_allow_more_than_the_list_are_refused_with_a_list_only(tmp_path, member, settings, named):
+    path = member["config_dir"] / "settings.json"
+    damage(path, settings if isinstance(settings, str) else json.dumps(settings))
+    with pytest.raises(ValueError, match=rf"settings\.json.* {named}.*or let this member ask"):
+        prepare(tmp_path, permissions="no-ask-listed", **member)
+    for permissions in ("no-ask-any", "ask", None):
+        assert prepare(tmp_path, permissions=permissions, **member)
+
+
+def test_the_settings_mobe_writes_there_do_not_stop_a_list(tmp_path, member):
+    settings = {"model": "demo", "env": {"A": "b"}, "permissions": {"allow": [], "deny": ["Edit"]}, "hooks": {}}
+    (member["config_dir"] / "settings.json").write_text(json.dumps(settings))
+    assert prepare(tmp_path, permissions="no-ask-listed", **member)
+
+
 def trusted(member):
     path = member["config_dir"] / ".claude.json"
     projects = json.loads(path.read_bytes()).get("projects", {}) if path.exists() else {}

@@ -37,6 +37,9 @@ What a member may use once "do not ask" is on (hc-only step 2, #2463, t1rd
 - ``member_tools`` is the only place that decides this.  The command and the GUI
   show its answer before the user turns "do not ask" on, and the launch uses the
   ``permissions``, ``allow`` and ``deny`` of the same answer.
+- With a list, a member may use "only these tools, and reading files in its
+  folder".  Claude reads files there without a rule, so the text the user
+  confirms has to say both.  A deny rule still stops such a read.
 - A list counts as the user's own when it differs from every default list mobe
   has shipped.  Nothing stored says who wrote a list, and comparing with today's
   default alone would turn every older default into a limit.
