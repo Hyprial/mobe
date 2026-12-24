@@ -401,10 +401,11 @@ def _close_marked(
     be read, since it may be the marker of a deletion.
     """
 
-    deleted = False
-    with suppress(MailboxStoreError):
-        deleted = _marked_by_deletion(home, mailbox_id)
-    if ports.still_named is None or deleted or not _is_public(ports, mailbox_id):
+    unchecked = ports.still_named is None
+    if not unchecked:
+        with suppress(MailboxStoreError):
+            unchecked = _marked_by_deletion(home, mailbox_id)
+    if unchecked or not _is_public(ports, mailbox_id):
         return _close_remote(ports, mailbox_id) if running() else None
     failure = None
     try:
