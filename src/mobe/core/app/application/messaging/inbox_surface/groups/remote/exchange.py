@@ -402,11 +402,6 @@ class SharedLog(GroupLog):
     def groups(self):
         return tuple(sorted(set(super().groups()) | set(self.exchange.current())))
 
-    def is_removed(self, group_id):
-        from . import removal
-
-        return removal.is_removed(self.exchange.app, group_id)
-
     def read_status(self, group_id):
         read = super().read_status(group_id)
         remote = self.exchange.current().get(group_id)

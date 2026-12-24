@@ -29,7 +29,6 @@ from mobe.kernel import canonical_user_uri
 
 from ..requests import EVENT_MEMBER_REMOVED
 from . import seats
-from .authority import _store
 
 FUTURE_MS = 60_000
 NO_FACT = (0, None)
@@ -55,12 +54,14 @@ def _row(app, cid):
 
 def _write(app, cid, source, fact):
     try:
-        with _store(app) as db:
+        with closing(sqlite3.connect(app.state_dir / "group-admission.sqlite3", timeout=2, isolation_level=None)) as db:
+            db.execute("BEGIN IMMEDIATE")
             db.execute("""CREATE TABLE IF NOT EXISTS own_membership (
                 cid TEXT PRIMARY KEY, authority TEXT NOT NULL, scope TEXT NOT NULL, device TEXT NOT NULL,
                 stamp INTEGER NOT NULL, entry TEXT
             )""")
             db.execute("INSERT OR REPLACE INTO own_membership VALUES (?,?,?,?,?,?)", (cid, *source, *fact))
+            db.execute("COMMIT")
     except sqlite3.Error as error:
         raise RecordUnavailable("group-membership-store") from error
 

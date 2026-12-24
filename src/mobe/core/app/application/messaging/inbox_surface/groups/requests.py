@@ -184,13 +184,15 @@ def _removal_reason(app: Any, read: GroupRead, viewer: str | None) -> str | None
 def _viewer_read(app: Any, log: GroupLog, cid: str, viewer: str | None, *, complete: bool = False):
     """Read a group; a removed account is told so when its copy is already gone."""
 
+    from .remote.removal import is_removed
+
     try:
         return _existing_read(log, cid, complete=complete)
     except DaemonRequestError as error:
         if error.code != ipc_errors.CONVERSATION_NOT_FOUND or viewer != owner_member_id(app):
             raise
         try:
-            marked = getattr(log, "is_removed", lambda _cid: False)(cid)
+            marked = is_removed(app, cid)
         except RecordUnavailable:
             raise _unavailable() from None
         if not marked:
