@@ -55,7 +55,10 @@ wrapped here.
 
 2026-12-25 (#2464): an ended member starts with the model of its own row when
 the request and the Agent's saved model configuration name none, as it already
-did with its folder, command and arguments.  The harness alone decides how a
+did with its folder, command and arguments.  A Pi folder that was not to be
+approved (``--no-approve``) stays so when the daemon starts the member by itself:
+at a restore, and when a message arrives (``automatic``, no request field).  A
+start by the user without arguments approves the folder again.  The harness alone decides how a
 member runs: Jev is a worker inside the daemon, every other one gets a terminal.
 """
 
@@ -111,7 +114,7 @@ class _AgentStartMixin:
 
         return start_viewer(self, params, terminal_ref, tty_fd, peer_pid)
 
-    def start_agent(self, params) -> Any:
+    def start_agent(self, params, *, automatic: bool = False) -> Any:
         confirm_deadline = time.monotonic() + LIFECYCLE_WAIT_MARGIN_SECONDS
         plain_name = _required_string(params.get("name"), "name")
         agent = self.agents.get(plain_name)
@@ -119,10 +122,10 @@ class _AgentStartMixin:
         requested_member = _optional_string_param(params.get("member"), "member")
         with member_start_gate(self, requested_member or name):
             return self._start_agent_member(
-                params, name, requested_member, confirm_deadline=confirm_deadline
+                params, name, requested_member, confirm_deadline=confirm_deadline, automatic=automatic
             )
 
-    def _start_agent_member(self, params, name, requested_member, *, confirm_deadline=None):
+    def _start_agent_member(self, params, name, requested_member, *, confirm_deadline=None, automatic=False):
         agent = self.agents.get(name)
         requested_harness = _optional_string_param(params.get("harness"), "harness")
         requested_provider = _optional_string_param(params.get("provider"), "provider")
@@ -269,6 +272,8 @@ class _AgentStartMixin:
         if binding is None and requested_model is not None:
             create_params["model"] = requested_model
         inherited = retained.args if retained is not None else ()
+        if harness == "pi" and not automatic:
+            inherited = tuple(arg for arg in inherited if arg != "--no-approve")
         args = list(params.get("args", inherited))
         if exclude_stored_pi_approval and ("args" not in params or requested_cwd is None):
             args = [arg for arg in args if arg != "--approve"]
