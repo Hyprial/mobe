@@ -2,8 +2,8 @@
 # - The files are searched for the raw bytes of the old text.  Every case that
 #   ends in "not found" first finds the text, or it would prove nothing.
 # - The nodes use the real file store; synchronisation is the in-process
-#   ``Cluster``, whose pull applies the tree before the content and whose
-#   deliver keeps the order of publication, so both orders are covered.
+#   ``Cluster``.  The two orders of arrival are applied frame by frame: the
+#   deletion last, as published, and the ``{}`` content last.
 """A deleted document is compacted, so its overwritten text leaves the disk."""
 
 from __future__ import annotations
@@ -18,7 +18,10 @@ import pytest
 from mobe.core.app.actor_custody import ActorHostCustody
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator import LocalOrgFs
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator import commit as commit_module
+from mobe.core.edge.adapters.storage.replicated_spaces.membership import Accepted
 from mobe.core.edge.adapters.storage.replicated_spaces.state import FileStateStore
+from mobe.core.edge.adapters.storage.replicated_spaces.state.fileops import FileOps
+from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import document_paths
 from tests.daemon.orgfs.coordinator.support import OWNER, Cluster, MemoryBlobs, doc_id_of
 from tests.support.actor_hosts import module_actor_host_registry
 
@@ -118,23 +121,27 @@ def failing_compact(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(FileStateStore, "compact", compact)
 
 
-@pytest.mark.parametrize("order", ["published", "tree-first"])
-def test_a_withdrawn_document_leaves_no_old_text_on_either_side(disk: Disk, order: str) -> None:
+@pytest.mark.parametrize("last", ["deletion", "content"])
+def test_a_withdrawn_document_leaves_no_old_text_on_either_side(disk: Disk, last: str) -> None:
     a, b, space_id, cluster = disk.pair()
+    doc_id = doc_id_of(a.fs, space_id, PATH)
     withdraw(a, space_id)
     assert not a.on_disk(space_id)
-    assert b.on_disk(space_id)
+    frames = cluster.take()
+    assert [frame[1] for frame in frames] == ["tree", doc_id, "tree"]
+    if last == "content":
+        frames = [frames[0], frames[2], frames[1]]
 
-    if order == "published":
-        cluster.deliver()
-    else:
-        cluster.settle()
+    for sender, target, update, vector in frames:
+        assert b.on_disk(space_id)
+        outcome = cluster.host(b).apply_remote(target, update, vector, sender)  # type: ignore[arg-type]
+        assert isinstance(outcome, Accepted)
 
     assert not b.on_disk(space_id)
     assert trashed_text(b, space_id) == "{}"
 
 
-def test_a_member_that_edited_offline_is_cleaned_too(disk: Disk) -> None:
+def test_a_member_that_edited_offline_is_cleaned_and_keeps_merging(disk: Disk) -> None:
     a, b, space_id, cluster = disk.pair()
     withdraw(a, space_id)
     b.fs.write_text(space_id, PATH, "offline edit")
@@ -144,7 +151,18 @@ def test_a_member_that_edited_offline_is_cleaned_too(disk: Disk) -> None:
 
     assert not a.on_disk(space_id)
     assert not b.on_disk(space_id)
-    assert trashed_text(a, space_id) != "{}"
+    merged = trashed_text(a, space_id)
+    assert merged not in ("", "{}")
+    cluster.settle()
+    assert b.fs.read_text(space_id, PATH)[0] == merged
+
+    a, b = disk.reopen(a, space_id), disk.reopen(b, space_id)
+    cluster = Cluster(space_id, [a, b])  # type: ignore[list-item]
+    assert [node.fs.read_text(space_id, PATH)[0] for node in (a, b)] == [merged, merged]
+    a.fs.write_text(space_id, PATH, f"<A>{merged}")
+    b.fs.write_text(space_id, PATH, f"{merged}<B>")
+    cluster.settle()
+    assert [node.fs.read_text(space_id, PATH)[0] for node in (a, b)] == [f"<A>{merged}<B>"] * 2
 
 
 def test_an_interrupted_compaction_is_made_up_when_the_space_opens(
@@ -166,19 +184,82 @@ def test_an_interrupted_compaction_is_made_up_when_the_space_opens(
     assert trashed_text(a, space_id) == "{}"
 
 
-def test_a_large_removal_is_finished_by_later_openings(disk: Disk, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(commit_module, "DELETED_COMPACTIONS", 2)
+def test_a_stop_between_the_new_state_and_the_truncation_loses_nothing(
+    disk: Disk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a = disk.node("a")
+    space_id = a.fs.create_space("team").space_id
+    a.fs.write_text(space_id, PATH, OLD)
+    a.fs.write_text(space_id, PATH, "last text")
+    doc_id = doc_id_of(a.fs, space_id, PATH)
+    stopped: list[str] = []
+
+    def before(_ops: FileOps, step: str) -> None:
+        if step == "delta.compact-truncate":
+            stopped.append(step)
+            raise OSError("injected")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(FileOps, "before", before)
+        a.fs.remove(space_id, PATH)
+    state, _delta = document_paths(a.root / space_id, doc_id)
+    assert stopped and state.exists()
+    assert a.with_records(space_id, [doc_id]) == 1 and a.on_disk(space_id)
+
+    a = disk.reopen(a, space_id)
+
+    assert not a.on_disk(space_id)
+    assert trashed_text(a, space_id) == "last text"
+
+
+def test_a_failed_document_is_tried_once_per_commit(disk: Disk, monkeypatch: pytest.MonkeyPatch) -> None:
+    a, b, space_id, cluster = disk.pair()
+    doc_id = doc_id_of(a.fs, space_id, PATH)
+    withdraw(a, space_id)
+    _write, content, deletion = cluster.take()
+    cluster.host(b).apply_remote(*deletion[1:], deletion[0])  # type: ignore[arg-type]
+    tried: list[str] = []
+
+    def compact(_store: Any, target: str, _state: bytes | None = None) -> None:
+        tried.append(target)
+        raise OSError("injected")
+
+    monkeypatch.setattr(FileStateStore, "needs_compaction", lambda _store, target: target == doc_id)
+    monkeypatch.setattr(FileStateStore, "compact", compact)
+
+    cluster.host(b).apply_remote(*content[1:], content[0])  # type: ignore[arg-type]
+
+    assert tried == [doc_id]
+
+
+def removed_folder(disk: Disk, count: int) -> tuple[DiskNode, str, list[str]]:
     a = disk.node("a")
     space_id = a.fs.create_space("team").space_id
     a.fs.mkdir(space_id, "dir")
     doc_ids = []
-    for index in range(5):
+    for index in range(count):
         a.fs.write_text(space_id, f"dir/{index}", OLD)
         doc_ids.append(doc_id_of(a.fs, space_id, f"dir/{index}"))
     a.fs.write_text(space_id, "kept", OLD)
-    kept = doc_id_of(a.fs, space_id, "kept")
-
     a.fs.remove(space_id, "dir")
+    return a, space_id, doc_ids
+
+
+def test_a_used_up_time_budget_still_makes_progress(disk: Disk, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(commit_module, "DELETED_COMPACTION_SECONDS", 0.0)
+    a, space_id, doc_ids = removed_folder(disk, 3)
+    left = [a.with_records(space_id, doc_ids)]
+    for _ in range(2):
+        a = disk.reopen(a, space_id)
+        left.append(a.with_records(space_id, doc_ids))
+    assert left == [2, 1, 0]
+
+
+def test_a_large_removal_is_finished_by_later_openings(disk: Disk, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(commit_module, "DELETED_COMPACTIONS", 2)
+    monkeypatch.setattr(commit_module, "DELETED_COMPACTION_SECONDS", 60.0)
+    a, space_id, doc_ids = removed_folder(disk, 5)
+    kept = doc_id_of(a.fs, space_id, "kept")
     left = [a.with_records(space_id, doc_ids)]
     for _ in range(3):
         a = disk.reopen(a, space_id)

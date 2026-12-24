@@ -88,14 +88,17 @@
 # - ``DocRegistry.deleted_docs`` collects candidates from written rows, remote
 #   tree changes and the opening of a space.  Each is checked again when its
 #   turn comes, so a restored document or a failed command costs nothing.
-# - At most ``DELETED_COMPACTIONS`` are tried per commit or opening, failed ones
-#   included; what is left has records and is found again at the next opening.
+# - The space lock is held meanwhile, so a commit or opening stops after
+#   ``DELETED_COMPACTIONS`` tries or ``DELETED_COMPACTION_SECONDS``, failed ones
+#   included, but tries at least one.  What is left has records and is found
+#   again at the next opening.  A document that failed is not tried twice.
 """Local commit path of the state host (design §2.5, §3.3)."""
 
 from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+import time
 from typing import Any, Callable, Iterable, Mapping
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import NodeInfo, OrgFsError
@@ -127,6 +130,7 @@ from pycrdt import merge_updates
 
 
 DELETED_COMPACTIONS = 100
+DELETED_COMPACTION_SECONDS = 0.25
 
 
 @dataclass(frozen=True, slots=True)
@@ -665,15 +669,18 @@ class StateCommit:
     def _maybe_compact(self, space: _Space, registry: DocRegistry, doc_ids: list[str]) -> None:
         candidates, registry.deleted_docs = registry.deleted_docs, {}
         for doc_id in doc_ids:
-            self._compact_when(registry, doc_id, registry.store.needs_compaction)
-        left = DELETED_COMPACTIONS
-        candidates.update((doc_id, None) for doc_id in doc_ids if doc_kind(doc_id) == "content")
+            if self._compact_when(registry, doc_id, registry.store.needs_compaction):
+                candidates.pop(doc_id, None)
+            elif doc_kind(doc_id) == "content":
+                candidates[doc_id] = None
+        tried = 0
+        deadline = time.monotonic() + DELETED_COMPACTION_SECONDS
         for doc_id in candidates:
-            if not left:
+            if tried >= DELETED_COMPACTIONS or (tried and time.monotonic() >= deadline):
                 break
             node = self._doc_node(space, doc_id)
             if node is not None and node.deleted:
-                left -= self._compact_when(registry, doc_id, registry.store.has_records)
+                tried += self._compact_when(registry, doc_id, registry.store.has_records)
 
     def _compact_when(self, registry: DocRegistry, doc_id: str, due: Callable[[str], bool]) -> bool:
         """Compact ``doc_id`` if ``due``; whether it was tried, successfully or not."""
