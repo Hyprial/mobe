@@ -11,6 +11,7 @@ from __future__ import annotations
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from uuid import uuid4
 
 import pytest
@@ -114,6 +115,22 @@ def test_stop_starts_the_service_once_and_asks_again(terminals, program):
     assert service.starts == 2 and _names(app) == []
     ended = 1 if program == "keeps" else 0
     assert service.methods().count("terminal.kill") == service.methods().count("terminal.rm") == ended
+
+
+def test_an_ended_program_beside_a_new_one_still_stops_without_a_start(terminals, monkeypatch):
+    app, service, start = terminals
+    start("worker")
+    server = service.servers[-1]
+    (old,) = server._terminals.values()
+    server._terminals["newer"] = replace(old, address="newer", labels={**old.labels, "mobe.launch_id": uuid4().hex})
+    old.state = "finished"
+    calls = []
+    monkeypatch.setattr(app._member_terminal_supervisor, "ensure_running", lambda: calls.append("ensure"))
+
+    assert app.handle("agent.stop", {"name": "worker"})["ok"]
+
+    assert not calls and service.starts == 1 and _names(app) == []
+    assert "terminal.kill" not in service.methods()
 
 
 def test_stop_is_refused_while_the_service_cannot_start_and_works_later(terminals):
