@@ -34,6 +34,7 @@ STATUS_BY_CODE: Mapping[str, int] = {
     ipc_errors.STRICT_RESUME_FAILED: 409,
     ipc_errors.RESUME_AGENT_RESTORE_FAILED: 409,
     ipc_errors.AGENT_NOT_FOUND: 404,
+    ipc_errors.TARGET_NOT_FOUND: 404,
     ipc_errors.AGENT_NOT_ON_THIS_DEVICE: 409,
     "AGENT_ALREADY_RUNNING": 409,
     ipc_errors.MODEL_AUTH_UNAVAILABLE: 403,
