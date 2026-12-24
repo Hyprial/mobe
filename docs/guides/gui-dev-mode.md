@@ -30,6 +30,11 @@ second HTTP server between the host and the daemon. The explicit `contract-mock`
 driver serves the synthetic Contract Mock instead, as a separate Node child, and
 needs no daemon.
 
+The page and the session host must come from the same commit. A released package
+always ships them together; during development, a page built from one commit and a
+host running another is not supported. After switching commits, rebuild the page
+and restart `mobe gui`.
+
 For UI design, component usage, state/credential rules and handoff expectations,
 start with the [GUI design and development standard](../../gui/docs/ui-development-standard.zh-CN.md),
 the [component catalog](../../gui/docs/component-catalog.zh-CN.md) and the
