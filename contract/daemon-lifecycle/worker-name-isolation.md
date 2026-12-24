@@ -56,7 +56,9 @@ These are log events, not HookBus subscriptions or new delivery wire frames.
 | `harness.dispatch.agent_timeout` | warn | `agent`, `durationMs`, `code: DISPATCH_AGENT_TIMEOUT` | Once per timed-out dispatch operation; the agent is skipped for that round and its pending row is retried later |
 | `inbox.retry_pump.starved` | warn | `consecutiveYields: 20` | At the twentieth consecutive `STALE_COMMAND` yield; once per streak |
 
-`phase` is `dispatch`, `registration`, or `registration.close`. Existing
+`phase` is `dispatch`, `registration`, `registration.close`, or `origin-claim`.
+`origin-claim` means the worker could not claim an inbox message before
+dispatch; the message stays pending and is retried on a later tick. Existing
 `inbox.retry_pump.yielded` info events continue. Any successful `retry_due`
 call (including an empty result) or a non-stale failure ends the stale streak.
 Timer kicks without a retry attempt neither increment nor reset it. The count

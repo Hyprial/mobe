@@ -23,6 +23,7 @@ from mobe.core.domain.cells.kinds.org.network.directory import (
     leave_request_admitted,
 )
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, write_device_record
 
 from tests.support.tailnet_membership import (
@@ -49,7 +50,7 @@ def _owner_service(owner_fs: Any, home: Path, logs: list[str]) -> OrgNetworkServ
         ),
     )
     sidecar = FakeMembershipSidecar()
-    return OrgNetworkService(
+    return make_org_network_service(
         fs=owner_fs,
         home=home,
         node_id="node-a",
@@ -88,6 +89,7 @@ def test_a_leave_request_reaches_the_owner_and_completes_on_sweep(
     service.create(ORG)
     space_id = next(space.space_id for space in owner.fs.spaces() if space.name == ORG)
     owner.fs.invite(space_id, carol.author, "rw")
+    owner.sync(space_id)
     carol.fs.join(space_id)
     added_at = next(row.added_at for row in carol.fs.members(space_id) if row.user == carol.author)
 

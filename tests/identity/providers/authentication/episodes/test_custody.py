@@ -2,6 +2,8 @@
 
 import threading
 from types import SimpleNamespace
+
+import pytest
 from mobe.core.engine import AdmissionResult
 from mobe.core.edge.adapters.provider.provider_auth.coordinator._base import (
     REASON_PROVIDER_AUTH_INVALID,
@@ -11,11 +13,94 @@ from mobe.core.edge.adapters.provider.provider_auth.helper import HelperOutcome,
 from .support import (
     ACCOUNT_FAILURE,
     _authority,
+    _await_event,
     _fail,
     _mark_provider,
     _status_with_retry_heap_count,
     _wait,
 )
+
+
+@pytest.mark.parametrize("code", ["none", "active", "scheduled"])
+def test_repeated_turn_failure_settles_after_its_last_owner(tmp_path, code):
+    code_entered = threading.Event()
+    finish_helper = threading.Event()
+    finish_notice = threading.Event()
+    calls = []
+
+    def runner(provider, announce, **kwargs):
+        calls.append(provider)
+        if len(calls) == 2:
+            if code != "none":
+                announce(DeviceCodeAnnouncement("TEST", "https://auth.example.test/device", 1, 60))
+            assert finish_helper.wait(10)
+        return HelperOutcome.FAILED
+
+    def notify(_text, *, idempotency_key):
+        if ":code:" in idempotency_key:
+            code_entered.set()
+            if code == "active":
+                assert finish_notice.wait(10)
+            return SimpleNamespace(delivered=False)
+        return SimpleNamespace(delivered=True)
+
+    actor = _authority(tmp_path, runner, notify, notification_retry_seconds=60)
+    try:
+        assert _fail(actor) is AdmissionResult.ACCEPTED
+        _wait(lambda: actor.status()["businessCredits"] == 0, timeout=10)
+        assert _fail(actor) is AdmissionResult.ACCEPTED
+        _wait(lambda: len(calls) == 2, timeout=10)
+        if code != "none":
+            assert code_entered.wait(10)
+        if code == "scheduled":
+            _wait(lambda: actor.status()["retryScheduled"] == 1, timeout=10)
+        finish_helper.set()
+        _wait(lambda: actor.status()["helpers"] == actor.status()["decisionPending"] == 0,
+              timeout=10)
+
+        if code != "none":
+            status = actor.status()
+            assert status["businessCredits"] == status["episodeCredits"] == 1
+            assert status["notificationsPending"] == 1
+            if code == "scheduled":
+                key, = actor._notices
+                actor._schedule_retry("notice", key, delay=0)
+            finish_notice.set()
+            _wait(lambda: actor.status()["notificationsPending"] == 0, timeout=10)
+        status = actor.status()
+        assert status["businessCredits"] == status["episodeCredits"] == 0
+        assert status["retryScheduled"] == 0
+        assert status["notificationsSent"] == 1
+    finally:
+        finish_helper.set()
+        finish_notice.set()
+        if code == "scheduled":
+            with actor._guard:
+                for key in actor._notices:
+                    if ":code:" in key:
+                        actor._schedule_retry("notice", key, delay=0)
+        assert actor.close(10)
+
+
+def test_rejected_turn_helper_returns_the_episode_credit(tmp_path, monkeypatch):
+    denied = threading.Event()
+    actor = _authority(tmp_path, lambda *a, **kw: HelperOutcome.STOPPED)
+
+    def reject(_request):
+        denied.set()
+        return AdmissionResult.OVERLOADED
+
+    monkeypatch.setattr(actor._helpers, "submit", reject)
+    try:
+        assert _fail(actor) is AdmissionResult.ACCEPTED
+        assert denied.wait(10)
+        _wait(lambda: actor.status()["externalDecisions"] == 0, timeout=10)
+        status = actor.status()
+        assert status["helpers"] == status["helperStartsPending"] == 0
+        assert status["businessCredits"] == status["episodeCredits"] == 0
+        assert status["retryScheduled"] == 0
+    finally:
+        assert actor.close(10)
 
 
 def test_capacity_one_helper_ok_supersedes_undelivered_code(tmp_path):
@@ -27,7 +112,7 @@ def test_capacity_one_helper_ok_supersedes_undelivered_code(tmp_path):
         announce(DeviceCodeAnnouncement(
             "STALE", "https://auth.example.test/device", 1, 60
         ))
-        assert code_attempted.wait(1)
+        _await_event(actor, code_attempted, "the device code notice was attempted")
         return HelperOutcome.OK
 
     def notify(_text, *, idempotency_key):
@@ -49,8 +134,8 @@ def test_capacity_one_helper_ok_supersedes_undelivered_code(tmp_path):
     )
     try:
         assert _fail(actor) is AdmissionResult.ACCEPTED
-        assert code_attempted.wait(1)
-        assert recovered.wait(1)
+        _await_event(actor, code_attempted, "the device code notice was attempted")
+        _await_event(actor, recovered, "the recovery notice was delivered")
         _wait(lambda: "kimi-coding" not in actor._core._episodes)
         _wait(lambda: actor.status()["notificationsPending"] == 0)
         code_keys = [key for key in keys if ":code:" in key]
@@ -97,9 +182,9 @@ def test_old_recovery_completion_cannot_release_new_episode_credit(tmp_path):
     )
     try:
         assert _fail(actor, "old") is AdmissionResult.ACCEPTED
-        assert old_notice_entered.wait(1)
+        _await_event(actor, old_notice_entered, "the old recovery notice was attempted")
         assert _fail(actor, "new") is AdmissionResult.ACCEPTED
-        assert new_helper_entered.wait(1)
+        _await_event(actor, new_helper_entered, "the new helper was started")
         refs = {
             ref: token
             for ref, token in actor._episode_credits.items()
@@ -172,8 +257,8 @@ def test_restore_fanout_children_settle_independently(tmp_path):
     _mark_provider(actor, "openai-codex", "gpt")
     try:
         assert actor.resume_after_restore() is AdmissionResult.ACCEPTED
-        assert second_helper_entered.wait(1)
-        assert first_recovered.wait(1)
+        _await_event(actor, second_helper_entered, "the second helper was started")
+        _await_event(actor, first_recovered, "the first recovery notice was delivered")
         _wait(lambda: actor.status()["notificationsSent"] == 1)
         second = actor._core._episodes["openai-codex"]
         assert (second.key, second.episode_id) in actor._episode_credits
@@ -221,8 +306,8 @@ def test_restore_fanout_defers_at_capacity_one_without_losing_child(tmp_path):
     _mark_provider(actor, "openai-codex", "gpt")
     try:
         assert actor.resume_after_restore() is AdmissionResult.ACCEPTED
-        assert first_recovered.wait(1)
-        assert second_helper_entered.wait(1)
+        _await_event(actor, first_recovered, "the first recovery notice was delivered")
+        _await_event(actor, second_helper_entered, "the second helper was started")
         _wait(lambda: len(recovered) == 2)
         # Native notification entry is not its owner-settled receipt.
         _wait(lambda: actor.status()["notificationsSent"] == 2)
@@ -256,7 +341,7 @@ def test_total_custody_is_bounded_and_close_retries_after_saturation(tmp_path):
         notification_retry_seconds=0.01,
     )
     assert _fail(actor, "first") is AdmissionResult.ACCEPTED
-    assert attempted.wait(1)
+    _await_event(actor, attempted, "the first notice was attempted")
     second = actor.handle_turn_failure(
         ACCOUNT_FAILURE,
         harness="pi",
@@ -308,7 +393,7 @@ def test_helper_successor_uses_reserved_credit_before_old_completion_ack(tmp_pat
             f"ROUND-{rounds[-1]}", "https://auth.example.test/device", 1, 60
         ))
         if rounds[-1] == 1:
-            assert first_code_entered.wait(1)
+            _await_event(actor, first_code_entered, "the first device code notice was attempted")
         return HelperOutcome.TIMED_OUT
 
     def notify(_text, *, idempotency_key):
@@ -335,7 +420,7 @@ def test_helper_successor_uses_reserved_credit_before_old_completion_ack(tmp_pat
     )
     try:
         assert _fail(actor) is AdmissionResult.ACCEPTED
-        assert closing.wait(1)
+        _await_event(actor, closing, "the closing notice was delivered")
         _wait(lambda: actor.status()["helpers"] == 0)
         assert rounds == [1, 2, 3]
         assert code_keys and len(code_keys) == len(set(code_keys))

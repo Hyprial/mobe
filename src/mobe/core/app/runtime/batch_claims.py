@@ -319,7 +319,13 @@ class _BridgeBatchClaimsMixin:
                 OriginClaimant.headless(owner_actor),
                 now_ms=self._clock_ms(),
             )
-        except Exception:  # noqa: BLE001 - contention/shutdown defers to next tick
+        except Exception as error:  # noqa: BLE001 - contention/shutdown defers to next tick
+            logged = getattr(self, "_origin_claim_failures_logged", None)
+            if logged is None:
+                logged = self._origin_claim_failures_logged = set()
+            if actor not in logged:
+                logged.add(actor)
+                self._log_actor_failure(actor, "origin-claim", error)
             return False
         if original.message_id not in result.claimed_ids:
             return False

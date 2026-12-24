@@ -57,7 +57,7 @@ def test_identity_http_chain_uses_real_registry_and_host_selector(isolation, tmp
     registration = _registration(tmp_path)
     daemon = _started(isolation, registration)
     try:
-        with running_http(isolation, pythonpath=registration) as http:
+        with running_http(isolation) as http:
             status, _, payload = _post(
                 http,
                 "identity.users.add",
@@ -91,7 +91,7 @@ def test_browser_supplied_confirmed_by_is_refused_before_dispatch(
     registration = _registration(tmp_path)
     daemon = _started(isolation, registration)
     try:
-        with running_http(isolation, pythonpath=registration) as http:
+        with running_http(isolation) as http:
             status, _, payload = _post(
                 http,
                 "identity.users.add",
@@ -124,7 +124,7 @@ def test_wrong_bearer_is_rejected_before_any_dispatch(isolation, tmp_path):
     registration = _registration(tmp_path)
     daemon = _started(isolation, registration)
     try:
-        with running_http(isolation, pythonpath=registration) as http:
+        with running_http(isolation) as http:
             status, _, payload = _post(
                 http,
                 "identity.users.list",

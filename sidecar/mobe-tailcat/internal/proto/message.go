@@ -124,6 +124,7 @@ type Command struct {
 	MailboxSeal      *MailboxSealCommand
 	MailboxOpen      *MailboxOpenCommand
 	DM               *DMCommand
+	OrgRead          *membership.OrgRead
 }
 
 // PeerMapping is one entry of the peers array on state events: the
@@ -226,6 +227,7 @@ var Capabilities = []string{
 	"service-connect-v1", "forwarding-request-id-v1", "peer-slots-v1",
 	"connection-telemetry-v1", "derp-map-v1", "client-key-derivation-v1",
 	"mobile-expose-v1", "mobile-local-v1", "invite-preview-v1",
+	"member-signing-key-v1", "org-read-local-v1",
 }
 
 func Hello(sidecar, tailcat string) Event {
@@ -414,6 +416,12 @@ func ParseCommand(line []byte) (Command, error) {
 		return parseMailboxSeal(line, raw)
 	case "mailbox-open":
 		return parseMailboxOpen(line, raw)
+	case "org-roster-evidence":
+		return parseOrgRead(Command{Op: "org-roster-evidence"}, line, raw)
+	case "org-roster-seal":
+		return parseOrgRead(Command{Op: "org-roster-seal"}, line, raw)
+	case "org-roster-open":
+		return parseOrgRead(Command{Op: "org-roster-open"}, line, raw)
 	case "dm-seal", "dm-open":
 		return parseDM(op, raw)
 	case "unexpose":

@@ -893,39 +893,37 @@ class PacGraphAuthority:
                         self._late_results.popitem(last=False)
 
     def _scan_deliveries(self) -> tuple[_Delivery, ...]:
+        """Select up to 128 pending legacy deliveries, filtering in SQL before LIMIT."""
         if not self.database.exists():
             return ()
         store = PacGraphStore(self.database, read_only=True)
         try:
             rows = store._db.execute(
-                "SELECT n.*, e.graph_id FROM notifications n "
+                "SELECT g.graph_id, n.event_id, n.edge, n.kind, "
+                "n.recipient, n.text, n.sender "
+                "FROM notifications n "
                 "LEFT JOIN flag_events e ON e.event_id=n.event_id "
+                "JOIN graphs g ON g.graph_id=CASE "
+                "WHEN e.graph_id IS NOT NULL THEN e.graph_id "
+                "WHEN typeof(n.plan_json)='text' "
+                "AND json_valid(n.plan_json) "
+                "AND json_type(n.plan_json,'$.graphId')='text' "
+                "THEN json_extract(n.plan_json,'$.graphId') "
+                "END "
                 "WHERE n.message_id IS NULL AND n.failed_at IS NULL "
+                "AND (g.closed_at IS NULL OR n.kind='actor_alert') "
+                "AND NOT EXISTS ("
+                "SELECT 1 FROM workflow_graphs wg WHERE wg.graph_id=g.graph_id"
+                ") "
                 "ORDER BY n.at,n.event_id,n.edge LIMIT 128"
             ).fetchall()
-            deliveries: list[_Delivery] = []
-            for row in rows:
-                graph_id = row["graph_id"]
-                if graph_id is None:
-                    plan = json.loads(row["plan_json"]) if row["plan_json"] else None
-                    graph_id = plan.get("graphId") if isinstance(plan, dict) else None
-                if not isinstance(graph_id, str):
-                    continue
-                # Workflow requests have their own sender, deadline and
-                # remote-offer protocol.  This legacy graph delivery lane
-                # must never claim or send those shared-table rows.
-                if store._db.execute(
-                    "SELECT 1 FROM workflow_graphs WHERE graph_id=?", (graph_id,)
-                ).fetchone() is not None:
-                    continue
-                graph = store.graph(graph_id)
-                if graph is None or (graph["closed_at"] is not None and row["kind"] != "actor_alert"):
-                    continue
-                deliveries.append(_Delivery(
-                    graph_id, row["event_id"], row["edge"], row["kind"],
+            return tuple(
+                _Delivery(
+                    row["graph_id"], row["event_id"], row["edge"], row["kind"],
                     row["recipient"], row["text"], row["sender"],
-                ))
-            return tuple(deliveries)
+                )
+                for row in rows
+            )
         finally:
             store.close()
 

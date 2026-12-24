@@ -10,7 +10,10 @@
 
 from __future__ import annotations
 
+import pytest
+
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
+from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 from mobe.identity import DIRECTORY_DIR, DirectoryDevice
 
 from .support import Peer, Peers, eventually, holds, text
@@ -50,6 +53,7 @@ def test_a_removed_members_node_fails_the_node_gate_and_its_writes_never_land(pe
     OrgFsDirectoryStore(owner.fs).ensure_org_directory_roots(ORG)
     for member in (alice, bob):
         owner.fs.invite(space_id, member.author, "rw")
+    owner.sync(space_id)
     for member in (alice, bob):
         assert member.fs.join(space_id).name == ORG
     for peer, bare in ((owner, "owner@example"), (alice, "alice@example"), (bob, "bob@example")):
@@ -86,3 +90,51 @@ def test_a_removed_members_node_fails_the_node_gate_and_its_writes_never_land(pe
 
 def _assert_equal(actual: object, expected: object) -> None:
     assert actual == expected
+
+
+@pytest.mark.parametrize("removed", ["nothing", "member"])
+def test_deleting_a_join_marker_does_not_bypass_the_node_gate(peers: Peers, removed: str) -> None:
+    owner = peers.add("node-owner", "user:owner@example")
+    bob = peers.add("node-bob", "user:bob@example")
+    space_id = owner.fs.create_space(ORG).space_id
+    OrgFsDirectoryStore(owner.fs).ensure_org_directory_roots(ORG)
+    owner.fs.invite(space_id, bob.author, "rw")
+    bob.fs.join(space_id)
+    for peer, bare in ((owner, "owner@example"), (bob, "bob@example")):
+        OrgFsDirectoryStore(peer.fs).put_device(ORG, _device(bare, peer.node_id))
+    expected = {"node-owner.json", "node-bob.json"}
+    for peer in (owner, bob):
+        eventually(lambda peer=peer: _assert_equal(_devices(peer, space_id), expected))
+    peers.device_owners.clear()
+
+    peers.disconnect(bob)
+    bob.fs.write_text(space_id, "bob.md", "from bob")
+    bob.close()
+    marker = bob.spaces_root / space_id / "join.pending"
+    marker.write_text("{}")
+    if removed == "member":
+        owner.fs.remove_member(space_id, bob.author)
+    bob.open()
+    with pytest.raises(OrgFsError) as refused:
+        bob.fs.space_meta(space_id)
+    assert refused.value.details["reason"] == "kept-join-incomplete"
+    bob.close()
+    marker.unlink()
+    bob.open()
+    assert text(bob.fs, space_id, "bob.md") == "from bob"
+    update = bob.fs.sync_host(space_id).read_update("tree", b"\x00")
+    assert update is not None
+    rejected = owner.runtime.status(space_id).rejected_updates
+    peers.reconnect(bob)
+    bob.sync(space_id).publish("tree", update[0], update[1])
+
+    if removed == "nothing":
+        def arrived() -> None:
+            peers.pull_all(space_id)
+            assert text(owner.fs, space_id, "bob.md") == "from bob"
+        eventually(arrived)
+        return
+    assert not _gate(owner, space_id, "node-bob")
+    eventually(lambda: _assert_equal(owner.runtime.status(space_id).rejected_updates > rejected, True))
+    peers.pull_all(space_id)
+    holds(lambda: _assert_equal("bob.md" in {node.name for node in owner.fs.listdir(space_id, "")}, False), duration=1.0)

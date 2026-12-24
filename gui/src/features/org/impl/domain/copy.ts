@@ -89,6 +89,9 @@ export const ORG_COPY = {
   inviteSecretHint: '链接一小时内有效，只能使用一次。请私发给被邀请人。',
   inviteVerified: '每台设备需要一条新邀请。请让对方登录后选择「用邀请链接加入」，粘贴链接。已有成员换设备时，组织需要核实原账号。请保持管理设备在线。',
   inviteWait: '等待组织核验这台设备',
+  inviteEarlierRequest: '这台设备之前的加入申请仍在处理，约一分钟后会自动用新链接继续。',
+  inviteProofSharing: '加入会向组织提供当前账号和设备证明。',
+  invitePendingStopped: '已停止等待组织核验。加入请求可能仍在处理，请先核对组织列表。如果没有找到该组织，可以再次粘贴同一条邀请链接继续查询。',
   copied: '已复制',
   copyFailed: '复制失败，请手动选择文本',
   copyLink: '复制邀请链接',
@@ -174,11 +177,12 @@ export const ORG_COPY = {
     '只在这台电脑上离开：删除本机的组织目录与权限副本，并记为已离开；tailnet 与成员席位都不变。确认后提交，不自动重试。',
   leaveImpactLabel: '离开影响',
   removalImpactLabel: '断连影响',
+  leaveRejoinWarning: '目前退出后不能用这台设备重新加入，请先确认',
+  removalRejoinWarning: '被移除的设备目前不能重新加入。',
   deleteOrg: '删除组织',
   authorityCannotLeave: '这台电脑是该组织的管理设备，不能直接离开组织。',
   typeNameToConfirm: (name: string) => `输入组织名“${name}”确认`,
   previewChanged: '预览已变化，请核对最新预览后再次确认。',
-  approvalPending: '已提交申请，等待审批',
   noSharedOrg: (peer: string) => zh`你和 ${peer} 没有共同组织。`,
   policyDenied: (org: string) => zh`组织 ${org} 的通信设置不允许这条消息。`,
   observationNote: '观察期：本条已照常送达；进入强制期后，同类消息会被拒绝。原因：',
@@ -247,6 +251,10 @@ export const ORG_FAILURE_REASONS: Readonly<Record<string, string>> = {
   ORG_REQUESTS_CLOSED: '该组织已关闭加入申请，请先在组织设置中开启「接受申请」。',
   RATE_LIMITED: '操作过于频繁，请稍后再试。',
 };
+
+/** SERVICE_UNAVAILABLE 的 phase 指明本机处理失败时使用；签发服务步骤仍用 ORG_FAILURE_REASONS。 */
+export const ORG_LOCAL_PHASES: ReadonlySet<string> = new Set(['local-state', 'daemon']);
+export const ORG_LOCAL_FAILURE = '本机处理邀请和申请信箱时失败。请重试，或在终端运行 mobe doctor 检查。';
 
 /** 组织申请开关设置专用的失败文案；未列出的码沿用 ORG_FAILURE_REASONS。 */
 export const ORG_POLICY_REASONS: Readonly<Record<string, string>> = {
@@ -426,12 +434,12 @@ export const JOIN_FAILURES: Readonly<
   timeout: { reason: '超时', next: '可以重试', retry: true },
   INVITE_EXPIRED: {
     reason: '邀请已过期（1 小时）',
-    next: '请邀请人重新生成邀请链接',
+    next: '如果刚换了新链接，请再粘贴一次。否则请邀请人重新生成邀请链接',
     retry: false,
   },
   MEMBER_CONFLICT: {
-    reason: '这台设备未能通过邀请加入组织',
-    next: '请核对登录账号，并联系组织所有者核实原成员身份。请勿在原设备上退出组织',
+    reason: '组织拒绝加入，当前账号或设备与成员记录冲突。',
+    next: '请核对原账号，并联系组织所有者。若刚退出，这台设备目前不能重新加入。',
     retry: false,
   },
   IDENTITY_UNBOUND: {
@@ -439,6 +447,7 @@ export const JOIN_FAILURES: Readonly<
     next: '请登录邀请对应的账号。已有成员请使用原账号',
     retry: false,
   },
+  INVITE_SUPERSEDED: { reason: '已改用新的邀请链接', next: '', retry: false },
   ORG_REQUESTS_CLOSED: {
     reason: '该邀请的核验通道已关闭',
     next: '请联系邀请人核实链接是否仍然有效',
@@ -460,6 +469,11 @@ export const JOIN_FAILURES: Readonly<
     next: '请先加入上级组织后再接受邀请',
     retry: false,
   },
+  IDENTITY_CONFLICT: {
+    reason: '当前账号或设备与邀请不匹配',
+    next: '请核对登录账号。已有成员请使用原账号',
+    retry: false,
+  },
   RATE_LIMITED: {
     reason: '核验邀请过于频繁',
     next: '请稍后再试',
@@ -467,12 +481,17 @@ export const JOIN_FAILURES: Readonly<
   },
   INVITE_CONSUMED: {
     reason: '一次性邀请已被使用',
-    next: '请邀请人重新生成邀请链接',
+    next: '如果刚换了新链接，请再粘贴一次。否则请邀请人重新生成邀请链接',
+    retry: false,
+  },
+  INVITE_WITHDRAWN: {
+    reason: '这条邀请的设备批准已撤回',
+    next: '如果刚换了新链接，请再粘贴一次。否则请让组织所有者重新生成邀请链接',
     retry: false,
   },
   INVITE_INVALID: {
-    reason: '邀请无效或与当前账号不匹配',
-    next: '请邀请人重新生成邀请链接',
+    reason: '无法核对邀请，链接可能无效，也可能是账号或设备与原记录冲突。',
+    next: '如果刚换了新链接，请再粘贴一次。否则请核对账号并联系所有者。',
     retry: false,
   },
   INVITE_MALFORMED: {

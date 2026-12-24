@@ -49,7 +49,7 @@ function message(id: string, text: string): Entry {
 }
 
 function targetRow(uri: string) {
-  return { targetKind: 'agent', targetUri: uri, deliverable: true, actor: uri, status: 'online' };
+  return { targetKind: 'agent', targetUri: uri, deliverable: true, actor: uri, status: 'online', displayName: uri.split(':').at(-1) };
 }
 
 function world() {
@@ -123,7 +123,7 @@ describe('recent rows', () => {
     expect(rows.map(row => [row.conversationId, row.kind, row.title, row.avatar.kind])).toEqual([
       [DOCUMENT, 'direct', 'Worker', 'agent'],
       [GROUP, 'group', '项目群', 'group'],
-      ['c.person', 'direct', 'user:friend', 'person'],
+      ['c.person', 'direct', '联系人', 'person'],
     ]);
   });
 

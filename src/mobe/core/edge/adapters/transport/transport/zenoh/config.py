@@ -46,7 +46,7 @@ CALLBACK_LANES = 4
 
 # Queries waiting for one of the shared query workers.  The count is global to
 # one transport, not one thread (or queue) per queryable declaration.
-DEFAULT_QUERY_QUEUE_CAPACITY = 256
+DEFAULT_QUERY_QUEUE_CAPACITY = 512
 
 QUERY_WORKERS = 4
 

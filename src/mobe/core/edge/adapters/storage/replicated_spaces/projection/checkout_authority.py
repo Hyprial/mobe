@@ -70,12 +70,27 @@ class CheckoutAuthority:
         *,
         actor_host: ActorHost | None = None,
         actor_host_factory: Any = None,
+        logger: Any = None,
     ) -> None:
         self.space_id = space_id
         self._actor_hosts = OrgFsActorHostCustody(
             actor_host, host_factory=actor_host_factory
         )
-        self.manager = CheckoutManager(facade, blobs, space_id, root)
+        self._logger = logger
+        self._failure: str | None = None
+        self._reported_failure: str | None = None
+
+        def on_deferred(path: str, error: OSError) -> None:
+            if logger is not None:
+                logger(
+                    "warn",
+                    "orgfs.checkout.update-deferred",
+                    spaceId=space_id,
+                    path=path,
+                    detail=f"{type(error).__name__}: {error.strerror}",
+                )
+
+        self.manager = CheckoutManager(facade, blobs, space_id, root, on_deferred=on_deferred)
         self._facade = facade
         self._lock = threading.RLock()
         self._generation = 1
@@ -83,6 +98,7 @@ class CheckoutAuthority:
         self._closed = False
         self._enabled = False
         self._dirty = False
+        self._retry = False
         self._disable_pending = False
         self._watch = None
         self._waiters: dict[str, _CheckoutWaiter] = {}
@@ -115,6 +131,9 @@ class CheckoutAuthority:
                     # directory lifecycle or watcher admission path.
                     owner.manager.facade.stat(owner.space_id, "id:root")
                     owner.manager.reconcile()
+                elif request.operation == "retry":
+                    owner.manager.facade.stat(owner.space_id, "id:root")
+                    owner.manager.retry_deferred()
                 elif request.operation == "change":
                     owner.manager.apply_change(request.kind or "changed", request.node_id or "")
                 elif request.operation == "disable":
@@ -222,6 +241,25 @@ class CheckoutAuthority:
             with self._lock:
                 self._ingress_dropped += 1
 
+    def request_retry(self) -> None:
+        """Ask for the deferred paths again; does nothing when none waits.
+
+        Also log a background update that failed and that no later one has made
+        good.  An update can fail because a file was removed while it ran; the
+        notice of that change starts the next update, so this is not logged.
+        """
+
+        with self._lock:
+            settled = self._active is None and not self._dirty
+            failure = self._failure
+            report = settled and failure is not None and failure != self._reported_failure
+            if settled:
+                self._reported_failure = failure
+        if report and self._logger is not None:
+            self._logger("warn", "orgfs.checkout.update-failed", spaceId=self.space_id, detail=failure)
+        if self.manager.has_deferred:
+            self._tell(_CheckoutCommand(uuid.uuid4().hex, self._generation, "retry"))
+
     def notify_change(self, event: ChangeEvent) -> None:
         command = _CheckoutCommand(
             uuid.uuid4().hex,
@@ -282,6 +320,7 @@ class CheckoutAuthority:
                     if waiter is not None:
                         waiter.error = error
                         waiter.done.set()
+                self._failure = None if waiter_ids else error
                 stop_waiters = tuple(self._stop_waiters) if self._active is None else ()
                 if stop_waiters and not self._disable_pending:
                     self._stop_waiters.clear()
@@ -333,6 +372,8 @@ class CheckoutAuthority:
             elif command.action == "change":
                 if self._enabled:
                     self._dirty = True
+            elif command.action == "retry":
+                self._retry = self._enabled
             else:
                 self._complete_waiter(command.operation_id, f"unknown checkout command {command.action}")
         if close_watch is not None:
@@ -376,9 +417,14 @@ class CheckoutAuthority:
                 operation = "disable"
                 self._disable_pending = False
                 self._dirty = False
+                self._retry = False
             elif self._dirty and self._enabled:
                 operation = "reconcile"
                 self._dirty = False
+                self._retry = False
+            elif self._retry and self._enabled:
+                operation = "retry"
+                self._retry = False
             else:
                 return
             operation_id = uuid.uuid4().hex

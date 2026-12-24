@@ -37,6 +37,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { browserDrafts } from './app/browser-drafts';
+import { createInviteLogin } from './app/shell/invite-login';
 import { BootstrapUnavailable } from './app/BootstrapUnavailable';
 import { nativeRelaunch } from './platform/auth';
 import { LoadingState } from './components/primitives';
@@ -118,9 +119,12 @@ async function renderApp(): Promise<void> {
   const application = createRoot(root);
   const drafts = browserDrafts();
   const loginLanding = { current: null };
-  const changing = (reason: BackendTransition) => {
+  const inviteLogin = createInviteLogin();
+  const changing = (reason: BackendTransition, clearInputs = false) => {
     if (reason === 'logout') loginLanding.current = null;
-    drafts?.change(reason);
+    if (reason === 'logout' || inviteLogin.get()?.kind === 'joining') inviteLogin.set(null);
+    if (clearInputs) drafts?.clear();
+    else drafts?.change(reason);
     application.render(<BootstrapTransition reason={reason} />);
   };
   changing('reconnect');
@@ -137,6 +141,7 @@ async function renderApp(): Promise<void> {
         <App
           key={bootstrap.session.generation}
           loginLanding={loginLanding}
+          inviteLogin={inviteLogin}
           chatDrafts={drafts?.connect(bootstrap.session)}
           backend={{ status: 'connected', connection: bootstrap.connection }}
           initialRoute={route}
@@ -165,7 +170,7 @@ async function renderApp(): Promise<void> {
       changing,
       failed,
     });
-    window.addEventListener('pagehide', () => { drafts?.leave(); stop(); }, { once: true });
+    window.addEventListener('pagehide', () => { inviteLogin.set(null); drafts?.leave(); stop(); }, { once: true });
     window.addEventListener('pageshow', (event) => { if (event.persisted) window.location.reload(); });
   } catch (error) {
     failed(error);

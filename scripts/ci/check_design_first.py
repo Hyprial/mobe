@@ -11,6 +11,11 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
+if __package__:
+    from .check_pr_hygiene import dependabot_body_exempt
+else:
+    from check_pr_hygiene import dependabot_body_exempt
+
 FLOW = json.loads((Path(__file__).resolve().parents[2] / ".github/git-flow.json").read_text())
 DEV = FLOW["integration"]["branch"]
 RELEASE = FLOW["release"]
@@ -134,6 +139,8 @@ def check(pr: dict, files: list[dict], repo: str, api: Callable) -> dict | None:
         return
     if not files or len(files) != pr["changed_files"]:
         raise ValueError("PR 文件列表不完整。")
+    if dependabot_body_exempt(pr, files, repo):
+        return None
     try:
         return check_references(pr, files, repo, api, legacy=False)
     except DeliveryError as error:

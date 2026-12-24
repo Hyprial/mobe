@@ -41,7 +41,7 @@ function capabilities(read: MessageReadApi, targets = [TARGET], withAgentId = fa
     ...createWebGuiCapabilities(),
     messageRead: read,
     chatTargets: async () => targets.map(targetUri => ({
-      targetKind: 'agent', targetUri, deliverable: true, actor: targetUri, status: 'online',
+      targetKind: 'agent', targetUri, deliverable: true, actor: targetUri, status: 'online', displayName: targetUri.split(':').at(-1),
       ...(withAgentId && targetUri === TARGET ? { agentId: AGENT_ID } : {}),
     })),
     chatSession: { actor: 'user:owner', generation: 'one' },
@@ -108,7 +108,7 @@ it('opens a directory Agent only via an explicit target route without listing un
     <ConnectedRecents capabilities={caps} selectedId={null} onOpen={vi.fn()} />
     <ChatHarness capabilities={caps} route={{ targetUri: TARGET }} />
   </>);
-  expect(await screen.findByRole('heading', { name: TARGET })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'one' })).toBeInTheDocument();
   expect(screen.queryByText(/unopened/)).toBeNull();
   view.rerender(<>
     <ConnectedRecents capabilities={caps} selectedId={null} onOpen={vi.fn()} />
@@ -119,7 +119,7 @@ it('opens a directory Agent only via an explicit target route without listing un
     <ConnectedRecents capabilities={caps} selectedId={null} onOpen={vi.fn()} />
     <ChatHarness capabilities={caps} route={{ targetUri: TARGET }} />
   </>);
-  expect(await screen.findByRole('heading', { name: TARGET })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'one' })).toBeInTheDocument();
   expect(read.history).not.toHaveBeenCalled();
 });
 
@@ -132,12 +132,12 @@ it('settles an unlisted organization member without reusing the previous Agent o
   };
   const caps = capabilities(read);
   const view = render(<ChatHarness capabilities={caps} route={{ targetUri: TARGET }} />);
-  expect(await screen.findByRole('heading', { name: TARGET })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'one' })).toBeInTheDocument();
   view.rerender(<ChatHarness capabilities={caps} route={{ targetUri: 'user:teammate' }} />);
   expect(await screen.findByText('当前无法给这位成员发私信。')).toBeInTheDocument();
   expect(screen.queryByText('正在读取消息')).toBeNull();
   expect(screen.queryByRole('textbox')).toBeNull();
-  expect(screen.queryByRole('heading', { name: TARGET })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'one' })).toBeNull();
   expect(read.history).not.toHaveBeenCalled();
 });
 
@@ -153,8 +153,8 @@ it('lets a user reload a missing target and opens only that address once availab
   expect(await screen.findByText('没有找到可对话的对象。')).toBeInTheDocument();
   targets.push(TARGET_TWO);
   fireEvent.click(screen.getByRole('button', { name: '重试' }));
-  expect(await screen.findByRole('heading', { name: TARGET_TWO })).toBeInTheDocument();
-  expect(screen.queryByRole('heading', { name: TARGET })).toBeNull();
+  expect(await screen.findByRole('heading', { name: 'two' })).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'one' })).toBeNull();
   expect(read.history).not.toHaveBeenCalled();
 });
 
@@ -306,7 +306,7 @@ it('offers a first message when the agent has no conversation yet', async () => 
     },
   };
   render(<ChatHarness capabilities={caps} route={{ targetUri: TARGET }} />);
-  expect(await screen.findByText(`今天想和 ${TARGET} 做点什么？`)).toBeInTheDocument();
+  expect(await screen.findByText('今天想和 one 做点什么？')).toBeInTheDocument();
   fireEvent.change(screen.getByRole('textbox', { name: '发消息' }), { target: { value: 'hello' } });
   expect(screen.getByRole('button', { name: '发送' })).toBeEnabled();
   await waitFor(() => expect(calls).toEqual(['inbox', 'outbox']));

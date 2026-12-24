@@ -497,8 +497,8 @@ def test_export_agent_stream_reexports_after_preserved_carried_exclusions(
             cwd=str(mid_home_b / "agents" / "worker-b" / "workspace"),
             harness="codex",
         )
-        preserved_b = landed_mid_b.destination / TRANSFER_EXCLUSIONS_RELPATH
-        assert preserved_b.read_text(encoding="utf-8") == "[]"
+        empty_carried = landed_mid_b.destination / TRANSFER_EXCLUSIONS_RELPATH
+        assert not empty_carried.exists()
 
         mid_row_b = mid_reg_b.require("worker-b")
         OrgAgentExclusionStore(mid_home_b).exclude(mid_row_b.agent_id, "space-333")
@@ -542,7 +542,7 @@ def test_export_agent_stream_reexports_after_preserved_carried_exclusions(
         assert OrgAgentExclusionStore(dst_home_b).excluded_spaces(
             dst_row_b.agent_id
         ) == frozenset({"space-333"})
-        assert preserved_b.read_text(encoding="utf-8") == "[]"
+        assert not empty_carried.exists()
     finally:
         mid_reg_a.close()
         dst_reg_a.close()

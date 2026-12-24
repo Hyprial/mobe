@@ -12,9 +12,12 @@ change).
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 
-from mobe.kernel import reply_message_id
+import pytest
+
+from mobe.kernel import DaemonRequestError, reply_message_id
 from tests.daemon.conversations.group_delivery.delivery_support import (
     OWNER,
     batch,
@@ -59,6 +62,26 @@ def test_deliver_then_reply_writes_a_group_entry_and_acks_the_row(
     assert group_rows(booted, "alpha") == []
     assert len(group_rows(booted, "beta", group)) == 1
     assert list(booted.app._inbox.pending_messages(OWNER)) == []
+
+
+def test_refused_group_reply_leaves_the_question_pending(golden_daemon, monkeypatch) -> None:
+    from mobe.core.app.application.messaging.inbox_surface.groups import messages as group_messages
+
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted, ("alpha", "beta"))
+    asked = send(booted, group, "please cut the release", key="refusal-ask",
+                 mentions=[booted.agent_id("alpha")])
+    (row,) = group_rows(booted, "alpha", group)
+    booted.advance()
+    original = group_messages._message
+    with monkeypatch.context() as patch:
+        patch.setattr(group_messages, "_message", lambda *args, **kw: replace(original(*args, **kw), summary=7))
+        with pytest.raises(DaemonRequestError) as refused:
+            reply(booted, "alpha", row.message_id, "tag is pushed")
+    assert refused.value.code == "INBOX_CONTENT_INVALID"
+    assert [item["messageId"] for item in messages(booted, group)] == [asked["messageId"]]
+    assert [item.message_id for item in group_rows(booted, "alpha", group)] == [row.message_id]
+    assert reply(booted, "alpha", row.message_id, "tag is pushed")["acknowledged"] is True
 
 
 def test_human_quoted_followups_answer_once_in_their_own_groups(golden_daemon, monkeypatch) -> None:

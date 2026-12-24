@@ -4,7 +4,7 @@ import sqlite3
 import pytest
 
 from mobe.core.domain.pac.storage.legacy import LegacyWorkflowHistory, cutover
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 
 
 @pytest.fixture

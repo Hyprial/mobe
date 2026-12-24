@@ -113,6 +113,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.state import Batch, CommitNotWritten
 from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
+from mobe.kernel import ipc_errors
 from pycrdt import merge_updates
 
 
@@ -200,10 +201,15 @@ class StateCommit:
         with self._lock:
             registry = self._registries.get(space_id)
         if registry is None:
+            self._raise_space_refusal(space_id)
             raise OrgFsError("unknown-space", {"spaceId": space_id})
         if registry.broken:
             raise OrgFsError("unavailable", {"spaceId": space_id, "message": "state store is broken"})
         return registry
+
+    @staticmethod
+    def _preview_write_refusal(space_id: str) -> OrgFsError:
+        return OrgFsError(ipc_errors.ORGFS_CONTENT_PENDING, {"spaceId": space_id, "reason": "kept-join-incomplete"})
 
     def _commit(
         self,
@@ -236,6 +242,8 @@ class StateCommit:
         if not items and not deletes:
             return None
         registry = self._registry(space_id)
+        if registry.kept_join_meta is not None:
+            raise self._preview_write_refusal(space_id)
         batching = isinstance(registry.store, BatchStore)
         partly_saved = self._effect_context.committed
         order = tuple(dict.fromkeys(doc_id for doc_id, _operation in items))
@@ -277,6 +285,8 @@ class StateCommit:
     def _commit_batch(self, space: _Space, registry: DocRegistry, batch: Batch) -> OrgFsError | None:
         """Commit ``batch``; None when it is saved and memory shows it, else the error."""
 
+        if registry.kept_join_meta is not None:
+            return self._preview_write_refusal(space.info.space_id)
         store = registry.store
         usable = store.interrupted is None
         try:
@@ -365,7 +375,7 @@ class StateCommit:
         if registry is None or space is None or isinstance(registry.store, BatchStore):
             return
         if registry.suspect and self._rebuild(space, registry) and doubt is not None:
-            self._compare_history(space, *doubt)
+            self._compare_history(space, registry, *doubt)
 
     @staticmethod
     def _intended(space: _Space, history: _History | None) -> list[_StagedChange]:
@@ -377,7 +387,9 @@ class StateCommit:
             for node_id in affected
         ]
 
-    def _compare_history(self, space: _Space, batch: Batch, changes: Iterable[_StagedChange]) -> None:
+    def _compare_history(
+        self, space: _Space, registry: DocRegistry, batch: Batch, changes: Iterable[_StagedChange],
+    ) -> None:
         """Stage a row for each intended change that the rebuilt space shows."""
 
         before: dict[str, str] = {}
@@ -393,11 +405,12 @@ class StateCommit:
                 self._finish(space, [node_id], change.changed, old_paths={node_id: change.old_path})
                 if current is None:
                     space.nodes.pop(node_id, None)
-                    self._registry(space.info.space_id).doc_index = None
+                    registry.doc_index = None
             if any(doc_id == "meta" for doc_id, _update in batch.appends):
                 self._notify_meta_watchers(space)
         except BaseException as exc:
             self._log_after_commit(space, "history", exc)
+            self._rebuild(space, registry)
 
     def _reinstate(self, space: _Space, nodes: Iterable[_Node]) -> None:
         """Put permanently deleted nodes back for as long as their rows are written."""
@@ -563,8 +576,13 @@ class StateCommit:
             del self._effect_context.pending[staged:]
             self._log_after_commit(space, "events", exc)
             self._require_rebuild(space, registry)
-            self._reinstate(space, [node for node in nodes if node.node_id not in space.nodes])
-            super()._finish(space, affected, changed, **options)
+            try:
+                self._reinstate(space, [node for node in nodes if node.node_id not in space.nodes])
+                super()._finish(space, affected, changed, **options)
+            except BaseException as retry_error:
+                registry.suspect = True
+                self._log_after_commit(space, "events", retry_error)
+                raise
 
     def _log_after_commit(self, space: _Space, step: str, error: BaseException) -> None:
         self._log(
@@ -715,8 +733,10 @@ class StateCommit:
         with self._lock:
             return self._publish_dropped.get(space_id, 0)
 
-    def detach_space(self, space_id: str, timeout: float = 5.0) -> bool:
-        if not super().detach_space(space_id, timeout):
+    def detach_space(
+        self, space_id: str, timeout: float = 5.0, *, before_drop: Callable[[], None] | None = None,
+    ) -> bool:
+        if not super().detach_space(space_id, timeout, before_drop=before_drop):
             return False
         with self._lock:
             registry = self._registries.pop(space_id, None)

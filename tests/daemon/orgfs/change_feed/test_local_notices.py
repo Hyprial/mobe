@@ -3,6 +3,8 @@
 #   ``touched``, so it must not make a later unrelated command report a path.
 # - Every message changes the tree document.  An ordinary write must therefore
 #   name its path and never report "all".
+# - A purge that is resumed opens its space with ``_load_space``, not with
+#   ``load_space``, so the notice of an opened space is tested for both.
 """What a local command reports to a document watch."""
 
 from __future__ import annotations
@@ -141,15 +143,16 @@ def test_members_metadata_and_an_opened_space_report_all_before_the_call_returns
     assert feed.take() == [None]
 
 
-def test_opening_a_stored_space_reports_all_once(node: Node, space_id: str) -> None:
+@pytest.mark.parametrize("opened_by", ["load_space", "_load_space"])
+def test_opening_a_stored_space_reports_all_once(node: Node, space_id: str, opened_by: str) -> None:
     create(node.fs, space_id, group("g1"), a="1")
     peer = ParkedNode(OWNER, "node-b")
     try:
         peer.stores.backings[space_id] = copy_backing(node.backing(space_id))
         feed = Feed(peer.fs)
-        peer.fs.load_space(space_id)
+        getattr(peer.fs, opened_by)(space_id)
         assert feed.take() == [None]
-        peer.fs.load_space(space_id)
+        getattr(peer.fs, opened_by)(space_id)
         assert feed.take() == []
         update(peer.fs, space_id, group("g1"), a="2")
         assert feed.take() == [frozenset({group("g1")})]

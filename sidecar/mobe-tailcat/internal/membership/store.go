@@ -12,6 +12,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/signingkeys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/privatefs"
 )
 
@@ -53,6 +54,7 @@ func OpenDecisionStore(path string, self Sender) (*DecisionStore, error) {
 
 func Open(path string, self Sender, derive Derive, dial Dial) (*Manager, error) {
 	m := &Manager{derive: derive, dial: dial, leases: map[string]time.Time{}, codes: map[string]string{}, expanded: map[string]AnnounceParams{}, suspended: map[string]bool{}}
+	m.rosterWake = make(chan struct{}, 1)
 	if err := m.open(path, self, validateDecisionStore); err != nil {
 		return nil, err
 	}
@@ -74,6 +76,7 @@ func Open(path string, self Sender, derive Derive, dial Dial) (*Manager, error) 
 		unlock()
 		return nil, fail("MEMBERSHIP_STORE_INVALID")
 	}
+	m.keyFile, m.keyFileErr = signingkeys.Load(path+".signing-keys", decodeStore)
 	return m, nil
 }
 func decodeStore(data []byte, s any) error {
@@ -91,6 +94,29 @@ func decodeStore(data []byte, s any) error {
 		return err
 	}
 	return required(data, reflect.TypeOf(s))
+}
+
+func withdrawApprovalsForLastDevices(tn *Tailnet, devices []string) {
+	owners := map[string]bool{}
+	for _, device := range devices {
+		if member := tn.Members[device]; member.State == "active" {
+			owners[member.Owner] = true
+		}
+	}
+	for device, member := range tn.Members {
+		if member.State == "active" && owners[member.Owner] && !slices.Contains(devices, device) {
+			delete(owners, member.Owner)
+		}
+	}
+	if len(owners) == 0 {
+		return
+	}
+	for id, invite := range tn.Invites {
+		if invite.State == InviteStateIssued && owners[invite.BoundOwner] {
+			invite.State = InviteStateWithdrawn
+			tn.Invites[id] = invite
+		}
+	}
 }
 
 func cloneStore[I any](s membershipStore[I]) membershipStore[I] {
@@ -205,6 +231,120 @@ func (m *Manager) readinessLocked() Readiness {
 	return r
 }
 func (m *Manager) Readiness() Readiness { m.mu.Lock(); defer m.mu.Unlock(); return m.readinessLocked() }
+
+type orgDevice struct {
+	dmDevice
+	State    string `json:"state"`
+	Revision uint64 `json:"revision"`
+}
+
+type OrgEvidence struct {
+	TailnetID   string         `json:"tailnetId"`
+	SpaceID     string         `json:"spaceId"`
+	Role        string         `json:"role"`
+	Revision    uint64         `json:"revision"`
+	Lease       *int           `json:"leaseRemainingSeconds"`
+	Authority   dmDevice       `json:"authority"`
+	Members     []orgDevice    `json:"members"`
+	Query       *DMRosterQuery `json:"query,omitempty"`
+	SigningKeys *[]SigningKey  `json:"signingKeys,omitempty"`
+}
+
+func (m *Manager) RosterEvidence(scope AdmissionFetchParams, peer string) (OrgEvidence, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tn := m.store.Tailnets[scope.TailnetID]
+	if tn == nil {
+		return OrgEvidence{}, fail("MEMBERSHIP_NOT_INITIALIZED")
+	}
+	if err := m.dmRosterAccessLocked(tn); err != nil {
+		return OrgEvidence{}, err
+	}
+	pin := tn.Authority
+	a := tn.Members[pin.DeviceID]
+	if a.State != "active" || a.Owner != pin.Owner || a.MasterPublic != pin.MasterPublic || a.ServerPublic != pin.ServerPublic {
+		return OrgEvidence{}, fail("AUTHORITY_PIN_MISMATCH")
+	}
+	if peer != "" && tn.Members[peer].State != "active" {
+		return OrgEvidence{}, fail("MEMBER_REVOKED")
+	}
+	out := OrgEvidence{TailnetID: tn.TailnetID, SpaceID: scope.SpaceID, Role: "member", Revision: tn.Revision,
+		Authority: dmDevice{pin.DeviceID, pin.Owner, pin.MasterPublic, pin.ServerPublic}}
+	if isAuthority(pin, m.self) {
+		query, err := m.dmQueryLocked(Request{}, "", scope)
+		if err != nil {
+			return OrgEvidence{}, err
+		}
+		if peer != "" && !query.bound(scope, peer, "") {
+			return OrgEvidence{}, fail("MEMBER_UNKNOWN")
+		}
+		out.Role, out.Query, out.SigningKeys = "authority", query, &[]SigningKey{}
+	} else {
+		if peer != "" && peer != pin.DeviceID {
+			return OrgEvidence{}, fail("AUTHORITY_PIN_MISMATCH")
+		}
+		seconds := int(time.Until(m.leases[scope.TailnetID]).Seconds())
+		out.Lease = &seconds
+	}
+	for _, row := range members(tn) {
+		device := dmDevice{row.DeviceID, row.Owner, row.MasterPublic, row.ServerPublic}
+		out.Members = append(out.Members, orgDevice{device, row.State, row.Revision})
+		if out.SigningKeys != nil && row.State == "active" {
+			if key, ok := m.keyFile.Get(tn.TailnetID, row.DeviceID, m.keyMemberLocked); ok {
+				*out.SigningKeys = append(*out.SigningKeys, SigningKey{row.DeviceID, key.DeviceUID, key.PublicKey})
+			}
+		}
+	}
+	return out, m.dmRosterAccessLocked(tn)
+}
+
+func (e OrgEvidence) Valid() bool {
+	if !ID(e.TailnetID, 1024) || !ID(e.SpaceID, 1024) || e.Revision == 0 || e.Revision > MaxNumber || len(e.Members) == 0 || len(e.Members) > 1024 {
+		return false
+	}
+	last, active := "", map[string]dmDevice{}
+	for _, row := range e.Members {
+		if row.DeviceID <= last || !ID(row.DeviceID, 1024) || !ID(row.Owner, 1024) || !public(row.MasterPublic) || !public(row.ServerPublic) || row.MasterPublic == row.ServerPublic ||
+			row.Revision == 0 || row.Revision > e.Revision || (row.State != "active" && row.State != "tombstone") {
+			return false
+		}
+		last = row.DeviceID
+		if row.State == "active" {
+			active[last] = row.dmDevice
+		}
+	}
+	if e.Authority.DeviceID == "" || active[e.Authority.DeviceID] != e.Authority {
+		return false
+	}
+	if e.Role == "member" {
+		return e.Lease != nil && *e.Lease >= 0 && *e.Lease <= 300 && e.Query == nil && e.SigningKeys == nil
+	}
+	if e.Role != "authority" || e.Lease != nil || e.Query == nil || e.Query.Authority != e.Authority || e.Query.TailnetRevision != e.Revision || e.SigningKeys == nil {
+		return false
+	}
+	last = ""
+	for _, grant := range e.Query.Grants {
+		d := grant.Decision
+		if d.InviteID <= last || d.TailnetID != e.TailnetID || d.State != InviteStateRedeemed || d.BoundSubject == "" || !validInviteDecision(d) || active[d.DeviceID] != (dmDevice{d.DeviceID, d.Owner, d.MasterPublic, d.ServerPublic}) {
+			return false
+		}
+		last = d.InviteID
+	}
+	last = ""
+	for _, k := range *e.SigningKeys {
+		if k.DeviceID <= last || active[k.DeviceID].DeviceID == "" || !k.key().Valid() {
+			return false
+		}
+		last = k.DeviceID
+	}
+	return true
+}
+
+func (e OrgEvidence) SameSnapshot(other OrgEvidence) bool {
+	e.Lease, other.Lease = nil, nil
+	return reflect.DeepEqual(e, other)
+}
+
 func (m *Manager) statusLocked(id string) (Status, error) {
 	out := Status{Readiness: m.readinessLocked(), Tailnets: []TailnetStatus{}}
 	if id != "" && m.store.Tailnets[id] == nil {

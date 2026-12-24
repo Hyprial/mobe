@@ -27,7 +27,8 @@ from mobe.core.app.onboarding.first_run_attempt import (
     FirstRunAttemptStore,
     FirstRunCredentialBinding,
 )
-from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock, OnboardingSubject
+from mobe.kernel import IdentityTransactionBusy
+from mobe.identity import IdentityTransactionLock, OnboardingSubject
 
 ISSUER = "https://issuer.example.test"
 USER_ID = "user-123"

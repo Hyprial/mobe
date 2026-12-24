@@ -119,13 +119,16 @@ class MemberTerminalConnector:
                 gateway_launch=launch if getattr(launch, 'model_execution', None) is not None else None,
                 operator_skill=selects_operator_skill(agent),
             )
+            terminal_environment = {**environment, **prepared.environment}
+            if 'MOBE_WORKER_SESSION_REF_FILE' in prepared.environment:
+                terminal_environment.pop('MOBE_WORKER_SESSION_REF', None)
             try:
                 custody = nullcontext() if context is None else app._agent_runtime_launch_custody(context)
                 with custody:
                     terminal = supervisor.ensure_running_and_run_terminal(
                         prepared.argv, agent_id=key.agent_id, member=key.member, role=key.role,
                         spec_digest=digest, launch_id=launch_id, cwd=str(cwd), keep=True,
-                        env={**environment, **prepared.environment},
+                        env=terminal_environment,
                     )
             except BaseException:
                 records = supervisor.member_snapshot(key)

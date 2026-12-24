@@ -175,7 +175,7 @@ def prepare_claude_terminal(
         )
         environment = {
             **state_env, "MOBE_MANAGED_WORKER": "1", "MOBE_WORKER_ACTOR": actor or agent_id,
-            "MOBE_WORKER_SESSION_REF": session_ref, "MOBE_WORKER_SESSION_REF_FILE": str(ref),
+            "MOBE_WORKER_SESSION_REF_FILE": str(ref),
         }
         return PreparedClaudeTerminal(
             agent_id, member, session_ref, config_digest, argv, cwd, environment, directory,

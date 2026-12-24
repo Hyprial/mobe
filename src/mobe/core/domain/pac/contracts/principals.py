@@ -32,14 +32,14 @@ from pathlib import Path
 from time import time_ns
 from typing import Any
 
-from mobe.identity import (
+from mobe.error.pac import (
     PAC_OWNER_AMBIGUOUS,
     PAC_OWNER_UNRESOLVED,
     PAC_PRINCIPAL_SHAPE_INVALID,
     PAC_RESOLUTION_UNAVAILABLE,
     PacError,
 )
-from mobe.identity import parse_principal
+from mobe.core.domain.pac.principal import parse_principal
 from mobe.core.domain.pac.storage.store  import PacGraphStore
 
 SCOPE_GRAPH = "graph"

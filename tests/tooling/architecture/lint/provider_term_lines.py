@@ -10,7 +10,7 @@ SERVICE_GRANT_PROVIDER_LINES = (
     ('core/app/identity_facade/types.py', '    from mobe.core.domain.cells.kinds.agent.runtime.secrets import delete_user_provider as delete_user_provider'),
     ('core/app/identity_facade/types.py', '    from mobe.core.domain.cells.kinds.agent.runtime.secrets import read_user_provider_value as read_user_provider_value'),
     ('core/app/identity_facade/types.py', '        update_user_provider_field_if_digest as update_user_provider_field_if_digest,'),
-    ('core/app/identity_facade/types.py', "    'decode_invite', 'default_bootstrap', 'default_role_grants_document', 'create_user_provider', 'delete_user_provider', 'derived_proxy_environment', 'desired_generation', 'device_key_path', 'device_record_path',"),
+    ('core/app/identity_facade/types.py', "    'decode_invite', 'default_bootstrap', 'default_role_grants_document', 'create_user_provider', 'delete_user_provider', 'desired_generation', 'device_key_path', 'device_record_path',"),
     ('core/app/identity_facade/types.py', "    'protected_directory_author_allowed', 'protected_directory_doc_id', 'protected_directory_node_id', 'read_device_record', 'read_user_provider_value', 'read_home_binding', 'read_identity_admission', 'read_identity_credential',"),
     ('core/app/identity_facade/types.py', "    'update_user_provider_field_if_digest',"),
     ('core/domain/cells/service_grants/consumer/__init__.py', '#   user-provider entry, with the ledger that proves ownership),'),

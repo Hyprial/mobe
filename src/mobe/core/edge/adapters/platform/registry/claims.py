@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass, replace
 from typing import Protocol
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from mobe.identity import (
+from mobe.core.runtime.ports import (
     AgentIdentitySnapshot,
     ClaimReceiptV1,
     ManagementAuthorizationRefV1,

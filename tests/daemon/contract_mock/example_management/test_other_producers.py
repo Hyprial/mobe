@@ -8,8 +8,10 @@ import pytest
 from mobe.core.app.application.messaging.status.views import _StatusViewsMixin
 from mobe.core.domain.cells.kinds.org.network.ipc import _translate
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.kernel import DaemonRequestError, example_to_json
+from tests.support.application_port.organization import FakeOrgPort
 
 from .test_producer_examples import example
 
@@ -33,7 +35,7 @@ def test_hosts_examples_match_status_producer():
             _refresh_response_fields=lambda params: {},
         )
         assert (
-            _StatusViewsMixin._ipc_hosts(app, {})
+            _StatusViewsMixin.list_hosts(app, {})
             == example_to_json(example("hosts", name))["result"]
         )
 
@@ -70,7 +72,7 @@ def test_not_ready_examples_use_handler_messages():
     ):
         case = example(method, "service-not-ready")
         with pytest.raises(DaemonRequestError) as caught:
-            handler(SimpleNamespace(), case.params)
+            handler(FakeOrgPort(), case.params)
         assert (caught.value.code, str(caught.value)) == (
             case.error.code,
             case.error.message,
@@ -87,7 +89,7 @@ def test_publish_example_matches_real_application_view(tmp_path):
         ),
     )
     assert (
-        _StatusViewsMixin._ipc_org_publish(app)
+        _StatusViewsMixin.publish_org_context(app)
         == example_to_json(example("org.publish", "published"))["result"]
     )
 
@@ -149,7 +151,7 @@ def test_repair_examples_match_real_recovery_and_create(tmp_path):
 
     def rpc(_op, _params):
         return {"tailnets": [{"tailnetId": space}]}
-    service = OrgNetworkService(
+    service = make_org_network_service(
         fs=fs,
         home=tmp_path,
         node_id="node-1",

@@ -188,7 +188,11 @@ def launchd_entries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, venvs: dict
     commands = []
 
     def manager(console):
-        monkeypatch.setattr(service_module.shutil, "which", lambda _: str(script) if console else None)
+        monkeypatch.setattr(
+            service_module.shutil,
+            "which",
+            lambda name, **_kwargs: str(script) if (name == "mobe" and console) else None,
+        )
         instance = service_module._service_manager()
 
         def run(command, *, timeout=None):
@@ -324,7 +328,7 @@ def lost_install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):  # type: igno
 
         manager = SimpleNamespace(
             capture_unit_state=lambda: calls.append("capture") or ("old", True),
-            install=lambda: calls.append("install") or SimpleNamespace(changed=True),
+            install=lambda **_kwargs: calls.append("install") or SimpleNamespace(changed=True),
             wait_for_custody=lost,
             revert_install=revert,
         )
@@ -570,3 +574,38 @@ def test_a_missing_yes_says_what_would_change_and_how_to_confirm(
     assert payload["code"] == "CONFIRMATION_REQUIRED"
     assert f"{change} the per-user supervisor unit {UNIT}" in payload["error"]
     assert f"`mobe daemon service {action} --yes`" in payload["error"]
+
+
+def test_service_manager_records_detected_uv_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    uv_bin = tmp_path / "custom-uv" / "uv"
+    uv_bin.parent.mkdir(parents=True)
+    uv_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    uv_bin.chmod(0o755)
+    monkeypatch.setenv("PATH", str(uv_bin.parent))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    captured: dict[str, object] = {}
+
+    class FakeManager:
+        def __init__(self, config, **kwargs):
+            captured["config"] = config
+            captured["kwargs"] = kwargs
+
+    monkeypatch.setattr("mobe.daemon.ServiceManager", FakeManager)
+    monkeypatch.setattr(service_module, "_service_platform", lambda: "systemd")
+    services = SimpleNamespace(
+        _mobe_home=lambda: tmp_path / ".mobe",
+        _state_dir=lambda: tmp_path / "state",
+    )
+    monkeypatch.setattr(service_module, "get_services", lambda: services)
+    monkeypatch.setattr(
+        service_module,
+        "_daemon_program",
+        lambda: (Path("/opt/python"), ("-m", "mobe.cli", "daemon", "run")),
+    )
+
+    service_module._service_manager()
+
+    config = captured["config"]
+    assert getattr(config, "uv_path") == str(uv_bin)

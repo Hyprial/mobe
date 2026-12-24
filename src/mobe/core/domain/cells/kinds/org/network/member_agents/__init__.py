@@ -1,15 +1,16 @@
-"""Owner-published Agent inventory for organization member views."""
+"""Organization agent directory and its legacy per-device inventories."""
 
 from __future__ import annotations
 
 import json
+from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs, OrgFsError
 from mobe.core.domain.cells.kinds.org.membership.context import for_app
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
-from mobe.core.domain.cells.kinds.org.network.ipc import _invalid_device_diagnostics
 from mobe.core.domain.cells.kinds.org.network.member_agents.exclusions import (
     OrgAgentExclusion as OrgAgentExclusion,
     OrgAgentExclusionStore as OrgAgentExclusionStore,
@@ -23,10 +24,22 @@ from mobe.identity import (
     org_from_space_name,
     protected_directory_doc_id,
 )
-from mobe.kernel import DaemonRequestError, canonical_user_uri, identity_slug, is_agent_id_segment, parse_agent_uri
+from mobe.kernel import (
+    DaemonRequestError,
+    canonical_agent_uri,
+    canonical_user_uri,
+    identity_slug,
+    is_agent_id_segment,
+    parse_agent_uri,
+)
+
+if TYPE_CHECKING:
+    from mobe.core.domain.cells.interface import AgentCell, SpaceAgents
 
 
 _ROW_KEYS = frozenset({"agentId", "agent", "name", "owner", "deviceId"})
+_Device = tuple[str, str]
+_Inventories = dict[_Device, list[dict[str, str]]]
 
 
 def _bare(user: str) -> str:
@@ -100,17 +113,17 @@ class MemberAgentDirectory:
     def list(self, org: str) -> dict[str, object]:
         space = self._space(org)
         members = self._members(space.space_id, space.owner)
-        by_id: dict[str, dict[str, str]] = {}
-        ambiguous: set[str] = set()
+        inventories, partial = self._inventories(space, members, check_legacy_devices=True)
+        rows, ambiguous = _unique_rows(row for rows in inventories.values() for row in rows)
+        return {"org": org, "status": "partial" if partial or ambiguous else "ok", "agents": rows}
+
+    def _inventories(
+        self, space: Any, members: set[str], *, check_legacy_devices: bool = False
+    ) -> tuple[_Inventories, bool]:
+        inventories: _Inventories = {}
         partial = False
         for owner in sorted(members):
             parent = _person_dir(owner)
-            try:
-                devices = self._fs.listdir(space.space_id, f"directory/devices/{owner}")
-            except OrgFsError as error:
-                if error.code != "unknown-doc":
-                    raise
-                devices = ()
             try:
                 files = self._fs.listdir(space.space_id, parent)
             except OrgFsError as error:
@@ -118,22 +131,15 @@ class MemberAgentDirectory:
                     partial = True
                     continue
                 raise
-            inventories = [
+            files_found = [
                 node for node in files
                 if node.name.startswith("agents-") and node.name.endswith(".json")
             ]
-            expected_nodes = {
-                node.name.removesuffix(".json") for node in devices
-                if node.kind == "doc" and node.name.endswith(".json")
-            }
-            published_nodes = {
-                node.name[len("agents-"):-len(".json")] for node in inventories
-            }
-            if expected_nodes - published_nodes:
+            if not files_found:
                 partial = True
-            if not inventories:
+            if check_legacy_devices and self._missing_inventories(space.space_id, owner, files_found):
                 partial = True
-            for node in inventories:
+            for node in files_found:
                 path = f"{parent}/{node.name}"
                 node_id = node.name[len("agents-"):-len(".json")]
                 try:
@@ -154,16 +160,18 @@ class MemberAgentDirectory:
                 except (OrgFsError, TypeError, ValueError, KeyError):
                     partial = True
                     continue
-                for row in rows:
-                    existing = by_id.setdefault(row["agentId"], row)
-                    if existing != row:
-                        ambiguous.add(row["agentId"])
-                        partial = True
-        return {
-            "org": org,
-            "status": "partial" if partial else "ok",
-            "agents": [by_id[key] for key in sorted(by_id.keys() - ambiguous)],
-        }
+                inventories.setdefault((owner, node_id), []).extend(rows)
+        return inventories, partial
+
+    def _missing_inventories(self, space_id: str, owner: str, files: Iterable[Any]) -> bool:
+        try:
+            devices = self._fs.listdir(space_id, f"directory/devices/{owner}")
+        except OrgFsError as error:
+            if error.code != "unknown-doc":
+                raise
+            return False
+        expected = {node.name for node in devices if node.kind == "doc" and node.name.endswith(".json")}
+        return bool(expected - {node.name.removeprefix("agents-") for node in files})
 
     def _space(self, org: str) -> Any:
         matches = [space for space in self._fs.spaces() if org_from_space_name(space.name, space_id=space.space_id) == org]
@@ -211,11 +219,93 @@ def publish_for_app(app: Any, orgs: list[str]) -> dict[str, object]:
 
 
 def devices_for_app(app: Any, org: str):
+    from mobe.core.domain.cells.kinds.org.network.ipc import _invalid_device_diagnostics
+
     fs = app._require_orgfs_runtime().facade
     return OrgFsDirectoryStore(fs, invalid_devices=_invalid_device_diagnostics(app)).list_devices(org)
 
 
+def _unique_rows(rows: Iterable[dict[str, str]]) -> tuple[list[dict[str, str]], set[str]]:
+    by_id: dict[str, dict[str, str]] = {}
+    ambiguous: set[str] = set()
+    for row in rows:
+        agent_id = row["agentId"]
+        if by_id.setdefault(agent_id, row) != row:
+            ambiguous.add(agent_id)
+    return [by_id[key] for key in sorted(by_id.keys() - ambiguous)], ambiguous
+
+
+def _cell_device(entry: AgentCell, owner: str, legacy_devices: set[str]) -> str | None:
+    harnesses = [parse_agent_uri(member.ref) for member in entry.cell.members if member.role == "harness"]
+    device = entry.cell.param("agent.device")
+    if "agent.device" not in entry.cell.params:
+        if harnesses:
+            address = harnesses[0]
+            device = None if address is None else address[1]
+        elif len(legacy_devices) == 1:
+            device = next(iter(legacy_devices))
+    if not isinstance(device, str) or not device or ":" in device or device.strip() != device:
+        return None
+    if any(address != (owner, device, entry.agent_id) for address in harnesses):
+        return None
+    return device
+
+
+def _rows_from_cells(
+    snapshot: SpaceAgents, members: set[str], devices: set[_Device], inventories: _Inventories
+) -> tuple[list[dict[str, str]], bool]:
+    cells = [(owner, entry) for entry in snapshot.cells if (owner := _bare(entry.writer)) in members]
+    active_ids = Counter(entry.agent_id for _, entry in cells if not entry.cell.retired)
+    bound = {_bare(writer) for writer in snapshot.binding.writers.values()}
+    partial = (
+        snapshot.binding.state != "verified" or bool(members - bound)
+        or snapshot.incomplete_for({canonical_user_uri(member) for member in members})
+        or any(active_ids[agent_id] > 1 for agent_id in snapshot.ambiguous)
+    )
+    legacy_devices: dict[tuple[str, str], set[str]] = {}
+    for (owner, device), rows in inventories.items():
+        for row in rows:
+            legacy_devices.setdefault((owner, row["agentId"]), set()).add(device)
+
+    seen_devices: set[_Device] = set()
+    atomic_devices: set[_Device] = set()
+    retired: set[tuple[str, str]] = set()
+    targets: list[dict[str, str]] = []
+    for owner, entry in cells:
+        agent_id = entry.agent_id
+        if entry.cell.retired:
+            retired.add((owner, agent_id))
+        listed_on = legacy_devices.get((owner, agent_id), set())
+        device = _cell_device(entry, owner, listed_on)
+        if device is None or (owner, device) not in devices:
+            partial |= not entry.cell.retired
+            continue
+        key = (owner, device)
+        seen_devices.add(key)
+        if entry.atomic_json:
+            atomic_devices.add(key)
+        if entry.cell.retired or active_ids[agent_id] > 1:
+            continue
+        if not entry.atomic_json and device not in listed_on:
+            partial |= key not in inventories
+            continue
+        targets.append({
+            "agentId": agent_id, "agent": canonical_agent_uri(owner, device, agent_id),
+            "name": entry.cell.name, "owner": entry.writer, "deviceId": device,
+        })
+
+    fallback, duplicate = _unique_rows(
+        row for (owner, device), rows in inventories.items()
+        if (owner, device) not in atomic_devices
+        for row in rows
+        if row["agentId"] not in active_ids and (owner, row["agentId"]) not in retired
+    )
+    return targets + fallback, partial or bool(devices - seen_devices or fallback or duplicate)
+
+
 def chat_directory_for_app(app: Any) -> dict[str, object]:
+    """Project organization targets from the latest scan and current directory records."""
+
     owner_value = getattr(app, "owner", None)
     if not isinstance(owner_value, str) or not owner_value:
         return {"targets": [], "orgDirectoryStatus": {}}
@@ -225,8 +315,28 @@ def chat_directory_for_app(app: Any) -> dict[str, object]:
         active = for_app(app, repair_current=False).active
     except (DaemonRequestError, OrgFsError, RuntimeError):
         return {"targets": [], "orgDirectoryStatus": {}}
+    return _project_chat_directory(app, owner_value, runtime, fs, active)
+
+
+def _chat_directory_for_listing(app: Any) -> dict[str, object]:
+    """Project remote Agent targets while preserving failures needed for a listing refusal."""
+    active = for_app(app, repair_current=False).active
+    if not active:
+        return {"targets": [], "orgDirectoryStatus": {}}
+    runtime = app._require_orgfs_runtime()
+    return _project_chat_directory(app, app.owner, runtime, runtime.facade, active, report_io_errors=True)
+
+
+def _project_chat_directory(
+    app: Any, owner_value: str, runtime: Any, fs: OrgFs, active: Iterable[str], *, report_io_errors: bool = False,
+) -> dict[str, object]:
     directory = MemberAgentDirectory(fs)
+    cell_runtime = getattr(app, "current_cell_runtime", lambda: None)()
+    read_cells = getattr(cell_runtime, "org_agents", lambda _space: None)
     owner = _bare(owner_value)
+    directory_errors = (OrgFsError, RuntimeError, ValueError)
+    if report_io_errors:
+        directory_errors += (OSError,)
     by_uri: dict[str, dict[str, object]] = {}
     status: dict[str, str] = {}
     for org in sorted(active):
@@ -235,22 +345,32 @@ def chat_directory_for_app(app: Any) -> dict[str, object]:
             members = directory._members(space.space_id, space.owner)
             if owner not in members:
                 continue
-            result = directory.list(org)
-            live_devices = {device.device_id for device in devices_for_app(app, org)}
-        except (OrgFsError, RuntimeError, ValueError):
+            snapshot = read_cells(space.space_id)
+            if snapshot is not None and snapshot.failed:
+                status[org] = "unavailable"
+                continue
+            live_devices = {
+                (device_owner, device.device_id) for device in devices_for_app(app, org)
+                if (device_owner := _bare(device.owner)) in members
+            }
+            inventories, _ = directory._inventories(space, members)
+        except directory_errors:
             status[org] = "unavailable"
             continue
-        state = str(result["status"])
-        if state == "ok" and len(members) > 1 and callable(getattr(runtime, "status", None)):
+        if snapshot is None:
+            agents, _ = _unique_rows(row for rows in inventories.values() for row in rows)
+            partial = True
+        else:
+            agents, partial = _rows_from_cells(snapshot, members, live_devices, inventories)
+        if not partial and len(members) > 1 and callable(getattr(runtime, "status", None)):
             try:
                 online = runtime.status(space.space_id).holders_online
-                if not any(holder != runtime.node_id for holder in online):
-                    state = "partial"
+                partial = not any(holder != runtime.node_id for holder in online)
             except (OrgFsError, RuntimeError):
-                state = "partial"
-        status[org] = state
-        for agent in result["agents"]:
-            if agent["deviceId"] not in live_devices:
+                partial = True
+        status[org] = "partial" if partial else "ok"
+        for agent in agents:
+            if (_bare(agent["owner"]), agent["deviceId"]) not in live_devices:
                 status[org] = "partial"
                 continue
             uri = agent["agent"]
@@ -266,7 +386,3 @@ def chat_directory_for_app(app: Any) -> dict[str, object]:
             })
             row["orgs"].append(org)
     return {"targets": [by_uri[uri] for uri in sorted(by_uri)], "orgDirectoryStatus": status}
-
-
-def chat_targets_for_app(app: Any) -> list[dict[str, object]]:
-    return chat_directory_for_app(app)["targets"]

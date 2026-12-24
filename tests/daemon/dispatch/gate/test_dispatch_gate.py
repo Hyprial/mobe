@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.kernel import ipc_errors
 from mobe.core.domain.messaging.dispatch.admission import dispatch_gate
 from mobe.core.domain.messaging.dispatch.remote import RemoteWorkflow

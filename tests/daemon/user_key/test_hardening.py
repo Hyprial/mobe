@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from mobe.kernel import MachineIdentity
 from tests.daemon.user_key.test_signer import setup
 
 
@@ -28,7 +29,8 @@ def test_parallel_login_has_one_key(tmp_path):
     core, _, _, _, _, _, _, _ = setup(tmp_path / "fixture")
     def ensure(_):
         return core.Store(state_dir=tmp_path / "fresh", owner="parallel@test.invalid",
-                          subject="test-sub", device_uid="device", fingerprint="machine").ensure()["keyId"]
+                          subject="test-sub", device_uid="device",
+                          identity=MachineIdentity("known", "test", "machine")).ensure()["keyId"]
     with ThreadPoolExecutor(max_workers=16) as pool:
         keys = list(pool.map(ensure, range(64)))
     assert len(set(keys)) == 1

@@ -23,23 +23,17 @@ import { methodRefusal } from '../../../../client';
 
 import { agentDirectoryOf, type AgentDirectorySnapshot } from './directory/agent-directory-store';
 import type {
-  AgentDirectoryRow,
   AgentExpected,
   AgentProviderGrant,
   AgentsApi,
 } from './index';
 
-export type DirectoryStatus = 'unwired' | 'loading' | 'ready' | 'error';
-
-export interface AgentDirectoryState {
-  readonly status: DirectoryStatus;
-  readonly rows: readonly AgentDirectoryRow[];
-  readonly error?: string;
+export interface AgentDirectoryState extends AgentDirectorySnapshot {
   reload(): void;
 }
 
 const POLL_MS = 2000;
-const UNWIRED: AgentDirectorySnapshot = { status: 'unwired', rows: [] };
+const UNWIRED: AgentDirectorySnapshot = { status: 'unwired', rows: [], hasCompletedRead: false };
 const unsubscribed = () => () => {};
 const unwired = () => UNWIRED;
 

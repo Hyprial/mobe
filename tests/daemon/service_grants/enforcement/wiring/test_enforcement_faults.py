@@ -609,6 +609,7 @@ def test_a_second_unexpose_of_a_port_whose_first_is_waiting_fails_at_once_and_sa
 
     assert refused.value.code == "FORWARDING_UNAVAILABLE"
     assert "already being unexposed" in str(refused.value)
+    assert refused.value.__cause__.cause == "conflict"
     assert first.is_alive()
     assert _exposed_ports(daemon) == {PORT}
 

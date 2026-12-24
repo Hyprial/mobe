@@ -152,6 +152,14 @@ func TestDMRosterOverTailcat(t *testing.T) {
 		auth.request(t, "membership-status", "concurrent", membership.FetchParams{TailnetID: "root"})
 		auth.expect(t, "membership-result", "concurrent")
 		auth.send(t, map[string]any{"op": "org-admission-description", "requestId": callback.RequestID, "description": nil})
+		select {
+		case rejected := <-auth.results:
+			if rejected.Event != "error" || rejected.Code != proto.CodeBadRequest || rejected.RequestID != callback.RequestID {
+				t.Fatalf("wrong callback rejection: %+v", rejected)
+			}
+		case <-time.After(4 * time.Second):
+			t.Fatal("retired description was silently consumed")
+		}
 		auth.send(t, map[string]any{"op": "dm-roster-description", "requestId": callback.RequestID, "description": map[string]any{
 			"scopeRevision": strings.Repeat("a", 64), "seats": []map[string]string{
 				{"deviceId": auth.self.DeviceID, "uid": "u.ou_1111111111111111", "addedAt": "first", "aclAddedAt": "one"},

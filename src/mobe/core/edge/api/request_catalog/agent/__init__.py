@@ -62,6 +62,7 @@ from .cell import CELL_BINDINGS
 from .entity import agent_status_row, translated_agent_errors
 from .harness_args import BINDINGS as HARNESS_ARGS_BINDINGS
 from .migration import BINDINGS as MIGRATION_BINDINGS
+from .org import BINDINGS as ORG_LISTING_BINDINGS
 
 JsonObject = dict[str, Any]
 
@@ -70,6 +71,9 @@ PARTIAL_MIGRATED_METHODS = frozenset(
         "agent.tui.attach",
         "agent.list",
         "agent.resolve",
+        "agent.org.list",
+        "agent.org.remove",
+        "agent.org.add",
         "agent.secret.list",
         "agent.home-census",
         "agent.harness-args.get",
@@ -335,6 +339,7 @@ AGENT_BINDINGS = (
     *CELL_BINDINGS,
     *ADMIN_BINDINGS,
     *MIGRATION_BINDINGS,
+    *ORG_LISTING_BINDINGS,
 )
 
 __all__ = [

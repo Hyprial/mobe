@@ -14,6 +14,11 @@ subscriber and no supplier, and an announce without `"protocol": 3` is ignored.
 | Announce | `<prefix>/org/fs/announce/<node>` | put / subscribe | 1 |
 | Blob | `<prefix>/org/fs/blob/<digest>` | query | 1 |
 
+A node declares one handler for all its pulls (`<prefix>/org/fs3/sync/*/<node>`)
+and one for all block requests (`<prefix>/org/fs/blob/*`). It subscribes to the
+broadcasts of each space it holds by the exact key, so it never receives the
+content of another space.
+
 Pull and broadcast frames are JSON objects. A decoder validates the whole
 frame before anything is applied, and refuses unknown top-level keys: the
 version field is the extension point.
@@ -63,7 +68,11 @@ Refusal:
  "supplier": "<node>", "code": "<code>", "message": "<text>"}
 ```
 
-`round` is the empty string when the request could not be parsed.
+`round` is the empty string when the request could not be parsed. `spaceId` is
+the space named in the key.
+
+The codes of `sync-error` are `invalid-argument`, `no-holder-online`,
+`unavailable`, `not-a-member` and `busy`; see [Refusals](#refusals).
 
 Who is served:
 
@@ -105,6 +114,11 @@ only. Broadcasts are not acknowledged and can be lost; pulls repair the loss.
 When the frame would exceed 2 MiB, each entry of `spaces` carries `spaceId`
 only.
 
+A node lists only the spaces it can serve now. Changes within one second are
+combined into one announce. An empty list says that the node serves no space;
+a receiver then forgets it as a holder of every space. A shorter list that is
+not empty does not remove the node as a holder of the missing spaces.
+
 ## Blob
 
 Request for one chunk of a binary content or of a temporary sync blob:
@@ -128,3 +142,59 @@ Reply:
 A supplier answers only a requester whose author is a current member of
 `spaceId`; any other requester gets an `orgfs-error` frame with code
 `not-a-member`. The requester verifies the digest of the assembled bytes.
+
+Refusal:
+
+```json
+{"schemaVersion": 1, "type": "orgfs-error", "code": "<code>", "message": "<text>",
+ "details": {"nodeId": "<node>", "spaceId": "<space>"}}
+```
+
+`details` can hold more fields, and has no `spaceId` when the request could not
+be parsed.
+
+The codes of `orgfs-error` are `invalid-argument`, `unknown-space`,
+`unavailable`, `not-a-member` and `busy`, and two more: `unknown-blob` (this
+node lacks the block or the named space does not reference it) and
+`out-of-range` (`offset` or `length` is not allowed, or lies outside the block).
+
+## Refusals
+
+A pull is refused with a `sync-error` frame and a block request with an
+`orgfs-error` frame, never the other way round. The first row that applies
+decides:
+
+| State of the supplier | Pull | Block |
+| --- | --- | --- |
+| The request is malformed, or a pull names another space in its body than in its key | `invalid-argument` | `invalid-argument` |
+| It does not hold the space, or has purged it | `no-holder-online` | `unknown-space` |
+| It holds the space but cannot serve it now: not bound, joining, closing or being purged | `unavailable` | `unavailable` |
+| The author was never a member | `not-a-member` | `not-a-member` |
+| The author is a removed member | served, `meta` only | `not-a-member` |
+| Two requests of this space are being answered, or one has taken more than 0.5 s | `busy` | `busy` |
+| A block request needs a node lookup and cannot acquire its locks, or no reference was found and the nodes changed during the check | — | `busy` |
+| Any failure while answering, or the space was removed meanwhile | `unavailable` | `unavailable` |
+
+- Membership is checked before `busy`, against the member table of the space
+  that the request names. A requester that is not a member cannot learn whether
+  the space is busy.
+- A refusal concerns one space. A requester keeps pulling other spaces from the
+  same node. A requester treats a code it does not know the same way. No answer
+  at all counts against the node, for every space.
+- A pull says `no-holder-online` for a space that the supplier does not hold,
+  because released versions keep waiting for a holder on that code only, when
+  they join an organization. They count it against the node, as they count no
+  answer. A newer requester counts it against that node for that space only,
+  until an announce of the node lists the space.
+- Released versions do not answer at all for a space they do not hold. A
+  requester that shares only one of many spaces with such a node can therefore
+  pause the node before it asks for the shared space, and may not sync it for
+  a long time (#1850). The refusal solves this only when both nodes are new.
+- `busy` and `unavailable` are temporary; the requester asks again later.
+- A released version that joins an organization while its only holder answers
+  `busy` does not ask again: its `org.join` does not declare `busy` and answers
+  `DAEMON_ERROR`, and the user joins again. A newer requester waits for a busy
+  holder; the join waits only when both nodes are new.
+- For a block request, which reaches every node, `unknown-space` and
+  `unknown-blob` say nothing about other nodes. A chunk from any node wins over
+  every refusal.

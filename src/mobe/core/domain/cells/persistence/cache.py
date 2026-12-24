@@ -38,9 +38,11 @@ Decision notes (phase A, S3):
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import threading
+from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import quote
 
@@ -63,8 +65,14 @@ _SCHEMA = (
     " node_id TEXT NOT NULL,"
     " version TEXT NOT NULL,"
     " PRIMARY KEY (cell_id, space_id))",
+    "CREATE TABLE IF NOT EXISTS pending_withdrawals ("
+    " cell_id TEXT NOT NULL, space_id TEXT NOT NULL, agent_id TEXT NOT NULL,"
+    " node_id TEXT NOT NULL, version TEXT NOT NULL, path TEXT NOT NULL,"
+    " PRIMARY KEY (cell_id, space_id))",
     "CREATE TABLE IF NOT EXISTS user_replica_receipts ("
     " cell_id TEXT PRIMARY KEY, document TEXT NOT NULL, peer_node TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS space_writers ("
+    " space_id TEXT PRIMARY KEY, writers TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS cache_meta ("
     " key TEXT PRIMARY KEY,"
     " value TEXT NOT NULL)",
@@ -199,9 +207,65 @@ class CellCache:
                 (cell_id, space_id),
             )
 
+    def begin_withdrawal(
+        self, cell_id: str, space_id: str, agent_id: str, node_id: str, version: str,
+        path: str,
+    ) -> None:
+        with self._lock:
+            self._connection.execute(
+                "INSERT INTO pending_withdrawals (cell_id, space_id, agent_id, node_id, version, path)"
+                " VALUES (?, ?, ?, ?, ?, ?)", (cell_id, space_id, agent_id, node_id, version, path),
+            )
+
+    def advance_withdrawal(self, cell_id: str, space_id: str, version: str) -> None:
+        with self._lock:
+            self._connection.execute(
+                "UPDATE pending_withdrawals SET version = ? WHERE cell_id = ? AND space_id = ?",
+                (version, cell_id, space_id),
+            )
+
+    def clear_withdrawal(self, cell_id: str, space_id: str) -> None:
+        with self._lock:
+            self._connection.execute(
+                "DELETE FROM pending_withdrawals WHERE cell_id = ? AND space_id = ?",
+                (cell_id, space_id),
+            )
+
+    def pending_withdrawal(self, cell_id: str, space_id: str) -> tuple[str, str] | None:
+        with self._lock:
+            return self._connection.execute(
+                "SELECT node_id, version FROM pending_withdrawals WHERE cell_id = ? AND space_id = ?",
+                (cell_id, space_id),
+            ).fetchone()
+
+    def withdrawals(self) -> list[tuple[str, str, str, str, str, str]]:
+        with self._lock:
+            return self._connection.execute(
+                "SELECT cell_id, space_id, agent_id, node_id, version, path FROM pending_withdrawals"
+            ).fetchall()
+
     def drop_copies(self, cell_id: str) -> None:
         with self._lock:
             self._connection.execute("DELETE FROM cell_copies WHERE cell_id = ?", (cell_id,))
+
+    def space_writers(self) -> dict[str, dict[str, str]]:
+        """The last verified writer of each authority, per organization space."""
+
+        with self._lock:
+            rows = self._connection.execute("SELECT space_id, writers FROM space_writers").fetchall()
+        return {space_id: dict(json.loads(writers)) for space_id, writers in rows}
+
+    def set_space_writers(self, space_id: str, writers: Mapping[str, str]) -> None:
+        with self._lock:
+            self._connection.execute(
+                "INSERT INTO space_writers (space_id, writers) VALUES (?, ?)"
+                " ON CONFLICT(space_id) DO UPDATE SET writers = excluded.writers",
+                (space_id, json.dumps(dict(writers), sort_keys=True)),
+            )
+
+    def drop_space_writers(self, space_id: str) -> None:
+        with self._lock:
+            self._connection.execute("DELETE FROM space_writers WHERE space_id = ?", (space_id,))
 
     def close(self) -> None:
         with self._lock:

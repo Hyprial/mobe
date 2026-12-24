@@ -113,26 +113,40 @@ export function registerAdmissionConformance(): void {
       const { gateway, probe } = await started();
       const preflight = await call(gateway.origin, '/daemon/session', { method: 'OPTIONS', omitOrigin: true });
       const sameOrigin = await call(gateway.origin, '/daemon/session', { method: 'OPTIONS' });
+      const crossOrigin = await call(gateway.origin, '/daemon/request/agent.list', {
+        method: 'OPTIONS',
+        origin: 'http://other.example',
+        headers: { 'access-control-request-method': 'POST' },
+      });
       const plain = await probe({});
       expect(preflight.status).toBe(403);
       expect(preflight.json).toMatchObject({ code: 'ORIGIN_REQUIRED' });
       expect(sameOrigin.status).toBe(405);
       expect(sameOrigin.json).toMatchObject({ code: 'HTTP_METHOD_NOT_ALLOWED' });
-      for (const response of [preflight, sameOrigin, plain]) {
+      expect(crossOrigin.status).toBe(403);
+      expect(crossOrigin.json).toMatchObject({ code: 'ORIGIN_REJECTED', dispatch: 'not-dispatched' });
+      for (const response of [preflight, sameOrigin, crossOrigin, plain]) {
         expect(Object.keys(response.headers).filter((name) => name.startsWith('access-control-'))).toEqual([]);
       }
     });
   });
 
   describe('request target and check order (README sections 5 and 5.1)', () => {
-    it('normalises dot segments and absolute-form targets and decodes nothing else', async () => {
+    it('rejects dot segments and matches the literal route without adding a slash', async () => {
       const { gateway, port } = await started();
-      const headers = { host: `127.0.0.1:${port}`, origin: gateway.origin, 'content-type': 'application/json' };
+      const headers = { host: `127.0.0.1:${port}`, origin: gateway.origin, 'content-type': 'application/json', 'x-mobe-session-contract': '2' };
       const body = JSON.stringify({ grant: 'wrong-grant' });
       for (const target of [
         'POST /daemon/x/../session',
         'POST /daemon/%2e%2e/daemon/session',
         'POST /daemon/./session',
+        'POST /daemon/%5csession',
+      ]) {
+        const response = await rawCall(gateway.origin, target, headers, body);
+        expect(response.status, target).toBe(404);
+        expect(response.json, target).toMatchObject({ code: 'NOT_FOUND' });
+      }
+      for (const target of [
         `POST http://127.0.0.1:${port}/daemon/session`,
         'POST /daemon/session?ignored=1',
         'POST /daemon/session#fragment',
@@ -147,6 +161,7 @@ export function registerAdmissionConformance(): void {
       expect(encoded.json).toMatchObject({ code: 'METHOD_NOT_FOUND', method: 'a%2Fb' });
       const trailing = await rawCall(gateway.origin, 'GET /daemon/readyz/', { host: headers.host });
       expect(trailing.status).toBe(404);
+      expect(trailing.headers.location).toBeUndefined();
       expect(trailing.json).toMatchObject({ code: 'METHOD_NOT_FOUND' });
     });
 

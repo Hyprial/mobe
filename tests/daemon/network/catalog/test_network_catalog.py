@@ -163,11 +163,11 @@ def test_sidecar_error_codes_remain_unchanged(tmp_path, method, params):
     host = _Host(tmp_path / "exposures.json")
     class Unsupported(_Supervisor):
         def expose(self, _, *, admission, keys=()):
-            raise ForwardingSidecarError("SIDECAR_EXPOSE_UNSUPPORTED: old sidecar")
+            raise ForwardingSidecarError("SIDECAR_EXPOSE_UNSUPPORTED: old sidecar", code="FORWARD_PROTOCOL")
         def unexpose(self, _):
-            raise ForwardingSidecarError("SIDECAR_EXPOSE_UNSUPPORTED: old sidecar")
+            raise ForwardingSidecarError("SIDECAR_EXPOSE_UNSUPPORTED: old sidecar", code="FORWARD_PROTOCOL")
         def peer_key(self, _):
-            raise ForwardingSidecarError("SIDECAR_EXPOSE_UNSUPPORTED: old sidecar")
+            raise ForwardingSidecarError("SIDECAR_EXPOSE_UNSUPPORTED: old sidecar", code="FORWARD_PROTOCOL")
     host._forwarding_supervisor = Unsupported()
     with pytest.raises(DaemonRequestError) as caught:
         host.handle(method, params)

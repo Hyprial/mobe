@@ -8,8 +8,7 @@
 # Decision record (tailnet-module-unification slice 3, 2026-12-13):
 # - Composes TailnetLeavePort and TailnetRevokePort into TailnetPort.
 # Decision record (tailnet-module-unification slice 4, 2026-12-13):
-# - Adds narrow TailnetAdmissionPort (fetch_admission_description) and composes
-#   TailnetDestroyPort and TailnetAdmissionPort into TailnetPort.
+# - Composes TailnetDestroyPort and TailnetAdmissionPort into TailnetPort.
 """Runtime Protocols for the unified daemon tailnet lifecycle module."""
 
 from __future__ import annotations
@@ -50,12 +49,14 @@ class TailnetBindPort(Protocol):
 
 
 class TailnetStatusPort(Protocol):
-    """Read-only tailnet observation and derived projections."""
+    """Observe local state. An explicit refresh fetches one bound network before reading it."""
 
     def status(
         self,
         selection: StatusSelection,
         deadline: float | None = None,
+        *,
+        refresh: bool = False,
     ) -> MembershipSnapshot: ...
 
     def candidates(
@@ -153,16 +154,11 @@ class TailnetAdmissionPort(Protocol):
 
     def fetch_dm_roster(self, target: Binding, deadline: float | None = None) -> Mapping[str, Any]: ...
 
+    def set_signing_key(self, device_uid: str, public_key: str, *, deadline: float) -> None: ...
+
     def dm_seal(self, params: Mapping[str, Any], *, deadline: float | None = None) -> dict[str, Any]: ...
 
     def dm_open(self, params: Mapping[str, Any], *, deadline: float | None = None) -> dict[str, Any]: ...
-
-    def fetch_admission_description(
-        self,
-        target: Binding,
-        space_id: str,
-        deadline: float | None = None,
-    ) -> Mapping[str, Any]: ...
 
 
 class TailnetPort(

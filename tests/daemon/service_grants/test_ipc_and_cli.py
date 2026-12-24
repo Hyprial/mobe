@@ -34,6 +34,7 @@ GRANT_ID = "sg.abcdefghijklmnopqrstuvwxyz"
 
 class _RouterApp(_IpcDispatchMixin):
     _bound_grantor = DaemonApplication._bound_grantor
+    dispatch_service_grants = DaemonApplication.dispatch_service_grants
 
     def __init__(self, tmp_path: Path, runtime: OrgFsRuntime, exposures: ExposureStore) -> None:
         self.mobe_home = tmp_path / "home"

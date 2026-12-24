@@ -46,8 +46,10 @@
 import { createContext, createElement, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { MethodRefusal } from '../../../client';
 import { unavailableNotice, useNotify, type Notify } from '../../../components/notifications';
-import type { AccountActions, AccountLogoutResult, AccountProgress, AccountSnapshot } from './account-types';
+import type { AccountActionResult, AccountActions, AccountLogoutResult, AccountProgress, AccountSnapshot, LoginAttemptOptions, LoginEnding } from './account-types';
 import { safeAuthorizationUrl } from './authorization-url';
+
+type LoginObserver = Pick<LoginAttemptOptions, 'onOperation'> & { onResult: (result: AccountActionResult) => void };
 
 const unknown: AccountSnapshot = {
   account: { status: 'unknown', message: '暂时无法读取账号信息，请刷新重试。' },
@@ -64,7 +66,7 @@ interface AccountSession {
   statusLoaded: boolean;
   logoutState: AccountLogoutResult | null;
   progress: AccountProgress | null;
-  run: (kind: 'login' | 'device' | 'read', label?: string) => Promise<void>;
+  run: (kind: 'login' | 'device' | 'read', label?: string, observer?: LoginObserver) => Promise<void>;
   logout: () => Promise<void>;
   cancel: () => Promise<boolean>;
   retry: () => Promise<void>;
@@ -75,7 +77,7 @@ interface AccountSession {
 }
 interface Refusal { readonly subject: string; readonly detail: MethodRefusal }
 interface RawSession extends Omit<AccountSession, 'run' | 'logout' | 'cancel' | 'retry'> {
-  run: (kind: 'login' | 'device' | 'read') => Promise<Refusal | null>;
+  run: (kind: 'login' | 'device' | 'read', observer?: LoginObserver) => Promise<Refusal | null>;
   logout: () => Promise<Refusal | null>;
   cancel: () => Promise<{ confirmed: boolean; refusal: Refusal | null }>;
   retry: () => Promise<Refusal | null>;
@@ -105,9 +107,10 @@ export function useAccountSettings(actions: AccountActions, notifier?: Notify): 
   return {
     landing: raw.landing, snapshot: raw.snapshot, busy: raw.busy, statusLoaded: raw.statusLoaded, logoutState: raw.logoutState, progress: raw.progress,
     canLogout: raw.canLogout, hasLogout: raw.hasLogout, hasLogin: raw.hasLogin, hasDeviceInit: raw.hasDeviceInit,
-    run: async (kind, label) => {
-      const refusal = await raw.run(kind);
-      report(refusal && label ? { ...refusal, subject: label } : refusal);
+    run: async (kind, label, observer) => {
+      const refusal = await raw.run(kind, observer);
+      if (refusal && observer) observer.onOperation?.(null);
+      else report(refusal && label ? { ...refusal, subject: label } : refusal);
     },
     logout: async () => report(await raw.logout()),
     cancel: async () => {
@@ -182,9 +185,12 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
       const account = await read(pending.operationId).catch(() => null);
       if (!account) return;
       if (disposed || id !== generation.current) return;
+      const ending: LoginEnding | undefined = account.status === 'failed' ? account.loginEnding ?? 'failed'
+        : account.status === 'unauthenticated' ? 'cancelled' : undefined;
       setSnapshot(previous => previous.pendingLogin !== pending ? previous : {
         account, device: previous.device,
         ...(['unknown', 'unavailable'].includes(account.status) ? { pendingLogin: pending } : {}),
+        endedLogins: ending ? [...(previous.endedLogins ?? []), { operationId: pending.operationId, ending }] : previous.endedLogins,
       });
       const authorization = account.status === 'unknown' ? account.pendingAuthorization : undefined;
       if (authorization?.expiresAt && authorization.interval && authorization.interval > 0) {
@@ -196,10 +202,13 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
     return () => { disposed = true; window.clearTimeout(timer); };
   }, [actions, shared !== null, snapshot.pendingLogin]);
 
-  async function run(kind: 'login' | 'device' | 'read'): Promise<Refusal | null> {
-    if (kind === 'login' && !actions.authenticateAccount) return null;
-    if (kind === 'device' && !actions.initializeDevice) return null;
-    if (kind !== 'read' && (operation.current || logoutState?.status === 'unknown' || logoutState?.nextAction === 'inspect')) return null;
+  async function run(kind: 'login' | 'device' | 'read', observer?: LoginObserver): Promise<Refusal | null> {
+    const blocked = kind !== 'read' && (operation.current || logoutState?.status === 'unknown' || logoutState?.nextAction === 'inspect');
+    if (kind === 'login' && (!actions.authenticateAccount || blocked)) {
+      observer?.onOperation?.(null);
+      return null;
+    }
+    if (blocked || (kind === 'device' && !actions.initializeDevice)) return null;
     if (kind === 'login' && !snapshot.pendingLogin) {
       const detail = actions.loginRefusal?.();
       if (detail) return { subject: '登录', detail };
@@ -215,7 +224,10 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
     }
     try {
       if (kind === 'login') {
-        const account = await actions.authenticateAccount!({ account: '', token: '' }, 'login');
+        const values = { account: '', token: '' };
+        const account = await (observer ? actions.authenticateAccount!(values, 'login', { onOperation: observer.onOperation })
+          : actions.authenticateAccount!(values, 'login'));
+        observer?.onResult(account);
         if (id !== generation.current) return null;
         const detail = resultRefusal(account);
         if (detail) return { subject: '登录', detail };

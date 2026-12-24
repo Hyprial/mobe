@@ -67,14 +67,14 @@ def test_unconfigured_startup_is_observably_inactive_until_service_ipc(
     ] == []
     assert app._close_service_connect(0.0) is True
 
-    listed = app._handle_service_connect("service.list", {})
+    listed = app.dispatch_service_connect("service.list", {})
     assert listed["services"] == []
     manager = app._service_manager
     assert manager is not None
     for _ in range(4):
         manager.reconcile()
     with pytest.raises(ServiceConnectError) as raised:
-        app._handle_service_connect("service.connect", {"name": "subapi"})
+        app.dispatch_service_connect("service.connect", {"name": "subapi"})
     assert raised.value.code == "SERVICE_DEVICE_UNAVAILABLE"
     assert app._close_service_connect(1.0) is True
 
@@ -188,7 +188,7 @@ def test_failed_first_service_call_leaves_no_scheduler_thread(
 
     for _ in range(3):
         with pytest.raises(RuntimeError, match="synthetic grant source failure"):
-            app._handle_service_connect("service.list", {})
+            app.dispatch_service_connect("service.list", {})
 
     assert app._service_manager is None
     assert _new_scheduler_threads(before) == []
@@ -206,6 +206,6 @@ def _new_scheduler_threads(before: set[int | None]) -> list[threading.Thread]:
 
 def _first_list(app: DaemonApplication, errors: list[BaseException]) -> None:
     try:
-        app._handle_service_connect("service.list", {})
+        app.dispatch_service_connect("service.list", {})
     except BaseException as error:
         errors.append(error)

@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   DECLARATION, DIGEST, EPOCH, GRANT, PRINCIPAL, UPSTREAM_TOKEN,
-  bindListen, browserHeaders, call, catalog, cleanups, config, conforms, cookiesFrom, host, methodSuccess, open,
+  bindListen, browserHeaders, call, catalog, cleanups, config, conforms, host, methodSuccess, open,
   ready, runCleanups, sendJson, upstream,
 } from './host-harness';
 import { loadSessionContract, type JsonObject } from './session-corpus';
@@ -30,6 +30,7 @@ vi.setConfig({ testTimeout: HOST_TEST_TIMEOUT_MS });
 import { registerAdmissionConformance } from './conformance-admission';
 import { registerRelayConformance } from './conformance-relay';
 import { registerSessionConformance } from './conformance-session';
+import { registerTabConformance } from './conformance-tabs';
 
 const LIMITS = loadSessionContract().limits as JsonObject;
 const MAX_REQUEST_BYTES = LIMITS.methodBodyBytes as number;
@@ -51,6 +52,7 @@ async function listen(handler: (request: IncomingMessage, response: ServerRespon
 bindListen(listen);
 registerAdmissionConformance();
 registerSessionConformance();
+registerTabConformance();
 registerRelayConformance();
 
 
@@ -95,13 +97,13 @@ describe('same-origin host admission', () => {
 
     const read = await call(gateway.origin, '/daemon/readyz', {
       omitOrigin: true,
-      headers: browserHeaders(opened.session, opened.cookies),
+      headers: browserHeaders(opened.session),
     });
     expect(read.status).toBe(200);
     expect(read.json).toMatchObject({ ready: true, transport: 'ready' });
 
     const drift = await call(gateway.origin, '/daemon/readyz', {
-      headers: { ...browserHeaders(opened.session, opened.cookies), 'x-mobe-catalog-digest': 'sha256:other' },
+      headers: { ...browserHeaders(opened.session), 'x-mobe-catalog-digest': 'sha256:other' },
     });
     expect(drift.status).toBe(409);
     expect(drift.json).toMatchObject({ code: 'CATALOG_MISMATCH', dispatch: 'not-dispatched' });
@@ -133,27 +135,27 @@ describe('same-origin host admission', () => {
     expect(existsSync(publicationPath)).toBe(false);
 
     const repeated = await call(gateway.origin, '/daemon/session', { method: 'POST', body: { grant: GRANT } });
-    expect(repeated.status).toBe(409);
-    expect(repeated.json).toMatchObject({ code: 'LAUNCH_GRANT_USED' });
+    expect(repeated.status).toBe(403);
+    expect(repeated.json).toMatchObject({ code: 'LAUNCH_GRANT_INVALID' });
 
     const expiring = await host(config(target.endpoint, { launchTtlMs: 1_000 }));
     await expiring.advance(1_001);
     const expired = await call(expiring.origin, '/daemon/session', { method: 'POST', body: { grant: GRANT } });
-    expect(expired.status).toBe(401);
-    expect(expired.json).toMatchObject({ code: 'LAUNCH_GRANT_EXPIRED' });
+    expect(expired.status).toBe(403);
+    expect(expired.json).toMatchObject({ code: 'LAUNCH_GRANT_INVALID' });
 
     const wrong = await call(expiring.origin, '/daemon/session', { method: 'POST', body: { grant: 'wrong-grant' } });
     expect(wrong.status).toBe(403);
     expect(wrong.json).toMatchObject({ code: 'LAUNCH_GRANT_INVALID' });
   });
 
-  it('rejects a copied business cookie without the independent view proof', async () => {
+  it('rejects a copied generation and legacy cookie without the view credential', async () => {
     const target = await upstream();
     const gateway = await host(config(target.endpoint));
     const opened = await open(gateway.origin);
     const response = await call(gateway.origin, '/daemon/readyz', {
       headers: {
-        cookie: opened.cookies,
+        cookie: 'mobe_gui_session=legacy',
         'x-mobe-generation': String(opened.session.generation),
       },
     });
@@ -163,18 +165,15 @@ describe('same-origin host admission', () => {
 });
 
 describe('session rotation and fencing', () => {
-  it('rotates generation and CSRF on refresh and rejects retired credentials', async () => {
+  it('issues a new generation and CSRF while the original credentials remain live', async () => {
     const target = await upstream();
     const gateway = await host(config(target.endpoint));
     const opened = await open(gateway.origin);
-    const control = opened.cookies.split('; ').find((part) => part.startsWith('mobe_gui_control='));
-    expect(control).toBeDefined();
 
     const refreshed = await call(gateway.origin, '/daemon/session', {
       method: 'POST',
       body: {},
       headers: {
-        cookie: control as string,
         'x-mobe-view': String(opened.session.view),
       },
     });
@@ -184,18 +183,18 @@ describe('session rotation and fencing', () => {
     expect(next.generation).not.toBe(opened.session.generation);
     expect(next.csrf).not.toBe(opened.session.csrf);
 
-    const retired = await call(gateway.origin, '/daemon/request/agent.list', {
+    const original = await call(gateway.origin, '/daemon/request/agent.list', {
       method: 'POST', body: {}, headers: {
-        cookie: opened.cookies,
+        cookie: 'mobe_gui_session=legacy',
         'x-mobe-view': String(opened.session.view),
         'x-mobe-generation': String(opened.session.generation),
       },
     });
-    expect(retired.status).toBe(401);
-    expect(retired.json).toMatchObject({ ok: false, dispatch: 'not-dispatched' });
+    expect(original.status).toBe(200);
+    expect(original.json).toMatchObject({ ok: true, dispatch: 'dispatched' });
 
     const staleCsrf = await call(gateway.origin, '/daemon/request/agent.create', {
-      method: 'POST', body: { name: 'blocked' }, headers: browserHeaders(next, cookiesFrom(refreshed), String(opened.session.csrf)),
+      method: 'POST', body: { name: 'blocked' }, headers: browserHeaders(next, String(opened.session.csrf)),
     });
     expect(staleCsrf.status).toBe(403);
     expect(staleCsrf.json).toMatchObject({ code: 'CSRF_REJECTED', dispatch: 'not-dispatched' });
@@ -205,7 +204,6 @@ describe('session rotation and fencing', () => {
     const readWithoutCsrf = await call(gateway.origin, '/daemon/request/agent.list', {
       method: 'POST', body: {},
       headers: {
-        cookie: cookiesFrom(refreshed),
         'x-mobe-view': String(next.view),
         'x-mobe-generation': String(next.generation),
         'x-mobe-catalog-digest': DIGEST,
@@ -220,60 +218,42 @@ describe('session rotation and fencing', () => {
     const revoking = await host(config(target.endpoint));
     const live = await open(revoking.origin);
     const logout = await call(revoking.origin, '/daemon/session/logout', {
-      method: 'POST', body: {}, headers: browserHeaders(live.session, live.cookies),
+      method: 'POST', body: {}, headers: browserHeaders(live.session),
     });
     expect(logout.status).toBe(200);
     expect(logout.json).toMatchObject({ ok: true, revoked: true });
     conforms('logoutResponse', logout.json);
-    const after = await call(revoking.origin, '/daemon/readyz', { headers: browserHeaders(live.session, live.cookies) });
+    const after = await call(revoking.origin, '/daemon/readyz', { headers: browserHeaders(live.session) });
     expect(after.status).toBe(401);
   });
 });
 
-describe('developer tools session attach', () => {
-  it('exists only with the host argument, returns the live session and rotates nothing', async () => {
+describe('developer tools session', () => {
+  it('uses the regular handshake and has no attach route with or without developer tools', async () => {
     const target = await upstream();
-    const plain = await host(config(target.endpoint));
-    const plainSession = await open(plain.origin);
-    expect(plainSession.session.devTools).toBeUndefined();
-    const absent = await call(plain.origin, '/daemon/session/attach', {
-      method: 'POST', body: {}, headers: { cookie: plainSession.cookies, 'x-mobe-view': String(plainSession.session.view) },
-    });
-    expect(absent.status).toBe(404);
-    expect(absent.json).toMatchObject({ code: 'METHOD_NOT_FOUND', dispatch: 'not-dispatched' });
-    conforms('hostError', absent.json);
-
-    const gateway = await host(config(target.endpoint, { devTools: true }));
-    const opened = await open(gateway.origin);
-    conforms('sessionResponse', opened.session);
-    expect(opened.session.devTools).toEqual({ apiDocs: false });
-    const proof = { cookie: opened.cookies, 'x-mobe-view': String(opened.session.view) };
-    const attached = await call(gateway.origin, '/daemon/session/attach', { method: 'POST', body: {}, headers: proof });
-    expect(attached.status).toBe(200);
-    conforms('attachResponse', attached.json);
-    expect(attached.json).toMatchObject({
-      generation: opened.session.generation, csrf: opened.session.csrf, expiresAt: opened.session.expiresAt,
-    });
-    expect(attached.headers['set-cookie']).toBeUndefined();
-    expect(attached.raw).not.toContain(UPSTREAM_TOKEN);
-
-    const again = await call(gateway.origin, '/daemon/session/attach', { method: 'POST', body: {}, headers: proof });
-    expect(again.json?.generation).toBe(opened.session.generation);
-    const stillLive = await call(gateway.origin, '/daemon/request/agent.create', {
-      method: 'POST', body: { name: 'after-attach' }, headers: browserHeaders(opened.session, opened.cookies),
-    });
-    expect(stillLive.status).toBe(200);
-
-    const withoutView = await call(gateway.origin, '/daemon/session/attach', {
-      method: 'POST', body: {}, headers: { cookie: opened.cookies },
-    });
-    expect(withoutView.status).toBe(401);
-    expect(withoutView.json).toMatchObject({ code: 'SESSION_REQUIRED' });
-    const withoutOrigin = await call(gateway.origin, '/daemon/session/attach', {
-      method: 'POST', body: {}, headers: proof, omitOrigin: true,
-    });
-    expect(withoutOrigin.status).toBe(403);
-  }, HOST_TEST_TIMEOUT_MS);
+    for (const devTools of [false, true]) {
+      const gateway = await host(config(target.endpoint, { devTools }));
+      const opened = await open(gateway.origin);
+      expect(opened.session.devTools).toEqual(devTools ? { apiDocs: false } : undefined);
+      const proof = { 'x-mobe-view': String(opened.session.view) };
+      const removed = await call(gateway.origin, '/daemon/session/attach', { method: 'POST', body: {}, headers: proof });
+      expect(removed.status).toBe(404);
+      expect(removed.json).toMatchObject({ code: 'METHOD_NOT_FOUND', dispatch: 'not-dispatched' });
+      conforms('hostError', removed.json);
+      if (!devTools) continue;
+      const docs = await call(gateway.origin, '/daemon/session', { method: 'POST', body: {}, headers: proof });
+      expect(docs.status).toBe(200);
+      conforms('sessionResponse', docs.json);
+      expect(docs.raw).not.toContain(UPSTREAM_TOKEN);
+      expect(docs.json).toMatchObject({ principal: opened.session.principal, catalog: opened.session.catalog });
+      expect(docs.json?.generation).not.toBe(opened.session.generation);
+      expect(docs.json?.csrf).not.toBe(opened.session.csrf);
+      const missing = await call(gateway.origin, '/daemon/session', { method: 'POST', body: {} });
+      expect(missing.json).toMatchObject({ code: 'SESSION_REQUIRED' });
+      const crossOrigin = await call(gateway.origin, '/daemon/session', { method: 'POST', body: {}, headers: proof, omitOrigin: true });
+      expect(crossOrigin.status).toBe(403);
+    }
+  });
 });
 
 describe('logout CSRF', () => {
@@ -281,12 +261,11 @@ describe('logout CSRF', () => {
     const target = await upstream();
     const gateway = await host(config(target.endpoint));
     const opened = await open(gateway.origin);
-    const control = opened.cookies.split('; ').find((part) => part.startsWith('mobe_gui_control=')) as string;
     const refreshed = await call(gateway.origin, '/daemon/session', {
-      method: 'POST', body: {}, headers: { cookie: control, 'x-mobe-view': String(opened.session.view) },
+      method: 'POST', body: {}, headers: { 'x-mobe-view': String(opened.session.view) },
     });
     const next = refreshed.json as Record<string, unknown>;
-    const headers = browserHeaders(next, cookiesFrom(refreshed));
+    const headers = browserHeaders(next);
     const withoutCsrf = { ...headers };
     delete withoutCsrf['x-mobe-csrf'];
     const attempts: Array<[string, Record<string, string>]> = [
@@ -408,7 +387,7 @@ describe('upstream readiness, identity and catalog pin', () => {
     });
 
     const catalogResponse = await call(gateway.origin, '/daemon/request', {
-      headers: browserHeaders(opened.session, opened.cookies),
+      headers: browserHeaders(opened.session),
     });
     expect(catalogResponse.status).toBe(200);
     expect(catalogResponse.json).toMatchObject({ catalogVersion: '2' });
@@ -417,7 +396,7 @@ describe('upstream readiness, identity and catalog pin', () => {
       expect.objectContaining({ name: 'agent.create', mutates: true }),
     ]));
 
-    const readHeaders = browserHeaders(opened.session, opened.cookies);
+    const readHeaders = browserHeaders(opened.session);
     delete readHeaders['x-mobe-csrf'];
     const read = await call(gateway.origin, '/daemon/request/agent.list', {
       method: 'POST', body: {}, headers: readHeaders,
@@ -456,24 +435,24 @@ describe('method relay and dispatch receipts', () => {
     const opened = await open(gateway.origin);
 
     const getWrite = await call(gateway.origin, '/daemon/request/agent.create', {
-      method: 'GET', headers: browserHeaders(opened.session, opened.cookies),
+      method: 'GET', headers: browserHeaders(opened.session),
     });
     expect(getWrite.status).toBe(405);
     expect(getWrite.json).toMatchObject({ code: 'HTTP_METHOD_NOT_ALLOWED', dispatch: 'not-dispatched' });
 
     const unknown = await call(gateway.origin, '/daemon/request/not.registered', {
-      method: 'POST', body: {}, headers: browserHeaders(opened.session, opened.cookies),
+      method: 'POST', body: {}, headers: browserHeaders(opened.session),
     });
     expect(unknown.status).toBe(404);
     expect(unknown.json).toMatchObject({ code: 'METHOD_NOT_FOUND', dispatch: 'not-dispatched' });
 
     const blocked = await call(gateway.origin, '/daemon/request/hosts', {
-      method: 'POST', body: {}, headers: browserHeaders(opened.session, opened.cookies),
+      method: 'POST', body: {}, headers: browserHeaders(opened.session),
     });
     expect(blocked.status).toBe(409);
     expect(blocked.json).toMatchObject({ code: 'METHOD_NOT_CALLABLE', dispatch: 'not-dispatched' });
 
-    const driftHeaders = browserHeaders(opened.session, opened.cookies);
+    const driftHeaders = browserHeaders(opened.session);
     driftHeaders['x-mobe-catalog-digest'] = 'sha256:other';
     const drift = await call(gateway.origin, '/daemon/request/agent.list', {
       method: 'POST', body: {}, headers: driftHeaders,
@@ -482,7 +461,7 @@ describe('method relay and dispatch receipts', () => {
     expect(drift.json).toMatchObject({ code: 'CATALOG_MISMATCH', dispatch: 'not-dispatched' });
     expect(dispatches).toBe(0);
 
-    const pinnedHeaders = browserHeaders(opened.session, opened.cookies);
+    const pinnedHeaders = browserHeaders(opened.session);
     delete pinnedHeaders['x-mobe-catalog-digest'];
     const pinned = await call(gateway.origin, '/daemon/request/agent.list', {
       method: 'POST', body: {}, headers: pinnedHeaders,
@@ -514,10 +493,10 @@ describe('method relay and dispatch receipts', () => {
       method: 'POST',
       body: { query: 'ignored-body-value' },
       headers: {
-        ...browserHeaders(opened.session, opened.cookies),
+        ...browserHeaders(opened.session),
         'x-mobe-request-id': 'browser-request-id',
         'x-mobe-catalog-digest': DIGEST,
-        cookie: `${opened.cookies}; hostile=value`,
+        cookie: 'mobe_gui_session=legacy; hostile=value',
       },
     });
     expect(response.status).toBe(202);
@@ -549,7 +528,7 @@ describe('method relay and dispatch receipts', () => {
     });
     const gateway = await host(config(target.endpoint));
     const opened = await open(gateway.origin);
-    const headers = browserHeaders(opened.session, opened.cookies);
+    const headers = browserHeaders(opened.session);
 
     const arrayBody = await call(gateway.origin, '/daemon/request/agent.list', {
       method: 'POST', body: [], headers,
@@ -598,7 +577,7 @@ describe('method relay and dispatch receipts', () => {
     const gateway = await host(config(target.endpoint));
     const opened = await open(gateway.origin);
     const response = await call(gateway.origin, '/daemon/request/agent.list', {
-      method: 'POST', body: {}, headers: browserHeaders(opened.session, opened.cookies),
+      method: 'POST', body: {}, headers: browserHeaders(opened.session),
     });
     expect(response.status).toBe(409);
     expect(response.json).toEqual(missing);
@@ -610,7 +589,7 @@ describe('method relay and dispatch receipts', () => {
     const invalidGateway = await host(config(invalid.endpoint));
     const invalidOpen = await open(invalidGateway.origin);
     const invalidResponse = await call(invalidGateway.origin, '/daemon/request/agent.create', {
-      method: 'POST', body: { name: 'x' }, headers: browserHeaders(invalidOpen.session, invalidOpen.cookies),
+      method: 'POST', body: { name: 'x' }, headers: browserHeaders(invalidOpen.session),
     });
     expect(invalidResponse.status).toBe(502);
     expect(invalidResponse.json).toMatchObject({ code: 'UPSTREAM_INVALID_RESPONSE', dispatch: 'unknown' });
@@ -621,7 +600,7 @@ describe('method relay and dispatch receipts', () => {
     const oversizedGateway = await host(config(oversized.endpoint));
     const oversizedOpen = await open(oversizedGateway.origin);
     const oversizedResponse = await call(oversizedGateway.origin, '/daemon/request/agent.list', {
-      method: 'POST', body: {}, headers: browserHeaders(oversizedOpen.session, oversizedOpen.cookies),
+      method: 'POST', body: {}, headers: browserHeaders(oversizedOpen.session),
     });
     expect(oversizedResponse.status).toBe(502);
     expect(oversizedResponse.json).toMatchObject({ code: 'UPSTREAM_RESPONSE_TOO_LARGE', dispatch: 'not-dispatched' });
@@ -634,13 +613,13 @@ describe('method relay and dispatch receipts', () => {
     expect(target.captured).toHaveLength(2);
 
     const write = await call(gateway.origin, '/daemon/request/agent.create', {
-      method: 'POST', body: { name: 'x' }, headers: browserHeaders(opened.session, opened.cookies),
+      method: 'POST', body: { name: 'x' }, headers: browserHeaders(opened.session),
     });
     expect(write.status).toBe(502);
     expect(write.json).toMatchObject({ ok: false, code: 'UPSTREAM_UNAVAILABLE', dispatch: 'unknown' });
 
     const read = await call(gateway.origin, '/daemon/request/agent.list', {
-      method: 'POST', body: {}, headers: browserHeaders(opened.session, opened.cookies),
+      method: 'POST', body: {}, headers: browserHeaders(opened.session),
     });
     expect(read.status).toBe(502);
     expect(read.json).toMatchObject({ ok: false, code: 'UPSTREAM_UNAVAILABLE', dispatch: 'not-dispatched' });

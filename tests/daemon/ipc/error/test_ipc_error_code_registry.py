@@ -48,6 +48,10 @@ producer, method declaration, or code-specific consumer. The fixture still
 requires exact membership, and the retained wire values keep their spelling.
 
 Decision (#505 E2/E4): retire six more codes and their obsolete declarations.
+
+Decision (#1808 O1, design docs/design/orgfs-space-cost-2026-12-21.md §1):
+ORGFS_SPACES_FULL joins the frozen set; ``orgfs.create`` and ``orgfs.join`` and
+the org methods that call them refuse a space the transport has no room for.
 """
 
 from __future__ import annotations
@@ -122,6 +126,7 @@ FROZEN_CODES = frozenset(
         "BLOCK_NOT_PUBLISHABLE",
         "FEED_REF_INVALID",
         "AGENT_NOT_FOUND",
+        "AGENT_NOT_ON_THIS_DEVICE",
         "INVALID_AGENT_NAME",
         "AGENT_SECRET_RESOLUTION_FAILED",
         "AMBIGUOUS_TARGET",
@@ -173,6 +178,7 @@ FROZEN_CODES = frozenset(
         "LIFECYCLE_OPERATION_UNSETTLED",
         "MCP_CHANNEL_STALE",
         "INBOX_BATCH_SPILL_UNAVAILABLE",
+        "INBOX_CONTENT_INVALID",
         "MESSAGE_ACK_UNAVAILABLE",
         "MESSAGE_BODY_UNAVAILABLE",
         "MESSAGE_REPLY_RESOURCES_UNSUPPORTED",
@@ -185,6 +191,7 @@ FROZEN_CODES = frozenset(
         # offending path and carries the same grow-only contract as the rest.
         "ORGFS_INVALID_SPACE_DIRECTORY",
         "ORGFS_LAYOUT_UNSUPPORTED",
+        "ORGFS_SPACES_FULL",
         "ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG",
         "ORG_ACL_GRANT_FORBIDDEN",
         "ORG_ACL_GRANT_NOT_OWNED",
@@ -276,6 +283,8 @@ FROZEN_CODES = frozenset(
         "REQUEST_PENDING",
         "REQUEST_EXPIRED",
         "ORG_REQUESTS_CLOSED",
+        "INVITE_SUPERSEDED",
+        "ORG_STORAGE_UNAVAILABLE",
         "ORG_MAILBOX_LIMIT_REACHED",
         "ORG_REQUEST_OWNER_UNSUPPORTED",
         "ORG_REQUEST_AUTHORITY_CHANGED",

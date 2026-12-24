@@ -5,7 +5,7 @@
  *   source the member group is not drawn.
  * - Agents are the local `agent.list` rows merged with every organisation's Agent directory (the agents
  *   feature's `mergeOrganizationAgents`). The subtitle is 「Agent · <role> · 运行中 / 已停用 / 状态未确认」; an empty
- *   role is left out.
+ *   role is left out. An Agent being deleted shows 正在删除 instead of its run label.
  * - Members are the viewed organisation's people (the same organisation the pill shows). A member's name is the
  *   `identity.users.list` display name for its owner when there is one, else the owner segment. A detail whose
  *   member list could not be settled is 状态未确认, not an empty list.
@@ -14,7 +14,7 @@
  */
 import { avatarKey, type AvatarKey } from '../../../avatar';
 import type { OrgDetail, OrgSummary } from '../../../org';
-import type { ManagedAgentView } from '../../../../state/agent-selectors';
+import { agentStatusLabel, type ManagedAgentView } from '../../../../state/agent-selectors';
 import type { ObjectPanelSubject } from '../../../../state/routes';
 
 export type ContactsGroupStatus = 'loading' | 'ready' | 'error' | 'no-org' | 'unavailable';
@@ -81,7 +81,7 @@ function agentRows(input: ContactsAgentsInput): readonly ContactRow[] {
       id: agentId,
       kind: 'agent',
       name: view.displayName,
-      subtitle: ['Agent', view.role.trim() || null, RUN_LABELS[view.availability] ?? CONTACTS_UNKNOWN]
+      subtitle: ['Agent', view.role.trim() || null, agentStatusLabel(view, RUN_LABELS[view.availability] ?? CONTACTS_UNKNOWN)]
         .filter((part): part is string => part !== null)
         .join(' · '),
       avatarKey: avatarKey({ kind: 'agent', agentId }),
@@ -100,7 +100,7 @@ function agentsGroup(input: ContactsAgentsInput): ContactsGroup {
     case 'unwired':
       return { status: 'unavailable', error: null, rows: [] };
     case 'loading':
-      return { status: input.views.length > 0 ? 'ready' : 'loading', error: null, rows: agentRows(input) };
+      return { status: 'loading', error: null, rows: [] };
     case 'error':
       return { status: 'error', error: input.error ?? CONTACTS_UNKNOWN, rows: agentRows(input) };
     case 'ready':

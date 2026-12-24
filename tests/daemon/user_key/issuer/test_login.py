@@ -15,8 +15,8 @@ from mobe.core.app.user_key.issuer.login import (
 from mobe.core.app.user_key.issuer.sources import owner_key_port
 from mobe.core.app.user_key.issuer.state import IssuerState
 from mobe.core.app.user_key.login_key import ensure_login_user_key
-from mobe.identity import DeviceRecord, UserKey, machine_fingerprint, write_device_record
-from mobe.kernel import atomic_json_write, ipc_errors
+from mobe.kernel import atomic_json_write, ipc_errors, machine_identity
+from mobe.identity import DeviceRecord, UserKey, write_device_record
 
 OWNER = "alice@test.invalid"
 SUBJECT = "test-sub"
@@ -26,7 +26,7 @@ ISSUER = "https://issuer.test.invalid"
 def _record(home, state, device):
     ensure_login_user_key(home, state, OWNER, device)
     store = UserKey.Store(state_dir=state, owner=OWNER, subject=SUBJECT,
-                          device_uid=device.device_uid, fingerprint=machine_fingerprint())
+                          device_uid=device.device_uid, identity=machine_identity())
     return store, store.load_for_signing()
 
 
@@ -104,7 +104,7 @@ def test_login_checks_signed_documents_at_receipt(
         clock=lambda: now,
     )
 
-    assert step(home, state_dir, OWNER, device)["state"] == expected
+    assert step(home, state_dir, OWNER, device, machine_identity())["state"] == expected
     assert store.load_for_signing().state == expected
 
 
@@ -351,7 +351,7 @@ def test_ensure_login_user_key_and_binding_combines_local_and_online_steps(tmp_p
             "binding": _binding_token(issuer, _record(home, state_dir, device)[1]),
             "revocations": _revocations(issuer),
         },
-        keys=lambda: issuer.keys, now=1001,
+        keys=lambda: issuer.keys, now=1001, identity=machine_identity(),
     )
     assert answer["state"] == "bound"
     store, record = _record(home, state_dir, device)
@@ -372,6 +372,6 @@ def test_wrapper_missing_subject_is_unavailable(tmp_path, issuer):
     answer = ensure_login_user_key_and_binding(
         home, tmp_path / "state", OWNER, device, issuer=ISSUER,
         issue_binding=lambda **_: {"binding": "unused", "revocations": "unused"},
-        keys=lambda: issuer.keys, now=1001,
+        keys=lambda: issuer.keys, now=1001, identity=machine_identity(),
     )
     assert answer["state"] == "unavailable"

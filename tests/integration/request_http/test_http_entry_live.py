@@ -1,11 +1,14 @@
-"""H-01: real isolated daemon + real HTTP process, no fixtures as authority."""
+"""H-01: the embedded HTTP application against a real isolated daemon."""
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import time
 
+import httpx
+import pytest
 
 from mobe.kernel import daemon_request_once
 
@@ -335,51 +338,29 @@ def test_raw_framing_and_size_refusals(http_server) -> None:
 
 
 def test_huge_declared_body_is_refused_without_waiting_for_content(http_server) -> None:
-    status, raw = http_server.raw(
-        (
-            "POST /daemon/request/conversations.list HTTP/1.1\r\nHost: 127.0.0.1\r\n"
-            f"Authorization: Bearer {http_server.token}\r\n"
-            "Content-Type: application/json\r\nContent-Length: 999999999\r\n\r\n"
-        ).encode(),
-        timeout=1,
-    )
-    body = json.loads(raw)
-    assert (status, body["code"], body["dispatch"]) == (
+    async def exchange() -> httpx.Response:
+        async def unread_body():
+            yield pytest.fail("the HTTP app read a body declared far over budget")
+
+        transport = httpx.ASGITransport(app=http_server.server.asgi_app())
+        async with asyncio.timeout(1), httpx.AsyncClient(
+            base_url="http://127.0.0.1", transport=transport,
+        ) as client:
+            return await client.post(
+                "/daemon/request/conversations.list",
+                headers={
+                    "Authorization": f"Bearer {http_server.token}",
+                    "Content-Type": "application/json",
+                    "Content-Length": "999999999",
+                },
+                content=unread_body(),
+            )
+
+    response = asyncio.run(exchange())
+    body = response.json()
+    assert (response.status_code, body["code"], body["dispatch"]) == (
         413, "HTTP_BODY_TOO_LARGE", "not-dispatched",
     )
-
-
-def test_cors_preflight_and_error_origin(http_server) -> None:
-    origin = "http://127.0.0.1:4173"
-    status, headers, _ = http_server.request(
-        "OPTIONS", "/daemon/request/conversations.list", headers={"Origin": origin}
-    )
-    assert status == 204
-    assert headers["Access-Control-Allow-Origin"] == origin
-    assert "POST" in headers["Access-Control-Allow-Methods"]
-    assert "X-Mobe-Catalog-Digest" in headers["Access-Control-Expose-Headers"]
-    assert "Access-Control-Allow-Credentials" not in headers
-
-    status, headers, _ = http_server.request(
-        "OPTIONS", "/readyz", headers={"Origin": origin}
-    )
-    assert status == 204
-
-    status, headers, body = http_server.request(
-        "POST",
-        "/daemon/request/progress.list",
-        body={"actor": "agent:h01-owner:other-node:a.aaaaaaaaaaaaaaaaaaaaaaaaaa"},
-        headers={"Origin": origin},
-    )
-    assert status == 403
-    assert headers["Access-Control-Allow-Origin"] == origin
-    assert headers["Vary"] == "Origin"
-
-    status, headers, body = http_server.request(
-        "GET", "/daemon/request", headers={"Origin": "http://evil.example"}
-    )
-    assert (status, body["code"]) == (403, "HTTP_ORIGIN_DENIED")
-    assert "Access-Control-Allow-Origin" not in headers
 
 
 def test_epoch_change_without_a_connection_error_is_rehandshaken(http_server, daemon) -> None:
@@ -398,10 +379,6 @@ def test_epoch_change_without_a_connection_error_is_rehandshaken(http_server, da
     assert status == 200, after
     assert after["backend"]["epoch"] == new_epoch
     assert after["catalogDigest"] == headers["X-Mobe-Catalog-Digest"]
-    assert http_server.server_json["backend"]["epoch"] != new_epoch  # snapshot at startup
-    document = json.loads((http_server.isolation.runtime / "server.json").read_text(encoding="utf-8"))
-    assert document["backend"]["epoch"] == new_epoch
-
     status, _, payload = http_server.request("POST", "/daemon/request/conversations.list", body={})
     assert status == 200 and payload["dispatch"] == "dispatched"
 
@@ -475,7 +452,7 @@ def test_openapi_is_protected_and_reflects_the_live_catalog(http_server) -> None
     assert (status, body["code"]) == (404, "METHOD_NOT_FOUND")
 
 
-def test_double_slash_target_is_rejected_by_the_live_listener(http_server) -> None:
+def test_non_origin_targets_are_rejected_by_in_process_dispatch(http_server) -> None:
     status, raw = http_server.raw(
         b"GET //healthz HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
     )

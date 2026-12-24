@@ -160,10 +160,10 @@ def correlated_reply(
             return None
         try:
             body = json.loads(payload, object_pairs_hook=_unique_object)
-        except (ValueError, TypeError, UnicodeDecodeError):
-            return None
-        if (not isinstance(body, dict) or body.get("replyTo") != request_message_id
-                or (previous_body is not None and body != previous_body)):
+            if (not isinstance(body, dict) or body.get("replyTo") != request_message_id
+                    or (previous_body is not None and body != previous_body)):
+                return None
+        except (ValueError, TypeError, RecursionError):
             return None
         previous_body = body
     received_at_ms = min(rows, key=lambda row: row[3])[2]

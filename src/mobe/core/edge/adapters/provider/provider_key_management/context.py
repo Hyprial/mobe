@@ -39,7 +39,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Mapping
 
-from mobe.identity import EncryptionKey, ProviderKeys, UserKey, machine_fingerprint
+from mobe.identity import EncryptionKey, ProviderKeys, UserKey
 from mobe.kernel import DaemonRequestError, ipc_errors
 from .api import AgentRef, ProviderKeyService
 from .ops.records import HighWater, OwnerContext
@@ -66,12 +66,15 @@ def service_for(app: Any) -> ProviderKeyService:
 
 
 def _resolve_signer(app: Any) -> Any:
+    resolver = getattr(app, "_user_key_signer_for", None)
+    if callable(resolver):
+        try:
+            return resolver()
+        except UserKey.Error:
+            raise _unavailable() from None
     signer = getattr(app, "_user_key_signer", None)
     if signer is not None:
         return signer
-    resolver = getattr(app, "_user_key_signer_for", None)
-    if callable(resolver):
-        return resolver()
     raise _unavailable()
 
 
@@ -87,8 +90,13 @@ def owner_context(app: Any) -> OwnerContext:
         resolver = LocalSpaceResolver(Path(home)) if home else UNAVAILABLE_RESOLVER
     store = resolver.store_for(sub)
     try:
-        sealed = EncryptionKey.Store(state_dir=Path(app.state_dir), kind="user", subject=sub,
-                                     device_uid=device_uid, fingerprint=machine_fingerprint())
+        sealed = EncryptionKey.Store(
+            state_dir=Path(app.state_dir),
+            kind="user",
+            subject=sub,
+            device_uid=device_uid,
+            identity=signer.store.identity,
+        )
     except UserKey.Error:
         raise _unavailable() from None
     clock = getattr(app, "_provider_key_clock", None) or _now_ms

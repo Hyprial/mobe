@@ -116,7 +116,7 @@ class SelectedDeviceEndpoint:
                 receiver.registry, receiver.device, self.service._key(), header
             )
             yield self.key, json.dumps({"reply": reply, "proof": proof}).encode()
-        except (TypeError, ValueError, KeyError):
+        except (TypeError, ValueError, KeyError, RecursionError):
             return
 
     def close(self):
@@ -213,7 +213,7 @@ class SelectedDeviceSender:
                 result = UserDeliveryResult(**reply)
                 if result.message_id == request.message_id:
                     return result
-            except (TypeError, KeyError, ValueError):
+            except (TypeError, KeyError, ValueError, RecursionError):
                 continue
         return None
 

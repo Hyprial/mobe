@@ -1,6 +1,6 @@
 """Read-only ``orgfs.*`` MethodSpecs (batch 3).
 
-Every handler forwards to ``DaemonApplication._handle_orgfs``; no orgfs store
+Every handler forwards to ``OrgPort.dispatch_orgfs``; no orgfs store
 logic is copied.  Read methods are ``mutates=False`` / ``retry="safe"`` and
 keep the local-operator audience.
 """
@@ -19,6 +19,7 @@ from mobe.kernel import (
     ipc_errors,
 )
 
+from ....ports import OrgPort
 from .wire import (
     Boolean,
     CHANGE_EVENT,
@@ -151,14 +152,14 @@ _SPACES_RESULT = _object({"spaces": {"type": "array", "items": SPACE}})
 
 def _forward(
     method: str,
-    app: Any,
+    app: OrgPort,
     params: Mapping[str, Any],
     trusted_message_origin: str | None,
 ) -> JsonObject:
     from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
 
     try:
-        return app._handle_orgfs(
+        return app.dispatch_orgfs(
             method, dict(params), trusted_origin=trusted_message_origin
         )
     except (DaemonRequestError, OrgFsError) as error:
@@ -178,7 +179,7 @@ def _forward(
 
 
 def orgfs_spaces(
-    app: Any,
+    app: OrgPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -187,7 +188,7 @@ def orgfs_spaces(
 
 
 def orgfs_resolve(
-    app: Any,
+    app: OrgPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -196,7 +197,7 @@ def orgfs_resolve(
 
 
 def orgfs_ls(
-    app: Any,
+    app: OrgPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -205,7 +206,7 @@ def orgfs_ls(
 
 
 def orgfs_stat(
-    app: Any,
+    app: OrgPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -214,7 +215,7 @@ def orgfs_stat(
 
 
 def orgfs_read(
-    app: Any,
+    app: OrgPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -223,7 +224,7 @@ def orgfs_read(
 
 
 def orgfs_status(
-    app: Any,
+    app: OrgPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -232,7 +233,7 @@ def orgfs_status(
 
 
 def orgfs_trash(
-    app: Any,
+    app: OrgPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -241,7 +242,7 @@ def orgfs_trash(
 
 
 def orgfs_watch(
-    app: Any,
+    app: OrgPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
@@ -250,7 +251,7 @@ def orgfs_watch(
 
 
 def orgfs_members(
-    app: Any,
+    app: OrgPort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,

@@ -412,7 +412,7 @@ def _attempt_service_autoinstall(
     try:
         manager = _service_manager()
         state = manager.capture_unit_state()
-        status = manager.install()
+        status = manager.install(preserve_existing=True)
     except RuntimeError as error:
         reason = (
             getattr(error, "reason", None)

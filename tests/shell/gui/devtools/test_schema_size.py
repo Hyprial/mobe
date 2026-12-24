@@ -16,11 +16,9 @@
 
 from __future__ import annotations
 
-import http.client
 import json
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from mobe import __version__
 from mobe.core.edge.api.request_catalog.daemon.declared import (
@@ -33,6 +31,7 @@ from mobe.gui.host.web.devtools import SCHEMA_PATH, DevTools
 from mobe.gui.request.request_http.config import Budgets, RequestHttpConfig
 from mobe.gui.request.request_http.server import RequestHttpServer
 from tests.shell.gui.host.support import FakeUpstream, Gateway, run_gateway
+from tests.shell.request_http.support import request
 
 OWNER = "owner"
 HEADROOM = 0.25
@@ -87,29 +86,18 @@ def _served_schema(tmp_path: Path) -> bytes:
         socket_path=tmp_path / "daemon.sock",
         owner=OWNER,
         actor=f"user:{OWNER}",
-        host="127.0.0.1",
-        port=0,
-        allowed_origins=(),
         allowed_hosts=("127.0.0.1",),
-        budgets=Budgets(15.0, 5.0, 30.0, 262144, 8388608, 8, 5.0),
-        runtime_dir=tmp_path / "runtime",
-        source=tmp_path / "config.json",
+        budgets=Budgets(15.0, 5.0, 262144, 8388608, 8, 5.0),
     )
     server = RequestHttpServer(config, request_once=_request_once)
     server.start()
     try:
-        endpoint = urlsplit(server.endpoint)
-        connection = http.client.HTTPConnection(endpoint.hostname, endpoint.port, timeout=30)
-        try:
-            connection.request("GET", "/openapi.json", headers={"Authorization": f"Bearer {server.token}"})
-            response = connection.getresponse()
-            body = response.read()
-            assert response.status == 200
-        finally:
-            connection.close()
+        response = request(server, "GET", "/openapi.json",
+                           headers={"Authorization": f"Bearer {server.token}"}, timeout=30)
+        assert response.status_code == 200
+        return response.content
     finally:
         server.shutdown()
-    return body
 
 
 def test_the_real_request_schema_leaves_a_quarter_of_the_host_limit_free(tmp_path: Path) -> None:

@@ -37,7 +37,7 @@ from .test_betterauth_wire_and_jwks import (
 
 
 def test_user_401_after_refresh_requires_login_and_proof_signing_failure_is_retryable(tmp_path):
-    from mobe.identity import MailboxNotLoggedIn
+    from mobe.core.domain.cells.kinds.user.interface import MailboxNotLoggedIn
 
     with BetterAuthV1StubServer() as server:
         home = seed_bound_home(tmp_path, server.issuer)

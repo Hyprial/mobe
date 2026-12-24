@@ -41,7 +41,8 @@
 - **每个领域一个 Protocol**：`AgentPort`、`MessagePort`、`AdapterPort`、`ConversationsPort`、`MobilePort`、`OrgPort`、`RoutinePort`、`WorkflowPort`、`IdentityPort`、`NetworkPort`、`MaintenancePort`、`DaemonStatusPort`。
   - 只有一两个方法的领域并入语义最近的端口，不为每个目录单开一个。
   - 跨领域共用的能力归其所有者领域，例如 routine 服务归 `RoutinePort`，由需要它的目录同时依赖两个端口。
-- **公开名字**：去掉前导下划线与 `ipc_` 前缀，按领域命名，例如 `_ipc_message_ack` 变成 `MessagePort.message_ack`。
+- **公开名字**：去掉前导下划线与 `ipc_` 前缀，按领域命名，例如 `_ipc_message_ack` 变成 `MessagePort.acknowledge_message`。
+  - 不与处理函数同名：网络可达性门按短名解析调用，同名会让结果变模糊。
   - 与 `DaemonApplication` 已有公开成员重名时，由该领域的实现 PR 选名，并写进端口模块的文件头。
   - 改名用 LibCST 清单机械重放，含测试中的直接调用。
 - **实例属性不直接暴露**：19 个实例属性（`_inbox`、`_lark_client`、`_autoupdate` 等）优先改成端口上的操作。必须交出对象时，返回类型是 domain 或 runtime ports 的公共类型，不交出 `core/app` 的具体类。
@@ -54,19 +55,21 @@
   - 原私有方法在改名 PR 中整体改名，不保留私有别名。
   - 组合根放一个模块级类型断言：`_check: AgentPort = cast_app`，形式由第一个实现 PR 选定，静态检查可见。
   - 另有一个测试按 `runtime_checkable` 逐端口断言 `DaemonApplication` 实例满足端口。
-- **测试替身**：`tests/support/application_port/{node,pac}/<领域>.py` 为每个端口提供带类型的替身基类，未覆盖的方法抛 `NotImplementedError` 并写明方法名。
+- **测试替身**：`tests/support/application_port/{messaging,node,pac}/<领域>.py` 为每个端口提供带类型的替身基类，未覆盖的方法抛 `NotImplementedError` 并写明方法名。
   - 端口新增方法时，替身基类在同一 PR 补上，各测试的替身不再各自补属性。
   - 改到某领域时，该领域的 `SimpleNamespace` app 替身迁到基类。
 
 ## 5. 门禁
 
-新增 `scripts/ci/check_application_port.py` 与只减不增的账本 `scripts/ci/application-port-baseline.json`，与模块边界门同一套基点规则：完整 40 位 SHA，与基线分支比较，在同一 PR 里新增违规的同时新增账本行会失败。
+门禁是 `scripts/ci/check_application_port.py`，扫描当前代码树，任何一次违规都失败，没有豁免。迁移期间曾用只减不增的账本登记存量；#2352 把它清零，#2380 删除账本。
+
+没有扫描到文件，或 `ports` 下没有找到端口类时，门禁也失败，以免目录改名或搬走后悄悄通过。
 
 在 `src/mobe/core/edge/api` 内，以下都算违规：
 
 1. 对 app 接收方的下划线属性访问（`app._x`），含读、写与调用。
 2. 以常量名对 app 接收方调用 `getattr`、`hasattr`、`setattr`、`delattr`，不论名字是否带下划线。
-3. 以非常量名对 app 接收方做上述调用，或经 `vars(app)`、`app.__dict__`、`operator.attrgetter` 访问。这一类没有账本额度，直接失败。
+3. 以非常量名对 app 接收方做上述调用，或经 `vars(app)`、`app.__dict__`、`operator.attrgetter`、`operator.methodcaller` 访问。
 
 app 接收方是以下两种之一：
 
@@ -76,7 +79,7 @@ app 接收方是以下两种之一：
 规则：
 
 - 名字表写在检查器里，扩充只能通过评审。
-- 账本以「文件 + 访问名 + 访问方式」为身份、按次数登记。首版由检查器从 dev 生成，等于第 1 节盘点。
+- 门禁按「文件 + 访问名 + 访问方式」汇总次数并报告。
 - 门禁先于任何迁移合入。检查器自测须覆盖上述每种形式的正例与反例。
 
 ## 6. 顺序与退出

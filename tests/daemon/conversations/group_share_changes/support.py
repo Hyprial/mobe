@@ -148,9 +148,9 @@ class Counts:
         def here() -> bool:
             return outer._thread == threading.get_ident()
 
-        def parsed(line: str) -> Any:
+        def parsed(line: str, **options: Any) -> Any:
             outer.parsed += here()
-            return parse(line)
+            return parse(line, **options)
 
         def at_the_peer(*args: Any) -> Any:
             mine, outer._thread = outer._thread, None

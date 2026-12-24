@@ -239,6 +239,8 @@ def _build_service(
 
     state_dir = getattr(app, "state_dir", None)
     service = OrgNetworkService(
+        attach=app._attach_org_peers,
+        removals=app._removal_journal(Path(app.mobe_home), tailnet) if tailnet is not None else None,
         fs=fs,
         home=Path(app.mobe_home),
         node_id=app.node_id,
@@ -305,17 +307,23 @@ def _org_from_link(link: str) -> str | None:
         return None
 
 
+def _declared_error_data(
+    code: str, data: dict[str, Any] | None, declared_errors: tuple[MethodError, ...],
+) -> dict[str, Any] | None:
+    declared = next((item for item in declared_errors if item.code == code), None)
+    if declared is None or data is None:
+        return data
+    if declared.data_schema is None:
+        return None
+    fields = declared.data_schema["properties"]
+    return {key: value for key, value in data.items() if key in fields}
+
+
 def _translate(
     error: BaseException, *, declared_errors: tuple[MethodError, ...] = (),
 ) -> DaemonRequestError:
     if isinstance(error, OrgFsError):
-        declared = next((item for item in declared_errors if item.code == error.code), None)
-        data = error.details
-        if declared is not None:
-            if declared.data_schema is None:
-                return DaemonRequestError(error.code, str(error))
-            fields = declared.data_schema["properties"]
-            data = {key: value for key, value in data.items() if key in fields}
+        data = _declared_error_data(error.code, error.details, declared_errors)
         return DaemonRequestError(error.code, str(error), data)
     if isinstance(error, InviteError):
         return DaemonRequestError(error.code, str(error))
@@ -326,7 +334,8 @@ def _translate(
             {"timeoutSeconds": error.details.get("timeoutSeconds")},
         )
     if isinstance(error, (OrgNetworkError, ForwardingSidecarError)):
-        return DaemonRequestError(error.code, str(error), error.details or None)
+        data = _declared_error_data(error.code, error.details or None, declared_errors)
+        return DaemonRequestError(error.code, str(error), data)
     if isinstance(error, ValueError):
         return DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error))
     return DaemonRequestError("ORG_NETWORK_ERROR", str(error))
@@ -401,6 +410,13 @@ def _join_and_settle(app: Any, link: str) -> dict:
             actors.prune_if_unowned(org)
 
 
+def _join_with_errors(app: Any, link: str, *, declared_errors: tuple[MethodError, ...]) -> dict:
+    try:
+        return _join_and_settle(app, link)
+    except (OrgFsError, ForwardingSidecarError, InviteError, OrgNetworkError, ValueError) as error:
+        raise _translate(error, declared_errors=declared_errors) from error
+
+
 def ipc_checked_invite(app, params, *, confirm):
     from .preview.session import _invalid, _unavailable, preview, take
 
@@ -434,6 +450,10 @@ def ipc_checked_invite(app, params, *, confirm):
         if error.code == "INVITE_INVALID":
             raise _invalid() from None
         raise _unavailable() from None
+    except OrgNetworkError as error:
+        if error.code == "INVITE_WITHDRAWN":
+            raise DaemonRequestError(error.code, str(error)) from error
+        raise _unavailable() from None
     except (OSError, RuntimeError, ValueError, KeyError, TypeError):
         raise _unavailable() from None
     finally:
@@ -452,11 +472,10 @@ def ipc_org_join(
         port = getattr(app, "org_request_admission", None)
         if port is None or deadline_seconds is None:
             raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "Invitation service unavailable.")
-        return port.accept_invitation(link, deadline_seconds=deadline_seconds)
-    try:
-        return _join_and_settle(app, link)
-    except (OrgFsError, ForwardingSidecarError, InviteError, OrgNetworkError, ValueError) as error:
-        raise _translate(error, declared_errors=declared_errors) from error
+        return port.accept_invitation(
+            link, deadline_seconds=deadline_seconds, declared_errors=declared_errors,
+        )
+    return _join_with_errors(app, link, declared_errors=declared_errors)
 
 
 def ipc_org_leave(app: Any, params: JsonObject) -> dict:
@@ -520,9 +539,23 @@ def ipc_org_delete(app: Any, params: JsonObject) -> dict:
                 confirmed=_optional_boolean(params.get('confirmed'), 'confirmed') or False,
                 operation_id=_optional_string_param(params.get('operationId'), 'operationId'),
             )
-        settled = _access_changed(app, "org-delete", result, org=org)
-        org_registry_changed(app, "delete", result)
-        return settled
+        complete = result.get("phase") == "complete"
+        try:
+            settled = _access_changed(app, "org-delete", result, org=org)
+            org_registry_changed(app, "delete", result)
+            if complete and app.mobe_home is not None:
+                from .request.invitations.upkeep import mailbox_close_pending
+
+                if mailbox_close_pending(Path(app.mobe_home), result["spaceId"]):
+                    settled = {**settled, "mailboxClosePending": True}
+            return settled
+        finally:
+            if complete:
+                from .request.worker import OrgRequestMailboxWorker
+
+                worker = getattr(app, "_org_request_mailbox_worker", None)
+                if isinstance(worker, OrgRequestMailboxWorker):
+                    worker.wake_upkeep()
     except OrgFsError as error:
         registry_teardown_failed(app, org, params)
         raise _translate(error) from error

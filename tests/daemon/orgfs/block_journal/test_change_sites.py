@@ -3,7 +3,8 @@
 #   document happens inside ``BlockJournal.recording``.  ``KNOWN`` names every
 #   function of the document package that can reach such a change; a new one
 #   must be put inside ``recording`` (or shown not to touch an authoritative
-#   content document) and then added here.
+#   content document) and then added here.  ``apply_stored_update`` is the same
+#   change under the name the store gives it.
 # - A mention counts, not only a call: an alias or ``getattr`` changes a
 #   document as well.  The blocks root counts too, because whoever has the map
 #   can write it.  Code outside a function belongs to ``<module>``.
@@ -40,6 +41,7 @@ KNOWN = {
     (CONTENT, "content_operation", "write"),
     ("model.py", "set", "write"),
     ("coordinator/registry.py", "__init__", "update"),
+    ("coordinator/registry.py", "_creation_doc", "update"),
     ("coordinator/registry.py", "load_directory", "update"),
     ("model.py", "__init__", "update"),
     ("model.py", "apply_update", "update"),
@@ -88,7 +90,7 @@ def _name(node: ast.AST) -> str | None:
 
 def _kind(node: ast.AST) -> str | None:
     name = _name(node)
-    if name == "apply_update":
+    if name in ("apply_update", "apply_stored_update"):
         return "update"
     if name in _WRITERS or (
         isinstance(node, ast.Call) and _name(node.func) == "set" and any(word.arg == "blocks" for word in node.keywords)
@@ -228,6 +230,7 @@ MUTANTS = {
     ),
     "local without recording": _replaced(COMMIT, _ENTERED, _ENTERED.replace("recording, ", "")),
     "new function": _added("\n\ndef _other(document, update):\n    document.apply_update(update)\n"),
+    "stored update": _added("\n\ndef _other(document, update):\n    apply_stored_update(document, update)\n"),
     "async function": _added("\n\nasync def _other(document, update):\n    document.apply_update(update)\n"),
     "alias": _added("\n\ndef _other(document, update):\n    change = document.apply_update\n    change(update)\n"),
     "getattr": _added('\n\ndef _other(document, update):\n    getattr(document, "apply_update")(update)\n'),

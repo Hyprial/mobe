@@ -23,7 +23,7 @@ type HarnessEditor = Extract<AgentEditEditor, { kind: 'harness' }>;
 export interface HarnessMemberEditorProps {
   readonly editor: HarnessEditor;
   readonly readOnlyStructure: boolean;
-  readonly actions: Pick<AgentEditActions, 'onSetHarnessKind' | 'onSetModel' | 'onSetModelMode' | 'onRemoveMember' | 'onCloseEditor' | 'readModelChoices' | 'onOpenDevice'>;
+  readonly actions: Pick<AgentEditActions, 'onSetHarnessKind' | 'onSetModel' | 'onSetModelMode' | 'onRemoveMember' | 'onCloseEditor' | 'readModelChoices' | 'providerTools' | 'onOpenDevice'>;
 }
 
 function ruleText(allow: number, deny: number | null): string {
@@ -86,6 +86,7 @@ export function HarnessMemberEditor({ editor, readOnlyStructure, actions }: Harn
             harness={harness}
             current={editor.model ?? ''}
             read={actions.readModelChoices}
+            tools={actions.providerTools}
             onPick={(value) => setModel(editor.ref, value)}
             onConfigure={actions.onOpenDevice}
           />

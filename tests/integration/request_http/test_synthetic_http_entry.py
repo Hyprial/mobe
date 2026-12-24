@@ -1,15 +1,19 @@
-"""Synthetic declaration eligibility over a real isolated daemon and Uvicorn.
+"""Synthetic declaration eligibility over a real isolated daemon and embedded ASGI.
 
-The synthetic declarations are injected into both subprocesses with a
-PYTHONPATH ``sitecustomize`` hook.  This keeps the product registry untouched
-while exercising the real daemon IPC and the real HTTP entry.  No business
-method name is special-cased.
+The daemon subprocess loads synthetic declarations through ``sitecustomize``.
+The embedded app loads the same fixture for the duration of the test.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
+import runpy
+import sys
 import textwrap
+from types import ModuleType
+
+import pytest
 
 from mobe.kernel import daemon_request_once
 
@@ -108,7 +112,8 @@ _DECLARATIONS_HOOK = textwrap.dedent(
     def _declarations():
         packaged = _PACKAGED()
         names = {entry["name"] for entry in packaged}
-        added = [entry for entry in _registry.daemon_catalog()["methods"] if entry["name"] not in names]
+        catalog = _registry.export_catalog(_registry.METHOD_REGISTRY.specs, metaschema=False)
+        added = [entry for entry in catalog["methods"] if entry["name"] not in names]
         return [*packaged, *added]
 
 
@@ -154,6 +159,29 @@ def _write_probe(root: Path) -> Path:
     return root
 
 
+@contextmanager
+def synthetic_declarations(probe: Path):
+    from mobe import kernel
+    from mobe.core.edge.api import request_catalog
+    from mobe.core.edge.api.request_catalog import registry
+    from mobe.gui.request.request_http import app, server
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(registry, "METHOD_REGISTRY", registry.METHOD_REGISTRY)
+        patch.setattr(registry, "BUILD_REGISTRY", registry.BUILD_REGISTRY)
+        patch.setattr(request_catalog, "METHOD_REGISTRY", request_catalog.METHOD_REGISTRY)
+        patch.setattr(kernel, "daemon_request_declarations", kernel.daemon_request_declarations)
+        bindings = probe / "synthetic_probe.py"
+        if bindings.is_file():
+            fixture = ModuleType("synthetic_probe")
+            fixture.__dict__.update(runpy.run_path(str(bindings)))
+            patch.setitem(sys.modules, "synthetic_probe", fixture)
+        runpy.run_path(str(probe / "sitecustomize.py"))
+        patch.setattr(app, "daemon_request_declarations", kernel.daemon_request_declarations)
+        patch.setattr(server, "daemon_request_declarations", kernel.daemon_request_declarations)
+        yield
+
+
 def test_declaration_only_synthetic_read_and_write_are_callable_over_real_http(
     isolation: Isolation, tmp_path: Path
 ) -> None:
@@ -166,7 +194,7 @@ def test_declaration_only_synthetic_read_and_write_are_callable_over_real_http(
         )
         assert PROBE_NAMES <= {item["name"] for item in declared["methods"]}
 
-        with running_http(isolation, pythonpath=probe) as http:
+        with synthetic_declarations(probe), running_http(isolation) as http:
             status, _, catalog = http.request("GET", "/daemon/request")
             assert status == 200, catalog
             methods = {item["name"]: item for item in catalog["methods"]}

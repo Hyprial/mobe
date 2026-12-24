@@ -7,14 +7,14 @@ and fsync away from transport callbacks and facade transactions.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 from pathlib import Path
 import threading
 import time
 import uuid
 import weakref
-from typing import TYPE_CHECKING, Any, Mapping
+from typing import TYPE_CHECKING, Any, Mapping, cast
 
 from mobe.kernel import (
     ActorEvent,
@@ -39,6 +39,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.storage.blobs  import (
 
 _BLOB_QUEUE_CAPACITY = 64
 _BLOB_CALL_TIMEOUT = 60.0
+_RECLAIM_LIST_TIMEOUT = 0.050
 @dataclass(frozen=True, slots=True)
 class _PutBlob:
     space_id: str
@@ -85,6 +86,7 @@ class _FindOtherBlobReferences:
 class _ReleaseBlob:
     space_id: str
     digest: str
+    keep_reason: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,13 +97,33 @@ class _UnpinBlob:
 
 
 @dataclass(frozen=True, slots=True)
-class _DeleteBlobIfUnreferenced:
-    digest: str
+class _QueueReclaims:
+    space_id: str | None
+    digests: tuple[str, ...]
+    reason: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class _ListReclaims:
+    after: str
+    limit: int
+
+
+@dataclass(slots=True)
+class _ReclaimBlobs:
+    unused: tuple[str, ...]
+    retained: tuple[str, ...]
+    deadline: float
+    fence: threading.Lock = field(default_factory=threading.Lock)
+    unlinked: threading.Event = field(default_factory=threading.Event)
+    processed: int = 0
+    cancelled: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class _ReadBlobChunk:
     request: bytes
+    require_reference: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,7 +146,9 @@ _BlobOperation = (
     | _FindOtherBlobReferences
     | _ReleaseBlob
     | _UnpinBlob
-    | _DeleteBlobIfUnreferenced
+    | _QueueReclaims
+    | _ListReclaims
+    | _ReclaimBlobs
     | _ReadBlobChunk
     | _ReadBlobChunkAlias
     | _HandleBlobRequest
@@ -337,15 +361,20 @@ class BlobAuthority:
                     operation.space_id, operation.digest
                 )
             elif isinstance(operation, _ReleaseBlob):
-                value = self._store.release(operation.space_id, operation.digest)
+                value = self._store.release(operation.space_id, operation.digest, keep_reason=operation.keep_reason)
             elif isinstance(operation, _UnpinBlob):
                 value = self._store.unpin(
                     operation.space_id, operation.digest, operation.reason
                 )
-            elif isinstance(operation, _DeleteBlobIfUnreferenced):
-                value = self._store.delete_if_unreferenced(operation.digest)
+            elif isinstance(operation, _QueueReclaims):
+                value = self._store.queue_reclaims(operation.space_id, operation.digests, operation.reason)
+            elif isinstance(operation, _ListReclaims):
+                value = self._store.reclaim_candidates(operation.after, operation.limit)
+            elif isinstance(operation, _ReclaimBlobs):
+                value = self._execute_reclaim(operation)
             elif isinstance(operation, _ReadBlobChunk):
-                value = self._store.get_chunk(operation.request)
+                read = self._store.get_referenced_chunk if operation.require_reference else self._store.get_chunk
+                value = read(operation.request)
             elif isinstance(operation, _ReadBlobChunkAlias):
                 value = self._store.chunk(operation.request)
             elif isinstance(operation, _HandleBlobRequest):
@@ -355,6 +384,18 @@ class BlobAuthority:
         except BaseException as error:
             return _BlobExecution(error=self._freeze_error(error))
         return _BlobExecution(value=value)
+
+    def _execute_reclaim(self, operation: _ReclaimBlobs) -> None:
+        try:
+            with operation.fence:
+                if operation.cancelled or time.monotonic() >= operation.deadline:
+                    return
+                processed, directories = self._store._unlink_reclaims(operation.unused, operation.deadline)
+                completed = operation.retained + processed
+                operation.processed = len(completed)
+        finally:
+            operation.unlinked.set()
+        self._store._finish_reclaims(completed, directories)
 
     @staticmethod
     def _freeze_error(error: BaseException) -> _BlobFailure:
@@ -429,16 +470,35 @@ class BlobAuthority:
             ),
         )
 
+    def _register_call(
+        self, operation: _BlobOperation, call_id: str, waiter: _Waiter, *, reclamation: bool,
+    ) -> _BlobCommand | None:
+        """Register a call under the authority lock."""
+        if self._closing or self._closed:
+            raise BlobError("blob authority is closed")
+        if reclamation and self._waiters:
+            return None
+        command = _BlobCommand(call_id, self._generation, operation)
+        self._waiters[call_id] = waiter
+        self._calls[call_id] = command
+        return command
+
     def _call(self, operation: _BlobOperation) -> Any:
         call_id = uuid.uuid4().hex
         waiter = _Waiter(threading.Event())
-        with self._lock:
-            if self._closing or self._closed:
-                raise BlobError("blob authority is closed")
-            self._waiters[call_id] = waiter
-            generation = self._generation
-            command = _BlobCommand(call_id, generation, operation)
-            self._calls[call_id] = command
+        reclamation = isinstance(operation, (_ListReclaims, _ReclaimBlobs))
+        if reclamation:
+            if not self._lock.acquire(blocking=False):
+                return None
+            try:
+                command = self._register_call(operation, call_id, waiter, reclamation=True)
+            finally:
+                self._lock.release()
+        else:
+            with self._lock:
+                command = self._register_call(operation, call_id, waiter, reclamation=False)
+        if command is None:
+            return None
         while True:
             admitted = self._cell.tell(command)
             if admitted is AdmissionResult.ACCEPTED:
@@ -457,6 +517,8 @@ class BlobAuthority:
             if admitted is AdmissionResult.OVERLOADED:
                 raise BlobError("blob authority mailbox is full")
             raise BlobError("blob authority is closed")
+        if reclamation:
+            return waiter
         if not waiter.done.wait(_BLOB_CALL_TIMEOUT):
             # Timeout reports only that this caller stopped waiting. The
             # accepted operation remains in custody until its completion.
@@ -496,14 +558,62 @@ class BlobAuthority:
     def referenced_elsewhere(self, space_id: str, digest: str) -> tuple[str, ...]:
         return self._call(_FindOtherBlobReferences(space_id, digest))
 
-    def release(self, space_id: str, digest: str) -> None:
-        self._call(_ReleaseBlob(space_id, digest))
+    def release(self, space_id: str, digest: str, *, keep_reason: str | None = None) -> None:
+        self._call(_ReleaseBlob(space_id, digest, keep_reason))
 
     def unpin(self, space_id: str, digest: str, reason: str) -> None:
         self._call(_UnpinBlob(space_id, digest, reason))
 
-    def delete_if_unreferenced(self, digest: str) -> bool:
-        return self._call(_DeleteBlobIfUnreferenced(digest))
+    def queue_reclaims(self, space_id: str | None, digests: tuple[str, ...], reason: str | None = None) -> None:
+        if digests:
+            self._call(_QueueReclaims(space_id, digests, reason))
+
+    def pending_reclaim_count(self) -> int:
+        return self._store.pending_reclaim_count()
+
+    def request_reclaim_page(self, after: str, limit: int) -> _Waiter | None:
+        return self._call(_ListReclaims(after, limit))
+
+    def read_reclaim_page(self, receipt: _Waiter) -> tuple[str, ...] | None:
+        if not self.reclaim_finished(receipt, _RECLAIM_LIST_TIMEOUT):
+            return None
+        return cast(tuple[str, ...], receipt.result)
+
+    def reclaim_candidates(self, after: str = "", limit: int = 32) -> tuple[str, ...] | None:
+        receipt = self.request_reclaim_page(after, limit)
+        return None if receipt is None else self.read_reclaim_page(receipt)
+
+    def try_reclaim(
+        self, unused: tuple[str, ...], retained: tuple[str, ...], deadline: float,
+    ) -> tuple[int, _Waiter] | None:
+        """Fence cancellation from before admission until unlink has finished or cannot start.
+
+        The guarantee covers one interruption during the call or its cleanup.
+        """
+        operation = _ReclaimBlobs(unused, retained, deadline)
+
+        def cancel() -> None:
+            with operation.fence:
+                operation.cancelled = True
+
+        try:
+            try:
+                receipt = self._call(operation)
+                if receipt is not None:
+                    operation.unlinked.wait(max(0.0, deadline - time.monotonic()))
+            finally:
+                cancel()
+        except BaseException:
+            cancel()
+            raise
+        return None if receipt is None else (operation.processed, receipt)
+
+    def reclaim_finished(self, receipt: _Waiter, timeout: float) -> bool:
+        if not receipt.done.wait(timeout):
+            return False
+        if receipt.error is not None:
+            raise self._restore_error(receipt.error)
+        return True
 
     @staticmethod
     def _freeze_request(request: bytes | Mapping[str, Any]) -> bytes:
@@ -515,6 +625,9 @@ class BlobAuthority:
 
     def get_chunk(self, request: bytes | Mapping[str, Any]) -> bytes:
         return self._call(_ReadBlobChunk(self._freeze_request(request)))
+
+    def get_referenced_chunk(self, request: bytes | Mapping[str, Any]) -> bytes | None:
+        return self._call(_ReadBlobChunk(self._freeze_request(request), require_reference=True))
 
     def chunk(self, request: bytes | Mapping[str, Any]) -> bytes:
         return self._call(_ReadBlobChunkAlias(self._freeze_request(request)))

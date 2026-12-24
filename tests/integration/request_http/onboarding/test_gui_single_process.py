@@ -173,6 +173,8 @@ def origin_and_grant(record: dict[str, Any]) -> tuple[str, str]:
 
 
 def post(origin: str, path: str, body: dict[str, Any], headers: dict[str, str]) -> tuple[int, Any, Any]:
+    if path == "/daemon/session":
+        headers = {"X-Mobe-Session-Contract": "2", **headers}
     request = urllib.request.Request(
         origin + path,
         data=json.dumps(body).encode(),
@@ -187,18 +189,13 @@ def post(origin: str, path: str, body: dict[str, Any], headers: dict[str, str]) 
             return error.code, json.loads(error.read() or b"null"), error.headers
 
 
-def session_headers(opened: dict[str, Any], cookies: str) -> dict[str, str]:
+def session_headers(opened: dict[str, Any]) -> dict[str, str]:
     return {
-        "Cookie": cookies,
         "X-Mobe-View": str(opened["view"]),
         "X-Mobe-Generation": str(opened["generation"]),
         "X-Mobe-Csrf": str(opened["csrf"]),
         "X-Mobe-Catalog-Digest": str(opened["catalog"]["digest"]),
     }
-
-
-def cookies_of(headers: Any) -> str:
-    return "; ".join(value.split(";", 1)[0] for value in headers.get_all("Set-Cookie") or [])
 
 
 def serving_daemon(lifecycle: Any) -> tuple[subprocess.Popen, dict[str, Any]]:
@@ -228,9 +225,10 @@ def test_gui_is_one_python_child_and_the_daemon_is_untouched(lifecycle) -> None:
         origin, grant = origin_and_grant(record)
         status, opened, headers = post(origin, "/daemon/session", {"grant": grant}, {})
         assert status == 200, opened
+        assert not headers.get_all("Set-Cookie")
         assert opened["principal"]["owner"] == OWNER
         status, relayed, _ = post(
-            origin, "/daemon/request/onboarding.status", {}, session_headers(opened, cookies_of(headers))
+            origin, "/daemon/request/onboarding.status", {}, session_headers(opened)
         )
         assert status == 200 and relayed["ok"] is True and relayed["method"] == "onboarding.status", relayed
         assert children_of(launcher) == [frontend]
@@ -255,18 +253,18 @@ def test_a_phase_change_is_followed_in_place_by_the_one_host(lifecycle) -> None:
         origin, grant = origin_and_grant(record)
         status, opened, headers = post(origin, "/daemon/session", {"grant": grant}, {})
         assert status == 200 and opened["principal"]["kind"] == "anonymous-bootstrap", opened
-        cookies = cookies_of(headers)
+        assert not headers.get_all("Set-Cookie")
         lifecycle.login_and_initialize("phase-change")
         lifecycle.serving(daemon)
         deadline = time.monotonic() + REBIND_BOUND_SECONDS
         while True:
-            status, current, _ = post(origin, "/daemon/session/status", {}, session_headers(opened, cookies))
+            status, current, _ = post(origin, "/daemon/session/status", {}, session_headers(opened))
             assert status == 200, current
             if current["current"] is False:
                 break
             assert time.monotonic() < deadline, "the host did not follow the daemon's phase change"
             time.sleep(0.1)
-        status, refreshed, headers = post(origin, "/daemon/session", {}, session_headers(opened, cookies))
+        status, refreshed, headers = post(origin, "/daemon/session", {}, session_headers(opened))
         assert status == 200, refreshed
         assert refreshed["view"] == opened["view"] and refreshed["generation"] != opened["generation"]
         assert refreshed["principal"]["kind"] == "serving" and refreshed["principal"]["owner"] == OWNER

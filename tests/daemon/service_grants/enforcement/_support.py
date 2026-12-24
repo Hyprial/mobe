@@ -32,6 +32,7 @@ from mobe.core.domain.cells.kinds.org.network.directory import (
     OrgFsDirectoryStore,
 )
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.domain.cells.service_grants import ServiceGrantService
 from mobe.identity import DeviceRecord, write_device_record
@@ -152,7 +153,7 @@ class Harness:
         rpc = self.membership.for_device(
             member.owner, member.device_id
         ).membership_request
-        return OrgNetworkService(
+        return make_org_network_service(
             fs=self.fs,
             home=self.homes[member.owner],
             node_id=member.device_id,

@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Mapping
+from dataclasses import asdict
+
+from _org_network_membership_auth import PrerequisiteUnavailable
 
 from . import tailcat
 
@@ -210,6 +213,8 @@ def run_container(ports,
     flags: list[str] = []
     for name, value in environment.items():
         flags.extend(["-e", f"{name}={value}"])
+    if ports.verified_invites is not None:
+        flags.extend(["-e", "MOBE_E2E_LOGIN_REQUIRED=1"])
     ports.docker(
         [
             "run",
@@ -225,7 +230,30 @@ def run_container(ports,
         ],
         timeout=120.0,
     )
+    if ports.verified_invites is not None:
+        login_container(ports, node)
     print(f"RESULT info {node} started (private Unix backend, real Tailcat sidecar)")
+
+
+def login_container(ports, node: str) -> None:
+    accounts = ports.verified_invites
+    index = (*ports.NODES, ports.NODE_C, ports.NODE_D).index(node)
+    ready_command = ["docker", "exec", node, "test", "-f", "/data/login-ready"]
+    ports.wait_for(lambda: ports.sh(ready_command, check=False).returncode, lambda rc: rc == 0,
+                   timeout=30, what="container login ready")
+    credentials = ports.json.dumps([
+        accounts.profile.issuer, accounts.profile.client_id,
+        asdict(accounts.accounts[index]), accounts.ca_file.read_text(encoding="utf-8"),
+    ])
+    completed = ports.subprocess.run(
+        ["docker", "exec", "-i", "-e", "PYTHONPATH=/app:/app/contract/e2e", node,
+         "/app/.venv/bin/python", "/app/contract/e2e/docker/login.py"],
+        input=credentials, text=True, capture_output=True, timeout=240, check=False,
+    )
+    if completed.returncode == 2:
+        raise PrerequisiteUnavailable("controlled HTTPS issuer is unreachable or untrusted inside Docker")
+    if completed.returncode:
+        raise AssertionError(f"{node} controlled account login failed")
 
 def pre_clean(ports, ) -> None:
     """Remove leftovers from a previous abnormal exit before creating anything."""

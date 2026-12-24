@@ -19,7 +19,6 @@ import pytest
 
 from mobe.gui.host.web.assets import AssetTree
 from mobe.gui.host.web.devtools import (
-    ATTACH_PATH,
     DOCS_CSP,
     SCHEMA_PATH,
     VIEW_STORAGE_KEY,
@@ -75,13 +74,13 @@ def test_the_docs_page_is_a_static_shell_under_a_same_origin_policy(tmp_path: Pa
     assert "mobe</title>" not in reply.raw
 
 
-def test_the_docs_script_attaches_and_never_names_a_credential(tmp_path: Path) -> None:
+def test_the_docs_script_refreshes_without_exposing_the_upstream_bearer(tmp_path: Path) -> None:
     reply = get(tmp_path, "/docs-assets/mobe-docs.js", DevTools(docs=DOCS))
     assert reply.status == 200
     assert reply.headers["content-type"] == "text/javascript; charset=utf-8"
     assert reply.headers["cache-control"] == "no-store"
     assert reply.headers["x-content-type-options"] == "nosniff"
-    for needle in (ATTACH_PATH, SCHEMA_PATH, VIEW_STORAGE_KEY, "x-mobe-view", "x-mobe-generation", "x-mobe-csrf"):
+    for needle in ("/daemon/session", SCHEMA_PATH, VIEW_STORAGE_KEY, "x-mobe-view", "x-mobe-generation", "x-mobe-csrf"):
         assert needle in reply.raw, needle
     assert "delete headers.Authorization" in reply.raw
     assert "Bearer" not in reply.raw and "token" not in reply.raw.lower()
@@ -187,6 +186,29 @@ def live_get(path: str, handler: Any, dev_tools: DevTools | None) -> Any:
 def test_a_live_host_without_developer_tools_answers_the_gated_paths_itself(path: str) -> None:
     reply = live_get(path, seen_nothing, None)
     assert reply.status == 404 and reply.json["code"] == "NOT_FOUND", path
+
+
+@pytest.mark.parametrize("live", [False, True], ids=["static", "live"])
+@pytest.mark.parametrize("tools", [False, True], ids=["without-tools", "with-tools"])
+def test_only_literal_docs_asset_paths_can_reach_the_docs_handler(tmp_path: Path, live: bool, tools: bool) -> None:
+    contacted = []
+
+    def source(request: httpx.Request) -> httpx.Response:
+        contacted.append(request.url.path)
+        return httpx.Response(200, stream=Chunks(b"vite"))
+
+    async def scenario(gateway) -> None:
+        for path in (b"///docs-assets/unknown", b"/docs%2Dassets/unknown", b"/%2Fdocs-assets/swagger-ui.css",
+                     b"/docs-assets/%73wagger-ui.css"):
+            status, _, body = await gateway.raw(path)
+            assert status == 404 and b'"code":"NOT_FOUND"' in body, path
+        literal = await gateway.call("/docs-assets/swagger-ui.css")
+        assert literal.status == (200 if tools else 404)
+        assert (literal.raw.encode() == STYLE) is tools
+        assert contacted == []
+
+    run_gateway(scenario, assets=None if live else tree(tmp_path, dev_tools=tools),
+                live=vite(source) if live else None, dev_tools=DevTools(docs=DOCS) if tools else None)
 
 
 def test_a_live_host_never_relays_the_docs_path() -> None:

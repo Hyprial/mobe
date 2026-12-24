@@ -47,8 +47,15 @@ class RoutineServiceAdapter:
     def remove(self, *, name, reservation_id=None):
         return self._call(self.service.remove, name=name, reservation_id=reservation_id)
 
-    def reserve_remove(self, *, name, reservation_id, enforce_last):
-        return self._call(self.service.reserve_remove, name=name, reservation_id=reservation_id, enforce_last=enforce_last)
+    def reserve_remove(
+        self, *, name, reservation_id, enforce_last, expected_registration_id=None
+    ):
+        return self._call(
+            self.service.reserve_remove, name=name, reservation_id=reservation_id,
+            enforce_last=enforce_last,
+            **({} if expected_registration_id is None
+               else {"expected_registration_id": expected_registration_id}),
+        )
 
     def cancel_remove(self, *, name, reservation_id):
         return self._call(self.service.cancel_remove, name=name, reservation_id=reservation_id)

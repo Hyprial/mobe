@@ -1,5 +1,7 @@
 """Exercise the group endpoint over the direct sidecar test port, with two independent roots."""
 
+import json
+
 from mobe.core.app.actor_custody import ActorHostCustody
 from dataclasses import replace
 from types import SimpleNamespace
@@ -12,6 +14,7 @@ from mobe.core.app.composition.conversations import OwnerHomePlacement
 from mobe.core.domain.messaging.conversations.groups import GroupIndex, GroupLog
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.edge.adapters.transport.transport import KeySpace
+from mobe.kernel import SUMMARY_MAX_BYTES, DaemonRequestError
 from tests.daemon.conversations.group_messages.group_message_support import send
 from tests.daemon.conversations.group_sharing.test_remote_members import ADD, ADDRESS, BOT, _routes, _setup
 from tests.daemon.transport.inbox.test_direct_peer import Box, Bus
@@ -20,20 +23,35 @@ from tests.support.golden.app import golden_daemon as golden_daemon
 
 NO_HOMES = SimpleNamespace(read_fs=lambda: None, read_spaces=lambda fs: (), group_index=GroupIndex())
 
+REFUSED_SUMMARIES = {
+    "over-limit": "x" * (SUMMARY_MAX_BYTES + 1),
+    "unpaired": "\ud83d",
+}
 
-def _pair(boot, patch):
+
+def _inbox_actor(app) -> str:
+    snapshot = app._inbox._coordinator._cell.snapshot()
+    return f"{snapshot.generation}/{snapshot.state.value}/{snapshot.failures_in_window}"
+
+
+def _pair(boot, patch, guest=None, routes=None):
     from mobe.core.app.application.messaging.inbox_surface.groups.remote import exchange, seats
 
-    routes, _ = _routes(boot, patch)
+    if routes is None:
+        routes, _ = _routes(boot, patch)
     route = routes[0]
     for row in (route.local, route.peer):
         row.update(masterPublic="k-" + row["deviceId"], serverPublic="s-" + row["deviceId"])
     route.view.update(tailnetRevision=1, revision="a" * 64)
     box, bus = Box(), Bus()
     patch.setattr(boot.app, "_tailnet_service", box, raising=False)
-    guest = SimpleNamespace(owner="guest", node_id="node-b", _tailnet_service=box,
-                            agents=SimpleNamespace(get=lambda key: None))
+    if guest is None:
+        guest = SimpleNamespace(owner="guest", node_id="node-b", _tailnet_service=box,
+                                agents=SimpleNamespace(get=lambda key: None))
+    else:
+        guest._tailnet_service = box
     other = replace(route, local=route.peer, peer=route.local)
+
     def lookup(app, *, required_org=None, space_id=None):
         return [item for item in (routes if app is boot.app else [other])
                 if (required_org is None or item.org == required_org)
@@ -44,11 +62,14 @@ def _pair(boot, patch):
     directory = next(space for space in boot.fs.spaces() if space.space_id == route.view["spaceId"])
     guest._require_orgfs_runtime = lambda: SimpleNamespace(facade=SimpleNamespace(spaces=lambda: [directory]))
     owner_log = requests.group_log(boot.app)
+
     def local():
         return GroupLog(placement=NO_HOMES)
 
     first = exchange.GroupExchange(peer.DirectMessages(boot.app, bus, KeySpace()), lambda: owner_log)
     second = exchange.GroupExchange(peer.DirectMessages(guest, bus, KeySpace()), local)
+    if guest is not None:
+        guest._direct_messages = SimpleNamespace(groups=second, close=second.close)
     return first, second, other, bus
 
 
@@ -57,7 +78,11 @@ def test_authenticated_group_projection_and_return_post(golden_daemon, monkeypat
     from mobe.core.app.application.messaging.inbox_surface.groups.remote import exchange
 
     boot, cid = _setup(golden_daemon, monkeypatch)
-    first, second, route, bus = _pair(boot, monkeypatch)
+    routes, _ = _routes(boot, monkeypatch)
+    guest = golden_daemon(id_form=True, user_agent=True, node="node-b").app
+    guest.owner = "guest"
+    guest.agents = SimpleNamespace(get=lambda key: None)
+    first, second, route, bus = _pair(boot, monkeypatch, guest, routes)
     boot.call(ADD, conversationId=cid, member="org/support/user:guest", idempotencyKey="add")
     boot.call(ADD, conversationId=cid, member="org/support/" + ADDRESS, idempotencyKey="bot")
     first.sync()
@@ -72,24 +97,80 @@ def test_authenticated_group_projection_and_return_post(golden_daemon, monkeypat
     alpha = boot.agent_id("alpha")
     entry = _message(second.app, read.timeline, created=read.state.created_at_ms, group_id=cid,
                      entry_id="message-one", overlays=read.overlays, author="user:guest", sender="user:guest",
-                     text="number two items", summary="test", reply_to=None, mentions=(alpha,))
+                     text="number two items", summary="两项更新 ✅", reply_to=None, mentions=(alpha,))
     joins = dict(read.state.join_ids)
     payload = dict(entry=entry.to_line(), join=joins[entry.sender], mentions=[joins[alpha]])
     assert not second.channel.send(route, cid, "post", {**payload, "join": "stale"})
     assert not second.channel.send(route, cid, "post", {**payload, "mentions": ["old"]})
     forged = replace(entry, sender=read.state.created_by)
     assert not second.channel.send(route, cid, "post", {**payload, "entry": forged.to_line()})
+    other = json.dumps({**json.loads(entry.to_line()), "entryId": "message-one\ud83d"})
+    assert not second.channel.send(route, cid, "post", {**payload, "entry": other})
     assert second.channel.send(route, cid, "post", payload)
     assert second.channel.send(route, cid, "post", payload)
     assert all(b"number two items" not in frame for frame in bus.frames)
     first.sync()
     updated = second.current()[cid][2]
-    assert [row.body for row in updated.entries if not row.system] == [entry.body]
+    assert [(row.body, row.summary) for row in updated.entries if not row.system] == [(entry.body, entry.summary)]
     assert exchange._admitted(updated, route, receiving=True)[BOT] == joins[BOT]
     boot.call("conversations.members.remove", conversationId=cid, memberId="user:guest", idempotencyKey="leave")
     assert not second.channel.send(route, cid, "post", payload)
     first.close()
-    second.close()
+
+
+@pytest.mark.parametrize("refused", sorted(REFUSED_SUMMARIES))
+def test_receipt_keeps_valid_posts_when_others_are_refused(golden_daemon, monkeypatch, refused):
+    """Eight posts refused on receipt alternate with nine accepted ones; each accepted post reaches the inbox once."""
+    from mobe.core.app.application.messaging.inbox_surface.groups.delivery import deliver_recent
+    from mobe.core.app.application.messaging.inbox_surface.groups.messages import _message
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    routes, _ = _routes(boot, monkeypatch)
+    guest = golden_daemon(id_form=True, user_agent=True, node="node-b").app
+    guest.owner = "guest"
+    guest.agents = SimpleNamespace(get=lambda key: None)
+    first, second, route, _bus = _pair(boot, monkeypatch, guest, routes)
+    boot.call(ADD, conversationId=cid, member="org/support/user:guest", idempotencyKey="add")
+    first.sync()
+    read = second.current()[cid][2]
+    alpha = boot.agent_id("alpha")
+    joins = dict(read.state.join_ids)
+    actor_before = _inbox_actor(boot.app)
+    accepted, refused_posts = [], []
+
+    def post(index, summary):
+        entry = _message(second.app, read.timeline, created=read.state.created_at_ms, group_id=cid,
+                         entry_id=f"receipt-{index}", overlays=read.overlays, author="user:guest",
+                         sender="user:guest", text=f"note {index}", summary=summary, reply_to=None,
+                         mentions=(alpha,))
+        return second.channel.send(route, cid, "post", {
+            "entry": entry.to_line(), "join": joins["user:guest"], "mentions": [joins[alpha]],
+        })
+
+    for index in range(17):
+        if index % 2:
+            refused_posts.append(not post(index, REFUSED_SUMMARIES[refused]))
+        else:
+            accepted.append(f"receipt-{index}")
+            assert post(index, "更新 ✅")
+        assert _inbox_actor(boot.app) == actor_before
+
+    uri = str(boot.app.agents.get(alpha).uri)
+
+    def delivered():
+        rows = boot.app._inbox.pending_messages(uri)
+        return sorted((json.loads(row.payload)["groupMessageId"], row.message_id) for row in rows)
+
+    received = delivered()
+    assert len(refused_posts) == 8 and all(refused_posts)
+    assert [entry for entry, _row in received] == sorted(accepted) and len(accepted) == 9
+    assert len({row for _entry, row in received}) == 9
+    assert {row.summary for row in boot.app._inbox.pending_messages(uri)} == {"更新 ✅"}
+    deliver_recent(boot.app)
+    deliver_recent(boot.app)
+    assert delivered() == received
+    assert _inbox_actor(boot.app) == actor_before == "1/running/0"
+    first.close()
 
 
 def test_group_request_checks_only_its_space_and_rechecks_the_current_route(golden_daemon, monkeypatch):
@@ -470,3 +551,308 @@ def test_projected_history_uses_current_roster_and_visible_participants(golden_d
     finally:
         first.close()
         second.close()
+
+
+@pytest.mark.parametrize("fault", ["none", "receipt-lost", "post-lost", "query-raises", "owner-undecidable", "no-route"])
+def test_remote_post_outcome_distinguishes_missing_receipt_from_no_route(
+    golden_daemon, monkeypatch, fault
+):
+    from mobe.core.app.application.messaging.inbox_surface.groups import messages
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    routes, _ = _routes(boot, monkeypatch)
+    guest_daemon = golden_daemon(id_form=True, user_agent=True, node="node-b")
+    guest_app = guest_daemon.app
+    guest_app.owner = "guest"
+    guest_app.agents = SimpleNamespace(get=lambda key: None)
+    guest_app._conversation_placement = boot.app._conversation_placement
+    monkeypatch.setattr(guest_app, "_bound_inbox_uid", lambda: "guest")
+    first, second, route, _ = _pair(boot, monkeypatch, guest_app, routes)
+    boot.call(ADD, conversationId=cid, member="org/support/user:guest", idempotencyKey="add")
+    first.sync()
+    assert cid in second.current()
+    fs = boot.fs.inner
+    factory = fs._store_factory
+    fired, owner_error = [], []
+    key = "remote-post-key-0123456789"
+
+    def post():
+        return guest_app.handle(
+            "message.send",
+            {
+                "from": "user:guest",
+                "conversationId": cid,
+                "message": "posted remotely",
+                "summary": "test",
+                "idempotencyKey": key,
+            },
+            _trusted_message_origin="ipc",
+        )
+
+    try:
+        if fault == "none":
+            result = post()
+            assert result["messageId"]
+        elif fault in ("receipt-lost", "post-lost", "query-raises"):
+            real = second.channel.direct.session.query
+
+            class TransportFault(Exception):
+                pass
+
+            def lost(*args, **kwargs):
+                if fault == "post-lost":
+                    fired.append("post")
+                    return iter(())
+                for _reply in real(*args, **kwargs):
+                    fired.append("receipt")
+                if fault == "query-raises":
+                    raise TransportFault
+                return iter(())
+
+            with monkeypatch.context() as fault_patch:
+                fault_patch.setattr(second.channel.direct.session, "query", lost)
+                with pytest.raises(DaemonRequestError) as raised:
+                    post()
+            assert (raised.value.code, raised.value.data) == (
+                "SUBMIT_OUTCOME_UNKNOWN", {"commitState": "unknown"}
+            )
+            assert fired
+            if fault == "receipt-lost":
+                first.sync()
+            result = post()
+            assert result["deliveries"] == [{
+                "target": cid,
+                "messageId": result["messageId"],
+                "conversationId": cid,
+                "accepted": True,
+                "queued": False,
+                **({"duplicate": True} if fault == "receipt-lost" else {}),
+            }]
+            entries = requests.group_log(boot.app, local_only=True).read_status(cid).entries
+            assert [row.entry_id for row in entries if not row.system] == [result["messageId"]]
+        elif fault == "owner-undecidable":
+            append = messages.append_message
+
+            def recording(*args, **kwargs):
+                try:
+                    return append(*args, **kwargs)
+                except Exception as error:
+                    owner_error.append((getattr(error, "code", type(error).__name__), getattr(error, "data", None)))
+                    raise
+
+            def refuse(space, create):
+                fired.append("reopen")
+                raise OSError("disk gone")
+
+            spaces = {row.space_id for row in fs.spaces()}
+            with monkeypatch.context() as fault_patch:
+                fault_patch.setattr(messages, "append_message", recording)
+                fault_patch.setattr(fs, "_store_factory", refuse)
+                for space in spaces:
+                    fs._registry(space).store.fail_next("commit.after")
+                with pytest.raises(DaemonRequestError) as raised:
+                    post()
+            assert (raised.value.code, raised.value.data) == (
+                "SUBMIT_OUTCOME_UNKNOWN", {"commitState": "unknown"}
+            )
+            assert fired and owner_error
+        else:
+            with monkeypatch.context() as fault_patch:
+                fault_patch.setattr(second.channel.direct, "_current", lambda current: False)
+                with pytest.raises(DaemonRequestError) as raised:
+                    post()
+            assert (raised.value.code, raised.value.data) == ("DAEMON_UNAVAILABLE", None)
+            entries = requests.group_log(boot.app, local_only=True).read_status(cid).entries
+            assert all(row.system for row in entries)
+    finally:
+        fs._store_factory = factory
+        first.close()
+
+
+@pytest.mark.parametrize("method", ["message.send", "message.reply"])
+def test_remote_post_size_limit(golden_daemon, monkeypatch, method):
+    import json
+
+    from mobe.core.app.application.messaging.inbox_surface.groups.remote import channel
+    from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    routes, _ = _routes(boot, monkeypatch)
+    guest = golden_daemon(id_form=True, user_agent=True, node="node-b").app
+    guest.owner = "guest"
+    guest.agents = SimpleNamespace(get=lambda key: None)
+    guest._conversation_placement = boot.app._conversation_placement
+    monkeypatch.setattr(guest, "_bound_inbox_uid", lambda: "guest")
+    first, second, _, bus = _pair(boot, monkeypatch, guest, routes)
+    reader = "user:guest"
+    sizes = []
+
+    def measure(payload, **options):
+        serialized = json.dumps(payload, **options)
+        if payload[3] == "post":
+            sizes.append(len(serialized.encode()))
+        return serialized
+
+    def pending_ids():
+        return {row.message_id for row in guest._inbox.pending_messages(reader)}
+
+    def target(key):
+        if method == "message.send":
+            return {"conversationId": cid, "idempotencyKey": key}
+        row = InboxMessage(
+            message_id=key, conversation_id=cid, sender="user:op", recipient=reader,
+            payload=json.dumps({"groupMessageId": seed, "message": "seed"}).encode(),
+            intent="request", lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
+            idempotency_key=key, created_at_ms=1_800_000_000_500, summary="seed",
+        )
+        assert guest._inbox.receive(row).accepted
+        return {"messageId": key}
+
+    def post(params, size, summary):
+        return guest.handle(method, {**params, "from": reader, "message": "x" * size,
+                                     "summary": summary}, _trusted_message_origin="ipc")
+
+    try:
+        assert boot.call(ADD, conversationId=cid, member="org/support/user:guest", idempotencyKey="add")["ok"]
+        seed = send(boot, cid, "seed", key="seed")["messageId"]
+        first.sync()
+        assert cid in second.current()
+        monkeypatch.setattr(channel, "json", SimpleNamespace(dumps=measure, loads=json.loads))
+        assert post(target("sample"), 3, "test")["ok"]
+        sample_size = sizes[0]
+        assert sizes == [sample_size] * 2
+        extra_quartets, summary_padding = divmod(channel.MAX_BYTES - sample_size, 4)
+        body_bytes = (extra_quartets + 1) * 3
+        summary = "test" + "x" * summary_padding
+        params = target("boundary")
+        frames = len(bus.frames)
+
+        with pytest.raises(DaemonRequestError) as raised:
+            post(params, body_bytes, summary + "x")
+        assert sizes[-1] == 700_001
+        assert first.channel.send(routes[0], cid, "snapshot", ["x" * 700_000]) is False
+        assert len(bus.frames) == frames
+        if method == "message.reply":
+            assert "boundary" in pending_ids()
+
+        result = post(params, body_bytes - 1, summary)
+        assert result["ok"]
+        assert sizes == [sample_size] * 2 + [700_001] + [700_000] * 2
+        assert len(bus.frames) == frames + 1
+        if method == "message.reply":
+            assert result["acknowledged"]
+            assert "boundary" not in pending_ids()
+        message_id = result.get("replyMessageId", result["messageId"])
+        entries = requests.group_log(boot.app, local_only=True).read_status(cid).entries
+        assert [row.body for row in entries if row.entry_id == message_id] == [b"x" * (body_bytes - 1)]
+        assert (raised.value.code, str(raised.value)) == (
+            "INVALID_ARGUMENT", "the message is too long for the remote group; shorten it",
+        )
+    finally:
+        first.close()
+
+
+def _replace_text(value, field, text):
+    """Replace the first *field* found in a decoded record; whether there was one."""
+    if isinstance(value, dict):
+        if isinstance(value.get(field), str):
+            value[field] = text
+            return True
+        value = list(value.values())
+    return isinstance(value, list) and any(_replace_text(item, field, text) for item in value)
+
+
+@pytest.mark.parametrize("field", ["title", "displayName", "addedBy", "entryId", "summary", "excerpt"])
+def test_member_reads_a_group_whose_snapshot_has_replaced_text(field, golden_daemon, monkeypatch):
+    from mobe.core.app.application.messaging.inbox_surface.groups import history
+    from mobe.core.app.application.messaging.inbox_surface.groups.requests import get_group, within_group
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    routes, _ = _routes(boot, monkeypatch)
+    guest = golden_daemon(id_form=True, user_agent=True, node="node-b").app
+    guest.owner = "guest"
+    guest.agents = SimpleNamespace(get=lambda key: None)
+    first, second, route, _bus = _pair(boot, monkeypatch, guest, routes)
+    boot.call(ADD, conversationId=cid, member="org/support/user:guest", idempotencyKey="add")
+    original = send(boot, cid, "one line", key="one")["messageId"]
+    send(boot, cid, "second line", key="two", replyTo=original)
+    first.sync()
+    lines = [entry.to_line() for entry in second.current()[cid][2].entries]
+    records = [json.loads(line) for line in lines]
+    chosen = [record for record in records if field != "entryId" or "body" in record]
+    assert any(_replace_text(record, field, "before \ud83d after") for record in chosen)
+    owner_route = replace(route, local=route.peer, peer=route.local)
+
+    assert first.channel.send(owner_route, cid, "snapshot", [json.dumps(record) + "\n" for record in records])
+
+    guest._conversation_placement = OwnerHomePlacement(guest, fs=LocalOrgFs(
+        author="user:guest",
+        actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry),
+    ))
+    guest._direct_messages = SimpleNamespace(groups=second, close=lambda: None)
+    guest._history_caller = lambda *args: SimpleNamespace(subject="user:guest")
+    answers = [
+        history.group_history(guest, "conversations.history", {"conversationId": cid, "mode": "tail"}, "ipc"),
+        get_group(guest, {"conversationId": cid}, trusted_origin="ipc"),
+        within_group(guest, {"groupId": cid}, method="conversations.group.list", trusted_origin="ipc"),
+    ]
+    for answer in answers:
+        assert answer["ok"]
+        json.dumps(answer, ensure_ascii=False).encode("utf-8")
+    received = [entry for entry in second.current()[cid][2].entries if not entry.system]
+    assert [entry.body for entry in received] == [b"one line", b"second line"]
+    shown = {
+        "title": second.current()[cid][2].state.title, "entryId": received[0].entry_id,
+        "excerpt": received[1].reply_to.excerpt,
+    }
+    if field in shown:
+        assert shown[field] == "before \\ud83d after"
+    assert (received[0].summary == "") is (field == "summary")
+    assert _inbox_actor(guest) == "1/running/0"
+    first.close()
+    second.close()
+
+
+@pytest.mark.parametrize("place", [None, "cid", "action", "data", "key"])
+def test_group_channel_checks_received_text(place, golden_daemon, monkeypatch):
+    from uuid import uuid4
+
+    from mobe.core.app.application.messaging.inbox_surface.groups.remote import channel
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    first, second, route, bus = _pair(boot, monkeypatch)
+    text = "\ud83d"
+    data = {"mentions": [text if place == "data" else "one"], text if place == "key" else "join": "two"}
+    body = json.dumps([channel.PROTOCOL, channel.time.time_ns() // 1000000, cid + text * (place == "cid"),
+                       "post" + text * (place == "action"), data]).encode()
+    signed = channel._binding(route, cid, str(uuid4()), body, incoming=False)
+    sealed = second.channel.direct._seal(route, "body", signed, body)
+    seen = []
+    first.channel.receive = lambda *args: seen.append(args) or True
+
+    receipts = bus.query(first.channel.key(route.peer["deviceId"]), sealed)
+
+    assert (len(seen), len(receipts)) == ((1, 1) if place is None else (0, 0))
+    first.close()
+    second.close()
+
+
+def test_snapshot_keeps_every_entry_with_replaced_identifiers(golden_daemon, monkeypatch):
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    first, second, route, _bus = _pair(boot, monkeypatch)
+    boot.call(ADD, conversationId=cid, member="org/support/user:guest", idempotencyKey="add")
+    for number in range(4):
+        send(boot, cid, f"line {number}", key=f"line-{number}")
+    first.sync()
+    records = [json.loads(entry.to_line()) for entry in second.current()[cid][2].entries]
+    messages = [record for record in records if "body" in record]
+    messages[0]["entryId"], messages[1]["entryId"] = "a\ud800", "a\ud801"
+    owner_route = replace(route, local=route.peer, peer=route.local)
+
+    for _ in range(2):
+        assert first.channel.send(owner_route, cid, "snapshot", [json.dumps(record) + "\n" for record in records])
+        received = [entry for entry in second.current()[cid][2].entries if not entry.system]
+        assert [entry.body for entry in received] == [f"line {number}".encode() for number in range(4)]
+        assert [entry.entry_id for entry in received[:2]] == ["a\\ud800", "a\\ud801"]
+    first.close()
+    second.close()

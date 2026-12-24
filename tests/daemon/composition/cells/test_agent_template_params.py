@@ -70,7 +70,7 @@ def test_a_template_agent_cell_carries_the_template_role(tmp_path: Path) -> None
         assert cell.param("agent.role") == "user"
         assert cell.param("agent.template") == "user"
         other = runtime.lookup(plain.cell_id)
-        assert other is not None and dict(other.params) == {}
+        assert other is not None and dict(other.params) == {"agent.device": plain.machine}
     finally:
         close_cell_runtime(app)
 
@@ -85,8 +85,9 @@ def test_an_owner_edited_role_is_kept_and_only_missing_keys_are_seeded(
         runtime = cell_runtime(app)
         assert runtime is not None
         spec = agent_cell_spec(made)
+        agents.items.append(made)
         runtime.ensure(replace(spec, params={"agent.role": "owner-chosen"}))
-        agents.create(made)
+        agents.mutated(made.actor)
         cell = runtime.lookup(made.cell_id)
         assert cell is not None
         assert cell.param("agent.role") == "owner-chosen"
@@ -275,8 +276,9 @@ def test_a_document_kind_wins_over_the_harness_a_launch_names(tmp_path: Path) ->
         runtime = cell_runtime(app)
         assert runtime is not None
         spec = agent_cell_spec(worker)
+        agents.items.append(worker)
         runtime.ensure(replace(spec, params={"cell.members": {worker.uri: {"kind": "codex"}}}))
-        agents.create(worker)
+        agents.mutated(worker.actor)
         seed_launch_policy(app, "worker", "claude")
         cell = runtime.lookup(worker.cell_id)
         assert cell is not None
@@ -296,8 +298,9 @@ def test_document_rules_reach_lifecycle_and_restore_launches_and_an_edit_is_kept
         runtime = cell_runtime(app)
         assert runtime is not None
         spec = agent_cell_spec(worker)
+        agents.items.append(worker)
         runtime.ensure(replace(spec, params={"cell.members": {worker.uri: rules}}))
-        agents.create(worker)
+        agents.mutated(worker.actor)
         seed_launch_policy(app, "worker", "claude")
         cell = runtime.lookup(worker.cell_id)
         assert cell is not None and _member_rules(cell, worker.uri) == rules
@@ -355,10 +358,11 @@ def test_a_published_no_policy_wins_over_the_document_rules(tmp_path: Path) -> N
     try:
         runtime = cell_runtime(app)
         assert runtime is not None
+        agents.items.append(worker)
         runtime.ensure(
             replace(agent_cell_spec(worker), params={"cell.members": {worker.uri: rules}})
         )
-        agents.create(worker)
+        agents.mutated(worker.actor)
         policies = MemberLaunchPolicies()
         app._cell_member_policies = policies
         spec = _launch("worker")

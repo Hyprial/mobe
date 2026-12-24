@@ -1,0 +1,8 @@
+completed 40 old S/P still pending True pool peak 3 peer peak 2 threads 4
+control completed 44 no pending True
+prototype probe token control 'functools.partial' object has no attribute '__name__' pending True
+candidate: unrelated job ran, oldest S/P started before C/P and S/R, replies 6 peak 3 P peak 2
+cancelled S/P, C/P started while S/Q and B/P were still running
+N model peak_silent attempts_silent successes_fast other_ms shared_max_ms shared_ms_in_order
+16 cap2 2 18 17 0.634 4275.632 4275.632,4270.455,0.760,0.980,1.039,1.256,1.364,1.512,1.707,1.778,1.988,2.134,2.203,2.395,2.480,2.566
+16 protect 2 18 17 0.601 4280.309 4271.384,4280.309,0.718,0.923,1.029,1.229,1.302,1.514,1.610,1.798,1.898,2.084,2.210,2.278,2.464,2.505

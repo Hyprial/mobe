@@ -301,7 +301,7 @@ class _RefusingController(_Controller):
         self, exposure: dict[str, object], *, admission: str, keys: Any = ()
     ) -> dict[str, object]:
         if exposure["port"] == 8444:
-            raise ForwardingSidecarError("sidecar refused this exposure")
+            raise ForwardingSidecarError("sidecar refused this exposure", code="FORWARD_PROTOCOL")
         return super().expose(exposure, admission=admission, keys=keys)
 
 

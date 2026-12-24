@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import json
 import os
 from pathlib import Path
@@ -10,9 +11,14 @@ import pytest
 from typer.testing import CliRunner
 
 import mobe.cli.commands.daemon.service as service_module
+from mobe.core.app.operations.service import manager as service_manager
 from mobe.core.app.operations import service as ops_service_module
 import mobe.core.app.operations.service.supervisor as ops_service_supervisor
-from mobe.core.app.operations.service import ServiceConfig, ServiceManager
+from mobe.core.app.operations.service import (
+    LAUNCHD_LABEL,
+    ServiceConfig,
+    ServiceManager,
+)
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
@@ -71,11 +77,279 @@ def test_daemon_service_status_is_json_and_reports_supervision(
     assert payload["pid"] == 4202
 
 
+def test_daemon_service_status_ignores_a_broken_plist(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    unit = tmp_path / f"{LAUNCHD_LABEL}.plist"
+    unit.write_text("<plist><dict><key>ProcessType</key>", encoding="utf-8")
+    manager = SimpleNamespace(
+        inspect=lambda serving_pid=None: status(
+            unit_path=unit,
+            serving_pid=serving_pid,
+            template_matches=False,
+        )
+    )
+    monkeypatch.setattr(service_module, "_service_manager", lambda: manager)
+    monkeypatch.setattr(service_module, "_serving_daemon_pid", lambda: 4202)
+    result = CliRunner().invoke(_cli_root_app, ["daemon", "service", "status"])
+    assert result.exit_code == 0, result.output
+    assert "Background priority" not in result.stdout
+
+
+def test_doctor_handles_a_broken_plist(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    unit = tmp_path / f"{LAUNCHD_LABEL}.plist"
+    unit.write_text("<plist><dict><key>ProcessType</key>", encoding="utf-8")
+    manager = SimpleNamespace(
+        inspect=lambda serving_pid=None: status(
+            unit_path=unit,
+            serving_pid=serving_pid,
+            template_matches=False,
+            supervision="lost",
+        )
+    )
+    monkeypatch.setattr(service_module, "_service_manager", lambda: manager)
+
+    check = service_module.daemon_service_doctor_check(serving_pid=4202, fix=False)
+
+    assert check is not None
+    assert check["status"] == "fail"
+    assert "Background priority" not in check["detail"]
+
+
+def test_daemon_service_status_recommends_doctor_for_lost_supervision(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    unit = tmp_path / f"{LAUNCHD_LABEL}.plist"
+    unit.write_text(
+        "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict>"
+        "<key>ProcessType</key><string>Background</string></dict></plist>",
+        encoding="utf-8",
+    )
+    manager = SimpleNamespace(
+        inspect=lambda serving_pid=None: status(
+            unit_path=unit,
+            serving_pid=serving_pid,
+            supervision="lost",
+        )
+    )
+    monkeypatch.setattr(service_module, "_service_manager", lambda: manager)
+    monkeypatch.setattr(service_module, "_serving_daemon_pid", lambda: 4202)
+    result = CliRunner().invoke(_cli_root_app, ["daemon", "service", "status"])
+    assert result.exit_code == 0, result.output
+    assert "Run `mobe doctor` for the next step." in result.stdout
+    assert "mobe daemon service install --yes" not in result.stdout
+
+
+def test_daemon_service_status_explains_background_priority_drift(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    unit = tmp_path / f"{LAUNCHD_LABEL}.plist"
+    unit.write_text(
+        "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict>"
+        "<key>ProcessType</key><string>Background</string></dict></plist>",
+        encoding="utf-8",
+    )
+    manager = SimpleNamespace(
+        inspect=lambda serving_pid=None: status(
+            unit_path=unit,
+            serving_pid=serving_pid,
+            template_matches=False,
+        )
+    )
+    monkeypatch.setattr(service_module, "_service_manager", lambda: manager)
+    monkeypatch.setattr(service_module, "_serving_daemon_pid", lambda: 4202)
+    result = CliRunner().invoke(_cli_root_app, ["daemon", "service", "status"])
+    assert result.exit_code == 0, result.output
+    assert "Background priority" in result.stdout
+    assert "throttle disk I/O" in result.stdout
+    assert "mobe daemon service install --yes" in result.stdout
+
+
+@pytest.mark.parametrize("fix", [False, True])
+def test_doctor_explains_background_priority_and_install_command(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fix: bool
+) -> None:
+    unit = tmp_path / f"{LAUNCHD_LABEL}.plist"
+    unit.write_text(
+        "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict>"
+        "<key>ProcessType</key><string>Background</string></dict></plist>",
+        encoding="utf-8",
+    )
+    reconciled: list[tuple[object, object]] = []
+
+    def reconcile(serving_pid, *, stop_stray):  # type: ignore[no-untyped-def]
+        reconciled.append((serving_pid, stop_stray))
+        return status(
+            unit_path=unit,
+            serving_pid=4202,
+            template_matches=True,
+            supervision="supervised",
+        )
+
+    manager = SimpleNamespace(
+        unit_path=unit,
+        inspect=lambda serving_pid=None: status(
+            unit_path=unit,
+            serving_pid=5252,
+            template_matches=False,
+            supervision="lost",
+        ),
+        reconcile=reconcile,
+    )
+    monkeypatch.setattr(service_module, "_service_manager", lambda: manager)
+
+    check = service_module.daemon_service_doctor_check(serving_pid=4202, fix=fix)
+
+    assert check is not None
+    if fix:
+        assert check["status"] == "ok"
+        assert len(reconciled) == 1
+    else:
+        assert check["status"] == "fail"
+        assert "the installed supervisor file differs from the rendered template" in check["detail"]
+        assert "Background priority" in check["detail"]
+        assert "throttle disk I/O" in check["detail"]
+        assert "outside supervisor custody" in check["detail"]
+        assert check["action"]["command"] == "mobe doctor --fix"
+        assert reconciled == []
+
+
+class _InstallFailureLaunchd:
+    def __init__(self, unit_path: Path, failure: str) -> None:
+        self.unit_path = unit_path
+        self.failure = failure
+        self.loaded = True
+        self.commands: list[tuple[str, ...]] = []
+
+    def __call__(self, command, *, timeout=None):  # type: ignore[no-untyped-def]
+        del timeout
+        command = tuple(command)
+        self.commands.append(command)
+        if command[:2] == ("launchctl", "print"):
+            if not self.loaded:
+                return subprocess.CompletedProcess(
+                    command,
+                    113,
+                    "",
+                    f'Could not find service "{LAUNCHD_LABEL}" in domain for user gui: 501',
+                )
+            return subprocess.CompletedProcess(
+                command,
+                0,
+                f"path = {self.unit_path}\nstate = running\n\tpid = 4242\n",
+                "",
+            )
+        if command[:2] == ("launchctl", "bootout"):
+            if self.failure == "bootout":
+                return subprocess.CompletedProcess(command, 1, "", "bootout refused")
+            self.loaded = False
+        if command[:2] == ("launchctl", "bootstrap"):
+            if self.failure == "timeout":
+                raise subprocess.TimeoutExpired(command, timeout=15.0)
+            if self.failure == "bootstrap":
+                return subprocess.CompletedProcess(command, 1, "", "bootstrap refused")
+            self.loaded = True
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+
+@pytest.mark.parametrize(
+    ("failure", "state"),
+    [
+        ("bootout", "the daemon is still running"),
+        ("bootstrap", "could not confirm that the daemon is running"),
+        ("timeout", "could not confirm that the daemon is running"),
+        ("unwritable", "the daemon is still running"),
+        ("full-disk", "the daemon is still running"),
+    ],
+)
+def test_install_failures_report_state_and_recovery_command(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failure: str, state: str
+) -> None:
+    unit_path = tmp_path / f"{LAUNCHD_LABEL}.plist"
+    runner = _InstallFailureLaunchd(unit_path, failure)
+    manager = ServiceManager(
+        ServiceConfig(
+            executable=Path("/opt/mobe/bin/mobe"),
+            home=tmp_path,
+            mobe_home=tmp_path / ".mobe",
+            state_dir=tmp_path / "state",
+        ),
+        platform="launchd",
+        service_home=tmp_path,
+        runner=runner,
+        uid=501,
+        sleep=lambda _seconds: None,
+    )
+    runner.unit_path = manager.unit_path
+    manager.unit_path.parent.mkdir(parents=True, mode=0o700)
+    manager.unit_path.write_text(
+        manager._rendered().replace(
+            "<key>ProcessType</key>\n  <string>Interactive</string>",
+            "<key>ProcessType</key>\n  <string>Background</string>",
+        ),
+        encoding="utf-8",
+    )
+    manager.unit_path.chmod(0o644)
+    assert manager.status().pid == 4242
+    original = manager.unit_path.read_bytes()
+    if failure == "unwritable":
+        manager.unit_path.parent.chmod(0o500)
+    if failure == "full-disk":
+        monkeypatch.setattr(
+            service_manager.os,
+            "fsync",
+            lambda _fd: (_ for _ in ()).throw(OSError(errno.ENOSPC, "No space left on device")),
+        )
+    monkeypatch.setattr(service_module, "_service_manager", lambda: manager)
+
+    result = CliRunner().invoke(
+        _cli_root_app, ["daemon", "service", "install", "--yes", "--json"]
+    )
+
+    manager.unit_path.parent.chmod(0o700)
+    assert result.exit_code == 1, result.output
+    payload = json.loads(result.stdout)
+    assert payload["code"] == "SERVICE_MANAGER_FAILED"
+    assert state in payload["error"]
+    assert "mobe daemon service install --yes" in payload["error"]
+    if failure == "bootstrap":
+        assert "the daemon is stopped" not in payload["error"]
+        assert payload["error"].count("mobe daemon service install --yes") == 1
+    if failure in {"unwritable", "full-disk"}:
+        assert manager.unit_path.read_bytes() == original
+        assert not any(command[:2] == ("launchctl", "bootout") for command in runner.commands)
+        assert not list(manager.unit_path.parent.glob(f"{manager.unit_path.stem}.tmp.*"))
+
+
+def test_daemon_service_install_failure_reports_daemon_state_and_recovery(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    manager = SimpleNamespace(
+        unit_path=tmp_path / f"{LAUNCHD_LABEL}.plist",
+        capture_unit_state=lambda: ("old", True),
+        install=lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("bootstrap refused")),
+        status=lambda: status(loaded=False, running=False),
+    )
+    monkeypatch.setattr(service_module, "_service_manager", lambda: manager)
+
+    result = CliRunner().invoke(
+        _cli_root_app, ["daemon", "service", "install", "--yes", "--json"]
+    )
+
+    assert result.exit_code == 1, result.output
+    payload = json.loads(result.stdout)
+    assert payload["code"] == "SERVICE_MANAGER_FAILED"
+    assert "could not confirm that the daemon is running" in payload["error"]
+    assert "mobe daemon service install --yes" in payload["error"]
+
+
 def test_daemon_service_install_requires_yes_when_noninteractive(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     called: list[str] = []
-    manager = SimpleNamespace(install=lambda: called.append("install") or status())
+    manager = SimpleNamespace(install=lambda **_kwargs: called.append("install") or status())
     monkeypatch.setattr(service_module, "_service_manager", lambda: manager)
     monkeypatch.setattr(service_module, "_service_is_interactive", lambda: False)
 
@@ -92,7 +366,7 @@ def test_daemon_service_install_waits_for_supervisor_custody(
     calls: list[str] = []
     manager = SimpleNamespace(
         capture_unit_state=lambda: (None, False),
-        install=lambda: calls.append("install") or status(changed=True),
+        install=lambda **_kwargs: calls.append("install") or status(changed=True),
         wait_for_custody=lambda serving_pid: (
             calls.append("wait") or status(changed=True, serving_pid=serving_pid())
         ),
@@ -115,7 +389,7 @@ def test_daemon_service_install_fails_if_custody_is_not_established(
     reverted: list[tuple[str | None, bool]] = []
     manager = SimpleNamespace(
         capture_unit_state=lambda: (None, False),
-        install=lambda: status(changed=True),
+        install=lambda **_kwargs: status(changed=True),
         wait_for_custody=lambda _serving_pid: status(
             changed=True,
             serving_pid=9001,
@@ -175,7 +449,7 @@ def test_restart_fails_closed_when_manager_binary_is_missing(
     monkeypatch.setattr(
         service_module.shutil,
         "which",
-        lambda name: None if name in {"launchctl", "systemctl"} else "/usr/bin/env",
+        lambda name, **_kwargs: None if name in {"launchctl", "systemctl"} else "/usr/bin/env",
     )
 
     def unavailable(

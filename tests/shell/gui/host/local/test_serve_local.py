@@ -23,8 +23,8 @@ import pytest
 from mobe.gui.host import __main__ as host_main
 from mobe.gui.host import app as app_module
 from mobe.gui.host import local as local_module
-from mobe.gui.host.app import HostApp
 from mobe.gui.host.local import LocalDaemon
+from mobe.gui.host.web.launch import LaunchFiles
 from mobe.gui.request.request_http.bootstrap import gui as bootstrap_gui
 from tests.shell.gui.host.local.support import NODE, world
 from tests.shell.gui.host.support import GRANT, UPSTREAM_TOKEN
@@ -106,15 +106,15 @@ def test_a_watcher_that_dies_ends_the_host_with_exit_three(tmp_path, monkeypatch
             raise RuntimeError("reattach blew up")
         return attach(config, **extra)
 
-    original = HostApp.startup
+    original = LaunchFiles.start
 
-    async def startup(self: HostApp) -> None:
-        await original(self)
+    def start(self: LaunchFiles) -> None:
+        original(self)
         write_home(tmp_path, owner=OWNER)
         daemon.become_serving()
 
     monkeypatch.setattr(bootstrap_gui, "new_host", new_host)
-    monkeypatch.setattr(HostApp, "startup", startup)
+    monkeypatch.setattr(LaunchFiles, "start", start)
     bound_fired = threading.Event()
 
     def end_hung_run() -> None:

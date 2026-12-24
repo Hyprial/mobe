@@ -23,6 +23,7 @@ from mobe.core.domain.cells.kinds.org.network.device_key import (
 )
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceQuarantine
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.edge.services.service_connect import ServiceManager
 from mobe.core.domain.cells.service_grants import ServiceGrantService
 from mobe.core.domain.cells.service_grants.consumer import GrantConsumer
@@ -91,7 +92,7 @@ class World(Harness):
         rpc = self.membership.for_device(
             member.owner, member.device_id
         ).membership_request
-        return OrgNetworkService(
+        return make_org_network_service(
             fs=self.fs,
             home=self.homes[member.owner],
             node_id=member.device_id,

@@ -44,13 +44,6 @@ GROWING_TABLES = (
 # Each entry ends with the number of occurrences it permits: a second
 # violation inside an allowlisted function is new work, not the old debt.
 ALLOWLIST: tuple[tuple[str | int, ...], ...] = (
-    # Card af23508b: the legacy delivery lane still filters after LIMIT 128.
-    (
-        "src/mobe/core/domain/pac/graphs/authority/__init__.py",
-        "_scan_deliveries",
-        "R3",
-        1,
-    ),
     # 0.5.5.2 startup restores bindings from the one desired-state document;
     (
         "src/mobe/core/app/application/actors/agents_registry.py",

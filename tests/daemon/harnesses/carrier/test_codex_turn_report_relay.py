@@ -95,6 +95,7 @@ def test_the_refused_codes_are_the_ones_the_turn_reports_declare() -> None:
         ipc_errors.STALE_SESSION,
         ipc_errors.INVALID_ARGUMENT,
         ipc_errors.CALLER_NOT_AUTHORIZED,
+        ipc_errors.INBOX_CONTENT_INVALID,
     ],
 )
 def test_a_report_refused_with_a_declared_code_is_dropped_and_the_next_is_sent(

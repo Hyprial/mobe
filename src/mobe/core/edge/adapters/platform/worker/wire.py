@@ -101,7 +101,7 @@ def _loads(encoded: bytes) -> object:
         return json.loads(encoded, object_pairs_hook=_pairs)
     except WorkerWireError:
         raise
-    except (UnicodeError, json.JSONDecodeError) as error:
+    except (ValueError, RecursionError) as error:
         raise WorkerWireError("ADAPTER_WORKER_FRAME_INVALID", "invalid JSON frame") from error
 
 

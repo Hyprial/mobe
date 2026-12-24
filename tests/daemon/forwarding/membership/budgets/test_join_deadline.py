@@ -2,6 +2,7 @@
 from contextlib import nullcontext
 import threading
 from types import SimpleNamespace
+from tests.support.org_keys.service import OrgNetworkApp
 
 import pytest
 
@@ -59,6 +60,8 @@ def test_ipc_membership_redial_and_mapping_draw_from_shared_deadline(monkeypatch
     sidecar.seed("space-1")
     calls = []
     app = SimpleNamespace(
+        _attach_org_peers=OrgNetworkApp._attach_org_peers,
+        _removal_journal=OrgNetworkApp._removal_journal,
         mobe_home=tmp_path, node_id="node", owner="owner",
         _require_orgfs_runtime=lambda: SimpleNamespace(facade=object()),
         _start_forwarding_supervisor=lambda: None,
@@ -75,11 +78,11 @@ def test_ipc_membership_redial_and_mapping_draw_from_shared_deadline(monkeypatch
     target = service._bind_scope(Scope(local_scope_id="space-1"))
     clock[0] = 100
     service._tailnet_status(target)
-    service._request_redial()
-    service._map_peer("peer", "address")
+    receipt = service._connect_tailnet_peers(target, peers_reader=lambda root: {"peer": "address"})
+    assert receipt.target == target and receipt.mapped_peers == ("peer",) and receipt.redialed
     assert sidecar.calls == [("membership-status", {"tailnetId": "space-1"})]
     assert sidecar.timeouts == [("membership-status", 5)]
-    assert calls == [("redial", 5), ("map", 5)]
+    assert calls == [("map", 5), ("redial", 5)]
     clock[0] = 106
     with pytest.raises(OrgNetworkError) as caught:
         service._tailnet_status(target)
@@ -294,6 +297,35 @@ def test_join_reconciliation_stops_at_space_deadline(monkeypatch):
         service._join_with_retry("directory", await_reconciliation=True)
     assert caught.value is error
     assert calls == [("directory", 0.75), ("directory", 0.25)]
+    assert waits == [0.5, 0.25]
+
+
+@pytest.mark.parametrize(
+    "elapsed,space_timeout,with_budget", [(104.25, 30.0, True), (0.0, 0.75, True), (0.0, 0.75, False)],
+)
+def test_last_roster_refusal_survives_the_lifecycle_wait_exhausting_the_budget(
+    monkeypatch, elapsed, space_timeout, with_budget,
+):
+    roster_error = OrgFsError("not-a-member", {"reason": "roster-unavailable"})
+    service, calls, waits = _retry_service(monkeypatch, [roster_error], elapsed=elapsed, with_budget=with_budget)
+    service._join_timeout_seconds = space_timeout
+    first_join = service._fs.join
+    sleep = service._sleep
+
+    def join(space, *, timeout=None):
+        if not calls:
+            first_join(space, timeout=timeout)
+        assert timeout == 0.25
+        sleep(timeout)
+        raise OrgFsError("unavailable", {
+            "leg": "join-orgfs", "budgetSeconds": timeout, "message": "OrgFS lifecycle wait timed out",
+        })
+
+    service._fs.join = join
+    with pytest.raises(OrgFsError) as caught:
+        service._join_with_retry("directory")
+    assert caught.value is roster_error
+    assert calls == [("directory", 0.75 if with_budget else None)]
     assert waits == [0.5, 0.25]
 
 

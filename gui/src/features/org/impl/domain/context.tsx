@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { needsMembershipCheck } from './membership';
+import type { AgentOrgListingApi } from '../api/agent-org-listing';
 import type { MethodRefusal } from '../../../../client';
 import { useNotifyUnavailable } from '../../../../components/notifications';
 import {
@@ -35,6 +36,7 @@ export interface OrgStore {
 export interface OrgDomainSource {
   readonly initial: OrgDomainSnapshot;
   readonly createGateway: (store: OrgStore) => OrgGateway;
+  readonly agentListing?: AgentOrgListingApi | undefined;
   /** 真实数据源在挂载后读取一次主列表；org.fetch 永不自动调用。 */
   readonly autoload?: boolean;
   /** 动作在发出前就会被拒绝时的分类；没有目录信息的数据源不提供。 */
@@ -52,6 +54,7 @@ export interface OrgDomainValue {
   readonly provided: boolean;
   readonly snapshot: OrgDomainSnapshot;
   readonly gateway: OrgGateway;
+  readonly agentListing?: AgentOrgListingApi | undefined;
   /** 动作发出前的同步判断：被拒绝时返回分类，用于在打开对话框或表单之前就通知。 */
   refusal(method: OrgGuardKey): MethodRefusal | null;
   /** 子页签的读取被目录拒绝：返回分类，该页签不渲染，也没有指向它的入口。 */
@@ -196,6 +199,7 @@ export function OrgDomainProvider({
       currentSnapshot,
       snapshot,
       gateway,
+      agentListing: source.agentListing,
       refusal,
       tabRefusal,
       tabShown,
@@ -213,6 +217,7 @@ export function OrgDomainProvider({
     [
       currentSnapshot,
       source.autoload,
+      source.agentListing,
       snapshot,
       gateway,
       refusal,

@@ -37,6 +37,11 @@ from mobe.core.app.lifecycle_manager  import (
     _LifecycleReservation, _LifecycleStore, _Step, _operation_json, _plan, _reservation_digest,
 )
 from mobe.core.app.lifecycle_manager.steps import _command
+from mobe.core.app.lifecycle_manager.store import (
+    _ReservationRowMissing,
+    _ReservationTiming,
+    _track_reservation,
+)
 from mobe.kernel import StateDatabase
 from mobe.kernel import ipc_errors
 
@@ -55,11 +60,14 @@ _AGENT_RESOURCE_NAMESPACE = "agent"
 class LifecycleReservationOutcomeUnknown(TimeoutError):
     """A stable lifecycle operation may have committed; query its receipt."""
 
-    def __init__(self, operation_id: str) -> None:
+    def __init__(
+        self, operation_id: str, *, log_fields: dict[str, object] | None = None,
+    ) -> None:
         super().__init__(
             f"lifecycle reservation outcome is unknown; query {operation_id}"
         )
         self.operation_id = operation_id
+        self.log_fields = log_fields or {}
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,9 +98,16 @@ class Recovered:
 
 
 @dataclass(frozen=True, slots=True)
+class _IncomingReservation:
+    digest: str
+    timing: _ReservationTiming
+
+
+@dataclass(frozen=True, slots=True)
 class _ReserveWork:
     operation: LifecycleOperation
     request_id: str
+    timing: _ReservationTiming
 
 
 @dataclass(frozen=True, slots=True)
@@ -422,8 +437,10 @@ class _Mailbox:
                     owner._incoming.pop(command.request_id, None)
                     owner._answer_locked(command.request_id, PortAdmission.CLOSING)
                 else:
+                    timing = owner._incoming[command.request_id].timing
+                    timing.mark("workerPickup")
                     try:
-                        owner._effects.put_nowait(_ReserveWork(command.operation, command.request_id))
+                        owner._effects.put_nowait(_ReserveWork(command.operation, command.request_id, timing))
                     except Full:
                         owner._incoming.pop(command.request_id, None)
                         owner._overloaded += 1
@@ -471,7 +488,7 @@ class _Mailbox:
                     owner._retain_operation_locked(
                         operation, observe=(
                             reservation.state is LifecycleState.RUNNING
-                            and reservation.request_digest in owner._incoming.values()
+                            and any(item.digest == reservation.request_digest for item in owner._incoming.values())
                         ),
                     )
                 owner._dispatch_locked()
@@ -533,7 +550,7 @@ class LifecycleCoordinator:
         self._observation_fence = observation_fence
         self._operation_observations: dict[str, tuple] = {}
         self._owned: set[str] = set()
-        self._incoming: dict[str, str] = {}
+        self._incoming: dict[str, _IncomingReservation] = {}
         self._running: set[str] = set()
         self._reserving = 0
         self._held: set[str] = set()
@@ -625,6 +642,8 @@ class LifecycleCoordinator:
             return PortAdmission.CLOSING
         answer: Queue[PortAdmission | BaseException] = Queue(maxsize=1)
         request_id = uuid4().hex
+        timing = _ReservationTiming()
+        admission_started = time.monotonic_ns()
         with self._condition:
             if self._closing:
                 return PortAdmission.CLOSING
@@ -632,9 +651,11 @@ class LifecycleCoordinator:
                 self._overloaded += 1
                 return PortAdmission.OVERLOADED
             request_digest = _reservation_digest(_operation_json(operation))
-            self._incoming[request_id] = request_digest
+            self._incoming[request_id] = _IncomingReservation(request_digest, timing)
             self._answers[request_id] = answer
+        timing.mark("coordinatorPickup")
         admission = self._cell.tell(BeginOperation(operation, request_id))
+        timing.admission_ms = (time.monotonic_ns() - admission_started) // 1_000_000
         if admission is AdmissionResult.OVERLOADED:
             with self._condition:
                 self._incoming.pop(request_id, None)
@@ -652,9 +673,19 @@ class LifecycleCoordinator:
                 self._answers.pop(request_id, None)
             try:
                 reserved = self._store.load_reservation(operation.operation_id)
-            except Exception:
+            except Exception as error:
+                fields = timing.log_fields()
+                fields["reservationBudgetMs"] = self._reservation_timeout * 1000
+                if isinstance(error, _ReservationRowMissing):
+                    fields["reservationLookup"] = "row_missing"
+                else:
+                    fields["reservationLookup"] = "lookup_failed"
+                    fields["reservationLookupErrorType"] = type(error).__name__
+                    sqlite_code = getattr(error, "sqlite_errorcode", None) if isinstance(error, sqlite3.Error) else None
+                    if isinstance(sqlite_code, int):
+                        fields["reservationLookupSqliteCode"] = sqlite_code
                 raise LifecycleReservationOutcomeUnknown(
-                    operation.operation_id
+                    operation.operation_id, log_fields=fields,
                 ) from None
             if reserved.request_digest != request_digest:
                 raise LifecycleOperationConflict(
@@ -791,8 +822,10 @@ class LifecycleCoordinator:
                 if work is None:
                     return
                 if isinstance(work, _ReserveWork):
+                    work.timing.mark("journalAdmission")
                     try:
-                        _, state = self._store.reserve(work.operation)
+                        with _track_reservation(work.timing):
+                            _, state = self._store.reserve(work.operation)
                         completion = ReservationCompleted(work.operation, work.request_id, state)
                     except BaseException as error:
                         with self._condition:
@@ -801,6 +834,7 @@ class LifecycleCoordinator:
                             work.operation, work.request_id,
                             error_code=type(error).__name__,
                         )
+                    work.timing.mark("reply")
                     self._deliver(completion)
                 else:
                     try:

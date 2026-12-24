@@ -235,7 +235,7 @@ def lark_human_alarm_legs(
             return False
         try:
             body = json.loads(bytes(message.payload).decode("utf-8"))  # type: ignore[attr-defined]
-        except (AttributeError, UnicodeDecodeError, ValueError):
+        except (AttributeError, ValueError, RecursionError):
             return False
         correlation_id = (
             body.get("deliveryId") if isinstance(body, dict) else None

@@ -8,7 +8,7 @@ import re
 import sqlite3
 from typing import Any
 
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.core.domain.pac.storage.agent_uris import AgentReader, node_owner_matches, resolved_node_owner
 from mobe.core.domain.pac.graphs.reactor  import PacReactor, permanent_delivery_failure
 from mobe.core.domain.pac.storage.store import (

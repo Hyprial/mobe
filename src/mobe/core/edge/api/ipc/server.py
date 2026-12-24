@@ -489,7 +489,7 @@ class _IpcServerMixin:
                     return self._ipc_force_closing
 
             def send(envelope: JsonObject) -> bool:
-                frame = json.dumps(envelope, separators=(",", ":"), ensure_ascii=False).encode() + b"\n"
+                frame = json.dumps(envelope, separators=(",", ":"), ensure_ascii=False).encode("utf-8", "replace") + b"\n"
                 return _write_ipc_response(
                     connection, frame, timeout=_IPC_RESPONSE_WRITE_TIMEOUT,
                     poll_interval=_IPC_CLIENT_POLL_INTERVAL, should_stop=response_stopped,
@@ -623,7 +623,7 @@ class _IpcServerMixin:
     def _parked_read_timeout(line: bytes) -> float | None:
         try:
             request = json.loads(line)
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except (ValueError, RecursionError):
             return None
         if not isinstance(request, dict) or request.get("method") not in _PARKED_READS:
             return None

@@ -115,6 +115,9 @@ script, marker, root = sys.argv[1:]
 del sys.argv[1:]
 sys.path.insert(0, str(Path(script).parent))
 import _daemon_runner
+import _org_network_membership_auth as auth
+from types import SimpleNamespace
+auth.load_verified_invite_accounts = lambda env: SimpleNamespace(require_reachable=lambda: None)
 
 
 def fail():
@@ -143,8 +146,7 @@ runpy.run_path(script, run_name='__main__')
     assert completed.stderr == ""
 
 
-INVITE_LINK = "mobe://join#v3.synthetic-invite-secret"
-RELAY_PREFIX = "E2E-025 org join stderr:\n"
+INVITE_LINK = "mobe://join#v4.synthetic-invite-secret"
 
 
 def _completed(exit_code: int, stdout: str, stderr: str):
@@ -154,6 +156,7 @@ def _completed(exit_code: int, stdout: str, stderr: str):
 @pytest.mark.parametrize(
     ("exit_code", "stdout", "diagnostic"),
     [
+        (1, '{"ok": false, "code": "INVITE_CONSUMED"}', "INVITE_CONSUMED"),
         (1, "not json", "no structured result"),
         (1, "[]", "no structured result"),
         (1, '{"ok": true}', "command exited with status 1"),
@@ -161,7 +164,7 @@ def _completed(exit_code: int, stdout: str, stderr: str):
         (0, json.dumps({"ok": False, "code": "AUTHORITY_UNREACHABLE"}), "AUTHORITY_UNREACHABLE"),
     ],
 )
-def test_failed_join_relays_the_redacted_stderr_tail(
+def test_failed_join_reports_only_the_public_refusal(
     scenario, monkeypatch, tmp_path, capsys, exit_code, stdout, diagnostic,
 ) -> None:
     daemon = scenario["IsolatedDaemon"](Path(sys.executable), tmp_path, "test-node")
@@ -170,19 +173,15 @@ def test_failed_join_relays_the_redacted_stderr_tail(
     with pytest.raises(AssertionError) as failed:
         scenario["_invite_command"](daemon, "join", "-", link=INVITE_LINK)
     assert str(failed.value) == f"org join: {diagnostic}"
-    captured = capsys.readouterr()
-    redacted = stderr.replace(INVITE_LINK, "<invite-link>")
-    assert captured.err == f"{RELAY_PREFIX}{redacted[-2000:]}\n"
-    assert INVITE_LINK not in captured.err and "<invite-link>" in captured.err
-    assert captured.out == ""
+    assert capsys.readouterr() == ("", "")
 
 
-def test_failed_invite_relays_stderr_without_a_link(scenario, monkeypatch, tmp_path, capsys) -> None:
+def test_failed_invite_keeps_raw_stderr_private(scenario, monkeypatch, tmp_path, capsys) -> None:
     daemon = scenario["IsolatedDaemon"](Path(sys.executable), tmp_path, "test-node")
     monkeypatch.setattr(subprocess, "run", _completed(1, '{"ok": false}', "invite refused\n"))
     with pytest.raises(AssertionError, match=r"^org invite: unclassified failure$"):
         scenario["_invite_command"](daemon, "invite", "group-test")
-    assert capsys.readouterr().err == "E2E-025 org invite stderr:\ninvite refused\n\n"
+    assert capsys.readouterr() == ("", "")
 
 
 def test_successful_join_keeps_the_runner_stderr_empty(scenario, monkeypatch, tmp_path, capsys) -> None:
@@ -202,11 +201,27 @@ class _FakeDaemon:
     def stop(self) -> None:
         return None
 
+    def wait_stopped(self) -> None:
+        return None
+
     def command(self, *args: str, **_: object) -> dict[str, Any]:
         assert args[:2] == ("org", "create")
         space_id = args[args.index("--space-id") + 1]
         return {"ok": True, "org": f"group-{space_id}", "name": args[2], "devicePublished": True,
                 "spaceId": space_id, "aclSpaceId": "acl"}
+
+
+def test_consumed_replay_returns_only_the_evidence_code(scenario, monkeypatch, tmp_path, capsys):
+    replay = scenario["_verify_consumed_on_another_device"]
+    monkeypatch.setitem(replay.__globals__, "IsolatedDaemon", _FakeDaemon)
+    monkeypatch.setitem(replay.__globals__, "free_tcp_endpoint", lambda: "tcp/127.0.0.1:1")
+    monkeypatch.setitem(replay.__globals__, "_read_address", lambda daemon: "address")
+    monkeypatch.setattr(subprocess, "run", _completed(1, '{"ok": false, "code": "INVITE_CONSUMED"}', SENSITIVE_MARKER))
+    signed_in = []
+    accounts = SimpleNamespace(login=lambda daemon, index, *a, **kw: signed_in.append(index))
+    assert replay(tmp_path, Path(sys.executable), "sidecar", {}, INVITE_LINK, accounts, set()) == "INVITE_CONSUMED"
+    assert signed_in == [2]
+    assert capsys.readouterr() == ("", "")
 
 
 def test_join_failure_keeps_result_line_and_evidence_public(
@@ -227,6 +242,10 @@ def test_join_failure_keeps_result_line_and_evidence_public(
         "_org_request": lambda daemon, method, params: {"orgs": []},
         "artifacts_root": lambda: artifacts,
     }
+    fakes["load_verified_invite_accounts"] = lambda env: SimpleNamespace(
+        accounts=(), require_reachable=lambda: None,
+        login=lambda daemon, index, *args, **kwargs: SimpleNamespace(owner=("alice", "bob")[index]),
+    )
     for name, value in fakes.items():
         monkeypatch.setitem(run_globals, name, value)
     monkeypatch.setattr(
@@ -236,6 +255,7 @@ def test_join_failure_keeps_result_line_and_evidence_public(
 
     def cli(argv, **kwargs):
         if "invite" in argv:
+            assert "--verify-account" in argv
             return subprocess.CompletedProcess(argv, 0, json.dumps({"ok": True, "link": INVITE_LINK}), "")
         assert kwargs["input"] == INVITE_LINK
         payload = json.dumps({"ok": False, "code": SENSITIVE_MARKER, "error": INVITE_LINK})
@@ -253,4 +273,4 @@ def test_join_failure_keeps_result_line_and_evidence_public(
     assert len(evidence) == 1
     for public in (captured.out, evidence[0]):
         assert SENSITIVE_MARKER not in public and INVITE_LINK not in public
-    assert captured.err == f"{RELAY_PREFIX}<invite-link> {SENSITIVE_MARKER}\n\n"
+    assert captured.err == ""

@@ -106,6 +106,7 @@ def test_only_eligible_operator_routes_become_routes() -> None:
         "agent.cell.update",
         "agent.home-census",
         "agent.list",
+        "agent.org.list", "agent.org.remove", "agent.org.add",
         "user.provider.login",
         "daemon.proxy.get",
         "daemon.proxy.set",

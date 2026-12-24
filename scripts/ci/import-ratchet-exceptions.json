@@ -120,7 +120,7 @@
       "symbol": "OfflineMembership",
       "count": 1,
       "category": "offline-maintenance",
-      "condition": "only the existing `org pin-authority` and `org migration-status` maintenance commands: the former previews and confirms a settings-only pin (forwarding.tailnet.authorities[<spaceId>]) and refuses an already initialized membership table or a replacement of a different pin; the latter reports local migration state. The context manager acquires NO ownership fence and both commands explicitly allow a running daemon; this is not the stopped-daemon/fence guarantee of TailnetMaintenance and not a general online store fallback (org repin stays the post-import tool)"
+      "condition": "only `org pin-authority` and `org migration-status`: pin-authority holds the daemon state ownership fence from preview through confirmation and the selected settings write, and refuses initialized membership or a different existing pin. migration-status reports local state from read-only catalogs, with the daemon running or stopped. org repin remains the post-import tool."
     },
     {
       "path": "src/mobe/cli/commands/org/maintenance.py",

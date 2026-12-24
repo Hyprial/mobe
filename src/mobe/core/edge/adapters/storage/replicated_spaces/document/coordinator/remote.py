@@ -80,7 +80,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import RemoteCandidate, RemoteWriterVerifier
 from mobe.core.edge.adapters.storage.replicated_spaces.state import Batch
-from mobe.error.codes import SUBMIT_OUTCOME_UNKNOWN
+from mobe.error.codes import ORGFS_CONTENT_PENDING, SUBMIT_OUTCOME_UNKNOWN
 
 
 def union_vector(left: bytes, right: bytes) -> bytes:
@@ -151,6 +151,8 @@ class StateRemote:
         if generation is not None and registry.rejections.seen(doc_id, update, generation):
             return Rejected("invalid-argument", {"docId": doc_id, "reason": "remembered"})
         kind = doc_kind(doc_id)
+        if registry.kept_join_meta is not None and kind != "meta":
+            return Pending("authority")
         if kind == "content" and self._doc_node(space, doc_id) is None:
             return Pending("unknown-doc")
         verified_writer = None
@@ -243,6 +245,11 @@ class StateRemote:
             integrated = document.get_update(before)
             if integrated == before_probe:
                 return Accepted()
+            if registry.kept_join_meta is not None:
+                registry.refresh_vectors([doc_id])
+                self._refresh_members(space)
+                self._adopt_space_root(space)
+                return Accepted()
             deletes: tuple[str, ...] = ()
             if kind == "tree":
                 rows_after = space.tree.nodes.to_py() or {}
@@ -254,6 +261,9 @@ class StateRemote:
                     and isinstance(row.get("doc_id"), str)
                     and row.get("doc_id") not in ("meta", "tree", "")
                 }))
+                self._record_removed_blobs({
+                    node.blob_hash for node_id, node in was.nodes.items() if node_id not in rows_after
+                })
         except BaseException:
             registry.suspect = True
             raise
@@ -275,10 +285,26 @@ class StateRemote:
             except BaseException as exc:
                 del self._effect_context.pending[staged:]
                 if last:
-                    raise
+                    registry.suspect = True
                 self._log_after_commit(space, "projection", exc)
+                if last:
+                    raise
                 self._require_rebuild(space, registry)
+        if kind == "tree":
+            self._clear_rejoined_space_refusal(space)
         return Accepted() if failure is None else Pending("dependency")
+
+    def _clear_rejoined_space_refusal(self, space: _Space) -> None:
+        space_id = space.info.space_id
+        with self._lock:
+            refused = self._refused_spaces.get(space_id)
+            if (
+                self._spaces.get(space_id) is space and space_id not in self._joining
+                and refused is not None and refused[0] == ORGFS_CONTENT_PENDING
+                and refused[1].get("reason") in ("owner-metadata-missing", "kept-join-incomplete")
+                and self._has_committed_tree_root(space)
+            ):
+                del self._refused_spaces[space_id]
 
     def _restore_before(self, space: _Space, registry: DocRegistry, doc_id: str, was: _Before) -> None:
         """After a rebuild, give the projection the state it compares with."""

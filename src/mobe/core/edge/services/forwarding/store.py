@@ -54,15 +54,19 @@ class ExposureStore:
             return _Snapshot()
         except (OSError, ValueError) as error:
             raise ForwardingSidecarError(
-                f"cannot read desired network exposures: {self._path}"
+                f"cannot read desired network exposures: {self._path}",
+                code="FORWARD_PROTOCOL", cause="invalid-record",
             ) from error
         if not isinstance(raw, dict) or raw.get("version") != 1:
             raise ForwardingSidecarError(
-                "desired network exposures have an unsupported format"
+                "desired network exposures have an unsupported format",
+                code="FORWARD_PROTOCOL", cause="invalid-record",
             )
         items = raw.get("exposures")
         if not isinstance(items, list):
-            raise ForwardingSidecarError("desired network exposures must be an array")
+            raise ForwardingSidecarError(
+                "desired network exposures must be an array", code="FORWARD_PROTOCOL", cause="invalid-record",
+            )
         snapshot = _Snapshot()
         for item in items:
             # One entry that no longer validates (e.g. v2 on a tcp target,
@@ -71,10 +75,13 @@ class ExposureStore:
             try:
                 if not isinstance(item, dict):
                     raise ForwardingSidecarError(
-                        "desired network exposure must be an object"
+                        "desired network exposure must be an object",
+                        code="FORWARD_PROTOCOL", cause="invalid-record",
                     )
                 if isinstance(item.get("proxyProtocol"), (list, dict)):
-                    raise ForwardingSidecarError("proxy protocol must be v2 or none")
+                    raise ForwardingSidecarError(
+                        "proxy protocol must be v2 or none", code="FORWARD_PROTOCOL", cause="invalid-record",
+                    )
                 normalized = normalize_exposure_record(item)
             except ForwardingSidecarError as error:
                 snapshot.rejected.append({"exposure": item, "reason": str(error)})
@@ -120,7 +127,8 @@ class ExposureStore:
             existing = snapshot.active.get(port)
             if existing is not None and existing != normalized:
                 raise ForwardingSidecarError(
-                    f"port {port} is already exposed; unexpose it before changing the target"
+                    f"port {port} is already exposed; unexpose it before changing the target",
+                    code="FORWARD_PROTOCOL", cause="conflict",
                 )
             self._write(snapshot.replacing(port, normalized))
         return normalized

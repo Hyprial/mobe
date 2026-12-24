@@ -153,7 +153,7 @@ def test_host_stream_opens_internal_over_real_ipc_and_ends_on_a_readiness_push(g
             opening = frames.read(2)["result"]
             assert (opening["reason"], opening["seq"], opening["epoch"]) == ("open", 1, app.epoch)
             assert [item.internal for item in hub._active] == [True]
-            monkeypatch.setattr(app, "_onboarding_http_ready", not getattr(app, "_onboarding_http_ready", False), raising=False)
+            monkeypatch.setattr(app, "_onboarding_http_ready", not app._onboarding_http_ready)
             notify_readiness(app)
             assert frames.read(2)["result"]["type"] == "catalog"
             with pytest.raises(EOFError):
@@ -168,7 +168,7 @@ def test_onboarding_registration_pushes_readiness_to_open_streams(golden_daemon,
     app = group_daemon(golden_daemon, monkeypatch).app
     if app._onboarding_port is not None:
         monkeypatch.setattr(app, "_onboarding_port", None)
-    monkeypatch.setattr(app, "_onboarding_http_ready", False, raising=False)
+    monkeypatch.setattr(app, "_onboarding_http_ready", False)
     port = SimpleNamespace(**{name: lambda *_a, **_k: None for name in (
         "status", "begin_auth", "get", "cancel", "ensure_device", "initialize", "take_post_reply",
     )})

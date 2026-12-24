@@ -4,15 +4,12 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import replace
-import http.client
 import json
 from pathlib import Path
-import socket
 import subprocess
 import sys
 import time
 from types import SimpleNamespace
-import urllib.parse
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -28,6 +25,8 @@ from mobe.gui.request.request_http.config import (
 from mobe.gui.request.request_http.errors import HttpFailure
 from mobe.gui.request.request_http.server import RequestHttpServer, StartupRefusal
 
+from tests.shell.request_http.support import raw_request, request
+
 OWNER = "h01-owner"
 ACTOR = f"user:{OWNER}"
 
@@ -37,13 +36,8 @@ def _config(tmp_path: Path) -> RequestHttpConfig:
         socket_path=Path("/tmp/daemon.sock"),
         owner=OWNER,
         actor=ACTOR,
-        host="127.0.0.1",
-        port=0,
-        allowed_origins=(),
         allowed_hosts=("127.0.0.1",),
-        budgets=Budgets(15.0, 5.0, 30.0, 262144, 8388608, 8, 5.0),
-        runtime_dir=tmp_path / "runtime",
-        source=tmp_path / "config.json",
+        budgets=Budgets(15.0, 5.0, 262144, 8388608, 8, 5.0),
     )
 
 
@@ -156,99 +150,13 @@ def test_restoring_phase_is_not_ready(tmp_path: Path) -> None:
         server.shutdown()
 
 
-def test_server_json_is_written_with_the_startup_epoch(tmp_path: Path) -> None:
-    request_once, _ = _fake(_entries())
-    server = RequestHttpServer(_config(tmp_path), request_once=request_once)
-    server.start()
-    try:
-        document = json.loads((tmp_path / "runtime" / "server.json").read_text(encoding="utf-8"))
-        assert document["backend"]["epoch"] == "epoch-1"
-        assert document["endpoint"].startswith("http://127.0.0.1:")
-    finally:
-        server.shutdown()
-
-
 def _http(server: RequestHttpServer, method: str, path: str, *, body: object = None, token: str | None = None, timeout: float = 5) -> tuple[int, dict[str, str], bytes]:
-    # The first authorized OpenAPI read validates every declared example and
-    # may need a larger caller budget as the catalog grows.
-    endpoint = urllib.parse.urlsplit(server.endpoint)
-    connection = http.client.HTTPConnection(endpoint.hostname, endpoint.port, timeout=timeout)
     payload = None if body is None else json.dumps(body).encode("utf-8")
-    headers = {"Authorization": f"Bearer {server.token}"} if token is not None else {}
-    if body is not None:
+    headers = {"Authorization": f"Bearer {token}"} if token is not None else {}
+    if payload is not None:
         headers["Content-Type"] = "application/json"
-    try:
-        connection.request(method, path, body=payload, headers=headers)
-        response = connection.getresponse()
-        raw = response.read()
-        return response.status, dict(response.getheaders()), raw
-    finally:
-        connection.close()
-
-
-def _raw(server: RequestHttpServer, request: bytes) -> tuple[int, bytes]:
-    endpoint = urllib.parse.urlsplit(server.endpoint)
-    with socket.create_connection((endpoint.hostname, endpoint.port), timeout=5) as client:
-        client.sendall(request)
-        data = bytearray()
-        while True:
-            chunk = client.recv(65536)
-            if not chunk:
-                break
-            data.extend(chunk)
-    head, _, body = bytes(data).partition(b"\r\n\r\n")
-    return int(head.split(b"\r\n", 1)[0].split()[1]), body
-
-
-def test_endpoint_origin_is_loopback_only_and_host_is_checked_first(tmp_path: Path) -> None:
-    request_once, _ = _fake(_entries())
-    server = RequestHttpServer(_config(tmp_path), request_once=request_once)
-    server.start()
-    try:
-        endpoint = urllib.parse.urlsplit(server.endpoint)
-        assert endpoint.hostname == "127.0.0.1"
-
-        def _origin_get(origin: str, host: str | None = None) -> tuple[int, dict]:
-            connection = http.client.HTTPConnection("127.0.0.1", endpoint.port, timeout=5)
-            try:
-                headers = {"Origin": origin}
-                if host is not None:
-                    headers["Host"] = host
-                connection.request("GET", "/healthz", headers=headers)
-                response = connection.getresponse()
-                return response.status, json.loads(response.read())
-            finally:
-                connection.close()
-
-        assert _origin_get(server.endpoint)[0] == 200
-        for origin in (
-            f"http://localhost:{endpoint.port}",
-            f"http://192.0.2.1:{endpoint.port}",
-        ):
-            status, payload = _origin_get(origin)
-            assert (status, payload["code"]) == (403, "HTTP_ORIGIN_DENIED")
-        status, payload = _origin_get(server.endpoint, "denied.test")
-        assert (status, payload["code"]) == (403, "HTTP_HOST_DENIED")
-    finally:
-        server.shutdown()
-
-
-def test_production_listener_is_uvicorn_with_a_fastapi_app(tmp_path: Path) -> None:
-    import fastapi
-    import uvicorn
-
-    request_once, _ = _fake(_entries())
-    server = RequestHttpServer(_config(tmp_path), request_once=request_once)
-    server.start()
-    try:
-        assert isinstance(server._uvicorn, uvicorn.Server)
-        assert isinstance(server._uvicorn.config.app, fastapi.FastAPI)
-        assert server._uvicorn.config.timeout_keep_alive == 30
-        assert server._thread is not None and server._thread.is_alive()
-        status, _, raw = _http(server, "GET", "/healthz")
-        assert status == 200 and json.loads(raw) == {"ok": True}
-    finally:
-        server.shutdown()
+    response = request(server, method, path, headers=headers, content=payload, timeout=timeout)
+    return response.status_code, dict(response.headers), response.content
 
 
 def test_http_framework_is_not_imported_by_the_module_entry() -> None:
@@ -285,13 +193,13 @@ def test_original_request_target_is_validated_before_routing(tmp_path: Path) -> 
     server.start()
     try:
         for target in ("//healthz", "/healthz?x=1", "http://127.0.0.1/healthz"):
-            status, raw = _raw(
+            status, raw = raw_request(
                 server,
                 f"GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".encode(),
             )
             assert status == 400, target
             assert json.loads(raw)["code"] == "INVALID_REQUEST"
-        status, raw = _raw(
+        status, raw = raw_request(
             server, b"GET /healthz/ HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
         )
         assert status == 404
@@ -512,7 +420,7 @@ def test_readyz_503_accepts_refresh_failure_and_error_envelopes(tmp_path: Path) 
 def _actual_routes(server: RequestHttpServer) -> dict[str, object]:
     from fastapi.routing import APIRoute
 
-    app = server._uvicorn.config.app
+    app = server.asgi_app()
     return {
         route.path: route
         for route in app.routes
@@ -657,28 +565,6 @@ def test_openapi_tracks_catalog_state_and_rejects_route_drift(tmp_path: Path) ->
         server.shutdown()
 
 
-def test_partial_headers_expire_before_late_completion(tmp_path: Path) -> None:
-    request_once, _ = _fake(_entries())
-    base = _config(tmp_path)
-    config = replace(base, budgets=replace(base.budgets, header_timeout=1.0))
-    server = RequestHttpServer(config, request_once=request_once)
-    server.start()
-    try:
-        endpoint = urllib.parse.urlsplit(server.endpoint)
-        with socket.create_connection((endpoint.hostname, endpoint.port), timeout=3) as client:
-            client.sendall(b"GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\n")
-            time.sleep(1.5)
-            client.settimeout(0.5)
-            try:
-                first = client.recv(4096)
-                state = "closed" if first == b"" else "response"
-            except (socket.timeout, ConnectionResetError):
-                state = "still-open"
-            assert state == "closed", "unfinished headers outlived headerTimeoutSeconds"
-    finally:
-        server.shutdown()
-
-
 def test_openapi_declares_bearer_for_each_protected_operation(tmp_path: Path) -> None:
     request_once, _ = _fake(_entries())
     server = RequestHttpServer(_config(tmp_path), request_once=request_once)
@@ -748,19 +634,6 @@ def test_the_retired_docs_paths_are_unknown_paths_whatever_the_old_variables_say
         assert status == 200 and "/docs" not in json.loads(raw)["paths"]
     finally:
         server.shutdown()
-
-
-def test_listener_must_finish_draining_before_the_server_reports_stopped():
-    from mobe.gui.request.request_http.server import StartupRefusal
-
-    server = object.__new__(RequestHttpServer)
-    server._binding = SimpleNamespace(config=SimpleNamespace(budgets=SimpleNamespace(shutdown_drain=0)))
-    listener = SimpleNamespace(should_exit=False, force_exit=False)
-    server._uvicorn = listener
-    server._thread = SimpleNamespace(join=lambda **_: None, is_alive=lambda: True)
-    with pytest.raises(StartupRefusal, match="drain"):
-        server._stop_uvicorn()
-    assert listener.force_exit
 
 
 def test_profile_conflict_is_dispatched_409_with_current_revision(tmp_path: Path) -> None:

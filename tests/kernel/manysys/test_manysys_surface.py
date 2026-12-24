@@ -36,7 +36,7 @@ def test_new_cross_platform_primitives_are_exported_on_kernel_and_manysys() -> N
         "deliver_main_termination",
         "executable_filename",
         "file_modes_are_significant",
-        "host_machine_identifier",
+        "machine_identity",
         "is_directory_link",
         "link_directory",
         "native_app_uses_applications_folder",

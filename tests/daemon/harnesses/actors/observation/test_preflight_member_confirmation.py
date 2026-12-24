@@ -59,6 +59,7 @@ from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
 from mobe.core.app.processes.process_owner import own_process
+from concurrent.futures import Future
 import threading
 import time
 from types import SimpleNamespace
@@ -66,7 +67,7 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.app.application.actors.agent_start.preflight import check_member
-from mobe.core.app.composition import CorrelatedDomainEvents, HarnessPortClient
+from mobe.core.app.composition import CorrelatedDomainEvents, DomainCommandError, HarnessPortClient
 from mobe.core.app.processes.supervisor import ManagedHarnessRuntime
 from mobe.core.runtime.harness import HarnessMemberObservationConfirmed
 from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
@@ -125,6 +126,21 @@ def _stop(runtime) -> None:
         time.sleep(0.01)
         runtime.stop()
     assert runtime.drain_complete
+
+
+def _daemon_call(call, *args) -> Future:
+    result = Future()
+
+    def run() -> None:
+        try:
+            value = call(*args)
+        except BaseException as error:
+            result.set_exception(error)
+        else:
+            result.set_result(value)
+
+    threading.Thread(target=run, daemon=True).start()
+    return result
 
 
 def _compose(composition, launcher, tmp_path):
@@ -403,37 +419,56 @@ def test_preflight_still_refuses_a_member_that_is_running(tmp_path, monkeypatch,
 def test_preflight_refuses_when_the_confirmation_misses_its_deadline(tmp_path, monkeypatch, composition):
     runtime, process, app = _member(tmp_path, composition)
     release = threading.Event()
+    wait_for_release = release.wait
+    monkeypatch.setattr(release, "wait", lambda _timeout: wait_for_release())
+    confirm = runtime.confirm_member_observation
+    confirmations = []
+
+    def confirm_until_deadline(*args, timeout):
+        started = time.monotonic()
+        try:
+            confirm(*args, timeout=timeout)
+        except (DomainCommandError, TimeoutError) as error:
+            elapsed = time.monotonic() - started
+            confirmations.append((timeout, elapsed, error))
+            raise
+
+    def preflight():
+        with pytest.raises(DaemonRequestError) as refused:
+            check_member(app, object(), SPEC, [], confirm_deadline=time.monotonic() + 1.0)
+        assert refused.value.code == "AGENT_ALREADY_RUNNING"
+
+    failure = None
     try:
         _park_observer(runtime, monkeypatch)
+        monkeypatch.setattr(runtime, "confirm_member_observation", confirm_until_deadline)
         process.hold = release
         process.alive = False
-        outcome: list[object] = []
-
-        def preflight():
-            try:
-                check_member(
-                    app, object(), SPEC, [], confirm_deadline=time.monotonic() + 1.0
-                )
-                outcome.append(None)
-            except DaemonRequestError as error:
-                outcome.append(error.code)
-
-        caller = threading.Thread(target=preflight)
-        began = time.monotonic()
-        caller.start()
-        assert process.held.wait(5)
-        refreshed = threading.Thread(target=runtime.session_refs, daemon=True)
-        refreshed.start()
-        refreshed.join(0.5)
-        assert not refreshed.is_alive()
-        caller.join(5)
-        assert not caller.is_alive()
-        assert outcome == ["AGENT_ALREADY_RUNNING"]
-        assert time.monotonic() - began < 3.0
+        checked = _daemon_call(preflight)
+        assert process.held.wait(10), "confirmation never reached the raw probe"
+        refreshed = _daemon_call(runtime.session_refs)
+        refreshed.result(timeout=10)
+        checked.result(timeout=10)
+        (budget, elapsed, error), = confirmations
+        assert 0 < budget <= 1.0
+        if composition == "port":
+            assert isinstance(error, DomainCommandError)
+            assert error.code == "DOMAIN_COMMAND_TIMEOUT"
+        else:
+            assert isinstance(error, TimeoutError)
+        assert elapsed < 3.0, f"confirmation took {elapsed:.3f}s with a {budget:.3f}s budget"
+    except BaseException as error:
+        failure = error
+        raise
     finally:
         process.hold = None
         release.set()
-        _stop(runtime)
+        try:
+            _daemon_call(_stop, runtime).result(timeout=15)
+        except BaseException as cleanup_error:
+            if failure is None:
+                raise
+            failure.add_note(f"Harness cleanup failed: {cleanup_error!r}")
 
 
 def test_preflight_does_not_confirm_a_member_that_is_not_running(tmp_path, monkeypatch, composition):

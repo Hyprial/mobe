@@ -765,3 +765,12 @@ def test_horizontal_rule_is_not_reported_as_an_attachment() -> None:
     assert "above" in normalized.text and "below" in normalized.text
     assert "attachment not parsed" not in normalized.text
     assert normalized.unparsed_post_shapes == ()
+
+
+@pytest.mark.parametrize("error", [ValueError, RecursionError])
+def test_message_content_keeps_its_fallback(monkeypatch, error):
+    from tests.daemon.inbox.authority.full_writer.support import PARSED_PAYLOAD, stop_parsing
+
+    stop_parsing(monkeypatch, PARSED_PAYLOAD, error)
+    expected = normalize_lark_message_content("text", "sample")
+    assert normalize_lark_message_content("text", PARSED_PAYLOAD.decode()) == expected

@@ -13,7 +13,36 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from hashlib import sha256
 import json
-from typing import Literal
+from pathlib import Path
+from typing import Literal, Protocol
+
+
+LEFT_ORGS_RELPATH = "state/tailcat/left-orgs.json"
+
+
+def left_orgs_path(home: Path) -> Path:
+    return Path(home) / LEFT_ORGS_RELPATH
+
+
+def read_left_orgs(home: Path) -> list[str]:
+    """The orgs this node has left; an absent or corrupt file means none."""
+    try:
+        value = json.loads(left_orgs_path(home).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(value, list):
+        return []
+    return sorted({org for org in value if isinstance(org, str)})
+
+
+class PathRules(Protocol):
+    """Per-space path write rules and shared directories supplied by a caller."""
+
+    def writer(self, path: str, space_owner: str) -> str | None:
+        """Principal allowed to write at *path*; None where no rule names a writer."""
+
+    def shared(self, path: str | None) -> bool:
+        """Whether *path* is a shared directory that every member depends on."""
 
 
 class StorageError(Exception):

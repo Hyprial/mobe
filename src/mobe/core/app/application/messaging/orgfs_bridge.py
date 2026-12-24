@@ -48,14 +48,16 @@ from mobe.core.edge.api.path_authz.write import (
 )
 from typing import Any, TYPE_CHECKING
 from uuid import NAMESPACE_URL, uuid5
-from mobe.kernel import ipc_errors
+from mobe.kernel import capped_exponential, ipc_errors
 from mobe.kernel import DaemonRequestError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import ORGFS_CONTENT_WAIT_S
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
+from mobe.core.domain.cells.interface import CELL_PATH_RULES
 from mobe.core.domain.cells.kinds.org.network.state import (
     read_left_orgs,
     read_org_acl_grants,
 )
+from mobe.core.domain.cells.kinds.org.interface import has_deleted_org_document
 from mobe.core.runtime.ports import AllLocal, MembershipSnapshot
 from mobe.core.runtime.ports.interface import UserDeliveryRequest
 from mobe.kernel import (
@@ -100,24 +102,37 @@ class TailnetDeviceOwners:
         self._lock = Lock()
         self._owners: dict[str, str | None] = {}
         self._expires = float("-inf")
+        self._failures = 0
+        self._retry_at = float("-inf")
         self._refreshing: Event | None = None
 
     def __call__(self, node: str) -> str | None:
-        return self._current().get(node)
+        return self.lookup_with_status(node)[0]
 
-    def _current(self) -> dict[str, str | None]:
+    def lookup_with_status(self, node: str) -> tuple[str | None, bool]:
+        """Return the owner and whether this lookup lacked a readable roster."""
+
+        owners = self._current()
+        return (None, True) if owners is None else (owners.get(node), False)
+
+    def _current(self) -> dict[str, str | None] | None:
         with self._lock:
-            if self._clock() < self._expires:
+            now = self._clock()
+            if now < self._expires:
                 return self._owners
+            if now < self._retry_at:
+                return None
             leader = self._refreshing is None
             if self._refreshing is None:
                 self._refreshing = Event()
             pending = self._refreshing
         if not leader:
             if not pending.wait(_TAILNET_STATUS_TIMEOUT_S):
-                return {}
+                return None
             with self._lock:
-                return self._owners if self._clock() < self._expires else {}
+                if self._clock() < self._expires:
+                    return self._owners
+                return None if self._failures else {}
         try:
             return self._refresh()
         finally:
@@ -125,19 +140,36 @@ class TailnetDeviceOwners:
                 pending.set()
                 self._refreshing = None
 
-    def _refresh(self) -> dict[str, str | None]:
+    def _refresh(self) -> dict[str, str | None] | None:
         try:
             status = self._status()
-            if isinstance(status, MembershipSnapshot) and status.source == "unavailable":
-                return {}
-            owners = self._parse(status)
+            unavailable = isinstance(status, MembershipSnapshot) and status.source == "unavailable"
+            owners = None if unavailable else self._parse(status)
         except Exception as exc:  # noqa: BLE001 - an unreadable roster gives no hint
-            self._emit("orgfs.gate.roster-unavailable", code=getattr(exc, "code", type(exc).__name__))
-            return {}
+            self._record_failure(
+                code=getattr(exc, "code", type(exc).__name__),
+                cause=getattr(exc, "cause", None),
+            )
+            return None
+        if owners is None:
+            self._record_failure(code="unavailable")
+            return None
         with self._lock:
             self._owners = owners
             self._expires = self._clock() + self._ttl
+            self._failures = 0
+            self._retry_at = float("-inf")
             return owners
+
+    def _record_failure(self, *, code: str, cause: str | None = None) -> None:
+        with self._lock:
+            self._failures += 1
+            delay = capped_exponential(1.0, 5.0, self._failures - 1)
+            self._retry_at = self._clock() + delay
+        fields: dict[str, object] = {"code": code}
+        if cause is not None:
+            fields["cause"] = cause
+        self._emit("orgfs.gate.roster-unavailable", **fields)
 
     def _parse(self, status: MembershipSnapshot | dict[str, Any]) -> dict[str, str | None]:
         from mobe.core.edge.services.tailnet import active_members
@@ -340,17 +372,31 @@ class _OrgFsBridgeMixin:
                 owner_notifier=self._notify_orgfs_owner,
                 excluded_orgs=lambda: frozenset(read_left_orgs(self.mobe_home)),
                 space_binding_state=self._orgfs_space_binding_state,
+                deleted_org_document=has_deleted_org_document,
                 announce_instrumentation_enabled=getattr(
                     self, "_trace_presence_enabled", False
                 ),
                 actor_host=self._actor_hosts.host_for("orgfs"),
                 on_remote_document=self._notify_replicated_history,
+                scheduler=getattr(self, "_maintenance_scheduler", None),
+                path_rules=CELL_PATH_RULES,
             )
             self._orgfs_runtime.bind_device_owner_hint(TailnetDeviceOwners(
                 lambda: self._tailnet_service.status(AllLocal(), deadline=_TAILNET_STATUS_TIMEOUT_S),
                 log=self._orgfs_runtime.logger,
             ))
         return self._orgfs_runtime
+
+    def _bind_orgfs_transport(self, transport: Any, **presence: Any) -> None:
+        from mobe.core.app.application.messaging.orgfs_binding import registration_room, spaces_bound_first
+
+        runtime = self._require_orgfs_runtime()
+        runtime.bind_transport(
+            transport,
+            registration_room=registration_room(transport),
+            bind_first=lambda: spaces_bound_first(runtime.facade),
+            **presence,
+        )
 
     def resolve_cell_runtime(self) -> Any:
         from mobe.core.app.composition.cells import cell_runtime
@@ -437,9 +483,10 @@ class _OrgFsBridgeMixin:
             )
         return self._org_context_bridge
 
-    def _handle_orgfs(
+    def dispatch_orgfs(
         self, method: str, params: JsonObject, *, trusted_origin: str | None = None
     ) -> Any:
+        from mobe.core.domain.messaging.interface import RecordOutcomeUnknown, after_save, unknown_commit_state
         from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 
         runtime = self._require_orgfs_runtime()
@@ -465,6 +512,10 @@ class _OrgFsBridgeMixin:
 
         def required(name: str) -> str:
             return _required_string(params.get(name), name)
+
+        def saved_json(value: Any) -> Any:
+            with after_save():
+                return self._orgfs_json(value)
 
         def content_wait_seconds() -> float:
             raw = params.get("waitSeconds", ORGFS_CONTENT_WAIT_S)
@@ -515,12 +566,13 @@ class _OrgFsBridgeMixin:
             if method == "orgfs.spaces":
                 return {"spaces": self._orgfs_json(fs.spaces())}
             if method == "orgfs.create":
-                info = fs.create_space(required("name"))
                 from mobe.core.domain.cells.kinds.org.orgfs_migration import ORG_CONTEXT_SPACE_NAME
 
-                if info.name == ORG_CONTEXT_SPACE_NAME:
-                    self._require_org_context_bridge().publish_accepted()
-                return self._orgfs_json(info)
+                info = fs.create_space(required("name"))
+                with after_save():
+                    if info.name == ORG_CONTEXT_SPACE_NAME:
+                        self._require_org_context_bridge().publish_accepted()
+                    return self._orgfs_json(info)
             if method == "orgfs.resolve":
                 return {"nodes": self._orgfs_json(fs.resolve(required("spaceId"), required("path")))}
             if method == "orgfs.ls":
@@ -587,7 +639,7 @@ class _OrgFsBridgeMixin:
                     result = fs.write_bytes(
                         space_id, node, content, expect_version=params.get("expectVersion")
                     )
-                return self._orgfs_json(result)
+                return saved_json(result)
             if method == "orgfs.export":
                 space_id = required("spaceId")
                 node = str(params.get("node", params.get("path", "")))
@@ -628,7 +680,7 @@ class _OrgFsBridgeMixin:
                         required("source"), policy, max_bytes=ORGFS_IMPORT_MAX_BYTES
                     )
                 )
-                return self._orgfs_json(
+                return saved_json(
                     fs.write_bytes(
                         required("spaceId"),
                         str(params.get("node", params.get("path", ""))),
@@ -636,9 +688,9 @@ class _OrgFsBridgeMixin:
                     )
                 )
             if method == "orgfs.mkdir":
-                return self._orgfs_json(fs.mkdir(required("spaceId"), required("path")))
+                return saved_json(fs.mkdir(required("spaceId"), required("path")))
             if method == "orgfs.move":
-                return self._orgfs_json(
+                return saved_json(
                     fs.move(
                         required("spaceId"),
                         str(params.get("sourcePath", params.get("source", ""))),
@@ -660,7 +712,7 @@ class _OrgFsBridgeMixin:
             if method == "orgfs.trash":
                 return {"nodes": self._orgfs_json(fs.trash(required("spaceId"), int(params.get("limit", 100))))}
             if method == "orgfs.restore":
-                return self._orgfs_json(
+                return saved_json(
                     fs.restore(
                         required("spaceId"),
                         required("node"),
@@ -691,7 +743,7 @@ class _OrgFsBridgeMixin:
                     )
                 }
             if method == "orgfs.invite":
-                return self._orgfs_json(
+                return saved_json(
                     fs.invite(
                         required("spaceId"), required("user"), str(params.get("mode", "rw"))
                     )
@@ -710,8 +762,19 @@ class _OrgFsBridgeMixin:
                 if info.name == ORG_CONTEXT_SPACE_NAME:
                     self._require_org_context_bridge().publish_accepted()
                 return self._orgfs_json(info)
-        except OrgFsError as exc:
-            raise DaemonRequestError(exc.code, str(exc), exc.details) from exc
+        except (OrgFsError, RecordOutcomeUnknown) as exc:
+            state = unknown_commit_state(exc)
+            if state is not None:
+                message = (
+                    "OrgFS write was saved but follow-up work failed."
+                    if state == "saved"
+                    else "OrgFS write outcome is unknown."
+                )
+                raise ipc_errors.SubmitOutcomeUnknownError(message, {"commitState": state}) from exc
+            if isinstance(exc, OrgFsError):
+                message = exc.message if method == "orgfs.space_purge" and exc.code == "space-purge-refused" else str(exc)
+                raise DaemonRequestError(exc.code, message, exc.details) from exc
+            raise
         except (TypeError, ValueError) as exc:
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(exc)) from exc
         raise DaemonRequestError(ipc_errors.METHOD_NOT_FOUND, f"unknown orgfs method: {method}")
@@ -848,6 +911,6 @@ class _OrgFsBridgeMixin:
     def _ipc_orgfs(
         self, method, params, _trusted_message_origin: str | None = None
     ) -> Any:
-        return self._handle_orgfs(
+        return self.dispatch_orgfs(
             method, params, trusted_origin=_trusted_message_origin
         )

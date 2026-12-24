@@ -10,8 +10,8 @@ properties the workflow cannot express:
 
   1. every scenario executes and prints its own RESULT lines, whatever the
      previous one did;
-  2. the summary row lists each scenario PASS / FAIL / SKIP, and ANY FAIL
-     makes the driver exit 1 — later greens cannot dilute an earlier red;
+  2. the summary lists each scenario verdict. Any FAIL makes the gate fail,
+     and a BLOCKED or REFUSED scenario leaves an otherwise passing gate incomplete;
   3. a scenario that depends on a predecessor's state is explicitly SKIPped
      with reason `前置失败` when that predecessor did not pass — never run
      into a half-dead environment to produce a fake green.
@@ -153,11 +153,16 @@ def run_scenario(scenario: str, script: str, *, log_path: Path, echo) -> int:
         env=scenario_environment(scenario),
     ) as process, log_path.open("w", encoding="utf-8") as handle:
         assert process.stdout is not None
+        blocked = False
         for line in process.stdout:
+            blocked |= line.split()[:3] == ["RESULT", "BLOCKED", scenario]
             handle.write(line)
             handle.flush()
             echo(line)
-        return process.wait()
+        returncode = process.wait()
+        if blocked and returncode in (2, 3):
+            return 2
+        return 1 if returncode == 2 else returncode
 
 
 def precompile_bytecode_targets() -> list[Path]:
@@ -272,9 +277,7 @@ def main(argv: list[str] | None = None) -> int:
         # MOBE_NETWORK_ISOLATED).  Shown by name, never folded into FAIL:
         # a FAIL here would make MOBE_E2E_ALLOW_UNISOLATED_DAEMON=1 the
         # cheapest way to a green gate, defeating the refusal it overrides.
-        verdicts[scenario] = (
-            "PASS" if returncode == 0 else "REFUSED" if returncode == 3 else "FAIL"
-        )
+        verdicts[scenario] = {0: "PASS", 2: "BLOCKED", 3: "REFUSED"}.get(returncode, "FAIL")
         steps.append(scenario, returncode, time.monotonic() - started)
 
     summary = " ".join(
@@ -288,15 +291,8 @@ def main(argv: list[str] | None = None) -> int:
     if interrupted:
         print(f"RESULT ABORTED GATE isolated-macos {summary}")
         return 130
-    refused = [scenario for scenario, value in verdicts.items() if value == "REFUSED"]
-    if refused:
-        # Not PASS: those scenarios did not run.  Not FAIL: nothing that ran
-        # failed.  Its own line and exit code keep "not run" and "ran and
-        # broke" apart (hq-adjutant 2026-09-23).
-        print(
-            f"RESULT INCOMPLETE GATE isolated-macos {summary} "
-            f"(REFUSED on this machine, not run: {','.join(refused)})"
-        )
+    if any(value in {"BLOCKED", "REFUSED"} for value in verdicts.values()):
+        print(f"RESULT INCOMPLETE GATE isolated-macos {summary}")
         return INCOMPLETE_EXIT
     print(f"RESULT PASS GATE isolated-macos {summary}")
     return 0

@@ -582,6 +582,16 @@ _ORG_JOIN = MethodExampleSet(
                 {"spaceId": _SYNTHETIC_SPACE_ID},
             ),
         ),
+        MethodExample(
+            name="earlier-request",
+            kind="domain-error",
+            description="an earlier join request of this device is still being answered",
+            params={"link": "mobe://join#v3.example-payload"},
+            error=MethodExampleError(
+                ipc_errors.REQUEST_PENDING, "an earlier request of this device is still being answered",
+                {"requestId": "AgICAgICAgICAgICAgICAg", "retryAfterMs": 65_000, "earlierRequest": True},
+            ),
+        ),
     ),
 )
 

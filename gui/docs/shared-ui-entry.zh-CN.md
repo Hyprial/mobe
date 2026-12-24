@@ -11,7 +11,7 @@
 | 对话 | `app/routes/conversations.tsx` 组合 `features/chat/impl/ChatView.tsx`（公共入口 `features/chat/index.ts`） | `useChatController` 按会话 capabilities 接入直聊与群聊控制器。预览和正式入口分别由 Contract Mock 和真实 daemon 提供请求能力，历史和最近对话使用同一控制器。 |
 | 平台接入 | `features/connections/impl/views/PlatformsView.tsx`、`PlatformRowDetail.tsx`（由 `app/routes/device.tsx` 组合） | capability 注入正式 adapter；预览数据来自 Contract Mock；没有端口时整个模块不渲染，端口上没有的方法不渲染对应控件；平台身份明细只读展示记录（2026-11-19 起 IM 账号只是用户的可选信息，无 mobe 账号列，无“查询绑定”“配置绑定”面板） |
 | 通讯录 | `features/account/impl/contacts/ContactsView.tsx`（公共入口 `features/account/index.ts`） | `app/routes/org.tsx` 注入 Agent 目录、组织域、头像端口和本地用户端口。`identity.users.list` 读取本地用户及成员显示名。`identity.users.add` 登记本地用户，回执后重读目录。 |
-| Agent | `features/agents/impl/edit/AgentEditView.tsx`、`features/agents/impl/panel/AgentPanelView.tsx` | 通讯录打开共享对象面板或导航到创建页。面板与编辑页通过 `app/routes/agents.tsx` 注入端口。 |
+| Agent | `features/agents/impl/edit/AgentEditView.tsx`、`features/agents/impl/panel/AgentPanelView.tsx` | 通讯录打开共享对象面板或导航到创建页。面板与编辑页通过 `app/routes/agents.tsx` 注入端口。Agent 详情与同账号的远端 Agent 卡片共用 `AgentOrgPanel` 的“所属组织”分区。预览与正式入口通过同一生成客户端调用 `agent.org.list/remove/add`，写入按空间 ID 定位。 |
 | 组织 | `features/org/impl/overview/OrgOverviewView.tsx`、`features/org/impl/manage/OrgManageView.tsx`、`features/org/impl/dialogs/InviteDialog.tsx` | `OrgDomainProvider` 注入数据。`org` 保留稳定 group-UUID，`name` 只来自回执或 `org.list`，未到显示“名称同步中”。创建经 `org.create {name,spaceId,parent?}`，每个对话框意图持有 UUID；所有者经 `org.rename {spaceId,name}` 改名并按同一 ID 重读，未确认回执名称不显示成功。原始 org 路径不直出，空间 ID 只经显式复制入口提供。组织所有者经 `org.invite {org}` 生成一次性链接，收到链接的一方经 `org.join` 兑换。 |
 | 机器、拓扑 | 组织工作区内的对应页签 | 使用现有数据源及兼容展示能力；组织未加入时不泄露预置机器数据 |
 | 设备 | `features/settings/impl/device-page/DevicePageView.tsx`（由 `app/routes/device.tsx` 组合） | 侧栏底部的设备入口（GUI 重构 F，2026-12-09 起由新外壳 `app/shell/` 承载，不再有主导航 tab）；组合当前设备、`LocalManagementSection`、升级、主机、在线诊断与日志；初始化经一次 `onboarding.initialize`（daemon 内准备设备），其余读取继续共用既有 capabilities |
@@ -33,7 +33,7 @@ mock 组合集中在 `src/dev/parity-composition.tsx`；`src/main.tsx` 只按编
 
 - `app/shell/Shell.tsx` 在「新建」按能力显示「创建 Agent」「新建群聊」。按 #1305 的 12 月 21 日裁定，当前组织可邀请时还显示「邀请成员」及组织名。选择后打开当前组织的「邀请」页签，确认前不生成链接。桌面端当前组织页头和成员页不再重复提供相同入口。指定组织的页面、窄屏或工具栏快捷项不可用时沿用原按钮。初次引导、管理页、生成链接及多人申请的入口保留。最近对话中的「新建」仍打开对话选择器，读屏名称为「新建对话」。通讯录从「我的账号」进入。mobe 下方的组织列表由 `features/org/impl/entry/OrgSwitcherView.tsx` 在每行提供齿轮，按该行的组织 ID 打开成员页，不更改当前组织，不授予管理权限。
 - `features/chat/impl/ChatView.tsx` 在对象下显示下划线标签。已有直聊以同一对象的文档 ID 读历史，发送沿用对应的发送 ID。Agent 的「＋」打开本连接内独立草稿，首发显式指定新 ID。未指定 ID 的第一次对话保持默认对话语义。切换时保留消息与小结草稿，页面不建立第二份消息记录。群内新建不重复建群，`controller/group-tabs.ts` 提供接线点。成员私聊走 KP-463 的目标核验。
-- `app/routes/device.tsx` 将侧栏底部「服务」按钮和「模型服务商 → 管理服务共享」交给同一 `features/settings/impl/services/ServicesView.tsx`。本机服务先列模型网关，再列未指定种类的普通服务。「共享给我」区分收到的授权与其他本机映射。授权一次指定一台成员设备或选择整个组织，有效期为 3、7、30 天或永久。默认指定成员、7 天。模型网关共享整个网关，密钥留在提供方。
+- `app/routes/device.tsx` 将侧栏底部「服务」按钮和「模型服务商 → 管理服务共享」交给同一 `features/settings/impl/services/ServicesView.tsx`。本机服务先列模型网关，再列未指定种类的普通服务。「共享给我」区分收到的授权与其他本机映射。授权一次选择某个成员的一台设备或整个组织的所有设备，界面在选择前写明换设备需要重新授权，有效期为 3、7、30 天或永久。默认某个成员的一台设备、7 天。模型网关共享整个网关，密钥留在提供方。
 - `features/settings/impl/services/controller.ts` 为服务接口接线点。当前基础版可读取组织、成员设备及本机模型服务商。授权、撤销、连接、断开与说明按回调开放。服务列表缺失与已确认空列表分开。授权或撤销结果未确认时不自动重试。按[局部决定](../../docs/reference/decisions.md#d-gui-scoped)保留待接线入口。当前缺口跟踪 #1023–#1033。
 
 ## 团队修改规则

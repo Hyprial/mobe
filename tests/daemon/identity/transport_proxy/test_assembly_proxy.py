@@ -37,7 +37,7 @@ PROXY_URL = "http://127.0.0.1:9"
 
 
 def _derived_https_proxy() -> str | None:
-    from mobe.identity import derived_proxy_environment
+    from mobe.core.runtime.ports import derived_proxy_environment
 
     return derived_proxy_environment(os.environ).get("HTTPS_PROXY")
 

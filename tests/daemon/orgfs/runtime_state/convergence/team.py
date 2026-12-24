@@ -34,7 +34,7 @@ TICK_SECONDS = CATALOG_RETRY_MAX_SECONDS + 1.0
 
 class FixedOwnerRuntime(OrgFsRuntime):
     def _device_owner_resolver(self, space_id: str) -> Any:
-        return OWNERS.get
+        return lambda node: (OWNERS.get(node), False)
 
 
 def add(peers: Peers, name: str) -> Peer:
@@ -46,6 +46,7 @@ def team(peers: Peers) -> tuple[Peer, Peer, Peer, str]:
     space_id = alice.fs.create_space("team").space_id
     alice.fs.invite(space_id, bob.author, "rw")
     alice.fs.invite(space_id, carol.author, "rw")
+    alice.sync(space_id)
     bob.fs.join(space_id)
     carol.fs.join(space_id)
     for peer in (alice, bob, carol):

@@ -1,26 +1,13 @@
-# Decision record (kernel/interface, W2B-1 2026-11-21):
-# - Re-exports the narrow OS compatibility primitives added to manysys in W2B-1
-#   (darwin_process_start_time, executable_filename, file_modes_are_significant,
-#   host_machine_identifier, open_descriptor_count, posix_runtime_bus_dir,
-#   probe_process_group_or_pid, process_cpu_sample, process_parent_pid,
-#   scoped_process_birth_marker, terminate_fenced_process).
-# - OrgFS admission section roots (2026-12-07): re-exports SERVICE_GRANTS_ROOT
-#   and DECLARABLE_SECTION_ROOTS from contracts/section_roots.py, their only
-#   definition.
-# - Daemon Request declarations (boundary-gui-host move-A, 2026-12-08):
-#   re-exports daemon_request_declarations and daemon_request_examples, the
-#   packaged projection of the Daemon Request contract that the HTTP request
-#   entry and GUI admission read instead of the daemon's method registry.
-#   They are lazy entries of _ENGINE_AND_HOOK_EXPORTS, not module-level
-#   imports: an eager import adds the projection reader to every kernel import
-#   and grows the committed post-install import surface (2026-12-08).
-# - JSON Schema validator (2026-12-11): lazily re-exports SchemaValidator from
-#   contracts/json_schema.py so every layer shares ECMA-262 ``$`` end-anchor
-#   semantics without adding to the eager post-install import surface.
-# - Core boundary slice 1 (#1332, 2026-12-19): re-exports ``resolve_node_owner``,
-#   forwarding configuration env keys/error, and lazily re-exports
-#   ``IdentityTransactionLock``/``DaemonStateOwnershipFence`` families via
-#   ``_ENGINE_AND_HOOK_EXPORTS`` without expanding the eager import surface.
+# Decision record (kernel/interface):
+# - Re-exports the narrow OS compatibility primitives of manysys, and the only
+#   definitions of SERVICE_GRANTS_ROOT and DECLARABLE_SECTION_ROOTS
+#   (contracts/section_roots.py).
+# - Lazy entries of _ENGINE_AND_HOOK_EXPORTS, not module-level imports: the
+#   packaged Daemon Request declarations and examples, SchemaValidator (one
+#   ECMA-262 ``$`` end-anchor semantics for every layer), and the
+#   IdentityTransactionLock / DaemonStateOwnershipFence families.  An eager
+#   import would run for every kernel import and grow the committed
+#   post-install import surface.
 """Explicit shared contracts and primitives for the five-domain architecture."""
 
 from typing import TYPE_CHECKING
@@ -294,7 +281,11 @@ from mobe.kernel.impl.manysys.interface import (
     harden_private_path,
     hidden_subprocess_kwargs,
     host_hc_release_target,
-    host_machine_identifier,
+    MachineIdentity,
+    log_machine_identity_change,
+    machine_fallback_fingerprint,
+    machine_identity,
+    warn_changed_fallback,
     inspect_private_file,
     prepare_private_lock_file,
     is_directory_link,
@@ -320,7 +311,6 @@ from mobe.kernel.impl.manysys.interface import (
     posix_runtime_bus_dir,
     posix_runtime_dir_environment,
     private_access_supported,
-    private_config_file_violation,
     file_metadata_matches_mode,
     private_metadata_violation,
     private_tree_violation,
@@ -329,6 +319,8 @@ from mobe.kernel.impl.manysys.interface import (
     process_birth_identity,
     process_cpu_sample,
     process_exited_unreaped,
+    kill_leaderless_process_group,
+    leads_own_process_group,
     process_parent_pid,
     read_private_file,
     scoped_process_birth_marker,
@@ -377,6 +369,8 @@ from mobe.kernel.impl.primitives.outbound import (
     with_user_agent,
 )
 from mobe.kernel.impl.primitives.uri import (
+    ACCOUNT_INVITATION_PREFIXES,
+    account_invitation_payload,
     ADAPTER_URI_PREFIX,
     agent_uri_actor,
     AGENT_URI_PREFIX,
@@ -423,6 +417,8 @@ from mobe.kernel.impl.primitives.uri import (
 
 
 __all__ = [
+    "ACCOUNT_INVITATION_PREFIXES",
+    "account_invitation_payload",
     "DECLARABLE_SECTION_ROOTS",
     "SERVICE_GRANTS_ROOT",
     "StdinStopWatcher",
@@ -436,7 +432,11 @@ __all__ = [
     "native_app_uses_applications_folder",
     "host_hc_release_target",
     "user_service_manager",
-    "host_machine_identifier",
+    "MachineIdentity",
+    "log_machine_identity_change",
+    "machine_fallback_fingerprint",
+    "machine_identity",
+    "warn_changed_fallback",
     "is_directory_link",
     "link_directory",
     "manysys",
@@ -674,9 +674,11 @@ __all__ = [
     "LogStamp",
     "ManagedHarnessProcess",
     "MAX_FRAME_BYTES",
+    "MAX_TIME_MS",
     "SUMMARY_MAX_BYTES",
     "SUMMARY_REQUIRED_DATA_KEYS",
     "SettleHint",
+    "check_summary",
     "summary_from_text",
     "MessageClass",
     "migrate_pre_trajectory_logs",
@@ -723,7 +725,6 @@ __all__ = [
     "open_private_file",
     "path_is_reparse",
     "private_access_supported",
-    "private_config_file_violation",
     "posix_metadata_enforced",
     "PrivateAccessUnsupported",
     "file_metadata_matches_mode",
@@ -745,6 +746,8 @@ __all__ = [
     "terminate_process_tree",
     "process_birth_identity",
     "process_exited_unreaped",
+    "kill_leaderless_process_group",
+    "leads_own_process_group",
     "PROCESS_CPU_PROBE_TIMEOUT_SECONDS",
     "PROCESS_FORCE_KILL_SECONDS",
     "PROCESS_FORCE_TERM_SECONDS",
@@ -827,9 +830,11 @@ from .impl.observation.contracts import (
 
 IPC_MESSAGE_READ_BODY = _worker_channel.IPC_MESSAGE_READ_BODY
 IPC_MESSAGE_SETTLE_HINT = _worker_channel.IPC_MESSAGE_SETTLE_HINT
+MAX_TIME_MS = _worker_channel.MAX_TIME_MS
 SUMMARY_MAX_BYTES = _worker_channel.SUMMARY_MAX_BYTES
 SUMMARY_REQUIRED_DATA_KEYS = _worker_channel.SUMMARY_REQUIRED_DATA_KEYS
 SettleHint = _worker_channel.SettleHint
+check_summary = _worker_channel.check_summary
 summary_from_text = _worker_channel.summary_from_text
 
 
@@ -888,7 +893,7 @@ if TYPE_CHECKING:
     from mobe.kernel.impl.hooks import ObserverHook as ObserverHook
     from mobe.kernel.impl.hooks import delivery_event_payload as delivery_event_payload
     from mobe.kernel.impl.hooks import graph_closed_event_payload as graph_closed_event_payload
-    from mobe.kernel.impl.hooks import redact_turn_excerpt as redact_turn_excerpt
+    from mobe.kernel.impl.log.excerpts import redact_turn_excerpt as redact_turn_excerpt
     from mobe.kernel.impl.hooks import safe_turn_identifier as safe_turn_identifier
     from mobe.kernel.impl.hooks import safe_turn_tool_names as safe_turn_tool_names
     from mobe.kernel.impl.hooks import turn_event_payload as turn_event_payload
@@ -956,7 +961,7 @@ _ENGINE_AND_HOOK_EXPORTS = {
     'ObserverHook': ('mobe.kernel.impl.hooks', 'ObserverHook'),
     'delivery_event_payload': ('mobe.kernel.impl.hooks', 'delivery_event_payload'),
     'graph_closed_event_payload': ('mobe.kernel.impl.hooks', 'graph_closed_event_payload'),
-    'redact_turn_excerpt': ('mobe.kernel.impl.hooks', 'redact_turn_excerpt'),
+    'redact_turn_excerpt': ('mobe.kernel.impl.log.excerpts', 'redact_turn_excerpt'),
     'safe_turn_identifier': ('mobe.kernel.impl.hooks', 'safe_turn_identifier'),
     'safe_turn_tool_names': ('mobe.kernel.impl.hooks', 'safe_turn_tool_names'),
     'turn_event_payload': ('mobe.kernel.impl.hooks', 'turn_event_payload'),

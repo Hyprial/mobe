@@ -92,7 +92,9 @@ def test_set_enabled_spec_migration_examples_and_preserved_schemas():
         assert ipc_errors.UNSUPPORTED_CAPABILITY not in {err.code for err in existing_spec.errors}
     assert METHOD_REGISTRY.get("user.provider.login").spec.params_schema["properties"]["secret"]["writeOnly"] is True
     assert METHOD_REGISTRY.get("user.provider.login.callback").spec.params_schema["properties"]["callbackUrl"]["writeOnly"] is True
-    assert set(METHOD_REGISTRY.get("user.provider.catalog").spec.params_schema["properties"]) == {"includeDirectory"}
+    assert set(METHOD_REGISTRY.get("user.provider.catalog").spec.params_schema["properties"]) == {
+        "includeDirectory", "connectOnly",
+    }
     by_method = {
         item.method: item
         for item in validate_method_example_sets(METHOD_REGISTRY.specs, ACCOUNT_EXAMPLES)

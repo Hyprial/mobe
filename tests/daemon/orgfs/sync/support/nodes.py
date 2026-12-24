@@ -6,8 +6,10 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 import time
 
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.node_queries import UNKNOWN_SPACE, NodeQueries
 from mobe.core.edge.adapters.storage.replicated_spaces.network.supplier_health import SupplierSyncHealth
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.blobs import BlobStore
+from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import SyncError
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import StateSpaceSync
 from mobe.core.edge.adapters.transport.transport import KeySpace
 
@@ -26,6 +28,7 @@ class Node:
     sync: StateSpaceSync
     blobs: BlobStore | None
     online: set[str]
+    queries: NodeQueries
     events: list[tuple[str, str, dict]] = field(default_factory=list)
 
     def close(self) -> None:
@@ -38,6 +41,7 @@ class Node:
     def restart(self, bus: Bus) -> "Node":
         """Close sync, reopen the host from its exported state, new client id."""
 
+        assert self.queries.close(5.0)
         self.sync.close()
         self.host.closed = True
         host = MemoryHost(self.name, state=self.host.export())
@@ -75,9 +79,26 @@ def make_node(
         holder_discovery=holders,
     )
     host.sync = sync
-    node = Node(name, host, session, sync, blobs, online, events)
+    queries = NodeQueries(
+        name, lambda space_id: sync if space_id == SPACE else UNKNOWN_SPACE, lambda *_args, **_fields: None,
+    )
+    assert queries.open(session)
+    node = Node(name, host, session, sync, blobs, online, queries, events)
     OPEN_NODES.append(node)
     return node
+
+
+def pull(node: Node, supplier: Node, *, timeout: float = 10.0) -> int:
+    """One pull as a scheduled round makes it: a busy supplier is asked again."""
+
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            return node.sync.sync_from(supplier.name)
+        except SyncError as refused:
+            if refused.code != "busy" or time.monotonic() > deadline:
+                raise
+            time.sleep(0.01)
 
 
 def converge(nodes: Iterable[Node], *, rounds: int = 50) -> int:
@@ -89,7 +110,7 @@ def converge(nodes: Iterable[Node], *, rounds: int = 50) -> int:
         for node in nodes:
             for other in nodes:
                 if other is not node:
-                    applied += node.sync.sync_from(other.name)
+                    applied += pull(node, other)
         settle(*nodes)
         if applied == 0:
             return count

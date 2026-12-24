@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,11 +15,20 @@ from mobe.core.edge.adapters.platform.lark.contracts.reply_bridge import (
 )
 from mobe.core.domain.messaging.inbox import (
     DEFAULT_HOLD_TTL_MS,
+    DeliveryCustodyCoordinator,
+    DeliveryCustodyFacade,
     DeliveryLifecycle,
     InboxMessage,
     InboxService,
     MemoryDeliveryTransport,
     TerminalState,
+)
+from tests.daemon.inbox.authority.full_writer.support import (
+    PARSED_PAYLOAD,
+    _actor_host,
+    _Events,
+    _wait_until,
+    stop_parsing,
 )
 
 
@@ -254,3 +264,25 @@ def test_bridge_refuses_custody_transfer_for_a_lark_reply_address() -> None:
     non_bridge = _reply(recipient="agent:allen:mac:pi-worker")
     bridge.transfer_custody("mailbox-a", non_bridge)
     assert [item[1] for item in inner.custody_transfers] == [non_bridge.message_id]
+
+
+def test_a_reply_that_is_not_parsed_is_read_as_opaque(tmp_path: Path, monkeypatch) -> None:
+    client = FakeAdapterReplyClient(online=False)
+    database = tmp_path / "inbox.sqlite3"
+    coordinator = DeliveryCustodyCoordinator(
+        database, LarkReplyBridgeTransport(MemoryDeliveryTransport(), client), _Events(),
+        actor_host=_actor_host(), node_id="sender-daemon",
+    )
+    facade = DeliveryCustodyFacade(coordinator, database)
+    try:
+        for index, payload in enumerate((None, PARSED_PAYLOAD, None)):
+            reply = _reply(message_id=f"reply-{index}", payload=payload)
+            assert facade.submit(replace(reply, idempotency_key=f"reply:question-{index}"), now_ms=10).queued
+        stop_parsing(monkeypatch, PARSED_PAYLOAD)
+        client.online = True
+        assert facade.wake_outbox_recipient(reply.recipient, now_ms=11)
+        facade.retry_due(now_ms=12)
+        _wait_until(lambda: len(client.deliveries) == 2)
+        assert {delivery.message_id for _, delivery in client.deliveries} == {"reply-0", "reply-2"}
+    finally:
+        assert coordinator.drain(2).complete

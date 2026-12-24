@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import io
+import os
 import queue
 import subprocess
 import sys
+import threading
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -230,3 +234,196 @@ def test_a_host_that_ends_cleanly_is_not_an_error(tmp_path: Path) -> None:
     )
 
     assert session.wait(sleep=lambda _: None) == 0
+
+
+@pytest.fixture(params=["host", "mock"])
+def captured_readiness(request: pytest.FixtureRequest, tmp_path: Path):
+    mock = request.param == "mock"
+    plan = _plan(tmp_path, driver="contract-mock" if mock else "daemon")
+    if mock:
+        ready = (
+            "endpoint: http://127.0.0.1:4519/daemon/request/<method>\n"
+            f"{backend_source.MOCK_TOKEN_PREFIX}{MOCK_TOKEN}"
+        )
+        wait = partial(lifecycle._wait_for_mock, plan)
+        expected = backend_source.mock_authority("http://127.0.0.1:4519", MOCK_TOKEN, plan)
+        error = "the Contract Mock exited before publishing its private endpoint"
+    else:
+        ready = _ready_line(plan)
+
+        def wait(child, **kwargs):
+            return lifecycle._wait_for_host_ready(child, str, **kwargs)
+
+        expected = ready
+        error = "the GUI host exited before its readiness line"
+    return plan, mock, ready, wait, expected, error
+
+
+@pytest.mark.parametrize("ready", [True, False])
+def test_readiness_after_child_and_reader_have_exited(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, captured_readiness, ready: bool
+) -> None:
+    plan, mock, output, wait, expected, error = captured_readiness
+    reader_done = threading.Event()
+    read = lifecycle.process._read_captured
+
+    def read_and_signal(*args):
+        read(*args)
+        reader_done.set()
+
+    monkeypatch.setattr(lifecycle.process, "_read_captured", read_and_signal)
+    log = tmp_path / "child.log"
+    child = lifecycle.process._spawn_captured(
+        plan,
+        (sys.executable, "-c", "import sys; print(sys.argv[1]); sys.exit(7)", output if ready else "startup failed"),
+        name="contract-mock" if mock else "frontend",
+        env=os.environ,
+        cwd=tmp_path,
+        log_path=log,
+        popen=subprocess.Popen,
+        mock_capture=mock,
+    )
+    assert child.process.wait(timeout=5) == 7
+    assert reader_done.wait(5)
+    clock = _Clock()
+    if ready:
+        assert wait(child, sleep=clock.sleep, monotonic=clock.monotonic) == expected
+    else:
+        with pytest.raises(GuiError) as caught:
+            wait(child, sleep=clock.sleep, monotonic=clock.monotonic)
+        assert caught.value.code == "GUI_START_FAILED"
+        assert str(caught.value) == error
+        assert caught.value.data["exit_code"] == 7
+        assert log.read_text(encoding="utf-8") == "startup failed\n"
+    assert clock.now == 0
+    assert child.process.stdout.closed
+
+
+def test_exited_child_can_receive_readiness_before_reader_eof(captured_readiness) -> None:
+    _, mock, ready, wait, expected, _ = captured_readiness
+    clock = _Clock()
+    if mock:
+        endpoint_line, token_line = ready.splitlines()
+        token = token_line.removeprefix(backend_source.MOCK_TOKEN_PREFIX)
+        output = iter((("endpoint", endpoint_line), ("token", token)))
+    else:
+        output = iter(("startup message", ready))
+
+    class ReaderInFlight:
+        def qsize(self) -> int:
+            return 0
+
+        def get(self, *, timeout: float):
+            assert timeout > 0
+            clock.sleep(min(timeout, 0.9))
+            if timeout < 0.9:
+                raise queue.Empty
+            return next(output)
+
+    child = lifecycle.GuiChild("child", FakeProcess(301, 0), None, ReaderInFlight())
+    assert wait(child, sleep=clock.sleep, monotonic=clock.monotonic) == expected
+
+
+@pytest.mark.parametrize("announces", [True, False])
+def test_exited_child_drains_only_queued_output_after_a_stall(captured_readiness, announces: bool) -> None:
+    _, mock, ready, wait, expected, error = captured_readiness
+    clock = _Clock()
+    exited = False
+    noise = ("other", "still open") if mock else "still open"
+
+    def monotonic() -> float:
+        now = clock.now
+        if exited and now == 0:
+            clock.now = 3.0
+        return now
+
+    class ExitedChild(FakeProcess):
+        def poll(self) -> int:
+            nonlocal exited
+            exited = True
+            return 7
+
+    class InheritedPipe(queue.Queue):
+        reads = 0
+
+        def get(self, *, timeout: float):
+            assert timeout == 0
+            self.reads += 1
+            assert self.reads <= queued
+            item = super().get(timeout=timeout)
+            self.put(noise)
+            return item
+
+    lines = InheritedPipe()
+    lines.put(noise)
+    if announces and mock:
+        endpoint, token = ready.splitlines()
+        lines.put(("endpoint", endpoint))
+        lines.put(("token", token.removeprefix(backend_source.MOCK_TOKEN_PREFIX)))
+    elif announces:
+        lines.put(ready)
+    queued = lines.qsize()
+    child = lifecycle.GuiChild("child", ExitedChild(301), None, lines)
+    if announces:
+        assert wait(child, sleep=clock.sleep, monotonic=monotonic) == expected
+    else:
+        with pytest.raises(GuiError) as caught:
+            wait(child, sleep=clock.sleep, monotonic=monotonic)
+        assert caught.value.code == "GUI_START_FAILED"
+        assert str(caught.value) == error
+        assert caught.value.data["exit_code"] == 7
+    assert lines.reads == queued
+    assert clock.now == 3.0
+
+
+@pytest.mark.parametrize("remaining", [0.02, 10.0])
+@pytest.mark.parametrize("keeps_writing", [False, True])
+def test_exited_child_drain_is_bounded_without_eof(
+    captured_readiness, remaining: float, keeps_writing: bool
+) -> None:
+    """Model an inherited output pipe that remains open after the child exits."""
+    _, mock, _, wait, _, error = captured_readiness
+    clock = _Clock()
+    budget = 60.0 if mock else 30.0
+
+    class ExitsNearDeadline(FakeProcess):
+        def poll(self) -> int:
+            clock.now = max(clock.now, budget - remaining)
+            return 9
+
+    class OpenPipe:
+        def qsize(self) -> int:
+            return 0
+
+        def get(self, *, timeout: float):
+            assert 0 < timeout <= min(remaining, 2.0) + 1e-8
+            clock.sleep(min(timeout, 0.01) if keeps_writing else timeout)
+            if keeps_writing:
+                return ("other", "still open") if mock else "still open"
+            raise queue.Empty
+
+    child = lifecycle.GuiChild("child", ExitsNearDeadline(301), None, OpenPipe())
+    with pytest.raises(GuiError) as caught:
+        wait(child, sleep=clock.sleep, monotonic=clock.monotonic)
+    assert caught.value.code == "GUI_START_FAILED"
+    assert str(caught.value) == error
+    assert caught.value.data["exit_code"] == 9
+    assert clock.now - (budget - remaining) == pytest.approx(min(remaining, 2.0))
+
+
+@pytest.mark.parametrize("close_error", [False, True])
+def test_reader_closes_stream_before_publishing_eof(close_error: bool) -> None:
+    """An already-closed stream may reject a concurrent close with ValueError."""
+    class Stream(io.StringIO):
+        def close(self) -> None:
+            super().close()
+            if close_error:
+                raise ValueError("stream already closed")
+
+    stream = Stream("output\n")
+    lines: queue.Queue[Any] = queue.Queue()
+    log = io.StringIO()
+    lifecycle.process._read_captured(stream, lines, log, False, set())
+    assert lines.get_nowait() == "output\n"
+    assert lines.get_nowait() is lifecycle._EOF
+    assert stream.closed and log.closed
