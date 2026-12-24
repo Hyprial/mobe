@@ -331,19 +331,84 @@ def test_a_released_body_is_compared_by_its_text_digest(booted: Booted) -> None:
     _refuse(app, message="second text")
 
 
-def test_a_failing_receipt_read_does_not_block_a_send(booted: Booted, monkeypatch) -> None:
-    app = booted.app
-    first = _post(app)
-    calls: list[str] = []
+def _break_receipt_read(app: Any, patch: Any, *only: str) -> list[str]:
+    """Fail the receipt read, for the named message ids or for every one."""
+
+    read = app._inbox.submission_result_for_message
+    failed: list[str] = []
 
     def broken(message_id: str) -> Any:
-        calls.append(message_id)
+        if only and message_id not in only:
+            return read(message_id)
+        failed.append(message_id)
         raise sqlite3.OperationalError("disk I/O error")
 
-    monkeypatch.setattr(app._inbox, "submission_result_for_message", broken)
+    patch.setattr(app._inbox, "submission_result_for_message", broken)
+    return failed
 
-    assert _post(app)["messageId"] == first["messageId"]
-    assert calls == [first["messageId"]]
+
+@pytest.mark.parametrize("change", [{}, {"message": "second text"}])
+def test_a_keyed_send_with_a_failing_receipt_read_reaches_no_target(booted: Booted, monkeypatch, change) -> None:
+    """GAMMA is new and comes first, and only the read for the second target fails."""
+
+    app = booted.app
+    first = _post(app, (BETA, BOUND_TARGET))
+    repeated = first["deliveries"][1]["messageId"]
+    before = _rows(app)
+
+    with monkeypatch.context() as fault:
+        failed = _break_receipt_read(app, fault, repeated)
+        with pytest.raises(ipc_errors.DaemonUnavailableError) as raised:
+            _post(app, (GAMMA, BOUND_TARGET), **change)
+
+    assert failed == [repeated]
+    assert "unknown whether this content was sent before" in str(raised.value)
+    assert _rows(app) == before
+
+
+def test_the_repeat_after_a_failing_receipt_read_sends_once(booted: Booted, monkeypatch) -> None:
+    app = booted.app
+    before = set(queue_rows(app, "sender_copies"))
+    with monkeypatch.context() as fault:
+        _break_receipt_read(app, fault)
+        with pytest.raises(ipc_errors.DaemonUnavailableError):
+            _post(app)
+    assert set(queue_rows(app, "sender_copies")) == before
+
+    sent = _post(app)
+
+    assert sent["deliveries"][0]["accepted"] is True
+    assert _post(app)["messageId"] == sent["messageId"]
+    assert set(queue_rows(app, "sender_copies")) - before == {sent["messageId"]}
+
+
+@pytest.mark.parametrize("entry", ["handler", "ipc"])
+def test_a_send_without_a_key_goes_out_despite_a_failing_receipt_read(booted: Booted, monkeypatch, entry) -> None:
+    """Over IPC the daemon fills the key in from the request id; that is not the caller's key."""
+
+    app = booted.app
+    params = {**session(ALPHA), "to": [BETA], "summary": "first summary", "message": "first text"}
+    failed = _break_receipt_read(app, monkeypatch)
+
+    if entry == "handler":
+        sent = app.handle("message.send", params)
+    else:
+        frame = {"version": 1, "id": "request-without-a-key", "method": "message.send", "params": params}
+        sent = app._response(json.dumps(frame).encode())["result"]
+
+    assert failed == [sent["messageId"]]
+    assert sent["deliveries"][0]["accepted"] is True
+    assert sent["messageId"] in queue_rows(app, "sender_copies")
+
+
+def test_a_program_error_in_a_keyed_receipt_read_is_not_hidden(booted: Booted, monkeypatch) -> None:
+    def broken(message_id: str) -> Any:
+        raise KeyError(message_id)
+
+    monkeypatch.setattr(booted.app._inbox, "submission_result_for_message", broken)
+
+    with pytest.raises(KeyError):
+        _post(booted.app)
 
 
 @pytest.mark.parametrize("change", [{}, {"message": "second text"}])
