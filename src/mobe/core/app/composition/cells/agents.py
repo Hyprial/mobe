@@ -19,8 +19,10 @@ Decision notes (phase A final integration, acceptance open issue for S3):
 - Each agent is handled once per runtime and record state: registered,
   skipped (an owner the runtime's author is not, logged ``cell.agent_skipped``
   once by ``register_agents``) or refused.  A raising directory or ensure is
-  logged ``cell.agent_registration_failed`` and retried; a refused agent (for
-  example a retired cell) is not retried until its record changes.
+  logged ``cell.agent_registration_failed`` and retried; a refused agent is
+  not retried until its record changes.  A registered agent whose cell is
+  retired gets a live cell again at the next revision: the registry decides
+  whether an agent exists (#1688).
 - An app without an agent directory (test doubles) is left alone.
 - Phase B (S8): the registrar remembers, per cell id, the last
   ``registration_key(agent)`` it handled and its outcome, replacing the
@@ -34,7 +36,7 @@ Decision notes (phase A final integration, acceptance open issue for S3):
   The record is the authority for an external agent cell's membership.
 - Outcomes: ``recorded``; ``skipped`` (owner is not the runtime author,
   phase A rule); ``refused`` (a permanent ``CellError``, for
-  example a retired cell: not retried until the record changes);
+  example a cell of another authority: not retried until the record changes);
   ``deferred`` (stale revision, unreadable registry or unexpected failure).  A deferred
   outcome schedules a retry timer (``RETRY_BASE_S`` doubling to
   ``RETRY_MAX_S``), so healing never waits for a daemon restart or for an
@@ -305,6 +307,8 @@ class AgentCellRegistrar:
             before = self._known.get(actor)
             now = None if agent is None else agent.agent_id
             if before != now:
+                if before is not None:
+                    self._runtime.kick()
                 explained += (before is not None) + (now is not None)
                 if now is None:
                     self._known.pop(actor, None)
@@ -485,6 +489,8 @@ class AgentCellRegistrar:
 
     def _current(self, agent: Any, cell: Cell | None) -> bool:
         left = self._settled.get(agent.cell_id)
+        if cell is not None and cell.retired and left is not None and left.outcome == RECORDED:
+            return False
         if left is None or left.key != registration_key(agent):
             return False
         if left.outcome != RECORDED:

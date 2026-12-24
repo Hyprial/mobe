@@ -31,6 +31,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from typing import Any, Callable, Mapping
 from urllib.parse import urlsplit
 
@@ -134,18 +135,18 @@ def _integer(raw: str | None, default: int, low: int, high: int, name: str) -> i
     return value
 
 
-def _launch_path(raw: str | None, name: str, file: str) -> str | None:
+def _launch_path(raw: str | None, name: str, *files: str) -> str | None:
     if raw is None or not raw.strip():
         return None
-    if not os.path.isabs(raw) or os.path.basename(raw) != file:
-        raise ConfigError(f"{name} must be an absolute {file} path")
+    if not os.path.isabs(raw) or not any(fnmatchcase(os.path.basename(raw), file) for file in files):
+        raise ConfigError(f"{name} must be an absolute {files[0]} path")
     return os.path.abspath(raw)
 
 
 def _launch_fields(env: Mapping[str, str], grant: str) -> dict[str, Any]:
     return {
         "launch_grant": grant,
-        "handoff_path": _launch_path(env.get("MOBE_GUI_HANDOFF_PATH"), "MOBE_GUI_HANDOFF_PATH", "launch.url"),
+        "handoff_path": _launch_path(env.get("MOBE_GUI_HANDOFF_PATH"), "MOBE_GUI_HANDOFF_PATH", "launch.url", "mobe-open-*.html"),
         "publication_path": _launch_path(
             env.get("MOBE_GUI_PUBLICATION_PATH"), "MOBE_GUI_PUBLICATION_PATH", "launch.ready"
         ),

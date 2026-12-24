@@ -338,7 +338,7 @@ class _GenerationOpsMixin:
                 f"agent {command.name!r} changed since destroy was requested"
             )
         self.liveness.release(agent.uri)
-        changed = self.registry.destroy(agent.actor)
+        changed = self.registry.destroy(agent.actor, cleanup_reason=command.cleanup_reason)
         version = self.version.bump() if changed else self.version.read()
         self._completed(
             command,

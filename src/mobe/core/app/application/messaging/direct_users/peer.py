@@ -305,12 +305,12 @@ class DirectMessages:
             or frame["revision"] != route.view["revision"]
         ):
             raise ValueError("direct route changed")
-        return self.app._tailnet_service.dm_open(
+        return self.app._device_keys.dm_open(
             {**route.params(purpose), "ciphertext": frame["ciphertext"]}, deadline=10.0,
         )
 
     def _seal(self, route, purpose, binding, body):
-        sealed = self.app._tailnet_service.dm_seal(
+        sealed = self.app._device_keys.dm_seal(
             {**route.params(purpose), "binding": binding, "payload": _payload(body)}, deadline=10.0,
         )
         return _wire(route, sealed["ciphertext"])

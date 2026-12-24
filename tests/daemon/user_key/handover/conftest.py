@@ -60,7 +60,7 @@ def daemon(tmp_path, monkeypatch):
         mobe_home=home, owner=OWNER, user_id=SUBJECT, **daemon_dependencies(),
     )
     sidecar, log = Sidecar(), []
-    app._tailnet_service._rpc = SidecarRpc(rpc=sidecar)
+    app._device_keys._rpc = SidecarRpc(rpc=sidecar)
     monkeypatch.setattr(app, "_log", lambda level, component, event, **fields: log.append(event))
     store = UserKey.Store(state_dir=app.state_dir, owner=OWNER, subject=SUBJECT, device_uid=UID,
                           identity=MACHINE)

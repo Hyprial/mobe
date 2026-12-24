@@ -72,7 +72,7 @@ def hand_over(app: Any, *, superseded: Callable[[], bool] = lambda: False) -> tu
         return None
     if key["state"] not in ("unbound", "bound") or superseded() or _account(app) != found:
         return None
-    app._tailnet_service.set_signing_key(found[1], key["publicKey"], deadline=_REQUEST_SECONDS)
+    app._device_keys.set_signing_key(found[1], key["publicKey"], deadline=_REQUEST_SECONDS)
     return found[1], key["publicKey"]
 
 

@@ -420,6 +420,57 @@ def test_prepared_startup_imports_never_call_app_or_orgfs(tmp_path: Path) -> Non
     }
 
 
+def test_mesh_exposes_address_but_not_device_keys():
+    from mobe.core.edge.services.tailnet import TailnetService
+    from mobe.core.runtime.ports import TailnetDeviceKeyPort, TailnetPort
+
+    assert hasattr(TailnetPort, 'read_own_address') and hasattr(TailnetService, 'read_own_address')
+    assert not hasattr(TailnetDeviceKeyPort, 'read_own_address')
+    for name in ('read_device_identity', 'set_signing_key', 'dm_seal', 'dm_open'):
+        assert hasattr(TailnetDeviceKeyPort, name)
+        assert not hasattr(TailnetPort, name) and not hasattr(TailnetService, name)
+
+
+def test_device_keys_follow_the_current_supervisor(tmp_path):
+    from mobe.core.app.composition.tailnet import build_tailnet_service
+
+    calls = []
+
+    def supervisor(label):
+        def request(op, params, *, timeout):
+            calls.append((label, op, params, timeout))
+            return params if label != 'wrong' else {}
+        return SimpleNamespace(membership_request=request)
+
+    app = SimpleNamespace(mobe_home=tmp_path, _forwarding_supervisor=None)
+    app._tailnet_service = build_tailnet_service(app)
+    keys = app._device_keys
+    assert keys.read_device_identity() is None
+    _seed_device(tmp_path, FakeMembershipSidecar(owner='alice', device_id='node-a', now_ms=1))
+    assert keys.read_device_identity().device_id == 'node-a'
+    assert calls == []
+    app._forwarding_supervisor = supervisor('first')
+    keys.set_signing_key('uid', 'public', deadline=1.0)
+    app._forwarding_supervisor = supervisor('next')
+    payload = {'binding': 'opaque'}
+    assert keys.dm_seal(payload, deadline=0.75) == payload
+    assert keys.dm_open(payload, deadline=0.75) == payload
+    keys.set_signing_key('uid', 'public', deadline=1.0)
+    assert calls == [
+        ('first', 'signing-key-set', {'deviceUid': 'uid', 'publicKey': 'public'}, 1.0),
+        ('next', 'dm-seal', payload, 0.75), ('next', 'dm-open', payload, 0.75),
+        ('next', 'signing-key-set', {'deviceUid': 'uid', 'publicKey': 'public'}, 1.0),
+    ]
+    app._forwarding_supervisor = supervisor('wrong')
+    with pytest.raises(ForwardingSidecarError) as mismatch:
+        keys.set_signing_key('uid', 'public', deadline=1.0)
+    assert mismatch.value.code == 'BAD_REQUEST'
+    app._forwarding_supervisor = None
+    with pytest.raises(ForwardingSidecarError) as missing:
+        keys.dm_open(payload)
+    assert missing.value.code == 'MEMBERSHIP_NOT_INITIALIZED' and len(calls) == 5
+
+
 def test_single_per_home_tailnet_instance_wired_across_daemon_consumers(
     tmp_path: Path,
 ) -> None:

@@ -436,8 +436,16 @@ func (m *Manager) exchange(ctx context.Context, pin Authority, r Request, self S
 	return m.exchangeVersion(ctx, pin, r, self, PeerVersion)
 }
 
-func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request, self Sender, version int) (json.RawMessage, error) {
-	if m.dial == nil {
+func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request, self Sender, version int, checks ...func() bool) (json.RawMessage, error) {
+	current := func() bool {
+		for _, check := range checks {
+			if !check() {
+				return false
+			}
+		}
+		return true
+	}
+	if m.dial == nil || !current() {
 		return nil, fail("AUTHORITY_UNREACHABLE")
 	}
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
@@ -456,6 +464,9 @@ func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request,
 	defer done()
 	r.V = version
 	r.Sender = &self
+	if !current() {
+		return nil, fail("AUTHORITY_UNREACHABLE")
+	}
 	if err := json.NewEncoder(conn).Encode(r); err != nil {
 		return nil, fail("AUTHORITY_UNREACHABLE")
 	}

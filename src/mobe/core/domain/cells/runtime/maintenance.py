@@ -20,7 +20,7 @@ def tend_documents(rt: CellRuntime) -> None:
             cell
             for kind in ("org", "agent")
             for cell in rt._index.of_kind(kind)
-            if cell.authority == rt._authority
+            if cell.authority == rt._authority and not (kind == "agent" and cell.retired)
         ]
     places: dict[tuple[str, str], dict[str, Cell]] = {}
     for cell in held:

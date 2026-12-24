@@ -155,9 +155,12 @@ describe('connected account port', () => {
     return new HttpError(code, 'view', 401, { ...diagnostics(method, 'not-dispatched'), status: 401 });
   }
 
-  it('does not ask a retired view to retry the approved operation or inspect the new principal', async () => {
+  it.each([
+    staleView('auth.operation.get'),
+    new DomainError('GUI_SESSION_CHANGED', 'view changed', {}, { ...diagnostics('auth.operation.get', 'not-dispatched'), status: 409 }),
+  ])('does not ask a retired view to retry the approved operation or inspect the new principal ($code)', async error => {
     const { client, start, actions, onReconnect } = waitingLogin();
-    client.auth.operation.get.mockRejectedValueOnce(transient()).mockRejectedValueOnce(staleView('auth.operation.get'));
+    client.auth.operation.get.mockRejectedValueOnce(transient()).mockRejectedValueOnce(error);
     const login = start();
     await vi.advanceTimersByTimeAsync(4_000);
     await expect(login).resolves.toMatchObject({ status: 'unknown', message: expect.stringContaining('重新连接') });

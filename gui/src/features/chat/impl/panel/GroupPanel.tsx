@@ -1,7 +1,9 @@
 /**
  * Decision record (GUI rework P1 layer F, 2026-12-09; P1-plan §1.13–§1.15):
- * - One frame, three views. No 资料库 tab is drawn while only 成员 exists, and 「所在空间」 is not drawn because a
- *   group does not belong to an organisation (owner decision #2). No 「移出成员」 entry (owner decision #4).
+ * - One frame, four views. No 资料库 tab is drawn while only 成员 exists, and 「所在空间」 is not drawn because a
+ *   group does not belong to an organisation (owner decision #2).
+ * - 「管理成员」 (#2433) holds 「＋ 添加成员」 and one 「移除」 per member. Both ask for confirmation in a dialog that names
+ *   the group and the account. An unsettled removal is drawn on its row, or above the content when the row is not shown.
  * - Title refusals render under the input with the typed text kept; an unknown result replaces 保存 with
  *   重新确认 and locks the input so the retried key carries the same title.
  * - DEV-UI-04 (2026-12-12): adds search, surviving selected chips/count and explicit cancel in AddMembers,
@@ -14,7 +16,7 @@ import { ReviewApplications } from '../admission/Admission';
 import { useId } from 'react';
 import { MemberSelection } from '../members/MemberSelection';
 import { Avatar } from '../../../../components/avatar';
-import { Button, EmptyState, ErrorState, Field, ListRow, LoadingState, Notice, Switch } from '../../../../components/primitives';
+import { Button, EmptyState, ErrorState, ConfirmDialog, Field, ListRow, LoadingState, Notice, Switch } from '../../../../components/primitives';
 import { ObjectOrgPill, ObjectPanelFrame } from '../../../../components/shell';
 import { GROUP_TITLE_MAX_LENGTH } from '../new/new-view-model';
 import type { GroupPanelActions, GroupPanelModel } from './group-panel-model';
@@ -61,22 +63,79 @@ function AddMembers({ model, actions }: Props) {
       <ul className="chat-panel__members" aria-label="待添加成员">
         {add.visibleCandidates.map(row => <li key={row.id}>
           <ListRow title={row.label} subtitle={row.typeLabel} leading={<Avatar size={32} subject={row.avatar} decorative />}
-            trailing={<Switch label={row.label} hideLabel checked={add.selected.includes(row.id)}
-              disabled={add.busy || Boolean(row.blocked) || add.failed?.id === row.id} onChange={checked => actions.onToggle(row.id, checked)} />} />
+            trailing={<input type="checkbox" className="chat-panel__check" aria-label={row.label} checked={add.selected.includes(row.id)}
+              disabled={add.busy || Boolean(row.blocked) || add.failed?.id === row.id} onChange={event => actions.onToggle(row.id, event.target.checked)} />} />
           {row.blocked && row.blocked !== add.scopeHint && <span>{row.blocked}</span>}
           {add.failed?.id === row.id && failure}
         </li>)}
       </ul>
     )}
     <div className="chat-panel__actions">
-      <Button variant="primary" disabled={add.selected.length === 0 || add.busy || add.failed !== null} loading={add.busy}
-        onClick={actions.onAddSelected}>添加</Button>
+      <Button variant="primary" disabled={add.selected.length === 0 || model.operationOpen || add.failed !== null} loading={add.busy}
+        onClick={actions.onReviewSelected}>下一步</Button>
       {actions.onCancelAdd && (
         <Button variant="secondary" disabled={add.busy || Boolean(actions.onRetryMember)}
           onClick={actions.onCancelAdd}>取消</Button>
       )}
     </div>
   </>;
+}
+
+function Removal({ model, actions }: Props) {
+  const { removal } = model;
+  if (!removal) return null;
+  return <div className="chat-panel__controls" role={removal.status === 'rejected' ? 'alert' : 'status'}>
+    <span>{removal.status === 'absent' ? `${removal.name} 已不在群里。` : `移除 ${removal.name}`}</span>
+    {removal.status !== 'absent' && <span>{removal.notice}</span>}
+    {actions.onRetryRemove && <Button variant="ghost" size="sm" onClick={actions.onRetryRemove}>重试</Button>}
+    {actions.onDismissRemove && <Button variant="ghost" size="sm" onClick={actions.onDismissRemove}>
+      {removal.status === 'unknown' ? '放弃' : '知道了'}
+    </Button>}
+  </div>;
+}
+
+function ManageMembers({ model, actions }: Props) {
+  return <>
+    <h3>管理成员</h3>
+    {model.unconfirmedAdd && <p className="chat-panel__controls" role="status">
+      添加 {model.unconfirmedAdd} 的结果未知。请先进入「添加成员」处理。
+    </p>}
+    <ul className="chat-panel__members" aria-label="群聊成员">
+      {model.members.map(row => <li key={row.id} className="chat-panel__member-item">
+        <div className="chat-panel__member-row">
+          <ListRow title={row.label} subtitle={[row.accountLabel, row.typeLabel].filter(Boolean).join(' · ')}
+            leading={<Avatar subject={row.avatar} size={32} decorative />} />
+          {row.removable && <Button variant="ghost" size="sm" aria-label={`移除 ${row.label}`} disabled={!actions.onRemove}
+            onClick={() => actions.onRemove?.(row.id)}>移除</Button>}
+        </div>
+        {model.removal?.id === row.id && <Removal model={model} actions={actions} />}
+      </li>)}
+    </ul>
+    {actions.onAdd && <div className="chat-panel__role-actions">
+      <Button variant="secondary" onClick={actions.onAdd}>＋ 添加成员</Button>
+    </div>}
+  </>;
+}
+
+function Confirmation({ model, actions }: Props) {
+  const { confirm } = model;
+  if (!confirm) return null;
+  const adding = confirm.kind === 'add';
+  const targets = adding ? confirm.targets : [confirm.target];
+  const consequence = adding ? '确认后将直接成为群成员。'
+    : confirm.target.accountLabel ? '移除后无法在本群发言，仍保留组织成员身份。' : '移除后无法在本群发言。';
+  return <ConfirmDialog open tone={adding ? 'default' : 'danger'}
+    title={adding ? `添加到「${model.title}」？` : `移出「${model.title}」？`}
+    confirmLabel={adding ? '确认添加' : '确认移除'} onConfirm={actions.onConfirm} onCancel={actions.onCancelConfirm}
+    body={<>
+      <ul className="chat-panel__members" aria-label={adding ? '将添加的成员' : '将移除的成员'}>
+        {targets.map(row => <li key={row.id}>
+          <ListRow title={row.label} subtitle={row.accountLabel ?? row.typeLabel}
+            leading={<Avatar subject={row.avatar} size={32} decorative />} />
+        </li>)}
+      </ul>
+      <p>{consequence}</p>
+    </>} />;
 }
 
 function GroupName({ model, actions }: Props) {
@@ -111,10 +170,13 @@ export function GroupPanel({ model, actions }: Props) {
         </div>
       </div>}>
       <div className="chat-panel__content">
+        {model.removal && !(model.status === 'ready' && model.view === 'manage' && model.members.some(row => row.id === model.removal?.id))
+          && <Removal model={model} actions={actions} />}
         {model.status === 'loading' ? <LoadingState title="正在读取成员" />
           : model.status === 'error' ? <ErrorState title="成员读取失败" message={model.error ?? '暂时读不到群成员。'}
             retryable={Boolean(actions.onRetryRead)} onRetry={actions.onRetryRead} />
-          : model.view === 'add' ? <AddMembers model={model} actions={actions} /> : <>
+          : model.view === 'add' ? <AddMembers model={model} actions={actions} />
+          : model.view === 'manage' ? <ManageMembers model={model} actions={actions} /> : <>
             <GroupName model={model} actions={actions} />
             <h3>成员</h3>
             <ul className="chat-panel__members" aria-label="群聊成员">
@@ -140,9 +202,9 @@ export function GroupPanel({ model, actions }: Props) {
               : <p className="chat-panel__controls" role="status">
                 当前会话无法审批入群申请。请由群创建者以管理员身份在支持审批的客户端打开本群成员面板，选择「审批入群申请」。
               </p>)}
-            {(actions.onAdd || actions.onApplyAgent) && (
+            {(actions.onManage || actions.onApplyAgent) && (
               <div className="chat-panel__role-actions">
-                {actions.onAdd && <Button variant="secondary" onClick={actions.onAdd}>＋ 添加成员</Button>}
+                {actions.onManage && <Button variant="secondary" onClick={actions.onManage}>管理成员</Button>}
                 {actions.onApplyAgent && (
                   <Button variant="secondary" onClick={actions.onApplyAgent}>申请带入 Agent</Button>
                 )}
@@ -150,6 +212,7 @@ export function GroupPanel({ model, actions }: Props) {
             )}
           </>}
       </div>
+      <Confirmation model={model} actions={actions} />
     </ObjectPanelFrame>
   );
 }
