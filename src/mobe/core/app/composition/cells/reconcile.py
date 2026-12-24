@@ -318,8 +318,6 @@ class AppLocalMemberFacts(LocalMemberFactsPort):
         connector = getattr(self._app, '_member_terminal_connector', None)
         if connector is None:
             return MemberTurnSet()
-        if (row or spec).harness == 'codex':
-            return connector.open_turns(spec.key.agent_id, spec.launch_member_name, paired=True)
         return connector.open_turns(spec.key.agent_id, spec.launch_member_name)
 
     def facts_for(self, agent_id: str, member: str) -> LocalMemberLaunchFacts | None:
@@ -774,8 +772,7 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
         if not live_spec.headless and live_spec.harness in {"claude", "pi", "codex"}:
             from mobe.core.app.terminals.members import live_terminal_digest
 
-            return live_terminal_digest(self._app, intent.agent_id, live_spec.member or live_spec.name,
-                                        paired=live_spec.harness == 'codex')
+            return live_terminal_digest(self._app, intent.agent_id, live_spec.member or live_spec.name)
         return live_member_digest(
             self._app,
             agent_id=intent.agent_id,

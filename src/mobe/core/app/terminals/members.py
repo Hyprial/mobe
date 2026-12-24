@@ -9,7 +9,6 @@ from mobe.core.runtime.ports import MemberTerminalKey
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 from . import HcTransportError, PrivateCoreSupervisor, load_bundled_hc_lock, terminal_errors
-from .supervisor.pair import observe_pair
 
 
 _supervisor_lock = Lock()
@@ -91,11 +90,6 @@ def restore_member(app, state, row):
     key = MemberTerminalKey(agent.agent_id, row.member or row.name, "tui")
     try:
         supervisor = member_supervisor(app)
-        if row.harness == 'codex':
-            pair = observe_pair(supervisor, key)
-            if pair.action == 'retain-stopped' and shelve_member_launch(app, row, token):
-                pair.remove(supervisor)
-            return pair.action in ('adopt', 'relaunch')
         snapshot = supervisor.member_snapshot(key)
     except (OSError, ValueError, HcTransportError):
         app._log("warn", "daemon", "member.terminal.restore_deferred", member=key.member)
@@ -111,11 +105,8 @@ def restore_member(app, state, row):
     return decision.action in ("relaunch", "adopt")
 
 
-def live_terminal_digest(app, agent_id, member, *, paired=False):
+def live_terminal_digest(app, agent_id, member):
     key = MemberTerminalKey(agent_id, member, "tui")
-    if paired:
-        pair = observe_pair(member_supervisor(app), key)
-        return pair.tui.spec_digest if pair.action == 'adopt' else None
     snapshot = member_supervisor(app).member_snapshot(key)
     decision = reconcile_snapshot(key, "running", snapshot)
     if decision.action != "adopt":
@@ -139,14 +130,10 @@ def _resolve_attach(app, params):
     token = launch_resource_token(state, row)
     key = MemberTerminalKey(agent.agent_id, member, "tui")
     supervisor = member_supervisor(app)
-    if row.harness == 'codex':
-        pair = observe_pair(supervisor, key)
-        action, observed = pair.action, pair.tui
-    else:
-        snapshot = supervisor.member_snapshot(key)
-        decision = reconcile_snapshot(key, row.status, snapshot)
-        action = decision.action
-        observed = next((item for item in snapshot or () if item.ref == decision.observed_ref), None)
+    snapshot = supervisor.member_snapshot(key)
+    decision = reconcile_snapshot(key, row.status, snapshot)
+    action = decision.action
+    observed = next((item for item in snapshot or () if item.ref == decision.observed_ref), None)
     if action == "retain-stopped":
         return {"state": "ended"}, None
     if not token or action != "adopt" or observed is None:
