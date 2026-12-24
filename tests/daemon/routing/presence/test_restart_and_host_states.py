@@ -15,6 +15,7 @@ answer (``starting``), or it answers and has no terminal (``empty``, the control
 
 from __future__ import annotations
 
+import shutil
 import time
 
 import pytest
@@ -85,13 +86,16 @@ def test_an_agent_the_user_stopped_or_deleted_is_not_started(make_world, state, 
     assert seen["hostStarts"] == 0, seen
 
 
-def test_a_stopped_agent_starts_by_hand_after_a_power_cut(make_world) -> None:
+def test_a_stopped_agent_starts_by_hand_after_a_power_cut(make_world, monkeypatch) -> None:
     """The host left its socket file behind; nothing was restored, so nothing started a host.
+
+    The stop removed the saved command, so the daemon looks for the program again: it finds this world's own.
 
     The check that refused is the same for every program.  A new start of Codex asks
     for a sign-in and one of Pi for an approval, which this world does not have.
     """
     world = make_world()
+    monkeypatch.setattr(shutil, "which", lambda name: {"claude": world.row.command[0]}[name])
     _run_once(world)
     world.save_the_conversation()
     world.app.handle("agent.stop", {"name": "writer"})
