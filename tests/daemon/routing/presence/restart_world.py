@@ -17,6 +17,8 @@ to start.
   It is the shorter one of the restore round's limit and 20 seconds.
 - ``host_can_start = False`` makes a start of the host have no effect: its program
   is asked for and nothing ever answers.
+- ``host_is_installed`` is an event: while it is clear, the installation of the host
+  is under way.  ``starts_before_serving`` counts host starts before the daemon serves.
 - Codex runs in a pair of terminals (app-server and viewer) that the restore reads
   with ``observe_pair``.  ``stand_in_for_the_codex_pair`` replaces the connection
   to the app-server, which the stand-in host cannot offer, and keeps the check of
@@ -31,8 +33,9 @@ import subprocess
 import sys
 import time
 from contextlib import ExitStack
+from dataclasses import replace
 from pathlib import Path
-from threading import Timer
+from threading import Event, Timer
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -85,6 +88,9 @@ class World:
         self.hosts: list[Host] = []
         self.host_starts = 0
         self.host_can_start = True
+        self.host_is_installed = Event()
+        self.host_is_installed.set()
+        self.starts_before_serving = 0
         self.known_launches: set[str] = set()
         self.terminal: str | None = None
         self.seconds: float | str | None = None
@@ -101,6 +107,16 @@ class World:
         )
         self.app.desired_state.upsert_harness(self.row)
         self.address = self.app._canonical_harness_uri("writer", self.row)
+
+    def add_agent(self, name: str, *, headless: bool = False) -> str:
+        """One more Agent with the same program; returns the id of its status row."""
+        self.app.handle("agent.create", {"name": name})
+        row = replace(self.row, name=name, member=name, headless=headless, session_ref=str(uuid4()))
+        self.app.desired_state.upsert_harness(row)
+        return f"{row.harness}:{name}"
+
+    def running_rows(self) -> set[str]:
+        return {row["id"] for row in self.app._harnesses.status() if row["running"]}
 
     def _program(self) -> tuple[Path, tuple[str, ...], Path]:
         """The program file, its arguments and its folder; Pi asks for a package and a git folder."""
@@ -137,7 +153,7 @@ class World:
 
         app._log = log
         app._member_terminal_supervisor = PrivateCoreSupervisor(
-            self.home, lock=_lock(), acquirer=lambda: self.home / "hc", launcher=lambda *_: self._launch_host(),
+            self.home, lock=_lock(), acquirer=self._installed_host, launcher=lambda *_: self._launch_host(),
             active_launch_rows_source=lambda: members._active_members(app),
         )
         return app
@@ -146,8 +162,13 @@ class World:
     def host(self) -> Host | None:
         return self.hosts[-1] if self.hosts else None
 
+    def _installed_host(self) -> Path:
+        self.host_is_installed.wait(RESTORE_SECONDS)
+        return self.home / "hc"
+
     def _launch_host(self) -> None:
         self.host_starts += 1
+        self.starts_before_serving += not self.app._restore_done.is_set()
         if self.host_can_start:
             self.start_host()
 
@@ -201,16 +222,24 @@ class World:
 
         With *watch* it first notes after how many seconds the Agent ran.
         """
+        begun = self.begin_restart()
+        if watch:
+            ran = self.wait(self.running, WAIT_SECONDS)
+            self.seconds = round(time.monotonic() - begun, 1) if ran else "never"
+        self.end_restart()
+
+    def begin_restart(self) -> float:
+        """Start the runtime and the restore round, and return at once."""
         self.app._start_runtime()
         for timer in self.timers:
             if not timer.is_alive() and not timer.finished.is_set():
                 timer.start()
         begun = time.monotonic()
         self.app._start_restore_thread(self.app._startup_step)
-        if watch:
-            ran = self.wait(self.running, WAIT_SECONDS)
-            self.seconds = round(time.monotonic() - begun, 1) if ran else "never"
-        self.app._restore_thread.join(RESTORE_SECONDS)
+        return begun
+
+    def end_restart(self, seconds: float = RESTORE_SECONDS) -> None:
+        self.app._restore_thread.join(seconds)
         assert not self.app._restore_thread.is_alive(), self.events[-20:]
         assert self.app._restore_error is None and self.app._restore_done.is_set()
 
@@ -304,6 +333,7 @@ class World:
                 stack.callback(timer.cancel)
             stack.callback(self.app._close_home_lease)
             stack.callback(self.app._close)
+            stack.callback(self.host_is_installed.set)
 
 
 def stand_in_for_the_codex_pair(monkeypatch, world: World) -> None:
