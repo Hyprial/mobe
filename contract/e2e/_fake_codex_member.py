@@ -66,7 +66,8 @@ def install_fake_codex(
     config.parent.mkdir(parents=True)
     config.write_text('cli_auth_credentials_store = "ephemeral"\nmodel = "fixture"\n')
     config.chmod(0o600)
-    credential = root / "codex-auth.json"
+    (root / "codex-login").mkdir(mode=0o700, exist_ok=True)
+    credential = root / "codex-login" / "auth.json"
     credential.write_text('{"OPENAI_API_KEY": "synthetic"}\n')
     credential.chmod(0o600)
     return personality
@@ -76,11 +77,11 @@ def login_arguments(name: str, root: Path) -> tuple[str, ...]:
     """The public CLI login of one created agent with the synthetic credential."""
 
     return ("agent", "provider", "login", "codex", "--actor", name,
-            "--source", str(root / "codex-auth.json"), "--json")
+            "--source", str(root / "codex-login" / "auth.json"), "--json")
 
 
 def start_arguments(name: str, cwd: Path) -> tuple[str, ...]:
-    """The public CLI start of one created agent as a headless fake Codex member."""
+    """The public CLI start of one created agent as a fake Codex member."""
 
     return ("agent", "start", "codex", "--name", name, "--cwd", str(cwd), "--json")
 
