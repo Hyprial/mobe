@@ -141,7 +141,7 @@ class PushFailure(Exception):
         route: str | None,
         chat_id: str | None = None,
         posts: tuple[RoutePost, ...] = (),
-        chat_items: tuple[tuple[str, tuple[SendItemReceipt, ...]], ...] = (),
+        chat_items: tuple[tuple[str, str, tuple[SendItemReceipt, ...]], ...] = (),
         operation_failure: OperationFailure | None = None,
     ) -> None:
         super().__init__(reason)
@@ -242,7 +242,7 @@ def push_to_adapter_route(
     )
     fanout = len(resolved) > 1
     posts: list[RoutePost] = []
-    chat_items: list[tuple[str, tuple[SendItemReceipt, ...]]] = []
+    chat_items: list[tuple[str, str, tuple[SendItemReceipt, ...]]] = []
     failures: list[tuple[str, str, Any, BaseException, OperationFailure | None]] = []
     for index, item in enumerate(resolved):
         key = f"{idempotency_key}:{item.route}" if fanout else idempotency_key
@@ -253,7 +253,7 @@ def push_to_adapter_route(
         if admitted is not None and not admitted():
             failures.append((NOT_SENT, "admission-changed", item, ValueError("copy admission changed"), None))
             chat_items.extend(
-                (rem.chat_id, items_with_state(attachments, "unattempted", include_text=request.has_text))
+                (rem.route, rem.chat_id, items_with_state(attachments, "unattempted", include_text=request.has_text))
                 for rem in resolved[index:]
             )
             break
@@ -264,11 +264,11 @@ def push_to_adapter_route(
         except Exception as error:  # noqa: BLE001 - post outcome boundary
             failures.append((UNKNOWN, "outcome-unknown", item, error, None))
             chat_items.append((
-                item.chat_id,
+                item.route, item.chat_id,
                 items_with_state(attachments, "unknown", include_text=request.has_text, reason="outcome-unknown"),
             ))
         else:
-            chat_items.append((item.chat_id, outcome.items))
+            chat_items.append((item.route, item.chat_id, outcome.items))
             if outcome.native_message_id is not None or outcome.resource_deliveries:
                 posts.append(RoutePost(
                     item.route, item.chat_id, key, outcome.native_message_id or "",
@@ -284,7 +284,7 @@ def push_to_adapter_route(
             failures.append((outcome.state, reason, item, outcome.cause, outcome))
         if stop_at_first_failure:
             chat_items.extend(
-                (rem.chat_id, items_with_state(attachments, "unattempted", include_text=request.has_text))
+                (rem.route, rem.chat_id, items_with_state(attachments, "unattempted", include_text=request.has_text))
                 for rem in resolved[index + 1 :]
             )
             break

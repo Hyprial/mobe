@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from mobe.cli.commands.message.send import _render_route_send
 from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkApiError
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError, ipc_errors
@@ -167,13 +168,13 @@ def test_route_files_mixed_order_and_fanout_single_gateway(
     assert gateway.images[0][4] == f"{dm_key}:resource:1"
     assert gateway.files[1][4] == f"{group_key}:resource:0"
     assert gateway.images[1][4] == f"{group_key}:resource:1"
-    assert [(item["chatId"], item["kind"], item.get("index"), item["state"]) for item in result["items"]] == [
-        (DM, "text", None, "confirmed"),
-        (DM, "file", 0, "confirmed"),
-        (DM, "image", 1, "confirmed"),
-        (GROUP, "text", None, "confirmed"),
-        (GROUP, "file", 0, "confirmed"),
-        (GROUP, "image", 1, "confirmed"),
+    assert [(item["route"], item["chatId"], item["kind"], item.get("index"), item["state"]) for item in result["items"]] == [
+        ("dm", DM, "text", None, "confirmed"),
+        ("dm", DM, "file", 0, "confirmed"),
+        ("dm", DM, "image", 1, "confirmed"),
+        ("group", GROUP, "text", None, "confirmed"),
+        ("group", GROUP, "file", 0, "confirmed"),
+        ("group", GROUP, "image", 1, "confirmed"),
     ]
 
 
@@ -254,11 +255,18 @@ def test_route_files_fanout_partial_marks_subsequent_chat_unattempted(
     assert raised.value.code == ipc_errors.USER_DELIVERY_FAILED
     data = raised.value.data
     assert isinstance(data, dict) and data["partial"] is True
-    assert [(row["chatId"], row["kind"], row["state"]) for row in data["items"]] == [
-        (DM, "text", "confirmed"),
-        (DM, "file", "not-sent"),
-        (GROUP, "text", "unattempted"),
-        (GROUP, "file", "unattempted"),
+    assert data["route"] == "both"
+    assert [(row["route"], row["chatId"], row["kind"], row["state"]) for row in data["items"]] == [
+        ("dm", DM, "text", "confirmed"),
+        ("dm", DM, "file", "not-sent"),
+        ("group", GROUP, "text", "unattempted"),
+        ("group", GROUP, "file", "unattempted"),
+    ]
+    assert [line.split("  ")[:4] for line in _render_route_send(data).splitlines()] == [
+        ["confirmed", "dm", DM, "text"],
+        ["not-sent", "dm", DM, "file[0]"],
+        ["unattempted", "group", GROUP, "text"],
+        ["unattempted", "group", GROUP, "file[0]"],
     ]
     assert [chat for chat, _, _ in gateway.calls] == [DM]
 
@@ -417,7 +425,7 @@ def test_reserve_crash_same_key_never_reposts_and_interoperates_with_old_records
 
 
 @pytest.mark.parametrize("value", [None, "", "0"])
-def test_route_send_is_off_by_default_except_the_authorization_notice(
+def test_route_send_is_off_by_default_except_operator_text_on_behalf_of_an_agent(
     golden_daemon: Any, monkeypatch: pytest.MonkeyPatch, value: str | None
 ) -> None:
     if value is None:

@@ -83,7 +83,9 @@ class SendItemReceipt:
     file_key: str | None = None
     image_key: str | None = None
 
-    def to_payload(self, chat_id: str) -> dict[str, Any]:
+    def to_payload(self, route: str, chat_id: str) -> dict[str, Any]:
+        """One receipt row, under the chat's own route name so it can be resent on its own."""
+
         optional = (
             ("index", self.index), ("fileName", self.file_name),
             ("nativeMessageId", self.native_message_id),
@@ -91,7 +93,7 @@ class SendItemReceipt:
             ("reason", self.reason),
         )
         return {
-            "chatId": chat_id, "kind": self.kind, "state": self.state,
+            "route": route, "chatId": chat_id, "kind": self.kind, "state": self.state,
             **{key: value for key, value in optional if value is not None},
         }
 

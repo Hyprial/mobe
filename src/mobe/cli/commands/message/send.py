@@ -361,12 +361,13 @@ def _render_route_send(data: Mapping[str, Any]) -> str:
             if not isinstance(row, Mapping):
                 continue
             state = str(row.get("state") or DASH)
+            chat_route = str(row.get("route") or DASH)
             chat_id = str(row.get("chatId") or DASH)
             idx = row.get("index")
             raw_kind = str(row.get("kind") or DASH)
             kind = f"{raw_kind}[{idx}]" if isinstance(idx, int) else raw_kind
             detail = str(row.get("nativeMessageId") or row.get("reason") or DASH)
-            lines.append(f"{state}  {route_name}  {chat_id}  {kind}  {detail}")
+            lines.append(f"{state}  {chat_route}  {chat_id}  {kind}  {detail}")
         return "\n".join(lines)
     posts = data.get("posts")
     rows = posts if isinstance(posts, list) else ()

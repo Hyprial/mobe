@@ -41,10 +41,15 @@ ROUTE_SEND_ENV = "MOBE_ROUTE_SEND"
 
 
 def _require_route_send_enabled(params: Any) -> None:
-    """Refuse everything but the authorization notice until ``MOBE_ROUTE_SEND=1``."""
+    """Refuse the new send abilities until ``MOBE_ROUTE_SEND=1``.
 
-    notice = params.get("onBehalfOf") is not None and not (params.get("adapter") or params.get("resourcePaths"))
-    if notice or os.environ.get(ROUTE_SEND_ENV, "").strip() == "1":
+    The local operator may still post any text on behalf of a registered agent,
+    without files or an explicit adapter: that request existed before the switch,
+    and the authorization notice relies on it.
+    """
+
+    existing = params.get("onBehalfOf") is not None and not (params.get("adapter") or params.get("resourcePaths"))
+    if existing or os.environ.get(ROUTE_SEND_ENV, "").strip() == "1":
         return
     message = "sending to a named route is turned off; nothing was sent"
     raise DaemonRequestError(ipc_errors.ADAPTER_OPERATION_FAILED, message, {
@@ -336,12 +341,12 @@ class _AdapterAdminMixin:
                 and failure.chat_items
             ):
                 items_payload = [
-                    row.to_payload(chat_id)
-                    for chat_id, rows in failure.chat_items for row in rows
+                    row.to_payload(chat_route, chat_id)
+                    for chat_route, chat_id, rows in failure.chat_items for row in rows
                 ]
                 error_data = {
                     **(error_data or {}),
-                    "adapter": failure.adapter, "route": failure.route or route,
+                    "adapter": failure.adapter, "route": route,
                     "partial": any(row["state"] == "confirmed" for row in items_payload),
                     "posts": [
                         {"chatId": p.chat_id, "nativeMessageId": p.native_message_id}
@@ -371,7 +376,7 @@ class _AdapterAdminMixin:
         }
         if resources:
             response["items"] = [
-                row.to_payload(post.chat_id)
+                row.to_payload(post.route, post.chat_id)
                 for post in pushed.posts for row in post.items
             ]
         return response

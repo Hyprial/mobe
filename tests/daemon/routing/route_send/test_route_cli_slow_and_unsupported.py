@@ -154,8 +154,8 @@ def test_cli_route_file_only_and_timeout_respects_env(
             "route": "group",
             "posts": [{"chatId": "oc_1", "nativeMessageId": "om_1"}],
             "items": [
-                {"chatId": "oc_1", "kind": "text", "state": "confirmed", "nativeMessageId": "om_1"},
-                {"chatId": "oc_1", "kind": "file", "index": 0, "state": "confirmed", "fileName": "note.txt", "nativeMessageId": "om_2"},
+                {"route": "group", "chatId": "oc_1", "kind": "text", "state": "confirmed", "nativeMessageId": "om_1"},
+                {"route": "group", "chatId": "oc_1", "kind": "file", "index": 0, "state": "confirmed", "fileName": "note.txt", "nativeMessageId": "om_2"},
             ],
         }
 
@@ -280,9 +280,9 @@ def test_route_slow_real_cli_survives_over_15s_and_disconnect_reports_unknown_on
             ipc_errors.USER_DELIVERY_FAILED,
             "the platform refused the post",
             [
-                {"chatId": "oc_1", "kind": "text", "state": "confirmed", "nativeMessageId": "om_txt"},
-                {"chatId": "oc_1", "kind": "file", "index": 0, "state": "not-sent", "reason": "provider-refused"},
-                {"chatId": "oc_1", "kind": "image", "index": 1, "state": "unattempted"},
+                {"route": "group", "chatId": "oc_1", "kind": "text", "state": "confirmed", "nativeMessageId": "om_txt"},
+                {"route": "group", "chatId": "oc_1", "kind": "file", "index": 0, "state": "not-sent", "reason": "provider-refused"},
+                {"route": "group", "chatId": "oc_1", "kind": "image", "index": 1, "state": "unattempted"},
             ],
             [
                 "Partly sent. Do not resend the whole message; send only the items marked not-sent or unattempted.",
@@ -296,8 +296,8 @@ def test_route_slow_real_cli_survives_over_15s_and_disconnect_reports_unknown_on
             ipc_errors.USER_DELIVERY_FAILED,
             "the platform refused the post",
             [
-                {"chatId": "oc_1", "kind": "text", "state": "not-sent", "reason": "provider-refused"},
-                {"chatId": "oc_1", "kind": "file", "index": 0, "state": "unattempted"},
+                {"route": "group", "chatId": "oc_1", "kind": "text", "state": "not-sent", "reason": "provider-refused"},
+                {"route": "group", "chatId": "oc_1", "kind": "file", "index": 0, "state": "unattempted"},
             ],
             [
                 "the platform refused the post",
@@ -311,8 +311,8 @@ def test_route_slow_real_cli_survives_over_15s_and_disconnect_reports_unknown_on
             ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
             "the post may have arrived; check the chat before retrying",
             [
-                {"chatId": "oc_1", "kind": "text", "state": "confirmed", "nativeMessageId": "om_txt"},
-                {"chatId": "oc_1", "kind": "file", "index": 0, "state": "unknown", "reason": "outcome-unknown"},
+                {"route": "group", "chatId": "oc_1", "kind": "text", "state": "confirmed", "nativeMessageId": "om_txt"},
+                {"route": "group", "chatId": "oc_1", "kind": "file", "index": 0, "state": "unknown", "reason": "outcome-unknown"},
             ],
             [
                 "Partly sent. Do not resend the whole message; send only the items marked not-sent or unattempted.",
@@ -326,15 +326,15 @@ def test_route_slow_real_cli_survives_over_15s_and_disconnect_reports_unknown_on
             ipc_errors.USER_DELIVERY_FAILED,
             "the platform refused the post",
             [
-                {"chatId": "oc_dm", "kind": "text", "state": "confirmed", "nativeMessageId": "om_dm_t"},
-                {"chatId": "oc_dm", "kind": "file", "index": 0, "state": "confirmed", "nativeMessageId": "om_dm_f"},
-                {"chatId": "oc_grp", "kind": "text", "state": "not-sent", "reason": "provider-refused"},
-                {"chatId": "oc_grp", "kind": "file", "index": 0, "state": "unattempted"},
+                {"route": "dm", "chatId": "oc_dm", "kind": "text", "state": "confirmed", "nativeMessageId": "om_dm_t"},
+                {"route": "dm", "chatId": "oc_dm", "kind": "file", "index": 0, "state": "confirmed", "nativeMessageId": "om_dm_f"},
+                {"route": "group", "chatId": "oc_grp", "kind": "text", "state": "not-sent", "reason": "provider-refused"},
+                {"route": "group", "chatId": "oc_grp", "kind": "file", "index": 0, "state": "unattempted"},
             ],
             [
                 "Partly sent. Do not resend the whole message; send only the items marked not-sent or unattempted.",
-                "confirmed  group  oc_dm  text  om_dm_t",
-                "confirmed  group  oc_dm  file[0]  om_dm_f",
+                "confirmed  dm  oc_dm  text  om_dm_t",
+                "confirmed  dm  oc_dm  file[0]  om_dm_f",
                 "not-sent  group  oc_grp  text  provider-refused",
                 "unattempted  group  oc_grp  file[0]",
             ],
@@ -481,12 +481,14 @@ def test_route_unsupported_stub_platform_penetrates_to_cli_with_zero_outbound(
         "posts": [],
         "items": [
             {
+                "route": "group",
                 "chatId": "oc_group_chat",
                 "kind": "text",
                 "state": "not-sent",
                 "reason": "platform does not support file attachments",
             },
             {
+                "route": "group",
                 "chatId": "oc_group_chat",
                 "kind": "file",
                 "index": 0,
@@ -563,13 +565,13 @@ def test_route_fanout_first_chat_confirmed_second_unsupported_preserves_partial_
         "reason": "second chat does not support this operation",
         "retryable": False,
         "adapter": ADAPTER,
-        "route": "group",
+        "route": "both",
         "partial": True,
         "posts": [{"chatId": "oc_dm_chat", "nativeMessageId": "om_dm_ok"}],
         "items": [
-            {"chatId": "oc_dm_chat", "kind": "text", "state": "confirmed", "nativeMessageId": "om_dm_ok"},
+            {"route": "dm", "chatId": "oc_dm_chat", "kind": "text", "state": "confirmed", "nativeMessageId": "om_dm_ok"},
             {
-                "chatId": "oc_group_chat", "kind": "text", "state": "not-sent",
+                "route": "group", "chatId": "oc_group_chat", "kind": "text", "state": "not-sent",
                 "reason": "second chat does not support this operation",
             },
         ],
@@ -581,7 +583,7 @@ def test_route_fanout_first_chat_confirmed_second_unsupported_preserves_partial_
     )
     assert human.exit_code == 1
     assert "Partly sent. Do not resend the whole message; send only the items marked not-sent or unattempted." in human.output
-    assert "confirmed  group  oc_dm_chat  text  om_dm_ok" in human.output
+    assert "confirmed  dm  oc_dm_chat  text  om_dm_ok" in human.output
     assert "not-sent  group  oc_group_chat  text  second chat does not support this operation" in human.output
 
 

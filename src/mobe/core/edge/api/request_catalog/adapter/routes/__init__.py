@@ -83,10 +83,10 @@ _RESOURCE_ITEM = {"type": "object", "properties": {
     "path": {"type": "string"}, "kind": {"type": "string"}, "mediaType": {"type": "string"},
 }, "additionalProperties": False}
 _ITEM_RECEIPT = {"type": "object", "properties": {
-    "chatId": _STRING, "kind": {"enum": ["text", "file", "image"]}, "index": {"type": "integer", "minimum": 0},
+    "route": _STRING, "chatId": _STRING, "kind": {"enum": ["text", "file", "image"]}, "index": {"type": "integer", "minimum": 0},
     "state": {"enum": ["confirmed", "not-sent", "unknown", "unattempted"]},
     "fileName": _STRING, "nativeMessageId": _STRING, "fileKey": _STRING, "imageKey": _STRING, "reason": _STRING,
-}, "required": ["chatId", "kind", "state"], "additionalProperties": False}
+}, "required": ["route", "chatId", "kind", "state"], "additionalProperties": False}
 _ITEMS = {"type": "array", "items": _ITEM_RECEIPT}
 _PARTIAL_DATA = {"type": "object", "properties": {
     "adapter": _STRING, "route": _STRING, "partial": {"type": "boolean"}, "posts": _POSTS, "items": _ITEMS,

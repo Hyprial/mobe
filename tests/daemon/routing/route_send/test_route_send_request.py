@@ -112,7 +112,7 @@ def test_a_platform_refusal_is_user_delivery_failed(golden_daemon, monkeypatch) 
         "route": "group",
         "partial": False,
         "posts": [],
-        "items": [{"chatId": GROUP, "kind": "text", "state": "not-sent", "reason": "provider-refused"}],
+        "items": [{"route": "group", "chatId": GROUP, "kind": "text", "state": "not-sent", "reason": "provider-refused"}],
     }
 
 
