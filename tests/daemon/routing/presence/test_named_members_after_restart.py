@@ -64,21 +64,20 @@ def test_a_named_member_the_user_stopped_or_deleted_has_none(make_world, end, ha
     assert not seen["published"] and not seen["running"], seen
 
 
-def test_a_member_whose_program_ended_keeps_its_address_no_matter_when_it_ended(make_world) -> None:
-    """The address is registered before the terminal is read; finding it ended then changes nothing."""
+def test_a_member_whose_program_ended_keeps_its_address(make_world) -> None:
+    """While the daemon runs an end changes nothing about the address; an end without a daemon is restored."""
     without_daemon = make_world("claude")
     without_daemon.start_host()
     without_daemon.run_program_before_the_restart()
     without_daemon.host.finish_terminal(without_daemon.terminal)
-    without_daemon.restart_daemon()
-    assert without_daemon.wait(lambda: without_daemon.stored() == "stopped"), without_daemon.measure("not noticed")
+    without_daemon.restart_daemon(watch=True)
+    first = without_daemon.measure("ended while no daemon ran")
+    assert first["published"] and first["running"], first
     with_daemon = make_world("claude")
     with_daemon.start_host()
     with_daemon.restart_daemon(watch=True)
     with_daemon.end_program()
     assert with_daemon.wait(lambda: with_daemon.stored() == "stopped"), with_daemon.measure("not noticed")
     assert with_daemon.wait(lambda: not with_daemon.running()), with_daemon.measure("still shown as running")
-    first = without_daemon.measure("ended while no daemon ran")
     second = with_daemon.measure("ended while the daemon ran")
-    assert first["published"] == second["published"], (first, second)
-    assert not first["running"] and not second["running"], (first, second)
+    assert second["published"], second

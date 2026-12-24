@@ -257,6 +257,15 @@ class World:
         self.host.finish_terminal(live[0].address)
         self.programs[-1].kill()
 
+    def end_programs(self) -> None:
+        """Every program in the host ends by itself: one, or both terminals of a Codex pair."""
+        live = [row for row in HcClient(self.endpoint).terminal_list(all=True) if row.state == "live"]
+        assert live, "nothing runs in the host"
+        for row in live:
+            self.host.finish_terminal(row.address)
+        for program in self.programs:
+            program.kill()
+
     def restart_daemon(self, *, watch: bool = False) -> None:
         """Start the runtime over the stored rows and let the restore round end.
 
