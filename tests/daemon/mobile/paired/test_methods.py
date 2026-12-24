@@ -12,8 +12,10 @@ from mobe.core.edge.api.ipc.page import PairedPageMixin
 from mobe.core.edge.api.request_catalog.mobile import (
     CAPABILITY_METHOD_METADATA, CAPABILITY_SERVER_STREAM, LEGACY_MOBILE_WHITELIST, compute_catalog_digest,
 )
-from mobe.core.edge.api.request_catalog.mobile.paired import MAX_CANONICAL_INTEGER, published_schema
-from mobe.kernel import daemon_request_declarations
+from mobe.core.edge.api.request_catalog.mobile.paired import (
+    MAX_CANONICAL_INTEGER, published_entry, published_schema,
+)
+from mobe.kernel import PageMethod, daemon_request_declarations
 
 from .support import Phone, PhoneApp
 from .support import app as app
@@ -36,15 +38,17 @@ def _differences(ours: Any, page: Any, path: tuple[str, ...] = ()) -> Iterator[t
         yield path, page
 
 
-def _numbers(value: Any) -> Iterator[int | float]:
+def _unreadable(value: Any, path: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], Any]]:
+    """Every number the phone's canonical JSON refuses, wherever it stands."""
+
     if isinstance(value, dict):
-        for item in value.values():
-            yield from _numbers(item)
+        for key, item in value.items():
+            yield from _unreadable(item, (*path, key))
     elif isinstance(value, list):
-        for item in value:
-            yield from _numbers(item)
-    elif isinstance(value, (int, float)) and not isinstance(value, bool):
-        yield value
+        for index, item in enumerate(value):
+            yield from _unreadable(item, (*path, str(index)))
+    elif isinstance(value, float) or (type(value) is int and abs(value) > MAX_CANONICAL_INTEGER):
+        yield path, value
 
 
 def test_the_real_daemon_offers_the_page_entry() -> None:
@@ -72,10 +76,25 @@ def test_methods_and_rules_are_those_of_the_page(app: PhoneApp) -> None:
     assert reply["verifiedWrites"] == sorted(m.name for m in page.values() if m.mutates and m.ready)
 
 
-def test_the_phone_can_compute_the_digest_of_every_method(app: PhoneApp) -> None:
-    numbers = list(_numbers(Phone(app).hello()[1]["methods"]))
-    assert numbers
-    assert all(type(number) is int and abs(number) <= MAX_CANONICAL_INTEGER for number in numbers)
+def test_no_declared_method_sends_the_phone_a_number_it_cannot_read() -> None:
+    """One such number makes the phone refuse the whole hello, so every method is checked."""
+
+    methods = PageMethod.from_catalog(
+        [{**entry, "state": "available", "callable": True, "reason": None} for entry in daemon_request_declarations()]
+    )[0]
+    assert methods
+    found = {
+        name: list(_unreadable(published_entry(method, ready=True))) for name, method in sorted(methods.items())
+    }
+    assert {name: numbers for name, numbers in found.items() if numbers} == {}
+
+
+@pytest.mark.parametrize("schema", [
+    {"enum": [2**53]}, {"const": -(2**53)}, {"default": 0.5}, {"multipleOf": 0.01}, {"maximum": 1.5},
+    {"anyOf": [{"properties": {"a": {"examples": [2**63]}}}]},
+])
+def test_the_check_sees_a_number_in_any_place(schema: dict[str, Any]) -> None:
+    assert list(_unreadable(published_schema(schema)))
 
 
 def test_only_a_bound_beyond_the_limit_is_left_out() -> None:
