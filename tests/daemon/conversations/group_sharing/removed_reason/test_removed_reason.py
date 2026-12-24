@@ -405,7 +405,8 @@ def test_another_source_cannot_change_the_recorded_fact(pair, monkeypatch, known
     pair.boot.advance()
     pair.boot.call(ADD, conversationId=pair.cid, member="org/support/" + GUEST, idempotencyKey="rejoin")
     read = requests.group_log(pair.boot.app).read_status(pair.cid)
-    newer = exchange._snapshot(pair.guest, pair.route, pair.cid, exchange._project(read, pair.route))
+    outgoing = replace(pair.route, local=pair.route.peer, peer=pair.route.local)
+    newer = exchange._snapshot(pair.guest, pair.route, pair.cid, exchange._project(read, outgoing))
     assert newer is not None
     with monkeypatch.context() as patch:
         forged = pair.route
