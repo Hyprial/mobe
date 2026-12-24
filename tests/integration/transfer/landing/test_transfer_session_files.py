@@ -314,3 +314,45 @@ def test_rewrite_pi_session_cwd_rejects_non_session_files(tmp_path: Path) -> Non
     source.write_text('{"type":"message"}\n', encoding="utf-8")
     with pytest.raises(SessionFileError):
         rewrite_pi_session_cwd(source, "/new/proj", tmp_path / "out.jsonl")
+
+
+def test_rewrite_pi_session_cwd_in_place_keeps_the_whole_conversation(tmp_path: Path) -> None:
+    source = tmp_path / "s.jsonl"
+    body = b'{"type":"message","text":"' + b"x" * 3_000_000 + b'"}\n'
+    source.write_bytes(b'{"type":"session","id":"s-1","cwd":"/old"}\n' + body)
+    rewrite_pi_session_cwd(source, "/new", source)
+    header, _, rest = source.read_bytes().partition(b"\n")
+    assert json.loads(header)["cwd"] == "/new" and rest == body
+
+
+def test_rewrite_pi_session_cwd_leaves_the_target_when_the_source_cannot_be_read(tmp_path: Path, monkeypatch) -> None:
+    source, dest = tmp_path / "s.jsonl", tmp_path / "out.jsonl"
+    source.write_bytes(b'{"type":"session","id":"s-1","cwd":"/old"}\n' + b"x" * 3_000_000)
+    dest.write_text("what was there")
+    real = Path.open
+
+    class Failing:
+        def __init__(self, stream):
+            self.stream = stream
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            self.stream.close()
+
+        def readline(self, size=-1):
+            return self.stream.readline(size)
+
+        def read(self, size=-1):
+            raise OSError("the disk failed")
+
+    def fail(path, mode="r", *args, **kwargs):
+        stream = real(path, mode, *args, **kwargs)
+        return Failing(stream) if path == source and mode == "rb" else stream
+
+    monkeypatch.setattr(Path, "open", fail)
+    with pytest.raises(OSError, match="the disk failed"):
+        rewrite_pi_session_cwd(source, "/new", dest)
+    monkeypatch.undo()
+    assert dest.read_text() == "what was there"

@@ -22,7 +22,7 @@ import pytest
 
 from mobe.kernel import DaemonRequestError, ipc_errors
 from mobe.core.edge.adapters.harness.pi.session import pi_session_id
-from mobe.core.engine.transfer.archive.session_files import pi_session_dir_name
+from mobe.core.engine.transfer.archive.session_files import claude_project_dir_name, pi_session_dir_name
 
 
 class _Harnesses:
@@ -289,3 +289,16 @@ def test_precheck_refuses_a_harness_that_cannot_resume(
         _require(tmp_path, harness=harness, headless=headless)
 
     assert refusal.value.code == ipc_errors.INVALID_ARGUMENT
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+def test_precheck_ignores_the_pi_folder_for_other_harnesses(tmp_path: Path, workspace: Path, harness: str) -> None:
+    home = tmp_path / "home"
+    if harness == "claude":
+        expected = home / ".claude" / "projects" / claude_project_dir_name(str(workspace)) / "session-1.jsonl"
+    else:
+        expected = home / ".codex" / "sessions" / "2026" / "12" / "24" / "rollout-session-1.jsonl"
+    expected.parent.mkdir(parents=True)
+    expected.write_text("{}\n", encoding="utf-8")
+
+    assert _require(tmp_path, harness=harness, pi_agent_dir="~no-such-user-of-this-machine/pi") == expected
