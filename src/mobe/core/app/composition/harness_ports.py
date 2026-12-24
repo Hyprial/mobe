@@ -20,7 +20,12 @@ from mobe.kernel import (
 )
 from mobe.kernel import PortAdmission
 from mobe.kernel import ReadinessReport
-from mobe.core.runtime.ports import HarnessResult
+from mobe.core.runtime.ports import (
+    DecideHarnessRestoreCommand,
+    HarnessRestoreRegistered,
+    HarnessResult,
+    RegisterHarnessRestoreCommand,
+)
 from mobe.kernel import AdmissionResult
 from mobe.core.runtime.ports import BoundedCadence, CadenceCompleted
 from mobe.core.runtime.ports import (
@@ -293,6 +298,39 @@ class HarnessPortClient:
             ),
             HarnessRestoreCompleted,
         ).result
+
+    def register_restore(
+        self, settlement_id: str, desired: tuple[HarnessLaunchSpec, ...]
+    ) -> tuple[str, ...]:
+        """Own the targets without starting any; the daemon serves after this."""
+        return self.call(
+            RegisterHarnessRestoreCommand(
+                f"harness:restore:register:{uuid.uuid4().hex}",
+                settlement_id,
+                desired,
+            ),
+            HarnessRestoreRegistered,
+            timeout=5.0,
+        ).harness_ids
+
+    def decide_restore(
+        self, settlement_id: str, harness_id: str, spec: HarnessLaunchSpec | None,
+        *, error: str | None = None,
+    ) -> bool:
+        return self.call(
+            DecideHarnessRestoreCommand(
+                f"harness:restore:decide:{uuid.uuid4().hex}",
+                settlement_id,
+                harness_id,
+                spec,
+                error,
+            ),
+            HarnessMutationCompleted,
+            timeout=5.0,
+        ).changed
+
+    def restore_result(self, settlement_id: str) -> object | None:
+        return self.actor.restore_result(settlement_id)
 
     def start(self, spec: HarnessLaunchSpec) -> bool:
         return self.call(

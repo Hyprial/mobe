@@ -371,9 +371,6 @@ class _StartupMixin:
             start_org_request_mailbox_worker_for_app(self)
             self._start_restore_thread(step)
             self._serve()
-            # A restore step that escapes its own recovery must still fail the
-            # daemon, as it did when restore ran inline -- just through the
-            # stop path now that the accept loop owns the main thread.
             if self._restore_error is not None:
                 raise self._restore_error
         except BaseException as error:

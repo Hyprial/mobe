@@ -64,7 +64,12 @@ class _RestoreBehavior:
             and key in batch.held
         )
         if decided:
-            if command.spec is None:
+            if command.error is not None:
+                batch.held.discard(key)
+                self._record_failure(key, record, command.error)
+                self._finish_start_attempt(key, record, False, RuntimeError(command.error))
+                self._publish()
+            elif command.spec is None:
                 self._withdraw_restore(key)
             else:
                 record.spec = _launch_spec(command.spec)
