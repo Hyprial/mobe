@@ -200,6 +200,32 @@ def test_a_link_that_leads_nowhere_does_not_stop_a_start(case, two_folders, tmp_
         closed.chmod(0o700)
 
 
+@needs_permissions
+@pytest.mark.parametrize("place", ["new", "old"])
+@pytest.mark.parametrize("two_folders", ["claude"], indirect=True)
+def test_a_link_without_permission_is_named_when_the_conversation_is_nowhere(case, two_folders, tmp_path, place):
+    app, *_, launch = case
+    row, new, old = two_folders
+    converse(old, row, "talk").unlink()
+    closed = tmp_path / "closed"
+    (closed / "inside").mkdir(parents=True)
+    root = new if place == "new" else old
+    link = root / "claude/projects/locked"
+    link.symlink_to(closed / "inside")
+    closed.chmod(0)
+    try:
+        for attempt in (lambda: check(app, row), lambda: launch(row)):
+            with pytest.raises(DaemonRequestError) as refused:
+                attempt()
+            assert refused.value.data["reason"] == "unusable"
+            assert str(link) in str(refused.value) and "Permission denied" in str(refused.value)
+    finally:
+        closed.chmod(0o700)
+    with pytest.raises(DaemonRequestError) as missing:
+        check(app, row)
+    assert missing.value.data["reason"] == "not-found"
+
+
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="needs POSIX process groups")
 def test_the_folder_stays_while_the_group_of_an_ended_leader_still_runs(case, saved, monkeypatch):
     app, *_, launch = case
