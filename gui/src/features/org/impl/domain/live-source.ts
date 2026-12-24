@@ -687,6 +687,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
       async function applyRemoval(
         action: () => Promise<{ readonly phase: string; readonly complete: boolean }>,
         orgId: string,
+        unfinished: string,
       ): Promise<OrgResult> {
         try {
           const outcome = await action();
@@ -694,7 +695,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           if (outcome.complete) return { kind: 'ok', value: undefined };
           return {
             kind: 'submitted',
-            message: `已提交，等待处理（阶段：${outcome.phase}）。`,
+            message: `${unfinished}（阶段：${outcome.phase}）。`,
           };
         } catch (error) {
           return writeFailure(error);
@@ -892,7 +893,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           }
         },
         async leaveOrg(orgId, operationId) {
-          return applyRemoval(() => api.leave(orgId, operationId), orgId);
+          return applyRemoval(() => api.leave(orgId, operationId), orgId, ORG_COPY.submitted);
         },
         async previewRemoveMember(orgId, personId) {
           try {
@@ -902,7 +903,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           }
         },
         async removeMember(orgId, personId, revision) {
-          return applyRemoval(() => api.remove(orgId, personId, revision), orgId);
+          return applyRemoval(() => api.remove(orgId, personId, revision), orgId, ORG_COPY.removalUnfinished);
         },
       };
     },

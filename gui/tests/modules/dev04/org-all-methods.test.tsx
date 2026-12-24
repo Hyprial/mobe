@@ -213,6 +213,28 @@ describe('org all-method gateway', () => {
     expect(port.calls.filter((call) => call.method === 'org.remove')).toHaveLength(1);
   });
 
+  it('says the member is still in the organisation only for an unfinished member removal', async () => {
+    const port = fakePort({
+      'org.remove': (params: Record<string, unknown>) =>
+        ({ ...REMOVAL(false), ...(params.confirmed === true ? { phase: 'pending-authority' } : {}) }),
+      'org.leave': (params: Record<string, unknown>) =>
+        ({ ...LEAVE(false), ...(params.confirmed === true ? { phase: 'orgfs-pending' } : {}) }),
+    });
+    const gateway = gatewayFor(port);
+    const removal = await gateway.previewRemoveMember(ORG, 'user:bob');
+    if (removal.kind !== 'ok') throw new Error('removal preview failed');
+    await expect(gateway.removeMember(ORG, 'user:bob', removal.value.revision)).resolves.toEqual({
+      kind: 'submitted',
+      message: '移除还没有完成，对方暂时仍在组织里（阶段：pending-authority）。',
+    });
+    const leave = await gateway.previewLeave(ORG);
+    if (leave.kind !== 'ok') throw new Error('leave preview failed');
+    await expect(gateway.leaveOrg(ORG, leave.value.operationId)).resolves.toEqual({
+      kind: 'submitted',
+      message: '已提交，等待处理（阶段：orgfs-pending）。',
+    });
+  });
+
   it('refuses a stale leave operation without calling the daemon', async () => {
     const port = fakePort({ 'org.leave': () => LEAVE(false) });
     const gateway = gatewayFor(port);
