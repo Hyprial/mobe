@@ -984,3 +984,17 @@ func TestTCPSlotsResolveAndGrow(t *testing.T) {
 		}
 	}
 }
+
+func TestReleaseUnusedClientIsNilSafeAndIdempotent(t *testing.T) {
+	engine := &Engine{clients: make(map[string]*pooledClient)}
+	engine.mu.Lock()
+	lease := acquireClientLeaseForTest(engine, "unused")
+	engine.releaseClientLocked(lease)
+	engine.releaseClientLocked(lease)
+	engine.mu.Unlock()
+	engine.wg.Wait()
+
+	if got := engine.clientLeaseCount("unused"); got != 0 {
+		t.Fatalf("lease count = %d, want 0", got)
+	}
+}

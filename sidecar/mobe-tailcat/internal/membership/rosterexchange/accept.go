@@ -17,6 +17,12 @@
 //
 // The rest of the connection is bound to this proof; see session.go.
 //
+// A device without a signing key takes the key of the digest when it has the last page, so
+// the session is checked again right before that page is sent. The signing key can still be
+// taken away between this check and the write. The peer then holds the earlier key, as it
+// would if it had finished a moment before the change; nothing tells the two apart. It
+// keeps the next key as offered until somebody confirms it.
+//
 // Known limits: a device without a list still answers version 3 with a challenge and then
 // refuses; the work before a refusal is not the same for every device; and rows are
 // verified and written while the store is locked, so admission waits for that.
@@ -167,7 +173,13 @@ func (x *Exchange) serve(l *link, s *session, r request) error {
 		if err != nil {
 			return err
 		}
-		return l.tell(pageEvent, fill(mine.entries(), from.After, org.addresses()))
+		out := fill(mine.entries(), from.After, org.addresses())
+		if out.Next == "" {
+			if _, _, err := x.current(s); err != nil {
+				return err
+			}
+		}
+		return l.tell(pageEvent, out)
 	case "roster-push":
 		var given pushed
 		if !r.holds(l.id, &given) {

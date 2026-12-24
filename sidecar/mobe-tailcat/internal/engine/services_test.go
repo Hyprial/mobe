@@ -24,6 +24,7 @@ import (
 	"github.com/tailscale/tailcat"
 	"tailscale.com/types/key"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/labrelay"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/mobilefixture"
 )
@@ -987,4 +988,13 @@ func TestValidateServiceRequestDeviceIDCrossLanguageSamples(t *testing.T) {
 			t.Errorf("validateServiceRequest accepted invalid service name %q: %v", badName, err)
 		}
 	}
+}
+
+func derivedClientPrivateForTest(t *testing.T, client, server keys.Material) key.NodePrivate {
+	t.Helper()
+	derived, err := keys.DeriveClientPrivate(client.ClientPrivate, server.ServerPublic())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return derived
 }

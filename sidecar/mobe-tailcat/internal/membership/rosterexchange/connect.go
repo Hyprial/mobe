@@ -36,10 +36,35 @@
 // holds as active and Keys names the active device behind every key of all organizations.
 // No method is called while a lock of this package is held.
 //
-// Drop and Release are called with the lock of the membership store held. They close
-// control connections but cannot call disconnect, which takes the lock of the engine; the
-// engine calls the membership store with that lock held, so both would wait for each
-// other. The engine is responsible for the data connections there: the membership store
+// Drop and Release are called with the lock of the membership store held. The engine calls
+// the membership store while it holds its own lock, and closing a dialed control
+// connection takes that lock, as disconnect does. Waiting for either here would make both
+// wait for each other. So the control connections are closed by a goroutine that nobody
+// waits for.
+//
+// Stopping the engine does not wait for that goroutine either, and does not have to. Down
+// waits for Run, which returns only after every attempt closed its own connection, and for
+// every accepted connection. A dialed connection gives its transport client back once, and
+// whoever closes it second waits for that. So all that can happen later is closing a closed
+// connection again, which changes nothing in an engine that was started again. The end of
+// the process ends the goroutine too.
+//
+// Until it runs, the connections are still open but take nothing in. Their sessions are
+// no longer registered and no longer fit, and every merge and every new key is checked
+// against that in update, with the store locked. A digest or a page is not made either;
+// see current. These frames are sent without a check: the own row of this device, the
+// nonce, the proof of this connection, the request for the next page, and the answers
+// that rows were accepted or the peer refused. An accepted connection may also still send
+// the peer its own removal row. No signing key is in them, and what a peer answers to them
+// is not used here.
+//
+// They can have an effect on the peer. It may keep the earlier row of this device and
+// record the proof of this connection, and it may take in its removal row after the change.
+// That is acceptable, because the result is the same as if the frame had arrived just
+// before the change. The peer takes a row only when it is signed with the key that the peer
+// itself holds and wins there, and a recorded proof ends when its row changes there.
+//
+// The engine is responsible for the data connections there: the membership store
 // reports every such operation to it afterwards, whether it succeeded or a file could not
 // be written, and it judges each connection again. One that another organization still
 // admits stays open.
@@ -134,13 +159,13 @@ func (x *Exchange) Damaged() bool { return x.store.unusable() }
 
 func (x *Exchange) Drop(org string, again bool) error {
 	done, err := x.store.drop(org, again)
-	done.end()
+	go done.end()
 	return err
 }
 
 func (x *Exchange) Release(org string) error {
 	done, err := x.store.release(org)
-	done.end()
+	go done.end()
 	return err
 }
 

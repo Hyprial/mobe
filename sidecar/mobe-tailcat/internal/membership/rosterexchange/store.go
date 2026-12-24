@@ -34,7 +34,10 @@
 // when their organizations are already gone, and drop does when the file is damaged.
 // While the file is damaged nobody knows what is in it, so an organization can be left
 // but neither created nor joined. tidy tries both once a minute: it reads a damaged file
-// again, and writes when something is stale.
+// again, and writes when something is stale. A list that was forgotten while the file was
+// damaged comes back when the file is whole again only after a restart. It is not used,
+// because its organization is gone; the next start removes it, and so does drop before
+// the organization is created or joined again.
 //
 // release takes the signing key away before the managing device is pinned again. It
 // always writes and always begins a new gen, even when there was no key: an exchange

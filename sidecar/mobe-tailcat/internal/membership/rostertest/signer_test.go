@@ -473,6 +473,44 @@ func TestKeyDoesNotOutliveItsManagingDevice(t *testing.T) {
 	}
 }
 
+func TestManagingDeviceThatStillHasAnotherNamesNoKey(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, a, b, c := trio(t)
+		for _, d := range []*device{a, b, c} {
+			n.give(d, active(a), active(b), active(c))
+		}
+		push := func(to *device) {
+			talk, line := n.prove(a, to, nil)
+			if !strings.Contains(line, "roster-digest") {
+				t.Fatalf("control: %s", line)
+			}
+			talk.send("roster-push", map[string]any{"rows": []row{}, "addresses": map[string]string{}, "next": "", "changes": []row{declare(owner, second)}})
+			if got := talk.read(); got.Event != "roster-accepted" {
+				t.Fatalf("control: %+v", got)
+			}
+			talk.conn.Close()
+		}
+		push(b)
+		n.manage("a", "b")
+		n.must(c, "authority-set", membership.AuthoritySetParams{TailnetID: org, DeviceIDs: []string{"b"}})
+		push(c)
+		if !n.believes(b, second) || n.list(c).Signer != nil {
+			t.Fatal("control: b has the changed key of a and c has none, whatever a says")
+		}
+		n.run(b)
+		n.run(c)
+		time.Sleep(time.Minute)
+		if got := n.list(c).Signer; got != nil || len(n.seen("c", "b", "roster-exchange")) == 0 {
+			t.Errorf("c asked b %d times and took a key: %v", len(n.seen("c", "b", "roster-exchange")), got != nil)
+		}
+		n.must(b, "authority-set", membership.AuthoritySetParams{TailnetID: org, DeviceIDs: []string{"b"}})
+		if err := n.submit(b, third, nil, third.sign(a, "active", 1, 1), third.sign(b, "active", 1, 1), third.sign(c, "active", 1, 1)); err != nil {
+			t.Fatal(err)
+		}
+		n.reaches("the key of b", 10*time.Second, func() bool { return n.believes(c, third) && n.list(c).Digest == n.list(b).Digest })
+	})
+}
+
 func TestKeyComesBackWhenOneManagingDeviceIsLeft(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, a, b, c := trio(t)

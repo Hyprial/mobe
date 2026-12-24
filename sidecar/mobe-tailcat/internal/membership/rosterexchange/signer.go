@@ -17,7 +17,9 @@
 // release is for a change of the managing device; see store.go.
 //
 // An organization with several managing devices has no single signer yet. Such a device
-// submits no key and a member adopts none; Org.Sole says so.
+// submits no key and a member adopts none; Org.Sole says so. It also names none to a
+// peer: the key that it still uses may be that of a managing device that the peer has
+// already given up.
 package rosterexchange
 
 import (
@@ -133,7 +135,7 @@ func (x *Exchange) put(org string, turn uint64, edit func(*list) error) error {
 }
 
 func (o Org) word(l list) *string {
-	if !o.Manager.is(o.Self) {
+	if !o.Sole || !o.Manager.is(o.Self) {
 		return nil
 	}
 	return optional(l.signer)
