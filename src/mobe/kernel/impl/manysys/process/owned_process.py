@@ -914,7 +914,7 @@ class OwnedProcessGroup:
                 except OSError:
                     return False
                 observed = self._process_birth_identity(pid)
-                if observed is None:
+                if observed is None or observed == self._identity:
                     return False
             self._pid = None
             self._identity = None

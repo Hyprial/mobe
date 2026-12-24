@@ -354,3 +354,28 @@ def test_spawn_register_signal_and_release_process_group() -> None:
             os.killpg(worker.pid, 0)
     finally:
         _reap_group(worker)
+
+
+def test_an_identity_that_is_readable_again_is_not_the_end(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One failed read of the identity must not turn a running child into a stopped one."""
+
+    _require_darwin_process_probe()
+    child = _spawn_sleeping_group()
+    group = OwnedProcessGroup(label="test")
+    try:
+        group.register(child.pid)
+        read = OwnedProcessGroup._process_birth_identity
+        failed: list[int] = []
+
+        def first_read_fails(pid: int) -> str | None:
+            if not failed:
+                failed.append(pid)
+                return None
+            return read(pid)
+
+        monkeypatch.setattr(OwnedProcessGroup, "_process_birth_identity", staticmethod(first_read_fails))
+        assert not group.stopped() and failed == [child.pid]
+        assert group.liveness().state is ProcessLivenessState.ALIVE and child.poll() is None
+    finally:
+        _reap_group(child)
+    assert group.stopped()
