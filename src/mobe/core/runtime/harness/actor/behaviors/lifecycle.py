@@ -71,7 +71,7 @@ class _LifecycleBehavior:
             )
             return
         if self._start_withdrawn(request):
-            failure = self._settled_lifecycle_failure(request.attempt_token)
+            failure = self._settled_lifecycle_failure(request)
             if failure is not None:
                 self._emit_event(failure)
             return

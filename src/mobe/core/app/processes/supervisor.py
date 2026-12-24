@@ -321,6 +321,9 @@ class ManagedHarnessRuntime:
     def drain_complete(self) -> bool:
         return self._facade._last_drain_complete
 
+    def halt_starts(self) -> bool:
+        return self._facade.halt_starts()
+
     def stop(self, timeout: float = 5.0) -> None:
         self._facade.stop(timeout)
 

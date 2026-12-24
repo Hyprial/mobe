@@ -206,6 +206,7 @@ class HarnessRuntimeActor(
         if event_sink is not None:
             self._event_sinks.append(event_sink)
         self._closing = False
+        self._starts_halted = False
         self._desired_state = desired_state
         self._durable_restore_settlements = bool(
             desired_state is not None
@@ -614,6 +615,7 @@ class HarnessRuntimeActor(
         if isinstance(command, EndUnfinishedHarnessStartsCommand):
             with self._generation_lock:
                 self._on_end_unfinished_starts(command)
+                self._defer_halted_restores()
             self._publish()
             return True
         if isinstance(command, FailHarnessLifecycleCommand):
@@ -662,28 +664,26 @@ class HarnessRuntimeActor(
                     command.attempt_token in self._settled_lifecycle_attempts
                     and durable_receipt is None
                 ):
-                    failure = self._settled_lifecycle_failure(
-                        command.attempt_token
-                    )
+                    failure = self._settled_lifecycle_failure(command)
                     if failure is not None:
                         self._emit_event(failure)
                     return True
-                if self._closing:
+                if self._closing or self._start_refused(command):
                     self._remember_settled_lifecycle(command.attempt_token)
                     from mobe.core.runtime.ports import LifecycleMutationFailed
 
-                    self._emit_event(
-                        LifecycleMutationFailed(
-                            command.correlation_id,
-                            command.attempt_token,
-                            self._handler_generation,
-                            self._version,
-                            "harness",
-                            ipc_errors.HARNESS_RUNTIME_CLOSING,
-                            "Harness runtime is closing before lifecycle admission",
-                            True,
-                        )
+                    refusal = LifecycleMutationFailed(
+                        command.correlation_id,
+                        command.attempt_token,
+                        self._handler_generation,
+                        self._version,
+                        "harness",
+                        ipc_errors.HARNESS_RUNTIME_CLOSING,
+                        "Harness runtime is closing before lifecycle admission",
+                        True,
                     )
+                    self._lifecycle_failures[command.attempt_token] = refusal
+                    self._emit_event(refusal)
                     return True
                 self._on_lifecycle(command)
             self._publish()

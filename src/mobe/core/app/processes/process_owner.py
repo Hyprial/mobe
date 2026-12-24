@@ -560,6 +560,13 @@ class ProcessOwner:
         facts = self.facts()
         return not facts.running and getattr(facts.liveness, "state", None) is not ProcessLivenessState.ALIVE
 
+    def halt_reconnect(self) -> None:
+        """Tell the worker at once, past the I/O lane, which may be busy."""
+
+        halt = getattr(self._process, "halt_reconnect", None)
+        if callable(halt):
+            halt()
+
     def detach(self, timeout=1.0):
         """Drain adapter custody without signaling a native process.
 

@@ -20,6 +20,7 @@ _CLOSE_UNBUDGETED_STEPS = (
         "undeclare have no shared end-to-end deadline; the subsequent presence "
         "authority drain has its own separate 1s budget",
     ),
+    ("harness-starts", "sets a flag and queues one command; waits for nothing"),
     ("routine-service", "joins a queue the step before it drained"),
     ("workflow-service", "same shape as routine-service"),
     (

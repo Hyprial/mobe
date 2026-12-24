@@ -159,6 +159,7 @@ def test_harness_actor_restart_backoff_clamps_exponent() -> None:
     """``harness_actor.py``: budget 0 disables termination, so failures grow forever."""
 
     actor = object.__new__(HarnessRuntimeActor)
+    actor._starts_halted = False
     actor._failure_budget = 0
     actor._restart_backoff_seconds = 1.0
     actor._start_backoff_max_seconds = 60.0
@@ -188,6 +189,7 @@ def test_harness_actor_lifecycle_retry_backoff_clamps_exponent(
     """``harness_actor.py``: the retry budget is operator-configurable, not fixed."""
 
     actor = object.__new__(HarnessRuntimeActor)
+    actor._starts_halted = False
     actor._failure_budget = 100_000
     actor._closing = False
     actor._lifecycle_retry_base_seconds = 0.05

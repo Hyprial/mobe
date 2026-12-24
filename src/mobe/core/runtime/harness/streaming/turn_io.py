@@ -9,6 +9,7 @@ import queue
 import threading
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import replace
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -54,6 +55,24 @@ class _SequentialTurnIoMixin:
             if stopping:
                 stop_wakeup.set_result(None)
             return stop_wakeup
+
+        def halt_reconnect(self) -> None:
+            """Connect no further worker; a connected one works until it is stopped."""
+
+            with self._lock:
+                self._reconnect_halted = True
+                waiting = self._client is None and self._connecting_client is None
+                loop = self._loop
+                stop_wakeup = getattr(self, "_stop_wakeup", None)
+            self._startup_settled.set()
+            if waiting and loop is not None and stop_wakeup is not None:
+                with suppress(RuntimeError):
+                    loop.call_soon_threadsafe(self._resolve_stop_wakeup, stop_wakeup)
+
+        def _may_connect(self) -> bool:
+            if self._reconnect_halted:
+                self._stopping.set()
+            return not self._stopping.is_set()
 
         @staticmethod
         def _resolve_stop_wakeup(stop_wakeup: asyncio.Future[None]) -> None:

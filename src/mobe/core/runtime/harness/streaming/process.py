@@ -184,6 +184,7 @@ class SequentialTurnProcess(
             self._ready = threading.Event()
             self._startup_settled = threading.Event()
             self._stopping = threading.Event()
+            self._reconnect_halted = False
             self._loop: asyncio.AbstractEventLoop | None = None
             self._client: TurnClient | None = None
             # Published before ``__aenter__`` so a bounded stop can reach a client
@@ -490,12 +491,12 @@ class SequentialTurnProcess(
             current_fence: tuple[int, int] | None = None
             turn_started = False
             connect_failures = 0
-            while not self._stopping.is_set():
+            while self._may_connect():
                 try:
                     client = self._client_factory()
                     with self._lock:
                         self._connecting_client = client
-                    if self._stopping.is_set():
+                    if not self._may_connect():
                         with self._lock:
                             self._connecting_client = None
                         return
@@ -875,7 +876,7 @@ class SequentialTurnProcess(
                         self._stopping.set()
                         self._startup_settled.set()
                         break
-                    if self._stopping.is_set():
+                    if not self._may_connect():
                         break
                     await self._wait_for_backoff(
                         stop_wakeup, self._backoff_delay(failures_for_delay)

@@ -44,6 +44,7 @@ from mobe.core.app.shutdown.steps import (
     close_result,
     close_shutdown_tail,
     finish_login_refresh,
+    halt_harness_starts,
     settle_login_refresh,
     shutdown_tail_trace,
     stop_mailbox_worker,
@@ -371,6 +372,7 @@ class _ShutdownMixin:
                 preserve_dependencies=preserve_dependencies,
             )
 
+        attempt(lambda: halt_harness_starts(self), "harness-starts")
         if (subscriptions := getattr(self, "_subscriptions", None)) is not None:
             attempt(subscriptions.seal, "subscriptions", preserve_dependencies=True)
 

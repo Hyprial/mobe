@@ -655,6 +655,9 @@ class HarnessPortClient:
             HarnessLivenessBound,
         ).changed
 
+    def halt_starts(self) -> bool:
+        return self.actor.halt_starts()
+
     def stop(self, timeout: float = 5.0) -> None:
         deadline = time.monotonic() + max(0.0, timeout)
         lane = self._orphan_collection

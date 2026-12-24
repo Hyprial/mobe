@@ -24,8 +24,20 @@ _left_rows: the rows an earlier daemon saved, as found at start; a new start can
 import uuid
 
 from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessProcessStarted
-from mobe.core.runtime.ports import FailHarnessLifecycleCommand, OwnedHarnessProcess, UnfinishedHarnessStartsEnding
-from mobe.kernel import LifecycleMutationRequest, ProcessLivenessProbeError, ProcessLivenessState, ipc_errors, probe_process_group_or_pid
+from mobe.core.runtime.ports import (
+    EndUnfinishedHarnessStartsCommand,
+    FailHarnessLifecycleCommand,
+    OwnedHarnessProcess,
+    UnfinishedHarnessStartsEnding,
+)
+from mobe.kernel import (
+    AdmissionResult,
+    LifecycleMutationRequest,
+    ProcessLivenessProbeError,
+    ProcessLivenessState,
+    ipc_errors,
+    probe_process_group_or_pid,
+)
 
 from ..contracts import ProcessIdentity, _EnsureFailureFence
 
@@ -170,6 +182,52 @@ class _IncarnationBehavior:
             else:
                 applying[1].append(end)
         self._emit_event(UnfinishedHarnessStartsEnding(command.correlation_id, tuple(starts)))
+
+    def halt_starts(self) -> bool:
+        """Start no process from now on; the daemon has begun to stop.
+
+        This is not ``close_runtime``: results, stops and saves go on as before.
+        The launch threads read the flag themselves, so a full or slow mailbox
+        cannot let one more process through.  The command only answers sooner
+        whoever waits for a start.  False means that it was not admitted.
+        """
+
+        with self._generation_lock:
+            self._starts_halted = True
+        if self._io is not None:
+            self._io.halt_starts()
+        command = EndUnfinishedHarnessStartsCommand(f"harness:halt:{uuid.uuid4().hex}", None, None)
+        return self._admit(command) is AdmissionResult.ACCEPTED
+
+    def _start_refused(self, request) -> bool:
+        return self._starts_halted and isinstance(request.payload, EnsureHarnessCommand)
+
+    def _defer_halted_restores(self) -> None:
+        """Hand back every restore target that no launch was begun for."""
+
+        if not self._starts_halted:
+            return
+        for key, record in tuple(self._records.items()):
+            if record.restore_batch is not None and not record.starting:
+                self._end_restore_claim(key, record)
+
+    def _abandon_start(self, key: str, record) -> None:
+        """End a start that the stopping daemon refused or cut short.
+
+        It says nothing about the Agent: no failure is counted, saved or
+        announced, so the next daemon restores the Agent as before.
+        """
+
+        record.starting = False
+        record.restart_after = None
+        correlation = record.explicit_correlation_id
+        if correlation is not None:
+            record.explicit_correlation_id = None
+            self._reject_correlation(
+                correlation, ipc_errors.HARNESS_RUNTIME_CLOSING,
+                f"{key} was not started: the daemon is stopping",
+            )
+        self._end_restore_claim(key, record)
 
     def _start_withdrawn(self, request) -> bool:
         """Whether this start operation was ended; its retries then end too.

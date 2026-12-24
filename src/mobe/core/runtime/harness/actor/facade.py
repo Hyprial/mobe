@@ -446,6 +446,9 @@ class HarnessRuntimeFacade:
         )
         return cast(HarnessLivenessBound, event).changed
 
+    def halt_starts(self) -> bool:
+        return self._actor.halt_starts()
+
     def stop(self, timeout: float = 5.0) -> None:
         deadline = time.monotonic() + max(0.0, timeout)
         while True:

@@ -172,6 +172,20 @@ def close_result(
     )
 
 
+def halt_harness_starts(application: Any) -> None:
+    """Begin the stop by starting no Agent process any more (#2580).
+
+    The harness domain itself closes much later, after steps that each wait
+    seconds.  Until then its retries and restarts would go on launching.
+    """
+
+    halt = getattr(getattr(application, "_harnesses", None), "halt_starts", None)
+    if callable(halt):
+        require_complete(
+            halt() is not False, "starts are refused, but unfinished ones were not told to end"
+        )
+
+
 def close_harnesses_before_agent_domains(
     application: Any,
     *,
