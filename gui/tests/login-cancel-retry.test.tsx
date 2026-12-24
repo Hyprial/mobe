@@ -139,9 +139,16 @@ it('keeps the answer of the one join when the shell renders again while it runs'
   await screen.findByText(/正在用此账号加入组织。/);
   await attempt.rerender();
   expect(screen.getByRole('dialog').textContent).toMatch(/正在用此账号加入组织。/);
+  const workspace = document.querySelector('[data-shell-page]');
+  const page = workspace?.getAttribute('data-shell-page');
   await act(async () => { releaseJoin(); });
   await waitFor(() => expect(attempt.joins()).toEqual([JOIN]));
-  expect(await screen.findByText('已加入名称同步中')).toBeVisible();
+  expect(await screen.findByText('已加入组织，名称同步中')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '完成' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(workspace).toBeInTheDocument();
+  expect(workspace).toHaveAttribute('data-shell-page', page);
+  expect(attempt.joins()).toEqual([JOIN]);
 });
 
 it('closes the joining dialog when the account changes while the join runs', async () => {
@@ -188,7 +195,7 @@ it('keeps the reason and next step for an expired invitation after changing tabs
 });
 
 it.each([
-  ['unknown', '结果未知：加入请求可能已生效，未自动重试；请先刷新组织列表确认。'],
+  ['unknown', '加入结果未知，请在组织列表中打开目标组织的名册，核对自己的账号和设备。刷新不会再次提交。'],
   ['stopped', '已停止等待组织核验。加入请求可能仍在处理，请先核对组织列表。如果没有找到该组织，可以再次粘贴同一条邀请链接继续查询。'],
 ] as const)('keeps the %s held join result when switching tabs without submitting again', async (outcome, reason) => {
   const attempt = await askOnce(OWNER, () => {
@@ -257,6 +264,53 @@ it('prefers the username to the owner when naming the account for confirmation',
   await attempt.switch({ ...ready(OWNER), account: { status: 'authenticated', owner: OWNER, username: 'Display Name' } });
   expect(screen.getByRole('dialog').textContent).toContain(questionFor('Display Name'));
   expect(screen.queryByText(question)).toBeNull();
+  expect(attempt.joins()).toEqual([]);
+});
+
+it('explains an unready device after login and waits for confirmation after a read-only refresh', async () => {
+  let current = signedOut;
+  const attempt = await startInviteLogin(undefined, { actions: { getAccountState: async () => current } });
+  await attempt.finish(replaced, signedOut);
+  current = { ...ready(OWNER), device: { status: 'not-ready' } };
+  await attempt.switch(current);
+  const refresh = await screen.findByRole('button', { name: '重新读取设备状态' });
+  expect(screen.getByRole('dialog')).toHaveTextContent('账号已登录，当前设备尚未就绪');
+  expect(screen.queryByText('正在确认登录结果…')).toBeNull();
+  expect(screen.queryByRole('button', { name: '加入组织' })).toBeNull();
+  expect(attempt.joins()).toEqual([]);
+  current = ready(OWNER);
+  fireEvent.click(refresh);
+  expect(await screen.findByText(question)).toBeVisible();
+  expect(attempt.authenticateAccount).toHaveBeenCalledTimes(1);
+  expect(attempt.joins()).toEqual([]);
+  fireEvent.click(screen.getByRole('button', { name: '加入组织' }));
+  await waitFor(() => expect(attempt.joins()).toEqual([JOIN]));
+});
+
+it('clears the held invitation if a signed-in user leaves before the device is ready', async () => {
+  const cancelAccount = vi.fn(async () => confirmed);
+  const attempt = await startInviteLogin(undefined, { actions: { cancelAccount } });
+  await attempt.finish(replaced, signedOut);
+  await attempt.switch({ ...ready(OWNER), device: { status: 'unknown', message: '设备状态尚未确认。' } });
+  expect(screen.getByRole('dialog')).toHaveTextContent('账号已登录，当前设备状态尚未确认');
+  fireEvent.click(await screen.findByRole('button', { name: '取消加入' }));
+  await attempt.switch(ready(OWNER));
+  expect(screen.queryByText(question)).toBeNull();
+  expect(cancelAccount).not.toHaveBeenCalled();
+  expect(attempt.joins()).toEqual([]);
+});
+
+it('drops a held invitation when refreshing device status returns a different account', async () => {
+  let current = signedOut;
+  const attempt = await startInviteLogin(undefined, { actions: { getAccountState: async () => current } });
+  await attempt.finish(replaced, signedOut);
+  current = { ...ready(OWNER), device: { status: 'not-ready' } };
+  await attempt.switch(current);
+  const refresh = await screen.findByRole('button', { name: '重新读取设备状态' });
+  current = ready('other@example.invalid');
+  fireEvent.click(refresh);
+  await waitFor(() => expect(attempt.inviteLogin.get()).toBeNull());
+  expect(screen.queryByRole('button', { name: '加入组织' })).toBeNull();
   expect(attempt.joins()).toEqual([]);
 });
 

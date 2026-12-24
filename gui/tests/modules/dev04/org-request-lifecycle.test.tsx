@@ -239,6 +239,7 @@ describe('org lifecycle request adapter', () => {
       link: INVITE_RESULT.link,
       joinCommand: INVITE_RESULT.command,
       expiresAt: localClock(INVITE_RESULT.expiresAt),
+      expiresAtMs: Date.parse(INVITE_RESULT.expiresAt),
     });
   });
 
@@ -457,6 +458,7 @@ describe('org lifecycle live source', () => {
       link: INVITE_RESULT.link,
       joinCommand: INVITE_RESULT.command,
       expiresAt: localClock(INVITE_RESULT.expiresAt),
+      expiresAtMs: Date.parse(INVITE_RESULT.expiresAt),
     });
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);

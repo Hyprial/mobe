@@ -10,7 +10,7 @@ import pytest
 from tests.support.golden.app import golden_daemon as golden_daemon
 
 from mobe.core.app.application.messaging.direct_users.peer import routes_for
-from mobe.core.domain.messaging.inbox import InboxService, MemoryDeliveryTransport
+from mobe.core.domain.messaging.inbox import DEFAULT_HOLD_TTL_MS, InboxService, MemoryDeliveryTransport
 from mobe.core.domain.messaging.user_delivery.actor import UserDeliveryActor
 from mobe.core.domain.messaging.user_delivery.receiver import ReceiverUserDelivery
 from mobe.core.edge.adapters.storage.user_delivery.ledger import UserDeliveryLedger
@@ -70,7 +70,8 @@ def pair(tmp_path, monkeypatch):
     box = Box()
     first, second = [
         {"uid": address[5:], "state": "active", "revision": "a"*64, "deviceId": node,
-         "masterPublic": "master-" + node, "serverPublic": "server-" + node}
+         "masterPublic": "master-" + node, "serverPublic": "server-" + node,
+         "addedAt": "seat-" + node, "aclAddedAt": "acl-" + node}
         for node, address in (("device-a", ALICE), ("device-b", BOB))
     ]
     view = {"tailnetId": "net", "spaceId": "space", "tailnetRevision": 1,
@@ -179,7 +180,8 @@ def people(golden_daemon, monkeypatch, request):
     box = Box()
     devices = [
         {"uid": address[5:], "state": "active", "revision": "a"*64, "deviceId": node,
-         "owner": "same-display", "masterPublic": "master-" + node, "serverPublic": "server-" + node}
+         "owner": "same-display", "masterPublic": "master-" + node, "serverPublic": "server-" + node,
+         "addedAt": "seat-" + node, "aclAddedAt": "acl-" + node}
         for node, address in (("device-a", ALICE), ("device-b", BOB))
     ]
     view = {"tailnetId": "net", "spaceId": "space", "tailnetRevision": 1,
@@ -368,20 +370,215 @@ def test_replay_key_cannot_change_body_or_conversation(people):
     assert pending.message.message_id == sent["messageId"]
 
 
-def test_outbox_does_not_reseal_after_an_org_or_seat_change(people):
+def _roster(apps, *, bob=None, **view):
+    """Both homes read the same later roster; ``bob`` changes that user's device row."""
+
+    for app in apps:
+        app._test_routes = tuple(
+            replace(route, view={**route.view, **view}, **{
+                side: {**row, **(bob or {})} if row["uid"] == BOB[5:] else row
+                for side, row in (("local", route.local), ("peer", route.peer))
+            }) for route in app._test_routes
+        )
+
+
+def _retry(app):
+    pending, = app._inbox.outbox_items()
+    app._inbox.retry_due(now_ms=pending.next_attempt_ms + 1)
+
+
+LATER = {"tailnetRevision": 2, "revision": "b" * 64}
+REPLACED = {
+    "another-organization": {"spaceId": "other"},
+    "another-network": {"tailnetId": "other"},
+    "another-device": {"bob": {"deviceId": "device-c", "masterPublic": "master-c", "serverPublic": "server-c"}},
+    "another-master-key": {"bob": {"masterPublic": "master-c"}},
+    "another-server-key": {"bob": {"serverPublic": "server-c"}},
+    "joined-again": {"bob": {"addedAt": "seat-later", "aclAddedAt": "acl-later"}},
+    "joined-again-with-the-same-keys": {"bob": {"deviceId": "device-c"}},
+}
+
+
+@pytest.mark.parametrize("change", REPLACED.values(), ids=REPLACED.keys())
+def test_outbox_does_not_reseal_after_an_org_or_seat_change(people, change):
     from tests.daemon.conversations.user_target.user_target_support import operator_send
 
     first, second = people
-    operator_send(first, BOB, "pin", sender=ALICE)
+    sent = operator_send(first, BOB, "pin", sender=ALICE)
+    before = first._test_routes, second._test_routes
+    _roster(people, **{**LATER, **change})
+    _retry(first)
     pending, = first._inbox.outbox_items()
-    for changes in ({"spaceId": "other"}, {"revision": "b" * 64}):
-        routes = first._test_routes, second._test_routes
-        for app in people:
-            route, = app._test_routes
-            app._test_routes = (replace(route, view={**route.view, **changes}),)
-        assert not first._direct_messages.deliver(pending.message)
-        first._test_routes, second._test_routes = routes
+    assert pending.message.message_id == sent["messageId"]
+    assert not first._direct_messages.deliver(pending.message)
     assert not second._inbox.pending_messages(BOB)
+    first._test_routes, second._test_routes = before
+    assert first._direct_messages.deliver(pending.message)
+
+
+@pytest.mark.parametrize("unverified", ["sender", "receiver", "both"])
+def test_a_message_waits_while_the_current_roster_does_not_verify_the_device(people, unverified):
+    from tests.daemon.conversations.user_target.user_target_support import operator_send
+
+    first, second = people
+    sent = operator_send(first, BOB, "removed", sender=ALICE)
+    before = first._test_routes, second._test_routes
+    if unverified != "receiver":
+        first._test_routes = ()
+    if unverified != "sender":
+        second._test_routes = ()
+    _retry(first)
+    assert [item.message.message_id for item in first._inbox.outbox_items()] == [sent["messageId"]]
+    assert not second._inbox.pending_messages(BOB)
+    first._test_routes, second._test_routes = before
+    _retry(first)
+    assert [row.message_id for row in second._inbox.pending_messages(BOB)] == [sent["messageId"]]
+
+
+@pytest.mark.parametrize("change", [LATER, {"revision": "c" * 64}], ids=["another-device", "directory"])
+@pytest.mark.parametrize("lost", ["offline", "receipt"])
+def test_a_queued_message_survives_an_unrelated_roster_change(people, monkeypatch, change, lost):
+    from tests.daemon.conversations.user_target.user_target_support import operator_send
+
+    first, second = people
+    sent = operator_send(first, BOB, "while-away", sender=ALICE)
+    session = first._direct_messages.session
+    query = session.query
+
+    def silent(key, frame, **options):
+        if lost == "receipt":
+            query(key, frame, **options)
+        return []
+
+    with monkeypatch.context() as patch:
+        patch.setattr(session, "query", silent)
+        _retry(first)
+    assert len(second._inbox.pending_messages(BOB)) == (lost == "receipt")
+    assert first._inbox.outbox_items()
+
+    _roster(people, **change)
+    _retry(first)
+
+    assert [row.message_id for row in second._inbox.pending_messages(BOB)] == [sent["messageId"]]
+    assert not first._inbox.outbox_items()
+
+
+def test_a_reply_reaches_the_asker_after_an_unrelated_roster_change(people):
+    from tests.daemon.conversations.user_target.user_target_support import operator_send
+
+    first, second = people
+    sent = operator_send(first, BOB, "ask", sender=ALICE)
+    _retry(first)
+    _roster(people, **LATER)
+    answer = second.handle("message.reply", {
+        "from": BOB, "messageId": sent["messageId"], "message": "answer", "summary": "answer",
+    })
+    assert answer["replied"]
+    if answer["queued"]:
+        _retry(second)
+    assert [row.message_id for row in first._inbox.pending_messages(ALICE)] == [answer["replyMessageId"]]
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_a_message_queued_by_an_earlier_build_is_delivered_or_reported(people, monkeypatch, changed):
+    from mobe.core.app.application.messaging.direct_users import peer
+    from tests.daemon.conversations.user_target.user_target_support import conversation_entries, operator_send
+
+    first, second = people
+    with monkeypatch.context() as patch:
+        patch.setattr(peer.Route, "seat_pin", peer.Route.pin)
+        sent = operator_send(first, BOB, "earlier-build", sender=ALICE)
+    pending, = first._inbox.outbox_items()
+    assert pending.message.reply_device == first._test_routes[0].pin != first._test_routes[0].seat_pin
+    if changed:
+        _roster(people, **LATER)
+    _retry(first)
+    assert len(second._inbox.pending_messages(BOB)) == (not changed)
+    if changed:
+        assert first._inbox.outbox_items()
+        first._inbox.retry_due(now_ms=pending.message.created_at_ms + DEFAULT_HOLD_TTL_MS + 60_000)
+    assert not first._inbox.outbox_items()
+    row, = conversation_entries(first, ALICE, sent["conversationId"])
+    assert row["deliveryReceipt"] == ("expired" if changed else "delivered")
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_a_message_an_earlier_build_received_is_acknowledged_without_a_second_copy(people, monkeypatch, changed):
+    from mobe.core.app.application.messaging.direct_users import peer
+    from tests.daemon.conversations.user_target.user_target_support import operator_send
+
+    class Earlier(peer.Route):
+        seat_pin = peer.Route.pin
+
+    first, second = people
+    route, = second._test_routes
+    attempts = []
+    session = first._direct_messages.session
+    query = session.query
+
+    def receipt_lost(key, frame, **options):
+        assert query(key, frame, **options)
+        return []
+
+    def watched(key, frame, **options):
+        attempts.append(query(key, frame, **options))
+        return attempts[-1]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(second, "_test_routes", (Earlier(route.org, route.view, route.local, route.peer),))
+        sent = operator_send(first, BOB, "received-before-the-upgrade", sender=ALICE)
+        patch.setattr(session, "query", receipt_lost)
+        _retry(first)
+    earlier, = second._inbox.pending_messages(BOB)
+    assert earlier.idempotency_key.startswith(f"dm:{second._test_routes[0].pin}:")
+    queued, = first._inbox.outbox_items()
+    assert queued.message.reply_device == first._test_routes[0].seat_pin
+    monkeypatch.setattr(session, "query", watched)
+
+    if changed:
+        _roster(people, **LATER)
+    _retry(first)
+
+    assert [row.message_id for row in second._inbox.pending_messages(BOB)] == [sent["messageId"]]
+    assert [bool(answer) for answer in attempts] == [not changed]
+    assert bool(first._inbox.outbox_items()) == changed
+
+
+def test_a_new_message_refused_for_another_reason_is_tried_under_one_binding(people, monkeypatch):
+    from types import SimpleNamespace
+    from tests.daemon.conversations.user_target.user_target_support import operator_send
+
+    first, second = people
+    tried = []
+
+    def full(message):
+        tried.append(message.idempotency_key)
+        return SimpleNamespace(acknowledged=False, code="DELIVERY_REJECTED")
+
+    monkeypatch.setattr(second._direct_messages, "_receive", full)
+    operator_send(first, BOB, "inbox-full", sender=ALICE)
+    _retry(first)
+
+    assert tried and all(key.startswith(f"dm:{second._test_routes[0].seat_pin}:") for key in tried)
+    assert not second._inbox.pending_messages(BOB)
+    assert first._inbox.outbox_items()
+
+
+def test_a_peer_on_an_earlier_build_exchanges_messages_both_ways(people):
+    from mobe.core.app.application.messaging.direct_users import peer
+    from tests.daemon.conversations.user_target.user_target_support import operator_send
+
+    class Earlier(peer.Route):
+        seat_pin = peer.Route.pin
+
+    first, second = people
+    route, = second._test_routes
+    second._test_routes = (Earlier(route.org, route.view, route.local, route.peer),)
+    for app, target, sender, other in ((first, BOB, ALICE, second), (second, ALICE, BOB, first)):
+        sent = operator_send(app, target, "mixed-" + sender, sender=sender)
+        _retry(app)
+        assert not app._inbox.outbox_items()
+        assert [row.message_id for row in other._inbox.pending_messages(target)] == [sent["messageId"]]
 
 
 def test_user_reply_requires_current_original_route(people):
@@ -417,7 +614,7 @@ def test_direct_receipt_uses_the_receiver_bound_at_startup(pair, monkeypatch):
         assert first.dm.deliver(message)
     assert [row.message_id for row in second._inbox.pending_messages(BOB)] == [message.message_id]
 
-@pytest.mark.parametrize("scenario", ["same", "different", "changed", "removed"])
+@pytest.mark.parametrize("scenario", ["same", "revised", "different", "changed", "removed"])
 def test_operator_send_prefers_only_current_origin_in_that_conversation(people, scenario):
     from tests.daemon.conversations.user_target.user_target_support import conversation_entries, operator_send
 
@@ -428,7 +625,11 @@ def test_operator_send_prefers_only_current_origin_in_that_conversation(people, 
     original, = second._test_routes
     other = replace(original, peer={**original.peer, "deviceId": "other-device"})
     if scenario == "changed":
-        original = replace(original, view={**original.view, "revision": "b" * 64})
+        original = replace(original, peer={**original.peer, "addedAt": "seat-later"})
+    if scenario == "revised":
+        _roster(people, **LATER)
+        original, = second._test_routes
+        other = replace(other, view=original.view)
     second._test_routes = (other,) if scenario == "removed" else (other, original)
     conversation = "another" if scenario == "different" else sent["conversationId"]
     params = {
@@ -437,8 +638,8 @@ def test_operator_send_prefers_only_current_origin_in_that_conversation(people, 
     }
     answer = second.handle("message.send", params)
     queued, = second._inbox.outbox_items()
-    assert queued.message.reply_device == (original if scenario == "same" else other).pin
-    if scenario == "same":
+    assert queued.message.reply_device == (original if scenario in ("same", "revised") else other).seat_pin
+    if scenario in ("same", "revised"):
         second._inbox.retry_due(now_ms=queued.next_attempt_ms + 1)
         assert second.handle("message.send", params)["messageId"] == answer["messageId"]
         rows = conversation_entries(first, ALICE, conversation)
@@ -458,7 +659,7 @@ def test_newest_local_direct_origin_cannot_repin_existing_delivery(people, mark)
     second._test_routes = (original, other)
     answer = operator_send(second, ALICE, "pinned", sender=BOB)
     received, = second._inbox.pending_messages(BOB)
-    marker = f"dm:{other.pin}:{'0' * 64}"
+    marker = f"dm:{other.seat_pin}:{'0' * 64}"
     if mark == "malformed":
         marker = marker[:-1]
     elif mark == "agent":
@@ -473,4 +674,7 @@ def test_newest_local_direct_origin_cannot_repin_existing_delivery(people, mark)
     fresh = operator_send(second, ALICE, "fresh", sender=BOB)
     assert fresh["conversationId"] == sent["conversationId"]
     pins = {item.message.message_id: item.message.reply_device for item in second._inbox.outbox_items()}
-    assert pins == {answer["messageId"]: original.pin, fresh["messageId"]: (other if mark == "valid" else original).pin}
+    assert pins == {
+        answer["messageId"]: original.seat_pin,
+        fresh["messageId"]: (other if mark == "valid" else original).seat_pin,
+    }

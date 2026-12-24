@@ -230,8 +230,8 @@ acceptance.
 ## Explicit organization invitations
 
 For an existing member on a new device, issue a fresh invitation with
-`mobe org invite <org> --verify-account` on the organization's authority.
-The shared GUI uses this mode by default. On the new device, sign in to
+`mobe org invite <org>` on the organization's authority.
+The CLI and the shared GUI always issue verified invitations. On the new device, sign in to
 the same issuer and supply the link on standard input to `mobe org join -`.
 If `REQUEST_PENDING` is returned, respect `retryAfterMs` and check with the
 same link and device. Keep public requests closed for this test. Compare
@@ -240,8 +240,8 @@ organization list after reopening. Check rejection of a consumed link and
 of an old seat missing account evidence. Keep the original device enrolled.
 See the [invitation guide](../../../docs/guides/migration-org-invite-v3.md).
 
-For compatibility, omit `--verify-account` when testing the v3 path for
-new members. Verify that `org.invite`
+To test the v3 path that remains for older links, call the daemon method
+`org.invite` with only `{org}`; the CLI no longer issues v3. Verify that `org.invite`
 grants directory `rw` and ACL `ro` and that the explicit join uses both spaces.
 Cover delayed directory and ACL bodies and joining again with an explicit link
 after leaving. Verify that `mobe login --json` and the daemon request catalog
@@ -884,7 +884,7 @@ passing.
 
 E2E-001, E2E-025, E2E-028 and E2E-033 require an externally started
 [controlled HTTPS issuer, CA and disposable accounts](../../../contract/e2e/25-tailcat-org-invite-join.md#controlled-issuer-shared-by-invitation-runners).
-Issue account-verified invites with `mobe org invite <org> --verify-account`
+Issue account-verified invites with `mobe org invite <org>`
 and pass the v4 link on stdin. The Docker issuer must be reachable from the
 internal bridge. Missing prerequisites produce BLOCKED and leave the gate
 incomplete. `run-service-grant.py --invitation-only` reports only the E2E-033

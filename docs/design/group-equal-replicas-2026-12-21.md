@@ -1,6 +1,6 @@
 # 跨 owner 的群：设备各写各的签名日志，成员对等
 
-当前状态：负责人已批准（2026-12-21），未实现
+当前状态：未实现；签名日志形式已由[每个对话一份共写的文件](conversation-files-2026-12-24.md)取代（2026-12-24，见[决策](../reference/decisions.md#d-conversation-files)），「成员对等、都有完整历史」仍有效
 
 2026-12-21 · #1681（父议题 #1540）· 决策：[对等副本](../reference/decisions.md#d-group-equal-replicas) · 相关：[群共享增量](group-share-incremental-2026-12-21.md)、[小结块](conversation-recap-blocks-2026-12-13.md)
 

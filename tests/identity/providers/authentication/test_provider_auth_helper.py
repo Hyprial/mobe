@@ -125,6 +125,25 @@ def test_find_pi_package_root_rejects_non_pi(tmp_path: Path, monkeypatch: pytest
     assert find_pi_package_root((shim.name,)) is None
 
 
+def test_find_pi_package_root_reads_a_managed_install(tmp_path: Path) -> None:
+    launcher = tmp_path / "bin" / "pi"
+    launcher.parent.mkdir()
+    launcher.write_text("#!/bin/sh\n", "utf-8")
+    install = tmp_path / "install"
+    root = install / "releases" / "1.9.0" / "node_modules" / "@earendil-works" / "pi-coding-agent"
+    (root / "dist").mkdir(parents=True)
+    (root / "dist" / "index.js").write_text("// index", "utf-8")
+    (root / "package.json").write_text('{"name":"@earendil-works/pi-coding-agent"}', "utf-8")
+    (install / "managed-install.json").write_text(
+        '{"kind":"pi-managed-install","schemaVersion":1,"layout":"releases-v1"}', "utf-8"
+    )
+    (install / "current-version").write_text("1.9.0\n", "utf-8")
+    assert find_pi_package_root((str(launcher),)) == root.resolve()
+
+    (install / "current-version").unlink()
+    assert find_pi_package_root((str(launcher),)) is None
+
+
 def test_helper_rejects_unknown_provider_without_network(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

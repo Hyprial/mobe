@@ -192,6 +192,11 @@ def org_create(
                 code == "unavailable" and isinstance(data, dict)
                 and data.get("leg") == "org-registry-claim"
             )
+            if code == "unavailable" and isinstance(data, dict) and data.get("leg") == "login-busy":
+                raise services.CliError(
+                    code, f"{error}。重试时加上 --space-id {retry_space_id} 可继续这次创建",
+                    {**data, "spaceId": retry_space_id},
+                ) from error
             if not pending_claim and code not in (
                 codes.DAEMON_DISCONNECTED,
                 codes.IPC_TIMEOUT,
