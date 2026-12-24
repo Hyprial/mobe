@@ -65,7 +65,7 @@ CUSTODY_RECEIPT = "state/home-receipt.json"
 #: bundle is refused loudly: the registry's own cleanup fences a home with
 #: extra top-level entries, so landing one would create an agent that cannot
 #: be destroyed without operator surgery.
-HOME_TOPOLOGY = ("state", "config", "secrets", "workspace")
+HOME_TOPOLOGY = ("state", "config", "secrets", "workspace", "model-launch")
 
 
 class LandingError(Exception):

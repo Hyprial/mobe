@@ -305,11 +305,12 @@ def test_export_agent_stream_leaves_credentials_at_source(tmp_path):
         "secrets/service-entry": b"private-entry-marker",
         "state/credential-backups/codex/auth.json.1": b"backup-marker",
         "secrets/transfer/envelope.json": b"old-envelope-marker",
-        "model-launch/older/agent/models.json": b"old-local-projection",
+        "model-launch/older/agent/auth.json": b"old-launch-login",
     }
     state = {
         "state/sessions/claude/project/sess-1.jsonl": b'{"session":"sess-1"}\n',
         "workspace/secrets/README.md": b"project documentation",
+        "model-launch/older/agent/models.json": b"old-local-projection",
     }
     for relative, content in (credentials | state).items():
         path = home / relative

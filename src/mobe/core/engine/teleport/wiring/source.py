@@ -123,6 +123,10 @@ class AppSourceHost:
         return Path(receipt.path)
 
     def require_resumable(self, agent: SourceAgent) -> None:
+        from mobe.core.engine.teleport.stream.launches import check_launches
+
+        if agent.home is not None:
+            check_launches(agent.home)
         if agent.session_ref is None:
             return
         app = self._app

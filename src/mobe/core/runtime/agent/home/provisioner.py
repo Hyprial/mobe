@@ -404,7 +404,7 @@ class AgentHomeProvisioner:
             or not stat.S_ISDIR(origin.st_mode)
         ):
             raise AgentHomeError("unsafe-payload", receipt.actor, "import-home")
-        allowed = {item.name for item in _PAYLOAD_DIRECTORIES}
+        allowed = {item.name for item in _CLEANUP_DIRECTORIES}
         ordered_expected = tuple(sorted(expected_files, key=lambda item: item.path))
         if not _staged_payload_matches(staged_root, ordered_expected):
             raise AgentHomeError("payload-changed", receipt.actor, "import-home")
@@ -508,7 +508,7 @@ class AgentHomeProvisioner:
             relative = Path(item.path)
             if (
                 relative.is_absolute() or ".." in relative.parts
-                or not relative.parts or relative.parts[0] not in {"state", "config", "secrets", "workspace"}
+                or not relative.parts or relative.parts[0] not in {item.name for item in _CLEANUP_DIRECTORIES}
                 or relative.as_posix() != item.path or item.path in expected
                 or item.size < 0 or not 0 <= item.mode <= 0o777
                 or len(item.sha256) != 64 or any(c not in "0123456789abcdef" for c in item.sha256)

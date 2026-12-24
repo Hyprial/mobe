@@ -97,7 +97,7 @@ mobe/v1/agent-teleport/<targetNode>/<op>/<operationId>
 应答头：`v op operationId ok agentUri sessionRef routines`；`agentUri` 非空字符串，`sessionRef` 非空字符串或
 `null`，`routines` 为 `{name, restoreEnabled 布尔}` 数组。
 
-已提交的逻辑选择放在 `identity.selection` 中，含 `model`、`harness` 和 `transcript`，具名成员另含 `member`。自己的成员在目标端映射为新 agent URI。源端从停止时的绑定目录提取选定的 transcript。Claude 以目标 workspace 定位项目，Codex 保留 rollout 的日期目录，Pi 核对原生会话 ID 并更新目标副本的 `cwd`。目标在本地 Cell 和 binding 修订检查后生成新的 `bindingRef`，保存 `stopped` 启动记录才应答。接收期间本机 Magpie 可以离线，随后首次显式启动或唤醒走普通模型校验。
+已提交的逻辑选择放在 `identity.selection` 中，含 `model`、`harness` 和 `transcript`，具名成员另含 `member`。自己的成员在目标端映射为新 agent URI。源端从停止时的绑定目录提取选定的 transcript。Claude 以目标 workspace 定位项目，Codex 保留 rollout 的日期目录，Pi 核对原生会话 ID 并更新目标副本的 `cwd`。`transcript` 另含 `launches`（源端 `model-launch` 目录名到 `[harness, model]`）与 `project`（源端 workspace 的 Claude 项目目录名）；目标据此按新的 `bindingRef` 给目录改名，再逐个核对 `model-launch` 下的文件集合、大小和 SHA-256，不一致即 `LANDING_FAILED` 并撤销。目标在本地 Cell 和 binding 修订检查后生成新的 `bindingRef`，保存 `stopped` 启动记录才应答。接收期间本机 Magpie 可以离线，随后首次显式启动或唤醒走普通模型校验。
 
 ### commit
 
@@ -215,10 +215,10 @@ agent）。只有两个码带 `data`（封闭对象）：
 
 | # | 步骤 | 失败时 |
 |---|---|---|
-| 0 | 预检：agent 存在且有 home、headless、harness ∈ {claude, codex, pi}、无 pinned adapter、cwd 为未设置或恰为 `<home>/workspace`、会话可恢复、目标不是本机；列出执行主体为该 agent 的 routine | 未发出任何请求；无 home、非 headless、harness 不支持、pin、外部 cwd、会话不可恢复为 `RUNTIME_UNSUPPORTED`；目标是本机 `WRONG_TARGET`；无此 agent `AGENT_NOT_FOUND` |
+| 0 | 预检：agent 存在且有 home、headless、harness ∈ {claude, codex, pi}、无 pinned adapter、cwd 为未设置或恰为 `<home>/workspace`、会话可恢复、`model-launch/` 内没有搬不走的文件（链接、设备、不可读文件、对话目录里的平台二进制）、目标不是本机；列出执行主体为该 agent 的 routine | 未发出任何请求；无 home、非 headless、harness 不支持、pin、外部 cwd、会话不可恢复为 `RUNTIME_UNSUPPORTED`；目标是本机 `WRONG_TARGET`；无此 agent `AGENT_NOT_FOUND` |
 | 1 | prepare（`dryRun` 到此为止） | 报目标的错误码，源未改动；无应答为 `WRONG_TARGET` |
 | 2 | quiesce | 重启源 agent、发 abort、`SOURCE_NOT_QUIESCED` |
-| 3 | 导出 bundle 并打成 tar。源端跳过环境凭据解析，归档排除 agent 私有 `secrets/` 与 `state/credential-backups/`，不声明凭据信封。 | 同上 |
+| 3 | 导出 bundle 并打成 tar。源端跳过环境凭据解析，归档排除 agent 私有 `secrets/` 与 `state/credential-backups/`，不声明凭据信封。`model-launch/` 随 agent 迁移，只留下各 harness 的登录文件及其备份、临时副本，以及程序自己建立的链接。停止后再查一遍搬不走的文件，有则报 `RUNTIME_UNSUPPORTED`。 | 同上 |
 | 4 | 逐块发送（每块 15 s ×3，同一 offset） | 重启源、发 abort、报发送器给出的码（耗尽为 `INCOMPLETE`） |
 | 5 | receive（`strictTimeoutSeconds + 60` s ×1，从不重试） | `ok:false`：重启源、不发 abort、报其码。无应答或应答不可读或意外异常：**不重启源**，`UNRESOLVED` |
 | 6 | 源清理：移除源 agent 及其 home | 不发 commit，`SOURCE_CLEANUP_FAILED` |

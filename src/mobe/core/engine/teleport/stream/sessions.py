@@ -23,11 +23,9 @@ def _safe_id(value):
     return value
 
 
-def export_transcript(spec, home):
+def locate_transcript(spec, home):
     root = binding_directory(spec, home)
     ref = spec.session_ref
-    if not ref:
-        return {}, {}
     if spec.harness == "claude":
         projects = root / "claude/projects"
         path = session_files.claude_session_file_in_session_root(
@@ -46,6 +44,13 @@ def export_transcript(spec, home):
         raise ValueError("Unsupported transcript format")
     if path.resolve(strict=True) != path or not path.is_relative_to(root):
         raise ValueError("Session transcript outside the binding directory")
+    return path, location
+
+
+def export_transcript(spec, home):
+    if not spec.session_ref:
+        return {}, {}
+    path, location = locate_transcript(spec, home)
     data, _ = read_private_file(path, mode=path.stat().st_mode & 0o777)
     return location, {TRANSCRIPT: (data, 0o600)}
 
@@ -95,4 +100,6 @@ def install_transcript(spec, home, location):
     if target.resolve() != target or not target.is_relative_to(root):
         raise ValueError("Invalid target transcript location")
     write_private_file_atomic(target, data, exclusive=True)
+    if target.read_bytes() != data:
+        raise ValueError("Installed transcript differs from the bundle")
     (home / TRANSCRIPT).unlink()

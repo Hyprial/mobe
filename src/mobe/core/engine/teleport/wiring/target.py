@@ -201,6 +201,7 @@ class RegistryTargetHost:
             raise TeleportError("TELEPORT_RUNTIME_UNSUPPORTED", "No desired-state authority for landing")
         from mobe.core.engine.transfer.archive.bundle import load_manifest
         from mobe.core.engine.teleport.stream.sessions import TRANSCRIPT, install_transcript
+        from mobe.core.engine.teleport.stream.launches import place_launches
 
         manifest = load_manifest(bundle_dir)
         expected_refs = (request.session_ref,) if request.session_ref is not None else ()
@@ -210,6 +211,7 @@ class RegistryTargetHost:
             raise ValueError("Unexpected launch identity in teleport bundle")
         selection = manifest.identity.get("selection")
         spec = self._landing_state.prepare(landed, request, selection)
+        place_launches(spec, landed.home, (selection or {}).get("transcript", {}), manifest.entries)
         if selection is not None:
             install_transcript(spec, landed.home, selection["transcript"])
         if (landed.home / TRANSCRIPT).exists():

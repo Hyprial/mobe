@@ -1,10 +1,7 @@
 # Decision record (file header; no inline comments by repository rule):
-# - Issue #2673: teleporting a headless agent with a logical model binding
-#   exports only the recorded session transcript and excludes ``model-launch``
-#   from the bundle, then deletes the entire source agent home after landing.
-#   Any other conversation under ``<home>/model-launch/`` (whether in a sibling
-#   directory from an earlier model selection or in the same directory) is
-#   silently deleted from the source without arriving on the target.
+# - Issue #2673: a move used to export only the recorded session and to delete
+#   the source home, so every other conversation under ``model-launch`` was
+#   lost.  Both conversations must arrive byte for byte where resume looks.
 # - Both daemons come from ``conftest.py``'s ``pair`` fixture: two real
 #   ``IsolatedDaemon`` processes joined over real loopback Zenoh, using the
 #   real SQLite desired-state and model-binding stores, real agent home, real
@@ -18,7 +15,7 @@
 # - Every network or IPC request has an explicit timeout budget, prints the
 #   last 40 lines of the daemon log when it fails or times out, and names the
 #   failing step in its assertion message.
-"""Teleport must refuse deleting other conversations in model-launch (#2673)."""
+"""A move keeps every conversation in model-launch (#2673)."""
 
 from __future__ import annotations
 
@@ -163,6 +160,9 @@ def _seed_bound_agent(
             earlier_root / "claude/projects", str(workspace), older_session
         )
         write_private_file_atomic(older_path, older_bytes)
+        write_private_file_atomic(
+            earlier_root / "claude/settings.json", json.dumps({"model": EARLIER_MODEL}).encode()
+        )
     elif older_location == "same":
         older_session = str(uuid.uuid4())
         older_bytes = _transcript_bytes(older_session, workspace, "older-same-dir")
@@ -198,116 +198,56 @@ def _find_conversation(
     return sorted(root.rglob(f"{session_id}.jsonl"))
 
 
-def _assert_move_refused_and_older_kept(
-    pair: Pair, seeded: SeededBoundAgent
-) -> None:
+def _assert_move_keeps_both(pair: Pair, seeded: SeededBoundAgent, model: str) -> None:
     assert seeded.older_session is not None
-    assert seeded.older_path is not None
-    assert seeded.older_bytes is not None
-
-    source_home = seeded.home
-    target_home = agent_home(pair.target, seeded.name)
-    older_rel = seeded.older_path.relative_to(source_home).as_posix()
-    current_rel = seeded.current_path.relative_to(source_home).as_posix()
-
-    assert seeded.older_path.is_file() and seeded.older_path.read_bytes() == seeded.older_bytes
-    assert seeded.current_path.is_file() and seeded.current_path.read_bytes() == seeded.current_bytes
-    desired_before = desired_harness(pair.source, seeded.name)
-    assert desired_before is not None and desired_before["session_ref"] == seeded.current_session
-    source_uri = agent_rows(pair.source)[seeded.name]
-    source_binding = binding(pair.source, seeded.name)
-    before_digest = tree_digest(source_home)
-
     document = _request_teleport(pair, seeded.name)
-
-    source_current = _find_conversation(pair.source, seeded.name, seeded.current_session)
-    target_current = _find_conversation(pair.target, seeded.name, seeded.current_session)
-    source_older = _find_conversation(pair.source, seeded.name, seeded.older_session)
-    target_older = _find_conversation(pair.target, seeded.name, seeded.older_session)
-
-    source_current_rel = [p.relative_to(source_home).as_posix() for p in source_current]
-    target_current_rel = [p.relative_to(target_home).as_posix() for p in target_current]
-    source_older_rel = [p.relative_to(source_home).as_posix() for p in source_older]
-    target_older_rel = [p.relative_to(target_home).as_posix() for p in target_older]
-
-    if "error" not in document:
-        locations = (
-            f"conversation locations after move of {seeded.name}:\n"
-            f"  current ({seeded.current_session}.jsonl): "
-            f"source={source_current_rel} target={target_current_rel}\n"
-            f"  older   ({seeded.older_session}.jsonl): "
-            f"source={source_older_rel} target={target_older_rel}"
-        )
-        print(locations, flush=True)
-        assert source_current_rel == [], (
-            f"unexpected current conversation left on source after move: {locations}"
-        )
-        assert (
-            len(target_current) == 1
-            and target_current[0].read_bytes() == seeded.current_bytes
-        ), f"current conversation did not land intact on target: {locations}"
-        assert (
-            not seeded.older_path.exists()
-            and source_older_rel == []
-            and target_older_rel == []
-        ), f"move succeeded without losing older conversation as expected: {locations}"
-        raise AssertionError(
-            f"expected teleport.run to refuse moving {seeded.name!r} so older "
-            f"conversation {older_rel} is preserved, but the move succeeded and "
-            "the older conversation file is GONE from BOTH machines: "
-            f"on source={source_older_rel} (source home exists={source_home.exists()}, "
-            f"older file exists={seeded.older_path.exists()}), "
-            f"on target={target_older_rel} (target only has current={target_current_rel}); "
-            f"reply={document}"
-        )
-
-    error = document.get("error")
-    if not isinstance(error, dict) or error.get("code") != "TELEPORT_RUNTIME_UNSUPPORTED":
+    if "error" in document:
         step = f"teleport.run({seeded.name} -> {TARGET_NODE})"
         _print_daemon_log(pair.source, step=step)
         _print_daemon_log(pair.target, step=step)
-        raise AssertionError(
-            f"step {step} failed with unexpected error instead of refusal: {document}"
+        raise AssertionError(f"step {step} failed: {document}")
+
+    landed = agent_home(pair.target, seeded.name)
+    workspace = str(landed / "workspace")
+    _, target_ref = binding(pair.target, seeded.name)
+    for session, content, launch_model in (
+        (seeded.current_session, seeded.current_bytes, "group/work"),
+        (seeded.older_session, seeded.older_bytes, model),
+    ):
+        spec = HarnessLaunchSpec(
+            "claude", seeded.name, True, cwd=workspace, model=launch_model,
+            model_binding={"bindingRef": target_ref, "bindingRevision": 1},
         )
-    assert seeded.older_path.name in error["message"], error
-    assert "copy" in error["message"].lower(), error
+        place = claude_session_target_in_session_root(
+            binding_directory(spec, landed) / "claude/projects", workspace, session
+        )
+        assert _find_conversation(pair.target, seeded.name, session) == [place]
+        assert place.read_bytes() == content
 
-    assert desired_harness(pair.source, seeded.name) == desired_before
-    assert agent_rows(pair.source).get(seeded.name) == source_uri
-    assert binding(pair.source, seeded.name) == source_binding
-
-    assert seeded.older_path.is_file()
-    assert seeded.older_path.read_bytes() == seeded.older_bytes
-    assert seeded.current_path.is_file()
-    assert seeded.current_path.read_bytes() == seeded.current_bytes
-    assert source_older_rel == [older_rel]
-    assert source_current_rel == [current_rel]
-    assert target_older_rel == []
-    assert target_current_rel == []
-    assert tree_digest(source_home) == before_digest
-    assert seeded.name not in agent_rows(pair.target)
-    assert desired_harness(pair.target, seeded.name) is None
-    assert not target_home.exists()
+    desired = desired_harness(pair.target, seeded.name)
+    assert desired is not None and desired["session_ref"] == seeded.current_session
+    assert seeded.name not in agent_rows(pair.source)
+    assert not seeded.home.exists()
     assert staging_entries(pair.target) == []
     assert pair.stub_calls() == []
 
 
-def test_move_refuses_when_older_conversation_is_in_sibling_model_launch_directory(
+def test_move_keeps_older_conversation_in_sibling_model_launch_directory(
     pair: Pair, tmp_path: Path
 ) -> None:
     seeded = _seed_bound_agent(
         pair, tmp_path, "tp-conv-sibling", older_location="sibling"
     )
-    _assert_move_refused_and_older_kept(pair, seeded)
+    _assert_move_keeps_both(pair, seeded, EARLIER_MODEL)
 
 
-def test_move_refuses_when_older_conversation_is_in_same_model_launch_directory(
+def test_move_keeps_older_conversation_in_same_model_launch_directory(
     pair: Pair, tmp_path: Path
 ) -> None:
     seeded = _seed_bound_agent(
         pair, tmp_path, "tp-conv-same", older_location="same"
     )
-    _assert_move_refused_and_older_kept(pair, seeded)
+    _assert_move_keeps_both(pair, seeded, "group/work")
 
 
 def test_move_succeeds_when_bound_agent_has_only_one_conversation(

@@ -25,8 +25,10 @@ def export_agent_stream(
         export_agent_exclusions_bytes,
     )
     from mobe.core.engine.teleport.stream import pack_bundle
-    from mobe.core.engine.teleport.stream.sessions import export_transcript
+    from mobe.core.engine.teleport.stream.sessions import export_transcript, locate_transcript
+    from mobe.core.engine.teleport.stream.launches import check_launches, launch_models
     from mobe.core.runtime.agent.interface import LogicalConfiguration
+    from mobe.core.runtime.ports.interface import claude_project_dir_name
     from mobe.core.engine.transfer.archive.bundle import (
         MANIFEST_DIGEST_FIELD,
         export_bundle,
@@ -40,11 +42,17 @@ def export_agent_stream(
         raise ValueError("Source agent changed before export")
     identity = {}
     extra_files = {}
+    stays = check_launches(home)
+    excluded = set(stays)
     if binding is not None:
         config = binding.configuration
         if binding.agent_id != record.agent_id or not isinstance(config, LogicalConfiguration):
             raise ValueError("Teleport requires a committed logical selection")
         location, extra_files = export_transcript(spec, home)
+        if spec.session_ref:
+            excluded.add(locate_transcript(spec, home)[0].relative_to(home).as_posix())
+        location["launches"] = launch_models(spec, home)
+        location["project"] = claude_project_dir_name(spec.cwd or str(home / "workspace"))
         selection = {"model": config.model, "harness": config.harness, "transcript": location}
         if binding.member_id != record.uri:
             selection["member"] = binding.member_id
@@ -67,9 +75,11 @@ def export_agent_stream(
         source_epoch=record.entity_token,
         identity=identity,
         extra_files=extra_files,
-        exclude_paths=("model-launch",),
+        exclude_paths=excluded,
         replace_files=replace_files,
     )
+    if check_launches(home) != stays:
+        raise RuntimeError("The model folders changed while they were exported")
     packed = pack_bundle(bundle_dir, workdir / STREAM_NAME)
     return ExportedStream(
         path=packed.path,

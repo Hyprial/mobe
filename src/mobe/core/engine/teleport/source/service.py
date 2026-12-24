@@ -8,7 +8,7 @@
 #   abort, because the target already undid everything.  A receive with no or
 #   an unreadable answer, or any unexpected exception, is ``UNRESOLVED``: the
 #   target may have landed the agent, so restarting could create two live
-#   agents.
+#   agents.  A ``TeleportError`` of the export keeps its code and message.
 # - A restart that fails never replaces the original code: its failure is
 #   appended to the message so the operator knows to start the agent by hand.
 # - Slice 6 routines: after prepare and before the home is touched, every
@@ -319,6 +319,10 @@ class AgentTeleportService:
         try:
             return self._host.export_stream(
                 agent, workdir=workdir
+            )
+        except TeleportError as error:
+            self._restored(
+                agent, to, operation_id, error.code, error.message, plan, abort=True
             )
         except Exception:
             self._restored(
