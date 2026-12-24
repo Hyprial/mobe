@@ -511,16 +511,12 @@ class _Generation:
                     "cancel_probe", "restore_coordinator", "restore_resume", "cancel"
                 }:
                     self._retain_retry(op, completion)
-                elif op.step != "reserve":
+                else:
                     op.receipts["originalError"] = {
                         "code": completion.error_code,
                         "detail": completion.error_detail or "",
                     }
-                    op.step = "cancel_probe"
-                else:
-                    op.state = "failed"
-                    op.error_code = completion.error_code
-                    op.error_detail = completion.error_detail
+                    op.step = "cancel" if op.step == "reserve" else "cancel_probe"
             else:
                 op.state = "failed"
                 op.error_code = completion.error_code

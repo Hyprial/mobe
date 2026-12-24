@@ -284,6 +284,11 @@ class _RegistryCore:
                 f"routine {command.name!r} has a reserved removal",
             )
             return
+        cycle = self._store.cycle_for_routine(command.name)
+        if cycle and any(effect.attempts and effect.payload["operation"] == "pac.start"
+                         for effect in self._store.effects_for_cycle(cycle.correlation_id)):
+            detail = f"routine {command.name!r} is starting a run; try again shortly"
+            return self._reject(command.correlation_id, "ROUTINE_BUSY", detail)
         self._store.reserve_removal(
             command.name, command.reservation_id, row.registration_id
         )
