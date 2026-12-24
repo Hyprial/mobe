@@ -52,7 +52,7 @@ class PageServingMixin:
                     peer_pid=state.peer_pid, response_version=PAGE_VERSION,
                     handler=lambda: page_reply(request, PAGE_VERSION, lambda: run_page_call(
                         name, params, session=session, sessions=sessions, methods=self._page_catalog(),
-                        owner=self.owner or None, actor=None,
+                        owner=self.owner or None, actor=None, phase="serving", epoch=self.epoch,
                         handle=lambda method, bound: self._page_handle(request, method, bound),
                     )),
                 )

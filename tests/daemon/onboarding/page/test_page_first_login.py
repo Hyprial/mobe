@@ -79,6 +79,12 @@ def test_before_sign_in_a_page_reaches_only_what_needs_no_account(open_driven) -
     assert (page.opened["phase"], page.opened["owner"]) == ("bootstrap", None)
     assert "result" in page.call("onboarding.status")
     assert code(page.call("agent.list")) == "DAEMON_NOT_READY"
+    listed = page.call("page.methods")["result"]
+    rows = {item["name"]: item for item in listed["methods"]}
+    assert (listed["phase"], listed["daemonEpoch"]) == ("bootstrap", running.host.dispatcher.epoch)
+    assert rows["auth.login.begin"]["callable"] is True
+    assert (rows["agent.list"]["callable"], rows["agent.list"]["reason"]) == (False, "ACCOUNT_REQUIRED")
+    assert listed["settling"] is False
     for hidden in ("shutdown", "ping", "daemon.catalog", "no.such.method"):
         assert code(page.call(hidden)) == "METHOD_NOT_FOUND"
     assert ask(running, "ping")["phase"] == "bootstrap"

@@ -50,6 +50,7 @@ class Daemon(server_module._IpcServerMixin):
         self._ipc_peer = threading.local()
         self.stop_event = threading.Event()
         self.owner = OWNER
+        self.epoch = "e1"
         self.calls: list[str] = []
         self.gate = threading.Event()
         self.gate.set()
@@ -231,7 +232,6 @@ def real_catalog(daemon: Daemon, monkeypatch: pytest.MonkeyPatch) -> Daemon:
 
     monkeypatch.setattr(catalog, "READINESS_PROBES", {name: lambda _app: True for name in catalog.READINESS_PROBES})
     monkeypatch.setattr(Daemon, "_page_catalog", server_module.PageServingMixin._page_catalog)
-    monkeypatch.setattr(Daemon, "epoch", "e1", raising=False)
     monkeypatch.setattr(Daemon, "has_onboarding_host", True, raising=False)
     monkeypatch.setattr(Daemon, "restored", True, raising=False)
     monkeypatch.setattr(Daemon, "is_restore_complete", lambda self: self.restored, raising=False)
@@ -259,3 +259,51 @@ def test_the_page_reaches_the_exposed_methods_and_no_other(real_catalog: Daemon)
     assert names and names == exposed - declared_only_names()
     for name in ("onboarding.initialize", "onboarding.device.ensure"):
         assert not real_catalog._page_catalog()[name].ready
+
+
+def _listed(daemon: Daemon, session: str) -> dict[str, Any]:
+    reply = daemon.ask({"version": 2, "id": "m", "method": "page.methods", "params": {}, "page": session})
+    return reply["result"]
+
+
+def test_the_list_settles_by_itself_after_the_restore(real_catalog: Daemon) -> None:
+    daemon = real_catalog
+    daemon.restored = False
+    session = daemon.window()[1]["result"]["session"]
+    before = _listed(daemon, session)
+    row = next(item for item in before["methods"] if item["name"] == READ)
+    assert (before["settling"], row["callable"], row["reason"]) == (True, False, "RESTORE_IN_PROGRESS")
+    daemon.restored = True
+    after = _listed(daemon, session)
+    assert after["settling"] is False
+    assert next(item for item in after["methods"] if item["name"] == READ)["callable"] is True
+    assert before["catalogDigest"] != after["catalogDigest"] == _listed(daemon, session)["catalogDigest"]
+    assert (after["phase"], after["daemonEpoch"]) == ("serving", "e1")
+    assert daemon.calls == []
+
+
+def test_methods_that_never_become_ready_do_not_make_the_window_ask_again(
+    real_catalog: Daemon, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mobe.core.edge.api.request_catalog.daemon import catalog
+    from mobe.core.edge.api.request_catalog.daemon.declared import declared_only_names
+
+    monkeypatch.setattr(catalog, "READINESS_PROBES", {name: lambda _app: False for name in catalog.READINESS_PROBES})
+    listed = _listed(real_catalog, real_catalog.window()[1]["result"]["session"])
+    waiting = {item["reason"] for item in listed["methods"] if not item["callable"]}
+    assert waiting == {"BOOTSTRAP_ONLY", "SERVICE_NOT_READY"}
+    assert listed["settling"] is False
+    assert not {item["name"] for item in listed["methods"]} & declared_only_names()
+
+
+def test_the_list_is_what_the_page_needs_to_start(real_catalog: Daemon) -> None:
+    listed = _listed(real_catalog, real_catalog.window()[1]["result"]["session"])
+    names = [item["name"] for item in listed["methods"]]
+    assert names == sorted(set(names)) and listed["catalogDigest"].startswith("sha256:")
+    for item in listed["methods"]:
+        assert type(item["callable"]) is bool and type(item["mutates"]) is bool and item["state"].strip()
+        assert item.get("mode", "server-stream") == "server-stream"
+    assert any("mode" in item for item in listed["methods"])
+    refused = real_catalog.ask({"version": 2, "id": "m", "method": "page.methods", "params": {"x": 1},
+                                "page": real_catalog.window("b")[1]["result"]["session"]})
+    assert refused["error"]["code"] == "INVALID_ARGUMENT"

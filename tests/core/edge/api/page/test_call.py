@@ -40,7 +40,7 @@ class Window:
 
     def call(self, name: str, params: dict[str, Any], *, owner: str | None = OWNER, methods=METHODS) -> Any:
         return run_page_call(name, params, session=self.session, sessions=self.table, methods=methods,
-                             owner=owner, actor=None, handle=self.handle)
+                             owner=owner, actor=None, phase="serving", epoch="e1", handle=self.handle)
 
     def refused(self, name: str, params: dict[str, Any], **kwargs: Any) -> str:
         with pytest.raises(DaemonRequestError) as caught:

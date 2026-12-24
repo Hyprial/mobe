@@ -53,7 +53,7 @@ class PageBootstrapMixin:
             with self.page_sessions.call(request["page"]) as session:
                 return run_page_call(
                     name, params, session=session, sessions=self.page_sessions, methods=self._page_catalog(),
-                    owner=None, actor=None, handle=handle,
+                    owner=None, actor=None, phase="bootstrap", epoch=self._dispatcher.epoch, handle=handle,
                 )
 
         frame = self._encode(page_reply(request, PAGE_VERSION, answer))
