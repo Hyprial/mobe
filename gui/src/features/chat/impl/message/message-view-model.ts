@@ -194,6 +194,11 @@ function authorKey(message: ConversationMessage): string {
   return message.author === 'user' ? 'me' : message.authorId ?? message.authorName ?? 'other';
 }
 
+/** The publisher's name, or null when only its address is known; an address is never shown. */
+function publisherName(id: string, name: string | undefined): string | null {
+  return name && name !== id ? name : null;
+}
+
 function recapModelOf(
   message: ConversationMessage,
   overlay: RecapBlockOverlay | undefined,
@@ -211,7 +216,7 @@ function recapModelOf(
       ? null
       : context.selfId && publishedBy === context.selfId
         ? null
-        : context.resolveName?.(publishedBy) ?? publishedBy;
+        : publisherName(publishedBy, context.resolveName?.(publishedBy));
   const isAuthor = mine || Boolean(context.selfId && authorId === context.selfId);
   const isPublisher = Boolean(context.selfId && publishedBy === context.selfId);
   return {
