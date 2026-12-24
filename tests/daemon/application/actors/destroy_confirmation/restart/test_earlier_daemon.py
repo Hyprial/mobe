@@ -46,8 +46,13 @@ from tests.identity.agents.registry.entity.support import (
 from tests.support.agent_destroy import destroy_agent
 
 LEFT = (
-    "The Agent was not deleted: its program from before the last daemon restart has not ended, "
-    "or this cannot be checked. End process {}, then delete the Agent again."
+    "The Agent was not deleted: its program from before the last daemon restart is still running. "
+    "End process {}, then delete the Agent again."
+)
+UNKNOWN = (
+    "The Agent was not deleted: it cannot be confirmed that its program from before the last daemon "
+    "restart has ended. If you still see that program, close it, then delete the Agent again. "
+    "If that is still refused, restart the computer."
 )
 _CHILD = """
 import signal, subprocess, sys, time
@@ -141,8 +146,11 @@ class _Daemons:
         row, = self.client.orphan_status()
         assert row["pid"] == self.child.pid and (row["marker"] is not None) is identity
 
-    def refused(self):
-        assert _refusal(self.app) == ("LIFECYCLE_OPERATION_UNSETTLED", LEFT.format(self.child.pid))
+    def refused(self, *, known=True):
+        """The refusal names a process to end only if it is this Agent's program for sure."""
+
+        text = LEFT.format(self.child.pid) if known else UNKNOWN
+        assert _refusal(self.app) == ("LIFECYCLE_OPERATION_UNSETTLED", text)
         assert self.sentinel.is_file() and self.app.agents.find_destroy_plan("worker")[0].step == "1"
 
     def deleted(self):
@@ -184,7 +192,7 @@ def test_the_rest_of_its_process_group_counts_too(daemons):
     daemons.restart()
     daemons.child.kill()
     daemons.child.wait(5)
-    daemons.refused()
+    daemons.refused(known=False)
 
 
 @pytest.mark.parametrize("identity", ["unreadable", "another"])
@@ -196,7 +204,7 @@ def test_only_another_identity_shows_that_the_pid_was_reused(daemons, monkeypatc
     assert marker != read(daemons.child.pid)
     monkeypatch.setattr(daemons.harness._io, "_identity_reader", lambda _pid: marker)
     if identity == "unreadable":
-        daemons.refused()
+        daemons.refused(known=False)
     else:
         daemons.deleted()
     assert daemons.child.poll() is None
@@ -208,7 +216,7 @@ def test_a_program_that_was_taken_over_again_does_not_block(daemons):
     daemons.run()
     daemons.restart(ends=True)
     daemons.client.start(daemons.spec)
-    assert daemons.harness.left_running("worker", set()) == daemons.child.pid
+    assert daemons.harness.left_running("worker", set()) == (daemons.child.pid, True)
     daemons.deleted()
     assert daemons.child.poll() is not None
 
@@ -257,11 +265,11 @@ def test_a_row_without_an_identity_blocks_until_its_pid_and_group_are_gone(daemo
     with monkeypatch.context() as fault:
         if group != "there":
             fault.setattr(incarnation, "probe_process_group_or_pid", probe)
-        daemons.refused()
+        daemons.refused(known=False)
         if group == "unreadable":
             daemons.child.kill()
             daemons.child.wait(5)
-            daemons.refused()
+            daemons.refused(known=False)
     _end(daemons.child)
     daemons.deleted()
 
