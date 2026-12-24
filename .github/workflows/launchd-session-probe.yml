@@ -1,7 +1,10 @@
 # Temporary probe on test/launchd-session. Never merged.
-# Question: does a hosted Mac give a launchd user session in which mobe 0.5.6.1
-# can install, run, restart and remove its own service (needed for #1453)?
-# "control" is a plain job unrelated to mobe, so a failure can be attributed.
+# Question (#1453): after an install.sh install whose old mobe wrote its own
+# launchd unit, does an upgrade to the current public internal build move the
+# running daemon, and if not, does `doctor --fix` recover it?
+#   A: 0.5.6.1, manual upgrade.   B: 0.5.6.2, the daemon's scheduled update.
+# Each runs twice: restart-first records `daemon restart` as a user would try
+# it; doctor-first judges `doctor --fix` with no restart before it.
 # No secrets, no login, no staging account. The VM is discarded afterwards.
 name: launchd-session-probe
 
@@ -14,59 +17,42 @@ permissions:
 
 jobs:
   probe:
+    name: case ${{ matrix.case }} (${{ matrix.recovery }})
     runs-on: macos-15
-    timeout-minutes: 12
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [A, B]
+        recovery: [restart-first, doctor-first]
     steps:
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          version: '0.11.7'
-          enable-cache: false
-      - name: Exercise the launchd user session
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Upgrade a launchd-supervised old install
+        timeout-minutes: 22
         env:
           RUNNER_KIND: ${{ runner.environment }}
+          CASE: ${{ matrix.case }}
+          RECOVERY: ${{ matrix.recovery }}
         shell: bash
         run: |
           set -uo pipefail
-          fail=0
-          note() { printf '%s\t%s\n' "$1" "$2" | tee -a "$RUNNER_TEMP/result.tsv"; [ "$1" = PASS ] || fail=1; }
-          check() { local name="$1"; shift; if "$@" > "$RUNNER_TEMP/out.txt" 2>&1; then note PASS "$name"; else note FAIL "$name (exit $?)"; tail -15 "$RUNNER_TEMP/out.txt"; fi; }
-          pid_of() { launchctl print "$1" 2>/dev/null | awk '$1=="pid" && $2=="="{print $3; exit}'; }
-          wait_new_pid() { local i p; for i in $(seq 1 60); do p="$(pid_of "$1")"; if [ -n "$p" ] && [ "$p" != "$2" ]; then echo "$p"; return 0; fi; sleep 1; done; return 1; }
           test "$RUNNER_KIND" = github-hosted || { echo "not a hosted runner"; exit 1; }
           test ! -e "$HOME/.mobe" || { echo "runner already has product state"; exit 1; }
           sw_vers; uname -m
-          domain="gui/$(id -u)"
-          check "user session domain exists" launchctl print "$domain"
-
-          plist="$RUNNER_TEMP/control.plist"
-          printf '%s' '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>probe.control</string><key>ProgramArguments</key><array><string>/bin/sleep</string><string>600</string></array><key>RunAtLoad</key><true/></dict></plist>' > "$plist"
-          check "control: load" launchctl bootstrap "$domain" "$plist"
-          if wait_new_pid "$domain/probe.control" "" > /dev/null; then note PASS "control: running"; else note FAIL "control: running"; fi
-          check "control: unload" launchctl bootout "$domain/probe.control"
-
-          launchctl setenv MOBE_NETWORK_ISOLATED 1
-          launchctl setenv MOBE_USAGE_DISABLE 1
-          export MOBE_NETWORK_ISOLATED=1 MOBE_USAGE_DISABLE=1
-          uv tool install --python 3.12 'mobe==0.5.6.1' || { note FAIL "install 0.5.6.1"; exit 1; }
-          py="$(uv tool dir)/mobe/bin/python"
-          "$py" -m mobe.cli version --json
-          check "0.5.6.1: init without a service" "$py" -m mobe.cli init --no-service --json
-          check "0.5.6.1: stop the plain daemon" "$py" -m mobe.cli daemon stop --json
-          check "0.5.6.1: writes and loads its own service" "$py" -m mobe.cli daemon service install --yes
-          unit="$HOME/Library/LaunchAgents/com.hyprial.mobe.daemon.plist"
-          job="$domain/com.hyprial.mobe.daemon"
-          if [ -f "$unit" ]; then
-            plutil -extract ProgramArguments json -o - "$unit"; echo
-            plutil -extract ProcessType raw -o - "$unit"
-          fi
-          first="$(wait_new_pid "$job" "")" && note PASS "0.5.6.1: daemon running under launchd" || note FAIL "0.5.6.1: daemon running under launchd"
-          sleep 15
-          if [ -n "$first" ] && [ "$(pid_of "$job")" = "$first" ]; then note PASS "0.5.6.1: same process after 15 s"; else note FAIL "0.5.6.1: same process after 15 s"; fi
-          "$py" -m mobe.cli daemon service status --json
-          "$py" -m mobe.cli daemon status --json | head -c 1500; echo
-          check "launchd restarts the daemon on request" launchctl kickstart -k "$job"
-          if second="$(wait_new_pid "$job" "$first")"; then note PASS "new process after restart"; else note FAIL "new process after restart"; fi
-          check "0.5.6.1: removes its own service" "$py" -m mobe.cli daemon service uninstall --yes
-          launchctl unsetenv MOBE_NETWORK_ISOLATED; launchctl unsetenv MOBE_USAGE_DISABLE
-          echo "== summary"; cat "$RUNNER_TEMP/result.tsv"
-          exit "$fail"
+          launchctl print "gui/$(id -u)" > /dev/null || { echo "no user launchd session"; exit 1; }
+          python3 -I scripts/verify/launchd_upgrade_probe.py --case "$CASE" --recovery "$RECOVERY" --out "$RUNNER_TEMP/probe-out"
+      - name: Clear launchd variables
+        if: always()
+        shell: bash
+        run: for name in MOBE_NETWORK_ISOLATED MOBE_USAGE_DISABLE MOBE_OWNER TZ; do launchctl unsetenv "$name" || true; done
+      - name: Upload the probe result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: launchd-upgrade-${{ matrix.case }}-${{ matrix.recovery }}
+          path: ${{ runner.temp }}/probe-out
+          if-no-files-found: warn
+          retention-days: 7
