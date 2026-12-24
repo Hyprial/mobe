@@ -4,11 +4,16 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from mobe.core.edge.adapters.platform.lark.credentials.scopes import LarkScopeThrottleStore, LarkScopeRecovery
+from mobe.kernel import private_metadata_violation
 
 from ..support import (
     _claim_throttle_after_corruption,
     _claim_throttle_once,
 )
+
+
+def _privacy_violation(path: Path) -> str | None:
+    return private_metadata_violation(path, path.lstat(), mode=0o600)
 
 
 def test_throttle_is_shared_per_app_across_instances_and_restart(
@@ -40,7 +45,7 @@ def test_throttle_is_shared_per_app_across_instances_and_restart(
         "scopes": ["im:message.group_msg"],
     }
     assert calls == ["first"]
-    assert path.stat().st_mode & 0o777 == 0o600
+    assert _privacy_violation(path) is None
     now[0] += 3600
     assert recovery("after-restart").handle(
         SimpleNamespace(missing_scopes=("im:message",), authorization_url=None)
@@ -95,7 +100,7 @@ def test_throttle_quarantines_malformed_and_unsafe_timestamps(tmp_path: Path) ->
         assert store.claim("app", ("im:message",), 3600) is True
         quarantined = list(tmp_path.glob("scope.json.corrupt.*"))
         assert len(quarantined) == index + 1
-        assert quarantined[-1].stat().st_mode & 0o777 == 0o600
+        assert _privacy_violation(quarantined[-1]) is None
         assert json.loads(path.read_text())["version"] == 1
 
     future_key = __import__("hashlib").sha256(b"app").hexdigest()
