@@ -1,8 +1,9 @@
-"""After an update a Claude Agent keeps using the SDK that it downloaded before (#2237).
+"""The #2531 cache choice retains the previous-cache cases from #2617 (#2237).
 
 0.5.6.2 let uv use the cache of the Agent's own environment. The shared cache of
 later versions is empty after an update, so the first start downloaded the whole
-SDK again inside the start limit.
+SDK again inside the start limit. These tests enter through ``choose_sdk_cache``
+or a real client start; uv itself decides whether a cache is complete.
 """
 
 from __future__ import annotations
@@ -20,12 +21,12 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.edge.adapters.harness.agent_sdk import AGENT_SDK_VERSION, IsolatedAgentSdkClient
-from mobe.core.edge.adapters.harness.agent_sdk.previous_cache import _own_cache
+from mobe.core.edge.adapters.harness.agent_sdk import AGENT_SDK_VERSION, IsolatedAgentSdkClient, sdk_cache
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
 from mobe.core.runtime.ports.interface import whitelist_replacement_environment
-from mobe.kernel import HarnessLaunchSpec, manysys
+from mobe.kernel import HarnessLaunchSpec
 
+pytestmark = pytest.mark.anyio
 WHEEL = f"claude_agent_sdk-{AGENT_SDK_VERSION}-py3-none-any.whl"
 METADATA = f"Metadata-Version: 2.1\nName: claude-agent-sdk\nVersion: {AGENT_SDK_VERSION}\n".encode()
 SDK = b"""
@@ -73,11 +74,36 @@ def agents(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Agents:
 
 
 def _store(cache: Path, *, version: str = AGENT_SDK_VERSION, place: str = "archive-v0/Zx91") -> None:
-    """Lay down an unpacked SDK the way uv 0.13.8 does; it unpacks into ``.tmp*`` and renames that when complete."""
+    """Lay down only an SDK RECORD, for caches that must not satisfy a real offline uv check."""
 
     info = cache / place / f"claude_agent_sdk-{version}.dist-info"
     info.mkdir(parents=True)
     (info / "RECORD").write_text("")
+
+
+def _fill(agents: Agents, name: str = "a1", *, shared: bool = False) -> None:
+    """Fill a cache with the real uv and the stand-in SDK from the loopback index."""
+
+    client = agents.client(name)
+    command = list(client.command)
+    if not shared:
+        at = command.index("--cache-dir")
+        del command[at : at + 2]
+    subprocess.run([*command, "--probe"], env=client._env, check=True, capture_output=True, timeout=60)
+
+
+async def _choose(client: IsolatedAgentSdkClient) -> IsolatedAgentSdkClient:
+    """Choose through the #2531 entry without starting the worker."""
+
+    client.command = await sdk_cache.choose_sdk_cache(
+        client.command,
+        spawn=client._spawn,
+        started=client._cache_check_started,
+        group=client._process_group,
+        env=client._env,
+        logger=None,
+    )
+    return client
 
 
 def _uses_shared(agents: Agents, client: IsolatedAgentSdkClient) -> bool:
@@ -87,67 +113,103 @@ def _uses_shared(agents: Agents, client: IsolatedAgentSdkClient) -> bool:
     return True
 
 
-posix = pytest.mark.skipif(os.name == "nt", reason="uv keeps its cache in LOCALAPPDATA there")
+posix = pytest.mark.skipif(os.name == "nt", reason="the fixture uses an XDG cache there")
 
 
 @posix
-def test_the_old_cache_is_used_with_the_command_of_the_old_version(agents: Agents) -> None:
+async def test_the_old_cache_is_used_with_the_command_of_the_old_version(agents: Agents, requests: list[str]) -> None:
     before = agents.client().command
-    _store(agents.own())
+    _fill(agents)
+    requests.clear()
 
-    after = agents.client().command
+    after = (await _choose(agents.client())).command
 
     at = before.index("--cache-dir")
-    assert after == (*before[:at], *before[at + 2 :])
+    assert after == (*before[:2], "--offline", *before[2:at], *before[at + 2 :])
+    assert requests == []
 
 
 @posix
 @pytest.mark.parametrize("old", [True, False])
-def test_the_shared_cache_is_used_once_it_has_the_sdk(agents: Agents, old: bool) -> None:
-    _store(agents.shared)
+async def test_a_complete_cache_is_used_once_it_has_the_sdk(
+    agents: Agents, requests: list[str], old: bool
+) -> None:
+    _fill(agents, shared=True)
     if old:
-        _store(agents.own())
+        _fill(agents)
+    requests.clear()
 
-    assert _uses_shared(agents, agents.client())
+    client = await _choose(agents.client())
+
+    assert _uses_shared(agents, client) is not old
+    assert "--offline" in client.command
+    assert requests == []
 
 
 @posix
 @pytest.mark.parametrize("place", [".tmpOb2p3H", "builds-v0/.tmp5pND1r"])
-def test_a_half_downloaded_shared_cache_does_not_count(agents: Agents, place: str) -> None:
-    _store(agents.shared, place=place)
-    _store(agents.own())
+async def test_a_half_downloaded_shared_cache_does_not_count(
+    agents: Agents, requests: list[str], place: str
+) -> None:
+    _fill(agents, shared=True)
+    unfinished = agents.shared / place
+    unfinished.parent.mkdir(parents=True, exist_ok=True)
+    (agents.shared / "archive-v0").rename(unfinished)
+    _fill(agents)
+    requests.clear()
 
-    assert not _uses_shared(agents, agents.client())
+    client = await _choose(agents.client())
+
+    assert not _uses_shared(agents, client)
+    assert "--offline" in client.command
+    assert requests == []
 
 
 @posix
 @pytest.mark.parametrize("case", ["new", "half", "other-version", "no-package", "other-agent"])
-def test_without_a_complete_old_sdk_nothing_changes(agents: Agents, case: str) -> None:
+async def test_without_a_complete_old_sdk_nothing_changes(
+    agents: Agents, requests: list[str], case: str
+) -> None:
     if case == "half":
-        _store(agents.own(), place=".tmpOb2p3H")
+        _fill(agents)
+        (agents.own() / "archive-v0").rename(agents.own() / ".tmpOb2p3H")
     elif case == "other-version":
         _store(agents.own(), version="0.2.177")
     elif case == "no-package":
         (agents.own() / "archive-v0" / "Zx91").mkdir(parents=True)
     elif case == "other-agent":
-        _store(agents.own("a2"))
+        _fill(agents, "a2")
+    requests.clear()
 
-    assert _uses_shared(agents, agents.client())
+    client = await _choose(agents.client())
+
+    assert _uses_shared(agents, client)
+    assert "--offline" not in client.command
+    assert requests == []
 
 
 @posix
 @pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs POSIX permissions")
 @pytest.mark.parametrize("locked", ["home", "own", "own-bucket", "own-package", "shared"])
-def test_a_directory_that_cannot_be_read_changes_nothing(agents: Agents, locked: str) -> None:
-    _store(agents.own())
+async def test_an_unreadable_directory_follows_the_real_uv_check(
+    agents: Agents, requests: list[str], locked: str
+) -> None:
+    """An unreadable package still passes uv's Python-version check; that is the damaged-cache limit."""
+    _fill(agents)
+    requests.clear()
     agents.shared.mkdir(parents=True)
+    package = next((agents.own() / "archive-v0").iterdir())
     directory = {
         "home": agents.root / "a1", "own": agents.own(), "own-bucket": agents.own() / "archive-v0",
-        "own-package": agents.own() / "archive-v0" / "Zx91", "shared": agents.shared,
+        "own-package": package, "shared": agents.shared,
     }[locked]
     directory.chmod(0)
     try:
-        assert _uses_shared(agents, agents.client())
+        client = await _choose(agents.client())
+        agent_is_chosen = locked in {"own-package", "shared"}
+        assert _uses_shared(agents, client) is not agent_is_chosen
+        assert ("--offline" in client.command) is agent_is_chosen
+        assert requests == []
     finally:
         directory.chmod(0o700)
 
@@ -156,10 +218,15 @@ def test_a_directory_that_cannot_be_read_changes_nothing(agents: Agents, locked:
 @pytest.mark.parametrize("native", [False, True])
 @pytest.mark.parametrize(
     "variables",
-    [{}, {"XDG_CACHE_HOME": ""}, {"XDG_CACHE_HOME": "relative"}, {"UV_CACHE_DIR": "/somewhere/else"}],
+    [{}, {"XDG_CACHE_HOME": ""}, {"XDG_CACHE_HOME": "relative"}, {"UV_CACHE_DIR": "explicit"}],
     ids=["xdg", "xdg-empty", "xdg-relative", "explicit"],
 )
-def test_the_old_cache_is_where_uv_looks_for_it(agents: Agents, variables: dict[str, str], native: bool) -> None:
+async def test_the_old_cache_is_where_uv_looks_for_it(
+    agents: Agents, requests: list[str], variables: dict[str, str], native: bool
+) -> None:
+    variables = dict(variables)
+    if "UV_CACHE_DIR" in variables:
+        variables["UV_CACHE_DIR"] = str(agents.root / "explicit")
     client = agents.client(**variables)
     if native:
         if sys.platform != "darwin":
@@ -169,21 +236,37 @@ def test_the_old_cache_is_where_uv_looks_for_it(agents: Agents, variables: dict[
     asked = subprocess.run(
         [client.command[0], "cache", "dir"], env=client._env, check=True, capture_output=True, text=True, timeout=30
     )
+    command = list(client.command)
+    at = command.index("--cache-dir")
+    del command[at : at + 2]
+    subprocess.run([*command, "--probe"], env=client._env, check=True, capture_output=True, timeout=60)
+    requests.clear()
 
-    assert _own_cache(client._env) == Path(asked.stdout.strip())
+    chosen = await _choose(agents.client(**variables))
+
+    assert Path(asked.stdout.strip()).exists()
+    assert not _uses_shared(agents, chosen)
+    assert "--offline" in chosen.command
+    assert requests == []
 
 
+@pytest.mark.skipif(os.name != "nt", reason="uv uses the Windows known folder only there")
 def test_on_windows_the_old_cache_is_below_the_local_application_data(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(manysys, "file_modes_are_significant", lambda: False)
-
-    monkeypatch.setenv("LOCALAPPDATA", "/user")
-
-    assert _own_cache({"LOCALAPPDATA": "/local", "XDG_CACHE_HOME": "/xdg"}) == Path("/local/uv/cache")
+    monkeypatch.setenv("LOCALAPPDATA", os.environ["LOCALAPPDATA"])
     worker = whitelist_replacement_environment(os.environ, {"XDG_CACHE_HOME": "/xdg"})
     assert "LOCALAPPDATA" not in worker
-    assert _own_cache(worker) == Path("/user/uv/cache")
+    command = ("uv", "run", "--cache-dir", "shared", "python")
+    agent = sdk_cache.offline_commands(command)[0][1]
+    assert "--cache-dir" not in agent
+    with_variable = subprocess.run(
+        [command[0], "cache", "dir"], env=os.environ, check=True, capture_output=True, text=True, timeout=30
+    )
+    without_variable = subprocess.run(
+        [command[0], "cache", "dir"], env=worker, check=True, capture_output=True, text=True, timeout=30
+    )
+    assert without_variable.stdout == with_variable.stdout
     monkeypatch.delenv("LOCALAPPDATA")
-    assert _own_cache(worker) is None
+    assert "LOCALAPPDATA" not in worker
 
 
 @pytest.fixture
@@ -244,25 +327,20 @@ def _downloads(requests: list[str]) -> int:
     return requests.count(f"/files/{WHEEL}")
 
 
-@pytest.mark.anyio
 async def test_a_real_start_after_the_update_downloads_no_sdk(agents: Agents, requests: list[str]) -> None:
-    client = agents.client()
-    command = list(client.command)
-    if "--cache-dir" in command:
-        at = command.index("--cache-dir")
-        del command[at : at + 2]
-    subprocess.run([*command, "--probe"], env=client._env, check=True, capture_output=True, timeout=60)
+    _fill(agents)
     assert _downloads(requests) == 1
     requests.clear()
 
     async with agents.client() as started:
         assert started.last_ready is not None
+        assert not _uses_shared(agents, started)
+        assert "--offline" in started.command
 
     assert _downloads(requests) == 0
     assert not agents.shared.exists()
 
 
-@pytest.mark.anyio
 async def test_a_new_agent_downloads_into_the_shared_cache_and_the_next_one_finds_it(
     agents: Agents, requests: list[str]
 ) -> None:
@@ -271,4 +349,4 @@ async def test_a_new_agent_downloads_into_the_shared_cache_and_the_next_one_find
             assert _uses_shared(agents, started)
 
     assert _downloads(requests) == 1
-    assert not agents.own().exists()
+    assert not list(agents.own().rglob("claude_agent_sdk*"))

@@ -71,7 +71,6 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/forwarding/membership/hardening/store.py": ("resident", ("new-module: 0.5.5.1.1 membership migration hardening",)),
     "daemon/impl/harnesses/agent_sdk/readiness.py": ("resident", ("new-module: claude default credential readiness diagnostics",)),
     "daemon/impl/harnesses/agent_sdk/sdk_cache.py": ("resident", ("new-module: choice of the uv cache a Claude Agent start reads the SDK from (#2237)",)),
-    "daemon/impl/harnesses/agent_sdk/previous_cache.py": ("resident", ("new-module: keep the SDK a Claude Agent downloaded before an update (#2237)",)),
     "daemon/impl/harnesses/agent_sdk/missing_session.py": ("resident", ("new-module: replace a Claude session that no longer exists (#2542)",)),
     "daemon/impl/bootstrap/__init__.py": ("binding", ("new explicit namespace/public binding",)),
     "daemon/impl/bootstrap/adapter_registration.py": ("other-original", ("src/mobe/adapter_registration.py",)),
