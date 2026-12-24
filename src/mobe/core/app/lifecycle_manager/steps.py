@@ -327,7 +327,7 @@ def _operation_from_json(payload: str) -> LifecycleOperation:
             observed_entity_token=_optional_str(raw.get("observedEntityToken")),
             cleanup_reason=_optional_str(raw.get("cleanupReason")),
         )
-    except (KeyError, TypeError, ValueError) as error:
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError, RecursionError) as error:
         raise LegacyLifecycleOperationError(
             f"unsupported legacy lifecycle operation: {error}"
         ) from error

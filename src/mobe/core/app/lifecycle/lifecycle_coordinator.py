@@ -37,7 +37,7 @@ from mobe.core.app.lifecycle_manager  import (
     LifecycleStepFailed, LifecycleStepUnresolved,
     _LifecycleReservation, _LifecycleStore, _Step, _operation_json, _plan, _reservation_digest,
 )
-from mobe.core.app.lifecycle_manager.steps import _command, _spec_payload
+from mobe.core.app.lifecycle_manager.steps import LegacyLifecycleOperationError, _command, _spec_payload
 from mobe.core.app.lifecycle_manager.store import (
     _ReservationRowMissing,
     _ReservationTiming,
@@ -57,26 +57,30 @@ LIFECYCLE_WAIT_STORE_RECHECK_SECONDS = 1.0
 # Resource scheduling key namespace; these keys are not canonical Agent URIs.
 _AGENT_RESOURCE_NAMESPACE = "agent"
 
-_UNREADABLE_ROW_ERRORS = (ValueError, TypeError, KeyError, AttributeError, RecursionError)
-_UNREADABLE_DETAIL_LIMIT = 200
+_UNPLANNABLE_ERRORS = (LookupError, TypeError, ValueError, AttributeError, OverflowError, RecursionError)
+_UNDECODABLE_REQUEST = "Could not decode to UTF-8 column 'request_json'"
 _RECOVER_PASS_SECONDS = 0.2
 _RECOVER_FAULT_MAX_WAIT_SECONDS = 5.0
 _RECOVER_FAULT_REPEAT_LOG_SECONDS = 300.0
 
 
-def _unreadable_reason(error: Exception) -> str | None:
-    """Why one saved row can never be read, or ``None`` when the storage or something else failed.
+def _fault_name(error: BaseException) -> str:
+    """The type of an error, and SQLite's own name for it; never its text, which can quote a saved row."""
 
-    Text that is not UTF-8 arrives as ``sqlite3.OperationalError``, the class
-    of a locked database, and its message quotes the row. It is told apart by
-    that message, which is then not repeated.
+    code = getattr(error, "sqlite_errorname", None) if isinstance(error, sqlite3.Error) else None
+    return f"{type(error).__name__} {code}" if isinstance(code, str) else type(error).__name__
+
+
+def _undecodable_request(error: Exception) -> bool:
+    """Whether the saved request is not UTF-8.
+
+    SQLite reports it while it fetches the row, with the class of a locked
+    database, so only the message tells them apart. It names the column:
+    the same error in another column is a database error like any other.
     """
 
-    if isinstance(error, sqlite3.OperationalError):
-        return "its text is not valid UTF-8" if str(error).startswith("Could not decode to UTF-8") else None
-    if isinstance(error, _UNREADABLE_ROW_ERRORS):
-        return f"{type(error).__name__}: {error}"[:_UNREADABLE_DETAIL_LIMIT]
-    return None
+    return (type(error) is sqlite3.OperationalError and bool(error.args)
+            and str(error.args[0]).startswith(_UNDECODABLE_REQUEST))
 
 
 class LifecycleReservationOutcomeUnknown(TimeoutError):
@@ -766,39 +770,56 @@ class LifecycleCoordinator:
     ) -> tuple[tuple[_LifecycleReservation, ...], Exception | None]:
         """Read the unfinished operations one by one, so that a bad row costs only itself.
 
-        A row that can never be read is set to FAILED: it keeps its request
-        and is not pending any more, also after a restart. A storage error
-        says nothing about the row, so it ends the pass and changes nothing.
-        Any other error leaves its row alone and is returned after the rest.
+        Only a request that cannot be decoded, or that gives no steps, is set
+        to FAILED: it keeps its text and is not pending any more, also after a
+        restart. A storage error while reading ends the pass. Any other error
+        says nothing about the row: it is left for the next pass, the others
+        go on, and the first such error is returned with them.
         """
 
         reservations: list[_LifecycleReservation] = []
         fault: Exception | None = None
         for operation_id in self._store.pending():
+            if self._closed:
+                break
             if operation_id in owned:
                 continue
             try:
                 reservation = self._store.load_reservation(operation_id)
-                _plan(reservation.operation)
             except _ReservationRowMissing:
                 continue
-            except Exception as error:
-                reason = _unreadable_reason(error)
-                if reason is not None:
-                    self._settle_unreadable(operation_id, reason)
-                elif isinstance(error, (OSError, sqlite3.OperationalError)):
+            except LegacyLifecycleOperationError as error:
+                unreadable = _fault_name(error.__cause__ or error)
+            except (OSError, sqlite3.OperationalError) as error:
+                if not _undecodable_request(error):
                     raise
-                else:
-                    fault = fault or error
+                unreadable = "not UTF-8"
+            except Exception as error:
+                fault = fault or error
+                continue
             else:
-                reservations.append(reservation)
+                try:
+                    _plan(reservation.operation)
+                except _UNPLANNABLE_ERRORS as error:
+                    unreadable = _fault_name(error)
+                else:
+                    reservations.append(reservation)
+                    continue
+            try:
+                self._settle_unreadable(operation_id, unreadable)
+            except Exception as error:
+                fault = fault or error
         return tuple(reservations), fault
 
     def _settle_unreadable(self, operation_id: str, reason: str) -> None:
-        detail = f"saved lifecycle operation cannot be read and was marked as failed: {reason}"
-        self._store.set_state(
-            operation_id, LifecycleState.FAILED, detail, "LEGACY_OPERATION_UNSUPPORTED",
-        )
+        detail = f"saved lifecycle operation cannot be read and was marked as failed ({reason})"
+        code = "LEGACY_OPERATION_UNSUPPORTED"
+        self._store.set_state(operation_id, LifecycleState.FAILED, detail, code)
+        with self._condition:
+            self._results[operation_id] = LifecycleResult(
+                operation_id, LifecycleState.FAILED, (), (), detail, code,
+            )
+            self._condition.notify_all()
         self._effects_engine._emit("thread_error", operationId=operation_id, detail=detail)
 
     def result(self, operation_id: str) -> LifecycleResult:
@@ -977,7 +998,7 @@ class LifecycleCoordinator:
                     self._deliver(Recovered(reservations[:available]))
             except (OSError, sqlite3.OperationalError) as error:
                 with self._condition:
-                    self._last_error = f"recover: {type(error).__name__}: {error}"
+                    self._last_error = f"recover: {_fault_name(error)}"
                     self._errors += 1
             except BaseException as error:
                 fault = error
@@ -987,7 +1008,7 @@ class LifecycleCoordinator:
             else:
                 faults += 1
                 wait = min(wait * 2 ** min(faults, 10), _RECOVER_FAULT_MAX_WAIT_SECONDS)
-                detail = f"recover: {type(fault).__name__}: {fault}"[:500]
+                detail = f"recover: {_fault_name(fault)}"
                 with self._condition:
                     self._last_error = detail
                     self._errors += 1
