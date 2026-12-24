@@ -127,9 +127,13 @@ class _WorkerSnapshotMixin:
                 or target.harness.model_provider != agent.provider
         ):
             return {}
+        from mobe.core.edge.adapters.harness.pi.interface import OLD_PI_VERSION_TEXT, PI_VERSION_TEXT
+
         message = "Harness did not become ready; check its configuration."
         if "configured Pi model is unavailable" in error:
             message = "configured Pi model is unavailable; check the selected model configuration"
+        elif PI_VERSION_TEXT in error or OLD_PI_VERSION_TEXT in error:
+            message = PI_VERSION_TEXT
         return {"startupFailure": {"operationId": operation.operation_id,
                 "code": ipc_errors.HARNESS_START_FAILED, "message": message, "failedAtMs": failed_at}}
 

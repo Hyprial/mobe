@@ -374,6 +374,10 @@ class RuntimeLifecycle:
         with self._lifecycle_lock:
             if self._lifecycle_closing:
                 raise OrgFsError("unavailable", {"message": LIFECYCLE_CLOSING})
+            with self._resource_lock:
+                purging = operation.space_id in self._purging_spaces
+            if purging:
+                raise OrgFsError("unknown-space", {"spaceId": operation.space_id})
             command = _LifecycleCommand(operation_id, authority.generation, operation)
             authority.commands[operation_id] = command
             authority.waiters[operation_id] = waiter

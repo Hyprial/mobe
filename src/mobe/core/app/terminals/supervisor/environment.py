@@ -120,6 +120,19 @@ def _safe_passthrough_value(key: str, value: str) -> bool:
     )
 
 
+def is_default_hc_socket(path: Path, source_env: Mapping[str, str]) -> bool:
+    """Whether *path*, links resolved, is where hc listens for the account without ``HC_SOCKET``."""
+    home = Path(source_env.get("HOME") or Path.home())
+    state = Path(source_env.get("XDG_STATE_HOME") or home / ".local" / "state")
+    places = [state / "herdr-core" / "default" / "default.sock"]
+    runtime = source_env.get("XDG_RUNTIME_DIR")
+    if runtime:
+        places.append(Path(runtime) / "herdr-core" / "default.sock")
+    resolved = path.resolve()
+    named_like_one = resolved.name == "default.sock" and "herdr-core" in resolved.parts
+    return named_like_one or any(resolved == place.resolve() for place in places)
+
+
 def validate_hc_socket_paths(home: Path, path_limit: int | None = None) -> None:
     """Validate the core socket and the longer holder socket before launch."""
     limit = local_ipc_path_limit() if path_limit is None else path_limit

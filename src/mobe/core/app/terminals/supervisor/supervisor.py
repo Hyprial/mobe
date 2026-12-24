@@ -35,8 +35,12 @@ Unused core (#2459)
 - It holds ``_lifecycle_lock``, which starting the core and running a
   terminal take too, so a launch that begins meanwhile waits and then
   starts a new core.
-- Before a stop or a restart the socket must be the one of this home and
-  really lie below it.  On Windows the pipe name comes from that path.
+- Before a stop or a restart the socket must be exactly the one computed from
+  this home, and, links resolved, not the account's default hc socket.  A
+  linked state folder is therefore no obstacle.  On Windows the pipe name
+  comes from that path.
+- The listing before a stop waits ``_UNUSED_LIST_SECONDS`` only; no answer
+  keeps the core.
 """
 
 from __future__ import annotations
@@ -70,6 +74,7 @@ from ..client import HcTransportError
 from ..client import TerminalRecord
 from ..client import probe_socket_alive
 from .environment import build_private_hc_environment
+from .environment import is_default_hc_socket
 from .environment import write_private_hc_config
 from .naming import member_terminal_labels
 from .naming import member_terminal_name
@@ -78,6 +83,7 @@ from .observations import member_observations
 
 
 _UNUSED_LOCK_SECONDS = 1.0
+_UNUSED_LIST_SECONDS = 2.0
 
 
 class HcGenerationIncompatibleError(RuntimeError):
@@ -380,12 +386,13 @@ class PrivateCoreSupervisor:
             with self._state_lock:
                 if self._closed or self._pending_launches or self._tracked:
                     return False
-            if not probe_socket_alive(self._socket):
+            if not self._own_endpoint(self._socket) or not probe_socket_alive(self._socket):
                 return False
-            client = self._client_factory(self._socket)
-            if client.hello().generation != self.lock.generation or client.terminal_list(all=True):
+            listing = self._client_factory(self._socket)
+            listing.timeout = _UNUSED_LIST_SECONDS
+            if listing.hello().generation != self.lock.generation or listing.terminal_list(all=True):
                 return False
-            return self._stop_core(client)
+            return self._stop_core(self._client_factory(self._socket))
         except Exception as error:  # noqa: BLE001 - a caller's own error must stay the one it sees
             self._warn("member.terminal.host_stop_failed", errorType=type(error).__name__, error=str(error)[:300])
             return False
@@ -400,13 +407,15 @@ class PrivateCoreSupervisor:
         except Exception:  # noqa: BLE001 - logging never changes the outcome
             return
 
-    def _own_core(self, client: Any) -> bool:
-        """Whether a stop through *client* reaches this home's own core; a refusal is logged."""
-        endpoint = Path(getattr(client, "socket_path", self._socket))
-        if endpoint == hc_core_socket_path(self.home) and endpoint.resolve().is_relative_to(self.home):
+    def _own_endpoint(self, endpoint: Path) -> bool:
+        """Whether a stop sent to *endpoint* reaches this home's own core; a refusal is logged."""
+        if endpoint == hc_core_socket_path(self.home) and not is_default_hc_socket(endpoint, self._source_env):
             return True
         self._warn("member.terminal.host_stop_refused", socket=str(endpoint), home=str(self.home))
         return False
+
+    def _own_core(self, client: Any) -> bool:
+        return self._own_endpoint(Path(getattr(client, "socket_path", self._socket)))
 
     def _stop_core(self, client: HcClient) -> bool:
         if not self._own_core(client):
@@ -535,7 +544,7 @@ class PrivateCoreSupervisor:
                 return
         self._require_wanted(wanted)
         if not self._own_core(client):
-            raise HcStartFailedError("private hc core socket is not below this home; it is not restarted")
+            raise HcStartFailedError("private hc core socket is not the one of this home; it is not restarted")
         self._restart_runner(
             (str(executable), "server", "restart"),
             self._environment,

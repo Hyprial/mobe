@@ -399,13 +399,14 @@ class _AgentDestroyMixin:
                     from mobe.core.app.terminals.supervisor.pair import observe_pair
                     from mobe.core.runtime.ports import MemberTerminalKey
                     supervisor, key = member_supervisor(self), MemberTerminalKey(destroying.agent_id, member, "tui")
-                    pair = observe_pair(supervisor, key)
-                    if pair.action == "defer" and not supervisor.core_absent():
-                        supervisor.ensure_running()
-                        if (pair := observe_pair(supervisor, key)).action == "defer":
-                            raise RuntimeError("Cannot verify member terminal")
-                    for role in filter(None, (pair.tui, pair.server)):
-                        supervisor.stop_member_terminal(role)
+                    with supervisor.launching():
+                        pair = observe_pair(supervisor, key)
+                        if pair.action == "defer" and not supervisor.core_absent():
+                            supervisor.ensure_running()
+                            if (pair := observe_pair(supervisor, key)).action == "defer":
+                                raise RuntimeError("Cannot verify member terminal")
+                        for role in filter(None, (pair.tui, pair.server)):
+                            supervisor.stop_member_terminal(role)
             target = self._lifecycle_spec(spec)
             if destroying is not None and (deleting or target.actor != actor):
                 target = replace(target, expected_entity_token=destroying.entity_token)

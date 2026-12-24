@@ -448,21 +448,69 @@ def test_a_launch_that_begins_between_the_list_and_the_stop_is_not_lost(tmp_path
             server.close()
 
 
-def test_a_socket_outside_the_home_is_never_stopped(tmp_path: Path, tmp_path_factory) -> None:
-    outside = tmp_path_factory.mktemp("hc")
-    server = FakeHcServer(outside / "hc.sock")
-    events: list[str] = []
+def test_a_linked_state_folder_still_switches_versions_and_stops(tmp_path: Path, tmp_path_factory) -> None:
+    PrivateCoreSupervisor(tmp_path, lock=_lock()).close_for_daemon_shutdown()
+    elsewhere = tmp_path_factory.mktemp("hc") / "state"
+    (tmp_path / "state").rename(elsewhere)
+    (tmp_path / "state").symlink_to(elsewhere)
+    server = FakeHcServer(elsewhere / "hc" / "core" / "hc.sock", version="0.1.21")
+    restarts: list[tuple[str, ...]] = []
+
+    def restart(argv, _env):
+        restarts.append(tuple(argv))
+        server.version = "0.1.22"
+
     supervisor = PrivateCoreSupervisor(
-        tmp_path, lock=_lock(), log=lambda event, **_fields: events.append(event)
+        tmp_path, lock=_lock(), acquirer=lambda: tmp_path / "hc", restart_runner=restart,
+        version_remover=lambda *_: True,
     )
-    core = tmp_path / "state" / "hc" / "core"
-    core.rename(core.with_name("core-as-made"))
-    core.symlink_to(outside)
     try:
         supervisor.remove_terminal(_run(supervisor).address)
-        assert supervisor.stop_if_unused() is False
-        assert server.stopped is False
-        assert "member.terminal.host_stop_refused" in events
+        assert [argv[1:] for argv in restarts] == [("server", "restart")]
+        assert server.stopped is True
     finally:
+        supervisor.close_for_daemon_shutdown()
+        server.close()
+
+
+def test_a_link_to_the_default_hc_is_refused_and_nothing_is_sent(tmp_path: Path, tmp_path_factory) -> None:
+    runtime = tmp_path_factory.mktemp("hc")
+    default = runtime / "herdr-core" / "default.sock"
+    default.parent.mkdir()
+    server = FakeHcServer(default)
+    events: list[str] = []
+    supervisor = PrivateCoreSupervisor(
+        tmp_path, lock=_lock(), source_env={"HOME": str(runtime), "XDG_RUNTIME_DIR": str(runtime), "PATH": "/bin"},
+        log=lambda event, **_fields: events.append(event),
+    )
+    (tmp_path / "state" / "hc" / "core" / "hc.sock").symlink_to(default)
+    try:
+        assert supervisor.stop_if_unused() is False
+        assert server.frames == [] and server.stopped is False
+        assert events == ["member.terminal.host_stop_refused"]
+    finally:
+        supervisor.close_for_daemon_shutdown()
+        server.close()
+
+
+def test_a_core_that_does_not_answer_is_kept_and_not_waited_for(tmp_path: Path) -> None:
+    server = FakeHcServer(tmp_path / "state" / "hc" / "core" / "hc.sock")
+    supervisor = PrivateCoreSupervisor(tmp_path, lock=_lock())
+    answer = threading.Event()
+    listed = server._terminal_list
+
+    def silent(params):
+        answer.wait(10)
+        return listed(params)
+
+    try:
+        supervisor.ensure_running()
+        server._terminal_list = silent
+        begun = time.monotonic()
+        assert supervisor.stop_if_unused() is False
+        assert time.monotonic() - begun < 4.5
+        assert server.stopped is False
+    finally:
+        answer.set()
         supervisor.close_for_daemon_shutdown()
         server.close()

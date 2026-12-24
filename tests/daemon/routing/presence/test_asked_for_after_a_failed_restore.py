@@ -23,6 +23,8 @@ from .restart_world import SETTLE_SECONDS, World, stand_in_for_the_codex_pair
 
 SHORT_ROUND_SECONDS = 12.0
 HOLD_SECONDS = 30.0
+FAILS_AFTER_SECONDS = 0.3
+LONG_START_SECONDS = 4.0
 
 
 @pytest.fixture
@@ -130,6 +132,7 @@ def test_a_start_by_hand_resumes_an_agent_whose_program_had_ended(make_world) ->
     world = make_world()
     world.start_host()
     world.run_program_before_the_restart()
+    world.save_the_conversation()
     world.host.finish_terminal(world.terminal)
     world.host.silent = True
     _not_restored(world)
@@ -141,7 +144,32 @@ def test_a_start_by_hand_resumes_an_agent_whose_program_had_ended(make_world) ->
     assert world.session in world.starts()[0], seen
 
 
-def test_a_message_that_comes_while_the_round_holds_the_agent_is_not_lost(make_world) -> None:
+@pytest.mark.parametrize("ending", ["fails", "takes-long"])
+def test_a_start_by_hand_tells_a_failure_it_can_see(make_world, ending) -> None:
+    """The start is accepted at once; what the program does shows a moment later, or much later."""
+    world = _not_restored(make_world())
+    supervisor = world.app._member_terminal_supervisor
+    run = supervisor.ensure_running_and_run_terminal
+
+    def run_terminal(*args, **options):
+        time.sleep(FAILS_AFTER_SECONDS if ending == "fails" else LONG_START_SECONDS)
+        if ending == "fails":
+            raise RuntimeError("the program cannot be executed")
+        return run(*args, **options)
+
+    supervisor.ensure_running_and_run_terminal = run_terminal
+    answer = world.start_by_hand()
+    seen = world.measure(f"start by hand that {ending}", answer=answer)
+    if ending == "fails":
+        assert not answer["ok"] and answer["code"] == "HARNESS_START_FAILED", seen
+        assert "the program cannot be executed" in answer["error"], seen
+        return
+    assert answer["ok"] and answer["running"] is False, seen
+    assert world.wait(world.running), world.measure("the long start did not end")
+
+
+@pytest.mark.parametrize("request_", ["message", "by-hand"])
+def test_what_is_asked_while_the_round_holds_the_agent_is_not_lost(make_world, request_) -> None:
     """The runtime refuses the try as long as the round holds the Agent."""
     world = make_world()
     world.app._start_runtime()
@@ -169,13 +197,13 @@ def test_a_message_that_comes_while_the_round_holds_the_agent_is_not_lost(make_w
     try:
         assert held.wait(HOLD_SECONDS), world.measure("the round decided nothing")
         world.host_can_start = True
-        answer = world.send("hello")
+        answer = world.send("hello") if request_ == "message" else world.start_by_hand()
         world.wait(let_go.is_set)
     finally:
         let_go.set()
     world.end_restart()
     world.wait(world.running)
     time.sleep(SETTLE_SECONDS)
-    seen = world.measure("message while the round holds the Agent", answer=answer, refused=len(refused))
+    seen = world.measure(f"{request_} while the round holds the Agent", answer=answer, refused=len(refused))
     assert answer["ok"] and refused, seen
     assert seen["running"] and seen["starts"] == 1, seen
