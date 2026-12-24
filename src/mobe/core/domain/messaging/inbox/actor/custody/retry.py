@@ -64,6 +64,7 @@ class DeliveryCustodyRetryMixin:
         self._pending_io[command.correlation_id] = _PendingDispatch(
             request=request,
             completion_kind=completion_kind,
+            reassociated=True,
         )
         self._refresh_claimed_projection()
         try:
@@ -87,6 +88,20 @@ class DeliveryCustodyRetryMixin:
     ) -> None:
         if completion.receipt_token:
             self._receipts.acknowledge(completion.receipt_token, state, generation=generation)
+    def _earlier_sends_in_flight(self) -> set[str]:
+        """Messages whose first send began in an earlier generation and is undecided.
+
+        Their result is reassociated and decides the row.  A settled result no
+        longer counts, even while its worker is still letting go of it.
+        """
+
+        return {
+            item.message.message_id
+            for request in self._io_worker.held_submits()
+            if request.generation < self._generation
+            and not self._receipts.is_settled(request.receipt_token)
+            for item in request.items
+        }
     def _claim_retry(self, command: RetryDueCommand) -> None:
         if command.correlation_id in self._pending_io:
             self._reject_correlation(command.correlation_id)
@@ -97,7 +112,7 @@ class DeliveryCustodyRetryMixin:
             item.message.message_id
             for pending in self._pending_io.values()
             for item in pending.request.items
-        }
+        } | self._earlier_sends_in_flight()
         placeholders = ", ".join("?" for _ in already_claimed)
         exclusion = (
             f" AND message_id NOT IN ({placeholders})"  # noqa: S608
@@ -381,6 +396,7 @@ class DeliveryCustodyRetryMixin:
                             if pending.completion_kind == "submit"
                             else None
                         ),
+                        acknowledge_source=pending.reassociated,
                     )
                 )
         self._apply_inflight_wakes(pending, event.completed_at_ms)
