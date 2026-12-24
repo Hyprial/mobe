@@ -129,7 +129,7 @@ def test_gateway_terminal_loads_only_private_model_state(launch_inputs):
 
 def test_terminal_checks_launch_identity(launch_inputs):
     spec, kwargs = launch_inputs
-    for invalid in (replace(spec, headless=True), replace(spec, harness='claude'),
+    for invalid in (replace(spec, harness='jev'), replace(spec, harness='claude'),
                     replace(spec, session_ref='other')):
         with pytest.raises(ValueError):
             prepare_pi_terminal(invalid, **kwargs)
