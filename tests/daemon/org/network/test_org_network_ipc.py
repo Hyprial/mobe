@@ -27,7 +27,7 @@ from tests.support.runtime.parked_calls import (
 from tests.support.tailnet_membership import confirm_ipc_removal
 
 from mobe.identity import DirectoryDevice
-from mobe.kernel import DaemonRequestError
+from mobe.kernel import DaemonRequestError, ipc_errors
 from mobe.core.runtime.ports import BoundedCadence
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.core.edge.adapters.storage.replicated_spaces.api import MemberInfo, OrgFsError, SpaceInfo
@@ -170,7 +170,9 @@ def test_ipc_org_create_translates_membership_initialization_errors(app, failure
         app._forwarding_supervisor.failures[failure] = code
     with pytest.raises(DaemonRequestError) as caught:
         ipc_org_create(app, create_params(org_key("acme")))
-    assert caught.value.code == code
+    assert caught.value.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+    assert caught.value.data == {"commitState": "saved"}
+    assert f"was saved, but creation did not finish ({code}: " in str(caught.value)
     assert app._forwarding_supervisor.tailnets == {}
 
 
