@@ -10315,7 +10315,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.org.member.commands",
-      "help": "Leave an org on this machine and remove its local replicas.",
+      "help": "Leave an org on this machine and permanently delete its files here.",
       "params": [
         {
           "opts": [

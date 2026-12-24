@@ -684,6 +684,8 @@ def test_org_leave_and_remove_pass_their_arguments_through(
     assert left.exit_code == 0, left.output
     assert json.loads(left.stdout)["phase"] == "complete"
     assert "on this machine" in left.stderr
+    assert "permanently deletes this organization's files on this device and cannot be undone" in left.stderr
+    assert "copy the files you need elsewhere first" in left.stderr
     assert "administrator" in left.stderr
     assert "After leaving, this device currently cannot rejoin this organization." in left.stderr
     assert "global propagation" not in left.stderr
