@@ -289,7 +289,7 @@ def test_mailbox_failure_cannot_mask_later_worker_failure(monkeypatch):
     ]
 
 
-def test_a_login_that_ended_is_reported_once_until_it_works_again(monkeypatch):
+def test_a_login_that_ended_is_reported_once_per_reason_until_it_works_again(monkeypatch):
     from mobe.identity import OrgRegistryNotLoggedIn, OrgRegistryUnavailable
 
     calls = []
@@ -302,6 +302,8 @@ def test_a_login_that_ended_is_reported_once_until_it_works_again(monkeypatch):
         calls.append("asked")
 
         def lookup():
+            if len(calls) < 6:
+                raise OrgRegistryNotLoggedIn("no-credential").at("token")
             if len(calls) < 12:
                 raise OrgRegistryNotLoggedIn("relogin-required").at("token")
             if len(calls) < 14:
@@ -313,9 +315,10 @@ def test_a_login_that_ended_is_reported_once_until_it_works_again(monkeypatch):
     events = _drive(monkeypatch, poll, cycles=60)
     assert calls.count("asked") > 7
     assert [(name, fields.get("reason"), fields.get("reloginRequired")) for name, fields in events if name != "worker_poll_skipped"] == [
+        ("worker_poll_failed", "no-credential", True),
         ("worker_poll_failed", "relogin-required", True),
         ("worker_poll_failed", "timeout", False),
         ("worker_poll_recovered", None, None),
     ]
-    assert events[1][1].get("reason") == "timeout", "no line between the first report and another failure"
+    assert [fields.get("reason") for _, fields in events[:3]] == ["no-credential", "relogin-required", "timeout"]
     assert len({fields["incident"] for _, fields in events}) == 1

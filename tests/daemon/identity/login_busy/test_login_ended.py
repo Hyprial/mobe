@@ -12,6 +12,7 @@ import pytest
 
 from mobe.core.app.application.onboarding.service import ServingOnboardingGateway
 from mobe.core.app.onboarding.operations import OperationService
+from mobe.core.domain.cells.kinds.user.onboarding.credentials.mailbox import auth
 from mobe.core.domain.cells.kinds.user.onboarding.credentials.oidc import OidcClient
 from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
 from mobe.identity import login_expired
@@ -73,6 +74,11 @@ def test_a_new_sign_in_ends_it_without_a_restart(tmp_path: Path, how: str) -> No
         new = make_registry_claim_port(home, issuer=issuer.url, generation=2)
         assert new.list_orgs(timeout=5) == ()
         assert not login_expired(home)
+        new._tokens._tokens.cache.clear()
+        issuer.answers = [ENDED[how][0]]
+        fail(lambda: new.list_orgs(timeout=5))
+        assert login_expired(home)
+        assert {known.generation for known in new._tokens._tokens.ended} == {2}, "an older login is forgotten"
 
 
 def test_a_refresh_cut_off_by_an_earlier_process_is_found_without_a_request(
@@ -82,7 +88,8 @@ def test_a_refresh_cut_off_by_an_earlier_process_is_found_without_a_request(
         home = issuer.home(tmp_path)
         issuer.answers = [(0, b"", {})]
         fail(lambda: make_registry_claim_port(home, issuer=issuer.url).list_orgs(timeout=5))
-        assert not login_expired(home), "the memory lives as long as a client of this home"
+        auth._homes.pop(home.absolute(), None)
+        assert not login_expired(home), "a new process has no memory of it"
         registry = make_registry_claim_port(home, issuer=issuer.url)
         assert fail(lambda: registry.list_orgs(timeout=5)).detail == "relogin-required"
         assert login_expired(home)

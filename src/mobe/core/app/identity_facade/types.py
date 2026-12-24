@@ -240,6 +240,7 @@ if TYPE_CHECKING:
     from mobe.core.domain.cells.kinds.user.onboarding.logout import (
         inspect_logout_artifacts as inspect_logout_artifacts, remove_logout_artifacts as remove_logout_artifacts,
     )
+    from mobe.core.domain.cells.kinds.user.onboarding.credentials.mailbox.auth import login_expired as login_expired
     from mobe.core.domain.cells.kinds.user.onboarding.credentials.credential_store import (
         CREDENTIAL_VERSION as CREDENTIAL_VERSION, LOGIN_FILENAME as LOGIN_FILENAME, SECRETS_DIRNAME as SECRETS_DIRNAME, IdentityCredential as IdentityCredential, credential_path as
         identity_credential_path, read_login_credential as read_identity_credential, read_login_generation as read_login_generation, write_login_credential as write_identity_credential, reserve_identity_generation as reserve_identity_generation,
@@ -451,7 +452,7 @@ __all__ = [
     'home_account_conflict_message', 'legacy_business_data_present', 'normalize_capabilities', 'normalize_harness_args', 'normalize_issuer', 'official_agent_uri', 'option_value', 'org_from_space_name', 'org_space_name', 'parse_bootstrap_yaml', 'parse_protected_directory_doc_id',
     'parse_protected_directory_node_id', 'parse_tool_declaration', 'preflight_codex_credential', 'prepare_legacy_claude_native_root',
     'protected_directory_author_allowed', 'protected_directory_doc_id', 'protected_directory_node_id', 'read_device_record', 'read_user_provider_value', 'read_home_binding', 'read_identity_admission', 'read_identity_credential',
-    'read_identity_snapshot', 'read_login_generation', 'read_onboarding_identity', 'read_onboarding_subject', 'read_machine_binding', 'read_settings_identity', 'read_settings_identity_metadata', 'read_settings_username', 'remove_logout_artifacts',
+    'login_expired', 'read_identity_snapshot', 'read_login_generation', 'read_onboarding_identity', 'read_onboarding_subject', 'read_machine_binding', 'read_settings_identity', 'read_settings_identity_metadata', 'read_settings_username', 'remove_logout_artifacts',
     'reserve_identity_generation', 'resolve_agent_runtime_context', 'capture_native_auth_launch', 'resolve_agent_secrets', 'resolve_agent_tool_profile', 'resolve_local_actor', 'resolve_node_user_id', 'role_grants_from_document', 'runtime_capabilities',
     'update_user_provider_field_if_digest',
     'secret_environment_name_is_allowed', 'secret_fingerprint', 'settings_path', 'shared_credential_status', 'snapshot_home_payload', 'validate_oidc_join', 'validate_shared_credential_binding',

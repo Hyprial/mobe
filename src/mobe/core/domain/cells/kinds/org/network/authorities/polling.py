@@ -1,7 +1,7 @@
 """Report one recovery per failed poll, scoped to a login, space and operation.
 
-A failure that needs a new sign-in is reported once and not again until the
-operation works or fails for another reason (#2671): no poll can change it, and
+A failure that needs a new sign-in is reported once per reason and not again
+until the operation works or fails for another reason (#2671): no poll can change it, and
 a new sign-in clears the history.
 """
 
@@ -126,7 +126,8 @@ class PollHistory:
         self, unresolved: dict[str, tuple[int, str]], operation: str, failure: dict[str, str], elapsed: int,
     ) -> None:
         relogin = failure["code"] == "NOT_LOGGED_IN"
-        if relogin and unresolved.get(operation, (0, ""))[1] == "relogin":
+        state = " ".join(("relogin", *failure.values())) if relogin else "failed"
+        if relogin and unresolved.get(operation, (0, ""))[1] == state:
             return
         if operation not in unresolved:
             self.serial += 1
@@ -137,7 +138,7 @@ class PollHistory:
             incident=incident, operation=operation, elapsedMs=elapsed,
             reloginRequired=relogin, **failure,
         )
-        unresolved[operation] = incident, "relogin" if relogin else "failed"
+        unresolved[operation] = incident, state
 
     def _report_outcome(self, event: str, operation: str, incident: int, outcome: str, elapsed: int) -> None:
         self.log("info", "org", event, incident=incident, operation=operation, outcome=outcome, elapsedMs=elapsed)
@@ -152,7 +153,7 @@ class PollHistory:
             if mailbox_operation and operation in {"mailbox", "invitation", "device-sync"} and operation != mailbox_operation:
                 continue
             outcome = self._outcomes.get(operation, "no-target")
-            if outcome == previous or (previous == "relogin" and outcome != "executed"):
+            if outcome == previous or (previous.startswith("relogin ") and outcome != "executed"):
                 continue
             if outcome == "executed":
                 del unresolved[operation]

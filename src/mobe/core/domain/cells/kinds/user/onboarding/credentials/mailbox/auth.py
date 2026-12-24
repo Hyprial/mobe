@@ -18,10 +18,11 @@ Decisions recorded here instead of inline:
   receiving the HTTP response; any logout or relogin mid-flight fails closed.
 * A login that ended for good is remembered per login generation (#2671): the
   service refused it, or an earlier refresh of it was sent and its outcome
-  never stored.  Later callers get the same refusal from memory, without a
-  request, a file read or a thread, until a new sign-in brings a new
-  generation.  ``login_expired`` reads only this memory and never the intent
-  file, which also exists while a normal refresh runs.  So it answers False
+  never stored.  After the usual session check later callers get the same
+  refusal from memory, without a request, a refresh or a thread, until a new
+  sign-in brings a new generation.  ``login_expired`` compares this memory with
+  the non-secret login generation and never reads the intent file, which also
+  exists while a normal refresh runs.  So it answers False
   until the first refresh after a start, and on a device that needs no
   access token.
 """
@@ -288,7 +289,10 @@ class MailboxAccessTokenProvider:
                 with self._tokens.guard:
                     self._tokens.cache.pop(session, None)
                     if flight.ended and isinstance(error, MailboxNotLoggedIn):
-                        self._tokens.ended[session] = error.detail
+                        ended = self._tokens.ended
+                        for old in [known for known in ended if known.generation < session.generation]:
+                            del ended[old]
+                        ended[session] = error.detail
             flight.future.set_exception(error)
         finally:
             with self._tokens.guard:
