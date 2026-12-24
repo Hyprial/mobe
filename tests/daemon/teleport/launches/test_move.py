@@ -71,7 +71,7 @@ def test_no_login_file_is_in_the_stream(new_move):
     move.fill("claude", "group/work")
     folder = move.folder("claude", "group/work")
     planted = []
-    for place in ("", "claude", "agent/deep/er", "sessions/2026"):
+    for place in ("", "claude", "agent/deep/er"):
         for name in LOGINS:
             planted.append(write(folder / place / name, f"login-{len(planted)}-marker".encode()))
     write(folder / "claude/ordinary.json", b"ordinary-marker")
@@ -82,6 +82,19 @@ def test_no_login_file_is_in_the_stream(new_move):
     assert b"-marker" not in stream.replace(b"ordinary-marker", b"")
     landed = tree(move.target)
     assert not [name for name in landed if name.rsplit("/", 1)[-1] in LOGINS]
+
+
+def test_files_that_only_look_like_logins_travel(new_move):
+    move = new_move()
+    files = move.fill("claude", "group/work")
+    folder = move.folder("claude", "group/work")
+    results = f"claude/projects/-elsewhere/{CURRENT}/tool-results"
+    kept = {f"{results}/{name}": f"result {name}".encode() for name in (*LOGINS, "auth.json.txt")}
+    kept |= {f"claude/skills/s/{name}": b"user file" for name in ("oauth.json", "my-auth.json")}
+    for name, data in kept.items():
+        write(folder / name, data)
+    move.run()
+    _assert_landed(move, "claude", "group/work", files | kept)
 
 
 @pytest.mark.parametrize("harness", HARNESSES)

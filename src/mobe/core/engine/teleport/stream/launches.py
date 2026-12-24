@@ -3,7 +3,9 @@
 #   with it.  The check runs before the stop (also for a dry run) and again
 #   around the export; a name that vanishes meanwhile was a temporary file.
 # - Login files stay behind: two machines using one login sign each other out.
-#   A name that contains one of ``LOGIN_FILES`` is a backup or temporary copy.
+#   A name that starts with one of ``LOGIN_FILES`` (with or without a leading
+#   dot) is a backup or temporary copy.  Conversation folders hold no logins,
+#   so a saved tool result with such a name travels.
 # - Links the programs make themselves stay behind: Codex links its executable
 #   under ``tmp/arg0*``, plugin downloads may hold links, and Claude points
 #   ``debug/latest`` at its newest log.  Any other link refuses the move.
@@ -48,11 +50,16 @@ _MODEL_SETTINGS = {
 }
 
 
+def _is_login(name):
+    return any(name.startswith((login, f".{login}")) for login in LOGIN_FILES)
+
+
 def _stays(path, inner):
     info = path.lstat()
     linked = stat.S_ISLNK(info.st_mode) or path_is_reparse(info)
     if not stat.S_ISDIR(info.st_mode) or linked:
-        if any(login in path.name for login in LOGIN_FILES) or (linked and inner.startswith(_PROGRAM_LINKS)):
+        login = _is_login(path.name) and not inner.startswith(_CONVERSATIONS)
+        if login or (linked and inner.startswith(_PROGRAM_LINKS)):
             return True
         if stat.S_ISSOCK(info.st_mode) or stat.S_ISFIFO(info.st_mode):
             return False
