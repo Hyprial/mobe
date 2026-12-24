@@ -11,53 +11,50 @@ Decision notes:
 - The routing rule is the one the headless hop uses.  This module asks
   ``explicit_handoff`` on the app's cell delivery port and never reads the cell
   actor or builds an envelope.
-- The next row is written first and the caller's row is settled second.  A stop
-  between the two leaves the caller's row pending, so the same call can be made
-  again; it finds the next row and only settles.  Nothing is kept in memory.
+- One inbox entry, ``hand_on``, closes the caller's row and stores the next one in
+  one transaction.  There is no state in between, so nothing has to be finished
+  later and nothing is kept in memory.  Of two calls at once one writes.
+- A repeat never writes and is never routed again.  When the caller's row is
+  closed or gone, the stored next row alone answers.  It must be this node's own
+  by id, key and origin stamp, still have its body, and name the caller as the
+  member that handed it on.  Same content is a success, other content is refused.
+  Once the body was dropped nobody is answered.
+- If the inbox's own answer is lost after it wrote, the same call can be repeated
+  and reads the result.
+- The cell is asked for the entry and the route before the transaction.  If the
+  cell changes in between, the hop is the one the old cell allowed, as if the call
+  had come a moment earlier.  That is safe because the caller did hold the row
+  when it was asked, the inbox still requires that row to be open, and the new
+  entry finds it closed and gets the normal refusal.  The next member can be one
+  that has just left the cell; the read gate then shows it nothing.
 - The next row's id is derived from the caller's row id, so one row has at most
-  one successor.  A repeated call answers from the stored successor and is never
-  routed again, even after the cell changed.
-- Once the stored successor is known to be this node's own, the caller's row is
-  settled before label and text are compared: the work has moved, whatever the
-  repeat says.  Its id, key and origin stamp decide that, because they survive
-  the body clean-up and the payload does not.  Other content is then refused.
-- Success is only answered with the caller's row closed.  An open row is refused
-  with ``source_not_settled`` and the same call can be made again.
-- One transaction for both writes needs a new inbox entry.  The one existing
-  entry that stores a message and settles another is a reply's submit, and that
-  would record an answer to the sender.
-- Both writes use entries that already own them: ``_local_delivery.deliver``,
-  the way group rows are written, and ``acknowledge_message``.  This module adds
-  no raw inbox write.
+  one successor.  An id that was used before in any way is refused.
 - Who holds the work is read from the inbox.  A row that was handed on belongs to
   the member it is addressed to.  Any other row belongs to the cell's entry, at
   the entry's own address or at the agent's, where sends and group rows are
   stored.  Every other case gets one refusal that does not say which check
-  failed.  The row is settled at the address it is stored under, by the daemon
-  itself, after the caller passed these checks.
+  failed.
 - The agent's own address can stand for a member named by that address or by the
   agent's name.  Both names are offered and the cell's member list decides.
 - A handed row is recognised by its derived id, its key and this node's own
   origin stamp together, so a payload field alone never makes a caller holder.
 - The next member must have a running terminal row.  A headless non-entry member
   is not dispatched from its own address, so its row would wait for ever.  Its
-  address must also be claimed now, because the inbox answers an unclaimed one
-  with a failure notice to the original sender.  A dormant member is therefore
-  refused.  A member that stops after this check and before the write can still
-  cause that notice; the caller keeps its row.
+  address must also be claimed; the inbox entry checks that and refuses without a
+  notice to the original sender.  A dormant member is therefore refused.
 - Work whose id has the workflow prefix is refused.  The headless path settles
   workflow work before any hop.  The prefix is wider than the workflow store's
   own record, which errs on the side of refusing.
 - The successor keeps the sender, conversation, intent, deadline and envelope of
-  the caller's row, as the headless hop does, and the fields that tie a group
-  row to its group message.
+  the caller's row, as the headless hop does.  In a group conversation it also
+  keeps the fields that tie a row to its group message.
 """
 
 from __future__ import annotations
 
 import json
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
@@ -66,6 +63,7 @@ from mobe.core.domain.messaging.interface import InboxMessage, summary_from_text
 from mobe.kernel import (
     DaemonRequestError,
     ipc_errors,
+    is_group_id_segment,
     member_actor_parts,
     member_actor_uri,
     parse_agent_uri,
@@ -82,13 +80,10 @@ ALREADY_HANDED_OFF = "already_handed_off"
 NEXT_MEMBER_UNAVAILABLE = "next_member_unavailable"
 WORKFLOW_WORK = "workflow_work"
 INVALID_REQUEST = "invalid_request"
-SOURCE_NOT_SETTLED = "source_not_settled"
 
 _WORKFLOW_ID_PREFIX = "workflow-"
 _KEY_PREFIX = "cell-handoff:"
-_ALREADY_SETTLED = "MESSAGE_ALREADY_SETTLED"
-_GROUP_FIELD = "groupMessageId"
-_GROUP_FIELDS = (_GROUP_FIELD, "mentions", "replyTo")
+_GROUP_FIELDS = ("groupMessageId", "mentions", "replyTo")
 _ACTION_REASONS = {
     "done": NO_NEXT_MEMBER,
     "pending": CELL_NOT_READY,
@@ -173,8 +168,8 @@ def member_ref(app: Any, actor: str) -> CellMemberRef | None:
     """Resolve an authenticated address to its agent and its member names.
 
     The agent's own member is named by the agent URI or by the agent's name;
-    every other member by the token in ``name@member``.  The address is minted again and compared, so only
-    a spelling the daemon itself produces is accepted.
+    every other member by the token in ``name@member``.  The address is minted
+    again and compared, so only a spelling the daemon itself produces is accepted.
     """
 
     address = parse_agent_uri(actor)
@@ -232,7 +227,7 @@ def _successor(
     origin = stored.get("origin")
     if isinstance(origin, dict) and origin:
         body["origin"] = origin
-    if _GROUP_FIELD in stored:
+    if is_group_id_segment(source.conversation_id):
         body.update({key: stored[key] for key in _GROUP_FIELDS if key in stored})
     body[HANDOFF_FIELD] = {
         "sourceMessageId": record.source_message_id,
@@ -253,23 +248,7 @@ def _successor(
     )
 
 
-def _settle(app: Any, source: InboxMessage) -> bool:
-    """Close ``source`` at its own address; whether another call had closed it."""
-
-    answer = app.acknowledge_message(
-        "message.ack",
-        {"from": source.recipient, "messageId": source.message_id},
-        "daemon",
-    )
-    if not answer.get("ok") and _is_pending(app, source):
-        raise _refuse(
-            SOURCE_NOT_SETTLED,
-            "the next member has the work but this message is still open; repeat the call",
-        )
-    return answer.get("code") == _ALREADY_SETTLED
-
-
-def _is_pending(app: Any, source: InboxMessage) -> bool:
+def _is_open(app: Any, source: InboxMessage) -> bool:
     return any(
         row.message_id == source.message_id
         for row in app._inbox.pending_messages(source.recipient)
@@ -277,47 +256,38 @@ def _is_pending(app: Any, source: InboxMessage) -> bool:
 
 
 def _answer(
-    successor: InboxMessage | None,
-    message_id: str,
-    *,
-    node_id: str,
-    label: str,
-    text: str,
-    duplicate: bool,
+    message_id: str, recipient: str, hop_index: int, *, duplicate: bool
 ) -> dict[str, Any]:
-    record = handoff_of(successor, node_id) if successor is not None else None
-    if (
-        successor is None
-        or record is None
-        or record.label != label
-        or _body(successor).get("message") != text
-    ):
-        raise _refuse(
-            ALREADY_HANDED_OFF, "this message was already handed on with other content"
-        )
     return {
         "ok": True,
         "messageId": message_id,
-        "handoffId": successor.message_id,
-        "to": successor.recipient,
-        "hop": record.hop_index,
+        "handoffId": handoff_message_id(message_id),
+        "to": recipient,
+        "hop": hop_index,
         "duplicate": duplicate,
     }
 
 
-def _handed_on_by(
-    successor: InboxMessage,
-    source: InboxMessage | None,
-    caller: str,
-    node_id: str,
-    is_entry: Callable[[], bool],
-) -> bool:
-    """Whether ``caller`` is the member that made ``successor``."""
+def _earlier_answer(
+    app: Any, message_id: str, *, caller: str, label: str, text: str
+) -> dict[str, Any]:
+    """Answer a call for a closed row from the stored next row; writes nothing."""
 
-    record = handoff_of(successor, node_id)
-    if record is not None:
-        return record.holder == caller
-    return source is not None and (source.recipient == caller or is_entry())
+    stored = app._inbox.harness_failure_original(handoff_message_id(message_id))
+    record = handoff_of(stored, app.node_id) if stored is not None else None
+    if record is None or record.holder != caller:
+        raise _not_holder()
+    if record.label != label or _body(stored).get("message") != text:
+        raise _refuse(
+            ALREADY_HANDED_OFF, "this message was already handed on with other content"
+        )
+    return _answer(message_id, stored.recipient, record.hop_index, duplicate=True)
+
+
+def _not_holder() -> DaemonRequestError:
+    return _refuse(
+        NOT_CURRENT_HOP, "the caller does not hold this message as the cell's current member"
+    )
 
 
 def hand_off_cell_work(
@@ -335,49 +305,25 @@ def hand_off_cell_work(
     message_id = _text(params, "messageId")
     label = _text(params, "label")
     text = _text(params, "message")
-    not_holder = _refuse(
-        NOT_CURRENT_HOP, "the caller does not hold this message as the cell's current member"
-    )
+    source = app._inbox.harness_failure_original(message_id)
+    if source is None or not _is_open(app, source):
+        return _earlier_answer(app, message_id, caller=caller, label=label, text=text)
     decide = getattr(app._cell_delivery, "explicit_handoff", None)
     if not callable(decide):
         raise _refuse(CELL_NOT_READY, "the cell is not ready to route work")
     ref = member_ref(app, caller)
     if ref is None:
-        raise not_holder
+        raise _not_holder()
     agent_address = str(ref.agent.uri)
-    source = app._inbox.harness_failure_original(message_id)
-    held = handoff_of(source, app.node_id) if source is not None else None
-    if source is not None and source.recipient != caller:
-        if held is not None or source.recipient != agent_address:
-            raise not_holder
-
-    def route(hop_index: int) -> Any:
-        return decide(agent_address, members=ref.names, label=label, hop_index=hop_index)
-
-    next_id = handoff_message_id(message_id)
-    successor = app._inbox.harness_failure_original(next_id)
-    if successor is not None:
-        if not _written_here(successor, message_id, app.node_id) or not _handed_on_by(
-            successor,
-            source,
-            caller,
-            app.node_id,
-            lambda: route(0).action in {"hop", "done"},
-        ):
-            raise not_holder
-        if source is not None:
-            _settle(app, source)
-        return _answer(
-            successor,
-            message_id,
-            node_id=app.node_id,
-            label=label,
-            text=text,
-            duplicate=True,
-        )
-    if source is None or not _is_pending(app, source):
-        raise not_holder
-    chosen = route(held.hop_index if held is not None else 0)
+    held = handoff_of(source, app.node_id)
+    if source.recipient != caller and (held is not None or source.recipient != agent_address):
+        raise _not_holder()
+    chosen = decide(
+        agent_address,
+        members=ref.names,
+        label=label,
+        hop_index=held.hop_index if held is not None else 0,
+    )
     if chosen.action != "hop" or chosen.member is None:
         reason = _ACTION_REASONS.get(chosen.action, CELL_NOT_READY)
         raise _refuse(reason, f"the cell cannot route this handoff: {reason}")
@@ -391,34 +337,26 @@ def hand_off_cell_work(
         recipient = _member_address(app, ref.agent, chosen.member)
     except ValueError:
         raise unavailable from None
-    if (
-        app._local_delivery is None
-        or recipient not in app._interactive_member_actors()
-        or app._local_recipient_claimed(recipient) is not True
-    ):
+    if recipient not in app._interactive_member_actors():
         raise unavailable
-    if not app._local_delivery.deliver(
+    result = app._inbox.hand_on(
+        source,
         _successor(
             app,
             source,
             recipient=recipient,
             text=text,
             record=CellHandoff(message_id, root, chosen.hop_index, label, caller),
-        )
-    ):
-        raise unavailable
-    stored = app._inbox.harness_failure_original(next_id)
-    if stored is not None and not _written_here(stored, message_id, app.node_id):
-        raise not_holder
-    settled_before = _settle(app, source)
-    return _answer(
-        stored,
-        message_id,
-        node_id=app.node_id,
-        label=label,
-        text=text,
-        duplicate=settled_before,
+        ),
     )
+    if result.accepted:
+        app._queue_agent_activity(caller)
+        return _answer(message_id, recipient, chosen.hop_index, duplicate=False)
+    if result.duplicate:
+        raise _not_holder()
+    if result.code == ipc_errors.MESSAGE_ACK_UNAVAILABLE:
+        return _earlier_answer(app, message_id, caller=caller, label=label, text=text)
+    raise unavailable
 
 
 __all__ = [

@@ -1,6 +1,7 @@
 from __future__ import annotations
 import hashlib
 import json
+import sqlite3
 from uuid import NAMESPACE_URL, uuid5
 from mobe.kernel import ipc_errors, parse_user_uri, summary_from_text
 from mobe.core.domain.messaging.inbox.correlation import matches_original_send
@@ -50,14 +51,7 @@ class InboxServiceReceiveMixin:
             return self._reject_bare_sender(message, now)
         claim = self._recipient_claim(message)
         with self._db:
-            self._db.execute("DELETE FROM dedup WHERE expires_at_ms <= ?", (now,))
-            keys = [f"msgid:{message.message_id}"]
-            if message.idempotency_key:
-                keys.append(f"idempotency:{message.idempotency_key}")
-            placeholders = ",".join("?" for _ in keys)
-            duplicate = self._db.execute(
-                f"SELECT 1 FROM dedup WHERE dedup_key IN ({placeholders}) LIMIT 1", keys
-            ).fetchone()
+            keys, duplicate = self._live_dedup_locked(message, now)
             if message.direct_user or require_original:
                 original = self._db.execute(
                     "SELECT * FROM inbox WHERE message_id = ?", (message.message_id,),
@@ -125,85 +119,117 @@ class InboxServiceReceiveMixin:
             if claim is None or self._retry_discarded(message) is not None:
                 return ReceiveResult(message.message_id, False, False, code=ipc_errors.TARGET_UNRESOLVED)
             if claim:
-                pending = self._db.execute(
-                    """SELECT COUNT(*) FROM inbox
-                       WHERE consumed = 0
-                         AND NOT EXISTS (
-                             SELECT 1 FROM harness_failure_settlements
-                              WHERE harness_failure_settlements.message_id = inbox.message_id
-                                AND harness_failure_settlements.terminal = 1
-                         )"""
-                ).fetchone()[0]
-                if int(pending) >= self.max_inbox_items:
-                    return ReceiveResult(
-                        message.message_id,
-                        accepted=False,
-                        acknowledged=False,
-                        code="DELIVERY_REJECTED",
-                    )
-                # An acknowledged item may reuse its msgid after the tombstone window.
-                # A completed transient-failure cycle keeps its append-only attempt
-                # evidence, but its budget must not leak into this new logical use.
-                self._db.execute(
-                    """DELETE FROM harness_failure_settlements
-                       WHERE message_id = ? AND terminal = 0
-                         AND EXISTS (
-                             SELECT 1 FROM inbox
-                              WHERE inbox.message_id = ? AND inbox.consumed = 1
-                         )""",
-                    (message.message_id, message.message_id),
-                )
-                self._db.execute(
-                    "DELETE FROM inbox WHERE message_id = ? AND consumed = 1",
-                    (message.message_id,),
-                )
-                self._db.execute(
-                    f"""INSERT INTO inbox (
-                           message_id, conversation_id, sender, recipient, payload, intent,
-                           lifecycle, idempotency_key, created_at_ms, received_at_ms,
-                           message_expires_at_ms, expires_at_ms, origin_node, summary,
-                           arrival_ordinal, {ENVELOPE_COLUMN_LIST}
-                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                                 {ENVELOPE_PLACEHOLDERS})""",
-                    (
-                        message.message_id,
-                        message.conversation_id,
-                        message.sender,
-                        message.recipient,
-                        message.payload,
-                        message.intent,
-                        message.lifecycle.value,
-                        message.idempotency_key,
-                        message.created_at_ms,
-                        now,
-                        message.expires_at_ms,
-                        # Ordinary TTLs count from this node's receive clock.  An
-                        # explicit producer deadline is kept exactly, including
-                        # when it is later than the ordinary hold window.
-                        (
-                            message.expires_at_ms
-                            if message.expires_at_ms is not None
-                            else now + self.durable_ttl_ms
-                        ),
-                        message.origin_node,
-                        message.summary,
-                        self._next_arrival_ordinal(),
-                        *envelope_values(message),
-                    ),
-                )
-                for key in keys:
-                    self._db.execute(
-                        "INSERT INTO dedup(dedup_key, message_id, expires_at_ms) VALUES (?, ?, ?)",
-                        (key, message.message_id, now + self.dedup_window_ms),
-                    )
-                self._record_terminal(
-                    message,
-                    state=TerminalState.FETCHED,
-                    reason=HoldReason.ACK_RECEIVED,
-                    now_ms=now,
-                )
+                refusal = self._insert_received_locked(message, keys, now)
+                if refusal is not None:
+                    return refusal
         if not claim:
             return self._unclaimed_recipient_refusal(message, now)
+        return self._received(message)
+
+    def _live_dedup_locked(
+        self, message: InboxMessage, now: int
+    ) -> tuple[list[str], sqlite3.Row | None]:
+        """Drop expired records; the message's keys and any live record of them."""
+
+        self._db.execute("DELETE FROM dedup WHERE expires_at_ms <= ?", (now,))
+        keys = [f"msgid:{message.message_id}"]
+        if message.idempotency_key:
+            keys.append(f"idempotency:{message.idempotency_key}")
+        placeholders = ",".join("?" for _ in keys)
+        duplicate = self._db.execute(
+            f"SELECT 1 FROM dedup WHERE dedup_key IN ({placeholders}) LIMIT 1", keys
+        ).fetchone()
+        return keys, duplicate
+
+    def _insert_received_locked(
+        self, message: InboxMessage, keys: list[str], now: int
+    ) -> ReceiveResult | None:
+        """Store one admitted row and its records in the caller's transaction.
+
+        Returns the refusal when the inbox is full, None once the row is stored.
+        An acknowledged item may reuse its msgid after the tombstone window.  A
+        completed transient-failure cycle keeps its append-only attempt evidence,
+        but its budget must not leak into this new logical use.  Ordinary TTLs
+        count from this node's receive clock.  An explicit producer deadline is
+        kept exactly, including when it is later than the ordinary hold window.
+        """
+
+        pending = self._db.execute(
+            """SELECT COUNT(*) FROM inbox
+               WHERE consumed = 0
+                 AND NOT EXISTS (
+                     SELECT 1 FROM harness_failure_settlements
+                      WHERE harness_failure_settlements.message_id = inbox.message_id
+                        AND harness_failure_settlements.terminal = 1
+                 )"""
+        ).fetchone()[0]
+        if int(pending) >= self.max_inbox_items:
+            return ReceiveResult(
+                message.message_id,
+                accepted=False,
+                acknowledged=False,
+                code="DELIVERY_REJECTED",
+            )
+        self._db.execute(
+            """DELETE FROM harness_failure_settlements
+               WHERE message_id = ? AND terminal = 0
+                 AND EXISTS (
+                     SELECT 1 FROM inbox
+                      WHERE inbox.message_id = ? AND inbox.consumed = 1
+                 )""",
+            (message.message_id, message.message_id),
+        )
+        self._db.execute(
+            "DELETE FROM inbox WHERE message_id = ? AND consumed = 1",
+            (message.message_id,),
+        )
+        self._db.execute(
+            f"""INSERT INTO inbox (
+                   message_id, conversation_id, sender, recipient, payload, intent,
+                   lifecycle, idempotency_key, created_at_ms, received_at_ms,
+                   message_expires_at_ms, expires_at_ms, origin_node, summary,
+                   arrival_ordinal, {ENVELOPE_COLUMN_LIST}
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                         {ENVELOPE_PLACEHOLDERS})""",
+            (
+                message.message_id,
+                message.conversation_id,
+                message.sender,
+                message.recipient,
+                message.payload,
+                message.intent,
+                message.lifecycle.value,
+                message.idempotency_key,
+                message.created_at_ms,
+                now,
+                message.expires_at_ms,
+                (
+                    message.expires_at_ms
+                    if message.expires_at_ms is not None
+                    else now + self.durable_ttl_ms
+                ),
+                message.origin_node,
+                message.summary,
+                self._next_arrival_ordinal(),
+                *envelope_values(message),
+            ),
+        )
+        for key in keys:
+            self._db.execute(
+                "INSERT INTO dedup(dedup_key, message_id, expires_at_ms) VALUES (?, ?, ?)",
+                (key, message.message_id, now + self.dedup_window_ms),
+            )
+        self._record_terminal(
+            message,
+            state=TerminalState.FETCHED,
+            reason=HoldReason.ACK_RECEIVED,
+            now_ms=now,
+        )
+        return None
+
+    def _received(self, message: InboxMessage) -> ReceiveResult:
+        """Announce one stored row after its transaction committed."""
+
         self._history_committed(message)
         wake = message.intent in {"request", "reply"}
         if wake and parse_user_uri(message.recipient) is not None:

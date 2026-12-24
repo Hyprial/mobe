@@ -11,8 +11,6 @@ Decision notes:
   stored handoff and answers ``duplicate: true``.
 - ``HandoffPort`` stays here and is not part of ``MessagePort``, because every
   member of that port must exist on the application.
-- ``source_not_settled`` means the next member has the work and the caller's own
-  row is still open; the same request again settles it.
 """
 
 from __future__ import annotations
@@ -35,7 +33,6 @@ HANDOFF_REFUSALS = (
     "already_handed_off",
     "next_member_unavailable",
     "workflow_work",
-    "source_not_settled",
 )
 
 _ID = {"type": "string", "minLength": 1}

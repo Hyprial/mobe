@@ -56,6 +56,13 @@ class AcknowledgeMessageCommand:
 
 
 @dataclass(frozen=True, slots=True)
+class HandOnMessageCommand:
+    correlation_id: str
+    source: InboxMessage
+    successor: InboxMessage
+
+
+@dataclass(frozen=True, slots=True)
 class RetryDueCommand:
     correlation_id: str
     generation: int
@@ -362,6 +369,7 @@ InboxCommand: TypeAlias = (
     | SubmitMessageCommand
     | ReceiveMessageCommand
     | AcknowledgeMessageCommand
+    | HandOnMessageCommand
     | RetryDueCommand
     | WakeOutboxRecipientCommand
     | PruneInboxCommand
