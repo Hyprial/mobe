@@ -4,8 +4,8 @@
 //
 // old answers version 3 as the released sidecar does. saved sees every reply and may cut
 // the connection before it arrives. route may send a dial to another device. dials holds
-// every attempt in order. MOBE_ADDRESS_NOTICE is on for the whole package; the last
-// test in invite_test.go turns it off.
+// every attempt in order. MOBE_ADDRESS_NOTICE is on for the whole package; tests
+// whose names start with TestTheSwitchOff turn it off.
 package addresstest
 
 import (
@@ -401,4 +401,18 @@ func (n *mesh) invite(manager *device, operation string) json.RawMessage {
 		n.t.Fatal(err)
 	}
 	return out.Invite
+}
+
+func (n *mesh) read(invite json.RawMessage) membership.InviteV3 {
+	n.t.Helper()
+	var out membership.InviteV3
+	if err := json.Unmarshal(invite, &out); err != nil {
+		n.t.Fatal(err)
+	}
+	return out
+}
+
+func (n *mesh) redeem(d *device, invite json.RawMessage) error {
+	_, err := n.call(d, "invite-redeem", map[string]any{"operationId": "redeem-" + d.id, "invite": invite})
+	return err
 }

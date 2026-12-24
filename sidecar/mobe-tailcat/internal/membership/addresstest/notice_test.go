@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
 )
@@ -117,9 +118,6 @@ func TestAReturnToTheRecordedAddressIsAChange(t *testing.T) {
 	if got := n.toward(b, a, since); got[0].address != recorded || !got[0].reached {
 		t.Fatal("b still tries the address in between first")
 	}
-	if strings.Contains(string(n.invite(a, "back")), "addressChanged") {
-		t.Fatal("an invitation is marked although the recorded address is right")
-	}
 }
 
 func TestAMemberAwayDuringTwoMovesLearnsTheLastAddress(t *testing.T) {
@@ -191,4 +189,45 @@ func TestSeveralManagingDevices(t *testing.T) {
 		_ = n.fetch(c)
 		return slices.ContainsFunc(n.toward(c, b, since), func(x attempt) bool { return x.address == b.address && x.op == "roster-fetch" })
 	})
+}
+
+func TestAManagingDeviceThatMovedMayRecordItsEarlierAddress(t *testing.T) {
+	t.Parallel()
+	n := newMesh(t)
+	a, b, c := n.device("a"), n.device("b"), n.device("c")
+	all := []*device{a, b, c}
+	roster := membership.Roster{TailnetID: org, Authority: a.pin(), Revision: 2, LeaseSeconds: 300}
+	for _, d := range all {
+		row := d.member()
+		row.Revision = 2
+		for _, server := range all {
+			row.ClientPublicByServer[server.serverPublic()] = d.keyTo(server)
+		}
+		roster.Members = append(roster.Members, row)
+	}
+	for _, d := range []*device{b, c} {
+		n.open(d)
+		n.join(d, a.pin())
+		if err := d.m.ApplyRoster(roster, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		n.must(d, "authority-set", membership.AuthoritySetParams{TailnetID: org, DeviceIDs: []string{"a", "b"}})
+	}
+	earlier := b.address
+	n.down(b)
+	n.set(func() { b.address = b.at(2) })
+	n.open(b)
+	roster.Revision, roster.Members = 3, slices.Clone(roster.Members)
+	roster.Members[1].Address, roster.Members[1].Revision = b.address, 3
+	for _, d := range []*device{b, c} {
+		if err := d.m.ApplyRoster(roster, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := n.fetch(c); err != nil {
+		t.Fatal(err)
+	}
+	if n.recorded(b) != earlier || n.recorded(c) != b.address {
+		t.Fatal("a recorded address was taken from the answer")
+	}
 }

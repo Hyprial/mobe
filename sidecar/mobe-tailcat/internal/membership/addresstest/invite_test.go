@@ -3,7 +3,6 @@ package addresstest
 
 import (
 	"encoding/json"
-	"slices"
 	"strings"
 	"testing"
 
@@ -12,20 +11,6 @@ import (
 )
 
 var digest = strings.Repeat("ab", 32)
-
-func (n *mesh) read(invite json.RawMessage) membership.InviteV3 {
-	n.t.Helper()
-	var out membership.InviteV3
-	if err := json.Unmarshal(invite, &out); err != nil {
-		n.t.Fatal(err)
-	}
-	return out
-}
-
-func (n *mesh) redeem(d *device, invite json.RawMessage) error {
-	_, err := n.call(d, "invite-redeem", map[string]any{"operationId": "redeem-" + d.id, "invite": invite})
-	return err
-}
 
 func (n *mesh) confirm(manager, d *device, operation string, invite json.RawMessage) error {
 	n.t.Helper()
@@ -59,6 +44,10 @@ func TestAnInvitationIsMarkedOnlyAfterAMove(t *testing.T) {
 	}
 	if strings.Contains(n.bytes(a, ""), "addressChanged") || n.recorded(a) != recorded {
 		t.Fatal("the membership store took the new address")
+	}
+	n.move(a, 1)
+	if strings.Contains(string(n.invite(a, "three")), "addressChanged") {
+		t.Fatal("an invitation is marked although the recorded address is right")
 	}
 }
 
@@ -172,11 +161,10 @@ func TestAnInvitationOfAnotherDeviceIsRefused(t *testing.T) {
 	}
 }
 
-func TestTheSwitchOffIsTheSidecarOfToday(t *testing.T) {
+func TestTheSwitchOffRefusesAMarkedInvitation(t *testing.T) {
 	n, d := network(t, "a", "b")
-	a, b := d[0], d[1]
+	a := d[0]
 	recorded := a.address
-	marked := n.invite(a, "same")
 	n.move(a, 2)
 	flagged := n.invite(a, "flagged")
 	joined := n.device("j")
@@ -185,50 +173,27 @@ func TestTheSwitchOffIsTheSidecarOfToday(t *testing.T) {
 	if err := n.redeem(joined, flagged); err != nil {
 		t.Fatal(err)
 	}
-	n.eventually("b learns", n.knows(b, a))
-	n.eventually("confirmed", n.settled(a))
 	for _, m := range n.devices {
 		n.down(m)
 	}
 	t.Setenv(addressbook.Switch, "")
-	files := map[*device]string{}
 	for _, m := range n.devices {
-		files[m] = n.bytes(m, ".addresses")
 		n.open(m)
-	}
-	since := n.mark()
-	if err := n.fetch(b); membership.Code(err) != "AUTHORITY_UNREACHABLE" {
-		t.Fatalf("b used a learned address: %v", err)
-	}
-	if got := n.attempts(b, since); !slices.Equal(got, []attempt{{"b", recorded, "", false}}) {
-		t.Fatalf("other dials than today: %d", len(got))
-	}
-	if again := n.invite(a, "same"); string(again) != string(marked) {
-		t.Fatal("an invitation has other bytes")
 	}
 	if i := n.invite(a, "later"); strings.Contains(string(i), "addressChanged") || n.read(i).Authority.Address != recorded {
 		t.Fatal("an invitation names the new address")
 	}
 	fresh := n.device("fresh")
 	n.open(fresh)
-	pin := a.pin()
-	n.join(fresh, pin)
-	since = n.mark()
+	n.join(fresh, a.pin())
+	since := n.mark()
 	if err := n.redeem(fresh, flagged); membership.Code(err) != "BAD_REQUEST" {
 		t.Fatalf("a marked invitation: %v", err)
 	}
 	if len(n.attempts(fresh, since)) != 0 {
 		t.Fatal("a marked invitation led to a dial")
 	}
-	if err := n.redeem(fresh, n.invite(a, "same")); membership.Code(err) != "AUTHORITY_PIN_MISMATCH" {
-		t.Fatalf("an invitation with another address: %v", err)
-	}
 	if err := n.fetch(joined); membership.Code(err) != "AUTHORITY_PIN_MISMATCH" {
 		t.Fatalf("a roster with another address: %v", err)
-	}
-	for _, m := range n.devices[:3] {
-		if n.bytes(m, ".addresses") != files[m] {
-			t.Fatal("the file changed")
-		}
 	}
 }

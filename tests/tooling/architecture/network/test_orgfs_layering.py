@@ -196,6 +196,8 @@ def test_a_similar_action_is_still_refused(tree, op):
     assert f' {op} request ' in check(root, base, 1)
 
 ROSTER_DIAL = 'package p\nfunc (h rosterHost) Dial(ctx C) { return h.dial(ctx, Authority{a, b}) }\n'
+OPEN_DIAL = 'package p\nfunc (m *Manager) openAddresses(dial D) { if m.addresses != nil && dial != nil { m.x = func() C { return dial(ctx, a) } } }\n'
+TRY_DIAL = 'package p\nfunc (b *Book) Try(dial D) { for { dial(attempt, address) } }\n'
 
 @pytest.mark.parametrize('name,code,allowed', [
     ('validation', ROSTER_DIAL, True),
@@ -204,8 +206,21 @@ ROSTER_DIAL = 'package p\nfunc (h rosterHost) Dial(ctx C) { return h.dial(ctx, A
     ('validation', ROSTER_DIAL.replace(' Dial(', ' Other('), False),
     ('validation', ROSTER_DIAL.replace('Authority{a, b}', 'pin'), False),
     ('validation', ROSTER_DIAL.replace('return h.dial(ctx, Authority{a, b})', 'for { h.dial(ctx, Authority{a, b}) }'), False),
+    ('validation', ROSTER_DIAL.replace('return', 'h.dial(ctx, Authority{a, b}); return'), False),
+    ('runtime', OPEN_DIAL, True),
+    ('validation', OPEN_DIAL, False),
+    ('runtime', OPEN_DIAL.replace(' && dial != nil', ''), False),
+    ('runtime', OPEN_DIAL.replace('openAddresses', 'other'), False),
+    ('runtime', OPEN_DIAL.replace('dial(ctx, a)', 'dial(ctx, b)'), False),
+    ('runtime', OPEN_DIAL.replace('return dial(ctx, a)', 'dial(ctx, a); return dial(ctx, a)'), False),
+    ('addressbook/book', TRY_DIAL, True),
+    ('addressbook/notice', TRY_DIAL, False),
+    ('addressbook/book', TRY_DIAL.replace('Try', 'other'), False),
+    ('addressbook/book', TRY_DIAL.replace('attempt, address', 'ctx, recorded'), False),
+    ('addressbook/book', TRY_DIAL.replace('for { dial(attempt, address) }', 'dial(attempt, address)'), False),
+    ('addressbook/book', TRY_DIAL.replace('for {', 'for { dial(attempt, address);'), False),
 ])
-def test_only_the_roster_exchange_dials_there(tree, name, code, allowed):
+def test_only_the_registered_places_dial(tree, name, code, allowed):
     root, _ = tree
     file = root / f'sidecar/mobe-tailcat/internal/membership/{name}.go'
     file.parent.mkdir(exist_ok=True)
