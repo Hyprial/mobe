@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from mobe.core.edge.adapters.harness.claude import terminal as claude_terminal
 from mobe.kernel import child_state_environment
 from tests.daemon.harnesses.interactive.claude_connector.test_launch import prepare
 
@@ -223,15 +224,92 @@ def test_an_unreadable_config_is_left_alone(tmp_path, member, content):
     assert not list((tmp_path / "state").iterdir())
 
 
-@pytest.mark.parametrize("content", ["[]", '{"projects":[]}', "not json"])
+@pytest.mark.parametrize("content", ["[]", '{"projects":[]}', "not json", "folder", "link"])
 def test_an_unreadable_config_does_not_stop_a_member_that_asks(tmp_path, own, content):
     path = own["config_dir"] / ".claude.json"
-    path.write_text(content)
+    damage(path, content)
     launch = prepare(tmp_path, permissions="ask", **own)
     assert launch.argv == expected_argv(launch, tmp_path)
     assert launch.trust_question_expected is None
     assert [item.name for item in own["config_dir"].iterdir()] == [".claude.json"]
-    assert path.read_text() == content
+    assert content in ("folder", "link") or path.read_text() == content
+
+
+DAMAGED = ["[]", '{"projects":[]}', "not json", b"\xff", "folder", "link"]
+
+
+def damage(path, content):
+    path.unlink(missing_ok=True)
+    if content == "folder":
+        path.mkdir()
+    elif content == "link":
+        path.symlink_to(path.parent / "elsewhere")
+    else:
+        path.write_bytes(content if isinstance(content, bytes) else content.encode())
+
+
+@pytest.mark.parametrize("content", [*DAMAGED, "own-entry"])
+def test_a_trust_mobe_gave_and_cannot_take_back_stops_the_launch(tmp_path, member, content):
+    prepare(tmp_path, permissions="no-ask-any", **member)
+    path, key = member["config_dir"] / ".claude.json", member["cwd"].resolve().as_posix()
+    damage(path, json.dumps({"projects": {key: None}}) if content == "own-entry" else content)
+    before = len(list((tmp_path / "state").iterdir()))
+    with pytest.raises(ValueError, match=r"cannot take that back.*\.claude\.json.*valid JSON"):
+        prepare(tmp_path, permissions="ask", **member)
+    assert len(list((tmp_path / "state").iterdir())) == before
+    assert key in json.loads((member["config_dir"] / "mobe-folder-trust.json").read_bytes())
+
+
+def test_a_damaged_entry_of_another_folder_does_not_keep_the_trust(tmp_path, member):
+    prepare(tmp_path, permissions="no-ask-any", **member)
+    path = member["config_dir"] / ".claude.json"
+    state = json.loads(path.read_bytes())
+    path.write_text(json.dumps({**state, "projects": {**state["projects"], "_": None}}))
+    assert prepare(tmp_path, permissions="ask", **member).trust_question_expected is True
+    left = json.loads(path.read_bytes())["projects"]
+    assert left == {"_": None, member["cwd"].resolve().as_posix(): {}}
+
+
+def test_a_trust_that_cannot_be_written_away_stops_the_launch(tmp_path, member, monkeypatch):
+    prepare(tmp_path, permissions="no-ask-any", **member)
+    config, write = member["config_dir"].resolve(), claude_terminal.write_private_file_atomic
+
+    def full(path, *args, **options):
+        if path.parent == config:
+            raise OSError("disk is full")
+        return write(path, *args, **options)
+
+    monkeypatch.setattr(claude_terminal, "write_private_file_atomic", full)
+    with pytest.raises(ValueError, match="cannot take that back"):
+        prepare(tmp_path, permissions="ask", **member)
+    assert trusted(member) == {member["cwd"].resolve().as_posix()}
+
+
+@pytest.mark.parametrize("content", ["[]", '{"/work":1}', "not json", "folder", "link"])
+def test_a_damaged_note_counts_as_a_trust_mobe_gave(tmp_path, own, content):
+    named = own | {"mobe_workspace": False}
+    note, path = own["config_dir"] / "mobe-folder-trust.json", own["config_dir"] / ".claude.json"
+    damage(note, content)
+    for options in (named, own):
+        launch = prepare(tmp_path, permissions="ask", **options)
+        assert launch.trust_question_expected is True
+    assert not path.exists()
+    with pytest.raises(ValueError, match=r"cannot answer.*mobe-folder-trust\.json"):
+        prepare(tmp_path, permissions="no-ask-any", **named)
+    path.write_text(json.dumps({"projects": {own["cwd"].resolve().as_posix(): {"hasTrustDialogAccepted": True}}}))
+    with pytest.raises(ValueError, match=r"cannot take that back.*mobe-folder-trust\.json"):
+        prepare(tmp_path, permissions="ask", **named)
+    path.write_text("not json")
+    with pytest.raises(ValueError, match=r"cannot take that back.*\.claude\.json"):
+        prepare(tmp_path, permissions="ask", **named)
+
+
+@pytest.mark.parametrize("content", DAMAGED)
+def test_without_a_policy_no_trust_file_is_read(tmp_path, member, content):
+    for name in (".claude.json", "mobe-folder-trust.json"):
+        damage(member["config_dir"] / name, content)
+    paths = {name: member[name] for name in ("cwd", "config_dir", "agent_home")}
+    assert prepare(tmp_path, **paths).trust_question_expected is None
 
 
 def test_an_unknown_policy_is_refused(tmp_path, member):

@@ -22,14 +22,20 @@ Decision record (hc-only step 2, #2463, 2026-12-24):
 - Only the workspace itself is written.  Claude looks trust up by the Git root
   (for a worktree, the main checkout), so its question may still appear there;
   ``trust_question_expected`` says so.
-- A config file that cannot be read stops a no-ask launch.  Under ``ask`` the
-  launch goes on as today, nothing is written and the answer is None.
+- mobe's own note is read first.  When it says that mobe gave the trust, or
+  cannot be read itself, and the trust cannot be taken back, the launch is
+  refused, also under ``ask``: the folder would stay trusted without the user.
+  When mobe gave no trust, a config file that cannot be read never stops a member
+  that asks; nothing is written and the answer is None.  It stops a no-ask launch.
+- Only the entries of this folder and the folders above it are judged.  A damaged
+  entry of another folder is kept as it is.
 - Trust also covers folders below the workspace, so a folder that contains the
   user's home or the agent's home is refused.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -60,6 +66,7 @@ _MANAGED_OPTIONS = frozenset({
 })
 _TRUST_KEY = "hasTrustDialogAccepted"
 _TRUST_NOTES = "mobe-folder-trust.json"
+_FILE_ERRORS = (OSError, RuntimeError, ValueError)
 _CHANNEL_PROMPT = (
     "Harness Network is connected through the mobe MCP server. When a Harness channel "
     "notification arrives, call harness_read and handle pending messages in FIFO order. "
@@ -155,36 +162,77 @@ def _trust_root(workspace: Path) -> Path:
     return root
 
 
+def _trust_notes(path: Path) -> dict:
+    notes = _json_object(path)
+    if any(value is not True for value in notes.values()):
+        raise ValueError("Claude folder trust note has an unexpected shape")
+    return notes
+
+
+def _trust_entry(projects: dict, folder: str) -> dict:
+    entry = projects.get(folder, {})
+    if not isinstance(entry, dict):
+        raise ValueError("Claude config file has an unexpected shape")
+    return entry
+
+
+def _trust_refused(path: Path, workspace: Path, *, required: bool) -> ValueError:
+    reason = (
+        "mobe cannot answer Claude's question about this folder" if required else
+        "mobe may have trusted this folder for the member earlier and cannot take that back"
+    )
+    return ValueError(
+        f"Claude was not started in {workspace}: {reason}, because {path} cannot be read or changed. "
+        "Make it a readable, writable file with valid JSON, then start the member again."
+    )
+
+
 def _settle_trust(config: Path, workspace: Path, *, ahead: bool, required: bool) -> bool | None:
     """Give or take back mobe's own trust; return whether Claude is expected to ask, None if unknown."""
 
     path, notes_path, key = config / ".claude.json", config / _TRUST_NOTES, workspace.as_posix()
     try:
+        notes = _trust_notes(notes_path)
+    except _FILE_ERRORS:
+        notes = None
+    try:
         state = _json_object(path)
-        projects = state.setdefault("projects", {})
-        if not isinstance(projects, dict) or not all(isinstance(item, dict) for item in projects.values()):
+        projects = state.get("projects", {})
+        if not isinstance(projects, dict):
             raise ValueError("Claude config file has an unexpected shape")
-    except ValueError:
-        if required:
-            raise
+        entry = _trust_entry(projects, key)
+    except _FILE_ERRORS as error:
+        if required or notes is None or key in notes:
+            raise _trust_refused(path, workspace, required=required) from error
         return None
-    notes = _json_object(notes_path)
 
     def save(target: Path, value: dict) -> None:
         write_private_file_atomic(target, json.dumps(value, ensure_ascii=False, indent=2).encode())
 
-    trusted = projects.get(key, {}).get(_TRUST_KEY) is True
-    if ahead and not trusted:
-        save(notes_path, {**notes, key: True})
-        projects.setdefault(key, {})[_TRUST_KEY] = True
-        save(path, state)
-    elif not ahead and key in notes:
+    trusted = entry.get(_TRUST_KEY) is True
+    if notes is None and trusted != ahead and (required or trusted):
+        raise _trust_refused(notes_path, workspace, required=required)
+    if ahead and not trusted and notes is not None:
+        granted = {**projects, key: {**entry, _TRUST_KEY: True}}
+        try:
+            save(notes_path, {**notes, key: True})
+            save(path, {**state, "projects": granted})
+            projects = granted
+        except _FILE_ERRORS as error:
+            if required:
+                raise _trust_refused(path, workspace, required=required) from error
+    elif not ahead and notes and key in notes:
         if trusted:
-            del projects[key][_TRUST_KEY]
-            save(path, state)
-        save(notes_path, {folder: value for folder, value in notes.items() if folder != key})
+            projects = {**projects, key: {name: value for name, value in entry.items() if name != _TRUST_KEY}}
+            try:
+                save(path, {**state, "projects": projects})
+            except _FILE_ERRORS as error:
+                raise _trust_refused(path, workspace, required=required) from error
+        with contextlib.suppress(*_FILE_ERRORS):
+            save(notes_path, {folder: value for folder, value in notes.items() if folder != key})
     root = _trust_root(workspace)
-    return not any(projects.get(folder.as_posix(), {}).get(_TRUST_KEY) is True for folder in (root, *root.parents))
+    entries = [projects.get(folder.as_posix()) for folder in (root, *root.parents)]
+    return not any(isinstance(item, dict) and item.get(_TRUST_KEY) is True for item in entries)
 
 
 def _settings(
