@@ -758,4 +758,5 @@ NATIVE_ORIGINS_PART = {
     "core/domain/cells/documents/repair.py": ("resident", ("new-module: the path owner's care for its cell documents (#1747, #1689, #1860)",)),
     "core/edge/adapters/storage/replicated_spaces/composition/state/reclaims.py": ("resident", ("new-module: reclaim OrgFS blobs against all local projections (#2103)",)),
     "core/app/autoupdate/retry.py": ("resident", ("new-module: daemon-owned upgrade retry journal",)),
+    "core/domain/messaging/conversations/groups/membership.py": ("resident", ("new-module: commit manual group member changes and record retries (#2133)",)),
 }
