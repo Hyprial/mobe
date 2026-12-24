@@ -190,12 +190,16 @@ class AtomicLifecycleDomainPort:
 class HarnessLifecycleDomainPort(AtomicLifecycleDomainPort):
     """A harness has a control lane that cannot wait behind its own stop."""
 
+    _may_run = staticmethod(lambda spec: False)
+
     def __init__(
         self, *, failure_control: Callable[
             [LifecycleMutationRequest, str, str, float],
             LifecycleMutationCompleted | LifecycleMutationFailed,
-        ], **kwargs: Any,
+        ], may_run: Callable[[Any], bool] | None = None, **kwargs: Any,
     ) -> None:
+        if may_run is not None:
+            self._may_run = may_run
         super().__init__(**kwargs)
         self._failure_control = failure_control
 
@@ -203,7 +207,7 @@ class HarnessLifecycleDomainPort(AtomicLifecycleDomainPort):
         payload = request.payload
         text = (missing_program(payload.spec.harness, payload.spec.command)
                 if isinstance(payload, EnsureHarnessCommand) else None)
-        if text is None:
+        if text is None or self._may_run(payload.spec):
             super()._perform(request)
             return
         self._router.publish(

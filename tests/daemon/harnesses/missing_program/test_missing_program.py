@@ -68,3 +68,16 @@ def test_a_lifecycle_ensure_is_rejected_before_the_harness_runtime(path_without,
     object.__setattr__(payload, "spec", SimpleNamespace(harness=harness, command=None))
     port._perform(SimpleNamespace(payload=payload, correlation_id="c", attempt_token="a"))
     assert [event.code for event in published] == [ipc_errors.HARNESS_BINARY_MISSING]
+
+
+def test_a_running_member_is_not_refused_for_a_path_that_is_gone(path_without):
+    from mobe.core.app.composition.harness_ports import HarnessPortClient
+
+    path_without("claude")
+    program_check.require_program("claude", None, lambda: True)
+    client = object.__new__(HarnessPortClient)
+    client.member_may_run = lambda spec: True
+    asked = []
+    client.call = lambda *args, **kwargs: asked.append(args) or SimpleNamespace(changed=False)
+    assert client.start(HarnessLaunchSpec("claude", "w", False, member="review")) is False
+    assert len(asked) == 1

@@ -420,6 +420,7 @@ NATIVE_ORIGINS_PART = {
     "core/domain/messaging/inbox/actor/internal/member_turns.py": ("resident", ("new-module: inbox writer for member completion receipts (37610facc0)",)),
     "core/app/terminals/carrier/__init__.py": ("resident", ("new-module: private member carrier relay (ce78649a3a)",)),
     "core/app/terminals/members.py": ("resident", ("new-module: member terminal recovery and attach resolution (ce78649a3a)",)),
+    "core/app/lifecycle/program_check.py": ("resident", ("new-module: missing harness program check",)),
     "core/edge/api/mcp/channel/member.py": ("resident", ("new-module: MCP member report client (ce78649a3a)",)),
     "core/edge/api/request_catalog/agent/member/__init__.py": ("resident", ("new-module: member report request handlers (ce78649a3a)",)),
     "core/edge/api/request_catalog/agent/tui/__init__.py": ("resident", ("new-module: local operator attach request (ce78649a3a)",)),

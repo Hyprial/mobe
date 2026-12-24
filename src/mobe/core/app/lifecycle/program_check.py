@@ -10,6 +10,10 @@ A start a message asked for is refused by `agent.start` before anything is writt
 Agent. `record_refused_start` writes a settled failed start, without running any step, for `startupFailure`; one is
 kept while it is what the Agent shows. At daemon start, `restorable` does the same and marks that one row failed,
 which a restart leaves for a person, and the other Agents are restored.
+
+Only a new launch needs the program: programs update themselves, and the old path goes while the old process keeps
+running. So a member that may be running is never refused (`running`), and the restore asks only when it would
+relaunch, never when it takes a terminal over.
 """
 
 from __future__ import annotations
@@ -17,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+from collections.abc import Callable
 from dataclasses import replace
 from importlib.resources import files
 from uuid import uuid4
@@ -41,9 +46,9 @@ def missing_program(harness: str, command: object) -> str | None:
     )
 
 
-def require_program(harness: str, command: object) -> None:
+def require_program(harness: str, command: object, running: Callable[[], bool] = lambda: False) -> None:
     text = missing_program(harness, command)
-    if text is not None:
+    if text is not None and not running():
         raise DaemonRequestError(ipc_errors.HARNESS_BINARY_MISSING, text)
 
 

@@ -59,6 +59,7 @@ from mobe.core.app.composition  import (
     harness_launch_projection,
 )
 from mobe.core.app.lifecycle.program_check import require_program
+from mobe.core.app.terminals.members import member_may_run
 from mobe.core.app.lifecycle.atomic_lifecycle_ports  import (
     AtomicLifecycleDomainPort,
     HarnessLifecycleDomainPort,
@@ -184,8 +185,10 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 self._agent_session_domains.confirm_agent_lifecycle_receipt
             ),
         )
+        harnesses.member_may_run = partial(member_may_run, self)
         harness_port = HarnessLifecycleDomainPort(
             failure_control=harnesses.fail_lifecycle,
+            may_run=partial(member_may_run, self),
             domain="harness",
             router=router,
             generation=lambda: harnesses.generation,
@@ -699,7 +702,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         resume_ref = spec.session_ref if "sessionRef" in params else None
         if resume_ref is not None:
             self._require_resumable_session(spec, resume_ref)
-        require_program(spec.harness, spec.command)
+        require_program(spec.harness, spec.command, partial(member_may_run, self, spec))
         home_receipt = self._prepare_managed_agent_home(registered_agent)
         if not spec.headless and spec.harness == "codex":
             from .agent_start.preflight import check_codex_launch

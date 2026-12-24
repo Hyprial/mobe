@@ -55,6 +55,7 @@ wrapped here.
 """
 
 from __future__ import annotations
+from functools import partial
 
 from dataclasses import replace
 import os
@@ -76,6 +77,7 @@ from mobe.core.edge.api.ipc.params import (
 )
 from .preflight import check_member
 from mobe.core.app.lifecycle.program_check import require_program
+from mobe.core.app.terminals.members import member_may_run
 
 from .orchestrator import member_start_gate, start_member
 from mobe.identity import RUNTIME_HEADLESS, RUNTIME_INTERACTIVE
@@ -205,7 +207,7 @@ class _AgentStartMixin:
         prior = next((item for item in members if item.harness == harness), None)
         pinned_binary: str | None = None
         stored = prior.command if prior is not None else None
-        require_program(harness, stored or (harness,))
+        require_program(harness, stored or (harness,), partial(member_may_run, self, selected))
         if harness in {"claude", "pi", "codex", "agy"} and not stored:
             pinned_binary = shutil.which(harness)
         if prior is not None:

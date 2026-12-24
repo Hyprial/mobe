@@ -99,22 +99,28 @@ def test_a_missing_program_is_shown_once_and_cleared_by_a_successful_start(app, 
     assert _listed(app)['startupFailure']['code'] == 'HARNESS_BINARY_MISSING'
 
 
-def test_a_restore_without_one_program_shows_it_and_restores_the_others(app, interactive_member, monkeypatch):
+@pytest.mark.parametrize('terminal', ['alive', 'gone'])
+def test_a_restore_needs_the_program_only_to_launch_again(app, interactive_member, monkeypatch, terminal):
     import shutil
 
-    from mobe.core.app.lifecycle.program_check import restorable
-    from mobe.kernel import HarnessLaunchSpec
+    from mobe.core.app.terminals.members import member_may_run, restore_member
 
-    _, row, _ = interactive_member
-    other = HarnessLaunchSpec('codex', 'other', False)
+    supervisor, _, _ = interactive_member
     monkeypatch.delenv('MOBE_CLAUDE_EXECUTABLE', raising=False)
-    monkeypatch.setattr(shutil, 'which', lambda name, *args, **kwargs: '/bin/codex' if name == 'codex' else None)
-    stored = app.desired_state.load().harnesses
-    assert stored == (replace(row, status='running'),)
-    assert restorable(app, other) is True
-    assert restorable(app, stored[0]) is False
-    assert [item.status for item in app.desired_state.load().harnesses] == ['failed']
-    assert _listed(app)['startupFailure']['code'] == 'HARNESS_BINARY_MISSING'
+    monkeypatch.setattr(shutil, 'which', lambda name, *args, **kwargs: None)
+    state = app.desired_state.load()
+    stored, = state.harnesses
+    if terminal == 'gone':
+        supervisor.rows = ()
+        monkeypatch.setattr(app._harnesses, 'status', lambda: ())
+    assert member_may_run(app, stored) is (terminal == 'alive')
+    assert restore_member(app, state, stored) is (terminal == 'alive')
+    after, = app.desired_state.load().harnesses
+    assert after.status == ('running' if terminal == 'alive' else 'failed')
+    if terminal == 'alive':
+        assert 'startupFailure' not in _listed(app)
+    else:
+        assert _listed(app)['startupFailure']['code'] == 'HARNESS_BINARY_MISSING'
 
 
 @pytest.mark.parametrize('saved', [None, 'same', 'moved-link'])
