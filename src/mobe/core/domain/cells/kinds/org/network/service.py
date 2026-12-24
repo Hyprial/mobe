@@ -755,6 +755,7 @@ class OrgNetworkService(TailnetLifecycle):
             kept_error = roster_error or seat_error
             if self._join_timeout_seconds > 0 and (timeout is not None or kept_error is not None):
                 space_remaining = max(0.0, deadline - time.monotonic())
+                space_remaining = budget.seat_wait(seat_error, space_remaining) if budget else space_remaining
                 if space_remaining == 0 and kept_error is not None:
                     raise kept_error
                 timeout = space_remaining if timeout is None else min(timeout, space_remaining)
@@ -769,6 +770,7 @@ class OrgNetworkService(TailnetLifecycle):
                     and error.details.get("leg") == leg and error.details.get("budgetSeconds") == timeout
                 ):
                     raise kept_error from error
+                error = budget.answer(seat_error, error) if budget is not None else error
                 reason = error.details.get("reason")
                 roster_error = error if error.code == "not-a-member" and reason == "roster-unavailable" else None
                 awaiting_seat = (
@@ -784,14 +786,15 @@ class OrgNetworkService(TailnetLifecycle):
                 if not retryable:
                     raise
                 wait = min(JOIN_RETRY_SECONDS, deadline - time.monotonic())
+                wait = budget.seat_wait(seat_error, wait) if budget is not None else wait
                 if wait <= 0:
-                    raise
+                    raise error
                 if budget is not None:
                     wait = remaining(wait)
                 self._sleep(wait)
                 if awaiting_seat and time.monotonic() >= deadline:
                     budget.remaining(leg)
-                    raise
+                    raise error
 
     def _publish_into(self, org: str) -> bool:
         """Write this device's row into one org's directory.

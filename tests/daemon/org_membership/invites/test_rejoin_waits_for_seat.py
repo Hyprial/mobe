@@ -17,6 +17,7 @@ from mobe.core.domain.cells.kinds.org.cell_actor.actor import (
 )
 from mobe.core.domain.cells.kinds.org.network import service as org_service_module
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
+from mobe.core.domain.cells.kinds.org.network.tailnet import budget as org_budget_module
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.frames import SyncRequest, decode_reply
@@ -69,6 +70,12 @@ def _allow_rejoin_after_tombstone(membership: FakeMembershipSidecar) -> None:
         return original(params)
 
     membership._invite_redeem = patched
+
+
+def _fake_time(monkeypatch, clock: list[float]) -> None:
+    timer = SimpleNamespace(monotonic=lambda: clock[0])
+    for module in (org_service_module, org_budget_module):
+        monkeypatch.setattr(module, "time", timer)
 
 
 def test_rejoin_after_leave_waits_for_seat_and_succeeds(tmp_path, owner_org):
@@ -187,7 +194,7 @@ def test_rejoin_truly_no_seat_times_out_at_limit_and_leaves_home_unusable(
         waits.append(seconds)
         clock[0] += seconds
 
-    monkeypatch.setattr(org_service_module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    _fake_time(monkeypatch, clock)
     invitee = InviteeNode(tmp_path, owner_org, join_timeout_seconds=30.0)
     _allow_rejoin_after_tombstone(invitee.membership)
 
@@ -200,7 +207,7 @@ def test_rejoin_truly_no_seat_times_out_at_limit_and_leaves_home_unusable(
         assert caught.value.code == "not-a-member"
         assert caught.value.data["reason"] == "not-invited"
         assert caught.value.data["spaceId"] == directory
-        assert sum(waits) == pytest.approx(30.0)
+        assert sum(waits) == pytest.approx(16.0)
         assert invitee.runtime.facade.spaces() == ()
         assert invitee.service.list()["orgs"] == []
 
@@ -399,7 +406,7 @@ def test_rejoin_acl_timeout_resumes_and_succeeds_with_same_link_and_home(
         waits.append(seconds)
         clock[0] += seconds
 
-    monkeypatch.setattr(org_service_module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    _fake_time(monkeypatch, clock)
     invitee = InviteeNode(tmp_path, owner_org, node="node-acl-resume", join_timeout_seconds=30.0)
     _allow_rejoin_after_tombstone(invitee.membership)
     try:
@@ -411,7 +418,7 @@ def test_rejoin_acl_timeout_resumes_and_succeeds_with_same_link_and_home(
         assert caught.value.code == "not-a-member"
         assert caught.value.data["reason"] == "not-invited"
         assert caught.value.data["spaceId"] == acl
-        assert sum(waits) == pytest.approx(30.0)
+        assert sum(waits) == pytest.approx(16.0)
 
         parsed = decode_invite(owner_org.link)
         token_id = hashlib.sha256(parsed.token.encode("utf-8")).hexdigest()
@@ -426,4 +433,61 @@ def test_rejoin_acl_timeout_resumes_and_succeeds_with_same_link_and_home(
         for space, mode in ((directory, "rw"), (acl, "ro")):
             assert [m.mode for m in invitee.runtime.facade.members(space) if m.user == user] == [mode]
     finally:
+        invitee.close()
+
+
+def test_rejoin_waits_out_cleanup_reported_by_the_real_lifecycle(monkeypatch, tmp_path, owner_org):
+    """The cleanup mark crosses the real lifecycle worker and the join keeps waiting for the seat."""
+    owner_org.membership._fixture_grants.clear()
+    authority = owner_org.runtime.facade
+    directory, acl = owner_org.directory_id, owner_org.acl_id
+    user = f"user:{INVITEE}"
+    authority.invite(directory, user, "rw")
+    authority.invite(acl, user, "ro")
+    authority.remove_member(acl, user)
+    authority.remove_member(directory, user)
+
+    old_dev = member(INVITEE, "node-cleanup-old")
+    old_dev["state"] = "tombstone"
+    old_dev["address"] = ""
+    owner_org.membership.tailnets[directory]["members"]["node-cleanup-old"] = old_dev
+
+    _fake_time(monkeypatch, clock := [3000.0])
+    waits: list[float] = []
+    cleaning = threading.Event()
+    reported: list[str] = []
+    invitee = InviteeNode(tmp_path, owner_org, node="node-cleanup", join_timeout_seconds=30.0)
+    _allow_rejoin_after_tombstone(invitee.membership)
+    facade = invitee.runtime.facade
+    pending, awaited = facade._has_pending_abandon, facade._await_abandon_join
+
+    def still_cleaning(space_id: str) -> bool:
+        if cleaning.is_set():
+            reported.append(space_id)
+            return True
+        return pending(space_id)
+
+    def fake_sleep(seconds: float) -> None:
+        waits.append(seconds)
+        clock[0] += seconds
+        if len(waits) == 1:
+            cleaning.set()
+        if len(waits) == 3:
+            cleaning.clear()
+            authority.invite(directory, user, "rw")
+            authority.invite(acl, user, "ro")
+
+    monkeypatch.setattr(facade, "_has_pending_abandon", still_cleaning)
+
+    def still_waiting(*args, **kwargs) -> bool:
+        return False if cleaning.is_set() else awaited(*args, **kwargs)
+
+    monkeypatch.setattr(facade, "_await_abandon_join", still_waiting)
+    try:
+        invitee.service = _service(invitee.runtime, invitee.home, invitee.membership, sleep=fake_sleep)
+        assert invitee.join()["org"] == ORG
+        assert waits == [0.5, 0.5, 0.5]
+        assert reported
+    finally:
+        cleaning.clear()
         invitee.close()
