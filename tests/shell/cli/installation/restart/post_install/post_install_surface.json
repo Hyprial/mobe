@@ -152,7 +152,7 @@
     "mobe.kernel.impl.contracts.execution.readiness_budget",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 515,
+  "primedModuleCount": 516,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -508,6 +508,7 @@
     "mobe.core.runtime.ports.agent_runtime.context",
     "mobe.core.runtime.ports.agent_runtime.environment",
     "mobe.core.runtime.ports.agent_runtime.native_root",
+    "mobe.core.runtime.ports.agent_terminal",
     "mobe.core.runtime.ports.cadence",
     "mobe.core.runtime.ports.cadence.bounded_cadence",
     "mobe.core.runtime.ports.harness",
