@@ -38,6 +38,7 @@ class Device:
 
     def __init__(self, path: Path, name: str) -> None:
         self.path, self.name, self.now = path, name, 1_000
+        self.logged: list[str] = []
         self.node = Node(f"user:{name}", name)
         self.space = self.node.fs.create_space("home").space_id
         self._start()
@@ -46,7 +47,7 @@ class Device:
         self.talk: Conversations
         self.talk, self._close = open_conversations(
             Placement(self.node.fs, self.space), self.path / f"{self.name}.sqlite3",
-            device=self.name, clock_ms=self.clock,
+            device=self.name, clock_ms=self.clock, log=self.logged.append,
         )
 
     def clock(self) -> int:

@@ -191,7 +191,7 @@ def compose_conversation_recorder(
             return None
         app._conversation_placement = placement
         if conversation_files:
-            _open_conversation_files(app, placement, clock_ms)
+            _open_conversation_files(app, placement, clock_ms, log)
         if start:
             start_group_catch_up(app)
         if not recorder_enabled(environ):
@@ -224,12 +224,14 @@ def compose_conversation_recorder(
 
 
 def _open_conversation_files(
-    app: Any, placement: OwnerHomePlacement, clock_ms: Callable[[], int] | None
+    app: Any, placement: OwnerHomePlacement, clock_ms: Callable[[], int] | None,
+    log: Callable[..., object] | None = None,
 ) -> None:
     from mobe.core.domain.messaging.conversations.interface import open_conversations
 
     app._conversation_files, app._close_conversation_files = open_conversations(
         placement, Path(app.state_dir) / ARRIVALS_DATABASE, device=app.node_id, clock_ms=clock_ms,
+        log=lambda failure: _log(log, "warn", "conversation.watch_failed", errorType=failure),
     )
 
 

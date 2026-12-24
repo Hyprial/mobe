@@ -127,9 +127,11 @@ class Conversations:
     """
 
     def __init__(
-        self, placement: Placement, index: ArrivalIndex, device: str, clock_ms: Callable[[], int]
+        self, placement: Placement, index: ArrivalIndex, device: str, clock_ms: Callable[[], int],
+        log: Callable[[str], None] | None = None,
     ) -> None:
         self._index = index
+        self._log = log
         self._device = _nonempty(device, "device")
         self._clock_ms = clock_ms
         self._files = ConversationFiles(placement, self._changed)
@@ -297,6 +299,7 @@ class Conversations:
 
         The callback runs on the store's thread and must return quickly.  It may
         read; it must not write or wait for a write, which raises RuntimeError.
+        A callback that fails is logged and does not stop the others.
         """
 
         with storage_failures():
@@ -561,10 +564,19 @@ class Conversations:
             for callback in tuple(self._watches.values()):
                 try:
                     callback(name)
-                except Exception:
-                    continue
+                except Exception as error:
+                    self._report(type(error).__name__)
         finally:
             self._telling.depth -= 1
+
+    def _report(self, failure: str) -> None:
+        """Log the type of a failed callback's error, never what it says."""
+
+        if self._log is not None:
+            try:
+                self._log(failure)
+            except Exception:
+                return
 
 
 def _is_pair(name: str, first: str, second: str) -> bool:
@@ -593,18 +605,20 @@ def _limit(value: int) -> int:
 
 
 def open_conversations(
-    placement: Placement, database: Path, *, device: str, clock_ms: Callable[[], int] | None = None
+    placement: Placement, database: Path, *, device: str, clock_ms: Callable[[], int] | None = None,
+    log: Callable[[str], None] | None = None,
 ) -> tuple[Conversations, Callable[[], None]]:
     """The conversations of this device and the function that closes them.
 
     For the daemon's composition only, which keeps the second value.  ``device``
     is this device's lasting ID, the same after a restart or a restored backup.
+    ``log`` gets the error type of a watch callback that fails.
     """
 
     with storage_failures():
         index = ArrivalIndex(database)
     conversations = Conversations(
-        placement, index, device, clock_ms or (lambda: time.time_ns() // 1_000_000)
+        placement, index, device, clock_ms or (lambda: time.time_ns() // 1_000_000), log
     )
 
     def close() -> None:

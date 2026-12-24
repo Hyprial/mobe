@@ -398,6 +398,15 @@ def test_a_callback_may_read_but_a_write_is_refused_at_once(device) -> None:
     assert device.talk.send(HELPER, ANN, "got it", operation="answer").state == "saved"
 
 
+def test_a_callback_that_writes_is_reported_and_the_others_are_still_told(device) -> None:
+    told: list[str] = []
+    device.talk.watch(lambda conversation: device.talk.send(HELPER, conversation, "secret", operation="answer"))
+    device.talk.watch(told.append)
+    sent = device.talk.send(ANN, HELPER, "hello", operation="1")
+    assert (told, device.logged) == ([sent.conversation], ["RuntimeError"])
+    assert texts(device.talk.history(ANN, HELPER)) == ["hello"]
+
+
 @pytest.mark.parametrize(("code", "failure"), [
     ("unavailable", Unavailable), ("SUBMIT_OUTCOME_UNKNOWN", OutcomeUnknown),
     ("too-large", InvalidContent), ("not-a-member", NotAllowed),
