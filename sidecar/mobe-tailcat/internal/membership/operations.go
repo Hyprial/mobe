@@ -27,7 +27,9 @@ func randomToken() string {
 func askDone(trace *controllog.Asking, failure *error) {
 	code := ""
 	if *failure != nil {
-		code = Code(*failure)
+		if code = Code(*failure); code == "" || code == "OK" {
+			code = "OTHER"
+		}
 	}
 	trace.Done(code)
 }

@@ -24,6 +24,13 @@
 // last frame this device wrote and does not copy the op of a refused request.
 // A dm-roster that succeeded quickly has no line: there is one per message.
 // Tune replaces the window and the slow threshold before a Log is in use.
+//
+// A failure is never written as OK: an "error" frame, or a failed request, whose
+// code is empty or "OK" is written as OTHER.
+//
+// The queue holds at most 128 lines, the one being written included.  Lines left
+// out are one pending number, not queue entries, however many windows pass while
+// the sink is stuck; the writer turns it into a line when the queue is empty.
 package controllog
 
 import (
@@ -58,6 +65,7 @@ type Log struct {
 	queue         []string
 	writing       bool
 	reportPending bool
+	due           bool
 }
 
 func New(logf func(string, ...any)) *Log {
@@ -99,18 +107,18 @@ func (l *Log) emit(kind string, value any) {
 }
 
 func (l *Log) reportLocked() {
-	if l.left == 0 {
-		return
+	if l.left > 0 {
+		l.due = true
+		l.startLocked()
 	}
-	data, _ := json.Marshal(struct {
-		Count int `json:"count"`
-	}{l.left})
-	l.left = 0
-	l.queueLocked(prefix + "omitted " + string(data))
 }
 
 func (l *Log) queueLocked(line string) {
 	l.queue = append(l.queue, line)
+	l.startLocked()
+}
+
+func (l *Log) startLocked() {
 	if !l.writing {
 		l.writing = true
 		go l.write()
@@ -120,15 +128,29 @@ func (l *Log) queueLocked(line string) {
 func (l *Log) write() {
 	for {
 		l.mu.Lock()
-		if len(l.queue) == 0 {
-			l.writing = false
+		var line string
+		queued := len(l.queue) > 0
+		switch {
+		case queued:
+			line = l.queue[0]
+		case l.due && l.left > 0:
+			data, _ := json.Marshal(struct {
+				Count int `json:"count"`
+			}{l.left})
+			line = prefix + "omitted " + string(data)
+			l.left, l.due = 0, false
+		default:
+			l.writing, l.due = false, false
 			l.mu.Unlock()
 			return
 		}
-		line := l.queue[0]
-		l.queue = l.queue[1:]
 		l.mu.Unlock()
 		l.logf("%s", line)
+		if queued {
+			l.mu.Lock()
+			l.queue = l.queue[1:]
+			l.mu.Unlock()
+		}
 	}
 }
 
@@ -262,10 +284,14 @@ func (s *Answering) Write(p []byte) (int, error) {
 	s.answered = time.Now()
 	s.unwritable = err != nil
 	var frame struct {
-		Code string `json:"code"`
+		Event string `json:"event"`
+		Code  string `json:"code"`
 	}
 	if json.Unmarshal(p, &frame) == nil {
 		s.code = boundedCode(frame.Code)
+		if frame.Event == "error" && s.code == "OK" {
+			s.code = "OTHER"
+		}
 	}
 	return n, err
 }

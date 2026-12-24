@@ -198,6 +198,57 @@ func TestRemoteCodeOfTheWrongFormIsOther(t *testing.T) {
 	}
 }
 
+func TestAskingSideNeverLogsAFailureAsOK(t *testing.T) {
+	for _, tc := range []struct{ name, event, code, want string }{
+		{"error with OK", "error", "OK", "OTHER"},
+		{"error without code", "error", "", "BAD_REQUEST"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := client(t, pipeTo(func(c net.Conn) {
+				defer c.Close()
+				frame, _ := bufio.NewReader(c).ReadBytes('\n')
+				var r membership.Request
+				_ = json.Unmarshal(frame, &r)
+				_ = json.NewEncoder(c).Encode(membership.Response{V: r.V, Event: tc.event, RequestID: r.RequestID, Op: r.Op, Code: tc.code})
+			}))
+			log, out := newLog()
+			m.SetControlLog(log)
+			if fetch(t, m, "test") == nil {
+				t.Fatal("fetch succeeded")
+			}
+			if line := out.next(t); fields(t, line, "request")["code"] != tc.want {
+				t.Fatalf("want %s: %s", tc.want, line)
+			}
+		})
+	}
+}
+
+func TestAnsweringSideNeverLogsAFailureAsOK(t *testing.T) {
+	log, out := newLog()
+	for _, tc := range []struct{ event, code, want string }{
+		{"error", "OK", "OTHER"},
+		{"error", "", "OTHER"},
+		{"membership-result", "", "OK"},
+	} {
+		a, b := net.Pipe()
+		go func() {
+			_, _ = a.Write([]byte("request\n"))
+			_, _ = bufio.NewReader(a).ReadString('\n')
+		}()
+		trace := log.Serve()
+		conn := trace.Wrap(b)
+		_, _ = bufio.NewReader(conn).ReadString('\n')
+		trace.Request("roster-fetch", "test", nil)
+		_ = json.NewEncoder(conn).Encode(membership.Response{V: membership.PeerVersion, Event: tc.event, RequestID: "test", Op: "roster-fetch", Code: tc.code})
+		trace.Done()
+		a.Close()
+		b.Close()
+		if line := out.next(t); fields(t, line, "served")["code"] != tc.want {
+			t.Fatalf("%q %q: %s", tc.event, tc.code, line)
+		}
+	}
+}
+
 func TestAnsweringSideWithoutRequestOrAnswer(t *testing.T) {
 	server := open(t, identity("authority"), nil)
 	log, out := newLog()
@@ -287,6 +338,31 @@ func TestLineBudgetAndLeftOutCount(t *testing.T) {
 	}
 	if line := out.next(t); line != `control-log omitted {"count":10}` {
 		t.Fatalf("left out: %s", line)
+	}
+	out.none(t)
+}
+
+func TestStuckSinkKeepsOneLeftOutCount(t *testing.T) {
+	release := make(chan struct{})
+	out := make(lines, 512)
+	log := controllog.New(func(format string, args ...any) {
+		<-release
+		out <- fmt.Sprintf(format, args...)
+	})
+	log.Tune(50*time.Millisecond, time.Second)
+	const windows, each = 5, 70
+	for range windows {
+		for range each {
+			log.Ask("roster-fetch", "test").Done("INTERNAL")
+		}
+		time.Sleep(60 * time.Millisecond)
+	}
+	close(release)
+	for range 128 {
+		fields(t, out.next(t), "request")
+	}
+	if got := fields(t, out.next(t), "omitted")["count"]; got != float64(windows*each-128) {
+		t.Fatalf("left out: %v", got)
 	}
 	out.none(t)
 }
