@@ -60,7 +60,7 @@ def harness_failure_report(harness: str, error: object) -> HarnessFailureReport:
     """Distinguish deterministic Pi start refusals from exhausted retries."""
 
     precondition = isinstance(error, str) and error.startswith(
-        ("Pi P2 headless launch", "Pi P2 cwd", "Pi P2 SDK bridge")
+        ("Pi P2 launch", "Pi P2 cwd", "Pi P2 SDK bridge")
     )
     if precondition:
         return HarnessFailureReport(
@@ -298,8 +298,6 @@ def _restart_command(spec: HarnessLaunchSpec) -> str | None:
         command.extend(("--nickname", spec.nickname))
     if spec.cwd is not None:
         command.extend(("--cwd", spec.cwd))
-    if spec.headless:
-        command.append("--headless")
     if spec.model_provider is not None:
         command.extend(("--provider", spec.model_provider))
     if spec.model is not None:

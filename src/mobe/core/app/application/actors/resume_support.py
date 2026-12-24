@@ -43,12 +43,12 @@ class _ResumeSupportMixin:
                 raise DaemonRequestError(ipc_errors.RESUME_SESSION_NOT_FOUND, 'Private model session is missing.')
             if spec.harness in {"claude", "codex"}:
                 require_resumable_session(
-                    harness=spec.harness, name=spec.name, headless=spec.headless,
+                    harness=spec.harness, name=spec.name,
                     cwd=spec.cwd or "", session_ref=session_ref, home=root,
                     config_home=root / "claude" if spec.harness == "claude" else root,
                 )
             return
-        require_resumable_harness(spec.harness, spec.headless)
+        require_resumable_harness(spec.harness)
         if spec.cwd is not None:
             cwd = spec.cwd
         else:
@@ -95,7 +95,6 @@ class _ResumeSupportMixin:
         require_resumable_session(
             harness=spec.harness,
             name=spec.name,
-            headless=spec.headless,
             cwd=cwd,
             session_ref=session_ref,
             home=Path.home(),

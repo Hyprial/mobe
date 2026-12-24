@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from mobe.core.engine.teleport.errors import TELEPORT_REBUILDING_MESSAGE
 from mobe.kernel import HarnessLaunchSpec
 
 ENTRYPOINT_HEADLESS = "headless"
@@ -68,7 +69,7 @@ def resolve_source_target(
 
 
 def desired_spec(app: Any, name: str, harness: str | None) -> HarnessLaunchSpec:
-    """The streaming headless launch spec that speaks for ``name``."""
+    """The streaming launch spec that speaks for ``name``."""
 
     from mobe.core.runtime.harness import is_streaming_spec
     from mobe.core.engine.transfer.archive.session_files import (
@@ -88,20 +89,18 @@ def desired_spec(app: Any, name: str, harness: str | None) -> HarnessLaunchSpec:
     if target.entrypoint != ENTRYPOINT_HEADLESS or spec is None:
         raise DaemonRequestError(
             ipc_errors.INVALID_ARGUMENT,
-            f"{target.harness}:{target.name} is an interactive session; "
-            "only managed headless workers can be teleported",
+            TELEPORT_REBUILDING_MESSAGE,
         )
     if spec.harness not in TRANSFERABLE_HARNESSES:
         raise DaemonRequestError(
             ipc_errors.INVALID_ARGUMENT,
             f"{spec.harness} workers cannot be teleported: only pi, codex, "
-            "and claude headless workers can",
+            "and claude can",
         )
     if not is_streaming_spec(spec):
         raise DaemonRequestError(
             ipc_errors.INVALID_ARGUMENT,
-            f"{spec.harness}:{spec.name} is not a streaming headless "
-            "worker; only streaming workers carry a resumable sessionRef",
+            TELEPORT_REBUILDING_MESSAGE,
         )
     return spec
 

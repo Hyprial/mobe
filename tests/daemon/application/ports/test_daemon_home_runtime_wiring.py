@@ -88,7 +88,7 @@ def test_headless_pi_uses_agent_home_and_distinct_member_channels(tmp_path, monk
         )
         cwd = tmp_path / "work"
         cwd.mkdir()
-        start = {"name": agent.actor, "harness": "pi", "mode": "headless", "cwd": str(cwd)}
+        start = {"name": agent.actor, "harness": "pi", "cwd": str(cwd)}
         refused = _wire_af_unix(app, "agent.start", {**start, "member": "harness", "approve": False})
         assert refused["error"]["code"] == "HARNESS_LAUNCH_UNTRUSTED"
         invalid = _wire_af_unix(app, "agent.start", {**start, "member": ["harness"], "approve": True})

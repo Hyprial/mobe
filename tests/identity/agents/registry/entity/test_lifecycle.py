@@ -923,7 +923,7 @@ def test_start_keeps_out_of_band_stored_args(
         app.agents.create("unrelated-refresh")
     app.handle(
         "agent.create",
-        {"name": "foo", "existing": "reuse", "harness": "claude", "runtime": "headless", "cwd": "/work"},
+        {"name": "foo", "existing": "reuse", "harness": "claude", "cwd": "/work"},
     )
     start_headless(app, "claude", "foo")
     assert _desired_args(app, "foo") == new
@@ -935,7 +935,7 @@ def test_invalid_stored_permission_mode_refuses_start(tmp_path: Path, args: tupl
     app.agents.create("foo", preferred_harness="claude")
     with closing(sqlite3.connect(tmp_path / "agents.sqlite3")) as database, database:
         database.execute("UPDATE agents SET harness_args = ? WHERE actor = 'foo'", (json.dumps({"claude": args}),))
-    app.handle("agent.create", {"name": "foo", "existing": "reuse", "harness": "claude", "runtime": "headless", "cwd": "/work"})
+    app.handle("agent.create", {"name": "foo", "existing": "reuse", "harness": "claude", "cwd": "/work"})
     with pytest.raises(DaemonRequestError, match="harness args are invalid") as failure:
         start_headless(app, "claude", "foo")
     assert failure.value.code == "HARNESS_ARGS_INVALID"

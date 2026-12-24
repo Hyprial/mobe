@@ -162,6 +162,20 @@ def test_interactive_dispatch_passes_gateway_environment(harness, with_resolutio
         assert fallback_env == gateway
 
 
+@pytest.mark.parametrize("installed", [False, True])
+@pytest.mark.parametrize("harness", ["claude", "codex", "pi", "agy"])
+def test_a_missing_program_is_named_whatever_the_terminal_reported(harness, installed, monkeypatch):
+    failure = ValueError("terminal inputs must be absolute paths")
+    program = f"/fixture/bin/{harness}" if installed else None
+    monkeypatch.setattr("shutil.which", lambda _name, **_kwargs: program)
+    with pytest.raises(Exception) as exc:
+        _launcher(harness, Mock(side_effect=failure)).start(HarnessLaunchSpec(harness, "agent"))
+    if installed:
+        assert exc.value is failure
+    else:
+        assert exc.value.code == codes.HARNESS_BINARY_MISSING and exc.value.__cause__ is failure
+
+
 @pytest.mark.parametrize("harness", ["claude", "codex", "pi", "agy"])
 def test_a_harness_without_its_terminal_reports_a_typed_failure(harness):
     with pytest.raises(HarnessStartError) as exc:

@@ -41,7 +41,7 @@ def _state(app: Any) -> tuple[Any, ...]:
     ("method", "extra"),
     [
         ("agent.create", {"existing": "reuse", "harness": "pi"}),
-        ("agent.create", {"existing": "reuse", "harness": "claude", "runtime": "interactive"}),
+        ("agent.create", {"existing": "reuse", "harness": "claude"}),
         ("agent.start", {"harness": "pi"}),
         ("agent.start", {"harness": "jev"}),
     ],

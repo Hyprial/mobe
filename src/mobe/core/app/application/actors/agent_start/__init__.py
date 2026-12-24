@@ -54,7 +54,8 @@ wrapped here.
 
 2026-12-25 (#2464): an ended member starts with the model of its own row when
 the request and the Agent's saved model configuration name none, as it already
-did with its folder, command and arguments.
+did with its folder, command and arguments.  The harness alone decides how a
+member runs: Jev is a worker inside the daemon, every other one gets a terminal.
 """
 
 from __future__ import annotations
@@ -79,8 +80,7 @@ from mobe.core.edge.api.ipc.params import (
 )
 from .preflight import check_member
 from .orchestrator import member_start_gate, start_member
-from mobe.identity import RUNTIME_HEADLESS, RUNTIME_INTERACTIVE
-from mobe.kernel import DECLARED_HARNESSES, DaemonRequestError, HarnessLaunchSpec, ipc_errors
+from mobe.kernel import DECLARED_HARNESSES, WORKER_HARNESS, DaemonRequestError, HarnessLaunchSpec, ipc_errors
 from mobe.kernel import LIFECYCLE_WAIT_MARGIN_SECONDS
 
 
@@ -133,8 +133,6 @@ class _AgentStartMixin:
         members = [item for item in self.desired_state.load().harnesses
                    if item.name == name and (item.member or name) == (requested_member or name)]
         retained = next((item for item in members if item.status == "stopped" and requested_harness in (None, item.harness)), None)
-        mode = params.get("mode", "headless")
-        headless = mode == "headless"
         from mobe.core.app.application.model_binding.admission import pin, status
 
         binding = (None if agent is None else status(
@@ -163,9 +161,10 @@ class _AgentStartMixin:
             if binding is None:
                 raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT,
                                          "Configure a Jev binding with agent.model.configure before starting.")
-            if any(key in params for key in ("provider", "model", "sessionRef")) or not headless:
-                raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Start Jev headless with its saved model binding.")
-        selected = pin(self, HarnessLaunchSpec(harness, name, headless, member=requested_member,
+            if any(key in params for key in ("provider", "model", "sessionRef")):
+                raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Start Jev with its saved model binding only.")
+        headless = harness == WORKER_HARNESS
+        selected = pin(self, HarnessLaunchSpec(harness, name, member=requested_member,
                        model=requested_model, model_provider=requested_provider))
         if "approve" in params:
             if harness != "pi" or not isinstance(params["approve"], bool):
@@ -203,7 +202,7 @@ class _AgentStartMixin:
         prior = next((item for item in members if item.harness == harness), None)
         pinned_binary: str | None = None
         if harness in {"claude", "pi", "codex", "agy"} and (
-            prior is None or not prior.command
+            prior is None or not prior.command or not Path(prior.command[0]).exists()
         ):
             pinned_binary = shutil.which(harness)
             if pinned_binary is None:
@@ -236,7 +235,7 @@ class _AgentStartMixin:
                 )
             try:
                 validate_harness_cwd(
-                    HarnessLaunchSpec(harness, name, headless=headless, cwd=requested_cwd)
+                    HarnessLaunchSpec(harness, name, cwd=requested_cwd)
                 )
             except HarnessCwdMissingError as error:
                 raise DaemonRequestError(error.code, str(error)) from error
@@ -260,7 +259,6 @@ class _AgentStartMixin:
             "name": name,
             "existing": "reuse",
             "harness": harness,
-            "runtime": RUNTIME_HEADLESS if headless else RUNTIME_INTERACTIVE,
             "cwd": str(cwd),
             "member": requested_member or name,
         }

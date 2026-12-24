@@ -1,4 +1,4 @@
-"""``mobe agent start <claude|pi|codex> --headless --resume <id>``: that session, or a refusal.
+"""``mobe agent start <claude|pi|codex> --resume <id>``: that session, or a refusal.
 
 Two gates, two codes, never the shape of any other failure:
 
@@ -276,7 +276,7 @@ def test_a_start_failure_carries_the_workers_own_last_error(
     launcher = _StubLauncher()
     launcher.not_ready = True
     launcher.start_error = (
-        "Pi P2 headless launch requires explicit --approve trust"
+        "Pi P2 launch requires explicit --approve trust"
     )
     app = make_app(NODE, launcher)
 
@@ -285,7 +285,7 @@ def test_a_start_failure_carries_the_workers_own_last_error(
 
     assert failure.value.code == "STRICT_RESUME_FAILED"
     assert failure.value.data["lastError"] == (
-        "Pi P2 headless launch requires explicit --approve trust"
+        "Pi P2 launch requires explicit --approve trust"
     )
 
 

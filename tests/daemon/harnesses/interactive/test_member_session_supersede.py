@@ -107,7 +107,7 @@ def interactive_address(harness, launcher, monkeypatch, tmp_path) -> str:
 
 def _start_member(app: DaemonApplication, tmp_path, **extra: str) -> str:
     started = app.handle("agent.start", {
-        "name": PI_NAME, "harness": "pi", "mode": "interactive",
+        "name": PI_NAME, "harness": "pi",
         "cwd": str(tmp_path / "workspace"), "provider": "kimi-coding", "model": "k3",
         **extra,
     })

@@ -250,7 +250,7 @@ def test_logical_pair_adoption(rig, codex_host, setup, tmp_path, change, refusal
     cell_app.model_provider = Provider()
     spec = replace(rig.spec, harness='codex', member='member')
     coordinator, _ = gateway_binding(cell_app, {'name': agent.actor}, supports=lambda *_: True)
-    config = {'model': 'group/work', 'harness': 'codex', 'mode': 'interactive'}
+    config = {'model': 'group/work', 'harness': 'codex'}
     coordinator.configure_selection('first', 0, 1, config)
     connector, _ = rig.boot('codex', context)
     app = connector.app

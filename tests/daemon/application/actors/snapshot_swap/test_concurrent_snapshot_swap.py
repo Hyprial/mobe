@@ -112,7 +112,7 @@ def test_eight_concurrent_starts_all_succeed_and_keep_their_session(
     def start(name):
         try:
             result = METHOD_REGISTRY.invoke(app, "agent.start", {
-                "name": name, "harness": "codex", "mode": "headless", "cwd": str(tmp_path / name),
+                "name": name, "harness": "codex", "cwd": str(tmp_path / name),
             })
         except Exception as error:
             return name, f"{type(error).__name__}: {getattr(error, 'code', '')} {error}"

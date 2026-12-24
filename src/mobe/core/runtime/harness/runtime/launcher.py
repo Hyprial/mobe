@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from functools import partial
@@ -186,11 +187,19 @@ class HarnessLauncher:
                                                         logical_gateway=getattr(launch, 'model_execution', None) is not None)
         except ValueError:
             raise _interactive_key_refusal(spec) from None
-        if launch is None:
-            process = connector(spec, channel, None, projected)
-        else:
-            complete = type(launch.environment)(tuple(sorted(projected.items())))
-            process = connector(spec, channel, replace(launch, environment=complete), {})
+        try:
+            if launch is None:
+                process = connector(spec, channel, None, projected)
+            else:
+                complete = type(launch.environment)(tuple(sorted(projected.items())))
+                process = connector(spec, channel, replace(launch, environment=complete), {})
+        except Exception as error:
+            if shutil.which(spec.resolved_command((spec.harness,))[0]) is not None:
+                raise
+            raise InteractiveHarnessStartError(
+                codes.HARNESS_BINARY_MISSING, spec,
+                f"{spec.harness} binary not found on PATH; install it (or fix PATH) before starting a {spec.harness} connector",
+            ) from error
         self._notify_created(process, on_created)
         return process
 

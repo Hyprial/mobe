@@ -204,7 +204,7 @@ def test_interactive_config_args_carry_no_session_ref() -> None:
 
 async def test_native_capabilities_are_backed_by_a_tool_call(tmp_path: Path) -> None:
     for capability in (Capability.PROACTIVE_SEND, Capability.TOOL_INJECTION):
-        entry = support("codex", headless=False, capability=capability)
+        entry = support("codex", capability=capability)
         assert entry is not None
         assert entry.level is SupportLevel.NATIVE
         assert entry.mechanism == "app_server"

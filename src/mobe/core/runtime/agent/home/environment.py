@@ -313,8 +313,6 @@ def compose_worker_child_launch(
     if claude_executable:
         generated["MOBE_CLAUDE_EXECUTABLE"] = claude_executable
         _LOGGER.info("系统 claude 路径: %s", claude_executable)
-    else:
-        _LOGGER.warning("系统 claude 未找到,回退 SDK bundled")
     try:
         generated["MOBE_AGENT_DIR"] = str(
             registry.home_receipt(agent_name).path

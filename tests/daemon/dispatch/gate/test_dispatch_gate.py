@@ -51,7 +51,7 @@ def interactive_address(harness, monkeypatch, tmp_path):
         local_delivery=_LocalDelivery(), harnesses=app._harnesses,
     )
     started = app.handle("agent.start", {
-        "name": PI_NAME, "harness": "pi", "mode": "interactive", "cwd": str(workspace),
+        "name": PI_NAME, "harness": "pi", "cwd": str(workspace),
         "provider": "kimi-coding", "model": "k3",
     })
     assert started["running"] and len(launcher.processes) == 1

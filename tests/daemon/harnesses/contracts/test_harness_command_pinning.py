@@ -169,10 +169,10 @@ def test_cli_start_resolves_binary_through_daemon(
     )
     try:
         result = CliRunner().invoke(
-            _cli_root_app, ["agent", "start", "codex", "--name", "w", "--headless", "--json"]
+            _cli_root_app, ["agent", "start", "codex", "--name", "w", "--json"]
         )
         assert calls == [(
-            "agent.start", {"name": "w", "harness": "codex", "mode": "headless"},
+            "agent.start", {"name": "w", "harness": "codex"},
             {"timeout": (
                 2 * LIFECYCLE_OPERATION_DEADLINE_SECONDS
                 + 3 * LIFECYCLE_WAIT_MARGIN_SECONDS

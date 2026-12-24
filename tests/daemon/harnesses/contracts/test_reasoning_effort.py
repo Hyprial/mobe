@@ -63,7 +63,7 @@ def test_cli_start_sends_official_effort_with_args_omitted(monkeypatch, tmp_path
     monkeypatch.setattr(shutil, "which", lambda name: f"/fake/{name}")
     result = CliRunner().invoke(cli.app, [
         "agent", "start", harness, "--name", "effort", "--cwd", str(tmp_path),
-        "--headless", "--effort", effort, "--json",
+        "--effort", effort, "--json",
     ])
     assert result.exit_code == 0, result.output
     assert [method for method, _ in calls] == ["agent.start"]
@@ -142,7 +142,7 @@ def test_official_effort_reaches_interactive_launcher(monkeypatch, tmp_path, har
     result = CliRunner().invoke(cli.app, ["agent", "start", harness, "--name", "effort",
                                         "--cwd", str(tmp_path), "--effort", "low", "--json"])
     assert result.exit_code == 0, result.output
-    assert calls == [("agent.start", {"name": "effort", "harness": harness, "mode": "interactive",
+    assert calls == [("agent.start", {"name": "effort", "harness": harness,
                                      "cwd": str(tmp_path), "effort": "low"})]
 
 

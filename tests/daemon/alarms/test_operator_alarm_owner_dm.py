@@ -159,8 +159,8 @@ def test_start_precondition_alarm_names_no_retry_and_next_step(tmp_path: Path) -
     application._log_operator_alarm = lambda request: delivery.deliver(request)  # type: ignore[method-assign]
     try:
         next_step = (
-            "Pi P2 headless launch requires explicit --approve trust. "
-            "Run: `mobe start pi --name worker --headless -- --approve`."
+            "Pi P2 launch requires explicit --approve trust. "
+            "Run: `mobe start pi --name worker -- --approve`."
         )
         application._raise_harness_failed_alarm(
             "pi:worker",

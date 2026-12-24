@@ -107,7 +107,7 @@ def test_replace_interactive_switch_is_gone(tmp_path: Path) -> None:
     assert callable(getattr(app, "_ipc_lifecycle_start"))
     with pytest.raises(DaemonRequestError) as raised:
         app.handle("agent.start", {
-            "name": "worker", "harness": "pi", "mode": "headless",
+            "name": "worker", "harness": "pi",
             "cwd": str(tmp_path), "replaceInteractive": True,
         })
     assert raised.value.code == ipc_errors.INVALID_ARGUMENT

@@ -79,7 +79,8 @@ def test_interactive_codex_refuses_every_spelling_that_disables_harness_tools(ar
 
     with pytest.raises(ValueError, match='approvals') as raised:
         interactive_codex_runtime_args(args)
-    assert 'on-request' in str(raised.value)
+    named = args[0] if args[0] in ('--dangerously-bypass-approvals-and-sandbox', '--yolo') else '--ask-for-approval never'
+    assert f"'{named}'" in str(raised.value) and 'headless' not in str(raised.value)
 
 
 def test_normalize_drops_empty_groups_sorts_keys_and_preserves_argv_order():

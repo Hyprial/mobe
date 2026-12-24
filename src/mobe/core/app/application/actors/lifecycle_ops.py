@@ -413,7 +413,6 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 self._ensure_agent(
                     operation.target.actor if launch.member in (None, launch.name) else launch.name,
                     harness=launch.harness,
-                    interactive=not launch.headless,
                     cwd=launch.cwd,
                     args=launch.args,
                     provider=launch.model_provider,
@@ -484,7 +483,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         """Attach the worker's own launch refusal to a start failure (D3).
 
         A start can fail before its real cause reaches the caller: the pi SDK
-        bridge refuses a headless launch without ``--approve`` on a background
+        bridge refuses a launch without ``--approve`` on a background
         connect thread, so ``lifecycle.start`` answers with a generic resume or
         deadline code while the concrete refusal sits on the worker's
         ``last_error``.  Carry that text as additive ``data.lastError`` -- the

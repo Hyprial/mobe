@@ -360,7 +360,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         """Re-derive runtime bindings after a restart, before serving requests.
 
         Bindings are per daemon generation, so without this a restarted daemon
-        would forget that ``foo`` is already running headless and let a second
+        would forget that ``foo`` is already running and let a second
         connector claim the same URI -- the exact collision A1 forbids.
         """
 
@@ -384,7 +384,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             agent = None
             if running or self.agents.get(owner_uri) is None:
                 agent = self._ensure_agent(
-                    owner_uri, harness=spec.harness, interactive=not spec.headless,
+                    owner_uri, harness=spec.harness,
                     cwd=spec.cwd, args=spec.args, provider=spec.model_provider, model=spec.model,
                 )
             if not running:
@@ -436,7 +436,6 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         actor: str,
         *,
         harness: str,
-        interactive: bool,
         cwd: str | None = None,
         args: tuple[str, ...] = (),
         provider: str | None = None,
@@ -479,7 +478,6 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         )
         facts = runtime_capabilities(
             harness,
-            interactive=interactive,
             provider=effective_provider,
             model=effective_model,
             args=args,
@@ -586,7 +584,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             actor, harness=harness, runtime=runtime, refuse_runtimes=refuse_runtimes
         )
         self._ensure_agent(
-            actor, harness=harness, interactive=runtime == RUNTIME_INTERACTIVE,
+            actor, harness=harness,
             cwd=cwd, args=args, prepare_existing_home=True,
         )
         superseded = self._agent_liveness.displaced_by(

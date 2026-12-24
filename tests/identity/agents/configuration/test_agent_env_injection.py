@@ -282,16 +282,16 @@ def test_host_claude_executable_ignores_parent_and_logs_once(
     assert environment.get("MOBE_CLAUDE_EXECUTABLE") != "/untrusted/parent/claude"
     if discovered:
         assert environment["MOBE_CLAUDE_EXECUTABLE"] == discovered
-        expected = f"系统 claude 路径: {discovered}"
+        expected = [f"系统 claude 路径: {discovered}"]
     else:
         assert "MOBE_CLAUDE_EXECUTABLE" not in environment
-        expected = "系统 claude 未找到,回退 SDK bundled"
+        expected = []
     messages = [
         record.getMessage()
         for record in caplog.records
         if record.name == "mobe.core.runtime.agent.home.environment"
     ]
-    assert messages == [expected]
+    assert messages == expected
     assert "/untrusted/parent/claude" not in caplog.text
     assert "SENTINEL-ALPHA" not in caplog.text
 

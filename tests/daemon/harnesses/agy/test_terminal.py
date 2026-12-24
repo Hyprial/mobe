@@ -637,6 +637,6 @@ def test_an_unreadable_folder_refuses_the_launch(tmp_path: Path, denied: Path, o
 
 
 def test_agy_in_a_terminal_is_still_refused_by_the_product() -> None:
-    declared = support("agy", headless=False, capability=Capability.INTERACTIVE_ATTACH)
+    declared = support("agy", capability=Capability.INTERACTIVE_ATTACH)
 
     assert declared is not None and declared.level is SupportLevel.UNSUPPORTED

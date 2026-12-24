@@ -354,10 +354,10 @@ def agent_status_row(*, with_activity: bool | None, include_user_agent: bool = F
         "runState": _RUN_STATE,
         "startupFailure": {
             "type": "object",
-            "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
+            "description": "Latest failed start for this incarnation and configuration: a compensated operation, or saved arguments the program cannot be started with. Cleared by a later lifecycle operation; not process-liveness evidence.",
             "properties": {
                 "operationId": _STRING,
-                "code": {"const": ipc_errors.HARNESS_START_FAILED},
+                "code": {"enum": [ipc_errors.HARNESS_START_FAILED, ipc_errors.HARNESS_ARGS_INVALID]},
                 "message": _STRING,
                 "failedAtMs": {"type": "integer"},
             },

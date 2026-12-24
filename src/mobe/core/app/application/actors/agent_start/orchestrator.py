@@ -163,7 +163,6 @@ def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained
         "accepted": True,
         "running": started.get("readiness") != "unconfirmed",
         **({"warnings": warnings} if warnings else {}),
-        **({"mode": "interactive"} if not spec.headless else {}),
         **{
             key: started[key]
             for key in ("sessionRef", "harnessHandover", "terminal")

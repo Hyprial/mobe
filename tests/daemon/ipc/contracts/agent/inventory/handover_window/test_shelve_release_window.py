@@ -20,9 +20,8 @@
 # - The other cases pin the limits of the rule. A member that is still
 #   running is refused after its confirmation. Each condition alone keeps
 #   the confirmation out, so no refusal waits: a binding for an agent with
-#   no harness row (interactive or headless), a stopped row with a manual
-#   interactive binding (status has no running member), and a running
-#   headless worker (status running, binding not interactive).
+#   no harness row (interactive or headless), and a stopped row with a manual
+#   interactive binding (status has no running member).
 # - A member whose status already says it is not running cannot be
 #   refused at all: live_binding then answers None for any binding, so
 #   that state needs no case here.
@@ -42,7 +41,7 @@ import pytest
 from mobe.kernel import DaemonRequestError
 
 HOLD_SECONDS = 20.0
-REUSE = dict(name='worker', existing='reuse', harness='pi', runtime='headless')
+REUSE = dict(name='worker', existing='reuse', harness='pi')
 
 
 def _record_confirmations(app, monkeypatch, before=lambda: None):
@@ -78,7 +77,7 @@ def interactive_member(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch
     launcher = HarnessLauncher(interactive_connectors={'claude': connector}, worker_channel_factory=channel, python_delivery_gate=python_worker_delivery_gate)
     lifecycle_host(launcher.start, automatic_restore_allowed=connector.automatic_restore_allowed)
     try:
-        app.handle('agent.start', {'name': 'worker', 'harness': 'claude', 'mode': 'interactive', 'cwd': str(tmp_path)})
+        app.handle('agent.start', {'name': 'worker', 'harness': 'claude', 'cwd': str(tmp_path)})
         argv, _ = supervisor.launches[0]
         native = argv[argv.index('--session-id') + 1]
         row, = app.desired_state.load().harnesses
@@ -202,28 +201,6 @@ def test_stopped_member_with_a_manual_binding_is_refused_without_confirmation(ap
 
     with pytest.raises(DaemonRequestError) as failure:
         app.handle('agent.create', REUSE)
-
-    assert failure.value.code == 'AGENT_ALREADY_RUNNING'
-    assert confirmations == []
-
-
-def test_running_headless_worker_is_refused_without_confirmation(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch):
-    from mobe.kernel import HarnessLaunchSpec
-    from tests.daemon.harnesses.actors.authority.support import _Process
-
-    agent = app.agents.create('worker')
-    app.desired_state.upsert_harness(HarnessLaunchSpec('pi', agent.actor, True, cwd=str(tmp_path), status='stopped'))
-    lifecycle_host(lambda spec: _Process())
-    started = app.handle('agent.start', {'name': 'worker', 'mode': 'headless'})
-    assert started['running'], started
-    actor = app.agents.require('worker').uri
-    binding = app._agent_liveness.live_binding(actor)
-    assert binding is not None and binding.runtime == 'headless', binding
-    assert app._managed_worker_running(actor) is True
-    confirmations = _record_confirmations(app, monkeypatch)
-
-    with pytest.raises(DaemonRequestError) as failure:
-        app.handle('agent.create', dict(name='worker', existing='reuse', harness='claude', runtime='interactive'))
 
     assert failure.value.code == 'AGENT_ALREADY_RUNNING'
     assert confirmations == []
