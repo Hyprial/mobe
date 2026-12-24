@@ -40,6 +40,9 @@
  *   report. Shared pages may read every capability, as on the computer; the lists
  *   of desktop-only capabilities and method literals are gone with the old
  *   catalog. The shell names no daemon method itself.
+ * - #2634 (2026-12-24): the body of `createMobileCapabilities` is compared
+ *   statement by statement, and its parameters carry no default value. Checking
+ *   only the returned object let an added statement pass.
  * - #571 review: perform the connection and page availability proofs at their
  *   actual declarations. Ignore comments, and reject alternate factory returns
  *   and adapter references whose catalog checks cannot be verified.
@@ -275,6 +278,17 @@ export function checkMobileShellTsx(ts, root, violations) {
   }
   const extraKeys = [...(properties?.keys() ?? [])]
     .filter(key => key !== pairedAccountKey && key !== wizardKey && key !== hostLinkKey);
+  const bodyExact = matchesStatements(ts, projection?.body?.statements ?? [], `
+    return Object.freeze({
+      pairedAccount: Object.freeze({ owner: descriptor.ownerScope, name: descriptor.ownerName }),
+      hostLink,
+    });
+  `) && projection.parameters.map(parameter => parameter.name.getText(sf)).join() === 'descriptor,hostLink'
+    && projection.parameters.every(parameter => !parameter.initializer);
+  if (projection && !bodyExact) {
+    addViolation(violations, rel, 'mobile-projection-body-not-exact',
+      'createMobileCapabilities may only return pairedAccount and hostLink; no other statement is allowed');
+  }
   if (!projection) addViolation(violations, rel, 'missing-create-mobile-capabilities', 'createMobileCapabilities not found');
   if (!accountValid) {
     addViolation(violations, rel, 'mobile-paired-account-invalid',

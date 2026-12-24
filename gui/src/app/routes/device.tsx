@@ -19,7 +19,7 @@
  * - 连接手机 (#1478, 2026-12-24) is offered in the devices popover on a computer whose catalog admits the pairing
  *   methods. A phone is told apart by its host-link port, not by the snapshot, which is null until the first
  *   publish. The button opens the `mobile-pairing` shell modal, which draws the device page's dialog.
- *   It offers no 「连接手机」, because a phone is not paired from a phone (#2429, 2026-12-24).
+ *   The phone offers no 「连接手机」, because a phone is not paired from a phone (#2429, 2026-12-24).
  * - 用户设置 is always available (the shell falls back to it), unconnected it offers only 外观.
  * - Every page and sub-page is a ShellPage. Top-level pages use the shell's back to the chat; sub-pages go back
  *   one level with their own label (返回设备页 / 返回用户设置).
