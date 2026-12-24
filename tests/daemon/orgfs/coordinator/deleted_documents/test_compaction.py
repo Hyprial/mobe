@@ -4,12 +4,17 @@
 # - The nodes use the real file store; synchronisation is the in-process
 #   ``Cluster``.  The two orders of arrival are applied frame by frame: the
 #   deletion last, as published, and the ``{}`` content last.
+# - A deletion and an edit made apart write the same tree row, and the higher
+#   Yjs client id wins.  The ids are random, so the two cases fix their order.
+#   When the edit wins the document is not deleted, and nothing is compacted
+#   until it is deleted again.
 """A deleted document is compacted, so its overwritten text leaves the disk."""
 
 from __future__ import annotations
 
 import shutil
 from collections.abc import Iterator
+from itertools import count
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +23,7 @@ import pytest
 from mobe.core.app.actor_custody import ActorHostCustody
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator import LocalOrgFs
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator import commit as commit_module
+from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator import registry as registry_module
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import Accepted
 from mobe.core.edge.adapters.storage.replicated_spaces.state import FileStateStore
 from mobe.core.edge.adapters.storage.replicated_spaces.state.fileops import FileOps
@@ -141,7 +147,40 @@ def test_a_withdrawn_document_leaves_no_old_text_on_either_side(disk: Disk, last
     assert trashed_text(b, space_id) == "{}"
 
 
-def test_a_member_that_edited_offline_is_cleaned_and_keeps_merging(disk: Disk) -> None:
+def fix_client_ids(monkeypatch: pytest.MonkeyPatch, step: int) -> None:
+    """Every node opened later gets a higher (1) or lower (-1) client id."""
+
+    ids = count(1 << 40, step)
+    monkeypatch.setattr(registry_module, "new_client_id", lambda: next(ids))
+
+
+def test_an_offline_edit_that_wins_keeps_the_document_until_it_is_deleted_again(
+    disk: Disk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fix_client_ids(monkeypatch, 1)
+    a, b, space_id, cluster = disk.pair()
+    withdraw(a, space_id)
+    b.fs.write_text(space_id, PATH, "offline edit")
+
+    cluster.settle()
+
+    kept = [node.fs.read_text(space_id, PATH)[0] for node in (a, b)]
+    assert kept[0] == kept[1] and kept[0] not in ("", "{}")
+    assert a.fs.trash(space_id) == b.fs.trash(space_id) == []
+    assert b.on_disk(space_id)
+
+    withdraw(a, space_id)
+    cluster.settle()
+
+    assert not a.on_disk(space_id)
+    assert not b.on_disk(space_id)
+    assert trashed_text(b, space_id) == "{}"
+
+
+def test_a_member_that_edited_offline_is_cleaned_and_keeps_merging(
+    disk: Disk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fix_client_ids(monkeypatch, -1)
     a, b, space_id, cluster = disk.pair()
     withdraw(a, space_id)
     b.fs.write_text(space_id, PATH, "offline edit")
