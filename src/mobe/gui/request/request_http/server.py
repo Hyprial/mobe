@@ -53,23 +53,19 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 
-from jsonschema import FormatChecker
-
 from mobe import __version__
 from mobe.kernel import (
     DaemonRequestError,
+    PageAccessError,
     RequestPortError,
-    SchemaValidator,
     canonical_user_uri,
     daemon_request_declarations,
     daemon_request_once,
     ipc_errors,
-    parse_user_uri,
 )
 
 from .catalog import (
     Backend,
-    CALL_TIMEOUT_RANGE,
     CatalogProblem,
     ping_backend,
     CatalogView,
@@ -561,7 +557,7 @@ class RequestHttpServer:
         if route is None:
             failure = HttpFailure(ipc_errors.METHOD_NOT_FOUND, "unknown or unexposed method", status=404)
             return _Envelope(404, self._error_payload(failure, request_id, name), failure.code, failure.dispatch)
-        if route.state != "available" or not route.callable:
+        if not route.ready:
             failure = HttpFailure(
                 "HTTP_NOT_READY",
                 _NOT_READY_MESSAGES.get(route.reason or "", "method is not ready"),
@@ -572,72 +568,18 @@ class RequestHttpServer:
         if route.mode == "server-stream" and (not stream or not expected_digest):
             failure = HttpFailure(ipc_errors.INVALID_ARGUMENT, "stream requires Accept and catalog pin", status=400)
             return _Envelope(400, self._error_payload(failure, request_id, name), failure.code, failure.dispatch)
-        forbidden = sorted(field for field in route.http_forbidden if field in params)
-        if forbidden:
-            failure = HttpFailure(
-                ipc_errors.INVALID_ARGUMENT,
-                "daemon session identity is not accepted over HTTP: "
-                + ", ".join(forbidden),
-                status=400,
-            )
-            return _Envelope(400, self._error_payload(failure, request_id, name), failure.code, failure.dispatch)
+        try:
+            params = route.bind_params(params, owner=admitted.config.owner, actor=admitted.config.actor)
+        except PageAccessError as refused:
+            failure = _refused_call(name, refused)
+            if refused.kind == "identity":
+                raise failure from refused
+            return _Envelope(failure.status, self._error_payload(failure, request_id, name), failure.code, failure.dispatch)
 
-        binding = route.http_binding["identity"]
-        mode = binding["mode"]
-        param: str | None = None
-        selector_forbidden = False
-        selector_in_body = False
-        expected_selector: str | None = None
-        if route.mode == "server-stream" and admitted.config.owner is None:
-            if params:
-                raise HttpFailure(ipc_errors.SENDER_NOT_AUTHENTICATED, "bootstrap only admits catalog", status=403)
-        elif mode in {"local-owner-selector", "local-owner-user-selector"}:
-            expected_selector = canonical_user_uri(admitted.config.owner)
-        if expected_selector is not None:
-            param = str(binding["param"])
-            selector_forbidden = param in route.http_forbidden
-            selector_in_body = param in params
-            if not selector_forbidden and param not in params:
-                params[param] = expected_selector
-        error = _first_schema_error(route.params_schema, params)
-        if error is not None:
-            path = "/".join(str(part) for part in error.absolute_path) or "<root>"
-            failure = HttpFailure(
-                ipc_errors.INVALID_ARGUMENT,
-                f"{name} params do not match the declared schema at {path}",
-                status=400,
-            )
-            return _Envelope(400, self._error_payload(failure, request_id, name), failure.code, failure.dispatch)
-        # Host-only fields are injected after the body schema check so the
-        # HTTP projection can omit them from properties/required entirely.
-        if selector_forbidden and param is not None:
-            params[param] = expected_selector
-        on_behalf_of = route.http_binding.get("onBehalfOf")
-        if isinstance(on_behalf_of, str) and on_behalf_of:
-            params[on_behalf_of] = admitted.config.actor
-        if param is not None:
-            provided = params.get(param)
-            if (
-                provided != expected_selector
-                or (
-                    selector_in_body
-                    and mode in {"local-owner-selector", "local-owner-user-selector"}
-                )
-            ):
-                failure = HttpFailure(
-                    "PRINCIPAL_MISMATCH",
-                    "selector does not match the configured local operator",
-                    status=403,
-                    data={"field": param},
-                )
-                return _Envelope(403, self._error_payload(failure, request_id, name), failure.code, failure.dispatch)
-
-        request_budget = admitted.config.budgets.request_timeout
-        if route.timeout_seconds is not None:
-            request_budget = min(route.timeout_seconds, CALL_TIMEOUT_RANGE[1])
+        request_budget = route.deadline(admitted.config.budgets.request_timeout)
         timeout = request_budget - (time.monotonic() - started)
-        if timeout > 0 and name == "message.send" and parse_user_uri(params["to"][0]) is not None:
-            target = params["to"][0]
+        target = route.user_target(params)
+        if timeout > 0 and target is not None:
             verified = _remote_user_target(admitted, view.routes.get("targets"), target, timeout)
             try:
                 self._still(admitted)
@@ -662,12 +604,9 @@ class RequestHttpServer:
             )
         except Exception as error:  # classified below; never logs params
             return self._daemon_failure(error, route, request_id, name)
-        invalid = False
-        if route.result_filter is not None:
-            invalid = _first_schema_error(route.ipc_result_schema, result) is not None
-            if not invalid:
-                result = route.result_filter(result)
-        if invalid or _first_schema_error(route.result_schema, result) is not None:
+        try:
+            result = route.publish(result)
+        except PageAccessError:
             failure = HttpFailure(
                 "INVALID_RESPONSE",
                 "daemon returned a result outside the declared schema",
@@ -724,7 +663,7 @@ class RequestHttpServer:
         if code == "HTTP_NOT_READY":
             failure.data = data
         elif dispatch == "dispatched" and data is not None:
-            failure.data = _declared_error_data(route, code, data)
+            failure.data = route.error_data(code, data)
         self._log(
             "request",
             requestId=request_id,
@@ -748,7 +687,7 @@ _NOT_READY_MESSAGES = {
 
 
 def _remote_user_target(admitted: _Binding, route: Route | None, target: str, timeout: float) -> bool:
-    if route is None or route.state != "available" or not route.callable:
+    if route is None or not route.ready:
         return False
     try:
         result = admitted.request_once(
@@ -756,18 +695,7 @@ def _remote_user_target(admitted: _Binding, route: Route | None, target: str, ti
         )
     except Exception:
         return False
-    if _first_schema_error(route.result_schema, result) is not None:
-        return False
-    matches = [row for row in result["targets"] if target in (row["targetUri"], row["actor"])]
-    if len(matches) != 1:
-        return False
-    row = matches[0]
-    orgs = row.get("orgs")
-    return (
-        row["targetKind"] == "user" and row["targetUri"] == row["actor"] == target
-        and row["status"] == "unknown" and row["deliverable"] is True
-        and bool(orgs) and all(org.strip() for org in orgs)
-    )
+    return route.names_remote_user(result, target)
 
 
 def _superseded() -> HttpFailure:
@@ -778,18 +706,19 @@ def _superseded() -> HttpFailure:
     )
 
 
-def _first_schema_error(schema: Any, value: Any) -> Any | None:
-    validator = SchemaValidator(_plain(schema), format_checker=FormatChecker())
-    error = next(iter(sorted(validator.iter_errors(value), key=lambda item: tuple(str(part) for part in item.absolute_path))), None)
-    return error
-
-
-def _plain(value: Any) -> Any:
-    if isinstance(value, dict):
-        return {key: _plain(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_plain(item) for item in value]
-    return value
+def _refused_call(name: str, refused: PageAccessError) -> HttpFailure:
+    if refused.kind == "selector":
+        return HttpFailure(
+            "PRINCIPAL_MISMATCH", "selector does not match the configured local operator",
+            status=403, data={"field": refused.fields[0]},
+        )
+    if refused.kind == "identity":
+        return HttpFailure(ipc_errors.SENDER_NOT_AUTHENTICATED, "bootstrap only admits catalog", status=403)
+    if refused.kind == "host-only":
+        message = "daemon session identity is not accepted over HTTP: " + ", ".join(refused.fields)
+    else:
+        message = f"{name} params do not match the declared schema at {'/'.join(refused.fields) or '<root>'}"
+    return HttpFailure(ipc_errors.INVALID_ARGUMENT, message, status=400)
 
 
 def _safe_daemon_message(code: str) -> str:
@@ -806,16 +735,6 @@ def _safe_daemon_message(code: str) -> str:
     }:
         return "the daemon did not return a usable result"
     return "the daemon refused the request"
-
-
-def _declared_error_data(route: Route, code: str, data: Any) -> Any | None:
-    declared = next((item for item in route.errors if item.get("code") == code), None)
-    if declared is None or not isinstance(data, dict):
-        return None
-    schema = declared.get("dataSchema")
-    if not isinstance(schema, dict):
-        return None
-    return data if _first_schema_error(schema, data) is None else None
 
 
 __all__ = ["Rebound", "RequestHttpServer", "StartupRefusal"]

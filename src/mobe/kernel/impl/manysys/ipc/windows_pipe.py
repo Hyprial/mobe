@@ -13,6 +13,11 @@
 # - PipeStream._owned_io checks _close_requested AFTER releasing _io_lock so a
 #   racing close() that observed a busy lock hands settlement to the active I/O
 #   holder without a check/release gap.
+# - send_response calls should_stop while it holds _io_lock, and a subscription's
+#   should_stop asks peer_disconnected (#2722). _io_owner names the thread that
+#   holds the lock: that thread peeks at once, because the handle cannot close
+#   under it. An RLock would be wrong here: leaving the inner _owned_io could
+#   acquire it again and close the handle under a pending overlapped write.
 # - PipeListener restricts its DACL to the current user TokenUser SID plus,
 #   when supplied, a validated S-1-4-*-* desktop-launcher capability SID;
 #   PIPE_REJECT_REMOTE_CLIENTS (0x8) is always set, ConnectNamedPipe winerror
@@ -156,6 +161,7 @@ class PipeStream:
         self.handle = handle
         self.timeout = None
         self._io_lock = threading.Lock()
+        self._io_owner: int | None = None
         self._close_requested = False
 
     def settimeout(self, timeout):
@@ -164,17 +170,24 @@ class PipeStream:
     @contextmanager
     def _owned_io(self):
         self._io_lock.acquire()
+        self._io_owner = threading.get_ident()
         try:
             if self.handle is None or self._close_requested:
                 raise OSError("named pipe is closed or closing")
             yield
         finally:
+            self._io_owner = None
             self._io_lock.release()
             if self._close_requested:
                 self._finish_requested_close()
 
     def peer_disconnected(self) -> bool:
         try:
+            if self._io_owner == threading.get_ident():
+                if self._close_requested:
+                    return True
+                win32pipe.PeekNamedPipe(self.handle, 1)
+                return False
             with self._owned_io():
                 win32pipe.PeekNamedPipe(self.handle, 1)
         except (OSError, pywintypes.error):
