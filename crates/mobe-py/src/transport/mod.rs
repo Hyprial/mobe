@@ -22,14 +22,15 @@ create_exception!(transport, TransportNativeError, PyRuntimeError);
 
 const LONGEST_WAIT: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 
+thread_local! {
+    static LABELLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Label the calling Python thread for ``lock_holder`` reports, once per thread.
 ///
 /// Python threads have no Rust name; the Python name and identifier let the
 /// report show the holder's live Python stack.
 fn label_thread(py: Python<'_>) {
-    thread_local! {
-        static LABELLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    }
     if LABELLED.with(|labelled| labelled.replace(true)) {
         return;
     }
@@ -46,6 +47,20 @@ fn label_thread(py: Python<'_>) {
         })
         .unwrap_or_else(|_| ("<python thread>".to_owned(), 0));
     mobe_transport::name_current_thread(&labelled.0, labelled.1);
+}
+
+/// A rebuild hook runs on the Python thread that called ``reconfigure_connect``
+/// and was labelled there, or on a rebuild thread of the transport. Nothing
+/// joins the latter, so it enters Python only through the exit gate.
+fn rebuild_hook(hook: Py<PyAny>) -> Arc<dyn Fn() + Send + Sync> {
+    Arc::new(move || {
+        if !LABELLED.with(std::cell::Cell::get) {
+            crate::gate::mark_engine_thread();
+        }
+        crate::gate::attach(|py| {
+            let _ = hook.bind(py).call0();
+        });
+    })
 }
 
 /// The live Python stack of a thread, or the marker the Python transport uses.
@@ -475,12 +490,8 @@ impl Transport {
     fn on_rebuild(&self, py: Python<'_>, hook: Py<PyAny>) -> PyResult<Registration> {
         label_thread(py);
         validate_callable(py, &hook)?;
-        let hook = Python::attach(|py| hook.clone_ref(py));
-        let registration = self.inner.on_rebuild(Arc::new(move || {
-            Python::attach(|py| {
-                let _ = hook.bind(py).call0();
-            });
-        }));
+        let hook = rebuild_hook(hook);
+        let registration = py.detach(|| self.inner.on_rebuild(hook));
         Ok(Registration {
             inner: Mutex::new(Some(registration)),
         })
@@ -489,12 +500,8 @@ impl Transport {
     fn on_rebuild_complete(&self, py: Python<'_>, hook: Py<PyAny>) -> PyResult<Registration> {
         label_thread(py);
         validate_callable(py, &hook)?;
-        let hook = Python::attach(|py| hook.clone_ref(py));
-        let registration = self.inner.on_rebuild_complete(Arc::new(move || {
-            Python::attach(|py| {
-                let _ = hook.bind(py).call0();
-            });
-        }));
+        let hook = rebuild_hook(hook);
+        let registration = py.detach(|| self.inner.on_rebuild_complete(hook));
         Ok(Registration {
             inner: Mutex::new(Some(registration)),
         })
