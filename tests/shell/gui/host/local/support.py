@@ -32,8 +32,12 @@ def open_local(tmp_path: Path, **kwargs: Any) -> LocalDaemon:
     return LocalDaemon.open(read_local_config(ENV), home=home, state_dir=state, socket=state / "daemon.sock", node=NODE, **kwargs)
 
 
+def serve(local: LocalDaemon, scenario: Any, *, authority: Any) -> Any:
+    return run_gateway(scenario, upstream=local.transport, config=local.config, authority=authority)
+
+
 def drive(local: LocalDaemon, scenario: Any) -> Any:
-    return run_gateway(scenario, upstream=local.transport, config=local.config, authority=local.authority)
+    return serve(local, scenario, authority=local.authority)
 
 
 async def bearer_status(local: LocalDaemon, token: str, path: str = "/readyz") -> int:
