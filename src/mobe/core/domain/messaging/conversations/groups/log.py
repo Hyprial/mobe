@@ -9,7 +9,8 @@ import json
 from typing import Any, Protocol
 
 from mobe.core.domain.messaging.conversations.groups.membership import (
-    RESULT_PREFIX, MemberConflict, MemberIdentityChanged, MemberResult, apply_member_change, member_result,
+    RESULT_PREFIX, MemberCheck, MemberConflict, MemberIdentityChanged, MemberResult, RetryMemberWrite,
+    apply_member_change, member_result,
 )
 from mobe.core.domain.messaging.conversations.groups.model import CLASS_INTERACTION, EVENT_CREATED, GroupEntry, GroupState, fold_group, ordered
 from mobe.core.domain.messaging.conversations.record.blocks import (
@@ -166,8 +167,7 @@ class GroupLog:
     MemberConflict = MemberConflict
     MemberIdentityChanged = MemberIdentityChanged
 
-    class RetryMemberWrite(RecordUnavailable):
-        """A version conflict before saving requires fresh admission outside the lock."""
+    RetryMemberWrite = RetryMemberWrite
 
     class MembershipChanged(Exception):
         """The sender left the root before a child write committed."""
@@ -249,7 +249,7 @@ class GroupLog:
 
     def append(
         self, group_id: str, entries: Sequence[GroupEntry], *, feed_block_id: str | None = None,
-        member_snapshot: GroupRead | None = None,
+        member_snapshot: MemberCheck | None = None,
     ) -> dict[str, GroupEntry]:
         """Return stored entries, or only the newly inserted event for a manual member change."""
 
@@ -270,7 +270,7 @@ class GroupLog:
             raise record_failure(error) from error
 
     def _append_member(
-        self, group_id: str, entry: GroupEntry, first: GroupRead,
+        self, group_id: str, entry: GroupEntry, check: MemberCheck,
     ) -> dict[str, GroupEntry]:
         fs = self._placement.fs()
         space = self._placement.write_space()
@@ -282,7 +282,7 @@ class GroupLog:
         def commit(values: dict[str, str]) -> None:
             nonlocal result
             live = self._read_files(fs, spaces, group_id, root_only=True, snapshot=(space, values))
-            result = apply_member_change(values, first, live, entry)
+            result = apply_member_change(values, check, live, entry)
 
         try:
             stored = update_blocks(fs, space, group_id, commit, retry=False)
