@@ -22,11 +22,12 @@ from mobe.core.runtime.ports import (
 
 
 def _render_text(request: SendRequest) -> str | None:
-    text = request.text if request.text else None
+    if not request.has_text:
+        return None
     if request.attribute and request.sender is not None:
         header = f"转述自 {display_sender(request.sender)}"
-        return f"{header}：\n\n{text}" if text is not None else header
-    return text
+        return f"{header}：\n\n{request.text}" if request.text is not None else header
+    return request.text
 
 
 class LarkMessaging:
@@ -40,6 +41,14 @@ class LarkMessaging:
         delivered: list[dict[str, Any]] = []
         text_mid: str | None = None
 
+        def primary_id() -> str | None:
+            if text_mid is not None:
+                return text_mid
+            return next(
+                (r.native_message_id for r in items if r.state == "confirmed" and r.native_message_id),
+                None,
+            )
+
         def fail(
             state: FailureState, error: BaseException, reason: str,
             kind: Any, index: int | None, next_att: int, name: str | None = None,
@@ -47,9 +56,12 @@ class LarkMessaging:
             items.append(SendItemReceipt(kind, index, state, reason=reason, file_name=name))
             remaining = items_with_state(request.attachments, "unattempted", start=next_att)
             return OperationFailure(
-                state, error, reason=reason, native_message_id=text_mid,
+                state, error, reason=reason, native_message_id=primary_id(),
                 items=tuple(items) + remaining, resource_deliveries=tuple(delivered),
             )
+
+        if rendered is None and not request.attachments:
+            return OperationFailure("not-sent", ValueError("empty send request"), reason="empty-request")
 
         if rendered is not None:
             try:
@@ -92,8 +104,7 @@ class LarkMessaging:
                 image_key=image_key if isinstance(image_key, str) else None,
             ))
 
-        primary = text_mid or (items[0].native_message_id if items and items[0].native_message_id else "")
-        return SendReceipt(primary, items=tuple(items), resource_deliveries=tuple(delivered))
+        return SendReceipt(primary_id() or "", items=tuple(items), resource_deliveries=tuple(delivered))
 
 
 __all__ = ["LarkMessaging"]

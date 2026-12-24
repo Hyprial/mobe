@@ -317,23 +317,29 @@ class _AdapterAdminMixin:
                 code, message = _ROUTE_SEND_REFUSALS.get(
                     failure.reason, _ROUTE_SEND_REFUSALS["outcome-unknown"]
                 )
-                if (
-                    code in (ipc_errors.USER_DELIVERY_FAILED, ipc_errors.SUBMIT_OUTCOME_UNKNOWN)
-                    and failure.chat_items
-                ):
-                    items_payload = [
-                        row.to_payload(chat_id)
-                        for chat_id, rows in failure.chat_items for row in rows
-                    ]
-                    error_data = {
-                        "adapter": failure.adapter, "route": failure.route or route,
-                        "partial": any(row["state"] == "confirmed" for row in items_payload),
-                        "posts": [
-                            {"chatId": p.chat_id, "nativeMessageId": p.native_message_id}
-                            for p in failure.posts
-                        ],
-                        "items": items_payload,
-                    }
+            if (
+                code in (
+                    ipc_errors.USER_DELIVERY_FAILED,
+                    ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+                    ipc_errors.ADAPTER_OPERATION_FAILED,
+                )
+                and failure.chat_items
+                and (code != ipc_errors.ADAPTER_OPERATION_FAILED or failure.posts)
+            ):
+                items_payload = [
+                    row.to_payload(chat_id)
+                    for chat_id, rows in failure.chat_items for row in rows
+                ]
+                error_data = {
+                    **(error_data or {}),
+                    "adapter": failure.adapter, "route": failure.route or route,
+                    "partial": any(row["state"] == "confirmed" for row in items_payload),
+                    "posts": [
+                        {"chatId": p.chat_id, "nativeMessageId": p.native_message_id}
+                        for p in failure.posts if p.native_message_id
+                    ],
+                    "items": items_payload,
+                }
             cause = failure.__cause__
             self._log(
                 "warn", "daemon", "adapter.routes.send", adapter=failure.adapter,

@@ -89,6 +89,7 @@ class _State:
         self.unexpected: list[str] = []
         self.emitted_urls: list[str] = []
         self.messages: dict[str, dict[str, Any]] = {}
+        self.by_uuid: dict[str, dict[str, Any]] = {}
         self.files: dict[str, dict[str, Any]] = {}
         self.images: dict[str, bytes] = {}
         self.sent: list[dict[str, Any]] = []
@@ -330,10 +331,19 @@ class FakeLark:
         if path == "/open-apis/im/v1/messages" and method == "POST":
             self.state.record(route)
             payload = _decode_json(body)
-            message_id = self.state.mint_message_id()
-            self.state.sent.append({"message_id": message_id, **payload})
-            record = _message_record(message_id, payload)
-            self.state.messages[message_id] = record
+            uuid_key = payload.get("uuid")
+            if not isinstance(uuid_key, str) or not uuid_key.strip():
+                return 400, {"code": 230001, "msg": "missing uuid idempotency key"}
+            with self.state._lock:
+                existing = self.state.by_uuid.get(uuid_key)
+                if existing is not None:
+                    return 200, {"code": 0, "msg": "ok", "data": existing}
+                self.state._next_id += 1
+                message_id = f"om_fake{self.state._next_id:08d}"
+                record = _message_record(message_id, payload)
+                self.state.by_uuid[uuid_key] = record
+                self.state.messages[message_id] = record
+                self.state.sent.append({"message_id": message_id, **payload})
             return 200, {"code": 0, "msg": "ok", "data": record}
 
         if path == "/open-apis/im/v1/messages" and method == "GET":

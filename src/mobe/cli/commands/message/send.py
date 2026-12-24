@@ -25,7 +25,6 @@ from pathlib import Path
 from mobe.error import codes
 from mobe.kernel import ipc_errors, is_cell_id_segment, parse_agent_uri, uri_scheme
 import json
-import math
 import mimetypes
 import os
 import time
@@ -295,20 +294,14 @@ def _require_targets(
     raise MissingParameter(ctx=ctx, param=param)
 
 
-def _route_send_timeout() -> float:
-    raw = os.environ.get("MOBE_IPC_ROUNDTRIP_SECONDS")
-    try:
-        value = float(raw) if raw is not None else _ROUTE_SEND_TIMEOUT_SECONDS
-    except ValueError:
-        return _ROUTE_SEND_TIMEOUT_SECONDS
-    if math.isfinite(value) and 0.0 < value <= _ROUTE_SEND_TIMEOUT_SECONDS:
-        return value
-    return _ROUTE_SEND_TIMEOUT_SECONDS
-
-
 def _send_route_once(services: Any, params: JsonObject) -> Any:
+    timeout = (
+        None
+        if os.environ.get("MOBE_IPC_ROUNDTRIP_SECONDS") is not None
+        else _ROUTE_SEND_TIMEOUT_SECONDS
+    )
     try:
-        return services.runtime.request("adapter.routes.send", params, timeout=_route_send_timeout())
+        return services.runtime.request("adapter.routes.send", params, timeout=timeout)
     except (
         ipc_errors.DaemonUnavailableError, ipc_errors.DaemonDisconnectedError,
         ipc_errors.IpcTimeoutError, CliError,
@@ -343,24 +336,18 @@ def _format_route_failure(error: CliError) -> str | None:
     if not isinstance(items, list) or not items:
         return None
     states = {row.get("state") for row in items if isinstance(row, Mapping)}
-    if not states:
-        return None
     parts: list[str] = []
     if "confirmed" in states:
         parts.append(
-            "Partly sent. Do not resend the whole message; send only the items that were not sent."
+            "Partly sent. Do not resend the whole message; send only the items marked not-sent or unattempted."
         )
     if "unknown" in states:
         parts.append("Check the chat before resending the items marked unknown.")
     if not parts:
         base = str(error).rstrip()
-        if states <= {"not-sent", "unattempted"}:
-            sep = " " if base.endswith((".", "!", "?")) else ". "
-            parts.append(f"{base}{sep}Nothing was sent." if base else "Nothing was sent.")
-        elif base:
-            parts.append(base)
-    listing = _render_route_send(data)
-    return f"{' '.join(parts)}\n{listing}" if listing else " ".join(parts)
+        sep = " " if base.endswith((".", "!", "?")) else ". "
+        parts.append(f"{base}{sep}Nothing was sent.")
+    return f"{' '.join(parts)}\n{_render_route_send(data)}"
 
 
 def _render_route_send(data: Mapping[str, Any]) -> str:
@@ -501,8 +488,16 @@ def send(
                 )
         text = " ".join(message or ()).strip()
         if route is not None:
-            if not route.strip() or (adapter is not None and not adapter.strip()):
-                raise services.CliError(codes.INVALID_ARGUMENT, "--route and --adapter must not be empty")
+            if (
+                not route.strip()
+                or not source_value.strip()
+                or (adapter is not None and not adapter.strip())
+                or (on_behalf_of is not None and not on_behalf_of.strip())
+            ):
+                raise services.CliError(
+                    codes.INVALID_ARGUMENT,
+                    "--route, --adapter, --from, and --on-behalf-of must not be empty",
+                )
             if to or conversation is not None or reply_to is not None or mentions or topic is not None:
                 raise services.CliError(
                     codes.INVALID_ARGUMENT,

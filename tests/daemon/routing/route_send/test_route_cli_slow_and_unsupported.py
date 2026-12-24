@@ -172,7 +172,19 @@ def test_cli_route_file_only_and_timeout_respects_env(
         ["message", "send", "--from", "user:alice", "--route", "group", "hello", "--json"],
     )
     assert res_env.exit_code == 0, res_env.output
-    assert recorded[-1][2] == 42.0
+    assert recorded[-1][2] is None
+    from mobe.kernel.impl.ipc.client import _default_request_timeout
+
+    assert _default_request_timeout("adapter.routes.send") == 42.0
+
+    monkeypatch.setenv("MOBE_IPC_ROUNDTRIP_SECONDS", "not-a-number")
+    res_bad = CliRunner().invoke(
+        _cli_root_app,
+        ["message", "send", "--from", "user:alice", "--route", "group", "hello", "--json"],
+    )
+    assert res_bad.exit_code == 0, res_bad.output
+    assert recorded[-1][2] is None
+    assert _default_request_timeout("adapter.routes.send") == 15.0
 
     spec = METHOD_REGISTRY.get("adapter.routes.send")
     assert spec is not None and spec.spec.call_timeout_seconds is None
@@ -267,7 +279,7 @@ def test_route_slow_real_cli_survives_over_15s_and_disconnect_reports_unknown_on
                 {"chatId": "oc_1", "kind": "image", "index": 1, "state": "unattempted"},
             ],
             [
-                "Partly sent. Do not resend the whole message; send only the items that were not sent.",
+                "Partly sent. Do not resend the whole message; send only the items marked not-sent or unattempted.",
                 "confirmed  group  oc_1  text  om_txt",
                 "not-sent  group  oc_1  file[0]  provider-refused",
                 "unattempted  group  oc_1  image[1]",
@@ -297,7 +309,7 @@ def test_route_slow_real_cli_survives_over_15s_and_disconnect_reports_unknown_on
                 {"chatId": "oc_1", "kind": "file", "index": 0, "state": "unknown", "reason": "outcome-unknown"},
             ],
             [
-                "Partly sent. Do not resend the whole message; send only the items that were not sent.",
+                "Partly sent. Do not resend the whole message; send only the items marked not-sent or unattempted.",
                 "Check the chat before resending the items marked unknown.",
                 "confirmed  group  oc_1  text  om_txt",
                 "unknown  group  oc_1  file[0]  outcome-unknown",
@@ -314,7 +326,7 @@ def test_route_slow_real_cli_survives_over_15s_and_disconnect_reports_unknown_on
                 {"chatId": "oc_grp", "kind": "file", "index": 0, "state": "unattempted"},
             ],
             [
-                "Partly sent. Do not resend the whole message; send only the items that were not sent.",
+                "Partly sent. Do not resend the whole message; send only the items marked not-sent or unattempted.",
                 "confirmed  group  oc_dm  text  om_dm_t",
                 "confirmed  group  oc_dm  file[0]  om_dm_f",
                 "not-sent  group  oc_grp  text  provider-refused",
@@ -450,3 +462,85 @@ def test_route_unsupported_stub_platform_penetrates_to_cli_with_zero_outbound(
         "retryable": False,
     }
     assert gateway.calls == [] and gateway.files == [] and gateway.images == []
+
+
+def test_route_fanout_first_chat_confirmed_second_unsupported_preserves_partial_and_warns_cli(
+    golden_daemon: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mobe.core.runtime.ports.platform_messaging import SendItemReceipt
+    from tests.support.identity.cell_push import edit_gateway
+
+    booted = boot(golden_daemon, monkeypatch)
+    app = booted.daemon.app
+    edit_gateway(
+        app,
+        routes=[
+            {"name": "dm", "type": "direct", "nativeId": "oc_dm_chat"},
+            {"name": "group", "type": "direct", "nativeId": "oc_group_chat"},
+            {"name": "both", "type": "fanout", "members": ["dm", "group"]},
+        ],
+    )
+
+    class _SecondChatUnsupportedPlatform:
+        def send(self, request: SendRequest) -> SendReceipt | OperationFailure:
+            if request.target.native_id == "oc_dm_chat":
+                return SendReceipt(
+                    "om_dm_ok",
+                    items=(SendItemReceipt("text", None, "confirmed", native_message_id="om_dm_ok"),),
+                )
+            return OperationFailure(
+                "not-sent",
+                ValueError("second chat unsupported"),
+                kind="unsupported",
+                operation="send",
+                reason="second chat does not support this operation",
+                retryable=False,
+            )
+
+    monkeypatch.setattr(app, "_platform_messaging", lambda _gw: _SecondChatUnsupportedPlatform())
+
+    def dispatch_to_app(method: str, params: dict[str, Any], **_kwargs: Any) -> Any:
+        try:
+            return app.handle(method, params, _trusted_message_origin="ipc")
+        except Exception as error:
+            code = getattr(error, "code", None)
+            if isinstance(code, str):
+                raise _cli_support.CliError(code, str(error), getattr(error, "data", None)) from error
+            raise
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", dispatch_to_app)
+
+    as_json = CliRunner().invoke(
+        _cli_root_app,
+        ["message", "send", "--from", OWNER_USER, "--route", "both", "--json", "fanout hello"],
+    )
+    assert as_json.exit_code == 1
+    body = json.loads(as_json.stdout)
+    assert body["ok"] is False
+    assert body["code"] == ipc_errors.ADAPTER_OPERATION_FAILED
+    assert body["data"] == {
+        "operation": "send",
+        "kind": "unsupported",
+        "reason": "second chat does not support this operation",
+        "retryable": False,
+        "adapter": ADAPTER,
+        "route": "group",
+        "partial": True,
+        "posts": [{"chatId": "oc_dm_chat", "nativeMessageId": "om_dm_ok"}],
+        "items": [
+            {"chatId": "oc_dm_chat", "kind": "text", "state": "confirmed", "nativeMessageId": "om_dm_ok"},
+            {
+                "chatId": "oc_group_chat", "kind": "text", "state": "not-sent",
+                "reason": "second chat does not support this operation",
+            },
+        ],
+    }
+
+    human = CliRunner().invoke(
+        _cli_root_app,
+        ["message", "send", "--from", OWNER_USER, "--route", "both", "fanout hello"],
+    )
+    assert human.exit_code == 1
+    assert "Partly sent. Do not resend the whole message; send only the items marked not-sent or unattempted." in human.output
+    assert "confirmed  group  oc_dm_chat  text  om_dm_ok" in human.output
+    assert "not-sent  group  oc_group_chat  text  second chat does not support this operation" in human.output

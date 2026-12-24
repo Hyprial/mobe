@@ -49,6 +49,13 @@ def test_e2e004_route_send_steps_1_to_8_against_fake_lark(
             return record
 
         def fake_lark_cli(*args: str, cwd: Path | None = None) -> dict[str, Any]:
+            if args[:2] == ("im", "+chat-messages-list"):
+                target_chat = args[args.index("--chat-id") + 1]
+                chat_items = [
+                    msg for msg in reversed(list(fake.state.messages.values()))
+                    if msg.get("chat_id") == target_chat
+                ]
+                return {"ok": True, "data": {"items": chat_items}}
             assert args[:2] == ("im", "+messages-resources-download")
             key = args[args.index("--file-key") + 1]
             kind = args[args.index("--type") + 1]
@@ -81,11 +88,13 @@ def test_e2e004_route_send_steps_1_to_8_against_fake_lark(
                     get_message=fake_get_message,
                     lark_cli=fake_lark_cli,
                     cleanup_message_ids=cleanup_ids,
-                    count_chat_messages=lambda: len(fake.state.sent),
                 )
 
         assert [s["step"] for s in steps] == [1, 2, 3, 4, 5, 6, 7, 8]
         assert all(s["status"] == "PASS" for s in steps)
+        step7 = steps[6]
+        assert step7["spoofRefused"] == "PAC_PRINCIPAL_UNVERIFIED"
+        assert step7["daemonSpoofRefused"] == "SENDER_NOT_AUTHENTICATED"
         fake.assert_routes_were_used(
             "POST /open-apis/auth/v3/tenant_access_token/internal",
             "POST /open-apis/im/v1/messages",
@@ -94,3 +103,26 @@ def test_e2e004_route_send_steps_1_to_8_against_fake_lark(
         )
         fake.assert_no_unserved_routes()
         fake.assert_every_emitted_url_is_loopback()
+
+
+def test_e2e004_route_send_blocks_when_chat_listing_unavailable_and_hides_chat_id() -> None:
+    e2e_dir = str(ROOT / "contract" / "e2e")
+    sys.path.insert(0, e2e_dir)
+    try:
+        from feishu.evidence import ContractBlocked
+        from feishu.scenarios.route_send import _snapshot_bot_messages
+    finally:
+        sys.path.remove(e2e_dir)
+
+    secret_chat = "oc_secret_group_id_never_log"
+
+    def broken_cli(*_args: str, **_kwargs: Any) -> dict[str, Any]:
+        raise RuntimeError(f"permission denied for {secret_chat}")
+
+    with pytest.raises(ContractBlocked) as raised:
+        _snapshot_bot_messages(broken_cli, secret_chat)
+    assert secret_chat not in str(raised.value)
+
+    with pytest.raises(ContractBlocked) as bad_shape:
+        _snapshot_bot_messages(lambda *_a, **_k: {"ok": True, "data": {}}, secret_chat)
+    assert secret_chat not in str(bad_shape.value)

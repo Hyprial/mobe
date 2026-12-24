@@ -338,3 +338,55 @@ def test_ambiguous_route_invalid_argument_is_not_mistaken_for_stale_daemon(
     assert timer_rec is not None
     assert timer_rec["notifyError"] == "CliError"
     assert timer_rec["notifyError"] != reauth.DAEMON_RESTART_REQUIRED
+
+
+@pytest.mark.parametrize(
+    "cli_args",
+    [
+        ["message", "send", "--from", "user:op", "--route", "", "hello"],
+        ["message", "send", "--from", "user:op", "--route", "   ", "hello"],
+        ["message", "send", "--from", "user:op", "--route", "dm", "--adapter", "", "hello"],
+        ["message", "send", "--from", "user:op", "--route", "dm", "--adapter", "   ", "hello"],
+        ["message", "send", "--from", "", "--route", "dm", "hello"],
+        ["message", "send", "--from", "   ", "--route", "dm", "hello"],
+        ["message", "send", "--from", "user:op", "--on-behalf-of", "", "--route", "dm", "hello"],
+        ["message", "send", "--from", "user:op", "--on-behalf-of", "   ", "--route", "dm", "hello"],
+        ["message", "send", "--from", "user:op", "--route", "dm", "--file", ""],
+        ["message", "send", "--from", "user:op", "--route", "dm", "--image", ""],
+    ],
+    ids=[
+        "empty-route", "space-route", "empty-adapter", "space-adapter",
+        "empty-from", "space-from", "empty-obo", "space-obo",
+        "empty-file", "empty-image",
+    ],
+)
+def test_current_registry_boundary_cli_args_never_trigger_restart_hint(
+    tmp_path: Path, cli_args: list[str]
+) -> None:
+    mobe_bin = str(Path(sys.executable).with_name("mobe"))
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+
+    def current_handler(params: dict[str, Any]) -> dict[str, Any]:
+        raise DaemonRequestError(ipc_errors.ATTACHMENT_PATH_REFUSED, f"refused: {params.get('route')}")
+
+    server = _RegistrySocketServer(state_dir / "daemon.sock", _make_registry(CURRENT_SEND, current_handler))
+    try:
+        res = subprocess.run(
+            [mobe_bin, *cli_args, "--json"],
+            env=_cli_env(tmp_path / "cli", state_dir),
+            capture_output=True, text=True, timeout=20.0, check=False,
+        )
+        assert res.returncode == 1
+        combined = res.stdout + res.stderr
+        assert "mobe daemon restart" not in combined
+        assert "older than this command" not in combined
+        lines = [line for line in res.stdout.splitlines() if line.strip()]
+        if lines:
+            body = json.loads(lines[0])
+            assert body["ok"] is False
+            data = body.get("data")
+            if isinstance(data, dict):
+                assert "mobe daemon restart" not in (data.get("nextSteps") or ())
+    finally:
+        server.stop()

@@ -21,10 +21,13 @@ from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkApiError
 from mobe.core.edge.adapters.transport.network.route_delivery import RouteResource
 from mobe.core.edge.adapters.transport.network.route_push import (
     NOT_SENT,
+    SENT,
     UNKNOWN,
+    CopyTarget,
     PushFailure,
     push_selected_route,
     push_to_adapter_route,
+    push_user_copy,
 )
 from mobe.core.runtime.ports.platform_messaging import (
     ChatTarget,
@@ -332,3 +335,135 @@ def test_a_push_with_files_uses_one_gateway_and_posts_nothing_around_the_port(
     assert (raised.value.state, raised.value.posts) == (NOT_SENT, ())
     assert gateway.posted == 0
     assert len(resolved) == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "mode"),
+    [
+        ("", "no-att"),
+        ("", "with-att"),
+        ("", "second-fail"),
+        (None, "no-att"),
+        (None, "with-att"),
+        (None, "second-fail"),
+    ],
+    ids=[
+        "empty-no-att", "empty-with-att", "empty-second-fail",
+        "none-no-att", "none-with-att", "none-second-fail",
+    ],
+)
+def test_attribute_false_empty_string_and_none_matrix_matches_baseline(
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    text: str | None,
+    mode: str,
+) -> None:
+    class _MatrixGateway:
+        def __init__(self, *, fail_second: bool) -> None:
+            self.fail_second = fail_second
+            self.calls: list[tuple[str, str, str]] = []
+            self.files: list[tuple[str, str, str]] = []
+            self._n = 0
+
+        def send_chat(self, chat_id: str, body: str, *, idempotency_key: str) -> str:
+            self.calls.append((chat_id, body, idempotency_key))
+            self._n += 1
+            return f"om_txt_{self._n}"
+
+        def send_chat_file(
+            self,
+            chat_id: str,
+            name: str,
+            data: bytes,
+            *,
+            media_type: str,
+            idempotency_key: str,
+        ) -> dict[str, Any]:
+            self.files.append((chat_id, name, idempotency_key))
+            if self.fail_second and len(self.files) == 2:
+                raise LarkApiError("send file", 230001, "refused second file")
+            self._n += 1
+            return {
+                "kind": "file",
+                "fileName": name,
+                "mediaType": media_type,
+                "sizeBytes": len(data),
+                "fileKey": f"fk_{len(self.files)}",
+                "nativeMessageId": f"om_file_{len(self.files)}",
+            }
+
+    gw = _MatrixGateway(fail_second=(mode == "second-fail"))
+    app = make_app(tmp_path, monkeypatch, gw)
+    resources = (
+        ()
+        if mode == "no-att"
+        else (
+            RouteResource("a.txt", "file", "text/plain", b"aaa"),
+            RouteResource("b.txt", "file", "text/plain", b"bbb"),
+        )
+    )
+    target = CopyTarget(member="im", is_adapter_member=True, adapter=FRONT_ADAPTER, route="dm")
+    expected_key = "tk:push:cell-1:im:dm"
+    [outcome] = push_user_copy(
+        app,
+        cell_id="cell-1",
+        targets=(target,),
+        text=text,  # type: ignore[arg-type]
+        sender="agent:alice:fd-mac:worker",
+        target_key="tk",
+        attribute=False,
+        resources=resources,
+    )
+
+    if text == "":
+        assert gw.calls == [("oc_dm", "", expected_key)]
+        if mode == "no-att":
+            assert gw.files == []
+            assert (outcome.state, outcome.code, outcome.reason) == (SENT, None, None)
+            assert outcome.native_message_ids == ("om_txt_1",)
+            assert outcome.resource_deliveries == ()
+        elif mode == "with-att":
+            assert gw.files == [
+                ("oc_dm", "a.txt", f"{expected_key}:resource:0"),
+                ("oc_dm", "b.txt", f"{expected_key}:resource:1"),
+            ]
+            assert (outcome.state, outcome.code, outcome.reason) == (SENT, None, None)
+            assert outcome.native_message_ids == ("om_txt_1",)
+            assert [r["nativeMessageId"] for r in outcome.resource_deliveries] == ["om_file_1", "om_file_2"]
+        else:
+            assert gw.files == [
+                ("oc_dm", "a.txt", f"{expected_key}:resource:0"),
+                ("oc_dm", "b.txt", f"{expected_key}:resource:1"),
+            ]
+            assert (outcome.state, outcome.code, outcome.reason) == (
+                SENT, ipc_errors.USER_DELIVERY_FAILED, "resource-partial",
+            )
+            assert outcome.native_message_ids == ("om_txt_1",)
+            assert [r["nativeMessageId"] for r in outcome.resource_deliveries] == ["om_file_1"]
+        return
+
+    assert gw.calls == []
+    if mode == "no-att":
+        assert gw.files == []
+        assert outcome.state == NOT_SENT
+        assert outcome.code == ipc_errors.USER_DELIVERY_FAILED
+        assert outcome.native_message_ids == ()
+        assert outcome.resource_deliveries == ()
+    elif mode == "with-att":
+        assert gw.files == [
+            ("oc_dm", "a.txt", f"{expected_key}:resource:0"),
+            ("oc_dm", "b.txt", f"{expected_key}:resource:1"),
+        ]
+        assert (outcome.state, outcome.code, outcome.reason) == (SENT, None, None)
+        assert outcome.native_message_ids == ("om_file_1",)
+        assert [r["nativeMessageId"] for r in outcome.resource_deliveries] == ["om_file_1", "om_file_2"]
+    else:
+        assert gw.files == [
+            ("oc_dm", "a.txt", f"{expected_key}:resource:0"),
+            ("oc_dm", "b.txt", f"{expected_key}:resource:1"),
+        ]
+        assert (outcome.state, outcome.code, outcome.reason) == (
+            SENT, ipc_errors.USER_DELIVERY_FAILED, "resource-partial",
+        )
+        assert outcome.native_message_ids == ("om_file_1",)
+        assert [r["nativeMessageId"] for r in outcome.resource_deliveries] == ["om_file_1"]

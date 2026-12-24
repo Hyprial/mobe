@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from feishu.content import _lark_message_content
-from feishu.evidence import ContractFailure
+from feishu.evidence import ContractBlocked, ContractFailure
 
 PATTERN_WIDTH = 16
 PATTERN_HEIGHT = 16
@@ -132,6 +132,50 @@ def _download_and_verify(
     }
 
 
+def _snapshot_bot_messages(
+    lark_cli: Callable[..., Any], chat_id: str
+) -> frozenset[str]:
+    """Snapshot bot message ids in the target group as the test user.
+
+    Raises ``ContractBlocked`` if the test user cannot read the group history
+    so zero-outbound assertions are never silently skipped. Never mentions the
+    chat id in error text.
+    """
+
+    try:
+        value = lark_cli(
+            "im", "+chat-messages-list", "--as", "user",
+            "--chat-id", chat_id, "--page-size", "50",
+            "--order", "desc", "--no-reactions", "--json",
+        )
+    except Exception as error:  # noqa: BLE001
+        raise ContractBlocked(
+            "cannot list group messages as test user to verify zero outbound"
+        ) from error
+    data = value.get("data") if isinstance(value, Mapping) else None
+    items = (
+        (data.get("items") if isinstance(data.get("items"), list) else data.get("messages"))
+        if isinstance(data, Mapping)
+        else None
+    )
+    if not isinstance(items, list):
+        raise ContractBlocked(
+            "group message listing returned no list; cannot verify zero outbound"
+        )
+    bot_ids: set[str] = set()
+    for idx, item in enumerate(items):
+        if not isinstance(item, Mapping):
+            continue
+        sender = item.get("sender")
+        sender_type = (
+            sender.get("sender_type") if isinstance(sender, Mapping) else None
+        ) or item.get("sender_type")
+        if sender_type == "app":
+            mid = item.get("message_id")
+            bot_ids.add(mid if isinstance(mid, str) and mid else f"idx:{idx}")
+    return frozenset(bot_ids)
+
+
 def _collect_ids(payload: Mapping[str, Any], bucket: list[str]) -> None:
     for row in payload.get("posts") or ():
         if isinstance(row, Mapping) and isinstance(row.get("nativeMessageId"), str):
@@ -156,9 +200,15 @@ def run_route_send_steps(
     get_message: Callable[[str], Mapping[str, Any]],
     lark_cli: Callable[..., Any],
     cleanup_message_ids: list[str],
-    count_chat_messages: Callable[[], int] | None = None,
+    count_chat_messages: Callable[[], Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Execute steps 1-8 of real-feishu.md using the real CLI and read-back verification."""
+
+    snapshot_messages = (
+        count_chat_messages
+        if count_chat_messages is not None
+        else (lambda: _snapshot_bot_messages(lark_cli, group_chat_id))
+    )
 
     workspace = root / "outbound-workspace"
     cn_file = workspace / f"季度报告-{nonce}.txt"
@@ -257,30 +307,47 @@ def run_route_send_steps(
     ]
     steps.append({"step": 6, "status": "PASS", "count": 4, "messages": v6})
 
-    before_s7 = count_chat_messages() if count_chat_messages is not None else None
+    before_s7 = snapshot_messages()
     step7_ok = mobe_cli(executable, environment, "message", "send", "--route", group_route, "--json", f"ROUTE_STEP7_{nonce}")
     _collect_ids(step7_ok, cleanup_message_ids)
     v7_ok = _verify_text_message(get_message, step7_ok["posts"][0]["nativeMessageId"], expected_chat=group_chat_id, prefix=f"转述自 {actor}", contains=f"ROUTE_STEP7_{nonce}")
-    after_s7_ok = count_chat_messages() if count_chat_messages is not None else None
+    after_s7_ok = snapshot_messages()
     spoof = _run_expect_failure(
         executable, environment, "message", "send", "--route", group_route,
         "--from", "agent:e2e:e2e004-outbound-file:other-agent", "--json", f"ROUTE_STEP7_SPOOF_{nonce}",
     )
-    if count_chat_messages is not None and after_s7_ok is not None and count_chat_messages() != after_s7_ok:
-        raise ContractFailure("step 7 spoofed send posted a message")
-    steps.append({"step": 7, "status": "PASS", "count": 1, "messages": [v7_ok], "spoofRefused": spoof.get("code") or "refused", "before": before_s7})
+    if spoof.get("code") != "PAC_PRINCIPAL_UNVERIFIED":
+        raise ContractFailure(f"step 7 bound-session spoof expected PAC_PRINCIPAL_UNVERIFIED, got {spoof}")
+    unauth_env = {
+        key: value for key, value in environment.items()
+        if key not in ("MOBE_WORKER_ACTOR", "MOBE_WORKER_SESSION_REF")
+    }
+    daemon_spoof = _run_expect_failure(
+        executable, unauth_env, "message", "send", "--route", group_route,
+        "--from", "agent:e2e:e2e004-outbound-file:other-agent", "--json", f"ROUTE_STEP7_UNAUTH_{nonce}",
+    )
+    if daemon_spoof.get("code") != "SENDER_NOT_AUTHENTICATED":
+        raise ContractFailure(f"step 7 daemon spoof expected SENDER_NOT_AUTHENTICATED, got {daemon_spoof}")
+    if snapshot_messages() != after_s7_ok:
+        raise ContractFailure("step 7 spoofed send posted a message to the group")
+    steps.append({
+        "step": 7, "status": "PASS", "count": 1, "messages": [v7_ok],
+        "spoofRefused": spoof["code"], "daemonSpoofRefused": daemon_spoof["code"],
+        "beforeCount": len(before_s7) if isinstance(before_s7, frozenset) else before_s7,
+        "afterCount": len(after_s7_ok) if isinstance(after_s7_ok, frozenset) else after_s7_ok,
+    })
 
     outside = root / f"outside-unauth-{nonce}.txt"
     outside.write_text("unauthorized-file-body", encoding="utf-8")
-    before_s8 = count_chat_messages() if count_chat_messages is not None else None
+    before_s8 = snapshot_messages()
     denied = _run_expect_failure(
         executable, environment, "message", "send", "--route", group_route,
         "--file", str(outside), "--json", f"ROUTE_STEP8_DENIED_{nonce}",
     )
     if denied.get("code") != "ATTACHMENT_PATH_REFUSED":
         raise ContractFailure(f"step 8 expected ATTACHMENT_PATH_REFUSED, got {denied}")
-    if count_chat_messages is not None and before_s8 is not None and count_chat_messages() != before_s8:
-        raise ContractFailure("step 8 unauthorized file send posted a message")
-    steps.append({"step": 8, "status": "PASS", "count": 0, "deniedCode": denied.get("code")})
+    if snapshot_messages() != before_s8:
+        raise ContractFailure("step 8 unauthorized file send posted a message to the group")
+    steps.append({"step": 8, "status": "PASS", "count": 0, "deniedCode": denied["code"]})
 
     return steps

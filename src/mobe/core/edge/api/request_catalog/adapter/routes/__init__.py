@@ -93,6 +93,7 @@ _PARTIAL_DATA = {"type": "object", "properties": {
 }, "required": ["adapter", "route", "partial", "posts", "items"], "additionalProperties": False}
 _OP_FAILED_DATA = {"type": "object", "properties": {
     "operation": _STRING, "kind": {"enum": list(FAILURE_KINDS)}, "reason": _STRING, "retryable": {"type": "boolean"},
+    **_PARTIAL_DATA["properties"],
 }, "required": ["operation", "kind", "reason", "retryable"], "additionalProperties": False}
 SEND = MethodSpec(
     name="adapter.routes.send", owner="daemon.adapters",

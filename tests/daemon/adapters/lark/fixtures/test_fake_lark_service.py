@@ -207,3 +207,33 @@ def _current_event_loop() -> asyncio.AbstractEventLoop | None:
         return asyncio.get_event_loop_policy().get_event_loop()
     except Exception:  # noqa: BLE001 - best-effort restore only
         return None
+
+
+def test_fake_lark_deduplicates_by_uuid_and_refuses_missing_uuid(
+    fake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    import urllib.error
+    import urllib.request
+
+    module, service = fake
+    monkeypatch.setenv(LARK_BASE_URL_ENV, service.base_url)
+    gateway = LarkSdkGateway.from_credentials(module.FAKE_APP_ID, module.FAKE_APP_SECRET)
+
+    first = gateway.send_chat("oc_fake_chat", "same-key", idempotency_key="k-dedup")
+    second = gateway.send_chat("oc_fake_chat", "same-key", idempotency_key="k-dedup")
+    assert first == second
+    assert len(service.state.sent) == 1
+
+    req = urllib.request.Request(
+        f"{service.base_url}/open-apis/im/v1/messages?receive_id_type=chat_id",
+        data=json.dumps({"receive_id": "oc_fake_chat", "msg_type": "text", "content": "{}"}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with pytest.raises(urllib.error.HTTPError) as raised:
+        urllib.request.urlopen(req, timeout=5.0)
+    assert raised.value.code == 400
+    body = json.loads(raised.value.read().decode("utf-8"))
+    assert body["code"] == 230001
+    assert len(service.state.sent) == 1

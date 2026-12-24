@@ -67,6 +67,10 @@ class SendRequest:
     attribute: bool = True
     admitted: Callable[[], bool] | None = None
 
+    @property
+    def has_text(self) -> bool:
+        return self.text is not None or (self.attribute and self.sender is not None)
+
 
 @dataclass(frozen=True, slots=True)
 class SendItemReceipt:
