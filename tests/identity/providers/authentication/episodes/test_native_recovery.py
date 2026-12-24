@@ -12,6 +12,7 @@ from mobe.core.edge.adapters.provider.provider_auth.helper import HelperOutcome,
 
 from .support import (
     _authority,
+    _await_event,
     _fail,
     _status_with_retry_heap_count,
     _wait,
@@ -40,7 +41,7 @@ def test_failed_first_native_tail_detaches_before_later_rounds(tmp_path):
         if calls == 1:
             # This scenario needs a native tail already in flight when the
             # helper fails. Announce admission alone does not establish that.
-            assert old_code_entered.wait(1)
+            _await_event(actor, old_code_entered, "the old device code notice was attempted")
             return HelperOutcome.FAILED
         return HelperOutcome.TIMED_OUT
 
@@ -69,8 +70,8 @@ def test_failed_first_native_tail_detaches_before_later_rounds(tmp_path):
     )
     try:
         assert _fail(actor, "round-1") is AdmissionResult.ACCEPTED
-        assert old_code_entered.wait(1)
-        assert failure_delivered.wait(1)
+        _await_event(actor, old_code_entered, "the old device code notice was attempted")
+        _await_event(actor, failure_delivered, "the failure notice was delivered")
         _wait(lambda: actor.status()["businessCredits"] == 0)
         old_code_key = next(
             key for key in actor._notices if ":code:" in key and ":r1" in key
@@ -79,7 +80,7 @@ def test_failed_first_native_tail_detaches_before_later_rounds(tmp_path):
         assert actor.status()["notificationAttempts"] == 1
 
         assert _fail(actor, "round-2") is AdmissionResult.ACCEPTED
-        assert closing_delivered.wait(1)
+        _await_event(actor, closing_delivered, "the closing notice was delivered")
         assert calls == 3
         assert actor.status()["failed"] == 0
         _wait(lambda: actor.status()["businessCredits"] == 0)
@@ -108,7 +109,7 @@ def test_failed_helper_retires_code_before_native_entry(tmp_path, monkeypatch):
 
     def runner(_provider, announce, *, stop):
         announce(DeviceCodeAnnouncement("EXPIRED", "https://auth.example.test/device", 1, 60))
-        assert queued.wait(1)
+        _await_event(actor, queued, "the device code notice was queued")
         return HelperOutcome.FAILED
 
     def notify(_text, *, idempotency_key):
@@ -122,8 +123,8 @@ def test_failed_helper_retires_code_before_native_entry(tmp_path, monkeypatch):
                        notification_capacity=2, observation_capacity=1)
     try:
         assert _fail(actor) is AdmissionResult.ACCEPTED
-        assert queued.wait(1)
-        assert failure_delivered.wait(1)
+        _await_event(actor, queued, "the device code notice was queued")
+        _await_event(actor, failure_delivered, "the failure notice was delivered")
         release.set()
         _wait(lambda: actor.status()["notificationsPending"] == 0)
         assert native_codes == []
@@ -173,7 +174,7 @@ def test_multi_stale_notice_retirement_only_mutates_on_episode_owner(
     stale = []
     try:
         assert _fail(actor) is AdmissionResult.ACCEPTED
-        assert notify_entered.wait(1)
+        _await_event(actor, notify_entered, "the notifier was called")
         episode = actor._core._episodes["kimi-coding"]
         episode_ref = (episode.key, episode.episode_id)
         for suffix in ("one", "two"):
@@ -363,7 +364,7 @@ def test_queued_codes_that_expire_before_native_entry_are_not_sent(tmp_path, mon
                        notification_capacity=4, observation_capacity=1)
     try:
         assert _fail(actor) is AdmissionResult.ACCEPTED
-        assert entered.wait(1)
+        _await_event(actor, entered, "the queued device code notice was attempted")
         _wait(lambda: all(episode.round == 3 and not episode.inflight
                           for episode in actor._core._episodes.values()))
         release.set()
@@ -393,7 +394,7 @@ def test_queued_code_after_helper_success_is_suppressed_while_recovery_settles(
 
     def runner(_provider, announce, *, stop):
         announce(DeviceCodeAnnouncement("STALE", "https://auth.example.test/device", 1, 60))
-        assert queued.wait(1)
+        _await_event(actor, queued, "the device code notice was queued")
         return HelperOutcome.OK
 
     def notify(_text, *, idempotency_key):
@@ -407,8 +408,8 @@ def test_queued_code_after_helper_success_is_suppressed_while_recovery_settles(
                        notification_capacity=2, observation_capacity=1)
     try:
         assert _fail(actor) is AdmissionResult.ACCEPTED
-        assert queued.wait(1)
-        assert recovered.wait(1)
+        _await_event(actor, queued, "the device code notice was queued")
+        _await_event(actor, recovered, "the recovery notice was delivered")
         release.set()
         _wait(lambda: actor.status()["notificationsPending"] == 0)
         assert native_codes == []

@@ -38,7 +38,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -339,6 +339,7 @@ class ServingOnboardingGateway:
         on_logout_accepted: Callable[[], None] | None = None,
         provisioner: Any | None = None,
         user_key: Callable[[Path, Path, str, Any], Any] | None = None,
+        scheduler: Any | None = None,
     ) -> None:
         if promotion_operation_id is not None and (
             not isinstance(promotion_operation_id, str) or not promotion_operation_id
@@ -398,6 +399,7 @@ class ServingOnboardingGateway:
             journal_reader=journal_reader,
             provisioner=provisioner,
             user_key=self._user_key,
+            scheduler=scheduler,
         )
         self._relogin_lock = threading.RLock()
         self._relogin_driver = ServingReloginDriver(
@@ -413,7 +415,6 @@ class ServingOnboardingGateway:
         self._finalizer = None
         if promotion_operation_id is not None and complete_initialize is not None:
             from .service import PromotionFinalizer
-
             self._finalizer = PromotionFinalizer(complete_initialize)
 
     # -- shared ------------------------------------------------------------
@@ -972,11 +973,11 @@ class ServingOnboardingGateway:
 
         return None
 
-    def on_daemon_ready(self) -> None:
+    def on_daemon_ready(self, *, borrow_identity: Callable[[], AbstractContextManager[bool]] | None = None) -> None:
         finalizer = self._finalizer
         if finalizer is not None:
             finalizer.mark_daemon_ready()
-        self._recovery.start()
+        self._recovery.start(borrow_identity=borrow_identity)
 
     def close(self) -> None:
         """Release a live reauthentication worker and any recovery attempt."""

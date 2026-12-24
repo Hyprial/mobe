@@ -131,6 +131,21 @@ describe('agents read api mapping', () => {
     await expect(api.list()).resolves.toEqual([]);
   });
 
+  it('deleting wins over online: the flag is passed on its own and leaves the run facts alone', async () => {
+    const [online, ...rest] = AGENTS_LIST_ROWS_DATA;
+    const { port } = portWith([{ ...online, status: 'deleting' }, ...rest]);
+    const api = createAgentsApi(port);
+    const rows = await api.list();
+
+    expect(rows[0].deleting).toBe(true);
+    expect(rows[1].deleting).toBeUndefined();
+    expect('deleting' in rows[1]).toBe(false);
+    expect(directoryRowToView(rows[0]).deleting).toBe(true);
+    expect(directoryRowToView(rows[1]).deleting).toBeUndefined();
+    expect(directoryRowToView(rows[0]).availability).toBe('available');
+    expect(directoryRowToExtension(rows[0]).runtime).toBe('online');
+  });
+
   it('maps run state honestly: observed shows, inferred marks, incomplete/stale stays unknown', async () => {
     const { port } = portWith(AGENTS_LIST_ROWS_DATA);
     const api = createAgentsApi(port);
@@ -157,6 +172,17 @@ describe('agents read api mapping', () => {
       runtime: 'online',
       runtimeDetail: '进行中（推断）',
     });
+  });
+
+  it('rechecks a bound first start using only an observed current starting state', async () => {
+    const { port } = portWith([
+      { actor: 'current', runState: { state: 'starting', certainty: 'observed', observationHealth: 'current' } },
+      { actor: 'stale', runState: { state: 'starting', certainty: 'observed', observationHealth: 'stale' } },
+      { actor: 'guessed', runState: { state: 'starting', certainty: 'inferred', observationHealth: 'current' } },
+      { actor: 'stopping', runState: { state: 'stopping', certainty: 'observed', observationHealth: 'current' } },
+    ]);
+    const rows = await createAgentsApi(port).list();
+    expect(rows.map(row => row.runState.starting)).toStrictEqual([true, undefined, undefined, undefined]);
   });
 
   it('maps a row without runState to unknown, never online', async () => {
@@ -226,6 +252,14 @@ describe('agents read api mapping', () => {
       revision: 3,
     });
     expect(grantRowsToProviderGrants([])).toEqual([]);
+  });
+
+  it('distinguishes an explicitly empty last harness from a missing or invalid field', async () => {
+    const { port } = portWith([
+      { actor: 'first', lastHarness: null }, { actor: 'old' },
+      { actor: 'invalid', lastHarness: false }, { actor: 'used', lastHarness: 'codex' },
+    ]);
+    expect((await createAgentsApi(port).list()).map(row => row.lastHarness)).toStrictEqual([null, undefined, undefined, 'codex']);
   });
 
   it('does not turn arbitrary capability object keys into product badges', async () => {

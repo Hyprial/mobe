@@ -12,12 +12,8 @@
 #   ``aliases`` the commands that wait for that command's outcome.
 # - Core boundary slice 1 (#1332, 2026-12-20): the standalone
 #   ActorHostRegistry fallback in OrgFsActorHostCustody stays parked as one
-#   M7/no-app-impl-import row. The CLI OfflineMembership path
-#   (mobe org pin-authority / migration-status) opens a full OrgFsRuntime
-#   through mobe.daemon.OfflineMembership and cannot compose an explicit
-#   core/app actor host without adding a new CLI import-ratchet edge or a
-#   new M1/client-core edge to authority.py; it can only compose explicitly
-#   once the daemon facade is retired (slice 7) or a typed port exists (#1357).
+#   M7/no-app-impl-import row. OfflineMembership now uses a read-only
+#   catalog projection without starting an actor host (#2346).
 """Shared vocabulary of the OrgFS runtime composition."""
 
 from __future__ import annotations
@@ -70,10 +66,19 @@ class _JoinSpace:
     space_id: str
 
 
+@dataclass(eq=False, slots=True)
+class _CheckoutTicket:
+    """The place of one checkout request among those for the same space."""
+
+    deadline: float
+    running: bool = False
+
+
 @dataclass(frozen=True, slots=True)
 class _CheckoutSpace:
     space_id: str
     enabled: bool
+    ticket: _CheckoutTicket | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +102,8 @@ class _MeshCreation:
 _DirectoryCallOperation = _JoinSpace | _CheckoutSpace | _OpenSpaceMesh
 
 
+LIFECYCLE_CLOSING = "directory lifecycle is closing"
+
 @dataclass(frozen=True, slots=True)
 class _LifecycleFailure:
     kind: str
@@ -109,6 +116,7 @@ class _LifecycleFailure:
 class _LifecycleOutcome:
     value: object = None
     error: _LifecycleFailure | None = None
+    unwaited: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,6 +129,7 @@ class _LifecycleCommand:
 @dataclass(slots=True)
 class _LifecycleWaiter:
     done: threading.Event
+    deadline: float = float("inf")
     value: object = None
     error: _LifecycleFailure | None = None
 

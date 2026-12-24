@@ -1,6 +1,6 @@
 /**
  * Decision record (GUI session contract v1, 2026-11-15)
-- This helper is the only reader of contract/gui-session/gui-session.v1.json
+- This helper is the only reader of contract/gui-session/gui-session.v2.json
   for the vitest side. The host conformance suite and the contract tests share
   it so the corpus is parsed in one place.
 - The schema checker implements only the keywords the corpus uses and throws on
@@ -22,7 +22,7 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 export type JsonObject = { [key: string]: Json };
 
 export const REPOSITORY_ROOT = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
-export const CORPUS_PATH = resolve(REPOSITORY_ROOT, 'contract/gui-session/gui-session.v1.json');
+export const CORPUS_PATH = resolve(REPOSITORY_ROOT, 'contract/gui-session/gui-session.v2.json');
 export const README_PATH = resolve(REPOSITORY_ROOT, 'contract/gui-session/README.md');
 
 export function loadSessionContract(): JsonObject {

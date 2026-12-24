@@ -114,6 +114,11 @@ class FacadeContent:
     ) -> tuple[NodeInfo, ...]:
         space = self._space(space_id)
         parent = self._one(space, node)
+        return self._list_projected_children(space, parent, recursive=recursive)
+
+    def _list_projected_children(
+        self, space: _Space, parent: _Node, *, recursive: bool = False,
+    ) -> tuple[NodeInfo, ...]:
         if parent.kind != "dir":
             raise OrgFsError("invalid-argument", {"message": "not a directory"})
         if type(recursive) is not bool:
@@ -465,7 +470,7 @@ class FacadeContent:
         self, space_id: str, glob: str, callback: Callable[[ChangeEvent], None]
     ) -> _Watch:
         watcher = _Watch(glob, callback)
-        self._space(space_id).watches.append(watcher)
+        self._readable_space(space_id).watches.append(watcher)
         with self._lock:
             self._watchers[watcher.watch_id] = watcher
         return watcher

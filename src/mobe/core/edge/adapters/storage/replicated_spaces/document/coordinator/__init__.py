@@ -25,6 +25,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.comm
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.host import (
     AdmissionViewOf,
     SpaceSyncHost,
+    StateAdmission,
     StateDispatch,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.registry import CONTENT_CAPACITY, DocRegistry
@@ -43,7 +44,9 @@ from mobe.core.edge.adapters.storage.replicated_spaces.document.projection impor
 from mobe.core.edge.adapters.storage.replicated_spaces.document.space_state import FacadeSpaceState
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import ResultStateAdmission
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import RemoteWriterVerifier
+from mobe.core.edge.adapters.storage.replicated_spaces.api import SpaceInfo
 from mobe.core.edge.adapters.storage.replicated_spaces.state import StateStore
+from mobe.core.runtime.ports import PathRules
 
 
 def _silent(_level: str, _event: str, **_fields: object) -> None:
@@ -54,6 +57,7 @@ class LocalOrgFs(
     StateDispatch,
     StateCommit,
     StateRemote,
+    StateAdmission,
     StateSpaces,
     StateTreeOps,
     FacadeEffects,
@@ -77,6 +81,10 @@ class LocalOrgFs(
         blobs: Any = None,
         store_factory: Callable[[str, bool], StateStore] | None = None,
         store_discard: Callable[[str], None] | None = None,
+        prepare_create_store: Callable[[str, bool], None] | None = None,
+        open_create_preview: Callable[[str], StateStore | None] | None = None,
+        close_unloaded_store: Callable[[StateStore], None] | None = None,
+        create_guard: Callable[[str, SpaceInfo | None, Callable[[str], str] | None], None] | None = None,
         actor_host: Any = None,
         actor_host_factory: Callable[[], Any] | None = None,
         logger: Callable[..., None] | None = None,
@@ -84,22 +92,31 @@ class LocalOrgFs(
         remote_writer_verifier: RemoteWriterVerifier | None = None,
         on_remote_document: Callable[[str], None] | None = None,
         content_capacity: int = CONTENT_CAPACITY,
+        path_rules: PathRules | None = None,
     ) -> None:
         if store_factory is None:
             memory = MemoryStores()
             store_factory, store_discard = memory, memory.discard
         self.mesh = None
+        self.space_room = None
+        self._before_space_load: Callable[[str], None] | None = None
+        self._on_space_ready: Callable[[], None] | None = None
         self.blobs = blobs
         self.author = author
         self.actor = actor
         self.node_id = node_id
         self._store_factory = store_factory
         self._store_discard = store_discard
+        self._prepare_create_store = prepare_create_store
+        self._open_create_preview = open_create_preview
+        self._close_unloaded_store = close_unloaded_store or (lambda store: store.close())
+        self._create_guard = create_guard
         self._logger = logger or _silent
         self._admission = admission or ResultStateAdmission()
         self._remote_writer_verifier = remote_writer_verifier
         self._on_remote_document = on_remote_document
         self._content_capacity = content_capacity
+        self._path_rules = path_rules
         self._process_token = uuid.uuid4().hex[:12]
         self._registries: dict[str, DocRegistry] = {}
         self._syncs: dict[str, Any] = {}

@@ -7,10 +7,23 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.domain.cells.kinds.org.network.request import (
-    IssuedCredentialReply, OrgAddressV2, RequestMailboxPorts, process_org_mailbox_once, read_accept_requests,
+    IssuedCredentialReply,
+    MailboxReplyTerminal,
+    OrgAddressV2,
+    RequestMailboxPorts,
+    process_org_mailbox_once,
+    read_accept_requests,
 )
-from mobe.core.domain.cells.kinds.org.network.request.invitations import AccountInvitation, register_invitation
-from mobe.core.domain.cells.kinds.org.network.request.store import mailbox_space_lock
+from mobe.core.domain.cells.kinds.org.network.request.invitations import (
+    AccountInvitation,
+    register_invitation,
+    resolve_proof,
+)
+from mobe.core.domain.cells.kinds.org.network.request.store import (
+    check_24h_quota,
+    mailbox_space_lock,
+    read_request_record,
+)
 from mobe.identity import ORG_META_DOC
 from tests.daemon.org.network.request_mailbox.test_mailbox_worker_and_idempotency import (
     BOB_PUB, BOB_SUB, BOB_USER, CAROL_PUB, ISSUER, NOW_MS, _FakeMailboxPort, _FakeVerifier,
@@ -46,8 +59,8 @@ class Exchange:
 
         self.mailbox.list_requests = requests
 
-    def post(self, rid, *, mailbox_id="private-invite", valid=True, pub=BOB_PUB, sub=BOB_SUB):
-        nonce = self.ticket.nonce(sub, BOB_USER, pub) if valid else "c" * 22
+    def post(self, rid, *, mailbox_id="private-invite", valid=True, pub=BOB_PUB, sub=BOB_SUB, ticket=None):
+        nonce = (ticket or self.ticket).nonce(sub, BOB_USER, pub) if valid else "c" * 22
         self.verifier.mapping[rid] = _verified(
             rid, mailbox_id=mailbox_id, nonce=nonce, device_public_key=pub, sub=sub,
         )
@@ -121,6 +134,55 @@ def test_rejection_does_not_consume_but_issue_interruption_does_reserve(exchange
     assert [s["request_id"] for s in exchange.signed] == ["real", "real"]
     assert len({s["operation_id"] for s in exchange.signed}) == 1
     assert exchange.mailbox.replies[-2]["errorCode"] == "invite_consumed"
+
+
+@pytest.mark.parametrize(("superseded", "approval_slots"), [(True, 2), (False, 1), (True, 1)])
+def test_approval_delivery_and_remaining_quota(exchange, monkeypatch, superseded, approval_slots):
+    home = exchange.app.mobe_home
+    address = exchange.ticket.address
+    next_ticket = AccountInvitation.create(address, exchange.ticket.expires_at_ms)
+    with mailbox_space_lock(home, exchange.space):
+        register_invitation(home, next_ticket, tailnet_id=exchange.space, now_ms=NOW_MS)
+
+    exchange.ports = replace(exchange.ports, max_approvals_per_24h=approval_slots)
+    exchange.post("first")
+    send = exchange.mailbox.reply_request
+    attempts = []
+
+    def reply(mailbox_id, request_id, **options):
+        attempts.append((request_id, options["decision"]))
+        if request_id == "first" and len(attempts) == 1:
+            assert options["decision"] == "approve"
+            exchange.post("second", ticket=next_ticket)
+            if superseded:
+                raise MailboxReplyTerminal("request_not_pending", status="closed")
+        return send(mailbox_id, request_id, **options)
+
+    monkeypatch.setattr(exchange.mailbox, "reply_request", reply)
+    exchange.poll()
+    assert attempts == [("first", "approve")]
+    first = read_request_record(home, exchange.space, address.mailbox_id, "first")
+    assert first is not None and first["state"] == "replied"
+    assert first.get("terminalCode") == ("request_not_pending" if superseded else None)
+    assert first["replyCiphertext"] == "sealed"
+    proof = exchange.verifier.mapping["first"]
+    assert resolve_proof(
+        home, exchange.space, exchange.space, replace(proof, request_id="fresh"), now_ms=NOW_MS, reserve=False,
+    ) == "INVITE_CONSUMED"
+    assert check_24h_quota(home, exchange.space, now_ms=NOW_MS, limit=1)[0] is False
+
+    counts = exchange.poll(when=NOW_MS + 1)
+    can_approve = approval_slots > 1
+    assert counts["skipped"] == 1
+    assert counts["approved"] == int(can_approve)
+    assert counts["rejected"] == int(not can_approve)
+    assert attempts == [("first", "approve"), ("second", "approve" if can_approve else "refuse")]
+    assert exchange.mailbox.replies[-1]["errorCode"] == (None if can_approve else "rate_limited")
+    assert [grant["request_id"] for grant in exchange.signed] == (["first", "second"] if can_approve else ["first"])
+
+    assert exchange.poll(when=NOW_MS + 2)["skipped"] == 2
+    assert exchange.listed == [address.mailbox_id] * 3
+    assert len(attempts) == 2
 
 
 def test_signed_request_without_matching_nonce_is_never_approved(exchange):

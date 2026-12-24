@@ -72,7 +72,7 @@ from mobe.core.domain.messaging.conversations.groups import (
     wake_members,
 )
 from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage
-from mobe.core.domain.messaging.interface import GroupRead, RecordUnavailable
+from mobe.core.domain.messaging.interface import GroupRead, InboxContentInvalid, RecordUnavailable
 from mobe.kernel import parse_agent_uri
 
 from .requests import group_log
@@ -113,8 +113,12 @@ def _row(entry: GroupEntry, member_id: str, sender: str, recipient: str) -> Inbo
     if entry.reply_to is not None:
         payload["replyTo"] = entry.reply_to.to_json()
     group_id = entry.conversation_id
+    try:
+        message_id = group_row_id(group_id, entry.entry_id, member_id)
+    except UnicodeEncodeError:
+        raise InboxContentInvalid("group row identity must be valid UTF-8") from None
     return InboxMessage(
-        message_id=group_row_id(group_id, entry.entry_id, member_id),
+        message_id=message_id,
         conversation_id=group_id,
         sender=sender,
         recipient=recipient,
@@ -155,13 +159,19 @@ def deliver_entry(app: Any, entry: GroupEntry, state: GroupState, *, wake: bool,
         visible = entry if projection is None else projection.entry_for(member_id, entry)
         if visible is None:
             continue
-        row = _row(visible, member_id, sender, str(agent.uri))
+        row = None
         try:
+            row = _row(visible, member_id, sender, str(agent.uri))
             accepted = bool(transport.deliver(row))
-        except Exception as error:  # noqa: BLE001 - the next start delivers it again
-            accepted = False
+        except Exception as error:  # noqa: BLE001 - isolate the member's delivery
+            refused = isinstance(error, InboxContentInvalid)
+            if row is None and not refused:
+                raise
+            fields = {"code": error.code} if refused else {}
             _log(app, "warn", "conversation.group_row_failed", conversationId=entry.conversation_id,
-                 entryId=entry.entry_id, messageId=row.message_id, errorType=type(error).__name__)
+                 entryId=entry.entry_id, messageId=None if row is None else row.message_id,
+                 errorType=type(error).__name__, **fields)
+            continue
         if not accepted:
             continue
         delivered += 1

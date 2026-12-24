@@ -18,7 +18,8 @@ from mcp.client._memory import InMemoryTransport
 from mcp.client.session import ClientSession
 
 from mobe import __version__
-from mobe.kernel import CHANNEL_PROTOCOL_VERSION
+from mobe.kernel import CHANNEL_PROTOCOL_VERSION, ipc_errors
+from mobe.core.edge.api.mcp.api import DaemonRequestRejected
 from mobe.kernel.impl.log import Logger
 from mobe.core.edge.api.mcp import (
     ClaudeChannelAdapter,
@@ -774,6 +775,46 @@ async def test_mutating_orgfs_p2_surfaces_are_not_mcp_tools() -> None:
             "orgfs_unban",
         }
     )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "permanent, state, tool",
+    [(False, "unknown", "orgfs_trash"), (True, "saved", "orgfs_stat")],
+)
+async def test_orgfs_remove_outcome_points_to_a_read_tool(monkeypatch, permanent, state, tool) -> None:
+    factory = FakeFactory([])
+
+    async def reject(connection, method, params, *, request_id=None):
+        connection.calls.append((method, params))
+        raise DaemonRequestRejected(ipc_errors.SUBMIT_OUTCOME_UNKNOWN, "injected failure", {"commitState": state})
+
+    monkeypatch.setattr(FakeConnection, "request", reject)
+    adapter = ClaudeChannelAdapter(
+        StatelessDaemonProxy(factory),
+        WakeCoordinator(wake_targets(), ClaudeChannelDriver(RecordingChannel())),
+        actor="alice",
+        session_ref="session-fixed",
+        cwd="/work/alice",
+        command=("claude",),
+        member_reports=FakeMemberReports(),
+    )
+    server = create_channel_mcp_server(adapter)
+    async with (
+        InMemoryTransport(server) as (read_stream, write_stream),
+        ClientSession(read_stream, write_stream) as client,
+    ):
+        await client.initialize()
+        result = await client.call_tool("orgfs_remove", {"spaceId": "space-1", "node": "a", "permanent": permanent})
+
+    assert result.is_error is True
+    assert [method for method, _ in factory.calls] == ["orgfs.remove"]
+    error = json.loads(result.content[0].text.removeprefix("Error executing tool orgfs_remove: "))
+    assert error["code"] == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+    assert error["data"] == {"commitState": state}
+    assert state in error["message"]
+    assert ("unknown-doc" in error["message"]) == permanent
+    assert tool in error["message"]
 
 
 @pytest.mark.anyio

@@ -5,11 +5,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.edge.services.forwarding.membership import wire
+from mobe.core.edge.services.forwarding import ForwardingSidecarController
 from mobe.core.edge.services.forwarding.policy import (
     FORWARD_PROTOCOL_VERSION,
     ForwardingSidecarError,
 )
+from mobe.core.edge.services.forwarding.replies import ReplyDispatcher
 from mobe.core.edge.api.ipc.server import _IpcServerMixin
 from mobe.core.domain.cells.kinds.org.network.ipc import _translate
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
@@ -20,8 +21,9 @@ MAX_RECEIVED = (1 << 20) + 1
 
 
 def response_error(data, code):
-    controller = wire.MembershipWireMixin()
+    controller = object.__new__(ForwardingSidecarController)
     controller._write_lock = threading.Lock()
+    controller._replies = ReplyDispatcher()
     sent = []
     controller._send = sent.append
 
@@ -32,10 +34,21 @@ def response_error(data, code):
         assert match(event)
         return event
 
-    controller._await_response = response
+    controller._next = lambda waiter, *, deadline: response(
+        lambda candidate: candidate.get("requestId") == waiter.request_id,
+        deadline=deadline,
+    )
     with pytest.raises(ForwardingSidecarError) as caught:
         controller.membership_request("invite-redeem", {})
     return caught.value
+
+
+@pytest.mark.parametrize(("code", "cause"), [
+    ("FORWARD_PROTOCOL", "remote-error"), ("AUTHORITY_UNREACHABLE", None),
+])
+def test_a_membership_refusal_without_a_specific_code_is_marked_remote(code, cause):
+    error = response_error(None, code)
+    assert (error.code, error.cause) == (code, cause)
 
 
 def domain_data(code):

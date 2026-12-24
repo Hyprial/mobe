@@ -26,12 +26,13 @@ def _pending(app: Any, actor: str) -> list[str]:
 
 
 def _document(app: Any, cell_id: str) -> str | None:
+    from mobe.core.domain.cells.runtime.layout import cell_path
     from mobe.identity import org_space_name
 
     fs = app._require_orgfs_runtime().facade.inner
     [space] = [info for info in fs.spaces() if info.name == org_space_name(ORG)]
     try:
-        content, _ = fs.read_text(space.space_id, f"cells/agent/{cell_id}.json")
+        content, _ = fs.read_text(space.space_id, cell_path("agent", cell_id, fs.author))
     except Exception:  # noqa: BLE001 - absent document
         return None
     return content

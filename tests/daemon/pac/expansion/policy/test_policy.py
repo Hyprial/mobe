@@ -7,7 +7,7 @@ from mobe.core.domain.pac.contracts.expansion.policy import (
     effective_limits,
     load_expansion_policy,
 )
-from mobe.identity import PAC_EXPANSION_INVALID, PAC_EXPANSION_POLICY_UNAVAILABLE, PacError
+from mobe.error.pac import PAC_EXPANSION_INVALID, PAC_EXPANSION_POLICY_UNAVAILABLE, PacError
 
 
 def write_policy(home: Path, raw: str) -> None:

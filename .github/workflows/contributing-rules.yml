@@ -38,7 +38,7 @@
 #   the body downgrades its red and only this workflow reruns when the body is
 #   edited. It reads the base and head SHAs from the same live pull, so the
 #   checkout keeps full history for the merge base. Skill-Impact and the
-#   CHANGELOG [Next] entry are reminders: scripts/ci/check_pr_reminders.py
+#   changelog entry are reminders: scripts/ci/check_pr_reminders.py
 #   exits 0 and prints ::warning, so they never turn this check red. No step
 #   uses continue-on-error.
 name: contributing-rules
@@ -87,9 +87,15 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" > "${RUNNER_TEMP}/pr.json"
           jq -j '.body // ""' "${RUNNER_TEMP}/pr.json" > "${RUNNER_TEMP}/pr-body.txt"
           created_at="$(jq -er '.created_at' "${RUNNER_TEMP}/pr.json")"
+          printf '[]\n' > "${RUNNER_TEMP}/pr-files.json"
+          if jq -e '.user.login == "dependabot[bot]"' "${RUNNER_TEMP}/pr.json" > /dev/null; then
+            gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100" \
+              | jq -s 'add // []' > "${RUNNER_TEMP}/pr-files.json"
+          fi
           uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_pr_hygiene.py \
             submitted-by --body-file "${RUNNER_TEMP}/pr-body.txt" \
-            --pr-number "${PR_NUMBER}" --created-at "${created_at}"
+            --pr-number "${PR_NUMBER}" --created-at "${created_at}" \
+            --pr-file "${RUNNER_TEMP}/pr.json" --files-file "${RUNNER_TEMP}/pr-files.json"
       - name: Require the Architecture section when the review reads the PR
         env:
           GH_TOKEN: ${{ github.token }}
@@ -128,7 +134,7 @@ jobs:
           set -euo pipefail
           uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_pr_reminders.py skill-impact \
             "${RUNNER_TEMP}/arch-pr.json" "${RUNNER_TEMP}/arch-files.json"
-      - name: Remind about the CHANGELOG [Next] entry (warning only)
+      - name: Remind about the changelog entry (warning only)
         run: |
           set -euo pipefail
           uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_pr_reminders.py changelog \

@@ -1,5 +1,7 @@
 # Agent 配置：服务蓝图
 
+当前状态：部分实现（#1702 衔接 AC-1 至 AC-4 的主 Agent 首次配置与启动，其他场景见 #1468）。AC-2、AC-3、AC-15 中[注册或启动 Magpie 前的确认](../../../reference/decisions.md#d-magpie-service-consent)由 #1865 实现，独立 macOS 签名版验收见 #1870。
+
 > **状态**　已定（负责人 2026-12-20 批准），三层写法的第一份样例（#1528），编号前缀 AC，与[产品旅程](journey.md)逐步对应。负责人 2026-12-20 对 #1456 的裁定和「mobe 是不是一个 Agent」的回答沿用 #1469，见[已定事项](#已定事项)与[主 Agent](#主-agentmobe)。本文不改变已上线行为，实现另开 `impl` 议题。
 
 ## 已定事项
@@ -67,7 +69,7 @@ t1rd 2026-12-20 对实现的裁定（#1517，实现 #1518，决策 [d-main-agent
 
 ### AC-2 添加模型账号（旧 B2、M2）
 - mobe：不适用（起步）
-- 确认：浏览器授权本身
+- 确认：添加前读取账号和目录沿用 AC-15。订阅登录另在浏览器授权
 - daemon：`user.provider.login`、`user.provider.login.status`、`user.provider.login.cancel`
 - 错误：授权、保存分别报告；超时或结果未知给「重新检查」
 - GUI：在原页嵌入添加流程，完成后回到原页并刷新模型列表
@@ -77,9 +79,9 @@ t1rd 2026-12-20 对实现的裁定（#1517，实现 #1518，决策 [d-main-agent
 
 ### AC-3 给 mobe 选模型（旧 B3、B4）
 - mobe：不适用（起步）
-- 确认：无
+- 确认：读取模型列表时只连接已有网关。需要注册或启动服务时，GUI 先征得本次同意
 - daemon：`user.provider.models`，`agent.model.configure`，`agent.start`
-- 错误：模型列表失败带原因（网关不在线、管理密钥被拒、超时），坏行跳过并标不完整（#1475）；保存成功、启动失败分开报告
+- 错误：模型列表失败带原因（网关不在线、身份无法核对、访问被拒、管理密钥无法核对、超时），坏行跳过并标不完整（#1475）；保存成功、启动失败分开报告
 - GUI：模型选择器，「保存并启动」一次完成
 - CLI：`mobe agent model configure <名字> --harness <harness> --model <模型> --binding-revision … --cell-revision … --operation-id …`，再 `mobe agent start <harness> --name <名字>`
 - 手机：不适用
@@ -167,7 +169,7 @@ t1rd 2026-12-20 对实现的裁定（#1517，实现 #1518，决策 [d-main-agent
 - 缺口：无
 
 ### AC-13 删除（旧 E5）
-- mobe：命令 `mobe agent destroy <名字> --yes`
+- mobe：现在用命令 `mobe agent destroy <名字> --yes`；AC-G8 实现后先 `--dry-run`，用户同意后按编号执行
 - 确认：先列影响（`agent.destroy.preview`）
 - daemon：`agent.destroy.preview`、`agent.destroy`；不想删时可改为重置（`agent.reset.preview`、`agent.reset`，所有普通 Agent 可用）
 - 错误：失败时不改动
@@ -178,7 +180,7 @@ t1rd 2026-12-20 对实现的裁定（#1517，实现 #1518，决策 [d-main-agent
 
 ### AC-14 重置 mobe（旧 E5b）
 - mobe：`mobe agent reset <名字>`（AC-G12，S2 #1519）；`mobe agent destroy` 对主 Agent 拒绝
-- 确认：`agent.reset.preview` 列出清除（harness、模型绑定、启动规格、启动参数、工作目录、首选与上次 harness、上次会话、模型与运行事实）与保留（地址、名字、头像、记忆、对话、群、主 Agent 标记）的内容
+- 确认：`agent.reset.preview` 列出清除（有自定义工具权限规则时排在最前，先禁止后允许，并说明重新选 harness 后用默认规则、需要重新设置；主 Agent 没有默认的禁止规则，改为说明重置后没有任何禁止规则；harness、模型绑定、启动规格、启动参数、工作目录、首选与上次 harness、上次会话、模型与运行事实；附加 harness 成员列出名字）与保留（地址、名字、头像、记忆、对话、群、平台接入、主 Agent 标记；后两项只在有时列出）的内容；断开平台由用户另行操作
 - daemon：`agent.destroy`、`agent.destroy.preview` 与 PAC 回收按主 Agent 标记拒绝或跳过，返回 `MAIN_AGENT_UNDELETABLE`；`teleport.run` 返回 `MAIN_AGENT_NOT_MOVABLE`；`agent.reset.preview` / `agent.reset` 先停运行再清除（[契约](../../../../contract/daemon-request/README.md#main-agent-and-agent-reset)）
 - 错误：`MAIN_AGENT_UNDELETABLE`、`MAIN_AGENT_NOT_MOVABLE` 已登记；重置被 `PREVIEW_STALE` 拒绝时保持原配置
 - GUI：主 Agent 设置页没有「删除」，有「停用」「重置」
@@ -188,7 +190,7 @@ t1rd 2026-12-20 对实现的裁定（#1517，实现 #1518，决策 [d-main-agent
 
 ### AC-15 查看账号（旧 M1、M4）
 - mobe：命令 `mobe provider list`
-- 确认：无
+- 确认：已运行时可直接查看。GUI 无法确认服务正在运行时先询问，自动读取不注册或启动服务。参数不兼容时按[旧端恢复流程](../../magpie-service-consent.md#旧版拒绝或参数不兼容)明确允许后只展示账号列表。命令行沿用原规则
 - daemon：`user.provider.list`、`user.provider.catalog`
 - 错误：网关不可达时说明，不显示成没有账号
 - GUI：设置 → 本机 → 本机模型账号（替换「接入 AI」「已接入的 AI 引擎」）
@@ -221,19 +223,19 @@ t1rd 2026-12-20 对实现的裁定（#1517，实现 #1518，决策 [d-main-agent
 | 编号 | 缺口 | 建议 |
 | --- | --- | --- |
 | AC-G1 | 程序检查与安装只在 GUI（`user.provider.tools.*`） | `mobe provider tools [inspect\|install]`，或放到 `mobe doctor` |
-| AC-G2 | 没有列出可选模型的命令 | `mobe provider models --harness <harness>` |
-| AC-G3 | `agent model configure` 要手填三个修订号和操作编号 | 不传时读取当前修订、自动生成编号，`--json` 仍返回它们 |
+| AC-G2 | 没有列出可选模型的命令 | `mobe provider models --harness <harness>`，见[设计](../../cli-model-select-and-preview-2026-12-22.md) |
+| AC-G3 | `agent model configure` 要手填两个修订号和操作编号 | 不传时读取当前修订、自动生成编号，`--json` 仍返回它们，见[设计](../../cli-model-select-and-preview-2026-12-22.md) |
 | AC-G4 | `message conversation list` 只按对话列出 | 增加 `--by-peer` |
 | AC-G5 | 没有 `agent restart` | 增加，或 `agent start` 对运行中的 Agent 给出明确提示 |
 | AC-G6 | 增删 harness 只能写 cell JSON | `mobe agent harness add\|remove\|list` |
 | AC-G7 | 换入口只能写 cell JSON | `mobe agent entry set <Agent> <harness 名>` |
-| AC-G8 | 删除前没有预览 | `mobe agent destroy --dry-run` |
+| AC-G8 | 删除前没有预览 | `mobe agent destroy <名字> --dry-run`，同意后 `--operation-id <编号> --yes`，重置相同，见[设计](../../cli-model-select-and-preview-2026-12-22.md) |
 | AC-G9 | 没有按账号检查状态的命令 | `mobe provider check [<服务商>]` |
-| AC-G10 | 没有启用与停用账号的命令 | `mobe provider enable\|disable` |
+| AC-G10 | 没有启用与停用账号的命令 | `mobe provider enable\|disable`，见[设计](../../provider-account-impact-2026-12-22.md) |
 | AC-G11 | 没有按主 Agent 标记找到 mobe 的写法 | 本线做 `mobe agent list --main`（`agent.list` 行的 `main`）。**仍是缺口**：`main` 作为 Agent 选择符不做（会改变名为 main 的已有 Agent），作为后续可选项 |
 | AC-G12 | 没有重置命令；`destroy` 不识别主 Agent | `mobe agent reset <名字>`（经 `agent.reset.preview` / `agent.reset`，任何普通 Agent 可用）；`destroy` 对主 Agent 返回 `MAIN_AGENT_UNDELETABLE` |
 | AC-G14 | mobe 完成操作后不能让 GUI 打开指定对象或页面 | 新增，供 AC-5、AC-16 使用 |
-| AC-G15 | 删除或停用账号前不能列出受影响的 Agent | daemon 提供预览，GUI 与 CLI 共用 |
+| AC-G15 | 删除或停用账号前不能列出受影响的 Agent | daemon 提供预览，GUI 与 CLI 共用，见[设计](../../provider-account-impact-2026-12-22.md) |
 | AC-N1 | CLI 用 `--member`，GUI 用「附加 harness」 | 帮助文本写「附加 harness 的名字」，新命令用 `harness` |
 | AC-N2 | `agent start` 的参数叫 `harness_kind`，`agent create` 叫 `--preferred-harness` | 帮助文本统一说「harness」 |
 | AC-N3 | `agent create --provider/--model` 只是偏好 | 帮助文本说明模型以 `agent model configure` 为准 |

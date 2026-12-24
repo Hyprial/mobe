@@ -22,11 +22,12 @@ from mobe.error import codes
 from mobe.kernel import RequestPortError
 from mobe.cli.commands.common import support as cli_support
 from mobe.cli.commands.common.root import app as root_app
+from mobe.core.edge.api.request_catalog.agent.reset.specs import CLEARED, KEPT
+from mobe.cli.output.status import render_agent_reset, render_reset_preview
 import mobe.cli.runtime.entry  # noqa: F401
 
-CLEARS = ["harness", "modelBindings", "launchSpecs", "harnessArgs", "cwd",
-          "preferredHarness", "provider", "model", "lastHarness"]
-KEEPS = ["address", "displayName", "avatar", "memory", "conversations", "groups", "main"]
+CLEARS = list(CLEARED)
+KEEPS = list(KEPT)
 ACTOR = "agent:op:node-1:mobe"
 
 
@@ -157,6 +158,73 @@ def test_reset_yes_previews_then_executes_by_operation_id(monkeypatch) -> None:
     assert json.loads(result.stdout) == _reset_answers()["agent.reset"]
 
 
+def _named(display: str | None, *, main: bool) -> dict[str, Any]:
+    answers = _reset_answers()
+    kept = [item for item in KEEPS if main or item != "main"]
+    answers["agent.reset.preview"].update(displayName=display, main=main, keeps=kept)
+    answers["agent.reset"].update(displayName=display, main=main, kept=kept)
+    return answers
+
+
+def test_reset_text_names_every_contract_item_in_words(monkeypatch) -> None:
+    _install(monkeypatch, _named("My-Mobe", main=True))
+    result = _invoke("reset", "mobe", "--yes")
+    assert result.exit_code == 0, result.output
+    for text in (render_reset_preview(_named("My-Mobe", main=True)["agent.reset.preview"]), result.stdout):
+        for wire in ("lastSessionId", "runtimeCapabilities", "modelBindings", "launchSpecs", "displayName"):
+            assert wire not in text
+        assert "上次的会话" in text and "上次启动的运行信息" in text
+
+
+@pytest.mark.parametrize(("display", "shown"), [("My-Mobe", "My-Mobe"), (None, "mobe")])
+def test_reset_text_shows_the_display_name(display: str | None, shown: str) -> None:
+    answers = _named(display, main=True)
+    assert render_reset_preview(answers["agent.reset.preview"]).splitlines()[0] == f"重置 {shown}（主 Agent）"
+    assert render_agent_reset(answers["agent.reset"]).splitlines()[0] == f"已重置 {shown}，现在没有 harness"
+
+
+def test_reset_text_leads_with_custom_rules_and_names_extra_members() -> None:
+    answers = _named("helper", main=False)
+    preview, result = answers["agent.reset.preview"], answers["agent.reset"]
+    for data in (preview, result):
+        data["removedMembers"] = ["worker-codex", "worker-pi"]
+    for text, cleared in ((render_reset_preview(preview), "  清除："), (render_agent_reset(result), "  已清除：")):
+        assert f"{cleared}自定义工具权限规则（禁止）、自定义工具权限规则（允许）、harness、" in text
+        assert "附加 harness 成员：worker-codex、worker-pi" in text
+        assert "重新选 harness 后使用默认的工具权限规则，自定义规则需要重新设置" in text
+
+
+@pytest.mark.parametrize(("custom", "note"), [
+    (["customDeny", "customAllow"], "重置后主 Agent 没有任何禁止规则，自定义规则需要重新设置。"),
+    (["customDeny"], "重置后主 Agent 没有任何禁止规则，自定义规则需要重新设置。"),
+    (["customAllow"], "重新选 harness 后，自定义规则需要重新设置。"),
+])
+def test_reset_text_never_promises_default_rules_to_the_main_agent(custom: list[str], note: str) -> None:
+    answers = _named("helper", main=True)
+    items = [*custom, "harness"]
+    answers["agent.reset.preview"].update(clears=items)
+    answers["agent.reset"].update(cleared=items)
+    for text in (render_reset_preview(answers["agent.reset.preview"]), render_agent_reset(answers["agent.reset"])):
+        assert f"  注意：{note}" in text.splitlines()
+        assert "默认的工具权限规则" not in text
+
+
+def test_reset_text_is_silent_without_custom_rules_or_extra_members() -> None:
+    answers = _named("helper", main=False)
+    plain = [item for item in CLEARS if not item.startswith("custom")]
+    answers["agent.reset.preview"].update(clears=plain, removedMembers=[])
+    answers["agent.reset"].update(cleared=plain, removedMembers=[])
+    for text in (render_reset_preview(answers["agent.reset.preview"]), render_agent_reset(answers["agent.reset"])):
+        assert "工具权限规则" not in text and "附加 harness 成员" not in text
+
+
+def test_reset_text_mentions_the_main_marker_only_when_the_daemon_keeps_it() -> None:
+    for main in (True, False):
+        answers = _named("helper", main=main)
+        for text in (render_reset_preview(answers["agent.reset.preview"]), render_agent_reset(answers["agent.reset"])):
+            assert ("主 Agent 标记" in text) is main
+
+
 def test_reset_json_without_yes_requires_confirmation(monkeypatch) -> None:
     daemon = _install(monkeypatch, _reset_answers())
     result = _invoke("reset", "mobe", "--json")
@@ -182,6 +250,24 @@ def test_reset_interactive_decline_does_not_execute(monkeypatch) -> None:
     result = _invoke("reset", "mobe", stdin="n\n")
     assert result.exit_code == 1
     assert [method for method, _ in daemon.calls] == ["agent.reset.preview"]
+
+
+@pytest.mark.parametrize("arguments", [(), ("--yes",), ("--yes", "--json")], ids=["asked", "yes", "json"])
+def test_reset_stops_when_the_preview_is_stale(monkeypatch, arguments) -> None:
+    daemon = _install(monkeypatch, {
+        **_reset_answers(), "agent.reset": cli_support.CliError("PREVIEW_STALE", "changed; preview again"),
+    })
+    monkeypatch.setattr(cli_support.get_services(), "_stdin_isatty", lambda: True, raising=False)
+    result = _invoke("reset", "mobe", *arguments, stdin="y\ny\n")
+    assert result.exit_code == 1
+    assert [method for method, _ in daemon.calls] == ["agent.reset.preview", "agent.reset"]
+    message = "预览之后内容有变化，请重新运行命令查看并确认。重置没有完成，Agent 可能已经停止运行。"
+    if "--json" in arguments:
+        payload = json.loads(result.stdout)
+        assert payload["code"] == "PREVIEW_STALE"
+        assert payload["error"] == message
+    else:
+        assert message in result.output
 
 
 def test_reset_rejects_a_preview_without_operation_id(monkeypatch) -> None:

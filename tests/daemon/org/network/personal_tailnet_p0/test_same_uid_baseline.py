@@ -30,6 +30,7 @@
 from __future__ import annotations
 
 import io
+import json
 from pathlib import Path
 from time import monotonic, sleep
 from types import SimpleNamespace
@@ -197,6 +198,32 @@ def test_positive_control_membership_projection(
     assert sum(waits) == (2.0 if expected_reads == 8 else 0.25 * (expected_reads - 1))
 
 
+def _assert_signing_keys_reach_the_authority(tailcat: Any, space_id: str, authority: Any, member: Any) -> None:
+    """Neither home had a signing key: each daemon creates one and its sidecar submits it.
+
+    The key is older than the organization, so it goes out with the next roster refresh (60 s).
+    """
+
+    def own(node: Any) -> dict[str, str]:
+        path, = (node.daemon.root / "state/identity/user-keys").glob("*/key.json")
+        record = json.loads(path.read_text(encoding="utf-8"))
+        assert record["state"] == "unbound"
+        return {"deviceUid": record["deviceUid"], "publicKey": record["publicKey"]}
+
+    def published() -> dict[str, dict[str, str]]:
+        try:
+            stored = json.loads((authority.home / "tailnet/membership.json.signing-keys").read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        return {
+            device: {name: row[name] for name in ("deviceUid", "publicKey")}
+            for device, row in stored["tailnets"].get(space_id, {}).items()
+        }
+
+    expected = {node.device.device_id: own(node) for node in (authority, member)}
+    assert tailcat["_wait"]("signing keys", published, lambda found: found == expected, timeout=90.0) == expected
+
+
 @pytest.mark.posix_only("AF_UNIX-path")
 def test_different_uid_org_join_reaches_both_ways_positive_control(
     sidecar_binaries: tuple[str, str],
@@ -296,6 +323,7 @@ def test_different_uid_org_join_reaches_both_ways_positive_control(
         )
         assert control_a["memberReady"] is True and control_a["registeredPeerAdmitted"] is True
         assert control_b["memberReady"] is True and control_b["registeredPeerAdmitted"] is True
+        _assert_signing_keys_reach_the_authority(tailcat, space_id, node_a, node_b)
 
 
 def _install_fake_teardown_harness(

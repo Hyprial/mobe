@@ -1,0 +1,32 @@
+[
+  {
+    "purpose": "request",
+    "header": {
+      "v": 1,
+      "tailnetId": "tn",
+      "spaceId": "研发<1>",
+      "fromDeviceId": "a",
+      "toDeviceId": "b",
+      "requestId": "0123456789abcdef0123456789abcdef",
+      "issuedAtMs": 946684800000,
+      "expiresAtMs": 946684830000
+    },
+    "plaintext": "eyJzaWduaW5nS2V5cyI6dHJ1ZX0",
+    "box": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkKCgoKCgoKCgoKCgqgvKJ6czo1x8guOyUwzFX7jocRlyVjFmi6W-eaPBMRtb7P8UI"
+  },
+  {
+    "purpose": "reply",
+    "header": {
+      "v": 1,
+      "tailnetId": "tn",
+      "spaceId": "研发<1>",
+      "fromDeviceId": "b",
+      "toDeviceId": "a",
+      "requestId": "0123456789abcdef0123456789abcdef",
+      "issuedAtMs": 946684800000,
+      "expiresAtMs": 946684830000
+    },
+    "plaintext": "eyJtZW1iZXJzIjpbXSwic2lnbmluZ0tleXMiOltdfQ",
+    "box": "CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsMDAwMDAwMDAwMDAxIsDPnOu26jq8Qra0ebCgwKwtd9w39st-6ojwC1dmisYkKHI0BYIDFhWcHCkod_Q"
+  }
+]

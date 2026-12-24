@@ -51,3 +51,14 @@ def test_orgfs_blob_any_is_the_handler_wildcard_of_orgfs_blob() -> None:
 
     assert keys.orgfs_blob_any() == "mobe/v1/org/fs/blob/*"
     assert fnmatch(keys.orgfs_blob("a" * 64), keys.orgfs_blob_any())
+
+
+def test_orgfs3_sync_any_matches_every_space_of_one_node_only() -> None:
+    keys = KeySpace()
+
+    assert keys.orgfs3_sync_any("node-a") == "mobe/v1/org/fs3/sync/*/node-a"
+    assert fnmatch(keys.orgfs3_sync("space", "node-a"), keys.orgfs3_sync_any("node-a"))
+    assert not fnmatch(keys.orgfs3_sync("space", "node-b"), keys.orgfs3_sync_any("node-a"))
+    for node in ("node/x", "", "*"):
+        with pytest.raises(ValueError):
+            keys.orgfs3_sync_any(node)

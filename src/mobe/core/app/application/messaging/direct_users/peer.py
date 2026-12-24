@@ -51,7 +51,8 @@ class Route:
 
 
 def routes_for(
-    app: Any, *, required_org: str | None = None, owner_devices: bool = False, space_id: str | None = None,
+    app: Any, *, required_org: str | None = None, owner_devices: bool = False,
+    space_id: str | None = None,
 ):
     uid = app._bound_inbox_uid()
     if not uid or not callable(getattr(app, "_dm_roster", None)):
@@ -64,7 +65,11 @@ def routes_for(
     except (DaemonRequestError, OrgFsError, OSError, RuntimeError, ValueError):
         if required_org is not None:
             _trace_route(app, "directory_read_failed")
+        elif owner_devices:
+            _trace_route(app, "directory_read_failed", key=("owner-directory",), deduplicate=True)
         return
+    if owner_devices:
+        _trace_route(app, "clear", key=("owner-directory",), deduplicate=True)
     matched = False
     for space in spaces:
         if space_id is not None and space.space_id != space_id:
@@ -73,7 +78,21 @@ def routes_for(
         if org is None or (required_org is not None and org != required_org):
             continue
         matched = True
-        view = verified_roster(app, fs, space.space_id, report_outage=required_org is not None)
+        if required_org is not None:
+            view = verified_roster(
+                app, fs, space.space_id, report_outage=True, raise_outage=True,
+            )
+        elif owner_devices:
+            view = verified_roster(
+                app,
+                fs,
+                space.space_id,
+                report_outage=True,
+                trace_key=("owner-space", space.space_id),
+                deduplicate=True,
+            )
+        else:
+            view = verified_roster(app, fs, space.space_id, report_outage=False)
         if view is None:
             if required_org is not None:
                 _trace_route(app, "unverified_roster")
@@ -83,7 +102,21 @@ def routes_for(
         if local is None:
             if required_org is not None:
                 _trace_route(app, "no_matching_local_seat")
+            elif owner_devices:
+                _trace_route(
+                    app,
+                    "no_matching_local_seat",
+                    key=("owner-space", space.space_id),
+                    deduplicate=True,
+                )
             continue
+        if owner_devices:
+            _trace_route(
+                app,
+                "clear",
+                key=("owner-space", space.space_id),
+                deduplicate=True,
+            )
         for row in members:
             if (row["uid"] == uid) == owner_devices and row["deviceId"] != app.node_id:
                 yield Route(org, view, local, row)
@@ -160,8 +193,11 @@ def _binding(app, message: InboxMessage, route: Route, digest: str, *, incoming:
         _validate_request(message)
         if not _published(app, route, message.sender, incoming=incoming):
             raise ValueError("unverified Agent")
-    elif message.sender != canonical_user_uri(sender["uid"]):
-        raise ValueError("direct user sender changed")
+    else:
+        if message.sender != canonical_user_uri(sender["uid"]):
+            raise ValueError("direct user sender changed")
+        if incoming:
+            check_summary(message.summary, required=False)
     if message.recipient != canonical_user_uri(recipient["uid"]):
         raise ValueError("direct user participants changed")
     return {

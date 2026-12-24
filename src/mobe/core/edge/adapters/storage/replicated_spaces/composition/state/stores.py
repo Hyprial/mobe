@@ -13,10 +13,9 @@
 #   before; a space being purged is skipped as before; ``legacy`` and
 #   ``invalid`` directories are refused space by space with
 #   ``ORGFS_LAYOUT_UNSUPPORTED`` and are never written; ``v3`` opens.
-# - Design §9 R6: an ``uninitialized`` directory (no ``space.json``) and a
-#   ``v3`` directory whose meta has no ``space`` root are creations or joins
-#   that never completed and were never confirmed to a caller; the runtime
-#   deletes them through the local space purge's deletion fence.
+# - Design §9 R6: an ``uninitialized`` directory and a ``v3`` directory with
+#   neither valid owner metadata nor a stored tree are unfinished creations.
+#   The runtime deletes them through the local space purge's deletion fence.
 # - F1 item 3: a directory holding ``JOIN_MARKER`` is a join that never
 #   reached ``complete_join`` (its meta may already name the space and an
 #   owner, so the rule above would open it and skip the member and node-gate
@@ -25,19 +24,41 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import dataclass
+import os
 from pathlib import Path
+import stat
 from threading import Lock
 from typing import Literal
 
+from pycrdt import Doc, Map
+
+from mobe.core.edge.adapters.storage.replicated_spaces.membership import document_authors, read_member_rows, read_space, row_author
+from mobe.core.edge.adapters.storage.replicated_spaces.membership.policy import read_members
+from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import decode_snapshot
+from mobe.core.edge.adapters.storage.replicated_spaces.membership.staged import TREE_NODES_ROOT, parse_tree_row
 from mobe.core.edge.adapters.storage.replicated_spaces.state import (
     FileStateStore,
+    apply_stored_update,
+    has_document_payload,
     is_space_directory_name,
     space_directory_kind,
 )
 
-JOIN_MARKER = "join.pending"
-ScanVerdict = Literal["open", "refuse", "discard", "invalid-name", "skip"]
+from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import (
+    DISCARD_PREFIX,
+    DOCS_DIR,
+    JOIN_MARKER,
+    PENDING_FILE,
+    TEMP_SUFFIX,
+    document_paths,
+    temp_path,
+)
+
+KEPT_JOIN_PREFIX = ".join-kept-"
+UNFINISHED_JOIN_GUIDE = "docs/guides/orgfs-unfinished-join.md"
+ScanVerdict = Literal["open", "refuse", "keep-join", "discard", "invalid-name", "skip", "unavailable"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,8 +98,10 @@ class StateStoreRegistry:
         with self._lock:
             return tuple(self._stores.values())
 
-    def detach(self, space_id: str) -> FileStateStore | None:
+    def detach(self, space_id: str, *, expected: object | None = None) -> FileStateStore | None:
         with self._lock:
+            if expected is not None and self._stores.get(space_id) is not expected:
+                return None
             return self._stores.pop(space_id, None)
 
     def clear(self) -> None:
@@ -86,33 +109,134 @@ class StateStoreRegistry:
             self._stores.clear()
 
 
-def classify_spaces(spaces_root: Path, purging: set[str]) -> tuple[ScanEntry, ...]:
+def _decode(update: bytes | None) -> Doc:
+    document = Doc()
+    if update is not None:
+        apply_stored_update(document, update)
+    return document
+
+
+def marked_replica_recovery(path: Path, author: str) -> Literal["marker", "join", "restore"]:
+    """The least step that opens a kept marked replica: deleting the marker, joining again, or a restore."""
+    try:
+        if space_directory_kind(path) != "v3":
+            return "restore"
+        with closing(FileStateStore.open_catalog_preview(path, require_docs=True)) as store:
+            admission = store.load_admission()
+            if admission is not None:
+                decode_snapshot(admission, path.name)
+            rows = _decode(store.load("tree", repair_tail=False)).get(TREE_NODES_ROOT, type=Map).to_py() or {}
+            meta = _decode(store.load("meta", repair_tail=False))
+        root = parse_tree_row(rows["root"]) if "root" in rows else None
+        if not read_space(meta).get("owner") or root is None or root.get("kind") != "dir" or root.get("deleted"):
+            return "join"
+        kept = (path.parent / f"{KEPT_JOIN_PREFIX}{path.name}").exists(follow_symlinks=False)
+        return "join" if kept and author not in read_members(meta) else "marker"
+    except OSError:
+        return "join"
+    except Exception:
+        return "restore"
+
+
+def unfinished_join_message(path: Path, author: str) -> str:
+    recovery = marked_replica_recovery(path, author)
+    message = "local data was kept, but an unfinished join was found, so the space was not opened. "
+    if recovery == "restore":
+        return message + "Restore the missing or damaged files of the space directory"
+    message += (
+        f"Join again: while another member is online, run `mobe org fs space join {path.name}`; "
+        "a current member needs no new invitation"
+    )
+    if recovery == "marker":
+        message += (
+            ". Only as a last resort, when no other member can come online, "
+            f"follow {UNFINISHED_JOIN_GUIDE} in the public mobe repository on GitHub"
+        )
+    return message
+
+
+def join_has_local_writes(path: Path, author: str) -> bool:
+    """Whether a marked replica may hold local writes; one that cannot be read or explained counts."""
+    try:
+        if any(path.glob("admission.json*")) or any(
+            file.exists(follow_symlinks=False) for file in (path / PENDING_FILE, temp_path(path / PENDING_FILE))
+        ):
+            return True
+        if space_directory_kind(path) == "uninitialized":
+            return has_document_payload(path) or any(
+                child.name not in {JOIN_MARKER, "space.json", DOCS_DIR} for child in path.iterdir()
+            )
+        with closing(FileStateStore.open_catalog_preview(path, require_docs=True)) as store:
+            meta = _decode(store.load("meta", repair_tail=False))
+            if read_space(meta).get("modifiedBy") == author or any(
+                row.added_by == author for row in read_member_rows(meta).values()
+            ):
+                return True
+            has_docs = has_document_payload(path)
+            listed: set[str] = set()
+            rows = _decode(store.load("tree", repair_tail=False)).get(TREE_NODES_ROOT, type=Map).to_py() or {}
+            for wire in rows.values():
+                row = parse_tree_row(wire)
+                if row is None:
+                    raise ValueError("invalid tree row")
+                if row_author(row) == author:
+                    return True
+                doc_id = row.get("doc_id")
+                if has_docs and isinstance(doc_id, str):
+                    listed.update(file.name for file in document_paths(path, doc_id))
+                    if author in document_authors(_decode(store.preview_content(doc_id))):
+                        return True
+            if has_docs and any(file.name.removesuffix(TEMP_SUFFIX) not in listed for file in (path / DOCS_DIR).iterdir()):
+                return True
+    except Exception:
+        return True
+    return False
+
+
+def _classify_space(path: Path, purging: set[str], author: str) -> ScanEntry:
+    name = path.name
+    if name in purging or (name.startswith(DISCARD_PREFIX) and is_space_directory_name(name.removeprefix(DISCARD_PREFIX))):
+        return ScanEntry(path, "skip")
+    valid_name = is_space_directory_name(name)
+    if valid_name and (path.parent / f"{KEPT_JOIN_PREFIX}{name}").exists(follow_symlinks=False):
+        return ScanEntry(path, "keep-join")
+    if not stat.S_ISDIR(path.lstat().st_mode):
+        return ScanEntry(path, "skip")
+    if not valid_name:
+        return ScanEntry(path, "invalid-name")
+    with os.scandir(path) as children:
+        next(children, None)
+    if (path / JOIN_MARKER).exists(follow_symlinks=False):
+        if join_has_local_writes(path, author):
+            return ScanEntry(path, "keep-join")
+        return ScanEntry(path, "discard", "join-in-progress")
+    kind = space_directory_kind(path)
+    if kind == "v3":
+        return ScanEntry(path, "open")
+    if kind == "legacy":
+        return ScanEntry(path, "refuse", "legacy-journal")
+    if kind == "invalid":
+        return ScanEntry(path, "refuse", "unknown-space-json")
+    if has_document_payload(path):
+        return ScanEntry(path, "refuse", "owner-metadata-missing")
+    return ScanEntry(path, "discard", "uninitialized")
+
+
+def classify_spaces(spaces_root: Path, purging: set[str], author: str) -> tuple[ScanEntry, ...]:
     """Classify every directory under ``spaces_root`` without changing any."""
 
-    if not spaces_root.is_dir():
+    try:
+        paths = sorted(spaces_root.iterdir())
+    except FileNotFoundError:
         return ()
     entries: list[ScanEntry] = []
-    for path in sorted(spaces_root.iterdir()):
-        if not path.is_dir() or path.is_symlink():
-            continue
-        if path.name in purging:
-            entries.append(ScanEntry(path, "skip"))
-            continue
-        if not is_space_directory_name(path.name):
-            entries.append(ScanEntry(path, "invalid-name"))
-            continue
-        if (path / JOIN_MARKER).exists():
-            entries.append(ScanEntry(path, "discard", "join-in-progress"))
-            continue
-        kind = space_directory_kind(path)
-        if kind == "v3":
-            entries.append(ScanEntry(path, "open"))
-        elif kind == "legacy":
-            entries.append(ScanEntry(path, "refuse", "legacy-journal"))
-        elif kind == "invalid":
-            entries.append(ScanEntry(path, "refuse", "unknown-space-json"))
-        else:
-            entries.append(ScanEntry(path, "discard", "uninitialized"))
+    for path in paths:
+        try:
+            entries.append(_classify_space(path, purging, author))
+        except OSError as error:
+            if not is_space_directory_name(path.name):
+                raise
+            entries.append(ScanEntry(path, "unavailable", str(error)))
     return tuple(entries)
 
 

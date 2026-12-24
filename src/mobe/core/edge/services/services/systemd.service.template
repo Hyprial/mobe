@@ -13,7 +13,7 @@ Environment={{STATE_DIR_ENV}}
 Environment="MOBE_SERVICE_MANAGED=1"
 Environment="MOBE_SERVICE_MANAGER=systemd"
 Environment="MOBE_SERVICE_UNIT={{SERVICE_UNIT}}"
-{{PROXY_ENV}}Restart=always
+{{UV_PATH_ENV}}{{PROXY_ENV}}Restart=always
 RestartSec=5
 KillMode=control-group
 TimeoutStopSec=120

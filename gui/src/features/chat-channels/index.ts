@@ -6,7 +6,7 @@ export {
 } from './impl/connected-chat';
 export type { VerifiedOrgContact } from './impl/directory/people';
 export { useConnectedChat } from './impl/use-connected-chat';
-export { directReadonlyReason, type DirectoryListing } from './impl/direct-targets';
+export { directNames, directReadonlyReason, type DirectName, type DirectoryListing } from './impl/direct-targets';
 export {
   type ConversationHead,
   type ConversationKind,

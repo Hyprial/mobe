@@ -59,17 +59,24 @@ def _normalize_exposure(exposure: Mapping[str, object]) -> dict[str, object]:
     target = exposure.get("target")
     proxy_protocol = exposure.get("proxyProtocol")
     if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
-        raise ForwardingSidecarError("exposure port must be between 1 and 65535")
+        raise ForwardingSidecarError(
+            "exposure port must be between 1 and 65535", code="FORWARD_PROTOCOL", cause="invalid-request",
+        )
     if not isinstance(target, str) or not target:
-        raise ForwardingSidecarError("exposure target must be a non-empty string")
+        raise ForwardingSidecarError(
+            "exposure target must be a non-empty string", code="FORWARD_PROTOCOL", cause="invalid-request",
+        )
     if proxy_protocol not in {"v2", "none", ""}:
-        raise ForwardingSidecarError("proxy protocol must be v2 or none")
+        raise ForwardingSidecarError(
+            "proxy protocol must be v2 or none", code="FORWARD_PROTOCOL", cause="invalid-request",
+        )
     # Any local process can reach a loopback TCP port and forge a PROXY v2
     # header, so an identity-carrying exposure needs a unix socket in a
     # private directory.  The sidecar enforces the same rule.
     if proxy_protocol == "v2" and not target.startswith("unix:"):
         raise ForwardingSidecarError(
-            "proxy protocol v2 requires a unix: target in a private (0700) directory"
+            "proxy protocol v2 requires a unix: target in a private (0700) directory",
+            code="FORWARD_PROTOCOL", cause="invalid-request",
         )
     return {
         "port": port,
@@ -97,7 +104,10 @@ def normalize_exposure_record(record: Mapping[str, object]) -> dict[str, object]
     if "kind" in record:
         kind = record["kind"]
         if not isinstance(kind, str) or kind not in EXPOSURE_KINDS:
-            raise ForwardingSidecarError("exposure kind must be model-gateway or omitted")
+            raise ForwardingSidecarError(
+                "exposure kind must be model-gateway or omitted",
+                code="FORWARD_PROTOCOL", cause="invalid-request",
+            )
         normalized["kind"] = kind
     return normalized
 
@@ -118,24 +128,38 @@ def normalize_admission(admission: object, keys: object) -> tuple[str, list[str]
     """
 
     if admission not in _ADMISSION_MODES:
-        raise ForwardingSidecarError("exposure admission must be allow or keys")
+        raise ForwardingSidecarError(
+            "exposure admission must be allow or keys", code="FORWARD_PROTOCOL", cause="invalid-request",
+        )
     if admission == ADMISSION_ALLOW:
         if keys:
-            raise ForwardingSidecarError("exposure admission allow carries no keys")
+            raise ForwardingSidecarError(
+                "exposure admission allow carries no keys", code="FORWARD_PROTOCOL", cause="invalid-request",
+            )
         return ADMISSION_ALLOW, []
     if not isinstance(keys, Sequence) or isinstance(keys, (str, bytes)):
-        raise ForwardingSidecarError("exposure admission keys must be a list")
+        raise ForwardingSidecarError(
+            "exposure admission keys must be a list", code="FORWARD_PROTOCOL", cause="invalid-request",
+        )
     if len(keys) > MAX_ADMISSION_KEYS:
-        raise ForwardingSidecarError("exposure admission keys exceed the sidecar limit")
+        raise ForwardingSidecarError(
+            "exposure admission keys exceed the sidecar limit",
+            code="FORWARD_PROTOCOL", cause="invalid-request",
+        )
     for entry in keys:
         if (
             not isinstance(entry, str)
             or entry == ZERO_NODEKEY
             or not CANONICAL_NODEKEY.fullmatch(entry)
         ):
-            raise ForwardingSidecarError("exposure admission keys must be canonical nodekeys")
+            raise ForwardingSidecarError(
+                "exposure admission keys must be canonical nodekeys",
+                code="FORWARD_PROTOCOL", cause="invalid-request",
+            )
     if len(set(keys)) != len(keys):
-        raise ForwardingSidecarError("exposure admission keys must be unique")
+        raise ForwardingSidecarError(
+            "exposure admission keys must be unique", code="FORWARD_PROTOCOL", cause="invalid-request",
+        )
     return ADMISSION_KEYS, list(keys)
 
 
@@ -177,35 +201,42 @@ def validate_unix_exposure_target(target: str) -> str:
         return target
     path = Path(target.removeprefix("unix:"))
     if not path.is_absolute():
-        raise ForwardingSidecarError("unix exposure target must be absolute")
+        raise ForwardingSidecarError(
+            "unix exposure target must be absolute", code="FORWARD_PROTOCOL", cause="invalid-request",
+        )
     try:
         info = path.parent.stat()
     except OSError as error:
         raise ForwardingSidecarError(
-            f"unix exposure target directory is unavailable: {path.parent}"
+            f"unix exposure target directory is unavailable: {path.parent}",
+            code="FORWARD_PROTOCOL", cause="invalid-request",
         ) from error
     if not stat.S_ISDIR(info.st_mode):
         raise ForwardingSidecarError(
-            f"unix exposure target directory must have mode 0700: {path.parent}"
+            f"unix exposure target directory must have mode 0700: {path.parent}",
+            code="FORWARD_PROTOCOL", cause="invalid-request",
         )
     try:
         violation = private_metadata_violation(path.parent, info, mode=0o700)
     except OSError as error:
         raise ForwardingSidecarError(
-            f"unix exposure target directory privacy cannot be inspected: {path.parent}"
+            f"unix exposure target directory privacy cannot be inspected: {path.parent}",
+            code="FORWARD_PROTOCOL", cause="invalid-request",
         ) from error
     if violation == "unsafe-mode":
         raise ForwardingSidecarError(
-            f"unix exposure target directory must have mode 0700: {path.parent}"
+            f"unix exposure target directory must have mode 0700: {path.parent}",
+            code="FORWARD_PROTOCOL", cause="invalid-request",
         )
     if violation == "wrong-owner":
         raise ForwardingSidecarError(
-            f"unix exposure target directory must be owned by the current user: {path.parent}"
+            f"unix exposure target directory must be owned by the current user: {path.parent}",
+            code="FORWARD_PROTOCOL", cause="invalid-request",
         )
     if violation is not None:
         raise ForwardingSidecarError(
             f"unix exposure target directory must be account-private "
-            f"({violation}): {path.parent}"
+            f"({violation}): {path.parent}", code="FORWARD_PROTOCOL", cause="invalid-request"
         )
     return target
 
@@ -214,7 +245,9 @@ def validate_exposure_target(target: str) -> str:
     if target.startswith("unix:"):
         return validate_unix_exposure_target(target)
     if not target.startswith("tcp:"):
-        raise ForwardingSidecarError("exposure target must start with unix: or tcp:")
+        raise ForwardingSidecarError(
+            "exposure target must start with unix: or tcp:", code="FORWARD_PROTOCOL", cause="invalid-request",
+        )
     address = target.removeprefix("tcp:")
     try:
         if address.startswith("["):
@@ -229,11 +262,13 @@ def validate_exposure_target(target: str) -> str:
         port = int(raw_port)
     except ValueError as error:
         raise ForwardingSidecarError(
-            "tcp exposure target must be an explicit loopback IP:port"
+            "tcp exposure target must be an explicit loopback IP:port",
+            code="FORWARD_PROTOCOL", cause="invalid-request",
         ) from error
     if not parsed.is_loopback or not 1 <= port <= 65535:
         raise ForwardingSidecarError(
-            "tcp exposure target must be an explicit loopback IP:port"
+            "tcp exposure target must be an explicit loopback IP:port",
+            code="FORWARD_PROTOCOL", cause="invalid-request",
         )
     return target
 
@@ -251,10 +286,14 @@ def _loopback_tcp_port(address: str) -> int:
         or not raw_port.isascii()
         or not raw_port.isdigit()
     ):
-        raise ForwardingSidecarError(_INBOUND_TARGET_EXPECTATION)
+        raise ForwardingSidecarError(
+            _INBOUND_TARGET_EXPECTATION, code="FORWARD_PROTOCOL", cause="invalid-request",
+        )
     port = int(raw_port)
     if not 1 <= port <= 65535:
-        raise ForwardingSidecarError(_INBOUND_TARGET_EXPECTATION)
+        raise ForwardingSidecarError(
+            _INBOUND_TARGET_EXPECTATION, code="FORWARD_PROTOCOL", cause="invalid-request",
+        )
     return port
 
 
@@ -266,7 +305,9 @@ def validate_inbound_target(target: str) -> str:
     if target.startswith("tcp:"):
         _loopback_tcp_port(target.removeprefix("tcp:"))
         return target
-    raise ForwardingSidecarError(_INBOUND_TARGET_EXPECTATION)
+    raise ForwardingSidecarError(
+        _INBOUND_TARGET_EXPECTATION, code="FORWARD_PROTOCOL", cause="invalid-request",
+    )
 
 
 def inbound_target_from_listener(listener: str) -> str:
@@ -275,13 +316,17 @@ def inbound_target_from_listener(listener: str) -> str:
     if listener.startswith("unixsock-stream/"):
         path = listener.removeprefix("unixsock-stream/")
         if not path or not Path(path).is_absolute():
-            raise ForwardingSidecarError(_INBOUND_TARGET_EXPECTATION)
+            raise ForwardingSidecarError(
+                _INBOUND_TARGET_EXPECTATION, code="FORWARD_PROTOCOL", cause="invalid-request",
+            )
         return "unix:" + path
     if listener.startswith("tcp/"):
         address = listener.removeprefix("tcp/")
         _loopback_tcp_port(address)
         return "tcp:" + address
-    raise ForwardingSidecarError(_INBOUND_TARGET_EXPECTATION)
+    raise ForwardingSidecarError(
+        _INBOUND_TARGET_EXPECTATION, code="FORWARD_PROTOCOL", cause="invalid-request",
+    )
 
 
 def inbound_listener_from_target(target: str) -> str:
@@ -310,7 +355,7 @@ def validate_managed_inbound_target(target: str) -> str:
     if target.startswith("tcp:") and not loopback_inbound_supported():
         raise ForwardingSidecarError(
             "managed inbound TCP is only supported on Windows; "
-            "use unix:<absolute-path>"
+            "use unix:<absolute-path>", code="FORWARD_PROTOCOL", cause="invalid-request"
         )
     return target
 
@@ -346,9 +391,13 @@ def validate_peer_key_address(address: str) -> str:
         ipaddress.ip_address(host)
         port = int(raw_port)
     except ValueError as error:
-        raise ForwardingSidecarError("addr must be an IP:port string") from error
+        raise ForwardingSidecarError(
+            "addr must be an IP:port string", code="FORWARD_PROTOCOL", cause="invalid-request",
+        ) from error
     if not 1 <= port <= 65535:
-        raise ForwardingSidecarError("addr must be an IP:port string")
+        raise ForwardingSidecarError(
+            "addr must be an IP:port string", code="FORWARD_PROTOCOL", cause="invalid-request",
+        )
     return address
 
 
@@ -364,8 +413,29 @@ def parse_derp_map(event: dict[str, object]) -> tuple[str | None, str | None]:
 
 
 class ForwardingSidecarError(TailnetError):
-    def __init__(self, message: str, *, code: str = "FORWARD_PROTOCOL", details: dict | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str,
+        details: dict | None = None,
+        cause: str | None = None,
+    ) -> None:
+        self.cause = cause
         super().__init__(message, code=code, details=details)
+
+
+def remote_cause(code: str) -> str | None:
+    """Mark a sidecar-reported error whose code alone does not say what failed."""
+    return "remote-error" if code == "FORWARD_PROTOCOL" else None
+
+
+class SidecarCapabilityMissing(ForwardingSidecarError):
+    """Refused before sending: this sidecar did not declare the command's capability.
+
+    Nothing was asked of the sidecar, so the refusal says nothing about its health
+    and does not replace the supervisor's last membership observation.
+    """
 
 
 REQUEST_MEMBERSHIP_WAIT_SECONDS = MEMBERSHIP_BUDGETS["membership-status"].seconds

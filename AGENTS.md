@@ -74,7 +74,7 @@ mock 数据只来自契约例子与 `gui/contract-mock`。例外清单只减不�
 ## 提交与 PR
 
 - 设计先行、PR 正文的各项声明（`Submitted-by:` 首行、`Issue:` 与 `Part-of:`/`Closes:`、`Design-PR:`、
-  `Contract-Impact:`、`Skill-Impact:`、`Changelog:`）、CHANGELOG `[Next]`、设计文档状态行、分支命名、ready 与合入、
+  `Contract-Impact:`、`Skill-Impact:`、`Changelog:`）、变更片段 `docs/changelog/next/`、设计文档状态行、分支命名、ready 与合入、
   gh CLI 与不绕分支保护，唯一出处是 [CONTRIBUTING.md](CONTRIBUTING.md)。分支规则机器可读版是
   [`.github/git-flow.json`](.github/git-flow.json)。哪些检查阻断、哪些只提醒，见
   [d-ci-rewire](docs/reference/decisions.md#d-ci-rewire)。

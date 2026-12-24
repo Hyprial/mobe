@@ -31,8 +31,8 @@ from mobe.core.app.bootstrap import daemon_spawn
 from mobe.core.app.onboarding.first_run_attempt import FirstRunAttemptStore
 from mobe.core.app.onboarding.lifecycle import admission as admission_module
 from mobe.core.app.onboarding.lifecycle.admission import BootstrapAdmission
+from mobe.kernel import MachineIdentity
 from mobe.core.domain.cells.kinds.user.user_key.store import Store
-from mobe.gui.request.request_http.config import prepare_runtime_dir
 from mobe.kernel.impl.manysys.fs import private_access
 
 _CURRENT = "S-1-5-21-1000-1001"
@@ -347,7 +347,7 @@ def test_elevated_launch_and_plain_private_mkdir_are_admitted(
 
 
 @pytest.mark.parametrize("creator", [_CURRENT, _ADMINISTRATORS], ids=["standard", "elevated"])
-def test_new_onboarding_key_and_http_directories_have_inheritable_protected_dacls(
+def test_new_onboarding_key_directories_have_inheritable_protected_dacls(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, creator: str,
 ) -> None:
     acls = _WindowsAcls(profile=(_SYSTEM, _ADMINISTRATORS, _CURRENT), creator=creator)
@@ -355,15 +355,13 @@ def test_new_onboarding_key_and_http_directories_have_inheritable_protected_dacl
     state = private_access.secure_private_directory(tmp_path / "state", create=True)
     attempts = state / "onboarding" / "attempts"
     keys = Store(state_dir=state, owner="user:mobe:fixture", subject="fixture",
-                 device_uid="device", fingerprint="fixture")
-    runtime = state / "http" / "runtime"
+                 device_uid="device", identity=MachineIdentity("known", "test", "fixture"))
 
     FirstRunAttemptStore(attempts)._require_root()
     keys.prepare()
-    prepare_runtime_dir(types.SimpleNamespace(runtime_dir=runtime))
 
     for path in (attempts.parent, attempts, keys.root.parent.parent, keys.root.parent,
-                 keys.root, runtime.parent, runtime):
+                 keys.root):
         owner, dacl, protected = acls.entries[str(path)]
         assert owner == creator
         assert protected

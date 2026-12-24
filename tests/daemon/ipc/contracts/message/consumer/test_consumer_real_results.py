@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from mobe.core.domain.messaging.inbox import (
     MemoryDeliveryTransport,
     SubmissionResult,
 )
+from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.application.transport.channel.support import (
     DurableReplyInbox,
     FakeInbox,
@@ -26,6 +28,7 @@ from tests.daemon.application.transport.channel.support import (
     system_notice,
 )
 
+from tests.daemon.inbox.authority.full_writer.support import authority as authority
 from tests.daemon.outbox.deadletter.test_outbox_prune import application as outbox_application
 
 from .support import CONSUMER_METHODS, message, params_for, reply_params
@@ -113,7 +116,7 @@ def test_pending_list_real_message_and_notice_rows_match_the_producer(tmp_path: 
     app = application(tmp_path, inbox)
     register_member(app)
     params = {"actor": "alice", "sessionRef": "session-1"}
-    expected = app._ipc_message_pending_list("message.pending.list", dict(params))
+    expected = app.list_pending_messages("message.pending.list", dict(params))
 
     actual = app.handle("message.pending.list", params)
 
@@ -249,6 +252,36 @@ def test_reply_real_success_and_queued_success_shapes(tmp_path: Path) -> None:
         "acknowledged": True,
         "queued": True,
     }
+
+
+def test_reply_content_refusal_is_request_error_and_allows_valid_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, authority,
+) -> None:
+    app = application(tmp_path / "app", FakeInbox(message()))
+    recipient = register_member(app)
+    inbox, *_ = authority
+    monkeypatch.setattr(app, "_inbox", inbox)
+    original = message(recipient=recipient)
+    assert inbox.receive(original).accepted
+    generation = inbox.generation
+    submit = inbox.submit
+    with monkeypatch.context() as patch:
+        patch.setattr(inbox, "submit", lambda item, **kwargs: submit(
+            replace(item, summary=7), **kwargs,
+        ))
+        with pytest.raises(DaemonRequestError) as rejected:
+            app.handle("message.reply", reply_params())
+        assert rejected.value.code == ipc_errors.INBOX_CONTENT_INVALID
+
+    assert inbox.pending_messages(recipient) == (original,)
+    assert inbox.outbox_items() == ()
+    assert inbox.generation == generation
+    result = app.handle("message.reply", reply_params(message="corrected reply"))
+    assert result["replied"] is True
+    assert result["acknowledged"] is True
+    assert inbox.pending_messages(recipient) == ()
+    reply, = inbox.outbox_items()
+    assert reply.message.message_id == result["replyMessageId"]
 
 
 def test_reply_real_retry_settlement_pending_shape(tmp_path: Path) -> None:

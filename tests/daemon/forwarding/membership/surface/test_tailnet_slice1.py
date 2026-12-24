@@ -22,6 +22,7 @@ import pytest
 
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from mobe.identity import DeviceRecord, ORG_META_DOC, write_device_record
+from tests.support.org_keys.service import OrgNetworkApp
 from tests.support.identity.cell_runtime import CellRuntimeApp
 from tests.support.tailnet_membership import FakeMembershipSidecar
 from tests.support.org_keys import create_params, org_key
@@ -518,6 +519,8 @@ def test_normal_org_create_repair_and_network_bounded_probe_via_tailnet_port(
             owner="alice",
             network_isolated=False,
             _forwarding_supervisor=sidecar,
+            _attach_org_peers=OrgNetworkApp._attach_org_peers,
+            _removal_journal=OrgNetworkApp._removal_journal,
             _tailnet_service=tailnet,
             _require_orgfs_runtime=lambda: runtime,
             _start_forwarding_supervisor=lambda: None,

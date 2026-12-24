@@ -4,8 +4,9 @@ Opened in #1357 slice 8 (#1414): the ``agent.*`` handlers and the maintenance
 ``down`` handler call these members instead of private ``DaemonApplication``
 producers.  ``lifecycle_down`` is declared once here although two domains use
 it.  ``renamed_agent_status`` replaces taking the private worker snapshot in
-the handler.  ``agent.destroy`` still reads private members; its rows stay in
-the ledger for a later slice.  ``AgentDirectory.get`` is read by
+the handler.  ``agent_destroy_preview`` and ``agent_destroy`` keep confirmation
+state in the application; ``owner`` and ``epoch`` are read by the shared
+``confirmation_caller``.  ``AgentDirectory.get`` is read by
 ``refuse_user_agent_target``, which ignores lookup errors, so a directory
 without it would skip that refusal.
 """
@@ -13,6 +14,8 @@ without it would skip that refusal.
 from __future__ import annotations
 
 from typing import Any, Protocol, runtime_checkable
+
+from mobe.kernel import MethodSpec
 
 
 @runtime_checkable
@@ -44,6 +47,12 @@ class AgentPort(Protocol):
     """Typed application surface consumed by agent-domain edge handlers."""
 
     @property
+    def owner(self) -> str: ...
+
+    @property
+    def epoch(self) -> str: ...
+
+    @property
     def agents(self) -> AgentDirectory: ...
 
     def agent_request(self, method: str, params: dict[str, Any]) -> Any: ...
@@ -60,9 +69,17 @@ class AgentPort(Protocol):
 
     def detach_agent(self, name: str) -> dict[str, Any]: ...
 
+    def agent_org_listing(self, params: Any, *, listed: bool | None) -> dict[str, Any]: ...
+
     def agent_cell_get(self, params: Any, *, trusted_message_origin: str | None = None) -> dict[str, Any]: ...
 
     def agent_cell_update(self, params: Any, *, trusted_message_origin: str | None = None) -> dict[str, Any]: ...
+
+    def agent_destroy_preview(self, spec: MethodSpec, name: str, *, caller: str, session: str) -> dict[str, Any]: ...
+
+    def agent_destroy(
+        self, spec: MethodSpec, params: dict[str, Any], *, caller: str, session: str,
+    ) -> dict[str, Any]: ...
 
     def start_agent(self, params: dict[str, Any]) -> Any: ...
 
@@ -75,4 +92,12 @@ class AgentPort(Protocol):
     def renamed_agent_status(self, agent: Any) -> dict[str, Any]: ...
 
 
-__all__ = ["AgentDirectory", "AgentPort"]
+@runtime_checkable
+class TeleportPort(Protocol):
+    """The agent directory used by the source-side teleport refusal checks."""
+
+    @property
+    def agents(self) -> AgentDirectory: ...
+
+
+__all__ = ["AgentDirectory", "AgentPort", "TeleportPort"]

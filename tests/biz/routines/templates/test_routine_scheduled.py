@@ -271,7 +271,7 @@ def test_production_routine_bridge_uses_fenced_workflow_requests(tmp_path):
 def test_managed_source_replay_uses_uuid_when_idle_description_changes(tmp_path):
     from mobe.core.domain.pac.graphs.reactor import NullSender
     from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
-    from mobe.identity import PacError
+    from mobe.error.pac import PacError
 
     workflow = GraphWorkflowService(
         state_dir=tmp_path,

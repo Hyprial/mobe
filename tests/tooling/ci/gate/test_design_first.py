@@ -42,6 +42,20 @@ def responses():
     }
 
 
+def test_dependency_pr_does_not_require_issue_or_close_anything(gate):
+    pr = pull(body="", title="Bump Python dependencies")
+    pr["user"] = {"login": "dependabot[bot]", "type": "Bot"}
+    pr["base"]["repo"] = {"full_name": REPO}
+    api = Mock()
+    assert gate.check(pr, [{"filename": "uv.lock"}], REPO, api) is None
+    api.assert_not_called()
+
+    pr["user"]["login"] = "developer"
+    with pytest.raises(ValueError, match="Issue"):
+        gate.check(pr, [{"filename": "uv.lock"}], REPO, api)
+    api.assert_not_called()
+
+
 def test_parse_visible_standalone_lines(gate):
     body = (
         "<!--\nIssue: #1\n-->\n> Issue: #2\n"

@@ -1,25 +1,19 @@
-"""Self-test of the architecture-review side: exact trees, trigger, gate results and owner marks (audit 4.5)."""
+"""Self-test of the architecture-review side: exact trees, trigger, merge scans and owner marks (audit 4.5)."""
 
 from __future__ import annotations
 
 import difflib
-import hashlib
 import json
 import subprocess
 
 import pytest
 
-from scripts.ci import architecture_review as review
 from scripts.ci import architecture_review_actor as actor
 from tests.tooling.ci.actor_turn_waits import fixture_tree as tree
 
 BASE, HEAD, MERGE = "b" * 40, "c" * 40, "d" * 40
 DIRECT = ("cell-*", "src/mobe/fix/cell.py", "Cell.direct.<locals>._op", "wait")
 JOIN = ("cell-*", "src/mobe/fix/cell.py", "Cell.threads.<locals>._op", "join")
-GUARD = {f"{actor.GUARD_STEP} ({MERGE})": "success"}
-GREEN = {"static": {f"{actor.AST_STEP} ({MERGE})": "success"}, "pytest (1)": GUARD, "pytest (2)": GUARD}
-
-
 class FakeObjects:
     def __init__(self, trees: dict[str, tuple[dict, dict | None]]) -> None:
         self.trees, self.fetched = trees, []
@@ -47,37 +41,46 @@ def pull(base_ref: str = "dev") -> dict:
     return {"number": 9, "base": {"ref": base_ref, "sha": BASE}, "head": {"sha": HEAD}, "merge_commit_sha": MERGE}
 
 
-def run(objects, files, *, base_ref="dev", steps=GREEN, root=None):
-    return actor.check(pull(base_ref), files, [], objects=objects, root=root, steps=lambda _: steps)
+def run(objects, files, *, base_ref="dev", root=None, include_merge=True):
+    if include_merge and MERGE not in objects.trees:
+        objects.trees[MERGE] = (tree.SOURCES, FULL_LEDGER)
+    return actor.check(pull(base_ref), files, [], objects=objects, root=root, required_gate=base_ref == "dev",
+                       check_inputs=lambda _: None)
 
 
 LEDGER = tree.ledger([tree.ast_row(DIRECT)])
+FULL_LEDGER = tree.ledger([tree.ast_row(row) for row in tree.EXPECTED])
 TOUCHED_HELPERS = tree.HELPERS.replace("    return middle()\n", "    value = middle()\n    return value\n")
 TOUCH = change("src/mobe/fix/helpers.py", tree.HELPERS, TOUCHED_HELPERS)
 
 
 def test_untouched_pr_passes_with_the_untouched_line():
     objects = FakeObjects({BASE: (tree.SOURCES, LEDGER), HEAD: (tree.SOURCES, LEDGER)})
-    verdict = run(objects, [{"filename": "docs/a.md", "status": "modified", "patch": "+x"}], steps=None)
+    verdict = run(objects, [{"filename": "docs/a.md", "status": "modified", "patch": "+x"}])
     assert verdict.problems == [] and not verdict.touched
     assert verdict.line() == "actor turn：未触及" and verdict.status() == ("success", "未触及")
 
 
-def test_a_change_to_a_reached_helper_is_touched_and_needs_the_gate_steps():
+def test_a_change_to_a_reached_helper_is_touched():
     objects = FakeObjects({BASE: (tree.SOURCES, LEDGER),
                            HEAD: ({**tree.SOURCES, "src/mobe/fix/helpers.py": TOUCHED_HELPERS}, LEDGER)})
     assert run(objects, [TOUCH]).touched
     assert run(objects, [TOUCH]).problems == []
-    missing = run(objects, [TOUCH], steps=None)
-    assert missing.problems == ["no completed gate run for this exact head and merge commit; rerun the gate"]
-    skipped = run(objects, [TOUCH], steps={**GREEN, "pytest (2)": {f"{actor.GUARD_STEP} ({MERGE})": "skipped"}})
-    assert skipped.problems == [f"gate step {actor.GUARD_STEP} ({MERGE}) in pytest (2): skipped"]
-    unguarded = run(objects, [TOUCH], steps={**GREEN, "pytest (2)": {"Run the shard": "success"}})
-    assert unguarded.problems == [f"gate step {actor.GUARD_STEP} ({MERGE}) in pytest (2): missing"]
-    no_shards = run(objects, [TOUCH], steps={"static": GREEN["static"]})
-    assert no_shards.problems == [f"gate step {actor.GUARD_STEP} ({MERGE}) in pytest (*): missing"]
-    no_static = run(objects, [TOUCH], steps={"pytest (1)": GUARD})
-    assert no_static.problems == [f"gate step {actor.AST_STEP} ({MERGE}) in static: missing"]
+
+
+def test_merge_scan_rejects_an_unledgered_wait():
+    objects = FakeObjects({BASE: (tree.SOURCES, FULL_LEDGER), HEAD: (tree.SOURCES, FULL_LEDGER),
+                           MERGE: (tree.SOURCES, LEDGER)})
+    verdict = run(objects, [TOUCH])
+    assert any(problem.startswith("merge:") for problem in verdict.problems)
+    assert any(note.startswith("merge actor turn scan: ") for note in verdict.notes)
+    assert objects.fetched == [[BASE, HEAD], [MERGE]]
+
+
+def test_merge_commit_that_cannot_be_fetched_fails_closed():
+    objects = FakeObjects({BASE: (tree.SOURCES, FULL_LEDGER), HEAD: (tree.SOURCES, FULL_LEDGER)})
+    verdict = run(objects, [TOUCH], include_merge=False)
+    assert verdict.problems == [f"fail closed: fetched commit does not match {MERGE}"]
 
 
 HELPERS_PATH, MOVED = "src/mobe/fix/helpers.py", "src/mobe/fix/helpers_moved.py"
@@ -125,8 +128,8 @@ def test_stacked_pr_is_judged_on_its_exact_base_not_on_dev(tmp_path):
     (tmp_path / "scripts/ci/actor-turn-waits-baseline.json").write_text(json.dumps(LEDGER))
     objects = FakeObjects({BASE: (tree.SOURCES, stacked_base), HEAD: (tree.SOURCES, stacked_base)})
     verdict = run(objects, [TOUCH], base_ref="feat/stack-1", root=tmp_path)
-    assert objects.fetched == [[BASE, HEAD]]
-    assert verdict.problems == []
+    assert objects.fetched == [[BASE, HEAD], [MERGE]]
+    assert verdict.problems == [actor.NO_REQUIRED_GATE]
 
 
 def test_growth_against_the_exact_base_fails():
@@ -167,73 +170,6 @@ def test_a_new_override_row_is_marked_for_the_owner_in_report_and_status():
     assert kept.overrides == [] and not kept.status()[1].startswith(actor.OWNER_CONFIRM)
 
 
-NEWER_DEV, DEV_TIP = "1" * 40, "2" * 40
-
-
-def gate_checked(monkeypatch, *, runs: bool, changed=(), parents=(BASE, HEAD), compare=None):
-    gate = {"id": 55, "event": "pull_request", "head_sha": HEAD, "pull_requests": [pull()]}
-
-    def api(path, **_):
-        if path.startswith("actions/workflows/gate.yml/runs?"):
-            return {"workflow_runs": [gate] if runs else []}
-        if path == "git/commits/" + MERGE:
-            return {"parents": [{"sha": sha} for sha in parents]}
-        if path == "git/ref/heads/dev":
-            return {"ref": "refs/heads/dev", "object": {"type": "commit", "sha": DEV_TIP}}
-        if path == f"compare/{parents[0]}...{DEV_TIP}":
-            if compare is None:
-                raise subprocess.CalledProcessError(1, ["gh", "api", path])
-            return compare
-        if path.startswith("contents/"):
-            name, ref = path.removeprefix("contents/").split("?ref=")
-            assert ref == MERGE
-            data = (review.ROOT / name).read_bytes()
-            return {"sha": "f" * 40 if name in changed else hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()}
-        assert path == "actions/runs/55/jobs?per_page=100"
-        return {"jobs": [{"name": job, "head_sha": HEAD, "steps": [{"name": step, "conclusion": result}
-                                                                    for step, result in steps.items()]}
-                         for job, steps in GREEN.items()]}
-
-    monkeypatch.setattr(review, "api", api)
-    objects = FakeObjects({BASE: (tree.SOURCES, LEDGER),
-                           HEAD: ({**tree.SOURCES, HELPERS_PATH: TOUCHED_HELPERS}, LEDGER)})
-    return actor.check(pull(), [TOUCH], [], objects=objects, root=None, steps=review.actor_gate_steps)
-
-
-def test_stale_trusted_inputs_fail_with_the_changed_paths_and_a_rebase_hint(monkeypatch):
-    assert gate_checked(monkeypatch, runs=True).problems == []
-    changed = [actor.TRUSTED_INPUTS[1], actor.TRUSTED_INPUTS[4]]
-    verdict = gate_checked(monkeypatch, runs=True, changed=changed)
-    state, description = verdict.status()
-    assert state == "failure" and verdict.report()["status"] == actor.CONTEXT
-    finding = verdict.report()["findings"][0]
-    assert all(part in finding for part in [*changed, MERGE, BASE, "rebase onto current dev and rerun the gate"])
-    assert "rebase onto current dev and rerun the gate" in description
-    assert not any(path in description for path in changed)
-
-
-def test_no_gate_run_for_the_exact_pair_fails_with_its_own_hint(monkeypatch):
-    verdict = gate_checked(monkeypatch, runs=False)
-    state, description = verdict.status()
-    assert state == "failure" and verdict.report()["status"] == actor.CONTEXT
-    assert verdict.problems == ["no completed gate run for this exact head and merge commit; rerun the gate"]
-    assert "rerun the gate" in description and "rebase" not in description
-
-
-def test_a_gate_run_on_a_merge_over_a_newer_dev_still_gives_its_steps(monkeypatch):
-    ahead = {"status": "ahead", "ahead_by": 15, "behind_by": 0}
-    assert gate_checked(monkeypatch, runs=True, parents=(NEWER_DEV, HEAD), compare=ahead).problems == []
-    assert set(review.actor_gate_steps(pull())) == set(GREEN)
-
-
-@pytest.mark.parametrize("compare", [None, {"status": "diverged", "ahead_by": 3, "behind_by": 2},
-                                     {"status": "behind", "ahead_by": 0, "behind_by": 3}])
-def test_a_merge_parent_outside_the_dev_history_leaves_the_gate_missing(monkeypatch, compare):
-    verdict = gate_checked(monkeypatch, runs=True, parents=(NEWER_DEV, HEAD), compare=compare)
-    assert verdict.problems == [actor.GATE_MISSING]
-    assert review.actor_gate_steps(pull()) is None
-
-
 def git(cwd, *args):
     return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args], cwd=cwd,
                           check=True, capture_output=True, text=True).stdout.strip()
@@ -254,13 +190,37 @@ def remote(tmp_path):
     return origin, checkout, git(origin, "rev-parse", "HEAD")
 
 
-def test_objects_fetch_exact_commits_and_read_their_trees(remote):
-    origin, checkout, sha = remote
-    objects = actor.Objects(checkout, str(origin))
+@pytest.mark.parametrize("mode", ["ci", "missing", "local"])
+def test_objects_fetch_exact_commits_and_read_their_trees(remote, monkeypatch, mode):
+    origin, _, base = remote
+    checkout = origin.parent / "full-clone"
     git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
-    objects.fetch([sha])
+    git(origin, "commit", "--allow-empty", "-qm", "dev history")
+    git(origin, "clone", origin.as_uri(), str(checkout))
+    count = int(git(checkout, "rev-list", "--count", "origin/dev"))
+    sha = git(checkout, "rev-parse", "HEAD")
+    if mode == "missing":
+        git(origin, "commit", "--allow-empty", "-qm", "new head")
+        sha = git(origin, "rev-parse", "HEAD")
+        with pytest.raises(subprocess.CalledProcessError):
+            git(checkout, "cat-file", "-e", sha)
+    url = origin.as_uri() if mode != "local" else (origin.parent / "unreachable").as_uri()
+    objects = actor.Objects(checkout, url)
+    trace = origin.parent / "trace"
+    monkeypatch.setenv("GITHUB_ACTIONS", "true" if mode == "ci" else "false")
+    monkeypatch.setenv("GIT_TRACE", str(trace))
+    objects.fetch([base, sha])
+    if mode != "ci":
+        assert not (checkout / ".git/shallow").exists()
+        assert int(git(checkout, "rev-list", "--count", "origin/dev")) >= count
     assert objects.sources(sha) == tree.SOURCES
     assert objects.ledger(sha) is None
+    fetches = [line.split("built-in: git fetch ", 1)[1].split() for line in trace.read_text().splitlines()
+               if "built-in: git fetch " in line]
+    if mode == "ci":
+        assert fetches == [["--no-tags", "--depth=1", url, base, sha]]
+    else:
+        assert len(fetches) == (0 if mode == "local" else 1)
 
 
 @pytest.mark.parametrize("sha", ["e" * 40, "0" * 40, "abc"])

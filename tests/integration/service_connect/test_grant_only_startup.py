@@ -121,7 +121,7 @@ def test_a_grant_only_recipient_starts_service_connect_at_startup(tmp_path: Path
         added = [thread for thread in threading.enumerate() if thread not in before]
         assert not any(isinstance(thread, threading.Timer) for thread in added)
         app._service_manager.reconcile()
-        connected = app._handle_service_connect("service.connect", {"name": "magpie"})
+        connected = app.dispatch_service_connect("service.connect", {"name": "magpie"})
         assert connected["service"]["state"] == "listening"
         assert [call[0] for call in controller.calls] == ["map"]
     finally:
@@ -134,7 +134,7 @@ def test_startup_re_derives_and_withdraws_after_a_restart(tmp_path: Path) -> Non
     _grant(app, "magpie")
     app._start_service_connect()
     app._service_manager.reconcile()
-    app._handle_service_connect("service.connect", {"name": "magpie"})
+    app.dispatch_service_connect("service.connect", {"name": "magpie"})
     assert app._close_service_connect(2.0) is True
     controller.services.clear()
 
@@ -142,7 +142,7 @@ def test_startup_re_derives_and_withdraws_after_a_restart(tmp_path: Path) -> Non
     try:
         assert app._service_manager is not None
         app._service_manager.reconcile()
-        assert app._handle_service_connect("service.list", {})["services"][0]["state"] == "listening"
+        assert app.dispatch_service_connect("service.list", {})["services"][0]["state"] == "listening"
     finally:
         assert app._close_service_connect(2.0) is True
 
@@ -154,7 +154,7 @@ def test_startup_re_derives_and_withdraws_after_a_restart(tmp_path: Path) -> Non
     try:
         assert app._service_manager is not None
         app._service_manager.reconcile()
-        assert app._handle_service_connect("service.list", {})["services"] == []
+        assert app.dispatch_service_connect("service.list", {})["services"] == []
     finally:
         assert app._close_service_connect(2.0) is True
 
@@ -254,7 +254,7 @@ def test_the_cadence_follows_a_withdrawal_without_any_service_request(
     app._start_service_connect()
     try:
         app._service_manager.reconcile()
-        app._handle_service_connect("service.connect", {"name": "magpie"})
+        app.dispatch_service_connect("service.connect", {"name": "magpie"})
         assert list(controller.services) == ["magpie"]
         with as_author(app._require_orgfs_runtime(), GRANTOR):
             _revoke(app, made)
@@ -264,7 +264,7 @@ def test_the_cadence_follows_a_withdrawal_without_any_service_request(
 
         assert controller.services == {}
         assert [call[0] for call in controller.calls].count("unmap") == 1
-        assert app._handle_service_connect("service.list", {})["services"] == []
+        assert app.dispatch_service_connect("service.list", {})["services"] == []
     finally:
         app._close_service_connect(2.0)
     assert _scheduler_threads() == []

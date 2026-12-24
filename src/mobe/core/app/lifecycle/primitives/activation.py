@@ -22,9 +22,9 @@ from mobe.identity import (
     AgentRuntimeContext,
     AgentToolProfile,
     agent_config_digest,
-    apply_runtime_environment_profile,
     resolve_agent_runtime_context,
 )
+from mobe.core.runtime.ports import apply_runtime_environment_profile
 
 class TargetLandingError(Exception):
     """The target side refused or failed; ``code`` names which fence spoke."""

@@ -128,9 +128,15 @@ def test_private_callback_is_correlated_and_cannot_serve_a_descriptor(monkeypatc
     app, root, _, query = authority
     client = fake_wire(monkeypatch, [])
     client.set_dm_roster_source(lambda *args: _ForwardingOpsMixin._serve_dm_roster(app, *args))
-    client._admission_source = lambda *_: pytest.fail("unexpected descriptor read")
     sent = []
     client._send = sent.append
+    retired = {"v": 8, "event": "org-admission-read", "requestId": "dm-4", "data": {
+        "tailnetId": root, "spaceId": root, "requester": BOB_UID,
+    }}
+    assert client._reply_to_admission_read(json.dumps(retired).encode())
+    assert not client._reply_to_admission_read(json.dumps(retired | {"v": 7}).encode())
+    assert not client._reply_to_admission_read(json.dumps({"v": 8, "event": "state", "note": retired["event"]}).encode())
+    assert sent == []
     event = {"v": 8, "event": "dm-roster-read", "requestId": "dm-4", "data": {
         "tailnetId": root, "spaceId": root, "requesterDeviceId": "node-b", "query": query,
     }}

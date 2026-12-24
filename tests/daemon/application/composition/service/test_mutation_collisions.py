@@ -6,10 +6,12 @@ from subprocess import CompletedProcess
 import pytest
 
 from mobe.core.app.operations.service import (
+    LAUNCHD_LABEL,
     ServiceConfig,
     ServiceManager,
     ServiceOwnershipError,
 )
+from mobe.core.app.operations.service import manager as service_manager
 
 
 def collision_manager(tmp_path, platform, local, commands):
@@ -121,3 +123,117 @@ def test_doctor_fix_refuses_before_stopping_or_writing(tmp_path, monkeypatch, pl
     assert stopped == []
     assert mutations(commands) == []
     assert snapshot(manager.config.home) == before
+
+
+class LoadedLaunchd:
+    def __init__(self) -> None:
+        self.commands = []
+
+    def __call__(self, command, **_kwargs):
+        command = tuple(command)
+        self.commands.append(command)
+        if command[:2] == ("launchctl", "print"):
+            return CompletedProcess(command, 0, "state = running\npid = 4242\n", "")
+        return CompletedProcess(command, 0, "", "")
+
+
+def test_install_refuses_from_loaded_daemon_process_tree(tmp_path, monkeypatch) -> None:
+    runner = LoadedLaunchd()
+    manager = ServiceManager(
+        ServiceConfig(
+            executable=Path("/opt/mobe/bin/mobe"),
+            home=tmp_path,
+            mobe_home=tmp_path / ".mobe",
+            state_dir=tmp_path / "state",
+        ),
+        platform="launchd",
+        service_home=tmp_path,
+        runner=runner,
+        uid=501,
+        sleep=lambda _seconds: None,
+        parent_pid=lambda pid: 4242 if pid == 6000 else None,
+    )
+    manager.unit_path.parent.mkdir(parents=True, mode=0o700)
+    old = manager._rendered().replace(
+        "<key>ProcessType</key>\n  <string>Interactive</string>",
+        "<key>ProcessType</key>\n  <string>Background</string>",
+    )
+    manager.unit_path.write_text(old, encoding="utf-8")
+    manager.unit_path.chmod(0o644)
+    monkeypatch.setattr(service_manager.os, "getpid", lambda: 6000)
+
+    with pytest.raises(ServiceOwnershipError, match="bootout would terminate the caller"):
+        manager.install(preserve_existing=False)
+
+    assert not any(command[:2] == ("launchctl", "bootout") for command in runner.commands)
+
+
+def background_manager(tmp_path, parent_pid):
+    runner = LoadedLaunchd()
+    manager = ServiceManager(
+        ServiceConfig(
+            executable=Path("/opt/mobe/bin/mobe"),
+            home=tmp_path,
+            mobe_home=tmp_path / ".mobe",
+            state_dir=tmp_path / "state",
+        ),
+        platform="launchd",
+        service_home=tmp_path,
+        runner=runner,
+        uid=501,
+        sleep=lambda _seconds: None,
+        parent_pid=parent_pid,
+    )
+    manager.unit_path.parent.mkdir(parents=True, mode=0o700)
+    manager.unit_path.write_text(
+        manager._rendered().replace(
+            "<key>ProcessType</key>\n  <string>Interactive</string>",
+            "<key>ProcessType</key>\n  <string>Background</string>",
+        ),
+        encoding="utf-8",
+    )
+    manager.unit_path.chmod(0o644)
+    return manager, runner
+
+
+def test_reconcile_refuses_daemon_tree_before_stopping_stray(tmp_path, monkeypatch) -> None:
+    manager, runner = background_manager(
+        tmp_path, lambda pid: 4242 if pid == 6000 else None
+    )
+    monkeypatch.setattr(service_manager.os, "getpid", lambda: 6000)
+    stops = []
+
+    with pytest.raises(ServiceOwnershipError, match="bootout would terminate the caller"):
+        manager.reconcile(lambda: 9001, stop_stray=stops.append)
+
+    assert stops == []
+    assert not any(command[:2] == ("launchctl", "bootout") for command in runner.commands)
+    assert not list(manager.unit_path.parent.glob(manager.unit_path.name + ".backup.*"))
+
+
+def test_reconcile_uses_service_environment_when_parent_lookup_is_missing(
+    tmp_path, monkeypatch
+) -> None:
+    manager, _runner = background_manager(tmp_path, lambda _pid: None)
+    monkeypatch.setattr(service_manager.os, "getpid", lambda: 6000)
+    monkeypatch.setenv("MOBE_SERVICE_MANAGED", "1")
+    monkeypatch.setenv("MOBE_SERVICE_MANAGER", "launchd")
+    monkeypatch.setenv("MOBE_SERVICE_UNIT", LAUNCHD_LABEL)
+    monkeypatch.setenv("MOBE_HOME", str(manager.config.mobe_home.resolve()))
+    monkeypatch.setenv("HARNESS_STATE_DIR", str(manager.config.state_dir.resolve()))
+
+    with pytest.raises(ServiceOwnershipError, match="bootout would terminate the caller"):
+        manager.reconcile(lambda: 9001, stop_stray=lambda _pid: None)
+
+
+def test_reconcile_refuses_when_parent_lookup_cannot_determine_caller(
+    tmp_path, monkeypatch
+) -> None:
+    manager, _runner = background_manager(tmp_path, lambda _pid: None)
+    monkeypatch.setattr(service_manager.os, "getpid", lambda: 6000)
+
+    with pytest.raises(
+        ServiceOwnershipError,
+        match="could not check whether this command runs inside the daemon",
+    ):
+        manager.reconcile(lambda: 9001, stop_stray=lambda _pid: None)

@@ -20,7 +20,7 @@ from mobe.core.edge.adapters.transport.network.interface import ensure_device_ke
 from mobe.core.edge.services.forwarding.controller import ForwardingSidecarController
 from mobe.core.edge.services.forwarding.membership.maintenance import TailnetMaintenance
 from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError
-from mobe.core.edge.services.tailnet import TailnetService
+from mobe.core.edge.services.tailnet import RemovalJournal, TailnetService
 from mobe.core.runtime.ports import RevokeRequest, Scope
 from mobe.identity import address_path, device_key_path
 
@@ -73,7 +73,8 @@ def run(binary: Path, relay_binary: Path):
             upper_calls = []
 
             def run_remove(*, confirmed: bool, operation_id: str | None = None, device_ids: list[str] | None = None):
-                plan = tailnet.prepare_revoke(
+                log = RemovalJournal(tailnet.home, tailnet)
+                plan = log.prepare_revoke(
                     space_target,
                     RevokeRequest(owner='bob'),
                     confirmed=confirmed,
@@ -87,7 +88,7 @@ def run(binary: Path, relay_binary: Path):
                     return plan.to_public_dict()
                 if plan.phase == 'orgfs-pending' and plan.needs_upper_write:
                     upper_calls.append('committed')
-                return tailnet.commit_revoke(
+                return log.commit_revoke(
                     space_target,
                     plan,
                     upper_receipt='committed',
@@ -115,7 +116,8 @@ def run(binary: Path, relay_binary: Path):
             home = root / 'old'
             (home / 'settings.json').write_text(json.dumps({'owner': 'alice'}))
             os.chmod(home / 'settings.json', 0o600)
-            cli_env = env | {'MOBE_HOME': str(home), 'HARNESS_STATE_DIR': str(home / 'state')}
+            cli_env = env | {'MOBE_HOME': str(home), 'HARNESS_STATE_DIR': str(home / 'state'),
+                         'MOBE_NETWORK_ISOLATED': '1', 'MOBE_SERVICE_AUTOINSTALL': '0'}
             command = [sys.executable, '-m', 'mobe.cli', 'org', 'repin', 'space',
                        '--authority', 'new', '--json']
             def invoke(*flags):

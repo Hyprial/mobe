@@ -100,12 +100,12 @@ def test_session_refresh_repins_the_declared_deadline() -> None:
         assert reply.status == 200
         refreshed = Opened(reply)
         assert refreshed.session["catalog"]["digest"] == "updated-catalog"
-        retired = await gateway.call(path, method="POST", body={}, headers=opened.headers())
-        assert retired.status == 401
+        previous = await gateway.call(path, method="POST", body={}, headers=opened.headers())
+        assert previous.status == 200
         second = await gateway.call(path, method="POST", body={}, headers=refreshed.headers())
         assert second.status == 200
         assert [(r.headers["x-mobe-catalog-digest"], r.extensions["timeout"]["read"]) for r in upstream.posts()] == [
-            (old_catalog["catalogDigest"], 15.0), ("updated-catalog", 65.0),
+            (old_catalog["catalogDigest"], 15.0), (old_catalog["catalogDigest"], 15.0), ("updated-catalog", 65.0),
         ]
 
     run_gateway(scenario, upstream=upstream)

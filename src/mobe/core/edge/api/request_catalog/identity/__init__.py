@@ -5,7 +5,7 @@ people by name only.  An IM account says nothing about who a person is here,
 so there is no resolver between these requests and the user store: listing
 reads the store directly and never creates it; adding opens (and so creates)
 it and mirrors the user's home.  ``identity.users.list`` keeps the legacy IPC
-parameter domain and error order; the HTTP listener applies the narrower
+parameter domain and error order; the embedded HTTP app applies the narrower
 declared schema before dispatch.
 """
 

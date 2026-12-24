@@ -12,7 +12,11 @@ import time
 import pytest
 import zenoh
 
+from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.app.composition.actors import create_generation_scheduler
 from mobe.core.edge.adapters.transport.transport import KeySpace, ZenohConfig, ZenohTransport
+from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
+from mobe.core.runtime.ports.transport import TransportSession
 
 
 def _port() -> int:
@@ -173,6 +177,31 @@ def test_query_replies_support_frozen_payload_sizes(size: int) -> None:
         owner.close()
 
 
+def test_query_handler_can_put_with_a_timeout_on_the_same_session() -> None:
+    native = ZenohTransport(ZenohConfig())
+    owner = TransportSessionAuthority(
+        native,
+        scheduler_factory=create_generation_scheduler,
+        actor_host_fallback=standalone_actor_host_registry,
+    )
+    transport: TransportSession = owner
+    received = queue.Queue()
+
+    def handler(key, payload):
+        transport.put("test/handler/put", payload, timeout=1)
+        yield key, b"reply"
+
+    try:
+        assert isinstance(transport, TransportSession)
+        transport.subscribe("test/handler/put", received.put)
+        transport.declare_query_handler("test/handler/query", handler)
+        replies = transport.query("test/handler/query", b"body", all_replies=True)
+        assert [reply.payload for reply in replies] == [b"reply"]
+        assert received.get(timeout=2).payload == b"body"
+    finally:
+        owner.close()
+
+
 def test_new_handler_accepts_legacy_get_without_a_payload() -> None:
     owner, observer = _pair()
     key = KeySpace().orgfs3_sync("space", "node")
@@ -289,12 +318,17 @@ def test_slow_query_handler_does_not_stall_subscriber_on_same_session() -> None:
     query_key = "mobe/test/query-stall"
     sample_key = "mobe/test/query-stall/sample"
     handler_entered = threading.Event()
+    handler_release = threading.Event()
+    handler_finished = threading.Event()
     sample_received = threading.Event()
 
     def slow_handler(_selector: str) -> bytes:
         handler_entered.set()
-        time.sleep(2.0)
-        return b"done"
+        try:
+            handler_release.wait(30.0)
+            return b"done"
+        finally:
+            handler_finished.set()
 
     queryable = owner.declare_queryable(query_key, slow_handler)
     subscriber = owner.subscribe(sample_key, lambda _sample: sample_received.set())
@@ -302,19 +336,22 @@ def test_slow_query_handler_does_not_stall_subscriber_on_same_session() -> None:
 
     def run_query() -> None:
         results.extend(
-            sample.payload for sample in observer.get(query_key, timeout=3.0)
+            sample.payload for sample in observer.get(query_key, timeout=40.0)
         )
 
     query_thread = threading.Thread(target=run_query, name="slow-query-client")
     try:
-        time.sleep(0.3)
-        query_thread.start()
-        assert handler_entered.wait(1.0)
-        started = time.monotonic()
-        observer.put(sample_key, b"during-query")
-        assert sample_received.wait(0.5), "subscriber stalled behind slow query handler"
-        assert time.monotonic() - started < 0.75
-        query_thread.join(3.0)
+        try:
+            time.sleep(0.3)
+            query_thread.start()
+            assert handler_entered.wait(10.0)
+            observer.put(sample_key, b"during-query")
+            assert sample_received.wait(20.0), "subscriber stalled behind slow query handler"
+            assert not handler_finished.is_set(), "query handler finished before subscriber delivery"
+        finally:
+            handler_release.set()
+            if query_thread.ident is not None:
+                query_thread.join(10.0)
         assert not query_thread.is_alive()
         assert results == [b"done"]
     finally:

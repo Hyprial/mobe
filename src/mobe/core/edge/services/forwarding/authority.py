@@ -24,7 +24,7 @@ from .mailbox import (
     _MailboxOpenSidecar,
     _MailboxSealSidecar,
 )
-from .membership import MembershipWireMixin
+from .membership import MembershipWireMixin, RosterRead
 from .policy import ADMISSION_KEYS, ForwardingSidecarError, membership_wait_seconds
 from .services import (
     ServiceControlError,
@@ -100,11 +100,6 @@ class _MembershipSidecar:
 
 
 @dataclass(frozen=True, slots=True)
-class _RosterRead:
-    wait: Callable[[float], dict[str, Any]]
-
-
-@dataclass(frozen=True, slots=True)
 class _DeriveClientKeySidecar:
     operation_id: str
     server_public: str
@@ -125,6 +120,8 @@ class _SidecarReply:
         self.error: BaseException | None = None
         self.leg = "sidecar-queue"
         self.abandoned = False
+        self.admitted_at = time.monotonic()
+        self.started_at: float | None = None
 
 
 class ExposureControl:
@@ -176,6 +173,7 @@ class ForwardingControllerAuthority:
         timeout: float = 12.0,
         actor_host=None,
         exposure_control: ExposureControl | None = None,
+        logger: Callable[..., None] | None = None,
     ):
         if capacity < 1 or timeout <= 0:
             raise ValueError("forwarding authority capacity and timeout must be positive")
@@ -192,6 +190,8 @@ class ForwardingControllerAuthority:
         self._close_command = _CloseSidecar(uuid.uuid4().hex)
         self._close_reply: _SidecarReply | None = None
         self._timeout = timeout
+        self._logger = logger
+        self._duration_logs: dict[tuple[str, str], tuple[float, int]] = {}
         self._peers_reported: bool | None = None
         self._connection_telemetry: dict[str, Any] | None = None
         self._cell = actor_host.spawn(
@@ -275,11 +275,48 @@ class ForwardingControllerAuthority:
                 "forwarding sidecar does not support service connect",
             )
 
+    def _log_operation(
+        self, command: _MembershipSidecar, reply: _SidecarReply, error: BaseException | None,
+        finished_at: float,
+    ) -> None:
+        if self._logger is None:
+            return
+        total = finished_at - reply.admitted_at
+        if error is None and total <= 2.0:
+            return
+        outcome = "success" if error is None else "error"
+        cause = error.cause if isinstance(error, ForwardingSidecarError) else None
+        key = (command.op, outcome)
+        with self._guard:
+            last, suppressed = self._duration_logs.get(key, (float("-inf"), 0))
+            if finished_at - last < 10.0:
+                self._duration_logs[key] = (last, suppressed + 1)
+                return
+            self._duration_logs[key] = (finished_at, 0)
+            started_at = reply.started_at
+            leg = reply.leg
+        if started_at is None or started_at > finished_at:
+            started_at = finished_at
+            leg = "sidecar-queue"
+        fields: dict[str, object] = {
+            "operation": command.op,
+            "totalDurationMs": round(total * 1000, 1),
+            "queueDurationMs": round((started_at - reply.admitted_at) * 1000, 1),
+            "leg": leg,
+            "outcome": outcome,
+            "suppressed": suppressed,
+        }
+        if cause is not None:
+            fields["cause"] = cause
+        try:
+            self._logger("info" if error is None else "warn", "forwarding.operation.finished", **fields)
+        except Exception:
+            pass
+
     def _admit(
-        self, command: object, operation_id: str, *, service: bool, closing: bool
+        self, command: object, operation_id: str, reply: _SidecarReply, *, service: bool, closing: bool
     ) -> _SidecarReply:
         """Reserve a status slot before close. Only share adjacent polls at saturation."""
-        reply = _SidecarReply()
         polling = isinstance(command, _StatusSidecar)
         with self._guard:
             if closing and self._close_reply is not None:
@@ -293,7 +330,10 @@ class ForwardingControllerAuthority:
                         ipc_errors.SERVICE_UNAVAILABLE,
                         "forwarding service I/O owner is closed or overloaded",
                     )
-                raise ForwardingSidecarError("forwarding sidecar I/O owner overloaded")
+                raise ForwardingSidecarError(
+                    "forwarding sidecar I/O owner overloaded", code="FORWARD_PROTOCOL",
+                    cause="shutdown" if self._close_reply is not None else "queue-full",
+                )
             self._pending[operation_id] = reply
             admitted = self._cell.tell(command)
             if admitted is not AdmissionResult.ACCEPTED:
@@ -304,7 +344,8 @@ class ForwardingControllerAuthority:
                         "forwarding service I/O admission was refused",
                     )
                 raise ForwardingSidecarError(
-                    f"forwarding sidecar I/O admission {admitted.value}"
+                    f"forwarding sidecar I/O admission {admitted.value}", code="FORWARD_PROTOCOL",
+                    cause="shutdown" if admitted is AdmissionResult.CLOSED else "queue-full",
                 )
             self._tail_status = reply if polling else None
             if closing:
@@ -312,11 +353,14 @@ class ForwardingControllerAuthority:
             return reply
 
     def _call(
-        self, command: object, *, service: bool = False, timeout: float | None = None
+        self, command: object, *, service: bool = False, timeout: float | None = None,
+        reply: _SidecarReply | None = None,
     ) -> object | None:
         operation_id = command.operation_id  # type: ignore[attr-defined]
         closing = isinstance(command, _CloseSidecar)
-        reply = self._admit(command, operation_id, service=service, closing=closing)
+        reply = self._admit(
+            command, operation_id, reply or _SidecarReply(), service=service, closing=closing
+        )
         wait_timeout = min(self._timeout, SERVICE_CONTROL_TIMEOUT_SECONDS) if service else self._timeout
         if timeout is not None:
             wait_timeout = min(wait_timeout, timeout)
@@ -330,11 +374,14 @@ class ForwardingControllerAuthority:
             wait_timeout = max(0.0, command.deadline - time.monotonic()) + MEMBERSHIP_REPLY_MARGIN_SECONDS
         try:
             ready = reply.ready.wait(wait_timeout)
-            if ready and isinstance(command, _MembershipSidecar) and isinstance(reply.value, _RosterRead):
+            if ready and isinstance(command, _MembershipSidecar) and isinstance(reply.value, RosterRead):
                 value = reply.value.wait(max(0.0, command.deadline - time.monotonic()))
                 with self._guard:
                     if self._close_reply is not None:
-                        raise ForwardingSidecarError("Roster read interrupted by sidecar shutdown.")
+                        raise ForwardingSidecarError(
+                            "Roster read interrupted by sidecar shutdown.",
+                            code="FORWARD_PROTOCOL", cause="shutdown",
+                        )
                     if time.monotonic() >= command.deadline:
                         raise ForwardingSidecarError(
                             "Roster response arrived after its deadline.",
@@ -344,11 +391,15 @@ class ForwardingControllerAuthority:
                 return value
         finally:
             if membership and command.op == "dm-roster":
+                roster_read = None
                 with self._guard:
-                    if isinstance(reply.value, _RosterRead):
+                    if isinstance(reply.value, RosterRead):
+                        roster_read = reply.value
                         self._pending.pop(operation_id, None)
                     else:
                         reply.abandoned = True
+                if roster_read is not None:
+                    roster_read.release()
         if not ready and closing:
             interrupt = getattr(self._controller, "interrupt_for_close", None)
             if callable(interrupt):
@@ -410,7 +461,14 @@ class ForwardingControllerAuthority:
             elif isinstance(command, _PeerKeySidecar):
                 value = self._controller.peer_key(command.address)
             elif isinstance(command, _MembershipSidecar):
-                remaining = command.deadline - time.monotonic()
+                started_at = time.monotonic()
+                remaining = command.deadline - started_at
+                with self._guard:
+                    reply = self._pending.get(command.operation_id)
+                    if reply is not None:
+                        reply.started_at = started_at
+                        if remaining > 0:
+                            reply.leg = command.op
                 if remaining <= 0:
                     raise ForwardingSidecarError(
                         f"Tailnet membership command {command.op} timed out in the sidecar queue "
@@ -419,12 +477,10 @@ class ForwardingControllerAuthority:
                         details={"operation": command.op, "leg": "sidecar-queue",
                                  "budgetSeconds": command.timeout},
                     )
-                with self._guard:
-                    reply = self._pending.get(command.operation_id)
-                    if reply is not None:
-                        reply.leg = command.op
                 if command.op == "dm-roster" and isinstance(self._controller, MembershipWireMixin):
-                    value = _RosterRead(self._controller.start_roster_read(command.params, deadline=command.deadline))
+                    value = self._controller.start_roster_read(
+                        command.params, deadline=command.deadline
+                    )
                 else:
                     value = self._controller.membership_request(
                         command.op, command.params, timeout=remaining
@@ -518,16 +574,20 @@ class ForwardingControllerAuthority:
         except BaseException as caught:
             value = None
             error = safe_service_error(caught) if isinstance(command, _SERVICE_COMMANDS) else caught
+        release_roster = False
         with self._guard:
             reply = self._pending.get(command.operation_id)
             if reply is not None:
-                if not isinstance(value, _RosterRead) or reply.abandoned:
+                if not isinstance(value, RosterRead) or reply.abandoned:
                     del self._pending[command.operation_id]
                 if isinstance(command, _StatusSidecar) and self._tail_status is reply:
                     self._tail_status = None
+                release_roster = isinstance(value, RosterRead) and reply.abandoned
                 reply.value = value
                 reply.error = error
                 reply.ready.set()
+        if release_roster:
+            value.release()
 
     def status(self) -> tuple[tuple[str, ...], dict[str, str]]:
         result = self._call(_StatusSidecar(uuid.uuid4().hex))
@@ -583,9 +643,16 @@ class ForwardingControllerAuthority:
         self, op: str, params: Mapping[str, Any], *, timeout: float | None = None
     ) -> dict[str, Any]:
         wait = membership_wait_seconds(op, timeout)
-        result = self._call(
-            _MembershipSidecar(uuid.uuid4().hex, op, dict(params), wait, time.monotonic() + wait)
-        )
+        command = _MembershipSidecar(uuid.uuid4().hex, op, dict(params), wait, time.monotonic() + wait)
+        reply = _SidecarReply()
+        error: BaseException | None = None
+        try:
+            result = self._call(command, reply=reply)
+        except BaseException as caught:
+            error = caught
+            raise
+        finally:
+            self._log_operation(command, reply, error, time.monotonic())
         assert isinstance(result, dict)
         return result
 

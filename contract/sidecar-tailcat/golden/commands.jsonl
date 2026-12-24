@@ -19,7 +19,7 @@
 {"v":8,"op":"map-peer","requestId":"request-grow-tcp-slot","peer":"dev-bob-phone","address":"tcPlaceholderAddressNotASecret","slot":"tcp:127.0.0.1:0"}
 {"v":8,"op":"roster-fetch","requestId":"fetch","params":{"tailnetId":"org-space"}}
 {"v":8,"op":"membership-status","requestId":"members","params":{}}
-{"v":8,"op":"org-admission-fetch","requestId":"description","params":{"tailnetId":"org-space","spaceId":"org-space"}}
+{"v":8,"op":"dm-roster","requestId":"roster","params":{"tailnetId":"org-space","spaceId":"org-space"}}
 {"v":8,"op":"member-announce","requestId":"announce","params":{"operationId":"announce-1","tailnetId":"org-space","address":"tcPlaceholderAddressNotASecret","clientPublicByServer":{}}}
 {"v":8,"op":"member-revoke","requestId":"revoke","params":{"operationId":"remove-1","tailnetId":"org-space","deviceIds":["phone"],"expectedRevision":1,"confirmed":true,"reason":"operator removal"}}
 {"v":8,"op":"invite-create","requestId":"invite","params":{"operationId":"invite-1","tailnetId":"org-space","spaceId":"org-space","expiresAtMs":1793076000000}}
@@ -36,3 +36,5 @@
 {"v":8,"op":"invite-withdraw","requestId":"withdraw","params":{"tailnetId":"org-space","operationId":"withdraw-1","inviteId":"invite-1","generation":"issue-1"}}
 {"v":8,"op":"invite-create","requestId":"invite-existing-member","params":{"operationId":"invite-existing-1","tailnetId":"org-space","spaceId":"child-space","expiresAtMs":1793076000000,"boundOwner":"bob","boundSubject":"sub-oidc-9876","boundClientPublic":"nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","existingMember":true}}
 {"v":8,"op":"authority-set","requestId":"authorities","params":{"tailnetId":"org-space","deviceIds":["laptop","tablet"]}}
+{"v":8,"op":"signing-key-set","requestId":"k1","params":{"deviceUid":"0123456789abcdef0123456789abcdef","publicKey":"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="}}
+{"v":8,"op":"dm-roster","requestId":"k1","params":{"tailnetId":"root","spaceId":"root","signingKeys":true}}

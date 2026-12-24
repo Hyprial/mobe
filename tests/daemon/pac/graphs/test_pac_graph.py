@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from mobe.identity import (
+from mobe.error.pac import (
     PAC_EDGE_EXISTS,
     PAC_EDGE_INVALID,
     PAC_GRAPH_FORWARD_CYCLE,

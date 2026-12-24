@@ -1,5 +1,5 @@
 /**
- * Decision record (GUI session contract v1 conformance, 2026-11-15)
+ * Decision record (GUI session contract v2 conformance, 2026-11-15)
 - These cases pin the session model of contract/gui-session/README.md sections
   3, 4, 5, 11 and 13 black-box, through the Python host started by
   ../support/python-host.ts. Each case states the contract rule it pins.
@@ -14,28 +14,26 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  GRANT, PRINCIPAL, browserHeaders, call, cleanups, config, conforms, cookieOf,
+  GRANT, PRINCIPAL, browserHeaders, call, cleanups, config, conforms,
   host, open, rawCall, upstream,
 } from './host-harness';
 
 
 export function registerSessionConformance(): void {
-  describe('session and control lifetime (README section 4)', () => {
-    it('answers the fixed never value and session cookies at mint and at refresh', async () => {
+  describe('session and view lifetime (README section 4)', () => {
+    it('omits expiry and Set-Cookie at mint and at refresh', async () => {
       const target = await upstream();
       const gateway = await host(config(target.endpoint));
       const opened = await open(gateway.origin);
       const refreshed = await call(gateway.origin, '/daemon/session', {
         method: 'POST', body: {}, headers: {
-          cookie: cookieOf(opened.cookies, 'mobe_gui_control'), 'x-mobe-view': String(opened.session.view),
+          'x-mobe-view': String(opened.session.view),
         },
       });
       expect(refreshed.status).toBe(200);
       for (const [response, session] of [[opened.response, opened.session], [refreshed, refreshed.json]] as const) {
-        expect(session?.expiresAt).toBe(Number.MAX_SAFE_INTEGER);
-        const lines = response.headers['set-cookie'] ?? [];
-        expect(lines).toHaveLength(2);
-        for (const line of lines) expect(line).not.toMatch(/max-age|expires/iu);
+        expect(session).not.toHaveProperty('expiresAt');
+        expect(response.headers['set-cookie']).toBeUndefined();
       }
     });
 
@@ -46,7 +44,7 @@ export function registerSessionConformance(): void {
       const second = await host(config(target.endpoint));
       const late = await call(second.origin, '/daemon/session', {
         method: 'POST', body: {}, headers: {
-          cookie: cookieOf(opened.cookies, 'mobe_gui_control'), 'x-mobe-view': String(opened.session.view),
+          'x-mobe-view': String(opened.session.view),
         },
       });
       expect(late.status).toBe(401);
@@ -65,21 +63,15 @@ export function registerSessionConformance(): void {
     });
   });
 
-  function cookieJoin(response: { headers: Record<string, unknown> }): string {
-    const values = response.headers['set-cookie'];
-    const list = Array.isArray(values) ? values as string[] : [];
-    return list.map((value) => value.split(';', 1)[0]).join('; ');
-  }
-
   describe('the one-time launch grant (README section 3)', () => {
-    it('reports a used grant as used even after its TTL passed (invalid, used, expired)', async () => {
+    it('refuses a used grant after its TTL with the same code as a wrong grant', async () => {
       const target = await upstream();
       const gateway = await host(config(target.endpoint, { launchTtlMs: 1_000 }));
       expect((await open(gateway.origin)).response.status).toBe(200);
       await gateway.advance(1_100);
       const repeated = await call(gateway.origin, '/daemon/session', { method: 'POST', body: { grant: GRANT } });
-      expect(repeated.status).toBe(409);
-      expect(repeated.json).toMatchObject({ code: 'LAUNCH_GRANT_USED', dispatch: 'not-dispatched' });
+      expect(repeated.status).toBe(403);
+      expect(repeated.json).toMatchObject({ code: 'LAUNCH_GRANT_INVALID', dispatch: 'not-dispatched' });
       const wrong = await call(gateway.origin, '/daemon/session', { method: 'POST', body: { grant: 'wrong' } });
       expect(wrong.status).toBe(403);
       expect(wrong.json).toMatchObject({ code: 'LAUNCH_GRANT_INVALID' });
@@ -92,8 +84,8 @@ export function registerSessionConformance(): void {
       const publicationPath = join(directory, 'launch.ready');
       const gateway = await host(config(target.endpoint, { publicationPath }));
       const early = await call(gateway.origin, '/daemon/session', { method: 'POST', body: { grant: GRANT } });
-      expect(early.status).toBe(401);
-      expect(early.json).toMatchObject({ code: 'LAUNCH_GRANT_EXPIRED', dispatch: 'not-dispatched' });
+      expect(early.status).toBe(403);
+      expect(early.json).toMatchObject({ code: 'LAUNCH_GRANT_INVALID', dispatch: 'not-dispatched' });
       const wrong = await call(gateway.origin, '/daemon/session', { method: 'POST', body: { grant: 'wrong' } });
       expect(wrong.status).toBe(403);
       expect(target.captured).toHaveLength(0);
@@ -147,46 +139,43 @@ export function registerSessionConformance(): void {
           method: 'POST', body, headers: { 'x-mobe-session-contract': version, ...extra },
         },
       );
-      const refusals: Array<string | string[]> = ['2', '99999999999999999999', 'abc', '1.0', '', '-1', '+1', '0', '01', ['1', '1']];
+      const refusals: Array<string | string[]> = ['1', '99999999999999999999', 'abc', '1.0', '', '-1', '+1', '0', '01', ['2', '2']];
       for (const version of refusals) {
         const refused = await send(version);
         expect(refused.status, JSON.stringify(version)).toBe(409);
         expect(refused.json).toMatchObject({
-          ok: false, code: 'SESSION_CONTRACT_UNSUPPORTED', dispatch: 'not-dispatched', data: { min: 1, max: 1 },
+          ok: false, code: 'SESSION_CONTRACT_UNSUPPORTED', dispatch: 'not-dispatched', data: { min: 2, max: 2 },
         });
         conforms('hostError', refused.json);
       }
-      expect((await send('2', { grant: 'wrong-grant' })).json?.code).toBe('SESSION_CONTRACT_UNSUPPORTED');
-      expect((await send('2', { grant: 5 })).json?.code).toBe('INVALID_REQUEST');
-      const media = await send('2', undefined, { 'content-type': 'text/plain' });
+      expect((await send('1', { grant: 'wrong-grant' })).json?.code).toBe('SESSION_CONTRACT_UNSUPPORTED');
+      expect((await send('1', { grant: 5 })).json?.code).toBe('INVALID_REQUEST');
+      const media = await send('1', undefined, { 'content-type': 'text/plain' });
       expect(media.json?.code).toBe('HTTP_UNSUPPORTED_MEDIA_TYPE');
       expect(target.captured).toHaveLength(0);
 
-      const accepted = await send('1');
+      const accepted = await send('2');
       expect(accepted.status).toBe(200);
-      expect(accepted.json?.sessionContract).toEqual({ version: 1, min: 1, max: 1 });
+      expect(accepted.json?.sessionContract).toEqual({ version: 2, min: 2, max: 2 });
       conforms('sessionResponse', accepted.json);
       expect(target.captured).toHaveLength(2);
 
-      const control = cookieOf(cookiesOf(accepted), 'mobe_gui_control');
-      const refresh = await send('2', {}, { cookie: control, 'x-mobe-view': String(accepted.json?.view) });
+      const refresh = await send('1', {}, { 'x-mobe-view': String(accepted.json?.view) });
       expect(refresh.status).toBe(409);
       expect(refresh.json).toMatchObject({ code: 'SESSION_CONTRACT_UNSUPPORTED' });
       expect(target.captured).toHaveLength(2);
     });
 
-    it('applies version 1 when the client declares none', async () => {
+    it('treats an absent version as unsupported and preserves the grant', async () => {
       const target = await upstream();
       const gateway = await host(config(target.endpoint));
-      const opened = await open(gateway.origin);
-      expect(opened.response.status).toBe(200);
-      expect(opened.session.sessionContract).toEqual({ version: 1, min: 1, max: 1 });
+      const refused = await open(gateway.origin, { omitVersion: true });
+      expect(refused.response.status).toBe(409);
+      expect(refused.session.code).toBe('SESSION_CONTRACT_UNSUPPORTED');
+      expect(target.captured).toHaveLength(0);
+      expect((await open(gateway.origin)).response.status).toBe(200);
     });
   });
-
-  function cookiesOf(response: { headers: Record<string, unknown> }): string {
-    return cookieJoin(response);
-  }
 
   describe('refresh, status and logout bodies (README sections 4 and 5)', () => {
     it('changes nothing when a refresh is refused', async () => {
@@ -194,7 +183,7 @@ export function registerSessionConformance(): void {
       const target = await upstream(options);
       const gateway = await host(config(target.endpoint));
       const opened = await open(gateway.origin);
-      const headers = browserHeaders(opened.session, opened.cookies);
+      const headers = browserHeaders(opened.session);
       options.readyStatus = 503;
       options.readyPayload = { ok: false, code: 'DAEMON_RESTORING' };
       const refused = await call(gateway.origin, '/daemon/session', { method: 'POST', body: {}, headers });
@@ -211,7 +200,7 @@ export function registerSessionConformance(): void {
       const target = await upstream();
       const gateway = await host(config(target.endpoint));
       const opened = await open(gateway.origin);
-      const headers = browserHeaders(opened.session, opened.cookies);
+      const headers = browserHeaders(opened.session);
       const refresh = await call(gateway.origin, '/daemon/session', { method: 'POST', body: { extra: 1 }, headers });
       expect(refresh.status).toBe(400);
       expect(refresh.json).toMatchObject({ code: 'INVALID_REQUEST', dispatch: 'not-dispatched' });
@@ -221,91 +210,87 @@ export function registerSessionConformance(): void {
       const logout = await call(gateway.origin, '/daemon/session/logout', { method: 'POST', body: { extra: 1 }, headers });
       expect(logout.status).toBe(200);
       expect(logout.json).toMatchObject({ ok: true, revoked: true });
-      expect(logout.headers['set-cookie']).toEqual([
-        'mobe_gui_control=; Path=/daemon; Max-Age=0; HttpOnly; SameSite=Strict',
-        'mobe_gui_session=; Path=/daemon; Max-Age=0; HttpOnly; SameSite=Strict',
-      ]);
+      expect(logout.headers['set-cookie']).toBeUndefined();
     });
 
-    it('reports status without contacting the upstream, false without a session cookie, 401 without the control proof', async () => {
+    it('reports status without contacting the upstream, false without a generation, 401 without the view credential', async () => {
       const target = await upstream();
       const gateway = await host(config(target.endpoint));
       const opened = await open(gateway.origin);
       const seen = target.captured.length;
-      const control = cookieOf(opened.cookies, 'mobe_gui_control');
       const view = String(opened.session.view);
       const live = await call(gateway.origin, '/daemon/session/status', {
-        method: 'POST', body: {}, headers: browserHeaders(opened.session, opened.cookies),
+        method: 'POST', body: {}, headers: browserHeaders(opened.session),
       });
       expect(live.json?.current).toBe(true);
       const partial = await call(gateway.origin, '/daemon/session/status', {
-        method: 'POST', body: {}, headers: { cookie: control, 'x-mobe-view': view },
+        method: 'POST', body: {}, headers: { 'x-mobe-view': view },
       });
       expect(partial.status).toBe(200);
       expect(partial.json?.current).toBe(false);
       const staleGeneration = await call(gateway.origin, '/daemon/session/status', {
-        method: 'POST', body: {}, headers: { ...browserHeaders(opened.session, opened.cookies), 'x-mobe-generation': 'old' },
+        method: 'POST', body: {}, headers: { ...browserHeaders(opened.session), 'x-mobe-generation': 'old' },
       });
       expect(staleGeneration.json?.current).toBe(false);
-      const noControl = await call(gateway.origin, '/daemon/session/status', {
-        method: 'POST', body: {}, headers: { 'x-mobe-view': view },
+      const noView = await call(gateway.origin, '/daemon/session/status', {
+        method: 'POST', body: {}, headers: { 'x-mobe-generation': String(opened.session.generation) },
       });
-      expect(noControl.status).toBe(401);
-      expect(noControl.json).toMatchObject({ code: 'SESSION_REQUIRED' });
+      expect(noView.status).toBe(401);
+      expect(noView.json).toMatchObject({ code: 'SESSION_REQUIRED' });
       const wrongView = await call(gateway.origin, '/daemon/session/status', {
-        method: 'POST', body: {}, headers: { cookie: control, 'x-mobe-view': 'wrong' },
+        method: 'POST', body: {}, headers: { 'x-mobe-view': 'wrong' },
       });
       expect(wrongView.status).toBe(401);
       expect(target.captured).toHaveLength(seen);
     });
 
-    it('reads and validates the body before it authenticates on session routes', async () => {
+    it('authenticates status and logout before reading the body', async () => {
       const target = await upstream();
       const gateway = await host(config(target.endpoint));
-      for (const path of ['/daemon/session', '/daemon/session/status', '/daemon/session/logout']) {
-        const media = await call(gateway.origin, path, {
-          method: 'POST', body: {}, headers: { 'content-type': 'text/plain' },
-        });
-        expect(media.status, path).toBe(415);
-        expect(media.json).toMatchObject({ code: 'HTTP_UNSUPPORTED_MEDIA_TYPE', dispatch: 'not-dispatched' });
-        expect(media.json?.method).toBeUndefined();
-        const scalar = await call(gateway.origin, path, { method: 'POST', body: [] });
-        expect(scalar.status, path).toBe(400);
-        expect(scalar.json).toMatchObject({ code: 'INVALID_REQUEST' });
-        const large = await call(gateway.origin, path, { method: 'POST', body: 'x'.repeat(8_193) });
-        expect(large.status, path).toBe(413);
-        expect(large.json).toMatchObject({ code: 'HTTP_REQUEST_TOO_LARGE' });
+      const openPath = '/daemon/session';
+      const statusPath = '/daemon/session/status';
+      const logoutPath = '/daemon/session/logout';
+      const malformed: { body: unknown; headers: Record<string, string>; status: number; code: string }[] = [
+        { body: {}, headers: { 'content-type': 'text/plain' }, status: 415, code: 'HTTP_UNSUPPORTED_MEDIA_TYPE' },
+        { body: [], headers: {}, status: 400, code: 'INVALID_REQUEST' },
+        { body: 'x'.repeat(8_193), headers: {}, status: 413, code: 'HTTP_REQUEST_TOO_LARGE' },
+      ];
+      for (const path of [openPath, statusPath, logoutPath]) {
+        for (const { body, headers, status, code } of malformed) {
+          const response = await call(gateway.origin, path, { method: 'POST', body, headers });
+          expect(response.status, path).toBe(path === openPath ? status : 401);
+          expect(response.json).toMatchObject({ code: path === openPath ? code : 'SESSION_REQUIRED', dispatch: 'not-dispatched' });
+          expect(response.json?.method).toBeUndefined();
+        }
         const wrong = await call(gateway.origin, path, { method: 'GET' });
         expect(wrong.status, path).toBe(405);
+        expect(wrong.headers.allow).toBe('POST');
         expect(wrong.json).toMatchObject({ code: 'HTTP_METHOD_NOT_ALLOWED' });
       }
       const empty = await rawCall(gateway.origin, 'POST /daemon/session/status', {
         host: new URL(gateway.origin).host, origin: gateway.origin, 'content-type': 'application/json',
       });
-      expect(empty.status).toBe(400);
-      expect(empty.json).toMatchObject({ code: 'INVALID_REQUEST' });
-      const authenticated = await call(gateway.origin, '/daemon/session/logout', { method: 'POST', body: {} });
-      expect(authenticated.status).toBe(401);
-      expect(authenticated.json).toMatchObject({ code: 'SESSION_REQUIRED' });
+      expect(empty.status).toBe(401);
+      expect(empty.json).toMatchObject({ code: 'SESSION_REQUIRED' });
       expect(target.captured).toHaveLength(0);
-    });
-
-    it('parses cookies: the first non-empty duplicate wins, empty and nameless pairs are skipped, an undecodable first value is 400', async () => {
-      const target = await upstream();
-      const gateway = await host(config(target.endpoint));
       const opened = await open(gateway.origin);
-      const good = cookieOf(opened.cookies, 'mobe_gui_session');
-      const headers = browserHeaders(opened.session, opened.cookies);
-      const read = (cookie: string) => call(gateway.origin, '/daemon/readyz', { headers: { ...headers, cookie } });
-      expect((await read(good)).status).toBe(200);
-      expect((await read(`mobe_gui_session=bad; ${good}`)).status).toBe(401);
-      expect((await read(`${good}; mobe_gui_session=bad`)).status).toBe(200);
-      expect((await read(`${good}; mobe_gui_session=%zz`)).status).toBe(200);
-      expect((await read(`mobe_gui_session=; ${good}`)).status).toBe(200);
-      expect((await read(`=x; junk; ${good}`)).status).toBe(200);
-      const undecodable = await read(`mobe_gui_session=%zz; ${good}`);
-      expect(undecodable.status).toBe(400);
-      expect(undecodable.json).toMatchObject({ code: 'INVALID_REQUEST', dispatch: 'not-dispatched' });
+      const session = browserHeaders(opened.session);
+      const { 'x-mobe-csrf': _csrf, ...withoutCsrf } = session;
+      for (const { body, headers, status, code } of malformed) {
+        const denied = await call(gateway.origin, logoutPath, { method: 'POST', body, headers: { ...withoutCsrf, ...headers } });
+        expect(denied.status).toBe(403);
+        expect(denied.json).toMatchObject({ code: 'CSRF_REJECTED' });
+        for (const path of [statusPath, logoutPath]) {
+          const admitted = await call(gateway.origin, path, { method: 'POST', body, headers: { ...session, ...headers } });
+          expect(admitted.status, path).toBe(status);
+          expect(admitted.json).toMatchObject({ code, dispatch: 'not-dispatched' });
+        }
+      }
+      const proof = await rawCall(gateway.origin, 'POST /daemon/session/status', {
+        host: new URL(gateway.origin).host, origin: gateway.origin, 'content-type': 'application/json', ...session,
+      });
+      expect(proof.status).toBe(400);
+      expect(proof.json).toMatchObject({ code: 'INVALID_REQUEST' });
     });
 
     it('accepts a case-insensitive application/json media type with parameters', async () => {
@@ -314,7 +299,7 @@ export function registerSessionConformance(): void {
       const opened = await open(gateway.origin);
       const status = await call(gateway.origin, '/daemon/session/status', {
         method: 'POST', body: {}, headers: {
-          ...browserHeaders(opened.session, opened.cookies), 'content-type': 'Application/JSON; charset=utf-8',
+          ...browserHeaders(opened.session), 'content-type': 'Application/JSON; charset=utf-8',
         },
       });
       expect(status.status).toBe(200);

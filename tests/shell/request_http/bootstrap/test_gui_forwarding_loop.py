@@ -44,13 +44,8 @@ def _config(tmp_path: Path, *, drain: float = 5.0) -> RequestHttpConfig:
         socket_path=tmp_path / "state" / "daemon.sock",
         owner=None,
         actor=None,
-        host="127.0.0.1",
-        port=0,
-        allowed_origins=(),
         allowed_hosts=("127.0.0.1", "localhost"),
         budgets=budgets,
-        runtime_dir=tmp_path / "http",
-        source=tmp_path,
         principal_kind="local-gui",
         home=tmp_path,
         state_dir=tmp_path / "state",
@@ -156,7 +151,7 @@ def test_a_forwarding_bootstrap_rebinds_the_one_server_on_a_daemon_change(tmp_pa
     (served, handle), = harness.rebinds
     assert handle is second and first.closed is True
     assert served.owner == OWNER and served.actor == canonical_user_uri(OWNER)
-    for field in ("host", "port", "runtime_dir", "socket_path", "principal_kind", "home", "state_dir"):
+    for field in ("socket_path", "principal_kind", "home", "state_dir"):
         assert getattr(served, field) == getattr(config, field), field
 
 

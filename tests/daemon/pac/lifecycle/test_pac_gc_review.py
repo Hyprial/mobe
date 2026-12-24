@@ -10,7 +10,7 @@ import pytest
 
 from mobe.core.domain.pac.actors.gc import PacGc
 from mobe.core.domain.pac.graphs.authority import PacGraphAuthority
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.core.domain.pac.storage.store import PacGraphStore
 from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
 from tests.daemon.pac.lifecycle.test_pac_gc import Application, Runtime, _close, _gc, _service, _start_owned

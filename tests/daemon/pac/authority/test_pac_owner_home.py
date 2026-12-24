@@ -11,7 +11,7 @@ from tests.support.runtime.environment import home_with_node_id
 import json
 
 import pytest
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.core.app.configuration.identity import resolve_node_owner
 from mobe.core.domain.pac.workflow.identity import actor_owner as _actor_owner
 from mobe.kernel import canonical_user_uri

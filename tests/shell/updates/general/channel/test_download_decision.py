@@ -10,7 +10,6 @@ from typing import Any
 import pytest
 
 import mobe.core.app.updates as updates
-import mobe.core.app.updates.channel as channel_module
 from tests.support.upgrade_channel import script_installation, script_receipt
 
 BODY = b"wheel bytes"
@@ -26,7 +25,7 @@ def _wheel(*, sha256: str, version: str = "0.5.5.7") -> updates.ChannelWheel:
 
 def _opener(body: bytes) -> Any:
     def open_url(url: str, timeout: float) -> io.BytesIO:
-        assert timeout == channel_module.WHEEL_TIMEOUT
+        assert timeout == 30.0
         return io.BytesIO(body)
 
     return open_url

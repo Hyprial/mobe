@@ -10,6 +10,7 @@ from mobe.core.edge.api.request_catalog import METHOD_REGISTRY, MIGRATED_METHODS
 from tests.daemon.ipc.contracts.agent.test_relations_specs import app as app
 from tests.daemon.workers.test_worker_relay import isolated as isolated
 from tests.integration.service_connect.test_service_connect_integration import _IdleRuntime
+from tests.support.application_port.organization import FakeOrgPort
 
 
 @pytest.fixture()
@@ -48,19 +49,18 @@ def test_process_metrics_are_per_row_and_snapshot_is_not_mutated(monkeypatch):
         11: (1, 1.0, 10, 2.0, 30.0), 12: (11, 0.5, 20, 3.0, 10.0),
     })
 
-    class App:
-        def _ipc_top_snapshot(self):
-            return snapshot
+    class App(FakeOrgPort):
+        def inspect_top_snapshot(self, snapshot):
+            return top.inspect_snapshot(snapshot)
 
-        def _ipc_top_inspect(self, snap):
-            return top.inspect_snapshot(snap)
-
-    inspected = METHOD_REGISTRY.invoke(App(), "top.inspect", {})
+    app = App()
+    app.read_top_snapshot = lambda: snapshot
+    inspected = METHOD_REGISTRY.invoke(app, "top.inspect", {})
     assert inspected["actors"][0]["processMetrics"] == {
         "cpuPercent": 1.5, "rssKb": 30, "cpuSeconds": 5.0, "elapsedSeconds": 30.0}
     assert inspected["actors"][1]["processMetrics"] is None
     assert snapshot == original
-    assert METHOD_REGISTRY.invoke(App(), "top.snapshot", {}) == original
+    assert METHOD_REGISTRY.invoke(app, "top.snapshot", {}) == original
 
 
 def test_top_inspect_rejects_arbitrary_pid():
@@ -99,7 +99,7 @@ def test_slow_process_sample_does_not_block_ping(top_socket, monkeypatch):
     release = threading.Event()
     responses = []
     snapshot = {"daemon": {}, "actors": [], "stranded": [], "quota": {}}
-    monkeypatch.setattr(top_socket, "_ipc_top_snapshot", lambda: snapshot)
+    monkeypatch.setattr(top_socket, "read_top_snapshot", lambda: snapshot)
 
     def sample():
         entered.set()
@@ -132,7 +132,7 @@ def test_real_socket_samples_the_daemon_host_process(top_socket, monkeypatch):
     from tests.daemon.workers.test_worker_relay import frame, request
 
     snapshot = {"daemon": {}, "actors": [{"pid": os.getpid()}], "stranded": [], "quota": {}}
-    monkeypatch.setattr(top_socket, "_ipc_top_snapshot", lambda: snapshot)
+    monkeypatch.setattr(top_socket, "read_top_snapshot", lambda: snapshot)
     result = request(top_socket.socket_path, frame("top.inspect", {}))["result"]
     metrics = result["actors"][0]["processMetrics"]
     assert metrics is not None
@@ -168,6 +168,6 @@ def test_formal_error_examples_match_real_socket(top_socket, monkeypatch):
     for name in ("schema-invalid", "service-not-ready"):
         case = cases[name]
         if name == "service-not-ready":
-            monkeypatch.setattr(top_socket, "_ipc_top_snapshot", None)
+            monkeypatch.setattr(top_socket, "read_top_snapshot", None)
         result = request(top_socket.socket_path, frame("top.inspect", case["params"]))
         assert result["error"] == case["error"]

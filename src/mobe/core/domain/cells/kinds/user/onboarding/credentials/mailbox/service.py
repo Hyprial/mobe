@@ -38,6 +38,8 @@ from typing import Any
 
 from ...home_binding import normalize_issuer
 from ....interface import (
+    LocalMailbox,
+    mailbox_purpose,
     MailboxClosed,
     MailboxCreated,
     MailboxError,
@@ -60,6 +62,7 @@ from .auth import (
 )
 from .capability import (
     delete_capability,
+    list_local_mailboxes,
     load_capability,
     lookup_mailbox_record_for_org,
     save_capability,
@@ -249,7 +252,7 @@ class OrgRequestMailboxService:
     ) -> MailboxCreated:
         cleaned_org = _require_text("org_id", org_id, max_len=_MAX_ID_LEN)
         remaining = self._deadline_remaining(timeout)
-        http_req = self._wire.build_create_mailbox()
+        http_req = self._wire.build_create_mailbox(mailbox_purpose(cleaned_org))
         session, status, payload, _headers = self._send_user_request(
             http_req, remaining=remaining
         )
@@ -291,6 +294,14 @@ class OrgRequestMailboxService:
             uid=session.uid,
             owner=session.owner,
             org_id=cleaned_org,
+        )
+
+    def local_mailboxes(self) -> tuple[LocalMailbox, ...]:
+        """Every mailbox this account's home can still operate, without its capability."""
+
+        session = self._resolve_bound_session(require_generation=False)
+        return list_local_mailboxes(
+            self._home, issuer=session.issuer, uid=session.uid, owner=session.owner
         )
 
     def post_request(

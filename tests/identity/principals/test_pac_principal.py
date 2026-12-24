@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import pytest
 
-from mobe.identity import PAC_PRINCIPAL_SHAPE_INVALID, PacError
-from mobe.identity import parse_principal, principal_kind, principal_matches_local_actor
+from mobe.error.pac import PAC_PRINCIPAL_SHAPE_INVALID, PacError
+from mobe.core.domain.pac import parse_principal, principal_kind, principal_matches_local_actor
 from mobe.core.domain.pac import Principal
 from mobe.kernel import canonical_user_uri, parse_user_uri
 

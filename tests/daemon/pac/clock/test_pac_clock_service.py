@@ -591,11 +591,13 @@ def test_closed_actor_backlog_cannot_starve_an_open_graph(
     open_graph = _actor_graph(store, state_dir, "z-open")
     _seed_pending_activations(store, open_graph)
     reconciled_open = threading.Event()
+    order: list[str] = []
 
     def observe_reconcile(
         self: ActorCoordinator, candidate_graph: str, node_id: str
     ) -> None:
         del self, node_id
+        order.append(candidate_graph)
         if candidate_graph == open_graph:
             reconciled_open.set()
 
@@ -608,10 +610,11 @@ def test_closed_actor_backlog_cannot_starve_an_open_graph(
     finally:
         assert queue_probe.close()
 
-    service = _service(state_dir, NullSender(), events)
+    service = _service(state_dir, NullSender(), events, workers=1)
     try:
         service.submit_tick()
-        assert reconciled_open.wait(0.5), (
+        assert reconciled_open.wait(30.0), "the open graph was never reconciled"
+        assert order[0] == open_graph, (
             "the open graph was left behind the closed-graph actor backlog"
         )
     finally:

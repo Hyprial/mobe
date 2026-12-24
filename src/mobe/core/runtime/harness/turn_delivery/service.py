@@ -219,7 +219,7 @@ def _replied_request_id(message: InboxMessage) -> str | None:
         return None
     try:
         body = json.loads(message.payload)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
         return None
     value = body.get("replyTo") if isinstance(body, dict) else None
     return value if isinstance(value, str) and value else None
@@ -228,7 +228,7 @@ def _replied_request_id(message: InboxMessage) -> str | None:
 def _message_text(message: InboxMessage) -> str:
     try:
         body = json.loads(message.payload)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
         return message.payload.decode("utf-8", errors="replace")
     if isinstance(body, dict) and isinstance(body.get("message"), str):
         return body["message"]

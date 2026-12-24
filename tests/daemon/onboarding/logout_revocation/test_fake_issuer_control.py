@@ -103,7 +103,8 @@ def test_discovery_publishes_the_configured_revocation_endpoint() -> None:
 
 
 def test_foreign_lock_holder_blocks_this_process(tmp_path: Path) -> None:
-    from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock
+    from mobe.kernel import IdentityTransactionBusy
+    from mobe.identity import IdentityTransactionLock
 
     home = seed_home(tmp_path, "http://127.0.0.1:9")
     with ForeignLockHolder(home):

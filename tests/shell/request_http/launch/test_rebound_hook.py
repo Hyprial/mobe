@@ -11,7 +11,6 @@ failed rebind, and receives a ``Rebound``, not the private binding.
 from __future__ import annotations
 
 from dataclasses import replace
-import json
 import math
 from typing import Any
 
@@ -20,12 +19,10 @@ import pytest
 from mobe.gui.request.request_http.server import Rebound, RequestHttpServer, StartupRefusal
 from tests.shell.request_http.launch.support import (
     ACTOR,
-    daemon_pair,
     embedded,
-    over_socket,
     status_of,
 )
-from tests.shell.request_http.rebind.support import OWNER, Gate, after_rebind_tick, gui_config, with_owner
+from tests.shell.request_http.rebind.support import OWNER, Gate, with_owner
 
 READ = ("POST", "/daemon/request/conversations.list", {})
 
@@ -85,7 +82,7 @@ def test_the_hook_does_not_run_on_a_refused_or_failed_rebind(tmp_path) -> None:
     server.start()
     old = server.token
     try:
-        moved = replace(with_owner(server.config, owner=OWNER), runtime_dir=tmp_path / "elsewhere")
+        moved = replace(with_owner(server.config, owner=OWNER), socket_path=tmp_path / "elsewhere.sock")
         with pytest.raises(StartupRefusal):
             server.rebind(moved, request_once=Gate(daemon, "serving"))
         gate.close()
@@ -93,40 +90,5 @@ def test_the_hook_does_not_run_on_a_refused_or_failed_rebind(tmp_path) -> None:
             server.rebind(with_owner(server.config, owner=OWNER), request_once=gate)
         assert seen == []
         assert server.token == old
-    finally:
-        server.shutdown()
-
-
-def test_listener_mode_fires_the_hook_once_per_rebind_and_writes_the_file(tmp_path) -> None:
-    seen: list[Rebound] = []
-    daemon, gate = daemon_pair(tmp_path)
-    server = RequestHttpServer(gui_config(tmp_path, owner=OWNER), request_once=gate, on_rebound=seen.append)
-    server.start()
-    try:
-        gate.close()
-        server.rebind(with_owner(server.config, owner=OWNER), request_once=Gate(daemon, "serving"))
-        assert [value.token for value in seen] == [server.token]
-        published = json.loads((server.config.runtime_dir / "server.json").read_text())
-        assert published["token"] == server.token
-        after_rebind_tick(server)
-        assert over_socket(server, *READ[:2], READ[2])[0] == 200
-    finally:
-        server.shutdown()
-
-
-def test_listener_mode_raising_hook_closes_the_binding(tmp_path) -> None:
-    def boom(value: Rebound) -> None:
-        raise RuntimeError("hook failed")
-
-    daemon, gate = daemon_pair(tmp_path)
-    server = RequestHttpServer(gui_config(tmp_path, owner=OWNER), request_once=gate, on_rebound=boom)
-    server.start()
-    old = server.token
-    try:
-        gate.close()
-        with pytest.raises(RuntimeError, match="hook failed"):
-            server.rebind(with_owner(server.config, owner=OWNER), request_once=Gate(daemon, "serving"))
-        assert over_socket(server, *READ[:2], READ[2], token=old)[0] != 200
-        assert over_socket(server, *READ[:2], READ[2], token=server.token)[0] != 200
     finally:
         server.shutdown()

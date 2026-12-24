@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net"
+	"os"
 	"testing"
 	"time"
 
@@ -317,8 +318,8 @@ func TestSameAccountRedSecurityControlsRemainEnforced(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("withdraw failed: %v", err)
 	}
-	if resp := sendRedeem(t, authority, bob2, bob2Peer, "red-withdrawn", withdrawnInv); resp.Event != "error" || resp.Code != "INVITE_INVALID" {
-		t.Fatalf("withdrawn generation redeem = %+v, want INVITE_INVALID", resp)
+	if resp := sendRedeem(t, authority, bob2, bob2Peer, "red-withdrawn", withdrawnInv); resp.Event != "error" || resp.Code != "INVITE_WITHDRAWN" {
+		t.Fatalf("withdrawn generation redeem = %s, want INVITE_WITHDRAWN", resp.Code)
 	}
 
 	devCollision := bob1
@@ -351,17 +352,213 @@ func TestSameAccountRedSecurityControlsRemainEnforced(t *testing.T) {
 		OperationID: "op-ctrl-pending", TailnetID: "tn-root", SpaceID: "tn-root", ExpiresAtMs: expiry,
 		BoundOwner: "bob", BoundSubject: "sub-bob-1", BoundClientPublic: bob2Peer, ExistingMember: true,
 	})
-	_, err := authority.Execute(context.Background(), membership.Request{
-		V: membership.ProtocolVersion, Op: "member-revoke", RequestID: "revoke",
-		Params: mustJSON(t, membership.RevokeParams{
-			OperationID: "op-ctrl-revoke-bob1", TailnetID: "tn-root", DeviceIDs: []string{bob1.device},
-			ExpectedRevision: 2, Confirmed: true, Reason: "removed",
-		}),
+	other := createInvite(t, authority, membership.CreateParams{
+		OperationID: "op-ctrl-alice2", TailnetID: "tn-root", SpaceID: "tn-root", ExpiresAtMs: expiry,
+		BoundOwner: "alice", BoundSubject: "sub-alice-1", BoundClientPublic: alice2Peer,
+		ExistingMember: true,
+	})
+	revoke := membership.RevokeParams{
+		OperationID: "op-ctrl-revoke-bob1", TailnetID: "tn-root", DeviceIDs: []string{bob1.device},
+		ExpectedRevision: 2, Confirmed: true, Reason: "removed",
+	}
+	receipt := revokeForSameAccount(t, authority, revoke)
+	t.Run("old approval refused", func(t *testing.T) {
+		if resp := sendRedeem(t, authority, bob2, bob2Peer, "red-pending", pending); resp.Code != "INVITE_WITHDRAWN" {
+			t.Fatalf("grant with only a tombstoned member = %s, want INVITE_WITHDRAWN", resp.Code)
+		}
+	})
+	t.Run("old unbound invitation refused", func(t *testing.T) {
+		if resp := sendUnboundRedeem(t, authority, bob2, bob2Peer, "red-unbound-tombstone", unboundInv); resp.Code != "MEMBER_CONFLICT" {
+			t.Fatalf("unbound grant with tombstone = %s, want MEMBER_CONFLICT", resp.Code)
+		}
+	})
+	t.Run("revoked device and its receipt stay refused", func(t *testing.T) {
+		fresh := createInvite(t, authority, membership.CreateParams{
+			OperationID: "op-ctrl-refuse-same-id", TailnetID: "tn-root", SpaceID: "tn-root", ExpiresAtMs: expiry,
+			BoundOwner: "bob", BoundSubject: "sub-bob-1", BoundClientPublic: bob1Peer,
+			ExistingMember: true,
+		})
+		if resp := sendRedeem(t, authority, bob1, bob1Peer, "red-ctrl-refuse-same-id", fresh); resp.Code != "MEMBER_CONFLICT" {
+			t.Fatalf("fresh approval for tombstoned ID = %s, want MEMBER_CONFLICT", resp.Code)
+		}
+		if resp := sendRedeem(t, authority, bob1, bob1Peer, "red-ctrl-bob1", bob1Inv); resp.Code != "MEMBER_REVOKED" {
+			t.Fatalf("old receipt for revoked device = %s, want MEMBER_REVOKED", resp.Code)
+		}
+	})
+	t.Run("new approval and revoke retry", func(t *testing.T) {
+		fresh := createInvite(t, authority, membership.CreateParams{
+			OperationID: "op-ctrl-fresh", TailnetID: "tn-root", SpaceID: "tn-root", ExpiresAtMs: expiry,
+			BoundOwner: "bob", BoundSubject: "sub-bob-1", BoundClientPublic: bob2Peer,
+			ExistingMember: true,
+		})
+		if replay := revokeForSameAccount(t, authority, revoke); string(replay) != string(receipt) {
+			t.Fatal("revoke retry changed its receipt")
+		}
+		joined := sendRedeem(t, authority, bob2, bob2Peer, "red-fresh", fresh)
+		if joined.Event != "membership-result" {
+			t.Fatalf("fresh approval for zero-device seat = %s, want membership-result", joined.Code)
+		}
+		roster := decodeRoster(t, joined.Data)
+		states := map[string]string{}
+		for _, row := range roster.Members {
+			states[row.DeviceID] = row.State
+		}
+		if states[bob1.device] != "tombstone" || states[bob2.device] != "active" {
+			t.Fatal("join did not preserve the old tombstone alongside the new device")
+		}
+	})
+	t.Run("another account is unaffected", func(t *testing.T) {
+		first := sendRedeem(t, authority, alice2, alice2Peer, "red-alice2", other)
+		replay := sendRedeem(t, authority, alice2, alice2Peer, "red-alice2", other)
+		if first.Event != "membership-result" || replay.Event != first.Event || string(replay.Data) != string(first.Data) {
+			t.Fatalf("other account approval/receipt changed: %s/%s", first.Code, replay.Code)
+		}
+	})
+}
+
+func revokeForSameAccount(t *testing.T, authority *membership.Manager, params membership.RevokeParams) json.RawMessage {
+	t.Helper()
+	result, err := authority.Execute(context.Background(), membership.Request{
+		V: membership.ProtocolVersion, Op: "member-revoke", RequestID: "revoke", Params: mustJSON(t, params),
 	})
 	if err != nil {
-		t.Fatalf("revoke original device: %v", err)
+		t.Fatalf("revoke device: %v", err)
 	}
-	if resp := sendRedeem(t, authority, bob2, bob2Peer, "red-pending", pending); resp.Code != "MEMBER_CONFLICT" {
-		t.Fatalf("grant with only a tombstoned member = %+v, want MEMBER_CONFLICT", resp)
+	return result
+}
+
+func TestSameAccountActiveDeviceKeepsPreviouslyIssuedApproval(t *testing.T) {
+	alice := newIdentity(t, "alice", "alice-dev-1")
+	bob1 := newIdentity(t, "bob", "bob-dev-1")
+	bob2 := newIdentity(t, "bob", "bob-dev-2")
+	bob3 := newIdentity(t, "bob", "bob-dev-3")
+	authority, _, auth := openAuthority(t, alice, "tn-root")
+	grant := func(device testIdentity, existing bool) (membership.InviteV3, string) {
+		peer, _ := device.derive(auth.ServerPublic)
+		return createInvite(t, authority, membership.CreateParams{
+			OperationID: "issue-" + device.device, TailnetID: "tn-root", SpaceID: "tn-root",
+			ExpiresAtMs: time.Now().Add(time.Minute).UnixMilli(), BoundOwner: "bob", BoundSubject: "sub-bob-1",
+			BoundClientPublic: peer, ExistingMember: existing,
+		}), peer
+	}
+	first, peer1 := grant(bob1, false)
+	if resp := sendRedeem(t, authority, bob1, peer1, "redeem-bob1", first); resp.Event != "membership-result" {
+		t.Fatalf("seed first device: %s", resp.Code)
+	}
+	second, peer2 := grant(bob2, true)
+	joined := sendRedeem(t, authority, bob2, peer2, "redeem-bob2", second)
+	if joined.Event != "membership-result" {
+		t.Fatalf("seed second device: %s", joined.Code)
+	}
+	third, peer3 := grant(bob3, true)
+	revokeForSameAccount(t, authority, membership.RevokeParams{
+		OperationID: "revoke-first", TailnetID: "tn-root", DeviceIDs: []string{bob1.device},
+		ExpectedRevision: 3, Confirmed: true, Reason: "removed",
+	})
+	if replay := sendRedeem(t, authority, bob2, peer2, "redeem-bob2", second); replay.Event != joined.Event || string(replay.Data) != string(joined.Data) {
+		t.Fatalf("active device's consumed receipt changed: %s", replay.Code)
+	}
+	if resp := sendRedeem(t, authority, bob3, peer3, "redeem-bob3", third); resp.Event != "membership-result" {
+		t.Fatalf("prior approval with one device still active = %s, want membership-result", resp.Code)
+	}
+}
+
+func TestSameAccountRevokeAndIssueShareCommitOrder(t *testing.T) {
+	alice := newIdentity(t, "alice", "alice-dev-1")
+	bob1 := newIdentity(t, "bob", "bob-dev-1")
+	bob2 := newIdentity(t, "bob", "bob-dev-2")
+	authority, _, auth := openAuthority(t, alice, "tn-root")
+	peer1, _ := bob1.derive(auth.ServerPublic)
+	peer2, _ := bob2.derive(auth.ServerPublic)
+	expiry := time.Now().Add(time.Minute).UnixMilli()
+	first := createInvite(t, authority, membership.CreateParams{
+		OperationID: "issue-bob1", TailnetID: "tn-root", SpaceID: "tn-root", ExpiresAtMs: expiry,
+		BoundOwner: "bob", BoundSubject: "sub-bob-1", BoundClientPublic: peer1,
+	})
+	if resp := sendRedeem(t, authority, bob1, peer1, "redeem-bob1", first); resp.Event != "membership-result" {
+		t.Fatalf("seed first device: %s", resp.Code)
+	}
+	revoke := membership.Request{
+		V: membership.ProtocolVersion, Op: "member-revoke", RequestID: "revoke",
+		Params: mustJSON(t, membership.RevokeParams{
+			OperationID: "revoke-last", TailnetID: "tn-root", DeviceIDs: []string{bob1.device},
+			ExpectedRevision: 2, Confirmed: true, Reason: "removed",
+		}),
+	}
+	type outcome struct {
+		data json.RawMessage
+		err  error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		data, err := authority.Execute(context.Background(), revoke)
+		done <- outcome{data, err}
+	}()
+	pending := createInvite(t, authority, membership.CreateParams{
+		OperationID: "issue-pending", TailnetID: "tn-root", SpaceID: "tn-root", ExpiresAtMs: expiry,
+		BoundOwner: "bob", BoundSubject: "sub-bob-1", BoundClientPublic: peer2, ExistingMember: true,
+	})
+	result := <-done
+	var receipt membership.RevokeResult
+	if result.err != nil || json.Unmarshal(result.data, &receipt) != nil {
+		t.Fatalf("revoke failed: %v", result.err)
+	}
+	data, err := os.ReadFile(receipt.BackupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before membership.Store
+	if err := json.Unmarshal(data, &before); err != nil {
+		t.Fatal(err)
+	}
+	_, issuedBeforeRevoke := before.Tailnets["tn-root"].Invites[pending.InviteID]
+	resp := sendRedeem(t, authority, bob2, peer2, "redeem-pending", pending)
+	if issuedBeforeRevoke && resp.Code != "INVITE_WITHDRAWN" {
+		t.Fatalf("approval committed first: %s, want INVITE_WITHDRAWN", resp.Code)
+	}
+	if !issuedBeforeRevoke && resp.Event != "membership-result" {
+		t.Fatalf("revocation committed first: %s, want membership-result", resp.Code)
+	}
+}
+
+func TestSameAccountReopenPreservesApprovalDecisions(t *testing.T) {
+	alice := newIdentity(t, "alice", "alice-dev-1")
+	bob1 := newIdentity(t, "bob", "bob-dev-1")
+	bob2 := newIdentity(t, "bob", "bob-dev-2")
+	authority, path, auth := openAuthority(t, alice, "tn-root")
+	peer1, _ := bob1.derive(auth.ServerPublic)
+	peer2, _ := bob2.derive(auth.ServerPublic)
+	expiry := time.Now().Add(time.Minute).UnixMilli()
+	first := createInvite(t, authority, membership.CreateParams{
+		OperationID: "issue-bob1", TailnetID: "tn-root", SpaceID: "tn-root", ExpiresAtMs: expiry,
+		BoundOwner: "bob", BoundSubject: "sub-bob-1", BoundClientPublic: peer1,
+	})
+	if resp := sendRedeem(t, authority, bob1, peer1, "redeem-bob1", first); resp.Event != "membership-result" {
+		t.Fatalf("seed first device: %s", resp.Code)
+	}
+	old := createInvite(t, authority, membership.CreateParams{
+		OperationID: "issue-old", TailnetID: "tn-root", SpaceID: "tn-root", ExpiresAtMs: expiry,
+		BoundOwner: "bob", BoundSubject: "sub-bob-1", BoundClientPublic: peer2, ExistingMember: true,
+	})
+	revokeForSameAccount(t, authority, membership.RevokeParams{
+		OperationID: "revoke-last", TailnetID: "tn-root", DeviceIDs: []string{bob1.device},
+		ExpectedRevision: 2, Confirmed: true, Reason: "removed",
+	})
+	fresh := createInvite(t, authority, membership.CreateParams{
+		OperationID: "issue-fresh", TailnetID: "tn-root", SpaceID: "tn-root", ExpiresAtMs: expiry,
+		BoundOwner: "bob", BoundSubject: "sub-bob-1", BoundClientPublic: peer2, ExistingMember: true,
+	})
+	authority.Close()
+	reopened, err := membership.Open(path, alice.sender(), alice.derive, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(reopened.Close)
+	reopened.SetRedemptionKeys(alice.master, alice.server)
+	if resp := sendRedeem(t, reopened, bob2, peer2, "redeem-old", old); resp.Code != "INVITE_WITHDRAWN" {
+		t.Fatalf("withdrawn approval after reopen = %s, want INVITE_WITHDRAWN", resp.Code)
+	}
+	if resp := sendRedeem(t, reopened, bob2, peer2, "redeem-fresh", fresh); resp.Event != "membership-result" {
+		t.Fatalf("fresh approval after reopen = %s, want membership-result", resp.Code)
 	}
 }

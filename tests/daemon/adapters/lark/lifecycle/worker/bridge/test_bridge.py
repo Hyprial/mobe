@@ -492,3 +492,17 @@ def test_worker_exits_when_the_bridge_socket_breaks(
     )
 
     assert exits == [STALE_REBUILD_EXIT_CODE]
+
+
+@pytest.mark.parametrize("error", [ValueError, RecursionError])
+def test_worker_answers_when_content_is_unreadable(monkeypatch, error):
+    from tests.daemon.inbox.authority.full_writer.support import PARSED_PAYLOAD, stop_parsing
+
+    payloads = iter([PARSED_PAYLOAD + b"\n{}\n", b""])
+    replies = []
+    control = SimpleNamespace(recv=lambda _: next(payloads), sendall=replies.append, close=lambda: None)
+    stop_parsing(monkeypatch, PARSED_PAYLOAD, error)
+    monkeypatch.setattr(lark_worker_bridge.socket, "socket", lambda **kwargs: control)
+    monkeypatch.setattr(lark_worker_bridge, "_handle_reply_bridge_frame", lambda *args: {"ok": True})
+    _serve_reply_bridge(object(), 12)
+    assert [json.loads(reply)["ok"] for reply in replies] == [False, True]

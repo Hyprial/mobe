@@ -28,7 +28,8 @@ class RoutinePort(Protocol):
         reservation_id: str | None = None,
     ) -> dict[str, object]: ...
     def reserve_remove(
-        self, *, name: str, reservation_id: str, enforce_last: bool = False
+        self, *, name: str, reservation_id: str, enforce_last: bool = False,
+        expected_registration_id: str | None = None,
     ) -> dict[str, object]: ...
     def cancel_remove(
         self, *, name: str, reservation_id: str
@@ -60,6 +61,7 @@ class BeginRemove:
     operation_id: str
     name: str
     enforce_last: bool = False
+    expected_registration_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -378,6 +380,11 @@ class _Generation:
             else {
                 "reservationId": command.operation_id,
                 **({"enforceLast": True} if command.enforce_last else {}),
+                **(
+                    {"expectedRegistrationId": command.expected_registration_id}
+                    if command.expected_registration_id is not None
+                    else {}
+                ),
             }
         )
         kind = "add" if isinstance(command, BeginAdd) else "remove"

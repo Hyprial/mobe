@@ -47,7 +47,8 @@ node packaging/clients/scripts/build-release.cjs \
    等于自身；`git status --porcelain` 必须为空。
 2. `--target <ref|sha>`：`git rev-parse <ref>^{commit}` 得到 `targetCommit`。对象缺失时
    返回 `TARGET_OBJECT_MISSING`，不静默 fetch、不猜分支；需要时由调用方显式
-   `git fetch --depth=1 <trusted-remote> <sha>` 后重试。
+   `git fetch --no-tags <trusted-remote> <sha>` 后重试。不要带 `--depth`：多个工作树共用一个仓库，
+   浅取会截断所有工作树的历史（#2200）。
 3. 物化：`git worktree add --detach <cache>/<targetCommit> <targetCommit>`；再次验证
    HEAD、clean、`HEAD^{tree}`、`HEAD:gui` tree。
 4. 记录 `targetCommit/targetTree/targetGuiTree/targetRemote/targetRef`；宿主另记

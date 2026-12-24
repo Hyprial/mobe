@@ -239,9 +239,9 @@ def test_a_native_route_send_is_unsupported(
 
 
 def _create_space(app: DaemonApplication) -> str:
-    created = app._handle_orgfs("orgfs.create", {"name": "team"})
+    created = app.dispatch_orgfs("orgfs.create", {"name": "team"})
     space_id = created["space_id"]
-    app._handle_orgfs(
+    app.dispatch_orgfs(
         "orgfs.write", {"spaceId": space_id, "path": "readme.md", "text": "hello"}
     )
     return space_id

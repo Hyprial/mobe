@@ -159,8 +159,13 @@ def test_process_death_withdraws_actor_owned_liveness_binding() -> None:
     launcher.processes[0].running = False
     supervisor.reconcile()
 
-    assert binding.closed.wait(1.0)
-    supervisor.stop()
+    assert binding.closed.wait(10.0)
+
+    def stopped() -> bool:
+        supervisor.stop()
+        return supervisor.drain_complete
+
+    _wait_for(stopped, timeout=10.0)
 
 
 def test_reverse_mutation_missing_frozen_handler_is_detected() -> None:

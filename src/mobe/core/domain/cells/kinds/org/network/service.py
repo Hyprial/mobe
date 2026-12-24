@@ -96,7 +96,7 @@ from mobe.identity import (
 )
 
 from mobe.core.runtime.ports import (
-    InviteGrant, MembershipSnapshot, Op, Scope, TailnetError, TailnetPort,
+    InviteGrant, MembershipSnapshot, Op, RemovalJournalPort, Scope, TailnetError, TailnetPort,
 )
 from .tailnet import TailnetLifecycle
 from .tailnet.budget import JoinBudget
@@ -148,6 +148,8 @@ class OrgNetworkService(TailnetLifecycle):
         home: Path,
         node_id: str,
         owner: str,
+        attach: Callable[..., Any],
+        removals: RemovalJournalPort | None,
         store: OrgFsDirectoryStore | None = None,
         invalid_devices: InvalidDeviceQuarantine | None = None,
         policy: OrgPolicy | None = None,
@@ -206,6 +208,8 @@ class OrgNetworkService(TailnetLifecycle):
                 ),
             )
         )
+        self._attach = attach
+        self._removals = removals
         self._map_peer = map_peer
         self._unmap_peer = unmap_peer
         self._derive_client_key = derive_client_key
@@ -596,10 +600,14 @@ class OrgNetworkService(TailnetLifecycle):
                     if owner not in handled_users:
                         candidates.append((owner, None))
             for user, requested_at in candidates:
+                leave_id = None
+                if is_sub:
+                    seat = requests[user].get("memberAddedAt")
+                    if not isinstance(seat, str) or not seat:
+                        continue
+                    leave_id = uuid.uuid5(uuid.NAMESPACE_OID, f"{space.space_id}/{user}/{seat}").hex
                 try:
-                    operation = self._removal(
-                        org, user, confirmed=not is_sub, process_leave=True
-                    )
+                    operation = self._removal(org, user, confirmed=not is_sub, process_leave=True, operation_id=leave_id)
                     if operation['phase'] != 'complete':
                         skipped.append(org)
                         continue
@@ -729,40 +737,60 @@ class OrgNetworkService(TailnetLifecycle):
     def _join_with_retry(self, space_id: str, *, await_reconciliation: bool = False) -> None:
         deadline = time.monotonic() + self._join_timeout_seconds
         leg = "join-orgfs"
-        while True:
+        budget = self._join_budget
+        roster_error: OrgFsError | None = None
+
+        def remaining(maximum: float | None = None) -> float:
+            assert budget is not None
             try:
-                if self._join_budget is None:
+                return budget.remaining(leg, maximum)
+            except OrgNetworkError:
+                if roster_error is not None:
+                    raise roster_error from None
+                raise
+
+        while True:
+            timeout = remaining() if budget is not None else None
+            if self._join_timeout_seconds > 0 and (timeout is not None or roster_error is not None):
+                space_remaining = max(0.0, deadline - time.monotonic())
+                if space_remaining == 0 and roster_error is not None:
+                    raise roster_error
+                timeout = space_remaining if timeout is None else min(timeout, space_remaining)
+            try:
+                if timeout is None:
                     self._fs.join(space_id)
                 else:
-                    remaining = self._join_budget.remaining(leg)
-                    if self._join_timeout_seconds > 0:
-                        remaining = min(
-                            remaining, max(0.0, deadline - time.monotonic())
-                        )
-                    self._fs.join(space_id, timeout=remaining)
-                    self._join_budget.remaining(leg)
+                    self._fs.join(space_id, timeout=timeout)
+                if budget is not None:
+                    budget.remaining(leg)
                 return
             except OrgFsError as error:
+                if (
+                    roster_error is not None and timeout is not None and error.code == "unavailable"
+                    and error.details.get("leg") == leg and error.details.get("budgetSeconds") == timeout
+                ):
+                    raise roster_error from error
                 reason = error.details.get("reason")
+                roster_error = error if error.code == "not-a-member" and reason == "roster-unavailable" else None
                 awaiting_seat = (
-                    await_reconciliation and self._join_budget is not None
+                    await_reconciliation and budget is not None
                     and error.code == "not-a-member" and reason in (None, "not-a-member")
                 )
-                retryable = awaiting_seat or error.code == "no-holder-online" or (
+                retryable = roster_error is not None or awaiting_seat or error.code == "no-holder-online" or (
                     error.code == "not-a-member" and reason == "supplier-not-online"
                 )
-                if self._join_budget is not None:
-                    self._join_budget.remaining(leg)
+                if budget is not None:
+                    remaining()
                 if not retryable:
                     raise
                 wait = min(JOIN_RETRY_SECONDS, deadline - time.monotonic())
                 if wait <= 0:
                     raise
-                if self._join_budget is not None:
-                    wait = self._join_budget.remaining(leg, wait)
+                if budget is not None:
+                    wait = remaining(wait)
                 self._sleep(wait)
                 if awaiting_seat and time.monotonic() >= deadline:
-                    self._join_budget.remaining(leg)
+                    budget.remaining(leg)
                     raise
 
     def _publish_into(self, org: str) -> bool:
@@ -827,8 +855,8 @@ class OrgNetworkService(TailnetLifecycle):
             key_generation=record.key_generation,
             updated_at=published_at,
             client_public_by_server=client_public_by_server,
-            machine_fingerprint=binding.machine_fingerprint,
-            first_published_at=binding.first_published_at,
+            machine_fingerprint=(binding.machine_fingerprint if binding is not None else None),
+            first_published_at=(binding.first_published_at if binding is not None else None),
             device_uid=record.device_uid if id_form_minting() else None,
             **published_pair(self._encryption_key, current=current),
         )

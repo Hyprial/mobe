@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import threading
 from types import SimpleNamespace
+from tests.support.org_keys.service import OrgNetworkApp
 
 import pytest
 
@@ -13,6 +14,7 @@ from mobe.core.edge.services.forwarding.policy import (
     FORWARD_PROTOCOL_VERSION,
     ForwardingSidecarError,
 )
+from mobe.core.edge.services.forwarding.replies import ReplyDispatcher
 from mobe.core.domain.cells.kinds.org.network.ipc import _translate
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
 
@@ -20,6 +22,7 @@ from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, Or
 def fake_wire(monkeypatch, durations):
     controller = object.__new__(ForwardingSidecarController)
     controller._write_lock = threading.Lock()
+    controller._replies = ReplyDispatcher()
     sent = []
     clock = [100.0]
     controller._send = sent.append
@@ -31,13 +34,16 @@ def fake_wire(monkeypatch, durations):
         for duration in legs:
             clock[0] += duration
             if clock[0] >= deadline:
-                raise ForwardingSidecarError("No response")
+                raise ForwardingSidecarError("No response", code="FORWARD_PROTOCOL")
         response = {"v": FORWARD_PROTOCOL_VERSION, "event": "membership-result", "requestId": request["requestId"],
                     "op": request["op"], "data": {"ok": True}}
         assert match(response)
         return response
 
-    controller._await_response = reply
+    controller._next = lambda waiter, *, deadline: reply(
+        lambda candidate: candidate.get("requestId") == waiter.request_id,
+        deadline=deadline,
+    )
     return controller
 
 
@@ -124,6 +130,8 @@ def test_ipc_actor_wire_complete_three_proxy_exchanges(
     from mobe.core.edge.services.tailnet import TailnetService
 
     app = SimpleNamespace(
+        _attach_org_peers=OrgNetworkApp._attach_org_peers,
+        _removal_journal=OrgNetworkApp._removal_journal,
         mobe_home=tmp_path, node_id="node", owner="owner",
         _require_orgfs_runtime=lambda: SimpleNamespace(facade=object()),
         _start_forwarding_supervisor=lambda: None,

@@ -116,6 +116,73 @@ def test_daemon_pins_logical_model_before_worker_composition(setup, gateway):
     }
 
 
+@pytest.mark.parametrize("source", ["gateway", "connection"])
+def test_start_failure_uses_current_member_model_without_profile_or_gateway_reads(setup, gateway, monkeypatch, source):
+    from dataclasses import replace
+
+    from mobe.core.app.application.messaging.status.snapshots import _WorkerSnapshotMixin, _WorkerStatusSnapshot
+    from mobe.core.app.application.model_binding.admission import pin
+    from mobe.core.app.lifecycle_manager import LifecycleOperation
+    from mobe.core.runtime.agent.interface import intent_digest
+    from tests.daemon.lifecycle.process.manager.support import _spec
+
+    app, agent, connection, build, _ = setup
+    runtime, _, provider, selection = gateway
+    if source == "connection":
+        runtime = build()
+        selection = replace(connection, intent_digest=intent_digest("member", connection.harness, connection.model))
+    runtime.configure("create", 0, 1, selection)
+    agent.entity_token = "incarnation"
+    agent.preferred_harness = agent.last_harness = selection.harness
+    agent.cwd = agent.model = agent.provider = None
+    target = replace(_spec(agent.actor), actor=agent.uri)
+    spec = pin(app, replace(target.harness, harness=selection.harness))
+    desired = app.desired_state.load()
+    calls = provider.lookups
+
+    def read(launch=spec, state=desired):
+        operation = replace(LifecycleOperation.create("failed", replace(target, harness=launch)),
+                            observed_entity_token="incarnation")
+        view = _WorkerStatusSnapshot(
+            statuses=(), running_by_actor={}, session_ref_by_actor={}, desired=state,
+            start_failures={agent.uri: (operation, "private worker output", 42)},
+        )
+        app._current_worker_snapshot = lambda: view
+        return _WorkerSnapshotMixin._startup_failure_field(app, agent)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(app.desired_state, "load", lambda: pytest.fail("use the directory's existing snapshot"))
+        failure = read()["startupFailure"]
+        assert failure["operationId"] == "failed" and failure["code"] == "HARNESS_START_FAILED"
+        assert "private worker output" not in str(failure)
+        assert spec.model not in str(failure)
+        assert (spec.model_provider is not None) == (source == "connection")
+        assert provider.lookups == calls
+        assert read(replace(spec, model=None, model_binding=None)) == {}
+        assert read(replace(spec, member="another-member")) == {}
+        assert read(replace(spec, model_binding={**spec.model_binding, "bindingRef": "replaced"})) == {}
+        assert read(replace(spec, model_binding={**spec.model_binding, "bindingRevision": 2})) == {}
+        assert read(replace(spec, model="group/other")) == {}
+        assert read(replace(spec, model_provider="another-provider")) == {}
+        assert read(replace(spec, headless=False)) == {}
+        patch.setattr(app._cell_runtime, "lookup", lambda _: None)
+        assert read() == {}
+
+    store = app.desired_state.model_binding_store
+    store.mark_cleanup(agent.agent_id, agent.entity_token, "destroy")
+    assert read(state=app.desired_state.load()) == {}
+    store.rollback_cleanup(agent.agent_id, agent.entity_token, "destroy")
+    assert read(state=app.desired_state.load()) == {"startupFailure": failure}
+
+    pending = store.prepare(agent.agent_id, agent.uri, "again", 1, selection.to_json())
+    assert read(state=app.desired_state.load()) == {}
+    store.finalize(agent.agent_id, agent.uri, "again", pending.request_digest, 1)
+    assert read(state=app.desired_state.load()) == {}
+    agent.model = spec.model
+    assert read(state=None) == {}
+    assert read(state=app.desired_state.load()) == {}
+
+
 def test_worker_composition_prepares_exact_logical_model(setup, gateway, tmp_path):
     from types import SimpleNamespace
 

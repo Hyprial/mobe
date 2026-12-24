@@ -459,6 +459,15 @@ has not activated it records `lastRun.wheelInstalled: true` and
 If the service manager cannot run, installation is not undone and no
 unsupervised restart is attempted.
 
+When the daemon recovers a scheduled upgrade that ended before reporting a
+result, `lastRun` records `ok: false` and `code: "UPGRADE_INTERRUPTED"`.
+With a running daemon, `scheduler.retryAt` reports the next queued retry as
+an ISO 8601 timestamp, or null when no retry is queued. `scheduler.nextRunAt`
+is the earlier of the retry and the regular slot. When automatic upgrades are
+on and no retry is queued, `mobe doctor` shows the next regular run time from
+`nextRunAt` alongside the previous failure. The top-level result retains the
+last recorded outcome even when the daemon is offline.
+
 ## Daemon proxy
 
 The local operator can configure the selected home before login. The

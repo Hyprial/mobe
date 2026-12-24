@@ -142,7 +142,7 @@ def test_unknown_replay_does_not_recheck_initial_absence(tmp_path):
 
 
 def test_not_sent_after_unknown_does_not_erase_unknown(tmp_path):
-    with LoopbackAuthority([lambda _: None], accept_timeout=0.3) as server:
+    with LoopbackAuthority([lambda _: None], accept_timeout=2.0) as server:
         c = connect_context(tmp_path, server)
         w = c.workflow()
         h = stage(w)

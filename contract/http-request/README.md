@@ -1,8 +1,7 @@
 # HTTP request contract (H-01)
 
-`http-contract.v1.json` is the single frozen corpus for the local HTTP request
-entry and the future TypeScript client. It contains the closed error/status
-map, the three-state `dispatch` rules, the request/response headers, the
+`http-contract.v1.json` defines the HTTP request app embedded in the GUI host. It
+contains the closed error/status map, the three-state `dispatch` rules, the request/response headers, the
 endpoint inventory, JSON Schemas for the envelopes and catalog, and the
 selector-binding semantics.
 
@@ -15,13 +14,13 @@ uppercase compatibility names are registered in
 It is not a second method list: the method catalog and its JSON Schemas come
 from the running daemon's `daemon.catalog` (`httpBinding` is a transport
 binding, never an authorization claim). `generatedFrom` in the served catalog
-records that authority. The production listener is FastAPI served by Uvicorn;
-`GET /openapi.json` (Bearer-protected) describes the actual transport routes and
-mirrors the daemon-declared request/result schemas per method.
+records that authority. The GUI host calls the FastAPI app through an in-process
+ASGI transport and supplies a bearer held in memory. The app's bearer-protected
+`GET /openapi.json` describes its routes and mirrors the daemon-declared request
+and result schemas for each method. Header names are case-insensitive.
 
-HTTP/1.1 header names are case-insensitive. The server emits the documented
-header names in lower case because Uvicorn normalizes ASGI response headers;
-clients must compare them case-insensitively.
+The GUI host owns the loopback listener and enforces its same-origin policy
+before forwarding requests. See the [GUI host contract](../gui-session/README.md) for browser-facing admission.
 
 After a verified catalog lookup, `/readyz`, `GET /daemon/request` and method
 POST responses carry `X-Mobe-Backend-Epoch` and `X-Mobe-Backend-Phase` together,
@@ -74,18 +73,14 @@ Agent/platform deletion needs separate domain and GUI acceptance.
 
 ## Principal change in place (`local-gui`)
 
-The `local-gui` principal is served by the GUI host inside its own process; the
-standalone `python -m mobe.gui.request.request_http serve` entry refuses a
-`local-gui` config (`CONFIG_INVALID`, exit 2) and serves `local-operator` only.
-The config's former `transport` block is retired: a `transport` key in a config
-file is refused as an unknown key (`CONFIG_INVALID`, exit 2), and `server.json`
-carries no `transport` document.
+The GUI host admits the `local-gui` principal from the selected home and the
+daemon. The `request_http` module has no standalone command.
 
 When the daemon changes phase or account (initialize, logout, a restart under
-another account) the entry keeps its process, endpoint and port. The bearer is re-issued in the
-same step that installs the new principal, `server.json` (when the entry has a
-listener) is replaced atomically (mode 0600) and the previous bearer is refused with 401 on every authenticated route from that step on. A
+another account), the GUI host keeps its process and listener. Installing the new
+principal rotates the in-memory bearer. Authenticated routes then refuse the
+previous bearer with 401. A
 request admitted before the change is never dispatched under the new principal:
 it is refused `DAEMON_UNAVAILABLE`, `not-dispatched`. While no daemon answers the
-entry stays up and answers `DAEMON_UNAVAILABLE`. `HTTP_NOT_READY` with a phase
+app stays up and answers `DAEMON_UNAVAILABLE`. `HTTP_NOT_READY` with a phase
 reason (`ACCOUNT_REQUIRED`, `BOOTSTRAP_ONLY`) is not transient: do not retry it.

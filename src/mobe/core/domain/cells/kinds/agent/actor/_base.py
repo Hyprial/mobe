@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from mobe.core.domain.cells.kinds.agent.registry._base import Agent
+from mobe.core.domain.cells.kinds.agent.registry._base import Agent, DestroyPlan
 from mobe.core.domain.cells.kinds.agent.state.liveness import AgentBinding
 from mobe.core.domain.cells.kinds.agent.actor.ports import AgentBindingProjection
 from mobe.core.domain.cells.kinds.agent.actor.ports import AgentBlockProjection
@@ -17,6 +17,7 @@ from mobe.core.runtime.agent.home.provisioner import HomeReceipt
 from mobe.core.domain.cells.kinds.agent.migration.actor import MigrationOutcome
 from mobe.core.domain.cells.kinds.agent.migration.actor import MigrationRequest
 from collections import OrderedDict
+from collections.abc import Callable
 from contextlib import AbstractContextManager
 from typing import Protocol
 from mobe.core.domain.cells.kinds.agent.actor.ports import RestoreDispositionProjection
@@ -115,6 +116,7 @@ class _AgentProjectionState:
         self._lock = threading.Lock()
         self._version = 0
         self._agents: dict[str, AgentProjection] = {}
+        self._destroy_plans: tuple[tuple[DestroyPlan, Agent], ...] = ()
         self._agent_uris: dict[str, str] = {}
         self._bindings: dict[str, AgentBindingProjection] = {}
         self._binding_revisions: dict[str, int] = {}
@@ -139,6 +141,7 @@ class _AgentProjectionState:
         agents: tuple[AgentProjection, ...],
         bindings: tuple[AgentBindingProjection, ...],
         binding_revisions: dict[str, int],
+        destroy_plans: tuple[tuple[DestroyPlan, Agent], ...],
     ) -> None:
         keyed_agents = {agent.actor: agent for agent in agents}
         agent_uris = {
@@ -156,6 +159,7 @@ class _AgentProjectionState:
                 ^ {(item.actor, item.entity_token) for item in agents}
             )
             self._agents = keyed_agents
+            self._destroy_plans = destroy_plans
             self._agent_uris = agent_uris
             self._bindings = keyed_bindings
             self._binding_revisions = binding_revisions
@@ -192,6 +196,14 @@ class _AgentProjectionState:
 
         agent = self.read_agent(name)
         return name if agent is None else agent.actor
+
+    def destroy_plans(self) -> tuple[tuple[DestroyPlan, Agent], ...]:
+        with self._lock:
+            return self._destroy_plans
+
+    def publish_destroy_plans(self, plans: tuple[tuple[DestroyPlan, Agent], ...], version: int) -> None:
+        with self._lock:
+            self._version, self._destroy_plans = version, plans
 
     def read_agents(self) -> tuple[AgentProjection, ...]:
         with self._lock:
@@ -286,8 +298,10 @@ class _RuntimeLaunchLease:
 class _RuntimeLaunchState:
     def __init__(
         self, *, context_capacity: int = 1024, lease_capacity: int = 64,
+        destroy_plans: Callable[[], tuple[tuple[DestroyPlan, Agent], ...]] = tuple,
     ) -> None:
         self.condition = threading.Condition()
+        self._destroy_plans = destroy_plans
         self.context_capacity = context_capacity
         self.lease_capacity = lease_capacity
         self.contexts: OrderedDict[str, _RuntimeContextFence] = OrderedDict()
@@ -335,7 +349,7 @@ class _RuntimeLaunchState:
             fence = self.contexts.get(token)
             if fence is None:
                 raise AgentRuntimeContextStale("runtime context launch token is stale")
-            if fence.receipt.actor in self.destroying:
+            if self.destroy_reserved(fence.receipt.actor):
                 raise AgentRuntimeContextStale("agent destroy is already in progress")
             if len(self.leases) >= self.lease_capacity:
                 raise AgentHomeAccessError("Agent runtime launch lease capacity is full")
@@ -400,9 +414,16 @@ class _RuntimeLaunchState:
         with self.condition:
             return any(lease.receipt.actor == actor for lease in self.leases.values())
 
+    def has_destroy_plan(self, actor: str) -> bool:
+        return any(plan.name == actor for plan, _ in self._destroy_plans())
+
     def destroy_reserved(self, actor: str) -> bool:
         with self.condition:
-            return actor in self.destroying
+            return actor in self.destroying or self.has_destroy_plan(actor)
+
+    def owns_destroy(self, actor: str, token: str | None) -> bool:
+        with self.condition:
+            return token is not None and self.destroying.get(actor) == token
 
     def reserve_destroy(self, actor: str) -> str:
         with self.condition:
@@ -431,7 +452,8 @@ class _RuntimeLaunchState:
 
     def consume_destroy(self, actor: str) -> None:
         with self.condition:
-            self.destroying.pop(actor, None)
+            if not self.has_destroy_plan(actor):
+                self.destroying.pop(actor, None)
             stale = [
                 token
                 for token, fence in self.contexts.items()
@@ -545,6 +567,7 @@ def _refresh_projection(
             _binding_projection(binding) for binding in liveness.bindings()
         ),
         binding_revisions=liveness.binding_revisions(),
+        destroy_plans=registry.list_destroy_plans(),
     )
 def _publish(sink: object, event: object) -> None:
     publish = getattr(sink, "publish", None)

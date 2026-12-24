@@ -104,6 +104,19 @@ def test_fifo_order_is_preserved_across_app_server_turns() -> None:
         process.stop()
 
 
+def test_a_prompt_is_always_readable_text(tmp_path: Path) -> None:
+    log_path = tmp_path / "wire.jsonl"
+    process = fake_process("complete", log_path=log_path)
+    try:
+        assert process.wait_ready(timeout=5.0)
+        assert process.enqueue(delivery("delivery-1", "a\ud800b \u4e2d \U0001f600"))
+        wait_for_results(process, 1)
+        [turn] = [message for message in read_log(log_path) if message.get("method") == "turn/start"]
+        assert turn["params"]["input"][0]["text"] == _prompt("a\ufffdb \u4e2d \U0001f600")
+    finally:
+        process.stop()
+
+
 def test_interrupt_uses_turn_interrupt_and_marks_delivery_non_terminal(
     tmp_path: Path,
 ) -> None:

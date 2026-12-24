@@ -64,7 +64,9 @@ def test_a_serving_session_is_relayed_in_process(tmp_path, monkeypatch) -> None:
             assert listed.status == 200 and listed.json["ok"] is True, listed.raw
 
         drive(local, scenario)
-        assert daemon.calls[-1] == ("conversations.list", {"from": canonical_user_uri(OWNER)})
+        assert [call for call in daemon.calls if call[0] == "conversations.list"] == [
+            ("conversations.list", {"from": canonical_user_uri(OWNER)})
+        ]
     finally:
         local.close()
 
@@ -127,7 +129,7 @@ def test_a_phase_change_is_session_changed_and_a_refresh_follows_on_the_same_ori
                 "/daemon/request/conversations.list",
                 method="POST",
                 body={},
-                headers=fresh.headers(cookies=fresh.cookies or opened.cookies),
+                headers=fresh.headers(),
             )
             assert listed.status == 200, listed.raw
 

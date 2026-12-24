@@ -416,23 +416,26 @@ class HarnessRuntimeFacade:
 
     def stop(self, timeout: float = 5.0) -> None:
         deadline = time.monotonic() + max(0.0, timeout)
-        command_drained = False
-        try:
-            event = self._request(
-                StopHarnessesCommand(
-                    uuid.uuid4().hex,
-                    int(deadline * 1000),
-                ),
-                HarnessesStopped,
-                timeout=timeout,
-            )
-            command_drained = cast(HarnessesStopped, event).drain_complete
-        except TimeoutError:
-            self._last_drain_complete = False
-            return
-        if not command_drained:
-            self._last_drain_complete = False
-            return
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self._last_drain_complete = False
+                return
+            try:
+                event = self._request(
+                    StopHarnessesCommand(
+                        uuid.uuid4().hex,
+                        int(deadline * 1000),
+                    ),
+                    HarnessesStopped,
+                    timeout=remaining,
+                )
+            except TimeoutError:
+                self._last_drain_complete = False
+                return
+            if cast(HarnessesStopped, event).drain_complete:
+                break
+            time.sleep(min(0.01, max(0.0, remaining)))
         self._fail_pending(HarnessRuntimeClosed("harness runtime stopped"))
         runtime_drained = self._actor.close_runtime(
             max(0.0, deadline - time.monotonic())

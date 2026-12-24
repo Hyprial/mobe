@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { authenticatedTestActions } from '../../support/demo-baseline';
+import { DomainError } from '../../../src/client';
 import {
   createOrgLiveSource, OrgDialogScreen, OrgDomainProvider, type OrgDomainSource, type OrgEntryShell,
 } from '../../../src/features/org';
@@ -33,7 +35,7 @@ function port(write: OrgHandler, preview: OrgHandler = () => target()) {
     if (method === 'targets') return { targets: [] };
     if (method === 'org.create') return write(method, params);
     if (method === 'org.join.preview') return preview(method, params);
-    if (method === 'org.join.confirm') {
+    if (method === 'org.join.confirm' || method === 'org.join') {
       return Promise.resolve(write(method, params)).then((result) => {
         rows.push({ org: key, name: 'partner', role: 'member', spaceId: JOIN_SPACE_ID });
         return result;
@@ -43,9 +45,9 @@ function port(write: OrgHandler, preview: OrgHandler = () => target()) {
   });
 }
 
-async function openDialog(double: ReturnType<typeof port>, capabilities = {}) {
+async function openDialog(double: ReturnType<typeof port>, capabilities = {}, entry: 'org-dialog' | 'org-request-dialog' = 'org-dialog') {
   await renderOrgShell(double, { capabilities });
-  act(() => harnessShell().openPopover('org-dialog'));
+  act(() => harnessShell().openPopover(entry));
   return screen.findByRole('dialog', { name: '加入或创建组织' });
 }
 
@@ -263,14 +265,6 @@ describe('the organisation dialog: join', () => {
     },
   );
 
-  it('does not infer a device-only invitation from an account invitation preview', async () => {
-    const double = port(() => joinResult(key));
-    const dialog = await openDialog(double);
-    joinIn(dialog, 'mobe://join#v4.example-only');
-    await within(dialog).findByRole('button', { name: '确认加入' });
-    expect(within(dialog).queryByText(/只登记设备/)).toBeNull();
-  });
-
   it('offers no address request when that capability is unavailable', async () => {
     const double = port(() => joinResult(key));
     const orgSource = createOrgLiveSource(orgBackendFor(double), method => ({ available: method !== 'org.request' }));
@@ -280,6 +274,40 @@ describe('the organisation dialog: join', () => {
     expect(within(dialog).queryByRole('tab', { name: '申请加入' })).toBeNull();
     expect(note).toHaveTextContent('账号核验邀请');
     expect(note).not.toHaveTextContent('申请加入');
+  });
+
+  it.each([
+    { owner: 'first@example.invalid', username: undefined, expected: 'first@example.invalid', entry: 'org-dialog' },
+    { owner: 'account-ref', username: 'second', expected: 'second', entry: 'org-request-dialog' },
+  ] as const)('shows the account $expected with the target and cancels without joining', async ({ owner, username, expected, entry }) => {
+    const double = port(notServed);
+    const getAccountState = vi.fn(async () => ({
+      account: { status: 'authenticated' as const, owner, username },
+      device: { status: 'ready' as const },
+    }));
+    const dialog = await openDialog(double, { account: { ...authenticatedTestActions(), getAccountState } }, entry);
+    joinIn(dialog, LINK);
+    const heading = await within(dialog).findByRole('heading', { name: /核对组织 partner/ });
+    expect(heading).toHaveTextContent(`当前账号 ${expected}`);
+    expect(heading).toHaveTextContent(JOIN_SPACE_ID);
+    expect(getAccountState).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(writes(double, 'org.join.preview')).toHaveLength(1);
+    for (const method of ['org.join', 'org.join.confirm', 'org.request']) expect(writes(double, method)).toHaveLength(0);
+  });
+
+  it('does not proceed when the current account cannot be identified', async () => {
+    const double = port(notServed);
+    const dialog = await openDialog(double, { account: {
+      ...authenticatedTestActions(),
+      getAccountState: async () => ({ account: { status: 'authenticated' }, device: { status: 'ready' } }),
+    } });
+    joinIn(dialog, LINK);
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('无法核对当前账号');
+    expect(within(dialog).queryByRole('button', { name: '确认加入' })).toBeNull();
+    expect(writes(double, 'org.join.preview')).toHaveLength(0);
+    expect(writes(double, 'org.join.confirm')).toHaveLength(0);
   });
 
   it('focuses the verified target and never confirms on implicit submission', async () => {
@@ -336,28 +364,163 @@ describe('the organisation dialog: join', () => {
     expect(writes(double, 'org.join.confirm')).toHaveLength(0);
   });
 
+  function verifiedInput(dialog: HTMLElement, link = 'v4.example') {
+    fireEvent.click(within(dialog).getByRole('tab', { name: '用邀请链接加入' }));
+    const field = within(dialog).getByLabelText('邀请码或邀请链接');
+    fireEvent.change(field, { target: { value: link } });
+    return field;
+  }
+
   it.each(['mobe://join#v4.example', 'mobe-invite:v4:example', 'v4.example', "'v4.example'"])(
-    'explains an unsupported account invitation and preserves the input for %s', async link => {
-      const double = port(() => joinResult(key), () => { throw domainError('SERVICE_UNAVAILABLE', 'org.join.preview', 'dispatched'); });
+    'discloses proof sharing and directly joins with %s', async (link) => {
+      const double = port(() => joinResult(key));
       const dialog = await openDialog(double);
-      joinIn(dialog, link);
-      const alert = await within(dialog).findByRole('alert');
-      expect(alert).toHaveTextContent('当前版本无法核对这条账号核验邀请');
-      expect(alert).toHaveTextContent('联系组织所有者');
-      expect(alert).not.toHaveTextContent(link);
-      expect(within(dialog).getByLabelText('邀请码或邀请链接')).toHaveValue(link);
-      expect(within(dialog).queryByRole('button', { name: '确认加入' })).toBeNull();
-      expect(within(dialog).queryByRole('button', { name: '核对组织' })).toBeNull();
-      expect(within(dialog).getByRole('button', { name: '取消' })).toBeEnabled();
-      for (const method of ['org.join', 'org.join.confirm', 'org.request']) expect(writes(double, method)).toHaveLength(0);
+      const field = verifiedInput(dialog, link);
+      expect(within(dialog).getByText(/向组织提供当前账号和设备证明/)).toBeVisible();
+      expect(writes(double, 'org.join')).toHaveLength(0);
+      fireEvent.click(within(dialog).getByRole('button', { name: '加入组织' }));
+      const status = await within(dialog).findByText('已加入 partner');
+      expect(status).toBeVisible();
+      expect(field).not.toBeInTheDocument();
+      const done = within(dialog).getByRole('button', { name: '完成' });
+      expect(status.compareDocumentPosition(done) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+      expect(writes(double, 'org.join').map(({ params }) => params)).toEqual([{ link }]);
+      for (const method of ['org.join.preview', 'org.join.confirm', 'org.request']) {
+        expect(writes(double, method)).toHaveLength(0);
+      }
     },
   );
+
+  it.each([false, true])('continues only after the pending delay (cancel=%s)', async (cancel) => {
+    const double = port(() => {
+      if (writes(double, 'org.join').length === 1) {
+        const { diagnostics } = domainError('REQUEST_PENDING', 'org.join', 'dispatched');
+        throw new DomainError('REQUEST_PENDING', 'pending', { requestId: 'original', retryAfterMs: 5000 }, diagnostics);
+      }
+      return joinResult(key);
+    });
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); fireEvent.submit(field); });
+      expect(within(dialog).getByText('等待组织核验这台设备')).toBeVisible();
+      await act(async () => vi.advanceTimersByTimeAsync(4999));
+      expect(writes(double, 'org.join')).toHaveLength(1);
+      if (cancel) fireEvent.click(within(dialog).getByRole('button', { name: '停止等待' }));
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(writes(double, 'org.join').map(({ params }) => params)).toEqual(
+        Array.from({ length: cancel ? 1 : 2 }, () => ({ link: 'v4.example' })),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows joined after sixty seconds of pending responses', async () => {
+    const delays = [5000, 10000, 15000, 15000, 15000];
+    const { diagnostics } = domainError('REQUEST_PENDING', 'org.join', 'dispatched');
+    const double = port(() => {
+      const retryAfterMs = delays.shift();
+      if (retryAfterMs === undefined) return joinResult(key);
+      throw new DomainError('REQUEST_PENDING', 'pending', { requestId: 'original', retryAfterMs }, diagnostics);
+    });
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      await act(async () => vi.advanceTimersByTimeAsync(59999));
+      expect(writes(double, 'org.join')).toHaveLength(5);
+      expect(within(dialog).getByText('等待组织核验这台设备')).toBeVisible();
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(writes(double, 'org.join')).toHaveLength(6);
+      expect(within(dialog).getByText('已加入 partner')).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows the account that a verified invitation will use before joining', async () => {
+    const double = port(() => joinResult(key));
+    const dialog = await openDialog(double, { account: {
+      ...authenticatedTestActions(),
+      getAccountState: async () => ({ account: { status: 'authenticated', owner: 'account-ref', username: 'second' }, device: { status: 'ready' } }),
+    } });
+    verifiedInput(dialog);
+    expect(within(dialog).getByRole('button', { name: '加入组织' })).toHaveAccessibleDescription(/当前账号 second/);
+    expect(writes(double, 'org.join')).toHaveLength(0);
+  });
+
+  it('does not join with a verified invitation when the current account cannot be identified', async () => {
+    const double = port(() => joinResult(key));
+    const dialog = await openDialog(double, { account: {
+      ...authenticatedTestActions(),
+      getAccountState: async () => ({ account: { status: 'authenticated' }, device: { status: 'ready' } }),
+    } });
+    fireEvent.submit(verifiedInput(dialog));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('无法核对当前账号');
+    expect(writes(double, 'org.join')).toHaveLength(0);
+  });
+
+  it('stops at the deadline and lets the user paste the same invitation again', async () => {
+    const { diagnostics } = domainError('REQUEST_PENDING', 'org.join', 'dispatched');
+    const double = port(() => {
+      if (writes(double, 'org.join').length > 8) return joinResult(key);
+      throw new DomainError('REQUEST_PENDING', 'pending', { requestId: 'original', retryAfterMs: 15_000 }, diagnostics);
+    });
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      await act(async () => vi.advanceTimersByTimeAsync(119_999));
+      expect(within(dialog).getByText('等待组织核验这台设备')).toBeVisible();
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(writes(double, 'org.join')).toHaveLength(8);
+      expect(within(dialog).getByText(/组织列表.*同一条邀请链接/)).toBeVisible();
+      expect(within(dialog).queryByRole('button', { name: '停止等待' })).toBeNull();
+      fireEvent.change(field, { target: { value: 'v4.example' } });
+      await act(async () => { fireEvent.submit(field); });
+      expect(writes(double, 'org.join').map(({ params }) => params)).toEqual(Array(9).fill({ link: 'v4.example' }));
+      expect(within(dialog).getByText('已加入 partner')).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not send a second join after the response is lost', async () => {
+    const double = port(() => { throw domainError('TIMEOUT', 'org.join', 'unknown'); });
+    const dialog = await openDialog(double);
+    const before = writes(double, 'org.list').length;
+    fireEvent.submit(verifiedInput(dialog));
+    expect(await within(dialog).findByText(/结果未知.*组织列表/)).toBeVisible();
+    expect(writes(double, 'org.list').length).toBeGreaterThan(before);
+    expect(writes(double, 'org.join')).toHaveLength(1);
+  });
+
+  it.each([
+    ['MEMBER_CONFLICT', /当前账号或设备与成员记录冲突.*请核对原账号，并联系组织所有者/],
+    ['INVITE_INVALID', /链接可能无效，也可能是账号或设备与原记录冲突/],
+    ['INVITE_EXPIRED', /邀请已过期/],
+    ['INVITE_CONSUMED', /邀请已被使用/],
+    ['IDENTITY_CONFLICT', /账号.*不匹配/],
+    ['RATE_LIMITED', /核验邀请过于频繁/],
+  ])('shows a specific neutral refusal for %s', async (code, message) => {
+    const double = port(() => { throw domainError(code, 'org.join', 'dispatched'); });
+    const dialog = await openDialog(double);
+    fireEvent.submit(verifiedInput(dialog));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(message);
+    expect(within(dialog).queryByText(/连接失败/)).toBeNull();
+    expect(writes(double, 'org.join')).toHaveLength(1);
+  });
 
   it.each(['INVITE_INVALID', 'SERVICE_UNAVAILABLE', 'TIMEOUT'])('never falls back on %s', async (code) => {
     const double = port(() => joinResult(key), () => { throw domainError(code, 'org.join.preview', 'dispatched'); });
     const dialog = await openDialog(double);
     joinIn(dialog, LINK);
-    await within(dialog).findByRole('alert');
+    const alert = await within(dialog).findByRole('alert');
+    if (code === 'INVITE_INVALID') expect(alert).toHaveTextContent(/链接可能无效，也可能是账号或设备与原记录冲突/);
     expect(within(dialog).queryByRole('button', { name: '确认加入' })).toBeNull();
     expect(writes(double, 'org.join')).toHaveLength(0);
     if (code === 'SERVICE_UNAVAILABLE') {
@@ -379,6 +542,35 @@ describe('the organisation dialog: join', () => {
     expect(within(dialog).queryByRole('button', { name: '确认加入' })).toBeNull();
   });
 
+  it('stops a waiting verified invitation when the account changes', async () => {
+    const double = port(() => {
+      const { diagnostics } = domainError('REQUEST_PENDING', 'org.join', 'dispatched');
+      throw new DomainError('REQUEST_PENDING', 'pending', { requestId: 'original', retryAfterMs: 5000 }, diagnostics);
+    });
+    const source = createOrgLiveSource(orgBackendFor(double));
+    const noop = () => undefined;
+    const shell: OrgEntryShell = {
+      currentOrgId: null, setCurrentOrgId: noop, popover: 'org-dialog', openPopover: noop, closePopover: noop, navigate: noop, toast: noop,
+    };
+    const dialog = (accountName: string) => (
+      <OrgDomainProvider source={source}><OrgDialogScreen shell={shell} accountName={accountName} initialMode="join" /></OrgDomainProvider>
+    );
+    const view = render(dialog('first'));
+    const field = screen.getByLabelText('邀请码或邀请链接');
+    fireEvent.change(field, { target: { value: 'v4.example' } });
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      expect(screen.getByRole('button', { name: '停止等待' })).toBeVisible();
+      view.rerender(dialog('second'));
+      await act(async () => vi.advanceTimersByTimeAsync(130_000));
+      expect(writes(double, 'org.join')).toHaveLength(1);
+      expect(screen.queryByRole('button', { name: '停止等待' })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('discards checked and pending targets across session changes and restores the opener on exit', async () => {
     const first = port(() => joinResult(key));
     let finish: (value: unknown) => void = () => undefined;
@@ -392,10 +584,11 @@ describe('the organisation dialog: join', () => {
       currentOrgId: null, setCurrentOrgId: noop, popover: 'org-dialog', openPopover: noop,
       closePopover: () => view.unmount(), navigate: noop, toast: noop,
     };
-    const dialog = (value: OrgDomainSource) => (
-      <OrgDomainProvider source={value}><OrgDialogScreen shell={shell} initialMode="join" /></OrgDomainProvider>
+    const dialog = (value: OrgDomainSource, accountName = 'first') => (
+      <OrgDomainProvider source={value}><OrgDialogScreen shell={shell} accountName={accountName} initialMode="join" /></OrgDomainProvider>
     );
-    const view = render(dialog(source(first)));
+    const stable = source(first);
+    const view = render(dialog(stable));
     const field = () => screen.getByLabelText('邀请码或邀请链接');
     const submit = () => {
       fireEvent.change(field(), { target: { value: 'test-input' } });
@@ -403,8 +596,19 @@ describe('the organisation dialog: join', () => {
     };
     submit();
     await screen.findByText(JOIN_SPACE_ID);
-    view.rerender(dialog(source(second)));
+    view.rerender(dialog(stable, 'second'));
     expect(screen.queryByText(JOIN_SPACE_ID)).toBeNull();
+    expect(field()).toHaveValue('');
+    submit();
+    expect(await screen.findByRole('heading', { name: /核对组织 partner/ })).toHaveTextContent('当前账号 second');
+    const pending = source(second);
+    view.rerender(dialog(pending));
+    expect(screen.queryByText(JOIN_SPACE_ID)).toBeNull();
+    expect(field()).toHaveValue('');
+    submit();
+    view.rerender(dialog(pending, 'second'));
+    await act(async () => finish(target()));
+    expect(screen.queryByRole('button', { name: '确认加入' })).toBeNull();
     expect(field()).toHaveValue('');
     submit();
     view.rerender(dialog(source(first)));
@@ -426,6 +630,205 @@ describe('the organisation dialog: join', () => {
     expect(within(dialog).queryByText(JOIN_SPACE_ID)).toBeNull();
     expect(writes(double, 'org.join.confirm')).toHaveLength(1);
   });
+
+  it('asks for a new invitation when confirmation reports withdrawal', async () => {
+    const double = port(() => { throw domainError('INVITE_WITHDRAWN', 'org.join.confirm', 'dispatched'); });
+    const dialog = await openDialog(double);
+    joinIn(dialog, LINK);
+    fireEvent.click(await within(dialog).findByRole('button', { name: '确认加入' }));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent('这条邀请的设备批准已撤回');
+    expect(alert).toHaveTextContent('请让组织所有者重新生成邀请链接');
+    expect(within(dialog).queryByText(JOIN_SPACE_ID)).toBeNull();
+    expect(writes(double, 'org.join.confirm')).toHaveLength(1);
+    expect(writes(double, 'org.join')).toHaveLength(0);
+  });
+
+  const pendingWith = (data: Record<string, unknown>) => {
+    const { diagnostics } = domainError('REQUEST_PENDING', 'org.join', 'dispatched');
+    return new DomainError('REQUEST_PENDING', 'pending', data, diagnostics);
+  };
+  const EARLIER_WAIT = '这台设备之前的加入申请仍在处理，约一分钟后会自动用新链接继续。';
+  const joinSends = (double: ReturnType<typeof port>) => writes(double, 'org.join').map(({ params }) => params);
+
+  it('waits for an earlier request and then joins although the request id changed', async () => {
+    const double = port(() => {
+      const sends = writes(double, 'org.join').length;
+      if (sends === 1) throw pendingWith({ requestId: 'earlier', retryAfterMs: 65_000, earlierRequest: true });
+      if (sends === 2) throw pendingWith({ requestId: 'replaced', retryAfterMs: 5000 });
+      return joinResult(key);
+    });
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      expect(within(dialog).getByText(EARLIER_WAIT)).toBeVisible();
+      expect(within(dialog).queryByText('等待组织核验这台设备')).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(64_999));
+      expect(joinSends(double)).toEqual([{ link: 'v4.example' }]);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(joinSends(double)).toEqual([{ link: 'v4.example' }, { link: 'v4.example' }]);
+      expect(within(dialog).getByText('等待组织核验这台设备')).toBeVisible();
+      expect(within(dialog).queryByText(EARLIER_WAIT)).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(5000));
+      expect(joinSends(double)).toEqual([{ link: 'v4.example' }, { link: 'v4.example' }, { link: 'v4.example' }]);
+      expect(within(dialog).getByText('已加入 partner')).toBeVisible();
+      expect([location.href, JSON.stringify(localStorage), JSON.stringify(sessionStorage)]
+        .some((value) => value.includes('v4.example'))).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ends the old invitation wait when a newer link takes over', async () => {
+    const double = port(() => {
+      if (writes(double, 'org.join').length === 1) {
+        throw pendingWith({ requestId: 'original', retryAfterMs: 5000 });
+      }
+      throw domainError('INVITE_SUPERSEDED', 'org.join', 'dispatched');
+    });
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      await act(async () => vi.advanceTimersByTimeAsync(5000));
+      expect(within(dialog).getByRole('alert')).toHaveTextContent('已改用新的邀请链接');
+      expect(within(dialog).queryByRole('button', { name: '停止等待' })).toBeNull();
+      expect(field).toHaveValue('');
+      await act(async () => { fireEvent.submit(field); });
+      await act(async () => vi.advanceTimersByTimeAsync(130_000));
+      expect(joinSends(double)).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sends the promised retry when the earlier request is reported after the normal deadline', async () => {
+    const double = port(() => {
+      if (writes(double, 'org.join').length > 1) return joinResult(key);
+      return new Promise((_, reject) => {
+        setTimeout(() => reject(pendingWith({ requestId: 'earlier', retryAfterMs: 65_000, earlierRequest: true })), 130_000);
+      });
+    });
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      await act(async () => vi.advanceTimersByTimeAsync(130_000));
+      expect(within(dialog).getByText(EARLIER_WAIT)).toBeVisible();
+      await act(async () => vi.advanceTimersByTimeAsync(64_999));
+      expect(joinSends(double)).toHaveLength(1);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(joinSends(double)).toEqual([{ link: 'v4.example' }, { link: 'v4.example' }]);
+      expect(within(dialog).getByText('已加入 partner')).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('limits an unreasonable wait for an earlier request', async () => {
+    const double = port(() => {
+      if (writes(double, 'org.join').length > 1) return joinResult(key);
+      throw pendingWith({ requestId: 'earlier', retryAfterMs: 86_400_000, earlierRequest: true });
+    });
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      await act(async () => vi.advanceTimersByTimeAsync(119_999));
+      expect(joinSends(double)).toHaveLength(1);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(joinSends(double)).toHaveLength(2);
+      expect(within(dialog).getByText('已加入 partner')).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('extends the deadline of an earlier request only once', async () => {
+    const double = port(() => { throw pendingWith({ requestId: 'earlier', retryAfterMs: 65_000, earlierRequest: true }); });
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      await act(async () => vi.advanceTimersByTimeAsync(65_000));
+      expect(joinSends(double)).toHaveLength(2);
+      expect(within(dialog).getByText(/组织列表.*同一条邀请链接/)).toBeVisible();
+      await act(async () => vi.advanceTimersByTimeAsync(130_000));
+      expect(joinSends(double)).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops when the request id changes a second time', async () => {
+    const double = port(() => {
+      const ids = [{ requestId: 'earlier', retryAfterMs: 65_000, earlierRequest: true },
+        { requestId: 'replaced', retryAfterMs: 5000 }];
+      throw pendingWith(ids[writes(double, 'org.join').length - 1] ?? { requestId: 'third', retryAfterMs: 5000 });
+    });
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      await act(async () => vi.advanceTimersByTimeAsync(65_000));
+      await act(async () => vi.advanceTimersByTimeAsync(5000));
+      expect(joinSends(double)).toHaveLength(3);
+      expect(within(dialog).getByText(/组织列表.*同一条邀请链接/)).toBeVisible();
+      await act(async () => vi.advanceTimersByTimeAsync(130_000));
+      expect(joinSends(double)).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('posts nothing more after stopping the wait for an earlier request', async () => {
+    const double = port(() => { throw pendingWith({ requestId: 'earlier', retryAfterMs: 65_000, earlierRequest: true }); });
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      expect(within(dialog).getByRole('button', { name: '停止等待' })).toBeVisible();
+      fireEvent.click(within(dialog).getByRole('button', { name: '停止等待' }));
+      await act(async () => vi.advanceTimersByTimeAsync(130_000));
+      expect(joinSends(double)).toEqual([{ link: 'v4.example' }]);
+      expect(within(dialog).queryByRole('button', { name: '停止等待' })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('still stops at a changed request id when the daemon does not report an earlier request', async () => {
+    const double = port(() => { throw pendingWith({ requestId: `request-${writes(double, 'org.join').length}`, retryAfterMs: 5000 }); });
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      await act(async () => vi.advanceTimersByTimeAsync(130_000));
+      expect(joinSends(double)).toHaveLength(2);
+      expect(within(dialog).getByText(/组织列表.*同一条邀请链接/)).toBeVisible();
+      expect(within(dialog).queryByText(EARLIER_WAIT)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['INVITE_EXPIRED', 'INVITE_CONSUMED', 'INVITE_WITHDRAWN', 'INVITE_INVALID'])(
+    'says that a new link can be pasted again after %s', async (code) => {
+      const double = port(() => { throw domainError(code, 'org.join', 'dispatched'); });
+      const dialog = await openDialog(double);
+      fireEvent.submit(verifiedInput(dialog));
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent('如果刚换了新链接，请再粘贴一次。');
+      expect(joinSends(double)).toHaveLength(1);
+    });
 
   it('refreshes on a missing receipt without confirming again', async () => {
     const double = port(() => { throw domainError('TIMEOUT', 'org.join.confirm', 'unknown'); });

@@ -71,6 +71,17 @@ The status JSON object contains `ok`, `platform`, `unit`, `unitPath`, `installed
 requires the unit file and its containing directory to be owned by the current uid and not be
 group- or world-writable. `ownershipReason` identifies a failed filesystem check.
 
+## Running unit and `mobe init`
+
+`mobe init` and the automatic install of the daemon start primitive do not rewrite or restart a
+running service. When this home's unit is attributable, loaded and running, and its program and
+home (`HOME`, `MOBE_HOME`, `HARNESS_STATE_DIR`, unit name) are those this installation would
+write, the unit file keeps its bytes and the daemon keeps its pid, whatever else differs: the
+caller's proxy variables or a newer template. A different program or home is rewritten as before,
+and so is a unit that is not loaded or not running. `mobe daemon service install --yes` and
+`mobe doctor --fix` always write the current rendering and restart the daemon when it differs;
+`mobe doctor` reports the difference.
+
 ## Install without custody
 
 `mobe daemon service install` waits for custody after loading the unit. When the manager does

@@ -56,14 +56,12 @@ export interface BearerHttpAuth {
 }
 
 /**
- * Browser callers use cookies for the session and a per-view proof from
+ * Browser callers use a view credential from
  * sessionStorage. The upstream bearer never enters this mode.
  */
 export interface SameOriginSessionAuth {
   readonly mode: 'same-origin-session';
-  readonly view: TokenSource;
-  readonly generation: TokenSource;
-  readonly csrf: TokenSource;
+  readonly session: () => { readonly view: string; readonly generation: string; readonly csrf: string };
   /** Unknown methods fail safe as writes and therefore require CSRF. */
   readonly mutates: (method: string) => boolean;
 }

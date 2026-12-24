@@ -2,6 +2,7 @@
 
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
+from ....ports import MessagePort
 from ...registry import BoundMethod
 
 
@@ -19,19 +20,20 @@ RETRY = MethodSpec(
     params_schema=_object({"recipient": _STRING, **_KEY, "expectedAttempt": _ATTEMPT,
                            "acceptPossibleDuplicate": {"const": True, "description": "Native injection may happen twice."}}),
     result_schema=_object({"ok": {"const": True}, "authorized": {"const": True}}),
-    errors=(MethodError(ipc_errors.LOCAL_OPERATOR_REQUIRED), MethodError(ipc_errors.INVALID_ARGUMENT,
+    errors=(MethodError(ipc_errors.LOCAL_OPERATOR_REQUIRED), MethodError(ipc_errors.INBOX_CONTENT_INVALID),
+            MethodError(ipc_errors.INVALID_ARGUMENT,
             _object({"reason": {"enum": ["not_found", "attempt_mismatch", "not_unknown", "not_pending"]}}))),
     mode="unary", mutates=True, retry="never", audience=("local-operator",), http_exposed=False,
     confirmation="none", idempotency=IdempotencySpec(mode="never", scope="member-delivery-attempt"),
 )
 
 
-def _admit(app, params, *, trusted_message_origin=None):
-    app._admit_member_delivery_retry(params, trusted_message_origin)
+def _admit(app: MessagePort, params, *, trusted_message_origin=None):
+    app.admit_member_delivery_retry(params, trusted_message_origin)
 
 
-def _retry(app, params, *, trusted_message_origin=None):
-    return app._ipc_member_delivery_retry(params)
+def _retry(app: MessagePort, params, *, trusted_message_origin=None):
+    return app.retry_delivery_to_member(params)
 
 
 BINDING = BoundMethod(RETRY, _retry, preauthorize=_admit)

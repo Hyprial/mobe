@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 import shutil
 
 import pytest
@@ -216,18 +218,48 @@ def test_a_second_commit_that_fails_is_never_an_ordinary_failure(opened, monkeyp
 
 
 @pytest.mark.parametrize("step", ["delta.write", "pending.unlink"])
+def test_create_retry_distinguishes_discarded_and_saved_batches(tmp_path, runtime, monkeypatch, step) -> None:
+    home = tmp_path / "home"
+    node = runtime(home)
+    facade = node.facade
+    steps = Steps(monkeypatch)
+    steps.fail(step, times=9)
+    with pytest.raises(OrgFsError) as raised:
+        facade.create_space("new", space_id=SPACE_ID)
+    assert facade.spaces() == ()
+    persisted = list(home.rglob("space.json"))
+    if step == "delta.write":
+        assert raised.value.code == "unavailable" and persisted == []
+    else:
+        assert (raised.value.code, raised.value.details["commitState"]) == (SUBMIT_OUTCOME_UNKNOWN, "saved")
+        assert raised.value.details["spaceId"] == SPACE_ID
+        assert len(persisted) == 1 and persisted[0].parent.name == SPACE_ID
+    steps.fail(step, times=0)
+    original = facade.create_space("new", space_id=SPACE_ID)
+    assert facade.spaces() == (original,)
+    node.close()
+    assert runtime(home).facade.create_space("new", space_id=SPACE_ID) == original
+
+
+@pytest.mark.parametrize("step", ["delta.write", "pending.unlink"])
 def test_a_space_that_could_not_be_created_is_gone_and_can_be_asked_for_again(
     tmp_path, runtime, monkeypatch, step,
 ) -> None:
-    facade = runtime(tmp_path / "home").facade
+    home = tmp_path / "home"
+    node = runtime(home)
+    facade = node.facade
     steps = Steps(monkeypatch)
     steps.fail(step, times=9)
     with pytest.raises(OrgFsError) as raised:
         facade.create_space("new")
     assert raised.value.code == "unavailable" and facade.spaces() == ()
     steps.fail(step, times=0)
-    assert not list((tmp_path / "home").rglob("space.json"))
-    assert facade.create_space("new").space_id
+    assert not list(home.rglob("space.json"))
+    created = facade.create_space("new")
+    assert created.space_id
+    assert facade.spaces() == (created,)
+    node.close()
+    assert runtime(home).facade.spaces() == (created,)
 
 
 @pytest.mark.parametrize(("steps_failed", "code", "there"), [
@@ -241,11 +273,16 @@ def test_a_failed_creation_that_cannot_be_removed_is_unknown_unless_it_was_never
     for step in steps_failed:
         steps.fail(step, times=9)
 
-    def refuse(*_args, **_kwargs):
-        raise PermissionError("injected")
+    replace = os.replace
+    target = tmp_path / "home" / "orgfs" / "spaces" / SPACE_ID
+
+    def refuse(source, destination, *args, **kwargs):
+        if Path(source) == target:
+            raise PermissionError("injected before discard rename")
+        return replace(source, destination, *args, **kwargs)
 
     with monkeypatch.context() as patch:
-        patch.setattr(shutil, "rmtree", refuse)
+        patch.setattr(os, "replace", refuse)
         with pytest.raises(OrgFsError) as raised:
             facade.create_space("new", space_id=SPACE_ID)
     assert raised.value.code == code

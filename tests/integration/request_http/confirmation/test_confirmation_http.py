@@ -8,7 +8,7 @@ not domain authorization, resource-version locking or product deletion.
 from pathlib import Path
 
 from tests.integration.request_http.conftest import DaemonProcess, running_http
-from tests.integration.request_http.test_synthetic_http_entry import _SITECUSTOMIZE
+from tests.integration.request_http.test_synthetic_http_entry import _SITECUSTOMIZE, synthetic_declarations
 
 
 PROBE = '''
@@ -70,7 +70,7 @@ def test_preview_execute_reaches_daemon_once_and_rejects_replacement_fields(isol
     daemon = DaemonProcess(isolation, pythonpath=probe)
     daemon.start()
     try:
-        with running_http(isolation, pythonpath=probe) as http:
+        with synthetic_declarations(probe), running_http(isolation) as http:
             status, _, catalog = http.request("GET", "/daemon/request")
             assert status == 200, catalog
             entries = {entry["name"]: entry for entry in catalog["methods"]}

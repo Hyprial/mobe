@@ -4,20 +4,34 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import time
 from collections.abc import Callable
 from dataclasses import replace
 from uuid import uuid4
 
 from mobe.core.runtime.ports.interface import KeySpace, PresenceView, Registration, TransportSession
-from mobe.kernel import PortAdmission, is_user_id_segment, parse_agent_uri, parse_user_uri
+from mobe.error.codes import INBOX_CONTENT_INVALID
+from mobe.kernel import (
+    DaemonRequestError,
+    PortAdmission,
+    check_summary,
+    ipc_errors,
+    is_user_id_segment,
+    parse_agent_uri,
+    parse_user_uri,
+)
 
 from mobe.core.domain.messaging.inbox.contracts.api  import DeliveryLifecycle, InboxMessage
+from mobe.core.domain.messaging.inbox.contracts.content import ContentRefusalWarnings
 from mobe.core.domain.messaging.inbox.service  import InboxService
 from mobe.core.domain.messaging.inbox.links.pull import (
     HoldReason,
     TerminalState,
+    check_text,
     query_delivery_status,
+    text_field,
+    time_field,
 )
 from mobe.core.domain.messaging.inbox.authority.facade  import DeliveryCustodyFacade
 from mobe.core.domain.messaging.inbox.actor.errors  import InboxAuthorityUnavailable
@@ -79,29 +93,38 @@ def encode_delivery_frame(message: InboxMessage) -> bytes:
     ).encode("utf-8")
 
 
+class _MissingDeliveryIdentity(ValueError):
+    def __init__(self, field: str) -> None:
+        super().__init__(f"{field} must not be empty")
+        self.field = field
+
+
+def _delivery_identity(value: dict[str, object], field: str) -> str:
+    """Read a nonempty identity, as required by the delivery key space."""
+    identity = text_field(value, field)
+    if not identity:
+        raise _MissingDeliveryIdentity(field)
+    return identity
+
+
 def decode_delivery_frame(frame: bytes) -> InboxMessage:
     value = json.loads(frame)
-    if value.get("schema") != "mobe-delivery-frame/v1":
+    check_text(value)
+    if not isinstance(value, dict) or value.get("schema") != "mobe-delivery-frame/v1":
         raise ValueError("unsupported delivery frame schema")
     return InboxMessage(
-        message_id=str(value["message_id"]),
-        conversation_id=str(value["conversation_id"]),
-        sender=str(value["sender"]),
-        recipient=str(value["recipient"]),
+        message_id=_delivery_identity(value, "message_id"),
+        conversation_id=text_field(value, "conversation_id"),
+        sender=_delivery_identity(value, "sender"),
+        recipient=_delivery_identity(value, "recipient"),
         payload=base64.b64decode(value["payload"], validate=True),
-        intent=str(value["intent"]),
-        lifecycle=DeliveryLifecycle(str(value["lifecycle"])),
-        idempotency_key=value.get("idempotency_key"),
-        created_at_ms=int(value["created_at_ms"]),
-        expires_at_ms=(
-            int(value["expires_at_ms"])
-            if value.get("expires_at_ms") is not None
-            else None
-        ),
-        origin_node=(
-            str(value["origin_node"]) if value.get("origin_node") is not None else None
-        ),
-        summary=(str(value["summary"]) if value.get("summary") is not None else None),
+        intent=text_field(value, "intent"),
+        lifecycle=DeliveryLifecycle(text_field(value, "lifecycle")),
+        idempotency_key=text_field(value, "idempotency_key", optional=True),
+        created_at_ms=time_field(value, "created_at_ms"),
+        expires_at_ms=time_field(value, "expires_at_ms", optional=True),
+        origin_node=text_field(value, "origin_node", optional=True),
+        summary=text_field(value, "summary", optional=True),
     )
 
 
@@ -240,6 +263,13 @@ class ZenohDeliveryTransport:
         return False
 
 
+_logger = logging.getLogger(__name__)
+
+
+def _log_frame_refusal(_level: str, event: str, *, code: str, field: str) -> None:
+    _logger.warning("%s code=%s field=%s", event, code, field)
+
+
 class ZenohInboxEndpoint:
     """Recipient-owned subscriber that signs receipts only after SQLite commit."""
 
@@ -262,6 +292,7 @@ class ZenohInboxEndpoint:
         self._actor = actor
         self._bound_uid = bound_uid
         self._mailbox_node = mailbox_node
+        self._content_warnings = ContentRefusalWarnings(_log_frame_refusal)
         self._keys = keys or KeySpace()
         self._registrations: list[Registration] = [
             session.subscribe(self._keys.inbox_all(actor), self._on_inbox)
@@ -307,10 +338,30 @@ class ZenohInboxEndpoint:
                 )
             )
 
+    def _decode_received(self, payload: bytes, subscriber: str) -> InboxMessage | None:
+        try:
+            return decode_delivery_frame(payload)
+        except (ValueError, KeyError, TypeError, RecursionError) as error:
+            field = error.field if isinstance(error, _MissingDeliveryIdentity) else "frame"
+            self._content_warnings.warn(subscriber, INBOX_CONTENT_INVALID, field)
+            return None
+
+    def _decode_agent_delivery(self, payload: bytes, subscriber: str) -> InboxMessage | None:
+        message = self._decode_received(payload, subscriber)
+        if message is None or message.direct_user:
+            return None
+        try:
+            check_summary(message.summary, required=False)
+        except DaemonRequestError as error:
+            if error.code != ipc_errors.SUMMARY_REQUIRED:
+                raise
+            self._content_warnings.warn(subscriber, INBOX_CONTENT_INVALID, "summary")
+            return None
+        return message
+
     def _on_inbox(self, sample: object) -> None:
-        payload = sample.payload
-        message = decode_delivery_frame(payload)
-        if message.direct_user:
+        message = self._decode_agent_delivery(sample.payload, "inbox")
+        if message is None:
             return
         returning = message.recipient != self._actor
         if returning:
@@ -329,9 +380,8 @@ class ZenohInboxEndpoint:
 
     def _on_custody(self, sample: object) -> None:
         assert self._mailbox_node is not None
-        payload = sample.payload
-        message = decode_delivery_frame(payload)
-        if message.direct_user:
+        message = self._decode_agent_delivery(sample.payload, "custody")
+        if message is None:
             return
         if isinstance(self._service, DeliveryCustodyFacade):
             self._admit(AcceptCustodyCommand(uuid4().hex, message, self._mailbox_node))
@@ -339,14 +389,18 @@ class ZenohInboxEndpoint:
             self._service.accept_custody(message, mailbox_node=self._mailbox_node)
 
     def _on_system_notice(self, sample: object) -> None:
-        message = decode_delivery_frame(sample.payload)
+        message = self._decode_received(sample.payload, "system_notice")
+        if message is None:
+            return
         if isinstance(self._service, DeliveryCustodyFacade):
             self._admit(ReceiveSystemNoticeCommand(uuid4().hex, message))
         else:
             self._service.receive_system_notice(message)
 
     def _on_progress_event(self, sample: object) -> None:
-        message = decode_delivery_frame(sample.payload)
+        message = self._decode_received(sample.payload, "progress")
+        if message is None:
+            return
         if isinstance(self._service, DeliveryCustodyFacade):
             self._admit(ReceiveProgressCommand(uuid4().hex, message))
         else:

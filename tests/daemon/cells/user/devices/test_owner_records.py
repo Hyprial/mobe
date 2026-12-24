@@ -4,7 +4,9 @@ from mobe.core.app.actor_custody import ActorHostCustody
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
+import errno
 import json
+from pathlib import Path
 
 import pytest
 
@@ -13,7 +15,8 @@ from mobe.core.domain.cells.kinds.user.interface import DeviceEvent, OwnerDevice
 from mobe.core.domain.cells.kinds.user.user_key import crypto
 from mobe.core.domain.cells.model import CellError
 from mobe.core.domain.cells.ports import CellIdentity
-from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
+from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs, OrgFsError
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import OrgFsRuntime
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsDeviceRecordStore
 from tests.support.actor_hosts import module_actor_host_registry
 from tests.daemon.orgfs.mesh.replication.state_support import open_state_peers
@@ -93,6 +96,60 @@ def test_reads_union_and_writes_only_the_lowest_private_space():
     private_doc, = fs.listdir(first.space_id, "")
     fs.write_text(shared.space_id, private_doc.path, json.dumps(event().wire()), create_only=True)
     assert operations.store(fs).registry().members() == (phone.member, laptop.member)
+
+
+@pytest.mark.parametrize("refuse_home", [True, False])
+def test_device_append_requires_a_readable_home(tmp_path, monkeypatch, refuse_home):
+    def open_orgfs():
+        return OrgFsRuntime(
+            tmp_path, node_id="node-a", author=OWNER.writer,
+            actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry),
+        )
+
+    operations = OwnerOperations()
+    phone, laptop = event(), event(LAPTOP)
+    operations.authorized.update([phone, laptop])
+    active = open_orgfs()
+    try:
+        assert operations.store(active.facade).append(phone.wire())
+        home, = CellSpaces(active.facade).home_spaces(OWNER.writer)
+        other = None if refuse_home else active.facade.create_space("other")
+    finally:
+        active.close()
+    root = tmp_path / "orgfs" / "spaces"
+    paths = sorted(root.iterdir())
+    refused = home if refuse_home else other
+    read_bytes = Path.read_bytes
+
+    def fail_meta(path):
+        if path == root / refused.space_id / "meta.delta":
+            raise OSError(errno.EIO, "injected space read failure", path)
+        return read_bytes(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", fail_meta)
+        active = open_orgfs()
+    try:
+        records = operations.store(active.facade)
+        if refuse_home:
+            with pytest.raises(OrgFsError) as error:
+                records.append(laptop.wire())
+            assert error.value.code == "unavailable"
+        else:
+            assert records.append(laptop.wire())
+        assert sorted(root.iterdir()) == paths
+    finally:
+        active.close()
+
+    active = open_orgfs()
+    try:
+        records = operations.store(active.facade)
+        assert records.append(laptop.wire()) is refuse_home
+        assert records.registry().members() == (phone.member, laptop.member)
+        assert CellSpaces(active.facade).home_spaces(OWNER.writer) == (home,)
+        assert sorted(root.iterdir()) == paths
+    finally:
+        active.close()
 
 
 def test_old_orgfs_device_file_reopens_and_new_writes_keep_its_bytes():

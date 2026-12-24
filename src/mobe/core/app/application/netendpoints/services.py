@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import Any
 
 from mobe.core.app.composition import build_grant_gateways
+from mobe.core.domain.cells.interface import handle_service_grants
 from mobe.core.domain.cells.kinds.org.network.ipc import invalid_device_diagnostics
 from mobe.core.edge.services.service_connect import ServiceManager
 from mobe.core.domain.cells.service_grants.consumer import (
@@ -183,6 +184,14 @@ class _ServiceConnectOpsMixin:
 
             install(self)
             return True
+
+    def _sidecar_installed(self) -> None:
+        """Start what every new sidecar process needs; neither step waits here."""
+
+        from .reconciliation.signing_keys import handover_for
+
+        handover_for(self).request()
+        self._service_admission_installed()
 
     def _service_admission_installed(self) -> None:
         """Re-derive admission after the sidecar is installed."""
@@ -388,7 +397,7 @@ class _ServiceConnectOpsMixin:
             invalid_devices=invalid_device_diagnostics(self),
         )
 
-    def _handle_service_connect(
+    def dispatch_service_connect(
         self, method: str, params: dict[str, object]
     ) -> dict[str, object]:
         manager = self._service_manager
@@ -398,6 +407,11 @@ class _ServiceConnectOpsMixin:
                 manager = self._service_manager
         assert manager is not None
         return manager.handle(method, params)
+
+    def dispatch_service_grants(
+        self, method: str, params: dict[str, object]
+    ) -> dict[str, object]:
+        return handle_service_grants(self, method, params)
 
     def _close_service_connect(self, timeout: float) -> bool:
         with self._service_manager_lock:

@@ -17,6 +17,7 @@ from mobe.kernel import (
     ipc_errors,
 )
 
+from ...ports import MessagePort
 from ..address_errors import AGENT_ADDRESS_RETIRED_ERROR
 
 _PARAMS = {
@@ -142,6 +143,7 @@ _ERRORS = (
     MethodError(ipc_errors.INVALID_ARGUMENT),
     MethodError(ipc_errors.CALLER_NOT_AUTHORIZED),
     MethodError(ipc_errors.INBOX_BATCH_SPILL_UNAVAILABLE),
+    MethodError(ipc_errors.INBOX_CONTENT_INVALID),
     MethodError(ipc_errors.INVALID_AGENT_NAME),
     MethodError(ipc_errors.SENDER_UNRESOLVED, _SENDER),
     AGENT_ADDRESS_RETIRED_ERROR,
@@ -168,14 +170,14 @@ PENDING_BATCH_SPEC = MethodSpec(
 
 
 def pending_batch(
-    app: Any,
+    app: MessagePort,
     params: Mapping[str, Any],
     *,
     trusted_message_origin: str | None = None,
 ) -> Any:
     """Invoke the pre-existing consuming-read authority with trusted origin."""
 
-    return app._ipc_message_pending_batch(  # noqa: SLF001
+    return app.batch_pending_messages(
         "message.pending.batch",
         dict(params),
         _trusted_message_origin=trusted_message_origin,

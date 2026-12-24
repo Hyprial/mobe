@@ -343,6 +343,7 @@ def test_wake_completion_is_pinned_until_waiting_owner_releases_it() -> None:
         router,
         _RecipientPages((RECIPIENT,)),
         lambda: projection,
+        actor_host=new_actor_host(),
         completion_timeout=0.01,
     )
     coordinator.submit(ActorOnlineTransition(1, RECIPIENT, 1))
@@ -401,6 +402,7 @@ def test_new_ready_intent_cannot_promote_an_older_successor() -> None:
         router,
         _RecipientPages((RECIPIENT,)),
         lambda: projection["value"],
+        actor_host=new_actor_host(),
         completion_timeout=0.01,
         clock_ms=lambda: next(ticks),
     )
@@ -469,6 +471,7 @@ def test_new_online_sequence_retains_successor_after_old_sql_completion(
         router,
         inbox,
         lambda: projection["value"],
+        actor_host=new_actor_host(),
         completion_timeout=0.01,
     )
     now_ms = time.time_ns() // 1_000_000
@@ -551,6 +554,7 @@ def test_stalled_wake_does_not_block_unrelated_presence_and_joins_late() -> None
         router,
         _RecipientPages((RECIPIENT, OTHER_RECIPIENT)),
         directory.presence_projection,
+        actor_host=new_actor_host(),
         completion_timeout=0.01,
     )
     stop = directory.bind_actor_online(coordinator.submit)
@@ -591,6 +595,7 @@ def test_overflow_recovers_online_recipients_by_bounded_page() -> None:
         lambda: projection["value"],
         capacity=1,
         page_size=1,
+        actor_host=new_actor_host(),
         completion_timeout=0.01,
     )
     coordinator.submit(ActorOnlineTransition(generation, RECIPIENT))
@@ -631,6 +636,7 @@ def test_same_generation_new_overflow_fences_blocked_old_page() -> None:
         lambda: projection["value"],
         capacity=1,
         page_size=2,
+        actor_host=new_actor_host(),
         completion_timeout=0.01,
     )
     settled: set[int] = set()
@@ -701,6 +707,7 @@ def test_overflow_state_stays_at_capacity_plus_one_scan_intent() -> None:
         lambda: projection["value"],
         capacity=1,
         page_size=4,
+        actor_host=new_actor_host(),
         completion_timeout=0.01,
     )
     for actor in actors:
@@ -733,6 +740,7 @@ def test_overload_retries_same_wake_correlation() -> None:
         router,
         _RecipientPages((RECIPIENT,)),
         lambda: projection,
+        actor_host=new_actor_host(),
         completion_timeout=0.01,
     )
     coordinator.submit(ActorOnlineTransition(generation, RECIPIENT))
@@ -769,6 +777,7 @@ def test_never_begun_generation_fault_retries_exact_wake() -> None:
         router,
         _RecipientPages((RECIPIENT,)),
         lambda: projection,
+        actor_host=new_actor_host(),
         completion_timeout=0.01,
     )
     coordinator.submit(ActorOnlineTransition(2, RECIPIENT))
@@ -831,6 +840,7 @@ def test_production_presence_progresses_while_inbox_wake_is_stalled(
         events,
         inbox,
         directory.presence_projection,
+        actor_host=new_actor_host(),
         completion_timeout=0.01,
     )
     stop = directory.bind_actor_online(wakes.submit)
@@ -874,6 +884,7 @@ def test_online_transition_wake_delivers_on_next_pump(tmp_path: Path) -> None:
         events,
         inbox,
         directory.presence_projection,
+        actor_host=new_actor_host(),
         completion_timeout=0.01,
     )
     stop = directory.bind_actor_online(wakes.submit)

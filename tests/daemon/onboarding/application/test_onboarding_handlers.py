@@ -101,10 +101,10 @@ class FakeApp:
         self._context_error = context_error
         self._context_type = context_type
         self.origins: list[str | None] = []
-        self.logs: list[tuple[str, str, str, dict[str, object]]] = []
+        self.logs: list[tuple[str, str, dict[str, object]]] = []
 
-    def _log(self, level, component, event, **fields):
-        self.logs.append((level, component, event, fields))
+    def record_request_failure(self, level, event, **fields):
+        self.logs.append((level, event, fields))
 
     @property
     def onboarding(self):
@@ -239,6 +239,7 @@ def test_missing_admitted_frame_refuses_before_any_port_call():
         onboarding_status(app, {})
 
     assert refused.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert str(refused.value) == "no admitted control frame is attached to this request"
     assert port.calls == []
 
 
@@ -250,6 +251,7 @@ def test_a_non_context_result_never_reaches_the_port():
         auth_operation_get(app, {"operationId": "op-1"})
 
     assert refused.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert str(refused.value) == "no admitted control context is available for this request"
     assert port.calls == []
 
 
@@ -308,12 +310,8 @@ def test_undeclared_internal_code_is_downgraded_without_detail():
     assert str(refused.value) == "onboarding.initialize failed"
     assert "internal receipt conflict" not in str(refused.value)
     assert len(app.logs) == 1
-    level, component, event, fields = app.logs[0]
-    assert (level, component, event) == (
-        "error",
-        "daemon",
-        "onboarding.handler_failed",
-    )
+    level, event, fields = app.logs[0]
+    assert (level, event) == ("error", "onboarding.handler_failed")
     assert fields["method"] == "onboarding.initialize"
     assert fields["errorType"] == "OnboardingGatewayError"
     assert fields["detail"] == "onboarding handler failed"
@@ -339,12 +337,8 @@ def test_arbitrary_exception_never_leaks_its_message():
     assert str(refused.value) == "onboarding.status failed"
     assert "/secret" not in str(refused.value)
     assert len(app.logs) == 1
-    level, component, event, fields = app.logs[0]
-    assert (level, component, event) == (
-        "error",
-        "daemon",
-        "onboarding.handler_failed",
-    )
+    level, event, fields = app.logs[0]
+    assert (level, event) == ("error", "onboarding.handler_failed")
     assert fields["method"] == "onboarding.status"
     assert fields["errorType"] == "RuntimeError"
     assert fields["detail"] == "onboarding handler failed"
@@ -375,7 +369,7 @@ def test_failure_log_records_a_bounded_exception_chain_without_text():
         onboarding_status(app, {})
 
     assert refused.value.code == ipc_errors.DAEMON_ERROR
-    fields = app.logs[0][3]
+    fields = app.logs[0][2]
     assert [item["errorType"] for item in fields["errorChain"]] == [
         "ValueError",
         "RuntimeError",
@@ -404,7 +398,7 @@ def test_declared_daemon_error_logs_its_cause_and_keeps_wire_error():
     assert refused.value.code == ipc_errors.DAEMON_ERROR
     assert str(refused.value) == "internal failure"
     assert len(app.logs) == 1
-    fields = app.logs[0][3]
+    fields = app.logs[0][2]
     assert fields["code"] == ipc_errors.DAEMON_ERROR
     assert [item["errorType"] for item in fields["errorChain"]] == [
         "OnboardingGatewayError",
@@ -414,7 +408,7 @@ def test_declared_daemon_error_logs_its_cause_and_keeps_wire_error():
 
 
 def test_failure_wire_error_survives_an_app_without_log(monkeypatch):
-    monkeypatch.delattr(FakeApp, "_log")
+    monkeypatch.delattr(FakeApp, "record_request_failure")
     port = FakePort()
     port.behavior["status"] = RuntimeError("private failure")
     app = FakeApp(port)
@@ -434,7 +428,7 @@ def test_failure_wire_error_survives_a_failing_log_sink():
     def broken_log(*_args, **_kwargs):
         raise OSError("log sink unavailable")
 
-    app._log = broken_log
+    app.record_request_failure = broken_log
 
     with pytest.raises(DaemonRequestError) as refused:
         onboarding_status(app, {})

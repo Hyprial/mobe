@@ -418,6 +418,7 @@ class IsolatedDaemon:
                 # specific owner assign env["MOBE_OWNER"] after construction.
                 "MOBE_OWNER": "e2e",
                 "MOBE_HOME": str(root / "home"),
+                "MOBE_SERVICE_AUTOINSTALL": "0",
                 "HARNESS_STATE_DIR": str(root / "state"),
                 "MOBE_NODE_ID": node_id,
                 # An isolated daemon must never discover the host's production
@@ -597,7 +598,8 @@ class IsolatedDaemon:
         identity = getattr(self, "_tailcat_identity", None)
         if identity is not None:
             from mobe.core.app.configuration.identity import bound_user_uid
-            from mobe.identity import resolve_node_owner, resolve_node_user_id
+            from mobe.kernel import resolve_node_owner
+            from mobe.identity import resolve_node_user_id
 
             owner, user_id, issuer = identity
             return (self.tailcat_forwarding and not self.env.get("MOBE_USER_ID")

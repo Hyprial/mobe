@@ -32,6 +32,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary im
     _SpaceResourceHandle,
     _DirectoryEffect)
 from mobe.core.edge.adapters.transport.transport import TransportSample
+from tests.daemon.orgfs.runtime_state.support import pending_reclaims
 
 
 def test_watchers_run_after_space_authority_lock_is_released() -> None:
@@ -139,11 +140,16 @@ def test_one_blob_authority_serializes_cross_space_reference_lifecycle(tmp_path)
             ("space-b", digest, "replica"),
         )
 
-        blobs.release("space-a", digest)
-        assert not blobs.delete_if_unreferenced(digest)
+        blobs.queue_reclaims("space-a", (digest,))
+        processed, receipt = blobs.try_reclaim((digest,), (), time.monotonic() + 1)
+        assert processed == 1 and blobs.reclaim_finished(receipt, 1)
         assert blobs.get("space-b", digest) == payload
-        blobs.release("space-b", digest)
-        assert blobs.delete_if_unreferenced(digest)
+        assert pending_reclaims(blobs) == ()
+        blobs.queue_reclaims("space-b", (digest,))
+        processed, receipt = blobs.try_reclaim((digest,), (), time.monotonic() + 1)
+        assert processed == 1 and blobs.reclaim_finished(receipt, 1)
+        assert not blobs.contains(digest)
+        assert pending_reclaims(blobs) == ()
     finally:
         blobs.close()
 

@@ -37,16 +37,15 @@ from typing import Any
 import pytest
 
 from mobe.kernel import RequestPortError, daemon_request_once, ipc_errors
-from mobe.gui.request.request_http.config import load_config
 from mobe.gui.request.request_http.server import RequestHttpServer
 
 from tests.integration.request_http.conftest import (
     ACTOR,
     DaemonProcess,
-    HttpProcess,
+    HttpEntry,
     Isolation,
     running_http,
-    write_config,
+    operator_config,
 )
 from tests.support.org_keys import create_params, org_key
 
@@ -103,17 +102,6 @@ def _set_org_fetch_source(isolation: Isolation, source: str) -> None:
     path.write_text(json.dumps(document), encoding="utf-8")
 
 
-def _in_process_http(server: RequestHttpServer, isolation: Isolation) -> HttpProcess:
-    return HttpProcess(
-        isolation,
-        None,  # type: ignore[arg-type]
-        server.endpoint,
-        server.token,
-        {},
-        isolation.root / "in-process-http.log",
-    )
-
-
 @pytest.fixture
 def org_daemon(isolation: Isolation):
     """A real daemon whose only double is the documented membership port."""
@@ -142,7 +130,7 @@ def _invite_marker(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()[:16]
 
 
-def _create_org(http: HttpProcess, org: str) -> dict[str, Any]:
+def _create_org(http: HttpEntry, org: str) -> dict[str, Any]:
     status, _, payload = http.request(
         "POST", "/daemon/request/org.create", body=create_params(org)
     )
@@ -434,12 +422,12 @@ def test_org_fetch_post_dispatch_timeout_is_unknown_and_never_retried(
         raise ipc_errors.IpcTimeoutError("injected lost reply after dispatch")
 
     server = RequestHttpServer(
-        load_config(write_config(isolation)),
+        operator_config(isolation),
         request_once=request_once,
     )
     server.start()
     try:
-        http = _in_process_http(server, isolation)
+        http = HttpEntry(server)
         status, _, payload = http.request(
             "POST",
             "/daemon/request/org.fetch",
@@ -486,7 +474,7 @@ def test_openapi_exposes_both_org_operations_and_declared_errors(http_server) ->
 
 
 def test_org_create_success_and_resume_keep_the_real_publish_flags(
-    org_http_server: HttpProcess,
+    org_http_server: HttpEntry,
 ) -> None:
     status, headers, payload = org_http_server.request(
         "POST", "/daemon/request/org.create", body=create_params(org_key("http-org"))
@@ -534,7 +522,7 @@ def test_org_create_success_and_resume_keep_the_real_publish_flags(
 
 
 def test_orgfs_ls_recursive_returns_nested_paths_over_authenticated_http(
-    org_http_server: HttpProcess,
+    org_http_server: HttpEntry,
 ) -> None:
     created = _create_org(org_http_server, org_key("http-nested-files"))
     space_id = created["spaceId"]
@@ -580,7 +568,7 @@ def test_orgfs_ls_recursive_returns_nested_paths_over_authenticated_http(
 
 
 def test_org_create_requires_the_bearer_token_and_rejects_before_dispatch(
-    org_http_server: HttpProcess,
+    org_http_server: HttpEntry,
 ) -> None:
     status, _, payload = org_http_server.request(
         "POST",
@@ -616,7 +604,7 @@ def test_org_create_requires_the_bearer_token_and_rejects_before_dispatch(
 
 
 def test_org_create_domain_error_keeps_code_and_data_through_http(
-    org_http_server: HttpProcess, isolation: Isolation
+    org_http_server: HttpEntry, isolation: Isolation
 ) -> None:
     space_id = _create_space(isolation, "unrelated-space")
     status, _, payload = org_http_server.request(
@@ -631,7 +619,7 @@ def test_org_create_domain_error_keeps_code_and_data_through_http(
 
 
 def test_org_invite_success_returns_the_three_real_link_forms(
-    org_http_server: HttpProcess,
+    org_http_server: HttpEntry,
 ) -> None:
     created = _create_org(org_http_server, org_key("http-invite"))
 
@@ -683,7 +671,7 @@ def test_org_invite_success_returns_the_three_real_link_forms(
 
 
 def test_org_invite_parameter_rejection_and_fail_closed_policy(
-    org_http_server: HttpProcess,
+    org_http_server: HttpEntry,
 ) -> None:
     _create_org(org_http_server, org_key("http-invite"))
 
@@ -709,7 +697,7 @@ def test_org_invite_parameter_rejection_and_fail_closed_policy(
 
 
 def test_org_join_parameter_rejection_and_real_decode_failures(
-    org_http_server: HttpProcess,
+    org_http_server: HttpEntry,
 ) -> None:
     for body in (
         {},
@@ -750,7 +738,7 @@ def test_org_join_parameter_rejection_and_real_decode_failures(
 
 
 def test_org_join_errors_do_not_echo_the_invite_payload(
-    org_http_server: HttpProcess,
+    org_http_server: HttpEntry,
 ) -> None:
     payload = "v2.synthetic-not-a-real-token"
     for link in (
@@ -792,12 +780,12 @@ def test_org_invite_post_dispatch_timeout_is_unknown_and_never_retried(
         raise ipc_errors.IpcTimeoutError("injected lost reply after dispatch")
 
     server = RequestHttpServer(
-        load_config(write_config(isolation)),
+        operator_config(isolation),
         request_once=request_once,
     )
     server.start()
     try:
-        http = _in_process_http(server, isolation)
+        http = HttpEntry(server)
         status, _, payload = http.request(
             "POST",
             "/daemon/request/org.invite",
@@ -835,7 +823,7 @@ def test_openapi_exposes_the_lifecycle_operations_as_writes(http_server) -> None
 
 
 def test_batch_one_member_lifecycle_methods_are_http_routed(
-    org_http_server: HttpProcess,
+    org_http_server: HttpEntry,
 ) -> None:
     """Leave, remove and delete have real HTTP routes and real outcomes."""
 
@@ -888,7 +876,7 @@ def test_batch_one_member_lifecycle_methods_are_http_routed(
     assert org not in {entry["org"] for entry in payload["result"]["orgs"]}
 
 
-def test_batch_one_openapi_profiles(org_http_server: HttpProcess) -> None:
+def test_batch_one_openapi_profiles(org_http_server: HttpEntry) -> None:
     status, _, document = org_http_server.request("GET", "/openapi.json")
     assert status == 200
     paths = document["paths"]
@@ -907,7 +895,7 @@ def test_batch_one_openapi_profiles(org_http_server: HttpProcess) -> None:
 
 
 def test_batch_two_network_repair_and_publish_are_http_routed(
-    org_http_server: HttpProcess,
+    org_http_server: HttpEntry,
 ) -> None:
     """network/repair/publish answer over the real isolated HTTP path."""
 
@@ -948,7 +936,7 @@ def test_batch_two_network_repair_and_publish_are_http_routed(
     assert org in payload["result"]["directory"]
 
 
-def test_batch_two_openapi_profiles(org_http_server: HttpProcess) -> None:
+def test_batch_two_openapi_profiles(org_http_server: HttpEntry) -> None:
     status, _, document = org_http_server.request("GET", "/openapi.json")
     assert status == 200
     paths = document["paths"]

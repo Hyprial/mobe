@@ -79,7 +79,9 @@ def test_lifecycle_start_refuses_an_attached_agent_before_any_launch(tmp_path) -
     )
     app = SimpleNamespace(
         mobe_home=tmp_path,
-        agents=SimpleNamespace(native_actor=lambda name: name, get=lambda _name: attached),
+        agents=SimpleNamespace(
+            native_actor=lambda name: name, get=lambda _name: attached, find_destroy_plan=lambda _name: None,
+        ),
         desired_state=SimpleNamespace(load=DesiredState),
     )
     params = {"provider": "pi", "name": "ext", "headless": True}

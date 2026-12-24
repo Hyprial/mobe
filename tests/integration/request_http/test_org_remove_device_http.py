@@ -1,7 +1,6 @@
 """Authenticated HTTP device removal with real OrgFS replicas and a sidecar fixture."""
 
 from pathlib import Path
-from threading import Event
 
 from mobe import __version__
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
@@ -9,25 +8,22 @@ from mobe.gui.request.request_http.config import Budgets, RequestHttpConfig
 from mobe.gui.request.request_http.server import RequestHttpServer
 from mobe.kernel import DaemonRequestError
 from tests.daemon.org.cell_actor.test_org_cell_actor import joined_org as joined_org
-from tests.integration.request_http.conftest import HttpProcess, Isolation
+from tests.integration.request_http.conftest import HttpEntry
+from tests.support.application_port.daemon import FakeDaemonPort
 
 
 def test_org_remove_only_device_receives_preview_and_preserves_seat(joined_org, tmp_path: Path) -> None:
     owner, member, org, space_id = joined_org
     owner.epoch = "org-remove-http-test"
-    owner._restore_done = Event()
-    owner._restore_done.set()
+    daemon = FakeDaemonPort()
+    daemon.epoch = owner.epoch
+    daemon.restore_done = True
     config = RequestHttpConfig(
         socket_path=tmp_path / "daemon.sock",
         owner=owner.owner,
         actor=f"user:{owner.owner}",
-        host="127.0.0.1",
-        port=0,
-        allowed_origins=(),
         allowed_hosts=("127.0.0.1",),
-        budgets=Budgets(15.0, 5.0, 30.0, 262144, 8388608, 8, 5.0),
-        runtime_dir=tmp_path / "http-runtime",
-        source=tmp_path / "request-http.json",
+        budgets=Budgets(15.0, 5.0, 262144, 8388608, 8, 5.0),
     )
 
     backend_errors: list[str] = []
@@ -39,7 +35,7 @@ def test_org_remove_only_device_receives_preview_and_preserves_seat(joined_org, 
                 "epoch": owner.epoch, "phase": "serving",
             }
         try:
-            return METHOD_REGISTRY.invoke(owner, method, params)
+            return METHOD_REGISTRY.invoke(daemon if method == "daemon.catalog" else owner, method, params)
         except DaemonRequestError as error:
             backend_errors.append(f"{error.code}: {error}")
             raise
@@ -54,8 +50,7 @@ def test_org_remove_only_device_receives_preview_and_preserves_seat(joined_org, 
     server = RequestHttpServer(config, request_once=request_once)
     server.start()
     try:
-        isolation = Isolation(tmp_path, owner.mobe_home, owner.state_dir, tmp_path, config.runtime_dir, {})
-        http = HttpProcess(isolation, None, server.endpoint, server.token, {}, tmp_path / "http.log")
+        http = HttpEntry(server)
         path = "/daemon/request/org.remove"
         params = {"org": org, "user": user, "deviceIds": [member.node_id]}
         status, _, denied = http.request("POST", path, body=params, token="wrong")

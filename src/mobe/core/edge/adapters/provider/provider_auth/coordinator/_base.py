@@ -2,7 +2,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from mobe.core.domain.cells.kinds.agent.runtime.context import AgentRuntimeContext
+    from mobe.core.runtime.ports.interface import AgentRuntimeContext
 
 from typing import Any
 from typing import Callable

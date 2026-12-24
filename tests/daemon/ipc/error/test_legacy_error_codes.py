@@ -8,6 +8,8 @@ Decision record (org-members batch 1 fix 2, 2026-11-02)
   ``OrgFsError``, ``StoreError``, ``DaemonRequestError`` and the org/forwarding
   wrappers that translate into it.  It deliberately does not inspect every
   string literal, so ordinary reasons and messages are not false positives.
+- #1808 O1: OrgFS codes may also be new upper-case codes (``ORGFS_SPACES_FULL``),
+  so every OrgFS code must be declared, not be a legacy one.
 - Both HTTP contract JSON files must carry the same enum as the kernel set.
 """
 
@@ -116,7 +118,7 @@ def _producer_codes() -> dict[str, list[str]]:
 
 def test_the_legacy_list_is_frozen() -> None:
     assert LEGACY_KEBAB_CODES == FROZEN_LEGACY_CODES
-    assert ORGFS_ERROR_CODES <= LEGACY_KEBAB_CODES
+    assert {code for code in ORGFS_ERROR_CODES if not is_declared_error_code(code)} == set()
 
 
 def test_the_predicate_accepts_upper_and_only_frozen_lowercase() -> None:

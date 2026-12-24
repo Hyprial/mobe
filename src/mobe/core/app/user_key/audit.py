@@ -16,6 +16,8 @@ class Audit:
         self.store = store
 
     def append(self, row: dict) -> None:
+        if not self.store.subject or not self.store.device_uid:
+            return
         encoded = (json.dumps(row, sort_keys=True, ensure_ascii=True) + "\n").encode()
         try:
             with self.store.locked():
