@@ -374,7 +374,7 @@ def test_the_start_slot_is_freed_with_the_late_process(slow, monkeypatch):
 
     late, inflight = _Late(slow, monkeypatch), slow.harness._start_inflight
     monkeypatch.setattr(slow.harness, "_start_admission_width", 1)
-    others = {f"other-{number}": (f"pi:other-{number}", "other") for number in range(3)}
+    others = {f"other-{number}": (f"pi:other-{number}", "other", "pi") for number in range(3)}
     inflight.update(others)
     try:
         other = replace(slow.spec, member="second")
