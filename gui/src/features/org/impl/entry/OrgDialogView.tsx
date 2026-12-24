@@ -143,7 +143,14 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
           </div>
         ) : joined ? (
           <>
-            {!request ? <Notice tone="positive" role="status">{ORG_COPY.joined(joined.name)}</Notice> : null}
+            {!request ? (
+              <Notice tone="positive" role="status">
+                {joined.namePending ? '已加入组织，名称同步中' : ORG_COPY.joined(joined.name)}
+              </Notice>
+            ) : null}
+            {!request && joined.namePending ? (
+              <Button type="button" variant="secondary" disabled={checking} onClick={onRecheck}>重新读取组织名称</Button>
+            ) : null}
             <Button type="button" variant="primary" onClick={onClose}>完成</Button>
           </>
         ) : inviteWaiting ? (
