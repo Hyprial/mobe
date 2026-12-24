@@ -909,3 +909,14 @@ it('projects a current startup refusal without inventing a stopped process', asy
   expect(row.startupFailure).toEqual({ operationId: 'failed-start',
     message: '启动失败：未找到所选模型，请修改模型配置后重新启动。' });
 });
+
+it.each([
+  ['HARNESS_BINARY_MISSING', '没找到 claude，请先安装'],
+  ['A_CODE_FROM_A_NEWER_DAEMON', '启动失败：运行程序未就绪'],
+])('reads the startup failure code %s', async (code, words) => {
+  const { port } = portWith([{ ...AGENTS_LIST_ROW_NO_RUNSTATE[0],
+    startupFailure: { operationId: 'failed-start', code, message: 'claude was not found.', failedAtMs: 1 },
+  }]);
+  const [row] = await createAgentsApi(port).list();
+  expect(row.startupFailure?.message).toContain(words);
+});
