@@ -31,7 +31,6 @@ package rosterexchange
 import (
 	"crypto/rand"
 	"net"
-	"slices"
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/connproof"
@@ -147,7 +146,7 @@ func (l *list) prove(s *session, h hello, checked signedroster.Row, peer string)
 
 func (x *Exchange) share(l *link, s *session) {
 	org, mine, err := x.current(s)
-	if err != nil || l.tell(digestEvent, digest{mine.digest(), org.word(mine), slices.Concat([]Row{}, mine.changes)}) != nil {
+	if err != nil || l.tell(digestEvent, digest{mine.digest(), org.word(mine), append([]Row{}, mine.changes...)}) != nil {
 		return
 	}
 	for {

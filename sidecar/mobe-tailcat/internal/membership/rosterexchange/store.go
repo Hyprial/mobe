@@ -238,7 +238,7 @@ func (s *store) next() uint64 {
 }
 
 func (l list) save() savedList {
-	saved := savedList{Signer: optional(l.signer), Older: slices.Concat([]string{}, l.older), Changes: slices.Concat([]Row{}, l.changes),
+	saved := savedList{Signer: optional(l.signer), Older: append([]string{}, l.older...), Changes: append([]Row{}, l.changes...),
 		Offered: optional(l.offered), Rows: []Row{}, Proven: []proven{}}
 	for _, row := range l.rows.Rows() {
 		saved.Rows = append(saved.Rows, Row(row))

@@ -74,7 +74,6 @@ import (
 	"context"
 	"crypto/rand"
 	"net"
-	"slices"
 	"sync"
 	"time"
 
@@ -543,7 +542,7 @@ func (x *Exchange) give(l *link, s *session, has map[string]string) error {
 			return nil
 		}
 		p := fill(missing, after, org.addresses())
-		given := pushed{p.Rows, p.Addresses, p.Next, slices.Concat([]Row{}, mine.changes)}
+		given := pushed{p.Rows, p.Addresses, p.Next, append([]Row{}, mine.changes...)}
 		if err := l.call(request{Op: "roster-push"}, given, acceptedEvent, &struct{}{}); err != nil || p.Next == "" {
 			return err
 		}
