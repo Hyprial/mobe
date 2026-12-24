@@ -67,6 +67,7 @@ _HARNESS_ARG_OPTIONS: dict[str, dict[str, tuple[str, bool]]] = {
         "-r": ("--resume", False),
         "--skill": ("--skill", True),
         "--approve": ("--approve", False),
+        "--no-approve": ("--no-approve", False),
         "--offline": ("--offline", False),
     },
     "agy": {
@@ -585,6 +586,10 @@ def _validate_pi_launch_args(args: tuple[str, ...]) -> tuple[str, ...]:
                 "invalid-option-value", f"{key} does not take a value", key
             )
         index += 1
+    if "--approve" in args and "--no-approve" in args:
+        _reject_harness_arg(
+            "conflicting-options", "--approve cannot be combined with --no-approve", "--no-approve"
+        )
     return args
 
 

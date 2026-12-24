@@ -600,7 +600,7 @@ def resolve_approved_pi_project(
 
     approved = False
     for option, value in _pi_runtime_options(runtime_args):
-        if value is not None or option == "--offline":
+        if value is not None or option in {"--offline", "--no-approve"}:
             continue
         if option == "--approve":
             approved = True

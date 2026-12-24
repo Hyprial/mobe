@@ -272,7 +272,8 @@ class _AgentStartMixin:
         args = list(params.get("args", inherited))
         if exclude_stored_pi_approval and ("args" not in params or requested_cwd is None):
             args = [arg for arg in args if arg != "--approve"]
-        chosen = harness == "pi" and not headless and not (exclude_stored_pi_approval and requested_cwd is None)
+        chosen = (harness == "pi" and not headless and "--no-approve" not in args
+                  and not (exclude_stored_pi_approval and requested_cwd is None))
         if (params.get("approve") is True or chosen) and "--approve" not in args:
             args.append("--approve")
         if session_ref is None and retained is not None:
