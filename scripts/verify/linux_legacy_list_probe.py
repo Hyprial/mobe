@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 import hashlib
+import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import platform
@@ -53,6 +54,7 @@ BASELINE_VERSION = "0.5.6.3+gce98c1e"
 BASELINE_SHA256 = "a72a9015cb96bb6ce08699c979ce3afb9b6a0aef4a6c40916eb0b05826635eea"
 
 TARGET_TRACK = "internal"
+ap.WAIT_TIMEOUT_SECONDS = 360.0
 DOWNLOAD_TIMEOUT_SECONDS = 300.0
 RECONCILE_GRACE_SECONDS = 25.0
 CONTROL_FAKE_VERSION = "99.0.0"
@@ -408,6 +410,25 @@ def _project_upgrade_status(payload: dict[str, Any] | None, res: ap.CmdResult) -
     return out
 
 
+def _project_apply_log(path: Path) -> dict[str, Any]:
+    """Named fields and sanitized text from the detached restart process's own log."""
+
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as error:
+        return {"present": False, "errorType": type(error).__name__}
+    start = text.find("{")
+    try:
+        payload = json.loads(text[start:]) if start >= 0 else None
+    except ValueError:
+        payload = None
+    out: dict[str, Any] = {"present": True, "sizeBytes": len(text), "tail": ap._sanitize_free_text(text[-1500:])}
+    if isinstance(payload, dict):
+        out["fields"] = ap._pick_scalars(payload, ("ok", "code", "restarted", "reason", "restartRequired"))
+        out["error"] = ap._sanitize_free_text(payload.get("error"))
+    return out
+
+
 def _is_upgrade_status_clean(res: ap.CmdResult, payload: dict[str, Any] | None, target_version: str) -> bool:
     if res.returncode != 0 or not isinstance(payload, dict) or payload.get("ok") is not True:
         return False
@@ -726,6 +747,7 @@ def _run_scheduled_case(
             ap._run_mobe_json(mobe_bin, ["daemon", "stop", "--json"], env=cli_env, timeout=30.0)
         if result["status"] != "PASS" and init_attempted:
             result["failureDiagnostics"] = ap._collect_failure_diagnostics(state_dir)
+            result["failureDiagnostics"]["applyLog"] = _project_apply_log(state_dir / "autoupdate-apply.log")
         ap._restore_system_clock(clock_state, ap._clean_base_env())
         shutil.rmtree(case_root, ignore_errors=True)
 
