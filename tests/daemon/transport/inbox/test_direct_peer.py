@@ -502,6 +502,68 @@ def test_a_message_queued_by_an_earlier_build_is_delivered_or_reported(people, m
     assert row["deliveryReceipt"] == ("expired" if changed else "delivered")
 
 
+@pytest.mark.parametrize("changed", [False, True])
+def test_a_message_an_earlier_build_received_is_acknowledged_without_a_second_copy(people, monkeypatch, changed):
+    from mobe.core.app.application.messaging.direct_users import peer
+    from tests.daemon.conversations.user_target.user_target_support import operator_send
+
+    class Earlier(peer.Route):
+        seat_pin = peer.Route.pin
+
+    first, second = people
+    route, = second._test_routes
+    attempts = []
+    session = first._direct_messages.session
+    query = session.query
+
+    def receipt_lost(key, frame, **options):
+        assert query(key, frame, **options)
+        return []
+
+    def watched(key, frame, **options):
+        attempts.append(query(key, frame, **options))
+        return attempts[-1]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(second, "_test_routes", (Earlier(route.org, route.view, route.local, route.peer),))
+        sent = operator_send(first, BOB, "received-before-the-upgrade", sender=ALICE)
+        patch.setattr(session, "query", receipt_lost)
+        _retry(first)
+    earlier, = second._inbox.pending_messages(BOB)
+    assert earlier.idempotency_key.startswith(f"dm:{second._test_routes[0].pin}:")
+    queued, = first._inbox.outbox_items()
+    assert queued.message.reply_device == first._test_routes[0].seat_pin
+    monkeypatch.setattr(session, "query", watched)
+
+    if changed:
+        _roster(people, **LATER)
+    _retry(first)
+
+    assert [row.message_id for row in second._inbox.pending_messages(BOB)] == [sent["messageId"]]
+    assert [bool(answer) for answer in attempts] == [not changed]
+    assert bool(first._inbox.outbox_items()) == changed
+
+
+def test_a_new_message_refused_for_another_reason_is_tried_under_one_binding(people, monkeypatch):
+    from types import SimpleNamespace
+    from tests.daemon.conversations.user_target.user_target_support import operator_send
+
+    first, second = people
+    tried = []
+
+    def full(message):
+        tried.append(message.idempotency_key)
+        return SimpleNamespace(acknowledged=False, code="DELIVERY_REJECTED")
+
+    monkeypatch.setattr(second._direct_messages, "_receive", full)
+    operator_send(first, BOB, "inbox-full", sender=ALICE)
+    _retry(first)
+
+    assert tried and all(key.startswith(f"dm:{second._test_routes[0].seat_pin}:") for key in tried)
+    assert not second._inbox.pending_messages(BOB)
+    assert first._inbox.outbox_items()
+
+
 def test_a_peer_on_an_earlier_build_exchanges_messages_both_ways(people):
     from mobe.core.app.application.messaging.direct_users import peer
     from tests.daemon.conversations.user_target.user_target_support import operator_send

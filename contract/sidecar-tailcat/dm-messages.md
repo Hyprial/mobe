@@ -26,10 +26,11 @@ A changed binding cannot redirect queued content. Replaying an operation
 with different content or conversation is refused.
 
 Rows stored by earlier builds carry a binding that includes both revisions.
-It is still accepted while those revisions are current. After a change such a
-row is not delivered and ends as `expired`. The binding is local to each end
-and never crosses the connection, so builds with either form exchange
-messages. The initiator
+It is still accepted while those revisions are current, also when a retry
+asks for the receipt of a message that an earlier build already stored.
+After a change such a row is not delivered and ends as `expired`. The binding
+is local to each end and never crosses the connection, so builds with either
+form exchange messages. The initiator
 and recipient each keep their own private conversation document. The two
 ends derive the same default conversation from the UID pair. Their local
 record IDs can differ.

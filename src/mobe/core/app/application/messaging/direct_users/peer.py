@@ -388,6 +388,8 @@ class DirectMessages:
                 return
             prefix = "agent-dm" if message.agent_direct else "dm"
             result = self._receive(replace(message, idempotency_key=f"{prefix}:{route.seat_pin}:{digest}"))
+            if result.code == "DELIVERY_REJECTED" and self.app._inbox.has_received(message.message_id):
+                result = self._receive(replace(message, idempotency_key=f"{prefix}:{route.pin}:{digest}"))
             if result.acknowledged and self._current(route):
                 yield self._key(self.app.node_id), self._seal(route, "receipt", binding, b"")
         except (ValueError, TypeError, KeyError, RuntimeError, OSError, DaemonRequestError):
