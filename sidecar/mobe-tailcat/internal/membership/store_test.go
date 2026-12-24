@@ -991,6 +991,10 @@ func TestExistingMemberWithdrawalOrdering(t *testing.T) {
 			if changed {
 				t.Fatal("withdrawal changed active root membership")
 			}
+			invoke(t, m, "member-revoke", RevokeParams{"revoke", "tn", []string{b.DeviceID}, initialRevision, true, "test"})
+			if got := sendControlRedeem(t, m, b, peer, issue("after-revoke", "tn")); got.Code != "MEMBER_CONFLICT" {
+				t.Fatalf("removed device with an existing-member invitation: %+v", got)
+			}
 		})
 	}
 }

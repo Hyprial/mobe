@@ -131,6 +131,22 @@ def test_a_removed_person_covers_a_row_that_is_not_in_the_content(network):
     assert removed["c"]["spaces"] == []
 
 
+@pytest.mark.parametrize("recorded", [True, False])
+def test_a_removal_outside_the_content_that_was_not_handed_over_is_not_forgotten(network, recorded):
+    network.pass_with(device("b"), device("c"))
+    if not recorded:
+        stored = json.loads(network.record.read_text())
+        del stored[ROOT]["c"]
+        network.record.write_text(json.dumps(stored))
+    network.sidecar.failure = "MEMBERSHIP_STORE_INVALID"
+    assert network.pass_with(device("b", seat="none")) == {}
+    removed = network.pass_with(device("b"))
+    assert {name: numbers(row) for name, row in removed.items()} == dict.fromkeys("bc", (MEMBER_REMOVED, 1, 2))
+    assert removed["c"]["spaces"] == []
+    assert json.loads(network.record.read_text())[ROOT]["c"] == ["i-1" if recorded else "", 1, MEMBER_REMOVED]
+    assert network.pass_with(device("b"), device("c")) == {}
+
+
 def test_an_account_that_still_has_a_seat_does_not_lose_its_other_devices(network):
     network.pass_with(device("b"), device("c"))
     assert set(network.pass_with(device("b", seat="none"), device("c"))) == {"b"}
@@ -179,6 +195,16 @@ def test_an_unread_root_directory_postpones_an_admission(network):
     network.pass_with(gone("b"))
     assert network.pass_with(device("b", None, invite="i-2", spaces=()), read=()) == {}
     assert numbers(network.pass_with(device("b", invite="i-2"))["b"]) == (ACTIVE, 2, 3)
+
+
+def test_an_admission_that_was_not_handed_over_waits_for_the_root_directory(network):
+    network.pass_with(device("b"))
+    network.pass_with(gone("b"))
+    network.sidecar.failure = "MEMBERSHIP_STORE_INVALID"
+    assert network.pass_with(device("b", invite="i-2")) == {}
+    assert network.pass_with(device("b", None, invite="i-2", spaces=()), read=()) == {}
+    row = network.pass_with(device("b", invite="i-2"))["b"]
+    assert (numbers(row), row["uid"], row["spaces"]) == ((ACTIVE, 2, 3), "u.bob", [ROOT])
 
 
 def test_a_first_row_waits_for_the_root_directory(network):

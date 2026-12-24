@@ -25,9 +25,12 @@
 # - One device ID has one invitation as long as its device table exists: the sidecar
 #   admits no device that the table holds, removed or not, and never puts back a backup.
 #   So the record needs no list of earlier invitations.
-# - A device without a row is not made active while the root directory is unread.
+# - A device without a row, or with a removed one, is not made active while the root
+#   directory is unread, also when an earlier pass decided it: its spaces are unknown.
 # - All rows of an account become member-removed only when the root directory shows in
-#   this reading that the account has no seat, never because of an earlier row.
+#   this reading that the account has no seat, never because of an earlier row. This is
+#   recorded for each of them. A recorded removal also counts for a row whose device is
+#   no longer in the content; a recorded admission does not.
 # - A row made with an earlier signing key is made again. All of them go in one
 #   request, because the sidecar drops the ones that are missing. Known limit: a
 #   list above one request (1 MiB, about 800 to 1200 rows) cannot change its key.
@@ -111,7 +114,8 @@ def plan(
             used = device.admission or ("" if known or old else None)
         admit = wanted == _ACTIVE and device.admission not in (None, used)
         state = wanted if admit else max(wanted, signed_roster.STATES[rank], key=_RANK)
-        if state == _ACTIVE and (admit or old is None) and device.row.org not in content.read:
+        unsettled = admit or old is None or old["state"] != _ACTIVE
+        if state == _ACTIVE and unsettled and device.row.org not in content.read:
             waiting.append(name)
             continue
         if admit:
@@ -125,10 +129,12 @@ def plan(
     changed = []
     for name, row in sorted(after.items()):
         old = rows.get(name)
-        if row["uid"] in gone and row["state"] != _MEMBER_REMOVED:
-            row = row | {"state": _MEMBER_REMOVED, "spaces": []}
-            if name in record:
-                record[name] = [*record[name][:2], _MEMBER_REMOVED]
+        used, join, state = record.get(name) or ["", row["join"], row["state"]]
+        if row["uid"] in gone:
+            join, state = max(join, row["join"]), _MEMBER_REMOVED
+            record[name] = [used, join, state]
+        if state != _ACTIVE and (join, _RANK(state)) > (row["join"], _RANK(row["state"])):
+            row = row | {"join": join, "state": state, "spaces": []}
         row = row | {"signer": signer}
         if old is not None and all(row[field] == old[field] for field in row):
             continue
