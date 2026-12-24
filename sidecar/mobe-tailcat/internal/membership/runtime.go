@@ -12,13 +12,11 @@
 package membership
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"slices"
 	"sort"
@@ -40,29 +38,6 @@ func response(r Request, data json.RawMessage, err error) Response {
 		out.Message = "Membership operation failed."
 	}
 	return out
-}
-
-func readControlFrame(reader io.Reader) ([]byte, int, error) {
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 4096), MaxFrame+1)
-	received := 0
-	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
-		received = len(data)
-		if index := bytes.IndexByte(data, '\n'); index >= 0 {
-			return index + 1, data[:index], nil
-		}
-		if atEOF {
-			return 0, nil, io.ErrUnexpectedEOF
-		}
-		return 0, nil, nil
-	})
-	if scanner.Scan() {
-		return scanner.Bytes(), len(scanner.Bytes()), nil
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, received, err
-	}
-	return nil, received, io.EOF
 }
 
 // ServeControl handles exactly one bounded frame. The engine owns the listener

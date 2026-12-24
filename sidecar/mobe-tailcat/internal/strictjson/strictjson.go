@@ -4,14 +4,19 @@
 // Decode refuses repeated keys at every depth, unknown fields and trailing data.
 // Fields refuses missing fields without omitempty and nulls that are not in a
 // pointer; with exact it also refuses names in another case. Exact does both.
+//
+// Frame reads one line of at most limit bytes and returns how much it received, also
+// when the line never ends. Integers refuses a number that is not an integer from 0 to limit.
 package strictjson
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
 	"reflect"
+	"strconv"
 	"strings"
 )
 
@@ -143,4 +148,47 @@ func Fields(data []byte, t reflect.Type, exact bool) error {
 		}
 	}
 	return nil
+}
+
+func Frame(reader io.Reader, limit int) ([]byte, int, error) {
+	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(make([]byte, 4096), limit+1)
+	received := 0
+	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		received = len(data)
+		if index := bytes.IndexByte(data, '\n'); index >= 0 {
+			return index + 1, data[:index], nil
+		}
+		if atEOF {
+			return 0, nil, io.ErrUnexpectedEOF
+		}
+		return 0, nil, nil
+	})
+	if scanner.Scan() {
+		return scanner.Bytes(), len(scanner.Bytes()), nil
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, received, err
+	}
+	return nil, received, io.EOF
+}
+
+func Integers(data []byte, limit uint64) error {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.UseNumber()
+	for {
+		token, err := d.Token()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return errShape
+		}
+		if n, ok := token.(json.Number); ok {
+			value, err := strconv.ParseUint(string(n), 10, 64)
+			if err != nil || value > limit {
+				return errShape
+			}
+		}
+	}
 }

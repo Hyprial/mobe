@@ -7,7 +7,6 @@
 package membership
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -16,7 +15,6 @@ import (
 	"io"
 	"net"
 	"reflect"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -39,6 +37,7 @@ func Decode(data []byte, v any) error {
 	return nil
 }
 
+func readControlFrame(r io.Reader) ([]byte, int, error) { return strictjson.Frame(r, MaxFrame) }
 func requireFields(data []byte, t reflect.Type, exact bool) error {
 	if strictjson.Fields(data, t, exact) != nil {
 		return fail("BAD_REQUEST")
@@ -461,26 +460,6 @@ func validDecisionReceipt(tn *storedTailnet[InvitationRecord], r Receipt) bool {
 		row.State == InviteStateWithdrawn && out == row.withdrawResult(r.TailnetID)
 }
 
-func integerParams(data []byte) error {
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.UseNumber()
-	for {
-		token, err := d.Token()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return fail("BAD_REQUEST")
-		}
-		if n, ok := token.(json.Number); ok {
-			value, err := strconv.ParseUint(string(n), 10, 64)
-			if err != nil || value > MaxNumber {
-				return fail("BAD_REQUEST")
-			}
-		}
-	}
-}
-
 const maxResultBytes = MaxFrame - 1024
 
 func bounded(v any) (json.RawMessage, error) {
@@ -757,8 +736,8 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 	if !remote && envelope["sender"] != nil {
 		return r, fail("BAD_REQUEST")
 	}
-	if err := integerParams(r.Params); err != nil {
-		return r, err
+	if strictjson.Integers(r.Params, MaxNumber) != nil {
+		return r, fail("BAD_REQUEST")
 	}
 	if r.V != version {
 		code := "SIDECAR_PROTOCOL_MISMATCH"
