@@ -1,13 +1,16 @@
 # Decision record (finishing the sync, 2026-12-24):
-# - The address registered while waiting is published only if the directory
-#   that arrived names no mailbox, or one backfill would rebuild as well.
-#   Another authority may be receiving in any other mailbox, so that one stays.
-# - Then the registry gets back the address this device had replaced, if it
-#   names the kept mailbox, and none otherwise; an address registered by another
-#   device since is not touched. Only after that is our own mailbox released, so
-#   nobody is sent to a mailbox that is no longer polled.
-# - Anything unreadable or changed meanwhile leaves the entry waiting; the next
-#   poll finishes it.
+# - While a device waits for its organization, the registry sends applicants to
+#   its mailbox. That mailbox is therefore published when the directory arrives
+#   if the registry still names it, also over one another authority published.
+#   It is published as well when the directory names none, or one that backfill
+#   would rebuild.
+# - Otherwise another device published and registered after this one, and its
+#   mailbox stays. Only the waiting entry is dropped; the worker serves and
+#   releases our mailbox like any other replaced one
+#   (request/invitations/upkeep.py).
+# - The registry is read last, under the policy lock and right before the write.
+#   Anything unreadable or changed meanwhile leaves the entry waiting, and the
+#   next poll finishes it.
 """Introduce an existing replica to an account authority without an OrgFS copy."""
 
 import base64
@@ -25,7 +28,7 @@ from .login import waiting
 from ..binding import await_org_join_bodies
 from ..create.metadata import org_key_for_space_id
 from ..request.address import decode_address_v2, encode_address_v2
-from ..request.invitations.upkeep import may_rebuild, retire_leftovers
+from ..request.invitations.upkeep import may_rebuild, registered_address
 from ..request.policy import (
     RequestPolicyPlan, commit_request_policy_set, planned_mailbox, policy_operation_lock, settle_published_mailbox,
 )
@@ -87,8 +90,8 @@ def supply(app, address, payload):
     ]}
 
 
-def _publish_pending(app, service, pending) -> str | None:
-    """Publish the pending mailbox, or return the id of the one that stays. Hold the policy lock."""
+def _publish_pending(app, service, pending) -> None:
+    """Publish the pending mailbox unless another device published and registered one since. Hold the policy lock."""
 
     from ..service import OrgNetworkError
 
@@ -97,30 +100,15 @@ def _publish_pending(app, service, pending) -> str | None:
     published, readable = planned_mailbox(service._fs, root)
     if not readable:
         raise OrgNetworkError("AUTHORITY_UNREACHABLE", f"the directory of org {org!r} cannot be read now")
-    if published not in (None, ours) and not may_rebuild(
+    replaceable = published in (None, ours) or may_rebuild(
         app, Path(service._home), service._fs, root, root, published[1],
-    ):
-        return published[1]
+    )
     plan = RequestPolicyPlan(org, root, root, "active", None, *(published or (None, None)), "ensure")
+    if registered_address(app, root) != encode_address_v2(pending.address) and not replaceable:
+        return
     if commit_request_policy_set(service, org, None, issuer=ours[0], mailbox_id=ours[1], plan=plan) is None:
         raise OrgNetworkError("AUTHORITY_UNREACHABLE", f"the mailbox of org {org!r} changed; trying again")
     settle_published_mailbox(service, org, root, *ours)
-    return None
-
-
-def _withdraw_pending(app, service, pending, kept: str) -> None:
-    """Stop advertising the pending mailbox, then release it."""
-
-    root, previous = pending.address.org_id, pending.previous_address
-    registry = app.org_request_admission.org_registry_claim()
-    if registry is not None and registry.get_join_address(root, timeout=5) == encode_address_v2(pending.address):
-        try:
-            names_kept = previous is not None and decode_address_v2(previous).mailbox_id == kept
-        except ValueError:
-            names_kept = False
-        registry.set_join_address(root, previous if names_kept else None)
-    with policy_operation_lock(Path(service._home), pending.org):
-        retire_leftovers(service._home, app._request_mailbox_ports, root, kept)
 
 
 def _finish(app, service, pending, target):
@@ -147,9 +135,7 @@ def _finish(app, service, pending, target):
     service._tailnet_port().set_authorities(target, updated.authorities)
     service._publish_into(org)
     with policy_operation_lock(Path(service._home), org):
-        kept = _publish_pending(app, service, pending)
-    if kept is not None:
-        _withdraw_pending(app, service, pending, kept)
+        _publish_pending(app, service, pending)
     waiting(app).pop(root, None)
     app._request_forwarding_reconcile("org-replica")
     app._log("info", "org", "org.authority.synced", orgId=root)

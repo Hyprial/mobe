@@ -53,7 +53,7 @@ it again answers 200. The daemon therefore:
   or a network error says nothing about the credential. A directory, credential or authority
   document that cannot be read now is unknown, and the check waits.
 - replaces in this order: publish the new mailbox in the directory, save the
-  local record, then close the other public mailboxes it holds for the
+  local record, then close the other public mailboxes this device holds for the
   organization and forget their credentials. Until then the old credential stays.
   A public mailbox whose credential the issuer refuses as invalid cannot be
   closed by this device; its credential is dropped and the mailbox stays open at
@@ -62,11 +62,18 @@ it again answers 200. The daemon therefore:
   published one in the meantime, that one stays; switching requests on then
   changes only the switch. The check for missing mailboxes compares with what it
   read when it chose the organization, and decides again if that changed.
-- applies the same rule when a device that registered an address before it had a
-  directory receives one. If the mailbox published there stays, the device puts
-  back the registry address it had replaced when that names this mailbox, clears
-  its own address otherwise, and then closes its own mailbox. An address
-  registered by another device since then is not changed.
+- decides by the registered address when a device that registered one before it
+  had a directory receives the directory. The device publishes its mailbox if the
+  registry still names it, also in place of one another device published, or if
+  the directory names none or one the rule above would open again. Otherwise the
+  published mailbox stays. The registry is read last, right before the write. If
+  the registry or the directory cannot be read, the device keeps waiting.
+- keeps serving its own mailbox after another device replaced it, also after a
+  restart, while it is an authority. It closes that mailbox only when a listing
+  leaves nothing to answer, the registry does not name it, and the directory
+  still names another one. It asks the registry only once the listing is empty,
+  and at most every five minutes. If any of this cannot be read, the mailbox
+  stays open.
 - registers an address only for a mailbox it answers itself, because the address
   carries the key of the answering device.
 - opens missing mailboxes one organization at a time. An organization refused
@@ -74,7 +81,11 @@ it again answers 200. The daemon therefore:
   hours, without delaying the others for that long.
 
 Known limits: comparing the published mailbox and writing a new one are not
-atomic across devices. A mailbox created just before a crash, whose credential
+atomic across devices; neither are reading the registry and writing the
+directory. The directory and the registry can then name mailboxes of different
+devices. Both mailboxes then keep answering. It ends when the device whose
+mailbox the directory names writes its address again, at the latest when its
+daemon next starts. A mailbox created just before a crash, whose credential
 was not saved yet, stays open at the issuer and no device can close it; opening
 another one needs room on the account.
 

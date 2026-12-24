@@ -11,7 +11,9 @@
 #   this device was just made an authority and answers for the account from now
 #   on. The commit still compares the mailbox it started from, so one published
 #   meanwhile by another device stays, and our address is not registered then.
-#   The policy lock covers the replacement, as for every other one.
+#   The policy lock covers the replacement, as for every other one. The device
+#   whose mailbox was replaced serves it until it is empty and no longer
+#   registered (request/invitations/upkeep.py).
 """Use the authenticated creator session to publish this device's v2 mailbox."""
 
 from contextlib import nullcontext
@@ -49,7 +51,6 @@ class WaitingAuthority:
     address: OrgAddressV2
     principal: object
     started_at_ms: int | None = None
-    previous_address: str | None = None
 
 
 def waiting(app):
@@ -110,16 +111,7 @@ def activate_authority(admission, registry, record, principal, replica) -> bool:
                     record_mailbox(service, org, root, issuer, mailbox)
                     pending = waiting(app).get(root)
                     if pending is None or (pending.address, pending.principal) != (address, principal):
-                        ours = {encode_address_v2(address)} | (
-                            {encode_address_v2(pending.address)} if pending is not None else set()
-                        )
-                        pending = WaitingAuthority(
-                            org, address, principal, started_at_ms=int(time.time() * 1000),
-                            previous_address=(
-                                record.join_address if record.join_address not in ours
-                                else getattr(pending, "previous_address", None)
-                            ),
-                        )
+                        pending = WaitingAuthority(org, address, principal, started_at_ms=int(time.time() * 1000))
                     app._org_waiting_authorities = {**waiting(app), root: pending}
                 elif commit_request_policy_set(
                     service, org, None, issuer=issuer, mailbox_id=mailbox, plan=plan,
