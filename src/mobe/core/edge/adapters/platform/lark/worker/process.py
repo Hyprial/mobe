@@ -676,6 +676,11 @@ class LarkWorkerLauncher:
         The readiness handshake runs on the returned handle's own thread, so
         the caller (the daemon dispatcher) is never blocked by a worker that is
         slow to connect or can never reach its gateway.
+
+        stderr joins the drained stdout: a worker that dies before ready (e.g.
+        "cannot obtain Lark tenant token (10014)") used to say why to
+        /dev/null, leaving only "failed before becoming online"
+        (allen-channel, 2026-09-26).
         """
 
         # Validate the secret here, but let the worker read it from its protected
@@ -701,10 +706,6 @@ class LarkWorkerLauncher:
                     [*self.command, gateway.name],
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
-                    # stderr joins the drained stdout: a worker that dies before
-                    # ready (e.g. "cannot obtain Lark tenant token (10014)") used
-                    # to say why to /dev/null, leaving only "failed before
-                    # becoming online" (allen-channel, 2026-09-26).
                     stderr=subprocess.STDOUT,
                     text=True,
                     bufsize=1,
