@@ -126,6 +126,7 @@ jobs:
           test "${#wheels[@]}" = 1
           uv pip install --python "$venv_python" --only-binary :all: "${wheels[0]}"
           "$venv_python" -I -c 'import os; from importlib.metadata import version; from mobe._core import actors; assert actors.ENGINE_ABI_VERSION == 1; assert version("mobe") == os.environ["EXPECTED_VERSION"]'
+          "$venv_python" -I -c 'from mobe.core.edge.adapters.transport.transport.native.loader import load_rust_transport; load_rust_transport()'
           "$venv_python" -I "$source_root/scripts/build/locked_dependencies.py" wheels wheels --source-sha "$SOURCE_SHA"
           "$venv_python" -I "$source_root/scripts/build/locked_dependencies.py" installed
           MOBE_HOME="$RUNNER_TEMP/smoke-home" MOBE_NETWORK_ISOLATED=1 "$bin/mobe" version --json

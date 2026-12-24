@@ -105,6 +105,7 @@ class AgentRegistry(CleanupRecords, _RegistryMainMarkerMixin, DefaultCredentialM
 
         initialize(self._db)
         self._retired_session_refs: dict[str, set[tuple[str, str]]] = {}
+        self._logged_invalid_destroy_plans: set[str] = set()
         from mobe.core.domain.cells.kinds.agent.addressing import id_form_minting
 
         if id_form_minting():

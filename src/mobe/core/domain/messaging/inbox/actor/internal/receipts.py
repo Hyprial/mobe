@@ -25,6 +25,7 @@ class _CompletionReceipts:
         self._states: dict[str, CompletionReceiptState] = {}
         self._generations: dict[str, int] = {}
         self._observed: dict[str, None] = {}
+        self._kept: set[str] = set()
 
     def claim(self, token: str, generation: int) -> CompletionReceiptClaim:
         with self._condition:
@@ -63,6 +64,8 @@ class _CompletionReceipts:
             ):
                 return
             self._states[token] = state
+            if state is CompletionReceiptState.SETTLED:
+                self._kept.discard(token)
             if observed:
                 self._observed[token] = None
             self._condition.notify_all()
@@ -83,6 +86,22 @@ class _CompletionReceipts:
     def can_reassociate(self, token: str) -> bool:
         with self._condition:
             return self._states.get(token) in (CompletionReceiptState.PENDING, CompletionReceiptState.RETRY)
+
+    def keep(self, token: str) -> bool:
+        """Mark a result the actor's mailbox has taken; the mark ends when it settles.
+
+        Only a settled token is ever evicted, so no mark outlives its token.
+        """
+
+        with self._condition:
+            if self._states.get(token) is not CompletionReceiptState.PENDING:
+                return False
+            self._kept.add(token)
+            return True
+
+    def is_kept(self, token: str) -> bool:
+        with self._condition:
+            return token in self._kept
 
     def is_settled(self, token: str) -> bool:
         with self._condition:
@@ -106,6 +125,7 @@ class _PendingDispatch:
     # At most one timestamp per message already owned by this dispatch. A wake
     # must survive the older I/O result that can otherwise reintroduce backoff.
     online_wakes: tuple[tuple[str, int], ...] = ()
+    reassociated: bool = False
 @dataclass(frozen=True, slots=True)
 class _DurableSubmissionReceipt:
     command_digest: str

@@ -255,6 +255,13 @@ class CellCache:
         with self._lock:
             self._connection.execute("DELETE FROM cell_copies WHERE cell_id = ?", (cell_id,))
 
+    def drop_cell(self, cell_id: str) -> None:
+        """A cell leaves with its remembered copies, or neither does."""
+        with self._lock, self._connection:
+            self._connection.execute("BEGIN IMMEDIATE")
+            self._connection.execute("DELETE FROM cells WHERE cell_id = ?", (cell_id,))
+            self.drop_copies(cell_id)
+
     def space_writers(self) -> dict[str, dict[str, str]]:
         """The last verified writer of each authority, per organization space."""
 

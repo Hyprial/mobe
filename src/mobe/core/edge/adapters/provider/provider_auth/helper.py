@@ -22,7 +22,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Callable, Mapping
 
-from mobe.kernel import find_npm_package_root
+from mobe.kernel import find_npm_package_root, node_of_managed_package
 
 HELPER_SCRIPT = Path(__file__).with_name("pi_device_login.mjs")
 
@@ -100,7 +100,7 @@ class DeviceLoginRunner:
         self,
         *,
         pi_command: tuple[str, ...] = ("pi",),
-        node_command: str = "node",
+        node_command: str | None = None,
         timeout_seconds: float = 1500.0,
         environment: Mapping[str, str] | None = None,
     ) -> None:
@@ -128,7 +128,7 @@ class DeviceLoginRunner:
             try:
                 process = subprocess.Popen(
                     [
-                        self._node_command,
+                        self._node_command or node_of_managed_package(root) or "node",
                         str(HELPER_SCRIPT),
                         str(root),
                         provider,

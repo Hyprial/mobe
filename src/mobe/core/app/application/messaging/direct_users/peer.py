@@ -73,10 +73,10 @@ class Route:
 
 def routes_for(
     app: Any, *, required_org: str | None = None, owner_devices: bool = False,
-    space_id: str | None = None,
+    space_id: str | None = None, errors: set[str] | None = None,
 ):
     for org, view, local, members in local_rosters(
-        app, required_org=required_org, owner_devices=owner_devices, space_id=space_id,
+        app, required_org=required_org, owner_devices=owner_devices, space_id=space_id, errors=errors,
     ):
         for row in members:
             if (row["uid"] == local["uid"]) == owner_devices and row["deviceId"] != app.node_id:
@@ -85,7 +85,7 @@ def routes_for(
 
 def local_rosters(
     app: Any, *, required_org: str | None = None, owner_devices: bool = False,
-    space_id: str | None = None,
+    space_id: str | None = None, errors: set[str] | None = None,
 ):
     """Include verified local seats even when there are no remaining peers."""
     uid = app._bound_inbox_uid()
@@ -126,7 +126,7 @@ def local_rosters(
                 deduplicate=True,
             )
         else:
-            view = verified_roster(app, fs, space.space_id, report_outage=False)
+            view = verified_roster(app, fs, space.space_id, report_outage=False, errors=errors)
         if view is None:
             if required_org is not None:
                 _trace_route(app, "unverified_roster")
@@ -407,27 +407,44 @@ class DirectMessages:
             return
 
 
+def _online_devices(app) -> frozenset[str]:
+    """Devices whose daemon announces itself now; empty when presence cannot answer."""
+    try:
+        return frozenset(app._presence.raw_online_actors())
+    except (AttributeError, OSError, RuntimeError):
+        return frozenset()
+
+
 def recipient_pin(app, recipient: str, *, agent: str | None = None, origin: tuple[str, str] | None = None) -> str:
-    fallback = None
+    """Prefer the online device that wrote last, then any online one, then the same order ignoring presence."""
+    online = _online_devices(app) if agent is None else frozenset()
+    ranked: dict[int, str] = {}
     found_recipient = False
+    errors: set[str] = set()
     if getattr(app, "_direct_messages", None) is not None:
-        for route in routes_for(app):
+        for route in routes_for(app, errors=errors):
             if canonical_user_uri(route.peer["uid"]) == recipient:
                 if agent is None:
-                    if origin is None or origin in [(route.peer["deviceId"], pin) for pin in route.message_pins]:
+                    device = route.peer["deviceId"]
+                    wrote_last = origin is None or origin in [(device, pin) for pin in route.message_pins]
+                    rank = (0 if device in online else 2) + (0 if wrote_last else 1)
+                    if rank == 0:
                         return route.seat_pin
-                    if fallback is None:
-                        fallback = route.seat_pin
+                    ranked.setdefault(rank, route.seat_pin)
                     continue
                 found_recipient = True
                 if _published(app, route, agent, incoming=False):
                     return f"agent-dm:{route.seat_pin}"
-    if fallback is not None:
-        return fallback
+    if ranked:
+        return ranked[min(ranked)]
     message = "no verified direct recipient"
     if found_recipient:
         message = "Agent publication is missing or ambiguous in the shared organization"
-    raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, message, {"target": recipient})
+    data = {"target": recipient}
+    if not found_recipient and "ROSTER_ROLLBACK" in errors:
+        message = "the organization roster is being updated; retry shortly"
+        data["reason"] = "roster-updating"
+    raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, message, data)
 
 
 def reply_pin(app, original: InboxMessage) -> str:

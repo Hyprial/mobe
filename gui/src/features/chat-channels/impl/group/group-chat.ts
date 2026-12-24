@@ -12,13 +12,25 @@
  *   mention chips share the same 3-tier name lookup without extra requests.
  */
 import { useEffect, useMemo } from 'react';
-import { ClientError, methodRefusal } from '../../../../client';
+import { ClientError, DomainError, methodRefusal } from '../../../../client';
 import type { UnavailableDetail } from '../../../../components/notifications';
 import type { ConversationMessage } from '../../../../state/gui-view-model';
 import { historyBlockMetadata, type GroupChatReadApi, type GroupHead, type HistoryPage } from '../message-read-api';
 import { applyHistoryPage, EMPTY_HISTORY_PROGRESS, HISTORY_RETRY_NOTICE, historyNeedsRetry, rememberOlderRead, TAIL_HISTORY_QUERY, type HistoryProgress, type HistoryQuery } from '../history-progress';
 import { HistoryQueue, historyErrorCode as errorCodeOf, temporaryHistoryError, type HistoryRefresh } from '../history-queue';
 import { refreshHistory } from '../history-read';
+
+/**
+ * Why the open group cannot be read any more. `removed` is the daemon's own word (#2132): `CONVERSATION_NOT_MEMBER`
+ * with `reason: "removed"`. A group whose copy is missing here gives the other two, and says nothing about removal.
+ */
+export type GroupAccessLoss = 'not-member' | 'not-found' | 'removed';
+
+function wasRemoved(error: unknown): boolean {
+  if (!(error instanceof DomainError)) return false;
+  const data = error.data;
+  return typeof data === 'object' && data !== null && (data as { readonly reason?: unknown }).reason === 'removed';
+}
 
 export interface GroupMemberNameSource {
   readonly memberId: string;
@@ -41,7 +53,7 @@ export interface GroupChatEntry extends HistoryProgress {
   readonly historyStatus: 'loading' | 'ready' | 'error' | 'unread';
   readonly historyError?: string;
   readonly stale?: boolean;
-  readonly membershipStatus?: 'not-member' | 'not-found';
+  readonly membershipStatus?: GroupAccessLoss;
   readonly messages: readonly ConversationMessage[];
   readonly loadingMore?: boolean;
 }
@@ -188,6 +200,7 @@ export class GroupChatController {
   private snapshot: GroupChatSnapshot = EMPTY_GROUP_CHAT_SNAPSHOT;
   private listeners = new Set<() => void>();
   private historyEpoch = 0;
+  private rechecking = false;
   private readonly reads = new HistoryQueue(kind => this.readUpdates(kind));
   private context: GroupContext = { groups: [], targets: [], membersByGroup: {}, entryNamesByGroup: {} };
   private rawEntries = new Map<string, readonly HistoryPage['entries'][number][]>();
@@ -279,9 +292,10 @@ export class GroupChatController {
 
   private rejectMembership(groupId: string, error: unknown): boolean {
     const code = errorCodeOf(error);
-    const membership = code === 'CONVERSATION_NOT_MEMBER' ? 'not-member'
+    const membership = code === 'CONVERSATION_NOT_MEMBER' ? (wasRemoved(error) ? 'removed' : 'not-member')
       : code === 'CONVERSATION_NOT_FOUND' ? 'not-found' : null;
     if (membership === null) return false;
+    this.rechecking = false;
     this.reads.clear();
     this.rawEntries.delete(groupId);
     this.mergeEntryNames(groupId, undefined, true);
@@ -297,6 +311,7 @@ export class GroupChatController {
   }
 
   deselect(): void {
+    this.rechecking = false;
     this.historyEpoch += 1;
     this.reads.clear();
     if (this.snapshot.activeGroupId !== null) this.update({ activeGroupId: null });
@@ -304,6 +319,7 @@ export class GroupChatController {
 
   select(groupId: string): Promise<void> {
     if (!groupId) return Promise.resolve();
+    this.rechecking = false;
     this.reads.clear();
     return this.reads.run(() => this.loadInitial(groupId));
   }
@@ -360,6 +376,17 @@ export class GroupChatController {
     }
   }
 
+  /**
+   * Reads the open group again after its access was lost: it may be back, or the daemon may now know of a removal.
+   * A temporary failure is retried like any other read and leaves the page as it was, because it answers neither.
+   */
+  recheckAccess(): Promise<void> {
+    const groupId = this.snapshot.activeGroupId;
+    if (!groupId || !this.snapshot.entries[groupId]?.membershipStatus) return Promise.resolve();
+    this.rechecking = true;
+    return this.reads.request('retry');
+  }
+
   refresh(reload = false): Promise<void> {
     return this.reads.request(reload ? 'retry' : 'history');
   }
@@ -387,7 +414,7 @@ export class GroupChatController {
   private async readUpdates(kind: HistoryRefresh): Promise<void> {
     const groupId = this.snapshot.activeGroupId;
     const entry = groupId ? this.snapshot.entries[groupId] : undefined;
-    if (!groupId || !entry || (entry.membershipStatus && kind !== 'retry')) return;
+    if (!groupId || !entry || (entry.membershipStatus && kind !== 'retry' && !this.rechecking)) return;
     const epoch = this.historyEpoch;
     const fresh = () => epoch === this.historyEpoch && this.snapshot.activeGroupId === groupId;
     const reset = kind === 'reset' || (kind === 'retry' && !historyNeedsRetry(entry));
@@ -422,6 +449,7 @@ export class GroupChatController {
         return;
       }
       if (temporaryHistoryError(error)) this.reads.retry(retry);
+      if (this.rechecking && entry.membershipStatus) return;
       this.entry(groupId, { historyError: `消息更新失败：${failureText(error)}`, stale: true });
     }
   }
