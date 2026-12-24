@@ -144,31 +144,36 @@ class Issuer:
         return Handler
 
 
-def mailbox_port(home: Path, issuer: Issuer):
+def mailbox_port(home: Path, issuer: Issuer, transport: HttpTransport | None = None):
     return IdentityCredentialService().create_org_request_mailbox(
-        home, transport=HttpTransport(), resolve_principal=lambda: MailboxPrincipal(issuer.url, UID, OWNER, 1),
+        home, transport=transport or HttpTransport(), resolve_principal=lambda: MailboxPrincipal(issuer.url, UID, OWNER, 1),
     )
 
 
-def registry_call(home: Path, issuer: Issuer) -> Callable[[], Any]:
-    port = make_registry_claim_port(home, issuer=issuer.url)
+def registry_call(home: Path, issuer: Issuer, transport: HttpTransport | None = None) -> Callable[[], Any]:
+    port = make_registry_claim_port(home, issuer=issuer.url, transport=transport)
     return lambda: port.list_orgs(timeout=5)
 
 
-def mailbox_call(home: Path, issuer: Issuer) -> Callable[[], Any]:
-    port = mailbox_port(home, issuer)
+def mailbox_call(home: Path, issuer: Issuer, transport: HttpTransport | None = None) -> Callable[[], Any]:
+    port = mailbox_port(home, issuer, transport)
     return lambda: port.create_mailbox(ORG, timeout=5)
 
 
-def mint_call(home: Path, issuer: Issuer, timeout: float = 5) -> Callable[[], Any]:
+def mint_call(
+    home: Path, issuer: Issuer, transport: HttpTransport | None = None, timeout: float = 5,
+) -> Callable[[], Any]:
     return lambda: IdentityCredentialService().mint_org_join_proof(
-        home, issuer=issuer.url, uid=f"u.{UID}", keys=lambda _issuer: {}, transport=HttpTransport(), timeout=timeout,
+        home, issuer=issuer.url, uid=f"u.{UID}", keys=lambda _issuer: {},
+        transport=transport or HttpTransport(), timeout=timeout,
     )
 
 
-def action_call(home: Path, issuer: Issuer, timeout: float = 5) -> Callable[[], Any]:
+def action_call(
+    home: Path, issuer: Issuer, transport: HttpTransport | None = None, timeout: float = 5,
+) -> Callable[[], Any]:
     return lambda: IdentityCredentialService().with_access_token(
-        home, issuer=issuer.url, client_id="mobe", transport=HttpTransport(),
+        home, issuer=issuer.url, client_id="mobe", transport=transport or HttpTransport(),
         action=lambda _post, _get: "done", timeout=timeout,
     )
 

@@ -295,3 +295,27 @@ def test_invalid_proxy_authority_cannot_leak_parser_text(monkeypatch: pytest.Mon
         handler = proxy_handler(_Snapshot("http://[private-invalid]:80"))
         _recording_opener(monkeypatch, handler).open("http://remote.example/")
     assert "private-invalid" not in str(error.value)
+
+
+@pytest.mark.parametrize(("errors", "expected"), [
+    ([ConnectionRefusedError(61, "refused")], True),
+    ([socket.gaierror(8, "name not known")], True),
+    ([TimeoutError("timed out")], False),
+    ([ConnectionResetError(54, "reset")], False),
+    ([ConnectionRefusedError(61, "refused"), ConnectionRefusedError(61, "refused")], True),
+    ([ConnectionResetError(54, "reset"), ConnectionRefusedError(61, "refused")], False),
+    ([ConnectionRefusedError(61, "refused"), ConnectionResetError(54, "reset")], False),
+])
+def test_a_failure_says_whether_any_attempt_connected(errors, expected, monkeypatch: pytest.MonkeyPatch):
+    waiting = list(errors)
+    addresses = [LOOPBACK_V4, LOOPBACK_V4_ALT][: len(errors)]
+    handler = proxy_handler(_Snapshot(None), resolver=lambda _host: addresses)
+
+    def dial(_connection, _req, *, context=None):
+        raise urllib.error.URLError(waiting.pop(0))
+
+    monkeypatch.setattr(handler, "do_open", dial)
+    with pytest.raises(DaemonProxyTransportError) as caught:
+        urllib.request.build_opener(handler).open("http://service.localhost/", timeout=2.0)
+    assert waiting == []
+    assert caught.value.not_connected is expected

@@ -47,7 +47,7 @@ _PROGRAM = textwrap.dedent("""
 
     def refresh_now():
         try:
-            print("REFRESH", action_call(home, issuer, 90)(), flush=True)
+            print("REFRESH", action_call(home, issuer, timeout=90)(), flush=True)
         except Exception as error:
             print("REFRESH", error.code, flush=True)
 
