@@ -40,6 +40,7 @@ class JournalQuery(StrEnum):
     PENDING = "pending"
     RUNTIME_RECEIPTS = "read_runtime_receipts"
     START_FAILURES = "read_start_failures"
+    START_MARK = "start_mark"
     LOAD = "load"
     LOAD_RESERVATION = "load_reservation"
     STATE = "state"
@@ -267,6 +268,7 @@ class SetServiceRegistry:
 class ReserveLifecycle:
     correlation_id: str
     operation: LifecycleOperation
+    refusal: tuple[str, str, int | None] | None = None
 
 
 @dataclass(frozen=True, slots=True)

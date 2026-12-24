@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import time
 from mobe.core.edge.adapters.platform.spec import is_adapter_provider
+from mobe.core.runtime.ports.interface import same_model_choice
 from collections import defaultdict
 from collections.abc import Iterator
 from mobe.core.runtime.harness.capabilities import worker_spec
@@ -94,21 +95,26 @@ class _WorkerSnapshotMixin:
         rows = snapshot.run_states if snapshot is not None else self._cell_run_state_rows()
         return {"runState": rows[actor]} if actor in rows else {}
 
-    def _member_start_failure(self, agent, snapshot, failures):
-        """The refused start to show on the Agent row, and the stored member it belongs to."""
+    def _row_member(self, agent) -> str:
+        """The member whose refused start the Agent row shows: the entry of its cell, else the Agent's own."""
 
         entry = self._harness_entry_member(agent)
-        if entry is not None and entry not in (agent.uri, agent.actor):
-            row = failures.get(self._agent_address(f"{agent.actor}@{entry}", agent.owner))
-            if row is not None:
-                desired = snapshot.desired or self.desired_state.load()
-                stored = next((spec for spec in desired.harnesses
-                               if spec.name == agent.actor and spec.member == entry), None)
-                return row, stored
-        return failures.get(agent.uri), None
+        return agent.actor if entry in (None, agent.uri) else entry
+
+    def _member_start_failure(self, agent, snapshot, failures):
+        """That member's refused start and the stored settings to hold it against; never another member's."""
+
+        member = self._row_member(agent)
+        if member == agent.actor:
+            return failures.get(agent.uri), None
+        desired = snapshot.desired or self.desired_state.load()
+        stored = next((spec for spec in desired.harnesses
+                       if spec.name == agent.actor and spec.member == member), None)
+        return failures.get(self._agent_address(f"{agent.actor}@{member}", agent.owner)), stored
 
     def _startup_failure_field(self, agent):
-        token, refusal = getattr(self, "_refused_starts", {}).get(agent.actor, (None, None))
+        cached = getattr(self, "_refused_starts", {})
+        token, refusal = cached.get((agent.actor, self._row_member(agent)), (None, None)) if cached else (None, None)
         if refusal is not None and token == agent.entity_token:
             return {"startupFailure": dict(refusal)}
         snapshot = self._current_worker_snapshot()
@@ -122,17 +128,14 @@ class _WorkerSnapshotMixin:
             return {}
         operation, error, failed_at = row
         target = operation.target
-        expected = (agent.cwd, agent.preferred_harness or agent.last_harness, agent.model, agent.provider)
-        if stored is not None:
-            expected = (stored.cwd, stored.harness, stored.model, stored.model_provider)
+        cwd, harness = ((agent.cwd, agent.preferred_harness or agent.last_harness) if stored is None
+                        else (stored.cwd, stored.harness))
         if (operation.observed_entity_token != agent.entity_token
-                or (target.harness.cwd, target.harness.harness) != expected[:2]
+                or (target.harness.cwd, target.harness.harness) != (cwd, harness)
                 or snapshot.start_models is None
                 or not snapshot.start_models.matches(self, agent, target.harness)):
             return {}
-        if target.harness.model_binding is None and (
-                (target.harness.model, target.harness.model_provider) != expected[2:]
-        ):
+        if target.harness.model_binding is None and not same_model_choice(target.harness, agent, stored):
             return {}
         code = ipc_errors.HARNESS_START_FAILED
         message = "Harness did not become ready; check its configuration."
@@ -143,7 +146,7 @@ class _WorkerSnapshotMixin:
             message = "mobe does not pass keys or tokens to a terminal."
         elif ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED in error:
             code = ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED
-            message = "The terminal program cannot use the Agent's model provider."
+            message = "The terminal program cannot use the Agent's model vendor."
         elif "configured Pi model is unavailable" in error:
             message = "configured Pi model is unavailable; check the selected model configuration"
         return {"startupFailure": {"operationId": operation.operation_id,

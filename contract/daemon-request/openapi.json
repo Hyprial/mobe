@@ -142048,7 +142048,7 @@
             "required": [],
             "type": "object"
           },
-          "description": "The terminal program cannot use the Agent's model provider."
+          "description": "The terminal program cannot use the Agent's model vendor."
         },
         {
           "code": "TERMINAL_STILL_FINISHING",

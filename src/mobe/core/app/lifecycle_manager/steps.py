@@ -294,6 +294,7 @@ def _spec_payload(spec: LifecycleSpec) -> dict[str, object]:
         **({"retireObservedHarness": True} if spec.retire_observed_harness else {}),
         **({"deferHandover": True} if spec.defer_handover else {}),
         **({"expectedLaunchAttempt": spec.expected_launch_attempt} if spec.expected_launch_attempt is not None else {}),
+        **({"expectedRow": spec.expected_row} if spec.expected_row is not None else {}),
     }
 
 
@@ -389,6 +390,7 @@ def _spec_from_payload(raw: dict[str, object]) -> LifecycleSpec:
         retire_observed_harness=raw.get("retireObservedHarness") is True,
         defer_handover=raw.get("deferHandover") is True,
         expected_launch_attempt=_optional_str(raw.get("expectedLaunchAttempt")),
+        expected_row=_optional_str(raw.get("expectedRow")),
     )
 
 

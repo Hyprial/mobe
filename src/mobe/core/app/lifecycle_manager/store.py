@@ -304,6 +304,33 @@ class _LifecycleStore:
             )
         return True, LifecycleState.RUNNING
 
+    def start_mark(self) -> int:
+        """Where the journal stands now, taken before a start is tried."""
+
+        with self._state_db.read() as db:
+            return int(db.execute("SELECT COALESCE(MAX(rowid), 0) FROM lifecycle_operations").fetchone()[0])
+
+    def record_refusal(self, operation: LifecycleOperation, cause: str, error_code: str, since: int | None) -> bool:
+        """Insert one settled refused start, unless this member has had a newer operation since ``since``."""
+
+        payload = _operation_json(operation)
+        with self._state_db.transaction() as db:
+            if since is not None and db.execute(
+                "SELECT 1 FROM lifecycle_operations WHERE rowid > ? AND json_valid(request_json) = 1 "
+                "AND json_extract(request_json, '$.target.actor') = ? "
+                "AND error_code IS NOT 'START_SUPERSEDED' LIMIT 1",
+                (since, operation.target.actor),
+            ).fetchone() is not None:
+                return False
+            db.execute(
+                "INSERT INTO lifecycle_operations("
+                "operation_id, request_digest, request_json, state, error, "
+                "error_code, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?)",
+                (operation.operation_id, _reservation_digest(payload), payload,
+                 LifecycleState.COMPENSATED.value, cause, error_code, time.time()),
+            )
+        return True
+
     def pending(self) -> tuple[str, ...]:
         """Incomplete lifecycle sagas this journal's manager drives.
 
@@ -630,7 +657,8 @@ class _LifecycleStore:
                 "SELECT request_json, error, updated_at, state FROM ("
                 "SELECT *, ROW_NUMBER() OVER (PARTITION BY "
                 "json_extract(request_json, '$.target.actor') ORDER BY rowid DESC) AS position "
-                "FROM lifecycle_operations WHERE json_valid(request_json) = 1) WHERE position = 1 "
+                "FROM lifecycle_operations WHERE json_valid(request_json) = 1 "
+                "AND error_code IS NOT 'START_SUPERSEDED') WHERE position = 1 "
                 "AND ((state = 'completed' AND json_extract(request_json, '$.kind') = 'deactivate') "
                 "OR (state = 'compensated' AND error_code IN ('HARNESS_START_FAILED', 'HARNESS_BINARY_MISSING', "
                 "'INTERACTIVE_KEY_CONNECTION_UNSUPPORTED', 'INTERACTIVE_PROVIDER_UNSUPPORTED') "

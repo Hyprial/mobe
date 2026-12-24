@@ -75,6 +75,7 @@ __all__ = [
     "require_usable_model_choice",
     "split_effort_args",
     "validate_model_selection",
+    "same_model_choice",
     "with_saved_choice",
     "with_reasoning_effort",
 ]
@@ -393,12 +394,19 @@ def require_usable_model_choice(
         )
 
 
-def with_saved_choice(spec: HarnessLaunchSpec, saved: _SavedChoice) -> HarnessLaunchSpec:
+def with_saved_choice(spec: HarnessLaunchSpec, saved) -> HarnessLaunchSpec:
     """*spec* with the choice saved on the Agent, for the Agent's own member; another member keeps its own."""
 
     if spec.member not in (None, spec.name):
         return spec
     return replace(spec, model=saved.model, model_provider=saved.provider)
+
+
+def same_model_choice(spec: HarnessLaunchSpec, saved, stored: HarnessLaunchSpec | None) -> bool:
+    """Whether *spec* still names the model and vendor kept for its member: *stored*, else those on the Agent."""
+
+    kept = (saved.model, saved.provider) if stored is None else (stored.model, stored.model_provider)
+    return (spec.model, spec.model_provider) == kept
 
 
 def _pi_auth_key(root: Path, provider: str = DEEPSEEK_PROVIDER) -> str | None:

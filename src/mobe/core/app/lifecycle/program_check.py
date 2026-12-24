@@ -3,12 +3,17 @@
 One check, called by `agent.start` and `lifecycle.start` before they write, by every lifecycle ensure (which covers
 resume and the dormant wake) and by the harness port's `start` (other cell members start there, not through
 lifecycle). The install addresses live only in `mobe/error/install_pages.json`; the GUI build reads the same file.
-The text never names a stored path: a stored command that is gone reads like a missing program, and it is never
-replaced by another program here. Nothing retries after an install, so the next step says to start by hand.
+The text never names a stored path. The check and the start share one rule, ``program_to_run``: a stored command that
+is gone is replaced by the program found on PATH, and only a program found nowhere is refused. Nothing retries after
+an install, so the next step says to start by hand.
 
 A start in a terminal is also refused when keys would have to be passed to it or when the program cannot use the
 chosen model vendor. These refusals carry their own codes, and a message start and a restore record them like a
 missing program. Rule and text come from `agent_start/preflight.py`, so a restore says what a start by hand says.
+Such a record is not added when the member has had an operation since ``start_mark``, so an older refusal never covers
+a later start or stop.
+A model choice saved on the Agent only is written into the record of a refused choice, because a failure whose choice
+differs from the saved one counts as outdated and is not shown.
 
 A start a message asked for is refused by `agent.start` before anything is written, so nothing would show on the
 Agent. `record_refused_start` writes a settled failed start, without running any step, for `startupFailure`; one is
@@ -27,12 +32,15 @@ import json
 import os
 import shutil
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import replace
 from importlib.resources import files
+from pathlib import Path
 from uuid import uuid4
 
 from mobe.core.app.lifecycle_manager import LifecycleOperation
 from mobe.core.runtime.ports.interface import with_saved_choice
+from mobe.identity import desired_generation
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 _RECORDED = (ipc_errors.HARNESS_BINARY_MISSING, ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
@@ -41,13 +49,49 @@ _RECORDED = (ipc_errors.HARNESS_BINARY_MISSING, ipc_errors.INTERACTIVE_KEY_CONNE
 INSTALL_PAGES: dict[str, str] = json.loads(files("mobe.error").joinpath("install_pages.json").read_text("utf-8"))
 
 
+EXPECTED_ROW: ContextVar[str | None] = ContextVar("mobe_expected_start_row", default=None)
+
+
+def row_stands(app, generation: str) -> bool:
+    """Whether a stored member with exactly these settings and status is still there."""
+
+    return any(desired_generation(row) == generation for row in app.desired_state.load().harnesses)
+
+
+def program_to_run(harness: str, command: object) -> str | None:
+    """The program a start runs: the stored one while it is there, else the one on PATH, else Claude's variable."""
+
+    stored = command[0] if command else None
+    if stored and Path(stored).exists():
+        return stored
+    found = shutil.which(harness)
+    if found is None and harness == "claude":
+        found = shutil.which(os.environ.get("MOBE_CLAUDE_EXECUTABLE") or harness)
+    return None if found is None else os.path.abspath(found)
+
+
+def with_program(spec):
+    """*spec* as it is handed to the runtime, which runs the stored command without looking again.
+
+    A stored program that is gone is replaced by the one ``program_to_run`` finds. A Claude member without a stored
+    command is pinned too while ``MOBE_CLAUDE_EXECUTABLE`` names nothing, because the launcher reads that first.
+    """
+
+    if spec.harness not in INSTALL_PAGES:
+        return spec
+    if spec.command:
+        if Path(spec.command[0]).exists():
+            return spec
+    else:
+        variable = os.environ.get("MOBE_CLAUDE_EXECUTABLE") if spec.harness == "claude" else None
+        if not variable or shutil.which(variable) is not None:
+            return spec
+    found = program_to_run(spec.harness, None)
+    return spec if found is None else replace(spec, command=(found,))
+
+
 def missing_program(harness: str, command: object) -> str | None:
-    if harness not in INSTALL_PAGES:
-        return None
-    named = command[0] if command else None
-    if named is None and harness == "claude":
-        named = os.environ.get("MOBE_CLAUDE_EXECUTABLE")
-    if shutil.which(named or harness) is not None:
+    if harness not in INSTALL_PAGES or program_to_run(harness, command) is not None:
         return None
     return (
         f"{harness} was not found. Install it first: {INSTALL_PAGES[harness]} . Then start the Agent again yourself. "
@@ -61,7 +105,17 @@ def require_program(harness: str, command: object, running: Callable[[], bool] =
         raise DaemonRequestError(ipc_errors.HARNESS_BINARY_MISSING, text)
 
 
-def record_refused_start(app, row, error: Exception) -> None:
+def start_mark(app) -> int | None:
+    """Taken before a start is tried, so that its refusal is not recorded over anything newer."""
+
+    try:
+        return app._lifecycle_manager.start_mark()
+    except Exception as error:  # noqa: BLE001 - without it the refusal is recorded as before
+        app._log("warn", "daemon", "harness.start.mark_unread", errorType=type(error).__name__)
+        return None
+
+
+def record_refused_start(app, row, error: Exception, since: int | None = None) -> None:
     if getattr(error, "code", None) not in _RECORDED:
         return
     manager, agent = app._lifecycle_manager, app.agents.get(row.name)
@@ -73,7 +127,7 @@ def record_refused_start(app, row, error: Exception) -> None:
         target = replace(app._lifecycle_spec(row), expected_entity_token=agent.entity_token)
         operation = replace(LifecycleOperation.resume(f"start-refused:{uuid4().hex}", target),
                             observed_entity_token=agent.entity_token)
-        manager.record_refusal(operation, f"{error.code}: {error}", error.code)
+        manager.record_refusal(operation, f"{error.code}: {error}", error.code, since)
     except Exception as failure:  # noqa: BLE001 - the refusal itself stands whether or not it can be kept
         app._log("warn", "daemon", "harness.start.refusal_unrecorded", actor=row.name,
                  errorType=type(failure).__name__)
@@ -105,6 +159,7 @@ def _settings_refusal(app, row) -> DaemonRequestError | None:
 
 
 def restorable(app, row) -> bool:
+    since = start_mark(app)
     text = missing_program(row.harness, row.command)
     refusal = (DaemonRequestError(ipc_errors.HARNESS_BINARY_MISSING, text) if text is not None
                else _settings_refusal(app, row))
@@ -112,7 +167,7 @@ def restorable(app, row) -> bool:
         return True
     app._log("warn", "daemon", "harness.restore.start_refused", actor=row.name, harness=row.harness,
              code=refusal.code)
-    record_refused_start(app, row, refusal)
+    record_refused_start(app, row, refusal, since)
     try:
         app.desired_state.mark_harness_failed(row.harness, row.name, row.member)
     except Exception as error:  # noqa: BLE001 - one row's bookkeeping must not stop the other restores

@@ -45,9 +45,10 @@ from .selection import (
     named_member_step,
     own_sign_in_command,
     require_usable_model_choice,
-    with_saved_choice,
+    same_model_choice,
     split_effort_args,
     validate_model_selection,
+    with_saved_choice,
     with_reasoning_effort,
 )
 
@@ -92,8 +93,9 @@ __all__ = [
     "named_member_step",
     "own_sign_in_command",
     "require_usable_model_choice",
-    "with_saved_choice",
+    "same_model_choice",
     "split_effort_args",
+    "with_saved_choice",
     "validate_endpoint",
     "validate_key",
     "validate_model_selection",

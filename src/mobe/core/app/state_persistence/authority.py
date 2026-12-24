@@ -220,6 +220,7 @@ class StatePersistenceAuthority:
             JournalQuery.PENDING: 0,
             JournalQuery.RUNTIME_RECEIPTS: 0,
             JournalQuery.START_FAILURES: 0,
+            JournalQuery.START_MARK: 0,
             JournalQuery.LOAD: 1,
             JournalQuery.LOAD_RESERVATION: 1,
             JournalQuery.STATE: 1,

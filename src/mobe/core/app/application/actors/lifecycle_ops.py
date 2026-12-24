@@ -58,7 +58,7 @@ from mobe.core.app.composition  import (
     HarnessPortClient,
     harness_launch_projection,
 )
-from mobe.core.app.lifecycle.program_check import require_program
+from mobe.core.app.lifecycle.program_check import EXPECTED_ROW, require_program, row_stands
 from mobe.core.app.terminals.members import member_may_run
 from mobe.core.app.lifecycle.atomic_lifecycle_ports  import (
     AtomicLifecycleDomainPort,
@@ -270,6 +270,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             router,
             event_sink=self._lifecycle_thread_event,
             live_resource=self._harness_resource_is_live,
+            row_stands=partial(row_stands, self),
             journal_store=self._state_persistence.settled_journal,
             combined_shared_receipts=True,
             observation_host_id=self.node_id,
@@ -743,6 +744,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             target = replace(
                 self._lifecycle_spec(spec), expected_entity_token=expected_entity_token,
                 retained_stopped=retained_stopped_launch, defer_handover=bool(handover_sources),
+                expected_row=EXPECTED_ROW.get(),
             )
             if expected_entity_token is None:
                 operation = LifecycleOperation.create(operation_id, target)

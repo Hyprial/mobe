@@ -6,7 +6,6 @@ from __future__ import annotations
 import threading
 from dataclasses import replace
 import time
-from uuid import uuid4
 from collections.abc import Callable
 from typing import Any, TYPE_CHECKING
 from mobe.kernel import AdmissionResult
@@ -530,12 +529,14 @@ class _RestoreMixin:
                 if legacy_running is None:
                     return False
                 if not legacy_running:
-                    wake_id = f"resume-wake:{suffix}"
-                    if new_message and self._wake_missed_program(wake_id):
-                        wake_id = f"{wake_id}:{uuid4().hex}"
+                    wake_id, attempt = f"resume-wake:{suffix}", 1
+                    while new_message and self._wake_missed_program(wake_id):
+                        attempt += 1
+                        wake_id = f"resume-wake:{suffix}:{attempt}"
                     wake = LifecycleOperation.resume(
                         wake_id,
-                        replace(self._lifecycle_spec(spec), expected_entity_token=agent.entity_token),
+                        replace(self._lifecycle_spec(spec), expected_entity_token=agent.entity_token,
+                                expected_row=desired_generation(spec)),
                     )
                     self._run_lifecycle_operation(replace(wake, observed_entity_token=agent.entity_token))
             elif self._harnesses is not None:

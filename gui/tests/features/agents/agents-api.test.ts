@@ -915,7 +915,7 @@ it.each([
   ['HARNESS_BINARY_MISSING', '没找到 pi，请先安装'],
   ['A_CODE_FROM_A_NEWER_DAEMON', '启动失败。在 Agent 页面打开「启用」开关'],
   ['INTERACTIVE_KEY_CONNECTION_UNSUPPORTED', '带有服务秘钥的，还要先撤掉'],
-  ['INTERACTIVE_PROVIDER_UNSUPPORTED', '用不了指定的模型供应商'],
+  ['INTERACTIVE_PROVIDER_UNSUPPORTED', '用不了指定的模型供应商，启动未完成。在 Agent 页面打开'],
 ])('reads the startup failure code %s', async (code, words) => {
   const { port } = portWith([{ ...AGENTS_LIST_ROW_NO_RUNSTATE[0],
     preferredHarness: 'pi',
@@ -951,7 +951,19 @@ it.each([
   [{ harness: 'codex', name: 'worker', member: 'review' }, 'mobe agent start codex --name worker --member review，'],
   [{ harness: 'pi', name: "老王's bot" }, "mobe agent start pi --name '老王'\\''s bot'，"],
   [{}, 'mobe agent start 程序 --name 名字，'],
+  [{ harness: 'pi', name: 'worker', cwd: '/work/my team' }, "mobe agent start pi --name worker --cwd '/work/my team'，"],
 ])('writes the command for a start by hand from %o', (target, command) => {
   const failure = new AgentRequestError('INTERACTIVE_KEY_CONNECTION_UNSUPPORTED', 'refused', 'dispatched');
   expect(startFailureMessage(failure, target).text).toContain(command);
+});
+
+it.each([
+  ['claude', ['请给这个成员选一个 Magpie 模型'], ['agy', 'mobe agent start']],
+  ['agy', ['mobe agent start agy --name worker，不要带 --provider'], ['Magpie']],
+  ['codex', ['请给这个成员换一个模型'], ['agy', 'Magpie', 'mobe agent start']],
+])('tells a %s member only what fits its program when the model provider is refused', (harness, said, unsaid) => {
+  const failure = new AgentRequestError('INTERACTIVE_PROVIDER_UNSUPPORTED', 'refused', 'dispatched');
+  const { text } = startFailureMessage(failure, { harness, name: 'worker' });
+  for (const words of said) expect(text).toContain(words);
+  for (const words of unsaid) expect(text).not.toContain(words);
 });

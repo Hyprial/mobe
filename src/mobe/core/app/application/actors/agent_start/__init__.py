@@ -64,7 +64,6 @@ from functools import partial
 
 from dataclasses import replace
 import os
-import shutil
 import sys
 import time
 from pathlib import Path
@@ -81,7 +80,7 @@ from mobe.core.edge.api.ipc.params import (
     _required_string,
 )
 from .preflight import check_member
-from mobe.core.app.lifecycle.program_check import require_program
+from mobe.core.app.lifecycle.program_check import program_to_run, require_program
 from mobe.core.app.terminals.members import member_may_run
 
 from .orchestrator import member_start_gate, start_member
@@ -209,13 +208,9 @@ class _AgentStartMixin:
         prior = next((item for item in members if item.harness == harness), None)
         pinned_binary: str | None = None
         stored = prior.command if prior is not None else None
-        if stored and not Path(stored[0]).exists():
-            stored = None
         require_program(harness, stored, partial(member_may_run, self, selected))
-        if harness in {"claude", "pi", "codex", "agy"} and not stored:
-            pinned_binary = shutil.which(harness)
-            if pinned_binary is None and harness == "claude":
-                pinned_binary = shutil.which(os.environ.get("MOBE_CLAUDE_EXECUTABLE") or harness)
+        if harness in {"claude", "pi", "codex", "agy"} and not (stored and Path(stored[0]).exists()):
+            pinned_binary = program_to_run(harness, None)
         if prior is not None:
             cwd = prior.cwd
             command = list(prior.command) if prior.command else None
