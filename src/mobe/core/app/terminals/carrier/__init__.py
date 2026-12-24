@@ -10,7 +10,6 @@
 import hashlib
 import hmac
 import json
-import os
 import stat
 import threading
 import time
@@ -30,7 +29,7 @@ from mobe.kernel import (
     probe_process,
     process_birth_identity,
     process_parent_pid,
-    secure_private_directory,
+    secure_private_directory, posix_metadata_enforced,
 )
 
 
@@ -120,7 +119,7 @@ class MemberCarrierRelay:
         secure_private_directory(self.path.parent, create=not self.path.parent.exists())
         self._lock.acquire(0)
         try:
-            expected = stat.S_ISREG if os.name == "nt" else stat.S_ISSOCK
+            expected = stat.S_ISSOCK if posix_metadata_enforced() else stat.S_ISREG
             if self.path.is_symlink() or (
                 self.path.exists() and not expected(self.path.lstat().st_mode)
             ):
