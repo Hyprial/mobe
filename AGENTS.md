@@ -71,6 +71,13 @@ mock 数据只来自契约例子与 `gui/contract-mock`。例外清单只减不�
 新增或迁移组件遵循 [前端组件规范](docs/guides/frontend-components.md)，交接按
 [UI 交接模板](gui/docs/ui-change-handoff-template.zh-CN.md)。
 
+## 对话正文只有一份
+
+每个对话（含私聊）只有一份大家共同读写的记录。发消息就是写进本机这份记录，由同步带到其他设备。
+不得给对话新增逐条投递、替发送方选设备或另存正文副本的写法；旧投递路径只减不增，由 `gate` 的
+`scripts/ci/check_conversation_writes.py` 检查，做法见[群成员对等副本设计](docs/design/group-equal-replicas-2026-12-21.md)。
+检查失败时按提示改写法；确实需要例外，先在议题里说明，不要直接改账本。
+
 ## 提交与 PR
 
 - 设计先行、PR 正文的各项声明（`Submitted-by:` 首行、`Issue:` 与 `Part-of:`/`Closes:`、`Design-PR:`、
