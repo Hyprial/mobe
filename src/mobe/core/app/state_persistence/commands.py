@@ -184,6 +184,12 @@ class ShelveTerminalLaunch:
 
 
 @dataclass(frozen=True, slots=True)
+class PutBackStoppedHarness:
+    correlation_id: str
+    spec: HarnessLaunchSpec
+
+
+@dataclass(frozen=True, slots=True)
 class UpsertHarness:
     correlation_id: str
     spec: HarnessLaunchSpec
@@ -361,6 +367,7 @@ StateCommand = (
     | FailHarnessRemoval
     | MarkHarnessFailed
     | ShelveTerminalLaunch
+    | PutBackStoppedHarness
     | UpsertHarness
     | RemoveHarness
     | ExpireInterruptedReceipts

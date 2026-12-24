@@ -1,6 +1,5 @@
 """Compose the private terminal host with the daemon's durable member launch rows."""
 
-from dataclasses import replace
 from hashlib import sha256
 import json
 from threading import Lock
@@ -83,13 +82,8 @@ def shelve_member_launch(app, row, token, *, launch_binding=None):
 
 
 def put_back_stopped_launch(app, spec):
-    """Write back a launch row that a stop took away, as stopped; False when it was not taken."""
-    key = (spec.harness, spec.name, spec.member or spec.name)
-    if any((r.harness, r.name, r.member or r.name) == key for r in app.desired_state.load().harnesses):
-        return False
-    kept = replace(spec, status="stopped") if spec.status == "running" else spec
-    app.desired_state.upsert_harness(kept, require_absent=True)
-    return True
+    """Write back a launch row that a stop took away, as stopped; False when it was not written."""
+    return app.desired_state.put_back_stopped_harness(spec)
 
 
 def restore_member(app, state, row):

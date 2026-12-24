@@ -52,6 +52,7 @@ from .commands import (
     InterruptRunningLifecycle,
     JournalQuery,
     MarkHarnessFailed,
+    PutBackStoppedHarness,
     ShelveTerminalLaunch,
     MarkLifecycleEffectDispatched,
     MarkLifecycleReceiptRetired,
@@ -324,6 +325,9 @@ class _Generation:
             elif isinstance(command, ShelveTerminalLaunch):
                 result = self.desired.shelve_terminal_launch(command.spec, command.resource_token)
                 self.projection.publish(self.desired.published_state())
+            elif isinstance(command, PutBackStoppedHarness):
+                result = self.desired.put_back_stopped_harness(command.spec)
+                self.projection.publish(self.desired.published_state())
             elif isinstance(command, UpsertHarness):
                 if command.require_absent:
                     result = self.desired.upsert_harness(command.spec, require_absent=True)
@@ -465,7 +469,7 @@ class _Generation:
                                     CompleteHarnessLifecycle,
                                     RecordHarnessLifecycleFailure,
                                     RollbackHarnessLifecycle, FailHarnessRemoval,
-                                    MarkHarnessFailed, ShelveTerminalLaunch, UpsertHarness, RemoveHarness,
+                                    MarkHarnessFailed, ShelveTerminalLaunch, PutBackStoppedHarness, UpsertHarness, RemoveHarness,
                                     ExpireInterruptedReceipts, RemoveAdapterRegistration,
                                     RestoreAdapterRegistration, SetAdapterIntent, SyncHarnessSessionRefs,
                                     SetMailboxRole, UpdateZenohEndpoints,
@@ -666,6 +670,11 @@ class _DesiredPort(ServiceDesiredPortMixin):
     def shelve_terminal_launch(self, spec: HarnessLaunchSpec, resource_token: str) -> bool:
         return self._owner._call(ShelveTerminalLaunch(
             f"state-terminal-ended-{uuid4().hex}", _snapshot_payload(spec), resource_token,
+        ))
+
+    def put_back_stopped_harness(self, spec: HarnessLaunchSpec) -> bool:
+        return self._owner._call(PutBackStoppedHarness(
+            f"state-harness-put-back-{uuid4().hex}", _snapshot_payload(spec),
         ))
 
     def upsert_harness(self, spec: HarnessLaunchSpec, *, require_absent: bool = False) -> DesiredState:

@@ -10,9 +10,16 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import replace
 
-from mobe.kernel import DesiredStateError, HarnessLaunchSpec
+from mobe.kernel import DesiredStateError, HarnessLaunchSpec, MemberLaunchKey
 from mobe.core.runtime.ports import AdapterSpec, DEFAULT_ADAPTER_PROVIDER
-from mobe.core.runtime.agent.desired_state.documents import DesiredState, ZenohEndpoints
+from mobe.core.runtime.agent.desired_state.documents import (
+    DesiredState,
+    ZenohEndpoints,
+    _resource_map,
+    _with_external_resource,
+    check_harness_member_owner,
+    harness_receipt_in_flight,
+)
 
 
 class _DesiredStateRegistrationsMixin:
@@ -115,6 +122,43 @@ class _DesiredStateRegistrationsMixin:
             updated = replace(state, harnesses=tuple(harnesses))
             self.save(updated)
             return updated
+
+    def put_back_stopped_harness(self, spec: HarnessLaunchSpec) -> bool:
+        """Write back, as stopped, the launch row a finished stop took away.
+
+        False, with nothing written, when a row is there (the stop never took
+        it) or when a removal or launch of the member is still in progress and
+        owns its resource.
+        """
+
+        key = MemberLaunchKey(spec.member or spec.name, spec.harness)
+        resource_key = f"harness:{key.harness}:{key.member}"
+        with self._lock:
+            state = self.load()
+            check_harness_member_owner(state, key, spec.name)
+            if any(
+                MemberLaunchKey(item.member or item.name, item.harness) == key
+                for item in state.harnesses
+            ):
+                return False
+            resource = _resource_map(state).get(("harness", resource_key))
+            if resource is not None and harness_receipt_in_flight(state, resource):
+                return False
+            kept = replace(spec, status="stopped") if spec.status == "running" else spec
+            rows = sorted(
+                (*state.harnesses, kept),
+                key=lambda item: (item.harness, item.name, item.member or item.name),
+            )
+            self.save(
+                _with_external_resource(
+                    replace(state, harnesses=tuple(rows)),
+                    "harness",
+                    resource_key,
+                    True,
+                    kept.to_json(),
+                )
+            )
+            return True
 
     def set_mailbox_role(self, enabled: bool) -> DesiredState:
         with self._lock:
