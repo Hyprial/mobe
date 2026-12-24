@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 
 import pytest
 
@@ -267,6 +268,30 @@ def test_a_member_that_still_starts_by_itself_is_stopped_when_it_is_removed(wait
     assert [(intent.action, intent.spec) for intent in effects.intents] == (
         [(MemberEffectAction.STOP, None)] if waits else []
     )
+
+
+def test_a_member_whose_wait_ended_badly_is_held_without_a_stop() -> None:
+    aid = _agent_id()
+    facts = DictLocalMemberFacts({(aid, "w1"): _facts(aid, "w1")})
+    effects = _RecordingEffects()
+    coordinator = CellReconcileCoordinator(facts_port=facts, effects_port=effects)
+    cell = _agent_cell(aid, revision=1, cell_members={"w1": {"kind": "claude"}})
+    coordinator.reconcile_cell(cell)
+    ensure = effects.intents.pop()
+    coordinator.complete_effect(
+        MemberEffectCompletion(
+            fence=ensure.fence, attempt_id=ensure.attempt_id, action=MemberEffectAction.ENSURE,
+            succeeded=False, error_detail="waits for a download", start_waits=True,
+        )
+    )
+
+    facts._facts[(aid, "w1")] = replace(_facts(aid, "w1"), held=True)
+    snapshot = coordinator.reconcile_cell(cell, recheck=("w1",))
+
+    assert effects.intents == []
+    assert [(member.phase, member.last_error) for member in snapshot.members] == [
+        (ReconcileMemberPhase.FAILED, "member-held")
+    ]
 
 
 def test_retiring_drains_in_flight_work_and_stops_members_before_retired() -> None:

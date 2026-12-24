@@ -140,7 +140,8 @@ async def choose_sdk_cache(
     with the network was tried, because a file can be damaged at its full size.
     A shared cache that a check found damaged is replaced, not used again.
 
-    uv may lock the shared cache during a download, so it is not checked then.
+    uv may lock the shared cache during a download, so it is not checked then,
+    and a check that a download overtook without a result waits for it as well.
     A start ends with the refusal of ``download`` only if a check confirmed that
     the shared cache, which the download fills, lacks a sound SDK. A check
     without a result and a copy that was skipped confirm nothing: the start goes
@@ -171,7 +172,7 @@ async def choose_sdk_cache(
         if code == 0:
             source, command = name, candidate
             break
-        lacking = name == "shared" and code is not None
+        lacking = name == "shared" and (code is not None or download is not None and download.running)
         if lacking and code == _DAMAGED:
             command = _in_shared_cache(first, damaged=Path(shared[at]))
     await settled(group)

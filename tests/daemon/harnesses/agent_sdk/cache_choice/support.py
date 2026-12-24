@@ -66,7 +66,7 @@ class Index:
 
     While ``hold`` is set, a wheel download sends its first half and then
     waits, which is what a slow network looks like to uv. While ``gone`` is
-    set, the wheel cannot be downloaded.
+    set, the wheel cannot be downloaded; with ``hold`` the refusal waits too.
     """
 
     def __init__(self, wheel: Path) -> None:
@@ -94,6 +94,8 @@ class Index:
                 elif self.path == f"/files/{WHEEL}" and not index.gone.is_set():
                     slow = index.hold.is_set()
                 else:
+                    if index.hold.is_set() and self.path == f"/files/{WHEEL}":
+                        index.released.wait(30)
                     self.send_error(404)
                     return
                 self.send_response(200)

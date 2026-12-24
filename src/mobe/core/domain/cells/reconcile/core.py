@@ -77,6 +77,7 @@ from .effects import (
 )
 from .planner import (
     MISSING_FACTS_PREFIX,
+    REASON_MEMBER_HELD,
     REASON_NO_ENTRY,
     REASON_REVISION_CONFLICT,
     CellReconcileState,
@@ -171,6 +172,7 @@ class _MemberSlot:
                 self.pending_intent.fence.revision if self.pending_intent else None
             ),
             stop_failed=self.stop_failed,
+            start_waits=self.start_waits,
             active_base_digest=(
                 self.effective_spec.base_digest
                 if self.effective_spec is not None and self.active_digest is not None
@@ -324,6 +326,8 @@ class _CellReconcileCore:
                 slot.pending_restart_spec = None
                 slot.removing = False
                 slot.last_error = reason
+                if reason == REASON_MEMBER_HELD:
+                    slot.start_waits = False
                 if (
                     slot.in_flight_work_id is not None
                     or self._member_active_or_pending(slot)

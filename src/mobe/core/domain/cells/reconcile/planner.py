@@ -122,6 +122,7 @@ class MemberRuntimeRecord:
     pending_revision: int | None = None
     stop_failed: bool = False
     active_base_digest: str | None = None
+    start_waits: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -415,6 +416,7 @@ def _declared_member_names(cell: Cell) -> frozenset[str]:
 def _needs_stop(record: MemberRuntimeRecord) -> bool:
     return (
         record.running
+        or record.start_waits
         or record.stop_failed
         or record.in_flight_work_id is not None
         or record.phase

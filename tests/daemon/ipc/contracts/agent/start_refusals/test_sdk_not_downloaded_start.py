@@ -48,7 +48,7 @@ def test_a_start_that_waits_for_the_download_is_accepted_and_says_so(
     pending = SdkDownloadPending(SimpleNamespace(running=True, failure=None))
     response, launches = _start(app, lifecycle_host, tmp_path, pending)
     assert "error" not in response, response
-    assert response["result"]["readiness"] == "unconfirmed"
+    assert response["result"]["running"] is False
     assert str(pending) in response["result"]["warnings"]
     assert _listed(app)["message"] == str(pending)
     assert launches == 1

@@ -1,3 +1,4 @@
+# mobe-unbounded-wait-allow: wait - asyncio.wait_for bounds the wait for the uv process
 """Download the Claude SDK once per daemon, outside the start limit (#2237).
 
 A start that finds no cached SDK does not download it. It hands the download to

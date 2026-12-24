@@ -25,7 +25,7 @@ from mobe.kernel import HarnessLaunchSpec
 from tests.daemon.harnesses.agent_sdk.cache_choice.support import ExitedCheck, Index, Log, Rig, SlowToStop, write_wheel
 from tests.support.actor_hosts import module_actor_host_registry
 
-_LIMIT = 6.0
+_LIMIT = 8.0
 
 posix = pytest.mark.skipif(os.name == "nt", reason="the stand-in uv is a POSIX script")
 
@@ -41,7 +41,8 @@ def rig(tmp_path: Path):
 
 @pytest.fixture
 def daemon(rig: Rig, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(launcher_module, "START_TIMEOUT_SECONDS_DEFAULT", _LIMIT)
+    monkeypatch.setattr(launcher_module, "START_TIMEOUT_SECONDS_DEFAULT", _LIMIT - 2)
+    monkeypatch.setitem(sdk_cache.CHECK_SECONDS, "shared", 3.0)
     monkeypatch.setattr(
         agent_sdk, "create_claude_sdk_client",
         lambda spec, **options: rig.client(
@@ -153,9 +154,11 @@ def test_two_agents_wait_for_one_download_that_outlasts_the_limit(
 def test_a_failed_download_is_said_once_and_only_a_manual_start_tries_again(
     rig: Rig, daemon: ManagedHarnessRuntime
 ) -> None:
+    rig.index.hold.set()
     rig.index.gone.set()
     for name in ("a1", "a2"):
         assert daemon.start(_spec(rig, name))
+    rig.index.released.set()
     _until(_reconciled(daemon, "a1", "a2", key="state", value="failed"))
     asked = rig.index.downloads
     for _ in range(5):
@@ -472,6 +475,23 @@ async def test_only_a_shared_cache_that_is_known_to_lack_the_sdk_is_filled(
         assert download.commands == [("uv", "run", "--cache-dir", str(tmp_path / target), "--version")]
         assert failed == {offline[name] for name in skipped}
     assert checked == list(codes)
+
+
+@pytest.mark.anyio
+async def test_a_check_that_a_download_overtakes_waits_for_the_download(tmp_path: Path) -> None:
+    download = _Asked()
+
+    async def spawn(argv: tuple[str, ...], **options: object) -> ExitedCheck:
+        if "--cache-dir" not in argv:
+            return ExitedCheck(1)
+        download.running = True
+        raise OSError("no result while uv holds the lock of the cache")
+
+    with pytest.raises(ConnectionError, match="asked for the download"):
+        await sdk_cache.choose_sdk_cache(
+            ("uv", "run", "--cache-dir", str(tmp_path / "uv"), "worker"), spawn=spawn,
+            started=lambda process: None, group=SlowToStop(seconds=0.0), env={}, logger=Log(), download=download,
+        )
 
 
 @pytest.mark.anyio

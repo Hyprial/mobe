@@ -206,7 +206,8 @@ def test_the_cell_follows_an_agent_that_waited_for_the_sdk(
         assert [row.running for row in _rows(app, "foo")] == [True]
         assert len(launcher.launches) == 1
     else:
-        _reconciled_until(app, lambda: _member(app, cell.cell_id).last_error == failure)
+        _reconciled_until(app, lambda: _member(app, cell.cell_id).last_error in (failure, "member-held"))
+        assert [row.error for row in _rows(app, "foo")] == [failure]
         allow, deny = _template_rules()
         _set_rules(app, "foo", allow=allow, deny=[*deny, _EXTRA_DENY])
         assert len(asked) == 1
