@@ -7,9 +7,9 @@
 #   follows (the arrival index, the operation record) cannot turn it into a
 #   failure; the index is then compared with the file at the next use.
 # - The same operation ID with the same content is one write.  The key of an
-#   entry is derived from author and operation, which holds after a crash; the
-#   ``operations`` table adds the case of one ID used in two conversations and
-#   of a mark that was changed again in between.
+#   entry is derived from author and operation, so the entry itself is the
+#   record of its operation, also after a crash.  ``done`` and ``mark`` leave no
+#   such entry; theirs are in the ``operations`` table.
 # - New content is told to watchers only after its arrival is recorded on disk
 #   (``index``).  When recording fails, the next comparison records it and tells
 #   them then.
@@ -376,11 +376,10 @@ class Conversations:
     ) -> Written:
         """Save one new entry under the key of its author and operation."""
 
-        known, content = self._operation(by, name, fields, operation)
-        key = stored.entry_key(stored.OWN, endpoint_key(by), operation)
-        if not known:
-            self._put(name, key, {**fields, "by": by, "at": self._after(last)})
-            self._remember(self._scope(by, operation), content)
+        key = stored.entry_key(stored.OWN, endpoint_key(by), _nonempty(operation, "operation"))
+        if self._index.operation(self._scope(by, operation)) or self._index.locate(key) not in (None, name):
+            raise InvalidContent("the operation ID was used for other content")
+        self._put(name, key, {**fields, "by": by, "at": self._after(last)})
         return Written(key, name)
 
     def _put(self, name: str, key: str, fields: dict[str, Any], *, replace: bool = False) -> None:
@@ -422,11 +421,12 @@ class Conversations:
     def _operation(
         self, by: str, name: str, fields: Mapping[str, Any], operation: str
     ) -> tuple[bool, str]:
-        """Whether this operation is finished; other content under its ID is refused."""
+        """Whether a ``done`` or ``mark`` is finished; other content under its ID is refused."""
 
         scope, content = self._fingerprint(by, name, fields, _nonempty(operation, "operation"))
         earlier = self._index.operation(scope)
-        if earlier is not None and earlier != content:
+        entry = stored.entry_key(stored.OWN, endpoint_key(by), operation)
+        if self._index.locate(entry) is not None or earlier not in (None, content):
             raise InvalidContent("the operation ID was used for other content")
         return earlier is not None, content
 

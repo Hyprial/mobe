@@ -99,6 +99,10 @@ def test_every_write_counts_once_per_operation(device) -> None:
         device.talk.send(ANN, HELPER, "hello", operation="send")
     with pytest.raises(InvalidContent):
         device.talk.edit(ANN, later.id, "hello", operation="send")
+    with pytest.raises(InvalidContent):
+        device.talk.mark(ANN, sent.id, "like", operation="send")
+    with pytest.raises(InvalidContent):
+        device.talk.send(BOB, ANN, "hello", operation="done")
     assert texts(device.talk.history(ANN, BOB)) == ["hello", "later"]
 
 

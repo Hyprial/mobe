@@ -18,6 +18,8 @@
 # - A position names a row and carries that row's random ``mark``.  A table that
 #   was lost or restored has other marks for new rows, so a position it did not
 #   give out is refused instead of pointing at the wrong entry.
+# - WAL with FULL, as in the inbox: a commit is one flush to disk and survives a
+#   power cut.
 # - An entry of unknown kind is looked at again each time the index is opened, so
 #   that it counts as new once a later version can read it.
 """Device-local arrival order, lookups and reading positions of conversations."""
@@ -70,6 +72,8 @@ class ArrivalIndex:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._db = sqlite3.connect(path, check_same_thread=False, timeout=5.0)
+        self._db.execute("PRAGMA journal_mode=WAL")
+        self._db.execute("PRAGMA synchronous=FULL")
         self._db.executescript(_SCHEMA)
         with self._transaction() as db:
             db.execute("DELETE FROM entries WHERE kind = ''")
