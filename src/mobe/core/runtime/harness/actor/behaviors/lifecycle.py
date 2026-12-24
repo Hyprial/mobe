@@ -634,7 +634,7 @@ class _LifecycleBehavior:
         timer, until a thread is really free.
         """
 
-        return len(self._start_threads)
+        return len(self._held_threads())
 
 
     def _admit_restore_starts(self, batch_id: str) -> None:
@@ -710,6 +710,13 @@ class _LifecycleBehavior:
             self._reject_correlation(
                 command.correlation_id, ipc_errors.HARNESS_LIFECYCLE_IN_PROGRESS,
                 left or f"The last start of {key} has not ended yet. Try again when it has.",
+            )
+            return
+        if hanging := self._hanging_starts(key):
+            self._reject_correlation(
+                command.correlation_id, ipc_errors.HARNESS_LIFECYCLE_IN_PROGRESS,
+                f"{key} was not started: earlier starts of {', '.join(sorted(set(hanging)))} still hang. "
+                "To start it, restart the daemon: `mobe daemon restart`.",
             )
             return
         if record is None:

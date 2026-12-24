@@ -107,7 +107,7 @@ from mobe.core.app.application.actors.harness_args import _HarnessArgsLifecycleM
 #: visible refusal from being reported as success.
 START_FAILURE_OBSERVATION_SECONDS = 1.0
 _START_HANGS = (
-    "It hangs before any program is known, and stopping cannot end that. "
+    "It hangs while its program is being created, and stopping cannot end that. "
     "To start the Agent again, restart the daemon: `mobe daemon restart`."
 )
 

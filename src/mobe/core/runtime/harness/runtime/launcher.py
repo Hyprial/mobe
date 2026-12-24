@@ -31,7 +31,7 @@ from mobe.core.edge.adapters.harness.codex.app_server  import (
 from mobe.core.edge.adapters.harness.codex.client  import (
     CodexAppServerProcess,
     )
-from mobe.core.runtime.harness.protocol.common  import HarnessStartError
+from mobe.core.runtime.harness.protocol.common  import BEFORE_CREATION, HarnessStartError
 from mobe.core.runtime.ports.interface import DeliveryEnqueueGate, PI_CONNECTION_KEY_ENV
 from mobe.core.edge.adapters.harness.pi.rpc_process import (
     PI_RPC_STARTUP_TIMEOUT_SECONDS_DEFAULT,
@@ -204,6 +204,8 @@ class HarnessLauncher:
         self._turn_failure_observer = turn_failure_observer
         self._turn_completed_observer = turn_completed_observer
         self._process_observer = process_observer
+        self.asks_before_creation = not any(
+            (agent_sdk_factory, pi_rpc_factory, codex_app_server_factory, python_worker_factory, acp_factory))
         self._agent_sdk_uses_observer = agent_sdk_factory is None
         self._agent_sdk_factory = agent_sdk_factory or self._make_agent_sdk_process
         self._pi_rpc_factory = pi_rpc_factory or self._make_pi_process
@@ -246,6 +248,7 @@ class HarnessLauncher:
 
         launch = (None if self._child_environment_factory is None or channel is None
                   else self._child_environment_factory(spec, channel))
+        BEFORE_CREATION.get()()
         if ((spec.harness in ('agy', 'jev') and spec.headless or spec.harness in ('claude', 'pi', 'codex'))
                 and spec.model_binding is not None
                 and isinstance(launch, ChildEnvironmentLaunch) and launch.model_execution is not None

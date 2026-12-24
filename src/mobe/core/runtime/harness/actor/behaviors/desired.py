@@ -593,6 +593,7 @@ class _DesiredBehavior:
             and result < retry_budget
             and not self._closing
             and not self._start_refused(request)
+            and correlation_id not in self._io.given_up_starts()
         ):
             self._pop_lifecycle_pending(correlation_id)
             delay = min(

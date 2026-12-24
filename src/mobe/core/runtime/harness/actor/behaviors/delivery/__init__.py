@@ -528,12 +528,17 @@ class _DeliveryBehavior(_DeliveryGateMixin):
             or not record.starting
         ):
             return
+        if self._io.give_up(
+            event.correlation_id,
+            f"its preparation took longer than {self._start_timeout_seconds:g} s. No program was started; you can start it again",
+        ):
+            return
         if event.correlation_id in self._lifecycle_ensure_io:
             slow = f"no answer for {self._start_timeout_seconds:g} s"
             record.last_error = (
                 f"The start is slow: {slow}. You can stop it and try again."
                 if self._io.program_known(event.correlation_id)
-                else f"The start hangs: {slow}, and no program is known. Stopping cannot end it. "
+                else f"The start hangs while its program is being created: {slow}. Stopping cannot end it. "
                 "To start this Agent again, restart the daemon: `mobe daemon restart`.")
             return
         record.starting = False

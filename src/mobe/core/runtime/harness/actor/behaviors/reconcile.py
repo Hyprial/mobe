@@ -160,7 +160,7 @@ class _ReconcileBehavior:
                 # and the alarm raised on entering failed ("explicit start
                 # is required") now literally means it.
                 continue
-            if record.starting or record.restore_batch is not None or self._start_unfinished(key):
+            if record.starting or record.restore_batch is not None or self._start_unfinished(key) or key in self._io.given_up_starts().values():
                 continue
             process = record.process
             if process is not None and process.running:

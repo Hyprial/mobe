@@ -146,6 +146,17 @@ class _RestoreBehavior:
     def _start_thread_freed(self, correlation: str) -> None:
         self._start_threads.pop(correlation, None)
 
+    def _held_threads(self) -> dict[str, str]:
+        return self._io.given_up_starts() | self._start_threads
+
+    def _hanging_starts(self, key: str) -> list[str]:
+        """The starts that hang and leave no place: two of this Agent, or one on every thread."""
+
+        held = list(self._held_threads().items())[:self._start_admission_width]
+        full = len(held) == self._start_admission_width and not any(self._start_awaited(*start) for start in held)
+        given_up = list(self._io.given_up_starts().values())
+        return [name for _start, name in held] if full else [key] if given_up.count(key) >= 2 else []
+
     def _admit_waiting_restores(self) -> None:
         for batch_id in tuple(self._restore_batches):
             self._admit_restore_starts(batch_id)
@@ -156,7 +167,7 @@ class _RestoreBehavior:
         Only a daemon restart frees such a thread, so the log names both sides.
         """
         width = self._start_admission_width
-        starts = tuple(self._start_threads.items())
+        starts = tuple(self._held_threads().items())
         waiting = tuple(key for _correlation, key in starts[width:]) + tuple(
             key
             for batch_id, batch in self._restore_batches.items()
