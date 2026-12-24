@@ -139,7 +139,7 @@ def test_receiver_only_rechecks_the_addressed_space(pair, monkeypatch):
         app._require_orgfs_runtime = lambda: SimpleNamespace(facade=fs)
         app._dm_roster = lambda network, space: None
 
-    def roster(app, facade, space, *, report_outage):
+    def roster(app, facade, space, *, report_outage, errors=None):
         reads.append((app.node_id, space))
         if space == "space":
             return app.routes[0].view
