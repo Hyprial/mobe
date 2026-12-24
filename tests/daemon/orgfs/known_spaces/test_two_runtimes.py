@@ -140,9 +140,15 @@ def test_registration_survives_directory_lost_before_ledger_write(tmp_path, runt
     case.assert_sibling_available(second)
 
 
-def test_foreign_purge_then_late_registration_can_be_cleared(tmp_path, runtime):
-    """An older full-runtime caller can overlap the active runtime's delayed registration."""
-    home = tmp_path / "home"
+def _end_write(node):
+    """Wait for the list write in flight, if there is one; it cannot end in a later step then."""
+    with node.facade._lock:
+        write = node._known_spaces._write
+    assert write is None or write[1].done.wait(5)
+
+
+def _open_with_failed_registration(home, runtime):
+    """Open the active runtime while every write of the list fails; its spaces stay waiting for the list."""
     initial = runtime(home)
     case = catalog(home, initial)
     departing = initial.facade.create_space("purge-target").space_id
@@ -151,13 +157,49 @@ def test_foreign_purge_then_late_registration_can_be_cleared(tmp_path, runtime):
     seed_inventory(home, case.space_id, replace=True)
     with writer(home):
         first = runtime(home, "first")
+        _end_write(first)
         assert departing not in inventory(home)
+    assert departing in first._known_spaces.pending
+    return case, departing, first
+
+
+def _purge_from_second_runtime(home, runtime, departing):
     second = runtime(home, "second")
     assert second.purge_space(departing)["purged"]
     assert departing not in inventory(home)
     assert second.blobs.references(space_id=departing) == ()
+    return second
+
+
+def test_foreign_purge_then_late_registration_can_be_cleared(tmp_path, runtime):
+    """An older full-runtime caller can overlap the active runtime's delayed registration."""
+    home = tmp_path / "home"
+    case, departing, first = _open_with_failed_registration(home, runtime)
+    second = _purge_from_second_runtime(home, runtime, departing)
     reclaim_until(first, lambda: departing in inventory(home), attempt=lambda: first._maintain_spaces(0))
     first.close()
     assert second.purge_space(departing)["purged"]
     assert departing not in inventory(home)
     assert second.facade.read_bytes(case.space_id, "shared.bin") == PAYLOAD
+
+
+def test_registration_that_ended_before_a_foreign_purge_is_not_repeated(tmp_path, runtime):
+    """The active runtime may read the result of its write only after the other runtime removed the row."""
+    home = tmp_path / "home"
+    case, departing, first = _open_with_failed_registration(home, runtime)
+    first._register_spaces()
+    _end_write(first)
+    assert departing in inventory(home)
+    assert departing in first._known_spaces.pending
+    second = _purge_from_second_runtime(home, runtime, departing)
+    first._maintain_spaces(0)
+    _end_write(first)
+    assert departing not in first._known_spaces.pending
+    assert departing not in inventory(home)
+    first.close()
+    second.close()
+    restarted = runtime(home, "restarted")
+    assert departing not in {space.space_id for space in restarted.facade.spaces()}
+    assert not restarted.facade.has_refused_space(departing)
+    assert not case.directory.with_name(departing).exists()
+    assert restarted.facade.read_bytes(case.space_id, "shared.bin") == PAYLOAD
