@@ -98,6 +98,13 @@ def _codex_args_remedy(agent):
     return "Leave it out of this start"
 
 
+def forget_cached_refusal(app, operation):
+    """Drop a member's cached refusal once a new start of it, of any program, is handed to the lifecycle."""
+    if operation.kind.value != "deactivate":
+        member = operation.target.harness
+        app.__dict__.get("_refused_starts", {}).pop((member.name, member.member or member.name), None)
+
+
 def check_codex_launch(app, spec, agent, receipt):
     """Refuse unusable merged inputs before handing a member to the terminal host."""
     from mobe.core.app.plugins import codex_plan, load_manifest

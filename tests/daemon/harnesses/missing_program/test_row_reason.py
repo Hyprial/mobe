@@ -78,3 +78,17 @@ def test_a_refused_vendor_saved_on_the_agent_only_is_still_shown(app, interactiv
     start_ended_member(app, app.agents.require("worker").uri)
     assert _listed(app)["startupFailure"]["code"] == ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED
     assert len(supervisor.launches) == 1
+
+
+def test_a_start_of_another_program_drops_the_cached_codex_refusal(app, interactive_member, monkeypatch):
+    from mobe.core.app.application.actors.agent_start.preflight import check_codex_launch
+
+    supervisor, _, _ = interactive_member
+    monkeypatch.setattr(app, "_require_resumable_session", lambda spec, session_ref: None)
+    _end_program(app, supervisor)
+    spec = HarnessLaunchSpec("codex", "worker", False, member="worker", args=("--yolo",))
+    with pytest.raises(DaemonRequestError):
+        check_codex_launch(app, spec, app.agents.require("worker"), None)
+    assert _listed(app)["startupFailure"]["code"] == ipc_errors.HARNESS_ARGS_INVALID
+    app.handle("agent.start", {"name": "worker", "harness": "claude"})
+    assert "startupFailure" not in _listed(app)
