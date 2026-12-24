@@ -7,6 +7,7 @@ this launch keeps it.
 
 import json
 from contextlib import nullcontext
+from dataclasses import replace
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -202,6 +203,29 @@ def test_an_old_pi_is_refused_and_one_without_a_version_starts(app, ended_member
         assert app.handle('agent.start', {'name': 'worker', 'harness': 'pi'})['running']
     unknown = [event for event, _ in ended_member.logged if event == 'member.terminal.pi_version_unknown']
     assert len(unknown) == (0 if refused else 1)
+
+
+@pytest.mark.parametrize('installed,refused', [('0.98.0', True), ('1.11.0', False)])
+def test_the_version_of_an_installed_pi_is_read_from_its_package(app, ended_member, installed, refused):
+    """The program says the opposite here and leaves a file when it is asked."""
+
+    ended_member.create('pi', _save)
+    base = ended_member.roots.agent_home.parent
+    package = base / 'node_modules' / '@earendil-works' / 'pi-coding-agent'
+    program = package / 'dist' / 'bundle' / 'cli.js'
+    program.parent.mkdir(parents=True)
+    (package / 'package.json').write_text(json.dumps({'name': '@earendil-works/pi-coding-agent', 'version': installed}))
+    program.write_text(f'#!/bin/sh\ntouch "{base}/asked"\necho {"1.11.0" if refused else "0.98.0"}\n')
+    program.chmod(0o700)
+    row = next(row for row in app.desired_state.load().harnesses if row.harness == 'pi')
+    app.desired_state.upsert_harness(replace(row, command=(str(program),)))
+
+    if refused:
+        with pytest.raises(DaemonRequestError, match='Pi 0.98.0 is too old'):
+            app.handle('agent.start', {'name': 'worker', 'harness': 'pi'})
+    else:
+        assert app.handle('agent.start', {'name': 'worker', 'harness': 'pi'})['running']
+    assert not (base / 'asked').exists()
 
 
 @pytest.mark.parametrize('approved', [True, False])
