@@ -6,14 +6,12 @@
 #   and stays the same until the agent is stopped. It is never an agy argument:
 #   agy names its own conversations, and the terminal module decides whether one
 #   is continued.
-# - agy reports nothing to mobe itself; hc reports its state. The adoption and
-#   relay code still reads a session file and a report verifier, so both are
-#   written. The verifier is random and nobody holds a matching token.
+# - agy reports nothing to mobe itself; hc reports its state. The session file is
+#   what a restarted daemon checks before it takes the terminal over.
 # - mobe's message tools must never wait at a permission dialog, so agy gets a rule
 #   for each of them by name. One that the member's own rules deny gets none.
 """Prepare one agy member: its home, its private launch files and its command."""
 
-import secrets
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -64,7 +62,6 @@ def prepare_agy_member(spec, *, member, channel, context, environment, cwd, sess
     secure_private_directory(directory.parent, create=True)
     directory.mkdir(mode=0o700)
     try:
-        write_private_file_atomic(directory / 'member-report.sha256', secrets.token_bytes(32), exclusive=True)
         write_private_file_atomic(directory / 'session-ref', session_ref.encode(), exclusive=True)
     except BaseException:
         shutil.rmtree(directory)
