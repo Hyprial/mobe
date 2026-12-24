@@ -1,9 +1,7 @@
 """Repo-rename lint (2026-08-13): the shipped surface may mention the old
 ``harness-bridge-py`` name only in explicitly whitelisted historical
 references.  Any other hit fails here, preventing a stale install URL or a
-stale fallback source from regressing after the rename. The product rename
-manifest records counts of retired spellings, not install URLs; the exception
-allows only those count keys in that file.
+stale fallback source from regressing after the rename.
 """
 
 from __future__ import annotations
@@ -31,10 +29,6 @@ _RULES: tuple[tuple[str, str], ...] = (
     (r"^src/mobe/core/app/updates/source\.py$", r"harness-bridge-py"),
     # E2E scenarios exercise the pre-rename -> renamed healing path.
     (r"^contract/e2e/", r"harness-bridge-py"),
-    (
-        r"^scripts/rename/rename_manifest\.json$",
-        rf'^\s*"(?:[A-Za-z0-9_-]+/)?{re.escape(_OLD_REPOSITORY)}(?:\.git)?": [1-9][0-9]*,?\s*$',
-    ),
 )
 
 
@@ -94,24 +88,6 @@ def test_repository_lint_rejects_real_old_urls_not_longer_checkout_names(
         '"url": "https://example.invalid/org/harness-bridge-py.git"\n'
     )
     with pytest.raises(AssertionError, match="scripts/current.json"):
-        test_remaining_old_repo_name_hits_are_all_whitelisted()
-
-
-def test_manifest_spelling_counts_are_not_install_urls(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    (tmp_path / "README.md").write_text(f"historical {_OLD_REPOSITORY} rename\n")
-    relative = "scripts/rename/rename_manifest.json"
-    manifest = tmp_path / relative
-    manifest.parent.mkdir(parents=True)
-    manifest.write_text(f'{{\n  "retired-org/{_OLD_REPOSITORY}.git": 6\n}}\n')
-    subprocess.run(["git", "add", "README.md", relative], cwd=tmp_path, check=True)
-    monkeypatch.setattr(__import__(__name__, fromlist=["REPO_ROOT"]), "REPO_ROOT", tmp_path)
-    test_remaining_old_repo_name_hits_are_all_whitelisted()
-
-    manifest.write_text(f'{{\n  "url": "https://example.invalid/org/{_OLD_REPOSITORY}.git"\n}}\n')
-    with pytest.raises(AssertionError, match=re.escape(relative)):
         test_remaining_old_repo_name_hits_are_all_whitelisted()
 
 
