@@ -336,7 +336,7 @@ def _claude_sign_in_step(spec: HarnessLaunchSpec, *, model_in_args: bool) -> str
     saved = _clear_saved_args_step(spec, "model") if model_in_args else ""
     return (
         " To use Claude's own sign-in instead, run "
-        f"'mobe agent start {name}{member} --harness claude --provider anthropic --model sonnet'; "
+        f"'mobe agent start claude --name {name}{member} --provider anthropic --model sonnet'; "
         f"this also replaces the provider and model saved on the Agent.{saved}"
     )
 
@@ -488,8 +488,8 @@ def pi_provider_environment(
     if not key:
         raise AgentProviderCredentialMissing(
             f"{_DEEPSEEK_WITHOUT_KEY} Or use Pi's own sign-in: sign in to "
-            "DeepSeek in Pi on this computer, run 'mobe agent provider login pi "
-            f"--actor {spec.name}', and start the Agent again."
+            f"DeepSeek in Pi on this computer, run '{own_sign_in_command('pi', spec.name)}', "
+            "and start the Agent again."
         )
     result = {DEEPSEEK_API_KEY_ENV: key}
     base_url = environment.get(OPENAI_BASE_URL_ENV, "").strip()

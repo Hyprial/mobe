@@ -37,6 +37,7 @@
 #   ``require_usable_model_choice`` holds the rule and its texts.
 """Read member launch evidence before changing the Agent or its launch intent."""
 
+import shlex
 import time
 from pathlib import Path
 
@@ -99,18 +100,19 @@ def _secret_refusal(app, agent, spec, *, logical):
     if agent is None:
         return reason + (
             "A new Claude Agent would get the default Claude token of this computer. "
-            f"Create the Agent without a program first: 'mobe agent create {spec.name}'. "
+            f"Create the Agent without a program first: 'mobe agent create --name {shlex.quote(spec.name)}'. "
             "Then choose a Magpie model for it, or sign in with "
             f"'{own_sign_in_command('claude', spec.name)}', and start it."
         )
     grants = app._agent_registry.secret_inventory(agent.actor)
-    revoke = {grant.grant_id: f"'mobe agent secret revoke {agent.actor} {grant.grant_id}'" for grant in grants}
+    name = shlex.quote(agent.actor)
+    revoke = {grant.grant_id: f"'mobe agent secret revoke {name} {shlex.quote(grant.grant_id)}'" for grant in grants}
     services = [revoke.pop(grant.grant_id) for grant in grants if grant.logical_launch_purpose() == "service"]
     remove_services = f"Remove its service secrets: {', '.join(services)}. " if services else ""
     if logical:
         return reason + remove_services + "Then start it again. Its Magpie model can stay."
     stored = [
-        f"'mobe agent secret remove --agent {agent.actor} --service {service}'"
+        f"'mobe agent secret remove --agent {name} --service {shlex.quote(service)}'"
         for service in dict.fromkeys(_stored_keys(app._agent_registry, agent))
     ]
     keys = [*revoke.values(), *stored]

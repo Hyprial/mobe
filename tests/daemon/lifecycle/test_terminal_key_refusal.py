@@ -110,7 +110,7 @@ def test_a_new_claude_agent_is_created_without_a_program_first(app) -> None:
         check_member(app, None, spec, [])
 
     text = str(refusal.value)
-    assert "'mobe agent create worker'" in text and "Magpie model" in text
+    assert "'mobe agent create --name worker'" in text and "Magpie model" in text
     assert "mobe agent provider login claude --actor worker" in text
     created = app.agents.create("worker")
     assert app._agent_registry.secret_inventory(created.actor) == ()

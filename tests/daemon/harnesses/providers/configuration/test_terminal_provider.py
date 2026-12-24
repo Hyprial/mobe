@@ -30,7 +30,7 @@ from tests.daemon.ipc.contracts.agent.inventory.conftest import (
 from tests.daemon.lifecycle.test_unified_agent_start import app as app, start
 
 WAY_OUT = "Choose a Magpie model for this Agent, then start it again without --provider and --model."
-SIGN_IN = "mobe agent start worker --harness claude --provider anthropic --model sonnet"
+SIGN_IN = "mobe agent start claude --name worker --provider anthropic --model sonnet"
 BINDING = {"bindingRef": "1" * 32, "bindingRevision": 1}
 REFUSED = [
     {"model_provider": "deepseek", "model": None},
@@ -162,7 +162,7 @@ def test_saved_arguments_and_a_named_member_change_the_command() -> None:
         require_usable_model_choice(spec)
 
     assert "mobe agent args clear worker claude" in str(refused.value)
-    assert "mobe agent start worker --member harness --harness claude" in str(refused.value)
+    assert "mobe agent start claude --name worker --member harness --provider" in str(refused.value)
 
 
 def test_agy_is_refused_before_a_row_and_never_sent_to_magpie(app, monkeypatch) -> None:

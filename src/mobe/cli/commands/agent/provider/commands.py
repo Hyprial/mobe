@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import base64
 import os
+import shlex
 import stat
 import sys
 from pathlib import Path
@@ -392,7 +393,7 @@ def agent_provider_default(
 
 def _magpie_model_step(actor: str) -> str:
     return (f"choose a Magpie model (mobe passes no API key to an Agent in a terminal): "
-            f"mobe agent model configure {actor} --help")
+            f"mobe agent model configure {shlex.quote(actor)} --help")
 
 
 def _or_magpie_model(actor: str, harness: str | None) -> list[str]:
@@ -445,7 +446,7 @@ def seed_new_agent(
             "hint": [
                 f"the machine default seeds {default}; this agent prefers "
                 f"{preferred_harness}: mobe agent provider login "
-                f"{preferred_harness} --actor {actor}",
+                f"{preferred_harness} --actor {shlex.quote(actor)}",
                 *_or_magpie_model(actor, preferred_harness),
             ],
         }
@@ -455,7 +456,7 @@ def seed_new_agent(
             "hint": [
                 f"OAuth seed (copies this host's vendor CLI login, owned by the "
                 f"daemon's logged-in user): mobe agent provider login "
-                f"<provider> --actor {actor}",
+                f"<provider> --actor {shlex.quote(actor)}",
                 *_or_magpie_model(actor, preferred_harness),
             ],
         }
@@ -471,7 +472,7 @@ def seed_new_agent(
                 "message": str(error),
                 "hint": [
                     f"fix the cause, then: mobe agent provider login {default} "
-                    f"--actor {actor}",
+                    f"--actor {shlex.quote(actor)}",
                     *_or_magpie_model(actor, default),
                 ],
             }
