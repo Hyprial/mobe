@@ -564,7 +564,7 @@ class _LifecycleBehavior:
         self._restore_batches[batch_id] = batch
         owned: list[str] = []
         for key, spec in desired.items():
-            enrollable = self._enrollable(key)
+            enrollable = self._enrollable(key, spec.name)
             if enrollable:
                 self._records[key] = _Record(spec=spec)
             if not enrollable or key in self._lifecycle_effect_resources:
@@ -705,11 +705,12 @@ class _LifecycleBehavior:
                 )
             )
             return
-        left = self.left_by_start(key)
-        if left or record is not None and (record.retiring or self._start_unfinished(key)):
+        unfinished = self._start_unfinished(key, spec.name)
+        left = self.left_by_start(unfinished or key)
+        if left or unfinished or record is not None and record.retiring:
             self._reject_correlation(
                 command.correlation_id, ipc_errors.HARNESS_LIFECYCLE_IN_PROGRESS,
-                f"{key} was not started. {left}" if left else f"The last start of {key} has not ended yet. Try again when it has.",
+                f"{key} was not started. {left}" if left else f"The last start of {unfinished or key} has not ended yet. Try again when it has.",
             )
             return
         if record is None:

@@ -81,13 +81,13 @@ class _RestoreBehavior:
             )
         )
 
-    def _enrollable(self, key: str) -> bool:
+    def _enrollable(self, key: str, name: str) -> bool:
         """A target somebody already runs or starts is not restored again.
 
         A start outlives its record's ``starting`` flag, and the record itself:
         a caller timeout or a removal does not end the launcher call.
         """
-        if self._start_unfinished(key):
+        if self._start_unfinished(key, name):
             return False
         record = self._records.get(key)
         return record is None or not (
@@ -98,7 +98,7 @@ class _RestoreBehavior:
         )
 
     def _reject_restoring_start(self, command, key: str) -> bool:
-        stopped_midway = key not in self._records and self._start_unfinished(key)
+        stopped_midway = key not in self._records and any(start[0] == key for start in self._start_inflight.values())
         if key not in self._restore_starts.values() and not stopped_midway:
             return False
         self._reject(

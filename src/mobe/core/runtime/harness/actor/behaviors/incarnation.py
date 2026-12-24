@@ -18,8 +18,8 @@ Undoing a failed start ends only a process of that same start (launch_attempt_to
 _late_processes holds each late process until a stop of it worked, see ProcessOwner.ended.
 Nothing else counts as its end: a pid can name an earlier child of the same process.
 A process that a record loses joins them (_let_go), but blocks only a deletion.
-While a launcher call is open, nothing launches that Agent again (_start_unfinished): it may
-have started its program already. A managed start waits for its one call.
+While a launcher call is open, nothing launches that member again (_start_unfinished), with
+whatever harness: it may have started its program already. A managed start waits for its one call.
 _left_rows: the rows an earlier daemon saved, as found at start; a new start can take one over.
 """
 
@@ -49,6 +49,7 @@ _START_WAITS = (
     "(working folder, disk). Stopping cannot end that. Check that the working folder can be opened, wait a "
     "moment and look again. Only if this stays, restart the daemon: `mobe daemon restart`."
 )
+_START_KNOWN = "You can stop it and try again."
 
 
 class _IncarnationBehavior:
@@ -157,8 +158,12 @@ class _IncarnationBehavior:
                 del self._late_processes[start]
                 self._finish_start(start)
 
-    def _start_unfinished(self, key: str) -> bool:
-        return any(start[0] == key for start in self._start_inflight.values())
+    def _start_unfinished(self, key: str, name: str) -> str | None:
+        """The key of the open start of the same member of the same Agent, whatever its harness."""
+
+        member = key.partition(":")[2]
+        return next((held for held, actor, _ in self._start_inflight.values()
+                     if actor == name and held.partition(":")[2] == member), None)
 
     def _end_open_starts(self, key: str) -> None:
         for correlation, held in self._start_threads.items():

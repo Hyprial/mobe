@@ -192,6 +192,18 @@ def test_a_pid_that_now_names_another_program_is_not_shown(rigs, monkeypatch):
     assert "close that program if you still see it" in text and pid not in text
 
 
+def test_another_harness_does_not_start_beside_the_program_left(rigs):
+    rig = rigs("pi")
+    rig.start_fails()
+    first, rig.spec = rig.spec, HarnessLaunchSpec("codex", "worker", True)
+    refused = rig.start_fails()
+    assert getattr(refused, "code", None) == ipc_errors.HARNESS_LIFECYCLE_IN_PROGRESS, refused
+    assert "The program of the last start of pi:worker may still run" in str(refused)
+    assert (len(rig.children), rig.living) == (1, 1)
+    rig.spec = first
+    rig.ends_and_starts_again()
+
+
 def test_a_stop_gives_the_same_way_out(real_rig, monkeypatch):
     app, fake = real_rig
     rig = SimpleNamespace(children=[], ready=False, breaks=False, stuck=threading.Event())

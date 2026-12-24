@@ -69,7 +69,7 @@ from ...contracts import (
     _SessionRefObservation,
     _StopAllOutcome,
 )
-from ..incarnation import _START_WAITS
+from ..incarnation import _START_KNOWN, _START_WAITS
 from .gate import _DeliveryGateMixin
 
 class _DeliveryBehavior(_DeliveryGateMixin):
@@ -531,7 +531,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
             return
         if event.correlation_id in self._lifecycle_ensure_io:
             record.last_error = f"The start is slow: no answer for {self._start_timeout_seconds:g} s. " + (
-                "You can stop it and try again." if self._io.program_known(event.correlation_id) else _START_WAITS)
+                _START_KNOWN if self._io.program_known(event.correlation_id) else _START_WAITS)
             return
         record.starting = False
         record.generation += 1

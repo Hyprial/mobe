@@ -48,6 +48,7 @@ from mobe.core.runtime.harness.runtime.ports  import (
 )
 
 from ..contracts import ProcessIdentity, _SessionRefObservation, _launch_spec
+from .incarnation import _START_KNOWN, _START_WAITS
 
 class _ReconcileBehavior:
     """Reconcile / desired-state / readiness behaviour for the actor."""
@@ -160,7 +161,9 @@ class _ReconcileBehavior:
                 # and the alarm raised on entering failed ("explicit start
                 # is required") now literally means it.
                 continue
-            if record.starting or record.restore_batch is not None or self._start_unfinished(key):
+            if record.starting and record.last_error and self._io.program_known(record.attempt_correlation_id):
+                record.last_error = record.last_error.replace(_START_WAITS, _START_KNOWN)
+            if record.starting or record.restore_batch is not None or self._start_unfinished(key, record.spec.name):
                 continue
             process = record.process
             if process is not None and process.running:

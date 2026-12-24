@@ -238,3 +238,17 @@ def test_a_start_without_a_known_program_says_how_to_go_on(rigs):
     rig.prepared.set()
     assert rig.waiting.wait(10)
     rig.starts_again(starting)
+
+
+def test_the_status_follows_a_program_that_appears_after_the_limit(rigs):
+    rig = rigs("pi")
+    rig.monkeypatch.setattr(rig.harness, "_start_timeout_seconds", 0.1)
+    rig.prepared.clear()
+    starting = rig.background(rig.preparing)
+    wait_until(lambda: "No program is known" in rig.row.get("error", ""), timeout=5)
+    rig.prepared.set()
+    assert rig.waiting.wait(10)
+    wait_until(lambda: rig.client.reconcile() or "You can stop it and try again" in rig.row.get("error", ""), timeout=5)
+    assert "daemon restart" not in rig.row["error"] and rig.row["starting"]
+    assert rig.stop()["ok"]
+    rig.starts_again(starting)

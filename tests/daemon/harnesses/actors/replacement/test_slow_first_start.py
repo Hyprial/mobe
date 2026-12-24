@@ -6,6 +6,7 @@ The tests count launcher calls and living children.
 
 import subprocess
 import sys
+from dataclasses import replace
 from threading import Event, Thread
 
 import pytest
@@ -169,6 +170,41 @@ def test_a_direct_start_is_refused_while_the_one_before_is_open(slow):
     assert not slow.living
     slow.client.start(slow.spec)
     assert (len(slow.children), slow.living) == (2, 1)
+
+
+@pytest.mark.parametrize("managed", [False, True], ids=["direct", "managed"])
+def test_another_harness_waits_for_the_open_start_too(slow, monkeypatch, managed):
+    """Both programs would run for one member, in one folder."""
+
+    monkeypatch.setattr(slow.harness, "_start_timeout_seconds", 30.0)
+    first = slow.spec
+    starting = slow.background(lambda: slow.client.start(first))
+    slow.spec = replace(first, harness="codex")
+    with pytest.raises((DomainCommandError, DaemonRequestError), match=OPEN) as refused:
+        slow.managed("codex") if managed else slow.client.start(slow.spec)
+    assert refused.value.code == "HARNESS_LIFECYCLE_IN_PROGRESS"
+    slow.only_one()
+    slow.answer.set()
+    starting.join(10)
+    assert not starting.is_alive() and not slow.errors
+    assert (len(slow.children), slow.living) == (1, 1)
+    wait_until(lambda: not slow.app._state_persistence.settled_journal.pending(), timeout=10)
+    slow.client.remove("pi", "worker")
+    wait_until(lambda: not slow.living, timeout=5)
+    slow.client.start(slow.spec)
+    assert (len(slow.children), slow.living) == (2, 1)
+
+
+def test_two_members_of_one_agent_start_at_the_same_time(slow, monkeypatch):
+    monkeypatch.setattr(slow.harness, "_start_timeout_seconds", 30.0)
+    starts = [slow.background(lambda spec=replace(slow.spec, harness=harness, member=member): slow.client.start(spec))
+              for harness, member in (("pi", "one"), ("codex", "two"))]
+    wait_until(lambda: len(slow.children) == 2, timeout=10)
+    slow.answer.set()
+    for start in starts:
+        start.join(10)
+        assert not start.is_alive()
+    assert not slow.errors and slow.living == 2
 
 
 def test_a_refused_start_does_not_undo_the_automatic_restart_it_met(slow, monkeypatch):
