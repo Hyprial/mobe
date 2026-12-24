@@ -137,7 +137,7 @@ class _RegistryHomeCreateMixin:
     @staticmethod
     def _as_requested(stored: Agent, requested: Agent) -> Agent:
         """The reserved incarnation with the settings this request asks for."""
-        return replace(requested, uri=stored.uri, entity_token=stored.entity_token, created_at_ms=stored.created_at_ms)
+        return replace(requested, uri=stored.uri, owner=stored.owner, machine=stored.machine, entity_token=stored.entity_token, created_at_ms=stored.created_at_ms)
     def prepare_create_record(self, agent: Agent) -> AgentHomeReservation:
         """Commit a durable create claim and return a filesystem-only plan."""
 

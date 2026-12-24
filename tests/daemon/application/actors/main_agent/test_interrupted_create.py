@@ -628,9 +628,7 @@ def test_the_same_request_goes_on_with_the_same_record(app, tmp_path, monkeypatc
     monkeypatch.setattr(app._agent_registry, "_clock", lambda: reserved["createdAtMs"] + 60_000)
     public_create(app, params)
     stored = app.agents.require("worker").to_json()
-    assert {key: stored[key] for key in reserved if key != "agentId"} == {
-        key: value for key, value in reserved.items() if key != "agentId"
-    }
+    assert {key: stored[key] for key in reserved} == reserved
 
 
 def test_a_reservation_without_a_pending_effect_gets_the_new_settings(app, tmp_path, monkeypatch):
@@ -672,3 +670,12 @@ def test_a_failure_after_changed_settings_clears_the_reservation(app, tmp_path, 
         ("agent-home-effect:create:worker", "agent-record:worker"),
     ).fetchall()
     assert not left and app.agents.current("worker") is None
+
+
+def test_a_renamed_machine_keeps_the_reserved_address_consistent(app, tmp_path, monkeypatch):
+    params = asked(tmp_path, "first")
+    reserved = interrupted_create(app, monkeypatch, params)["agent"]
+    monkeypatch.setattr(app._agent_registry, "machine", "renamed-machine")
+    public_create(app, params)
+    stored = app.agents.require("worker")
+    assert (stored.uri, stored.owner, stored.machine) == (reserved["uri"], reserved["owner"], reserved["machine"])
