@@ -107,7 +107,7 @@ def test_interactive_launch_argv_is_the_exact_validated_layer(
     servers = inputs.expected_session_flags["mcp_servers"]
     assert isinstance(servers, dict) and set(servers) == {"mobe"}
     bridge = servers["mobe"]
-    assert isinstance(bridge, dict) and set(bridge) == {"command", "args", "env"}
+    assert isinstance(bridge, dict) and set(bridge) == {"command", "args", "env", "tools"}
     command = inputs.app_server_command(("codex",), "--listen", "test")
     app_server = command.index("app-server")
     assert command[1:app_server] == ()
@@ -247,6 +247,33 @@ def test_mobe_extra_key_is_refused(tmp_path: Path) -> None:
             cwd=cwd,
             model_provider="openai",
             expected_session_flags=inputs.expected_session_flags,
+        )
+
+
+@pytest.mark.parametrize("tools", [
+    {"harness_admit_member": {"approval_mode": "approve"}},
+    {"harness_read": {"approval_mode": "approve", "enabled": True}},
+    {"harness_read": {"approval_mode": "prompt"}},
+])
+def test_only_the_named_tools_may_run_without_a_question(tmp_path: Path, tools: dict[str, object]) -> None:
+    """Also when the launch itself asks for it: the check does not take the launch's word."""
+    native, cwd, initialize, config_read, account_read, skills, inputs = _responses_for(
+        tmp_path, provider="openai"
+    )
+    expected = copy.deepcopy(inputs.expected_session_flags)
+    for flags in (expected, config_read["layers"][0]["config"]):
+        flags["mcp_servers"]["mobe"]["tools"] = copy.deepcopy(tools)
+
+    with pytest.raises(CodexAgentHomeError, match=r"not an approved launch input: mcp_servers\.mobe\.tools"):
+        _validate_codex_native_load(
+            initialize=initialize,
+            config_read=config_read,
+            account_read=account_read,
+            skills_list=skills,
+            native_root=native,
+            cwd=cwd,
+            model_provider="openai",
+            expected_session_flags=expected,
         )
 
 
