@@ -53,8 +53,13 @@ func TestDeviceAdmittedWithoutAnAccountIsLeftToTheDaemon(t *testing.T) {
 		auth.send(t, map[string]any{"op": "dm-roster-description", "requestId": callback.RequestID, "description": map[string]any{
 			"scopeRevision": strings.Repeat("a", 64), "seats": step.seats,
 		}})
-		if result := peer.expect(t, step.event, "lookup"); result.Code != step.code {
-			t.Fatalf("got %q, want %q", result.Code, step.code)
+		select {
+		case result := <-peer.results:
+			if result.Event != step.event || result.RequestID != "lookup" || result.Code != step.code {
+				t.Fatalf("got %s %q, want %s %q", result.Event, result.Code, step.event, step.code)
+			}
+		case <-time.After(12 * time.Second):
+			t.Fatal("no answer")
 		}
 	}
 }
