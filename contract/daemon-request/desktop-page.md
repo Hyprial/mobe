@@ -25,6 +25,12 @@
 {"version": 2, "id": "2", "method": "agent.list", "params": {}, "page": "<session>"}
 ```
 
+### 方法清单
+
+`page.methods`（无参数）返回这个窗口现在能调用什么：`phase`、`daemonEpoch`、`catalogDigest`（由本次清单算出，清单变了就变）、`settling`，以及 `methods`，每项有 `name`、`callable`、`state`、`mutates`、`reason`、`timeoutSeconds`，订阅类另有 `"mode": "server-stream"`。版本不提供的方法不在清单里。
+
+握手后取一次。`settling` 为 true 表示还有方法会自己就绪（daemon 正在恢复），每 2 秒再取，变为 false 就停。不要按 `state` 判断要不要再取：需要登录、或在这个阶段永远不可用的方法也写 `not-ready`，会一直轮询。
+
 不认识页面的 daemon 只接受 `version` 1，因此会答 `VERSION_MISMATCH`，不会执行。
 
 ## 错误码

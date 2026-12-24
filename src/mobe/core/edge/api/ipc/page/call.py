@@ -11,6 +11,8 @@ Other ``operationId`` parameters are chosen by the caller and stay as they are.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -25,6 +27,8 @@ _OWNED_OPERATIONS = {
 }
 _SIGN_IN_STARTS = {"auth.login.begin", "auth.relogin", "auth.logout"}
 _SIGN_IN_READS = {"auth.operation.get", "auth.operation.cancel"}
+METHODS_METHOD = "page.methods"
+_RESOLVES_ITSELF = "RESTORE_IN_PROGRESS"
 _REFUSALS = {
     "identity": ipc_errors.SENDER_NOT_AUTHENTICATED,
     "selector": ipc_errors.CALLER_NOT_AUTHORIZED,
@@ -33,9 +37,13 @@ _REFUSALS = {
 
 def run_page_call(
     name: str, params: Mapping[str, Any], *, session: PageSession, sessions: PageSessions,
-    methods: Mapping[str, PageMethod], owner: str | None, actor: str | None,
+    methods: Mapping[str, PageMethod], owner: str | None, actor: str | None, phase: str, epoch: str,
     handle: Callable[[str, dict[str, Any]], Any],
 ) -> Any:
+    if name == METHODS_METHOD:
+        if params:
+            raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "page.methods takes no parameters")
+        return _page_methods(methods, phase=phase, epoch=epoch)
     method = methods.get(name)
     if method is None or method.mode != "unary":
         raise DaemonRequestError(ipc_errors.METHOD_NOT_FOUND, "unknown or unexposed method")
@@ -74,6 +82,29 @@ def run_page_call(
         raise DaemonRequestError(
             ipc_errors.DAEMON_ERROR, "the daemon returned a result outside its declared shape; it may have been carried out",
         ) from refused
+
+
+def _page_methods(methods: Mapping[str, PageMethod], *, phase: str, epoch: str) -> dict[str, Any]:
+    """What this window may call now.
+
+    ``settling`` says that some method becomes ready without anybody doing anything, so the
+    window asks again only then; the state alone also covers methods that need a sign-in or
+    never become ready in this phase.
+    """
+
+    entries = [
+        {
+            "name": method.name, "callable": method.ready, "state": method.state, "mutates": method.mutates,
+            "reason": method.reason, "timeoutSeconds": method.timeout_seconds,
+            **({"mode": method.mode} if method.mode != "unary" else {}),
+        }
+        for _name, method in sorted(methods.items())
+    ]
+    digest = hashlib.sha256(json.dumps(entries, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return {
+        "phase": phase, "daemonEpoch": epoch, "catalogDigest": f"sha256:{digest}",
+        "settling": any(entry["reason"] == _RESOLVES_ITSELF for entry in entries), "methods": entries,
+    }
 
 
 def _known_user(targets: PageMethod | None, target: str, handle: Callable[[str, dict[str, Any]], Any]) -> bool:
