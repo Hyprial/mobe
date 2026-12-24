@@ -21,6 +21,9 @@
 // Try dials the learned address and the recorded one, the one that worked last first. They
 // share the time of the caller. Both name the same server key, which the tunnel checks, so
 // another device cannot answer at either of them.
+// The manager puts Try around the one function that the engine gives it for control
+// connections (openAddresses), so there is no other way out. check_orgfs_layering.py goes
+// by the names of the callers and does not see the call inside this wrapper.
 //
 // A device numbers its own notices. The number grows with every change and starts from the
 // clock, so that it also grows after the file was lost. An older number changes nothing.

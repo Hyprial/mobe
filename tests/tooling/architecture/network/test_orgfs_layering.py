@@ -176,20 +176,21 @@ def test_a_similar_new_action_is_still_refused(tree, op):
     assert op in check(root, base, 1)
 
 ROSTER_OPS = ['signed-roster-put', 'signed-roster-get', 'roster-exchange', 'roster-proof', 'roster-pull', 'roster-push']
+ADDRESS_OPS = ['address-notice', 'address-proof']
 
 def use_op(root, op):
     (root / PY).write_text(CALL + f'def hand_over(rpc):\n    rpc.request("{op}", {{}})\n')
     (root / GO).write_text(GO_CALL + f'func serve() {{ switch r.Op {{ case "{op}": run() }} }}\n'
                            f'func ask() {{ send(Request{{Op: "{op}"}}); if r.Op != "{op}" {{ refuse() }} }}')
 
-@pytest.mark.parametrize('op', ROSTER_OPS)
-def test_roster_exchange_is_registered(tree, op):
+@pytest.mark.parametrize('op', ROSTER_OPS + ADDRESS_OPS)
+def test_an_exact_network_action_is_registered(tree, op):
     root, base = tree
     use_op(root, op)
     check(root, base)
 
-@pytest.mark.parametrize('op', [f'{op}-v2' for op in ROSTER_OPS] + ['signed-roster', 'roster-', 'roster-page', 'roster-send', 'signed-roster-delete'])
-def test_a_similar_roster_action_is_still_refused(tree, op):
+@pytest.mark.parametrize('op', [f'{op}-v2' for op in ROSTER_OPS + ADDRESS_OPS] + ['address-', 'address-challenge', 'address-saved', 'address', 'signed-roster', 'roster-', 'roster-page', 'roster-send', 'signed-roster-delete'])
+def test_a_similar_action_is_still_refused(tree, op):
     root, base = tree
     use_op(root, op)
     assert f' {op} request ' in check(root, base, 1)
@@ -199,6 +200,7 @@ ROSTER_DIAL = 'package p\nfunc (h rosterHost) Dial(ctx C) { return h.dial(ctx, A
 @pytest.mark.parametrize('name,code,allowed', [
     ('validation', ROSTER_DIAL, True),
     ('runtime', ROSTER_DIAL, False),
+    ('addressbook/notice', ROSTER_DIAL, False),
     ('validation', ROSTER_DIAL.replace(' Dial(', ' Other('), False),
     ('validation', ROSTER_DIAL.replace('Authority{a, b}', 'pin'), False),
     ('validation', ROSTER_DIAL.replace('return h.dial(ctx, Authority{a, b})', 'for { h.dial(ctx, Authority{a, b}) }'), False),
@@ -206,6 +208,7 @@ ROSTER_DIAL = 'package p\nfunc (h rosterHost) Dial(ctx C) { return h.dial(ctx, A
 def test_only_the_roster_exchange_dials_there(tree, name, code, allowed):
     root, _ = tree
     file = root / f'sidecar/mobe-tailcat/internal/membership/{name}.go'
+    file.parent.mkdir(exist_ok=True)
     file.write_text('package p\n')
     base = snapshot(root)
     file.write_text(code)

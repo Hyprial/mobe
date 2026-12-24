@@ -3,6 +3,9 @@
 ROSTER_EXCHANGE 是名单交换的六个操作，逐个写精确名字，不用通配。名单决定谁能连进来，要在 zenoh 建立之前就有，
 属于网络层的成员表，是 #1928 所说 Tailcat 应保留的部分；对话和业务数据仍只走 zenoh。R3 切换时同时删掉 dm-roster
 和旧的 roster-fetch 名单读取，这里的总数最终要减少。ROSTER_DIAL 是名单交换唯一一处拨号，文件、函数和表达式都要相同。
+
+ADDRESS_NOTICE 是设备换地址后通知其他成员的两个操作，也逐个写精确名字。地址是连上对方的前提，不能走 zenoh；R3 之后保留。
+它们用 ROSTER_DIAL 那一处拨号，不另加。
 """
 import argparse
 import ast
@@ -21,7 +24,8 @@ mailbox-open mailbox-seal derive-client-key peer-key membership-init membership-
 authority-set replica-allow replica-offer tailnet-shutdown tailnet-forget dm-seal dm-open invite-create invite-redeem invite-preview-v1
 invite-confirm-v1 invite-project-v1 invite-invalidate-v1 invite-decisions invite-withdraw invite-proof invite-challenge signing-key-set'''.split())
 ROSTER_EXCHANGE = {'signed-roster-put', 'signed-roster-get', 'roster-exchange', 'roster-proof', 'roster-pull', 'roster-push'}
-NETWORK |= ROSTER_EXCHANGE
+ADDRESS_NOTICE = {'address-notice', 'address-proof'}
+NETWORK |= ROSTER_EXCHANGE | ADDRESS_NOTICE
 ROSTER_DIAL = (f'{GO}/internal/membership/validation.go', 'rosterHost.Dial', '<dial>', 'dial', 'h.dial(ctx, Authority{…})')
 PORTS = {name: op for op, names in {
     'dm-roster': 'fetch_dm_roster read_dm_roster _dm_roster start_roster_read',

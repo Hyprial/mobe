@@ -117,7 +117,7 @@ func (b *Book) Serve(conn net.Conn, frame []byte, peer string, deadline time.Tim
 	if r.RequestID == "" || len(r.RequestID) > 128 {
 		return true
 	}
-	out := reply{V: rosterexchange.Version, Event: savedEvent, RequestID: r.RequestID, Op: r.Op}
+	out := reply{V: rosterexchange.Version, Event: savedEvent, RequestID: r.RequestID, Op: "address-notice"}
 	server, err := b.accept(conn, r, peer, deadline)
 	if err != nil {
 		out.Event, out.Code = "error", "MEMBER_CONFLICT"
@@ -139,7 +139,7 @@ func (b *Book) accept(conn net.Conn, r request, peer string, deadline time.Time)
 		return "", err
 	}
 	data, _ := json.Marshal(challenge{nonce})
-	if err := send(conn, reply{V: r.V, Event: challengeEvent, RequestID: r.RequestID, Op: r.Op, Data: data}); err != nil {
+	if err := send(conn, reply{V: r.V, Event: challengeEvent, RequestID: r.RequestID, Op: "address-notice", Data: data}); err != nil {
 		return "", err
 	}
 	_ = conn.SetReadDeadline(earlier(deadline, dialLimit))
