@@ -382,6 +382,7 @@ def test_an_unmigrated_agent_method_still_routes_through_the_legacy_branch(
 
 def test_start_failure_projection_is_fenced_and_does_not_echo_worker_output():
     from dataclasses import replace
+    from functools import partial
     from types import SimpleNamespace
     from mobe.core.app.application.messaging.status.snapshots import _WorkerSnapshotMixin, _WorkerStatusSnapshot
     from mobe.core.app.lifecycle_manager import LifecycleOperation
@@ -396,6 +397,8 @@ def test_start_failure_projection_is_fenced_and_does_not_echo_worker_output():
         start_failures={target.actor: (operation, "configured Pi model is unavailable; secret=do-not-display", 42)},
     )
     app = SimpleNamespace(_current_worker_snapshot=lambda: snapshot)
+    app._row_member = lambda row: row.actor
+    app._member_start_failure = partial(_WorkerSnapshotMixin._member_start_failure, app)
     agent = SimpleNamespace(uri=target.actor, agent_id="a.fixture", entity_token="incarnation", model=None,
                             provider=None, cwd=None, preferred_harness="codex", last_harness=None)
     def read():

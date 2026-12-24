@@ -43,6 +43,9 @@ from mobe.core.app.lifecycle_manager import (
 from mobe.core.edge.adapters.transport.network.route_ports import RouteSpec
 from mobe.core.app.route_registration import RouteCommandError
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from tests.support.members.fake_programs import fake_programs as fake_programs
+
+pytestmark = pytest.mark.usefixtures("fake_programs")
 
 #: Budget for waiting on a lifecycle operation's terminal state -- the same
 #: ruler the application uses (operation deadline + wait margin).  ``wait``

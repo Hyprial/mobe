@@ -66,7 +66,9 @@ from tests.daemon.cells.reconcile.test_daemon_reconcile_e2e import (
 )
 from tests.daemon.cells.runtime.cell_runtime_support import uid_for
 from tests.support.members.launch_digests import launch_digests as launch_digests
+from tests.support.members.fake_programs import fake_programs as fake_programs
 
+pytestmark = pytest.mark.usefixtures("fake_programs")
 
 @pytest.fixture(autouse=True)
 def _no_template_seed(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -42,6 +42,9 @@ from tests.daemon.application.composition.composition.test_final_composition_lif
     _close_application,
     _isolated_application,
 )
+from tests.support.members.fake_programs import fake_programs as fake_programs
+
+pytestmark = pytest.mark.usefixtures("fake_programs")
 
 OWNER = "owner"
 NODE = "node-1"

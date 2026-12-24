@@ -29,7 +29,9 @@ from mobe.core.app.composition.cells.reconcile import (
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.daemon.cells.reconcile.startup.test_startup_adopt import _World
 from tests.support.members.launch_digests import launch_digests as launch_digests
+from tests.support.members.fake_programs import fake_programs as fake_programs
 
+pytestmark = pytest.mark.usefixtures("fake_programs")
 
 def _seeded(world: _World) -> Any:
     def declared() -> bool:
