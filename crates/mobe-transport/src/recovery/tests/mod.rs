@@ -624,31 +624,99 @@ fn a_panicking_completion_hook_leaves_the_installed_session_open() {
     owner.close(Some(WAIT)).unwrap();
 }
 
-#[test]
-fn a_failed_close_of_a_rejected_candidate_is_offered_to_the_hub() {
-    let factory = Arc::new(Scripted {
-        close: Box::new(|_| Err(native("candidate close failed"))),
+/// The first closes of a candidate fail as often as given.
+fn stubborn_candidate(failures: usize) -> Scripted {
+    Scripted {
+        close: Box::new(move |index| {
+            if index < failures {
+                return Err(native("candidate close failed"));
+            }
+            Ok(())
+        }),
         ..Scripted::default()
-    });
+    }
+}
+
+#[test]
+fn a_candidate_that_cannot_be_closed_is_kept_until_a_close_works() {
+    let factory = Arc::new(stubborn_candidate(3));
     let (owner, seen) = owner_with(&factory, Immediate);
-    let closing = owner.clone();
+    let failed = Err(native("candidate close failed"));
+    let (closing, in_hook) = (owner.clone(), failed.clone());
     owner.set_before_install_hook(Arc::new(move || {
-        assert_eq!(
-            close(&closing, false),
-            Err(native("candidate close failed")),
-            "close does not report success for a candidate it could not close"
-        );
+        assert_eq!(close(&closing, false), in_hook);
     }));
     assert_eq!(
         owner.reconfigure(TransportConfig::default()),
         Err(TransportError::Closed)
     );
+    assert_eq!(factory.closes.load(Ordering::SeqCst), 2);
+
+    assert_eq!(owner.close(Some(WAIT)), failed);
+    assert_eq!(owner.health().state, SessionState::Closing);
+    owner.close(Some(WAIT)).unwrap();
+    assert_eq!(owner.health().state, SessionState::Closed);
+    assert_eq!(factory.closes.load(Ordering::SeqCst), 4);
     assert_eq!(
         reported(&owner, &seen),
         [OPENED, CLOSED, "zenoh.diagnostic.unavailable"]
     );
+}
+
+#[test]
+fn close_waits_for_a_producer_that_is_closing_its_candidate() {
+    let (gate, park) = gate();
+    let factory = Arc::new(Scripted {
+        close: Box::new(move |index| {
+            if index == 0 {
+                park();
+                return Err(native("candidate close failed"));
+            }
+            Ok(())
+        }),
+        ..Scripted::default()
+    });
+    let (owner, _) = owner_with(&factory, Immediate);
+    let closing = owner.clone();
+    owner.set_before_install_hook(Arc::new(move || {
+        assert_eq!(
+            closing.close(Some(Duration::ZERO)),
+            Err(TransportError::Timeout)
+        );
+    }));
+    let attempt = redial(&owner);
+    gate.entered.recv_timeout(WAIT).unwrap();
+    assert_eq!(
+        owner.close(Some(Duration::from_millis(50))),
+        Err(TransportError::Timeout),
+        "the candidate is still open"
+    );
+    gate.release.send(()).unwrap();
+    assert_eq!(attempt.join().unwrap(), Err(TransportError::Closed));
     owner.close(Some(WAIT)).unwrap();
+    assert_eq!(factory.closes.load(Ordering::SeqCst), 2);
     assert_eq!(owner.health().state, SessionState::Closed);
+}
+
+#[test]
+fn a_rebuild_closes_a_candidate_left_by_an_earlier_one_before_it_opens() {
+    let factory = Arc::new(stubborn_candidate(1));
+    let (tick, clock) = ticks();
+    let (owner, _) = owner_with(&factory, clock);
+    let first = AtomicBool::new(true);
+    owner.set_before_install_hook(Arc::new(move || {
+        assert!(!first.swap(false, Ordering::SeqCst), "injected hook panic");
+    }));
+    assert!(redial(&owner).join().is_err());
+    assert_eq!(owner.health().state, SessionState::Degraded);
+    assert_eq!(factory.closes.load(Ordering::SeqCst), 1);
+
+    tick.send(()).unwrap();
+    wait_for("the recovered session", || {
+        owner.health().state == SessionState::Open
+    });
+    assert_eq!(factory.closes.load(Ordering::SeqCst), 2);
+    owner.close(Some(WAIT)).unwrap();
 }
 
 #[test]

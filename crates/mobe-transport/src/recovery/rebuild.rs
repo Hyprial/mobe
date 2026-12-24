@@ -13,8 +13,10 @@
 // under ``inner``, after it and before and after the before hooks, so a cancelled
 // candidate is never installed. An opened candidate is kept in ``inner``, and
 // whoever takes it out closes it: the producer, or close, which would otherwise
-// leave it open for as long as a before hook runs. Close puts it back when that
-// fails, for its own retry or for the producer.
+// leave it open for as long as a before hook runs. When that fails it goes back:
+// close reports the error and tries again next time, and a later rebuild closes
+// it before it opens another. Close waits for a producer that is closing it, so
+// it never reports success for a candidate that may still be open.
 //
 // Installation, its events and the end of the reservation are one step under
 // ``inner``. Completion hooks run after it, when a panic or a close in a hook
@@ -139,6 +141,40 @@ pub(super) struct RebuildGuard {
     installed: bool,
 }
 
+impl Inner {
+    /// The caller closes it with ``Shared::close_candidate``.
+    pub(super) fn take_candidate(&mut self) -> Option<Opened> {
+        let candidate = self.candidate.take();
+        self.candidate_closing |= candidate.is_some();
+        candidate
+    }
+}
+
+impl Shared {
+    /// Close a candidate taken out of ``inner``. When that fails it goes back,
+    /// and a transport that was already closed has to be closed again.
+    pub(super) fn close_candidate(
+        &self,
+        factory: &dyn SessionFactory,
+        candidate: Opened,
+        reason: &str,
+        budget: Duration,
+    ) -> TransportResult<()> {
+        candidate.session.mark_closing(reason);
+        let closed = factory.close_candidate(Arc::clone(&candidate.session), Some(budget));
+        let mut inner = self.inner.lock_poison();
+        inner.candidate_closing = false;
+        if closed.is_err() {
+            inner.candidate = Some(candidate);
+            if inner.state == SessionState::Closed {
+                inner.state = SessionState::Closing;
+            }
+        }
+        self.query_changed.notify_all();
+        closed
+    }
+}
+
 impl RebuildGuard {
     /// Reserve the rebuild. The caller holds ``inner`` and has checked that
     /// no other rebuild is reserved and the transport is not closing.
@@ -212,7 +248,19 @@ impl RebuildGuard {
     }
 
     pub(super) fn open(&mut self, config: &TransportConfig) -> TransportResult<()> {
-        ensure_not_closing(&self.shared.inner.lock_poison())?;
+        let leftover = {
+            let mut inner = self.shared.inner.lock_poison();
+            ensure_not_closing(&inner)?;
+            inner.take_candidate()
+        };
+        if let Some(leftover) = leftover {
+            self.shared.close_candidate(
+                self.factory.as_ref(),
+                leftover,
+                "rebuild-abandoned",
+                SESSION_CLOSE_BUDGET,
+            )?;
+        }
         let candidate = Opened::new(self.factory.open(config)?);
         let mut inner = self.shared.inner.lock_poison();
         inner.candidate = Some(candidate);
@@ -321,6 +369,27 @@ impl Drop for RebuildGuard {
         }
         let (closing, candidate) = {
             let mut inner = self.shared.inner.lock_poison();
+            (ensure_not_closing(&inner).is_err(), inner.take_candidate())
+        };
+        if let Some(candidate) = candidate {
+            let reason = if closing {
+                self.reservation.rejected_by_close()
+            } else {
+                "rebuild-abandoned"
+            };
+            if let Err(error) = self.shared.close_candidate(
+                self.factory.as_ref(),
+                candidate,
+                reason,
+                SESSION_CLOSE_BUDGET,
+            ) {
+                self.shared
+                    .diagnostics
+                    .unavailable("candidate_close_failed", &error.to_string());
+            }
+        }
+        {
+            let mut inner = self.shared.inner.lock_poison();
             inner.rebuild = None;
             let closing = ensure_not_closing(&inner).is_err();
             let mut answer = TransportError::Closed;
@@ -340,22 +409,6 @@ impl Drop for RebuildGuard {
                 }
             }
             self.reservation.finish(Err(answer));
-            (closing, inner.candidate.take())
-        };
-        if let Some(candidate) = candidate {
-            candidate.session.mark_closing(if closing {
-                self.reservation.rejected_by_close()
-            } else {
-                "rebuild-abandoned"
-            });
-            if let Err(error) = self
-                .factory
-                .close_candidate(candidate.session, Some(SESSION_CLOSE_BUDGET))
-            {
-                self.shared
-                    .diagnostics
-                    .unavailable("candidate_close_failed", &error.to_string());
-            }
         }
         self.shared.recovery.start(&self.shared);
     }

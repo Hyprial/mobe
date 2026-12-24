@@ -85,26 +85,25 @@ impl SessionOwner {
         Ok(())
     }
 
-    /// Taken out of ``inner``, the candidate is this thread's to close. When
-    /// that fails it goes back, for the next close or for its producer.
+    /// A producer may be closing the candidate already; its result counts.
     fn close_candidate(
         &self,
         factory: &dyn SessionFactory,
         rebuild: Option<&Reservation>,
         end: Instant,
     ) -> TransportResult<()> {
+        let mut inner = self.shared.inner.lock_before(end)?;
+        while inner.candidate_closing {
+            (inner, _) = inner.wait_timeout(&self.shared.query_changed, remaining(end)?);
+        }
         let budget = remaining(end)?.min(SESSION_CLOSE_BUDGET);
-        let Some(candidate) = self.shared.inner.lock_before(end)?.candidate.take() else {
+        let Some(candidate) = inner.take_candidate() else {
             return Ok(());
         };
-        if let Some(rebuild) = rebuild {
-            candidate.session.mark_closing(rebuild.rejected_by_close());
-        }
-        let closed = factory.close_candidate(Arc::clone(&candidate.session), Some(budget));
-        if closed.is_err() {
-            self.shared.inner.lock_poison().candidate = Some(candidate);
-        }
-        closed
+        drop(inner);
+        let reason = rebuild.map_or("transport-close", Reservation::rejected_by_close);
+        self.shared
+            .close_candidate(factory, candidate, reason, budget)
     }
 
     pub(super) fn wait_for_reconfigure_drain<'a>(
