@@ -536,7 +536,12 @@ fn reconfigure_waits_while_data_stays_unavailable_during_background_open() {
         Arc::new(ImmediateClock),
     )
     .unwrap();
-    owner.reconfigure(TransportConfig::default()).unwrap_err();
+    assert_eq!(
+        owner.reconfigure(TransportConfig::default()),
+        Err(native(
+            "session rebuild failed (requested open: native transport error: redial failed; fallback open: native transport error: redial failed)"
+        ))
+    );
     opening.recv_timeout(WAIT).unwrap();
     let rebuilding = owner.health();
     let querying = operation(&owner, Operation::Query);

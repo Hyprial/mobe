@@ -921,6 +921,36 @@ fn diagnostic_message(name: &str, text: &dyn Fn(&str) -> String) -> Option<Strin
 #[cfg(test)]
 mod diagnostic_log_tests {
     #[test]
+    fn rebuild_hook_returns_when_the_exit_gate_is_closed() {
+        use pyo3::prelude::*;
+
+        if std::env::var_os("MOBE_TEST_CLOSED_REBUILD_GATE").is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("transport::diagnostic_log_tests::rebuild_hook_returns_when_the_exit_gate_is_closed")
+                .arg("--exact")
+                .env("MOBE_TEST_CLOSED_REBUILD_GATE", "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        Python::initialize();
+        let hook = Python::attach(|py| super::rebuild_hook(py.None()));
+        let (entered, finished) = std::sync::mpsc::channel();
+        crate::gate::close_for_test();
+        let worker = std::thread::spawn(move || {
+            hook();
+            entered.send(()).unwrap();
+        });
+        let answer = finished.recv_timeout(std::time::Duration::from_secs(1));
+        crate::gate::reopen_for_test();
+        if answer.is_ok() {
+            worker.join().unwrap();
+        }
+        assert_eq!(answer, Ok(()));
+    }
+
+    #[test]
     fn every_diagnostic_name_has_a_log_format() {
         for name in mobe_transport::diagnostics::EVENT_NAMES {
             assert!(

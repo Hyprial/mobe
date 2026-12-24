@@ -20,7 +20,7 @@ mod replay;
 mod tests;
 
 pub(crate) use data::still_before;
-use rebuild::{with_close_note, RebuildGuard, Reservation};
+use rebuild::{rebuild_close_deadline, with_close_note, RebuildGuard, Reservation};
 
 const INITIAL_SESSION_GENERATION: u64 = 1;
 
@@ -318,13 +318,14 @@ impl SessionOwner {
 
     pub fn reconfigure(&self, config: TransportConfig) -> TransportResult<()> {
         config.lock_wait_duration()?;
+        let rebuild_end = rebuild_close_deadline();
         let _attempt;
         let mut guard = {
             let mut inner = self.lock_drained_for_reconfigure()?;
             _attempt = self.shared.rebuild.begin();
             RebuildGuard::begin(&self.shared, &mut inner, true)
         };
-        let close_error = match guard.retire("reconfigure") {
+        let close_error = match guard.retire("reconfigure", rebuild_end) {
             Ok(close_error) => close_error,
             Err(error) => return guard.fail(error, true),
         };

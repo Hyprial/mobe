@@ -259,6 +259,12 @@ impl SessionFactory for ScriptedFactory {
     }
 }
 
+fn open_failures(requested: &str, fallback: &str) -> TransportError {
+    TransportError::Native(format!(
+        "session rebuild failed (requested open: native transport error: {requested}; fallback open: native transport error: {fallback})"
+    ))
+}
+
 #[test]
 fn close_drains_accepted_query_before_closing_native_session() {
     let factory = ScriptedFactory::new([OpenOutcome::Success]);
@@ -514,7 +520,10 @@ fn background_reopen_retries_missing_declarations_before_its_completion_hook() {
     let (completed, completion) = mpsc::channel();
     let _hook = owner.on_rebuild_complete(Arc::new(move || completed.send(()).unwrap()));
 
-    owner.reconfigure(TransportConfig::default()).unwrap_err();
+    assert_eq!(
+        owner.reconfigure(TransportConfig::default()),
+        Err(open_failures("new failed", "old failed"))
+    );
     completion.recv_timeout(Duration::from_secs(10)).unwrap();
     assert_eq!(clock.durations(), [Duration::from_secs(1); 2]);
     assert_replay_completed(&factory, &owner, 4);
@@ -669,7 +678,10 @@ fn degraded_health_reports_the_failed_recovery_attempt_without_a_rebuild_timesta
         OpenOutcome::Failure("retry failed"),
     ]);
     let owner = factory.owner_with_clock(Arc::new(RecoveryClockProbe::new(true)));
-    owner.reconfigure(TransportConfig::default()).unwrap_err();
+    assert_eq!(
+        owner.reconfigure(TransportConfig::default()),
+        Err(open_failures("new failed", "old failed"))
+    );
     assert_eq!(owner.health().recovery_attempts, 0);
 
     let error = owner.recover().unwrap_err();
@@ -701,7 +713,10 @@ fn degraded_recovery_uses_capped_exponential_backoff_and_resets_health_on_succes
         ..TransportConfig::default()
     };
 
-    owner.reconfigure(config).unwrap_err();
+    assert_eq!(
+        owner.reconfigure(config),
+        Err(open_failures("new failed", "old failed"))
+    );
     clock.wait_for_calls(6);
     assert_eq!(
         clock.durations(),
@@ -743,7 +758,10 @@ fn close_deadline_bounds_recovery_worker_waiting_in_before_hook() {
             hook_release.wait();
         }
     }));
-    owner.reconfigure(TransportConfig::default()).unwrap_err();
+    assert_eq!(
+        owner.reconfigure(TransportConfig::default()),
+        Err(open_failures("new failed", "old failed"))
+    );
     entered.wait();
 
     let closing = owner.clone();
@@ -781,7 +799,10 @@ fn close_cancels_degraded_recovery_before_another_open() {
         ..TransportConfig::default()
     };
 
-    owner.reconfigure(config).unwrap_err();
+    assert_eq!(
+        owner.reconfigure(config),
+        Err(open_failures("new failed", "old failed"))
+    );
     clock.wait_for_calls(1);
     let open_count = factory.open_count.load(Ordering::Acquire);
     owner.close(Some(Duration::from_secs(1))).unwrap();

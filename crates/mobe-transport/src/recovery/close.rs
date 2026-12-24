@@ -6,9 +6,9 @@
 // and becomes it again when it wakes up.
 use std::time::{Duration, Instant};
 
-use super::{ensure_accepting, Inner, SessionOwner};
+use super::{ensure_accepting, ensure_not_closing, lock_poison, Inner, SessionOwner};
 use crate::deadline::{lock_before, remaining, TrackedGuard};
-use crate::{SessionState, TransportError, TransportEvent, TransportResult};
+use crate::{SessionState, TransportEvent, TransportResult};
 
 pub(super) const REBUILD_QUERY_DRAIN_BUDGET: Duration = Duration::from_secs(5);
 

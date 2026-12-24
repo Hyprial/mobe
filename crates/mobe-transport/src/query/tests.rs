@@ -7,6 +7,7 @@ use zenoh::Wait;
 
 use super::*;
 use crate::recovery::SessionOwner;
+use crate::session::ZenohSessionFactory;
 use crate::{SessionFactory, SessionState, TransportConfig, TransportEvent};
 
 mod control;
@@ -243,6 +244,29 @@ impl SessionFactory for ShortFirstClose {
         }
         session.close(Some(budget))
     }
+
+    fn close_for_rebuild(
+        &self,
+        session: Arc<dyn Session>,
+        deadline: Option<Duration>,
+        force_native: bool,
+    ) -> TransportResult<Option<TransportError>> {
+        let mut budget = deadline.unwrap();
+        let mut budgets = self.budgets.lock().unwrap();
+        budgets.push(budget);
+        let attempts = budgets.len();
+        drop(budgets);
+        if attempts == 1 {
+            budget = Duration::from_millis(100);
+        } else {
+            let _ = self.second.send(());
+        }
+        match session.close_for_rebuild(Some(budget), force_native) {
+            Ok(()) => Ok(None),
+            Err(error) if session.retired() => Ok(Some(error)),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 #[test]
@@ -265,7 +289,7 @@ fn recovery_waits_for_a_handler_that_outlasts_the_first_close() {
     if retried.recv_timeout(Duration::from_secs(3)).is_err() {
         panic!("no second close: {:?}", outcome.try_recv());
     }
-    held.release();
+    held.release_without_reply();
     assert_eq!(outcome.recv_timeout(WAIT).unwrap(), Ok(()));
     worker.join().unwrap();
 
@@ -299,7 +323,7 @@ impl SessionFactory for QuickRebuildClose {
         force_native: bool,
     ) -> TransportResult<Option<TransportError>> {
         self.real
-            .close_for_rebuild(session, Some(Duration::from_millis(100)), force_native)
+            .close_for_rebuild(session, Some(Duration::from_millis(500)), force_native)
     }
 }
 
@@ -335,34 +359,42 @@ fn rebuild_closes_native_session_when_the_last_query_wait_expires() {
 }
 
 #[test]
-fn a_streaming_handler_cannot_reply_or_report_failure_after_its_session_closes() {
+fn a_closed_query_guard_skips_native_effects_and_failure_events() {
     let (owner, native) = quick_rebuild_owner();
-    let (entered, started) = channel();
-    let (release, held) = channel::<()>();
-    let held = Mutex::new(held);
-    let _registration = native
-        .declare_streaming_query_handler(
-            "stream-held",
-            Box::new(move |key, _, reply| {
-                entered.send(()).unwrap();
-                let _ = held.lock().unwrap().recv();
-                reply(key.to_owned(), b"late".to_vec())
-            }),
-            0,
-        )
+    let (query_sent, query_received) = channel();
+    let queryable = native
+        .session
+        .declare_queryable("guard")
+        .callback(move |query| query_sent.send(query).unwrap())
+        .wait()
         .unwrap();
-    let replies = submit(&native.session, "stream-held");
-    started.recv_timeout(WAIT).unwrap();
-
+    let replies = submit(&native.session, "guard");
+    let query = query_received.recv_timeout(WAIT).unwrap();
     owner.recover().unwrap();
-    drop(release);
+    let mut guard = QueryGuard::new(
+        query,
+        native.events.clone(),
+        native.session.clone(),
+        Arc::clone(&native.native_close),
+    );
 
+    let mut called = false;
+    let result = guard.when_open(|| {
+        called = true;
+        Ok(())
+    });
+
+    assert!(result.is_none());
+    assert!(!called);
+    fail_query(&mut guard);
+    drop(guard);
     expect_drop(replies);
     assert_eq!(
         native.event_count(TransportEvent::QueryableCallbackFailed),
         0
     );
     assert_eq!(native.event_count(TransportEvent::QueryableDropFailed), 0);
+    let _ = queryable.undeclare().wait();
     owner.close(Some(WAIT)).unwrap();
 }
 
@@ -375,7 +407,7 @@ fn reopen_of_an_already_closed_session_does_not_wait_for_its_handler() {
     let began = Instant::now();
     owner.put("query/reopen", b"reopens").unwrap();
 
-    assert!(began.elapsed() < Duration::from_secs(2));
+    assert!(began.elapsed() < Duration::from_millis(400));
     assert_eq!(owner.health().generation, 1);
     held.release_without_reply();
     owner.close(Some(WAIT)).unwrap();

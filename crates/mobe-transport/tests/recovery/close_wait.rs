@@ -178,3 +178,76 @@ fn owner_close_keeps_its_deadline_during_pending_listener_close() {
     assert_eq!(owner.health().state, SessionState::Closed);
     assert_eq!(factory.opens.load(Ordering::Relaxed), 1);
 }
+
+struct BudgetSession(Duration);
+
+impl Session for BudgetSession {
+    fn close(&self, _: Option<Duration>) -> TransportResult<()> {
+        Ok(())
+    }
+
+    fn wait_for_rebuild_queries(&self, deadline: Instant) -> TransportResult<()> {
+        thread::sleep(
+            self.0
+                .min(deadline.saturating_duration_since(Instant::now())),
+        );
+        Ok(())
+    }
+}
+
+struct BudgetFactory {
+    opens: AtomicUsize,
+    attempts: AtomicUsize,
+    budgets: Mutex<Vec<Duration>>,
+}
+
+impl SessionFactory for BudgetFactory {
+    fn open(&self, _: &TransportConfig) -> TransportResult<Arc<dyn Session>> {
+        let delay = if self.opens.fetch_add(1, Ordering::Relaxed) == 0 {
+            Duration::from_millis(200)
+        } else {
+            Duration::ZERO
+        };
+        Ok(Arc::new(BudgetSession(delay)))
+    }
+
+    fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()> {
+        session.close(deadline)
+    }
+
+    fn close_for_rebuild(
+        &self,
+        _: Arc<dyn Session>,
+        deadline: Option<Duration>,
+        _: bool,
+    ) -> TransportResult<Option<TransportError>> {
+        self.budgets.lock().unwrap().push(deadline.unwrap());
+        if self.attempts.fetch_add(1, Ordering::Relaxed) == 0 {
+            Err(TransportError::Timeout)
+        } else {
+            Ok(None)
+        }
+    }
+}
+
+#[test]
+fn reconfigure_query_drain_and_close_attempts_share_one_deadline() {
+    let factory = Arc::new(BudgetFactory {
+        opens: AtomicUsize::new(0),
+        attempts: AtomicUsize::new(0),
+        budgets: Mutex::new(Vec::new()),
+    });
+    let owner = SessionOwner::with_factory(TransportConfig::default(), factory.clone()).unwrap();
+
+    owner.reconfigure(TransportConfig::default()).unwrap();
+
+    let budgets = factory.budgets.lock().unwrap().clone();
+    assert_eq!(budgets.len(), 2);
+    assert!(budgets[0] <= Duration::from_secs(5));
+    assert!(
+        budgets[1] <= Duration::from_millis(10_850),
+        "the close retry received a fresh budget: {budgets:?}"
+    );
+    assert!(budgets[1] > Duration::from_secs(10));
+    owner.close(Some(WAIT)).unwrap();
+}

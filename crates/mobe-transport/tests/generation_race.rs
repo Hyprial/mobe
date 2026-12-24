@@ -123,7 +123,12 @@ fn degraded_recovery_replays_the_caller_generation_unchanged() {
         connect: vec!["tcp/127.0.0.1:9005".to_owned()],
         ..TransportConfig::default()
     };
-    owner.reconfigure(config).unwrap_err();
+    assert_eq!(
+        owner.reconfigure(config),
+        Err(TransportError::Native(
+            "session rebuild failed (requested open: native transport error: open failed; fallback open: native transport error: open failed)".to_owned()
+        ))
+    );
 
     owner.recover().unwrap();
     owner.dispatch_sample(&subscription, sample(99)).unwrap();

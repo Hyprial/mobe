@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::session::ZenohSessionFactory;
 use crate::test_support::{names, owner_with_events, stop, wait_for, TestFactory};
-use crate::{LockRole, Session, SessionFactory, TransportConfig};
+use crate::{LockRole, Session, SessionFactory, TransportConfig, TransportError};
 
 #[test]
 fn close_times_out_while_waiting_for_the_initial_state_lock() {
@@ -42,9 +42,7 @@ fn close_finishes_while_another_threads_reconfigure_hook_is_parked() {
         let _ = release_rx.lock().unwrap().recv();
     }));
     let rebuilding = owner.clone();
-    let worker = thread::spawn(move || {
-        rebuilding.reconfigure(TransportConfig::default())
-    });
+    let worker = thread::spawn(move || rebuilding.reconfigure(TransportConfig::default()));
     entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
 
     let started = Instant::now();
@@ -59,8 +57,6 @@ fn close_finishes_while_another_threads_reconfigure_hook_is_parked() {
     );
     assert_eq!(owner.health().state, SessionState::Closed);
 }
-
-
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -120,8 +116,14 @@ fn another_thread_holding_the_lock_is_named_until_it_releases() {
     assert_eq!(holder.thread, "lock-holder-a");
     assert_eq!(holder.role, LockRole::Lock);
     assert_eq!(holder.python_thread, None);
-    let site = holder.acquired_at.expect("the acquire is located").to_string();
-    assert!(site.contains("recovery/close/tests.rs:"), "acquired at {site}");
+    let site = holder
+        .acquired_at
+        .expect("the acquire is located")
+        .to_string();
+    assert!(
+        site.contains("recovery/close/tests.rs:"),
+        "acquired at {site}"
+    );
     assert_eq!(
         owner.lock_holder(),
         Some(holder.clone()),
@@ -177,7 +179,11 @@ fn a_panic_while_holding_the_lock_clears_the_record() {
     });
 
     assert!(worker.join().is_err());
-    assert_eq!(owner.lock_holder(), None, "an unwinding holder is forgotten");
+    assert_eq!(
+        owner.lock_holder(),
+        None,
+        "an unwinding holder is forgotten"
+    );
     assert_eq!(owner.health().state, SessionState::Open);
     owner.close(Some(WAIT)).unwrap();
 }
@@ -218,8 +224,6 @@ fn a_rebuild_in_progress_is_reported_when_nobody_holds_the_lock() {
     owner.close(Some(WAIT)).unwrap();
 }
 
-
-
 struct FlakySession {
     closes: AtomicUsize,
 }
@@ -243,11 +247,7 @@ impl SessionFactory for FlakyFactory {
         }))
     }
 
-    fn close(
-        &self,
-        session: Arc<dyn Session>,
-        deadline: Option<Duration>,
-    ) -> TransportResult<()> {
+    fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()> {
         session.close(deadline)
     }
 }
@@ -259,7 +259,9 @@ fn closed_is_reported_once_and_only_after_a_successful_native_close() {
         owner.close(Some(Duration::from_millis(50))).is_err(),
         "the injected native close failure is reported"
     );
-    owner.diagnostics().unavailable("marker", "between the closes");
+    owner
+        .diagnostics()
+        .unavailable("marker", "between the closes");
     owner.close(Some(Duration::from_secs(5))).unwrap();
     stop(&owner);
     assert_eq!(
@@ -292,11 +294,7 @@ impl SessionFactory for OverdueFactory {
         Ok(Arc::new(OverdueSession(Mutex::new(closing))))
     }
 
-    fn close(
-        &self,
-        session: Arc<dyn Session>,
-        deadline: Option<Duration>,
-    ) -> TransportResult<()> {
+    fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()> {
         session.close(deadline)
     }
 }
@@ -308,7 +306,9 @@ fn close_succeeds_when_its_budget_ran_out_inside_a_native_close_that_worked() {
     let closing = owner.clone();
     let (send, answer) = channel();
     thread::spawn(move || send.send(closing.close(Some(Duration::from_millis(250)))));
-    in_native_close.recv_timeout(Duration::from_secs(5)).unwrap();
+    in_native_close
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
     let busy = owner.shared.inner.lock_poison();
     wait_for("the event of the close that worked", || {
         names(&seen).contains(&"zenoh.session.closed")
@@ -322,5 +322,8 @@ fn close_succeeds_when_its_budget_ran_out_inside_a_native_close_that_worked() {
     assert_eq!(answer.recv_timeout(Duration::from_secs(5)), Ok(Ok(())));
     assert_eq!(owner.health().state, SessionState::Closed);
     stop(&owner);
-    assert_eq!(names(&seen), ["zenoh.session.opened", "zenoh.session.closed"]);
+    assert_eq!(
+        names(&seen),
+        ["zenoh.session.opened", "zenoh.session.closed"]
+    );
 }

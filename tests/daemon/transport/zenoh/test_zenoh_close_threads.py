@@ -1,9 +1,10 @@
 """``ZenohTransport.close`` waits for the threads it told to stop.
 
 Decision record (S6 slice A5, 2026-12-22):
-- ``test_the_production_opener_leaves_no_python_thread_after_close`` uses the
+- ``test_the_production_opener_leaves_no_worker_thread_after_close`` uses the
   public ``_open_transport`` surface and runs on both python and rust via
-  ``MOBE_TRANSPORT_IMPL``.
+  ``MOBE_TRANSPORT_IMPL``. Python checks ``threading.enumerate()`` exactly;
+  Rust checks native threads through Linux ``/proc`` where available.
 - Python-only tests in this file (inspect Python ``ZenohTransport`` private
   diagnostic/callback threads and ``join_stopped``):
   - test_close_returns_after_the_event_thread_ended: hooks private ``_emit_diagnostic``/``_offer_diagnostic`` and checks ``_diagnostic_thread``.
@@ -16,6 +17,7 @@ Decision record (S6 slice A5, 2026-12-22):
 from __future__ import annotations
 
 from dataclasses import replace
+import os
 import socket
 import threading
 import time
@@ -50,6 +52,25 @@ def _python_threads() -> set[threading.Thread]:
 
     dummy = threading._DummyThread  # type: ignore[attr-defined]
     return {thread for thread in threading.enumerate() if not isinstance(thread, dummy)}
+
+
+def _os_thread_count() -> int | None:
+    if not os.path.isfile("/proc/self/status"):
+        return None
+    with open("/proc/self/status", encoding="utf-8") as handle:
+        for line in handle:
+            if line.startswith("Threads:"):
+                return int(line.split()[1])
+    return None
+
+
+def _settled_os_thread_count(expected: int) -> int | None:
+    deadline = time.monotonic() + 2.0
+    current = _os_thread_count()
+    while current != expected and time.monotonic() < deadline:
+        time.sleep(0.05)
+        current = _os_thread_count()
+    return current
 
 
 @pytest.fixture
@@ -144,7 +165,7 @@ def test_a_blocked_callback_costs_close_a_second_and_a_warning(
 
 
 @pytest.mark.parametrize("impl", IMPLEMENTATIONS)
-def test_the_production_opener_leaves_no_python_thread_after_close(
+def test_the_production_opener_leaves_no_worker_thread_after_close(
     monkeypatch: pytest.MonkeyPatch, impl: str
 ) -> None:
     """Uses the public surface only, so it holds for every transport implementation."""
@@ -152,6 +173,7 @@ def test_the_production_opener_leaves_no_python_thread_after_close(
     require_transport_impl(impl)
     monkeypatch.setenv("MOBE_TRANSPORT_IMPL", impl)
     before = _python_threads()
+    before_os = _os_thread_count()
     listen = _endpoint()
     base = default_transport_config()
     first, _, _ = _open_transport(replace(base, listen=(listen,), connect=()), ())
@@ -171,4 +193,7 @@ def test_the_production_opener_leaves_no_python_thread_after_close(
     finally:
         second.close()
         first.close()
-    assert {thread.name for thread in _python_threads() - before} == set()
+    if impl == "python":
+        assert {thread.name for thread in _python_threads() - before} == set()
+    elif before_os is not None:
+        assert _settled_os_thread_count(before_os) == before_os

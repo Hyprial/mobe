@@ -5,7 +5,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mobe_transport::{
-    SampleKind, Sink, Transport, TransportConfig, TransportError, TransportEvent, TransportSample,
+    SampleKind, Sink, Transport, TransportConfig, TransportError, TransportEvent, TransportResult,
+    TransportSample,
 };
 
 struct ReentrantSink {
@@ -565,11 +566,20 @@ fn a_subscriber_callback_can_close_its_own_transport() {
         )
         .unwrap();
 
-    client
-        .put("mobe/v1/inbox/actor/self-close", b"close")
-        .unwrap();
+    let began = Instant::now();
+    let answer = loop {
+        client
+            .put("mobe/v1/inbox/actor/self-close", b"close")
+            .unwrap();
+        match closed.recv_timeout(Duration::from_millis(50)) {
+            Ok(answer) => break answer,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(error) => panic!("callback result channel failed: {error}"),
+        }
+        assert!(began.elapsed() < Duration::from_secs(5));
+    };
 
-    assert_eq!(closed.recv_timeout(Duration::from_secs(6)), Ok(Ok(())));
+    assert_eq!(answer, Ok(()));
     assert_eq!(
         listener.health().state,
         mobe_transport::SessionState::Closed
@@ -611,10 +621,18 @@ fn close_waits_one_second_for_a_blocked_subscriber_and_succeeds() {
             1,
         )
         .unwrap();
-    client
-        .put("mobe/v1/inbox/actor/blocked-close", b"block")
-        .unwrap();
-    started.recv_timeout(Duration::from_secs(5)).unwrap();
+    let publish_began = Instant::now();
+    loop {
+        client
+            .put("mobe/v1/inbox/actor/blocked-close", b"block")
+            .unwrap();
+        match started.recv_timeout(Duration::from_millis(50)) {
+            Ok(()) => break,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(error) => panic!("callback entry channel failed: {error}"),
+        }
+        assert!(publish_began.elapsed() < Duration::from_secs(5));
+    }
 
     let began = Instant::now();
     let result = listener.close(Some(Duration::from_secs(5)));

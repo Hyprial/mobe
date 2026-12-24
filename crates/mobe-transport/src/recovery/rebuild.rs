@@ -27,7 +27,8 @@
 // Waiters hold only the reservation's mutex.
 //
 // A rebuild retains the usual 5-second close attempt, then uses one 11-second
-// total budget. The last attempt starts native close alongside its query wait,
+// total budget. Reconfigure starts that budget before its initial query drain.
+// The last attempt starts native close alongside its query wait,
 // so a handler that outlasts that wait cannot keep the old listener bound.
 // Zenoh 1.9.0 allows 10 seconds for native close; the extra second covers
 // worker scheduling. Rebuild close does not wait for local callback workers.
@@ -46,6 +47,10 @@ use crate::{
 
 const SESSION_CLOSE_BUDGET: Duration = Duration::from_secs(5);
 const REBUILD_CLOSE_BUDGET: Duration = Duration::from_secs(11);
+
+pub(super) fn rebuild_close_deadline() -> Instant {
+    Instant::now() + REBUILD_CLOSE_BUDGET
+}
 
 /// What others see of a rebuild. Operations wait for ``answer``, and only for
 /// a foreground rebuild; close waits while ``retiring``.
@@ -150,17 +155,22 @@ impl RebuildGuard {
 
     /// The Retiring phase. ``Ok(Some(error))`` is a close the factory reports
     /// as failed while confirming that the session holds no listener any more.
-    pub(super) fn retire(&mut self, reason: &str) -> TransportResult<Option<TransportError>> {
+    pub(super) fn retire(
+        &mut self,
+        reason: &str,
+        end: Instant,
+    ) -> TransportResult<Option<TransportError>> {
         let Some(old) = self.old_session.take() else {
             return Ok(None);
         };
         old.session.mark_closing(reason);
-        let end = Instant::now() + REBUILD_CLOSE_BUDGET;
         let close = |budget, force_native| {
             self.factory
                 .close_for_rebuild(Arc::clone(&old.session), Some(budget), force_native)
         };
-        let closed = match close(SESSION_CLOSE_BUDGET, false) {
+        let first =
+            remaining(end).and_then(|budget| close(budget.min(SESSION_CLOSE_BUDGET), false));
+        let closed = match first {
             Err(first @ (TransportError::Timeout | TransportError::CloseQueryDrainTimeout)) => {
                 let retry = ensure_not_closing(&self.shared.inner.lock_poison())
                     .and_then(|()| remaining(end));
@@ -201,7 +211,7 @@ impl RebuildGuard {
     /// Retire the old session, open its configuration again and install that.
     pub(super) fn reopen(mut self, reason: &str, announce: Announce) -> TransportResult<()> {
         let config = self.config.clone();
-        let close_error = match self.retire(reason) {
+        let close_error = match self.retire(reason, rebuild_close_deadline()) {
             Ok(close_error) => close_error,
             Err(error) => {
                 let foreground = self.reservation.foreground;

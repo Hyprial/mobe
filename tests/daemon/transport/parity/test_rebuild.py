@@ -35,7 +35,7 @@ import pytest
 
 from mobe.core.runtime.ports import KeySpace, TransportClosed, TransportControl
 
-from .conftest import open_session
+from .conftest import open_native, open_session
 from .support import (
     Collector,
     free_endpoint,
@@ -774,41 +774,62 @@ def test_the_native_reopen_hook_runs_after_the_new_session_is_installed(listener
     assert len(generations) == 1, "the hook ran after it was removed"
 
 
-def test_a_subscriber_callback_may_close_its_own_native_transport(native) -> None:
+@pytest.fixture
+def native_pair(impl: str):
+    endpoint = free_endpoint()
+    listener = open_native(impl, listen=(endpoint,))
+    client = open_native(impl, connect=(endpoint,))
+    try:
+        yield listener, client
+    finally:
+        client.close()
+        listener.close()
+
+
+def _put_until(client, key: str, entered: threading.Event) -> None:
+    deadline = time.monotonic() + 10.0
+    while not entered.is_set() and time.monotonic() < deadline:
+        client.put(key, b"probe")
+        entered.wait(0.05)
+    assert entered.is_set()
+
+
+def test_a_subscriber_callback_may_close_its_own_native_transport(native_pair) -> None:
+    listener, client = native_pair
     finished = threading.Event()
     failures: list[BaseException] = []
 
     def close(_sample) -> None:
         try:
-            native.close()
+            listener.close()
         except BaseException as error:
             failures.append(error)
         finally:
             finished.set()
 
-    native.subscribe("mobe/v1/inbox/actor/message", close, generation=1)
-    native.put("mobe/v1/inbox/actor/message", b"close")
+    _registration = listener.subscribe("mobe/v1/inbox/actor/message", close, generation=1)
+    _put_until(client, "mobe/v1/inbox/actor/message", finished)
 
     assert finished.wait(6.0)
     assert failures == []
-    assert native.session_health()["state"] == "closed"
+    assert listener.session_health()["state"] == "closed"
 
 
 def test_a_blocked_subscriber_costs_native_close_a_second_and_one_warning(
-    native, caplog: pytest.LogCaptureFixture
+    native_pair, caplog: pytest.LogCaptureFixture
 ) -> None:
+    listener, client = native_pair
     entered, release = threading.Event(), threading.Event()
 
     def blocked(_sample) -> None:
         entered.set()
         release.wait(15.0)
 
-    native.subscribe("mobe/v1/inbox/actor/message", blocked, generation=1)
-    native.put("mobe/v1/inbox/actor/message", b"block")
-    assert entered.wait(5.0)
+    _registration = listener.subscribe("mobe/v1/inbox/actor/message", blocked, generation=1)
+    _put_until(client, "mobe/v1/inbox/actor/message", entered)
     try:
         started = time.monotonic()
-        native.close()
+        listener.close()
         assert time.monotonic() - started < 3.0
         warnings = [
             record
@@ -820,21 +841,24 @@ def test_a_blocked_subscriber_costs_native_close_a_second_and_one_warning(
         release.set()
 
 
-def test_a_query_handler_that_closes_its_native_transport_times_out(native) -> None:
+def test_a_query_handler_that_closes_its_native_transport_times_out(native_pair) -> None:
+    listener, client = native_pair
     finished = threading.Event()
     failures: list[BaseException] = []
 
     def close(_selector):
         try:
-            native.close()
+            listener.close()
         except BaseException as error:
             failures.append(error)
         finally:
             finished.set()
         return b"after-close"
 
-    native.declare_queryable("mobe/v1/msg/status/node", close, generation=1)
-    native.get("mobe/v1/msg/status/node", timeout=8.0)
+    _registration = listener.declare_queryable("mobe/v1/msg/status/node", close, generation=1)
+    deadline = time.monotonic() + 15.0
+    while not finished.is_set() and time.monotonic() < deadline:
+        client.get("mobe/v1/msg/status/node", timeout=0.2)
 
     assert finished.is_set()
     assert len(failures) == 1

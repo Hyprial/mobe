@@ -58,6 +58,24 @@ impl SessionFactory for Sessions {
         }
         session.close(deadline)
     }
+
+    fn close_for_rebuild(
+        &self,
+        session: Arc<dyn Session>,
+        deadline: Option<Duration>,
+        force_native: bool,
+    ) -> TransportResult<Option<TransportError>> {
+        let gate = self.close_gate.lock().unwrap().take();
+        if let Some((entered, held)) = gate {
+            entered.send(()).unwrap();
+            let _ = held.recv();
+        }
+        match session.close_for_rebuild(deadline, force_native) {
+            Ok(()) => Ok(None),
+            Err(error) if session.retired() => Ok(Some(error)),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 struct GatedClock(Mutex<Receiver<()>>);

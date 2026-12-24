@@ -161,3 +161,13 @@ pub(crate) fn register_exit_hook(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.py().import("atexit")?.call_method1("register", (hook,))?;
     Ok(())
 }
+
+#[cfg(test)]
+pub(crate) fn close_for_test() {
+    close_and_wait();
+}
+
+#[cfg(test)]
+pub(crate) fn reopen_for_test() {
+    lock(&GATE).closed = false;
+}

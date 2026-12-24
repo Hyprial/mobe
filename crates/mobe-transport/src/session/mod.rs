@@ -374,6 +374,7 @@ impl ZenohSessionFactory {
 impl SessionFactory for ZenohSessionFactory {
     fn open(&self, config: &TransportConfig) -> TransportResult<Arc<dyn Session>> {
         self.open_native(config)
+            .map(|session| -> Arc<dyn Session> { session })
     }
 
     fn share_drops(&self, drops: Arc<CallbackDrops>) {
@@ -389,6 +390,19 @@ impl SessionFactory for ZenohSessionFactory {
 
     fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()> {
         session.close(deadline)
+    }
+
+    fn close_for_rebuild(
+        &self,
+        session: Arc<dyn Session>,
+        deadline: Option<Duration>,
+        force_native: bool,
+    ) -> TransportResult<Option<TransportError>> {
+        match session.close_for_rebuild(deadline, force_native) {
+            Ok(()) => Ok(None),
+            Err(error) if session.retired() => Ok(Some(error)),
+            Err(error) => Err(error),
+        }
     }
 
     fn close_candidate(
@@ -420,7 +434,7 @@ pub(crate) struct ZenohSession {
 }
 
 impl ZenohSession {
-    fn start_native_close(&self, end: Instant) -> TransportResult<()> {
+    pub(crate) fn start_native_close(&self, end: Instant) -> TransportResult<()> {
         use zenoh::Wait;
 
         let mut close = crate::deadline::lock_before(&self.native_close, end)?;
