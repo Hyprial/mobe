@@ -208,6 +208,66 @@ fn rebuild_drain_timeout_preserves_session_and_resumes_query_admission() {
     held.release();
 }
 
+/// Gives the first close only a short time and says when a second one starts.
+struct ShortFirstClose {
+    sessions: FirstSession,
+    budgets: Mutex<Vec<Duration>>,
+    second: Sender<()>,
+}
+
+impl SessionFactory for ShortFirstClose {
+    fn open(&self, config: &TransportConfig) -> TransportResult<Arc<dyn Session>> {
+        self.sessions.open(config)
+    }
+
+    fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()> {
+        let mut budget = deadline.unwrap();
+        let mut budgets = self.budgets.lock().unwrap();
+        budgets.push(budget);
+        let attempts = budgets.len();
+        drop(budgets);
+        if attempts == 1 {
+            budget = Duration::from_millis(100);
+        } else {
+            let _ = self.second.send(());
+        }
+        session.close(Some(budget))
+    }
+}
+
+#[test]
+fn recovery_waits_for_a_handler_that_outlasts_the_first_close() {
+    let native = Arc::new(open_session());
+    let (second, retried) = channel();
+    let factory = Arc::new(ShortFirstClose {
+        sessions: FirstSession(Mutex::new(Some(native.clone()))),
+        budgets: Mutex::default(),
+        second,
+    });
+    let owner = SessionOwner::with_factory(TransportConfig::default(), factory.clone()).unwrap();
+    let held = hold_workers(&native, 1);
+    let recovering = owner.clone();
+    let (done, outcome) = channel();
+    let worker = thread::spawn(move || {
+        let _ = done.send(recovering.recover());
+    });
+
+    if retried.recv_timeout(Duration::from_secs(3)).is_err() {
+        panic!("no second close: {:?}", outcome.try_recv());
+    }
+    held.release();
+    assert_eq!(outcome.recv_timeout(WAIT).unwrap(), Ok(()));
+    worker.join().unwrap();
+
+    assert!(native.session.is_closed());
+    assert_eq!(owner.health().generation, 1);
+    assert_eq!(owner.event_count(TransportEvent::SessionReopened), 1);
+    let budgets = factory.budgets.lock().unwrap().clone();
+    assert_eq!(budgets.len(), 2);
+    assert!(budgets[1] < Duration::from_secs(11), "{budgets:?}");
+    owner.close(Some(WAIT)).unwrap();
+}
+
 #[test]
 fn close_cancels_a_rebuild_drain_and_leaves_the_native_session_open_until_retry() {
     let (owner, native) = live_owner();
