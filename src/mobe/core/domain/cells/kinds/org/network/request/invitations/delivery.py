@@ -22,7 +22,8 @@ from typing import Any
 from mobe.kernel import ipc_errors
 
 from ..policy import read_accept_requests
-from ..ports import RequestMailboxPorts
+from ...authorities import ACCOUNT_RECORDED
+from ..ports import RequestMailboxPorts, VerifiedMailboxRequest
 from ..store import mailbox_space_lock, read_issuance_state
 
 DEFER = "deferred"
@@ -83,3 +84,30 @@ def delivery_refusal(
     if seat is None:
         return "MEMBER_REVOKED"
     return None if seat == saved_seat else "OPERATION_CONFLICT"
+
+
+def account_answer(
+    ports: RequestMailboxPorts, space_id: str, tailnet_id: str, mailbox_id: str, verified: VerifiedMailboxRequest,
+) -> tuple[str, str]:
+    """Record the account of a device that is already a member; the refusal code, or "" and the sealed answer."""
+
+    if ports.record_account is None or ports.seal is None or space_id != tailnet_id:
+        return "MEMBER_UNKNOWN", ""
+    code = ports.record_account(
+        tailnet_id=tailnet_id, owner=verified.preferred_username, verified_sub=verified.sub,
+        device_public_key=verified.device_public_key,
+    )
+    if code:
+        return code, ""
+    try:
+        sealed = ports.seal(
+            binding={
+                "requestId": verified.request_id, "mailboxId": mailbox_id, "org": space_id, "uid": verified.sub,
+                "owner": verified.preferred_username, "devicePublicKey": verified.device_public_key,
+                "expiresAtMs": verified.exp_ms,
+            },
+            payload=ACCOUNT_RECORDED,
+        )
+        return "", str(sealed["ciphertext"])
+    except Exception:  # noqa: BLE001
+        return "AUTHORITY_UNREACHABLE", ""

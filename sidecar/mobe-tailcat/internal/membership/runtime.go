@@ -268,7 +268,7 @@ func (m *Manager) dmQueryLocked(r Request, peer string, params AdmissionFetchPar
 		TailnetRevision: tn.Revision, Grants: []dmGrant{},
 	}
 	for id, record := range tn.Invites {
-		if record.State != InviteStateRedeemed || record.BoundSubject == "" {
+		if record.State != InviteStateRedeemed {
 			continue
 		}
 		row, err := record.decision(tn.TailnetID, id)
@@ -291,30 +291,22 @@ func (m *Manager) dmQueryLocked(r Request, peer string, params AdmissionFetchPar
 
 func (q *DMRosterQuery) bound(params AdmissionFetchParams, deviceID, uid string) bool {
 	root, target := false, false
-	var subject string
+	subject, proven := "", map[string]bool{}
 	for _, grant := range q.Grants {
 		row := grant.Decision
 		if row.DeviceID != deviceID || (row.SpaceID != params.SpaceID && row.SpaceID != params.TailnetID) {
 			continue
 		}
-		if subject != "" && subject != row.BoundSubject {
-			return false
-		}
-		subject = row.BoundSubject
-		if row.SpaceID == params.SpaceID {
-			if target {
+		if row.BoundSubject != "" {
+			if proven[row.SpaceID] || (subject != "" && subject != row.BoundSubject) {
 				return false
 			}
-			target = true
+			subject, proven[row.SpaceID] = row.BoundSubject, true
 		}
-		if row.SpaceID == params.TailnetID {
-			if root {
-				return false
-			}
-			root = true
-		}
+		target = target || row.SpaceID == params.SpaceID
+		root = root || row.SpaceID == params.TailnetID
 	}
-	return root && target && (uid == "" || uid == "u."+subject)
+	return root && target && (uid == "" || subject == "" || uid == "u."+subject)
 }
 
 func (m *Manager) publishDMRoster(ctx context.Context, r Request, peer string) (json.RawMessage, error) {

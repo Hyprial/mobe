@@ -1,0 +1,60 @@
+package dmrostertest
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/labrelay"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
+)
+
+func TestDeviceAdmittedWithoutAnAccountIsLeftToTheDaemon(t *testing.T) {
+	relay := labrelay.Start(t)
+	auth, peer := start(t, relay, "founder"), start(t, relay, "joiner")
+	pin := auth.self
+	auth.request(t, "membership-init", "start", membership.InitParams{
+		OperationID: "start", TailnetID: "root", Authority: pin, Migration: membership.Migration{Source: "new", Completed: true},
+		Members: []membership.Member{{Owner: pin.Owner, DeviceID: pin.DeviceID, MasterPublic: pin.MasterPublic, ServerPublic: pin.ServerPublic, ClientPublicByServer: map[string]string{}, Address: pin.Address, State: "active", Revision: 1}},
+	})
+	auth.expect(t, "membership-result", "start")
+	auth.request(t, "invite-create", "create", membership.CreateParams{
+		OperationID: "issue", TailnetID: "root", SpaceID: "root", ExpiresAtMs: time.Now().Add(time.Minute).UnixMilli(),
+	})
+	var created struct {
+		Invite membership.InviteV3 `json:"invite"`
+	}
+	if err := json.Unmarshal(auth.expect(t, "membership-result", "create").Data, &created); err != nil {
+		t.Fatal(err)
+	}
+	peer.request(t, "invite-redeem", "join", membership.RedeemParams{OperationID: "redeem", Invite: created.Invite})
+	peer.expect(t, "membership-result", "join")
+
+	founder := map[string]string{"deviceId": pin.DeviceID, "uid": "u.ou_1111111111111111", "addedAt": "first", "aclAddedAt": "one"}
+	joiner := map[string]string{"deviceId": peer.self.DeviceID, "uid": "u.ou_2222222222222222", "addedAt": "second", "aclAddedAt": "two"}
+	for _, step := range []struct {
+		seats []map[string]string
+		event string
+		code  string
+	}{
+		{[]map[string]string{founder}, "error", "MEMBER_UNKNOWN"},
+		{[]map[string]string{founder, joiner}, "membership-result", ""},
+	} {
+		peer.request(t, "dm-roster", "lookup", membership.AdmissionFetchParams{TailnetID: "root", SpaceID: "root"})
+		callback := auth.expect(t, "dm-roster-read", "")
+		var read struct {
+			Query membership.DMRosterQuery `json:"query"`
+		}
+		if err := json.Unmarshal(callback.Data, &read); err != nil || len(read.Query.Grants) != 1 ||
+			read.Query.Grants[0].Decision.DeviceID != peer.self.DeviceID || read.Query.Grants[0].Decision.BoundSubject != "" {
+			t.Fatalf("the daemon does not see the device without an account: %s", callback.Data)
+		}
+		auth.send(t, map[string]any{"op": "dm-roster-description", "requestId": callback.RequestID, "description": map[string]any{
+			"scopeRevision": strings.Repeat("a", 64), "seats": step.seats,
+		}})
+		if result := peer.expect(t, step.event, "lookup"); result.Code != step.code {
+			t.Fatalf("got %q, want %q", result.Code, step.code)
+		}
+	}
+}

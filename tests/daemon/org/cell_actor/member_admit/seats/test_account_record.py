@@ -1,0 +1,217 @@
+"""A device admitted without an account gets one on record from its own account proof."""
+
+from copy import deepcopy
+import json
+from pathlib import Path
+
+import pytest
+
+from mobe.core.app.application.netendpoints.forwarding import _ForwardingOpsMixin
+from mobe.core.app.application.netendpoints.org_admission import admit_org_member, precheck_org_member_admission
+from mobe.core.app.application.netendpoints.reconciliation import reconcile_invitations
+from mobe.core.app.application.netendpoints.reconciliation.account_records import record_account
+from mobe.core.app.application.netendpoints.reconciliation.seats import pinned_seat_subject
+from tests.daemon.org.cell_actor.test_org_cell_actor import ALICE_OWNER
+from tests.support.tailnet_membership import FakeMembershipSidecar, key, member
+
+from ..test_dm_roster import _identity
+from ..test_member_admit_callback import BOB_UID, CAROL_UID, _close_app, _create_bound_org, _make_app, _row
+from ..test_same_account_second_device import _decision, _wire_sidecar
+
+BOB = BOB_UID.removeprefix("u.")
+CAROL = CAROL_UID.removeprefix("u.")
+PEER = key("bob-peer")
+
+
+class Rig:
+    def __init__(self, app):
+        self.app, self.decisions, self.withdrawn = app, [], []
+        self.root, self.acl = _create_bound_org(app, "group-old")
+        self.sidecar = FakeMembershipSidecar(owner=ALICE_OWNER, device_id=app.node_id, now_ms=None)
+        self.device = member("bob", "bob-dev")
+        self.device["clientPublicByServer"][self.sidecar.local["serverPublic"]] = PEER
+        self.sidecar.seed(self.root, members=[self.sidecar.local, self.device])
+        _wire_sidecar(app, self.sidecar, self.decisions, self.withdrawn)
+        app.network_isolated = False
+        self.join(self.root)
+
+    def join(self, space):
+        """Join with an ordinary invitation, which carries no account."""
+        invite, generation = f"inv-{space}", f"gen-{space}"
+        self.decisions.append(_decision(
+            root=self.root, space_id=space, invite_id=invite, generation=generation,
+            owner="bob", device=self.device, peer=PEER, bound_subject="",
+        ))
+        self.decisions[-1].pop("boundSubject", None)
+        assert admit_org_member(
+            self.app, tailnet_id=self.root, space_id=space, invite_id=invite, generation=generation,
+            owner="bob", bound_subject="", device_id="bob-dev", peer=PEER,
+        ) == ""
+
+    def child(self, name="group-old-child"):
+        return _create_bound_org(
+            self.app, name, parent="group-old", parent_space_id=self.root, tailnet_id=self.root,
+        )
+
+    def record(self, subject=BOB, owner="bob", peer=PEER):
+        return record_account(
+            self.app, tailnet_id=self.root, owner=owner, verified_sub=subject, device_public_key=peer,
+        )
+
+    def roster(self, space=None, requester="bob-dev"):
+        query = {
+            "authority": _identity(self.sidecar.local), "tailnetRevision": 1,
+            "grants": [{"decision": deepcopy(row), "existingMember": False} for row in self.decisions],
+        }
+        reply = _ForwardingOpsMixin._serve_dm_roster(self.app, self.root, space or self.root, requester, query)
+        return None if reply is None else {row["deviceId"]: row["uid"] for row in reply["seats"]}
+
+    def files(self):
+        root = self.app.mobe_home / "state/org"
+        return {p: p.read_bytes() for p in root.rglob("*.json") if "accounts" not in p.parts}
+
+
+@pytest.fixture
+def old(tmp_path: Path):
+    app = _make_app(tmp_path, store_dir=tmp_path / "spaces")
+    try:
+        yield Rig(app)
+    finally:
+        _close_app(app)
+
+
+def _accounts(rig):
+    return list((rig.app.mobe_home / "state/org/member-admit/accounts").glob("*.json"))
+
+
+def test_a_proven_device_enters_the_roster_and_nothing_else_changes(old):
+    fs = old.app._orgfs_runtime.facade
+    assert "bob-dev" not in old.roster()
+    before = old.files(), [fs.read_space_members(space) for space in (old.root, old.acl)]
+    assert old.record() == ""
+    assert old.roster() == {old.app.node_id: old.roster()[old.app.node_id], "bob-dev": BOB_UID}
+    assert (old.files(), [fs.read_space_members(space) for space in (old.root, old.acl)]) == before
+    assert old.record() == ""
+    assert len(_accounts(old)) == 1
+
+
+def test_the_device_without_an_account_is_told_that_it_is_missing(old):
+    assert old.roster() is not None and "bob-dev" not in old.roster()
+    assert old.roster(requester="never-joined") is None
+
+
+def test_the_recorded_account_also_admits_its_later_devices_only(old):
+    assert old.record() == ""
+    check = lambda subject: precheck_org_member_admission(  # noqa: E731
+        old.app, tailnet_id=old.root, space_id=old.root, owner="bob", verified_sub=subject,
+    )
+    assert (check(BOB), check(CAROL)) == ("", "MEMBER_CONFLICT")
+    fs = old.app._orgfs_runtime.facade
+    seat = {
+        "spaceId": old.root, "aclSpaceId": old.acl, "principal": "user:bob",
+        "dirAddedAt": _row(fs, old.root, "user:bob").added_at, "aclAddedAt": _row(fs, old.acl, "user:bob").added_at,
+    }
+    assert pinned_seat_subject(old.app.mobe_home, seat, "bob") == BOB
+
+
+@pytest.mark.parametrize("claim,code", [
+    ({"peer": key("another-device")}, "MEMBER_UNKNOWN"),
+    ({"owner": "carol", "subject": CAROL}, "MEMBER_UNKNOWN"),
+])
+def test_another_device_or_username_records_nothing(old, claim, code):
+    assert old.record(**claim) == code
+    assert _accounts(old) == []
+    assert "bob-dev" not in old.roster()
+
+
+def test_a_recorded_account_is_never_replaced(old):
+    assert old.record() == ""
+    saved = _accounts(old)[0].read_bytes()
+    assert old.record(subject=CAROL) == "MEMBER_CONFLICT"
+    assert _accounts(old)[0].read_bytes() == saved
+    assert old.roster()["bob-dev"] == BOB_UID
+
+
+def test_a_removed_device_records_nothing(old):
+    old.sidecar.tailnets[old.root]["members"]["bob-dev"]["state"] = "tombstone"
+    assert old.record() == "MEMBER_UNKNOWN"
+    assert _accounts(old) == []
+
+
+def test_a_removed_seat_records_nothing(old):
+    fs = old.app._orgfs_runtime.facade
+    for space in (old.root, old.acl):
+        fs.remove_member(space, "user:bob")
+    assert old.record() == "MEMBER_REVOKED"
+    assert _accounts(old) == []
+
+
+def test_parent_and_joined_sub_organization_are_recorded_together(old):
+    joined, _ = old.child()
+    other, _ = old.child("group-old-other")
+    old.join(joined)
+    assert "bob-dev" not in old.roster(joined)
+    assert old.record() == ""
+    assert old.roster()["bob-dev"] == old.roster(joined)["bob-dev"] == BOB_UID
+    assert len(_accounts(old)) == 2
+    assert old.roster(other) is None
+
+
+def test_an_interrupted_recording_finishes_on_the_next_request(old, monkeypatch):
+    from mobe.core.app.application.netendpoints.reconciliation import account_records
+
+    joined, _ = old.child()
+    old.join(joined)
+    write, written = account_records.write_account_record, []
+
+    def interrupted(*args):
+        if written:
+            raise OSError("disk full")
+        written.append(write(*args))
+
+    monkeypatch.setattr(account_records, "write_account_record", interrupted)
+    assert old.record() == "AUTHORITY_UNREACHABLE"
+    monkeypatch.undo()
+    reconcile_invitations(old.app)
+    assert old.withdrawn == []
+    assert old.record() == ""
+    assert old.roster(joined)["bob-dev"] == BOB_UID
+
+
+def test_reconciliation_leaves_a_recorded_device_alone_and_still_removes_it(old):
+    assert old.record() == ""
+    reconcile_invitations(old.app)
+    assert old.withdrawn == []
+    assert old.roster()["bob-dev"] == BOB_UID
+    old.decisions[0]["state"] = "withdrawn"
+    reconcile_invitations(old.app)
+    assert _row(old.app._orgfs_runtime.facade, old.root, "user:bob").removed_at is not None
+    old.decisions[0]["state"] = "redeemed"
+    assert "bob-dev" not in (old.roster() or {})
+
+
+def test_a_record_of_an_earlier_membership_proves_nothing(old):
+    assert old.record() == ""
+    fs = old.app._orgfs_runtime.facade
+    for space, mode in ((old.root, "rw"), (old.acl, "ro")):
+        fs.remove_member(space, "user:bob")
+        fs.invite(space, "user:bob", mode)
+    assert "bob-dev" not in old.roster()
+
+
+@pytest.mark.parametrize("damage", ["{", "[]", '{"version": 1}'])
+def test_a_damaged_record_affects_only_its_device(old, damage):
+    assert old.record() == ""
+    _accounts(old)[0].write_text(damage)
+    assert set(old.roster(requester=old.app.node_id)) == {old.app.node_id}
+    assert old.record() == "AUTHORITY_UNREACHABLE"
+
+
+def test_an_admission_from_an_older_version_can_be_recorded(old):
+    record, = (old.app.mobe_home / "state/org/member-admit/invites").glob("*.json")
+    saved = json.loads(record.read_text())
+    record.write_text(json.dumps(
+        {**{k: v for k, v in saved.items() if k not in ("generation", "boundSubject")}, "version": 1}
+    ))
+    assert old.record() == ""
+    assert old.roster()["bob-dev"] == BOB_UID

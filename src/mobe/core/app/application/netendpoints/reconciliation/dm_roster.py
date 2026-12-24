@@ -26,7 +26,7 @@ from ..org_admission import (
     read_redemption_record,
     redemption_key,
 )
-from .seats import UNREADABLE, pinned_seat_subject
+from .seats import UNREADABLE, pinned_seat_subject, read_admission, recorded_account
 
 
 def _require(condition: object) -> None:
@@ -114,6 +114,44 @@ def _chain(app, home, tailnet_id, space_id, *, authority_uid=None):
     return result
 
 
+def _with_recorded_accounts(home, grants, admissions):
+    """Split grants into those with an account and the devices still without one.
+
+    A device admitted without an account counts once its account is on record.
+    """
+    known, missing = [], set()
+    for grant in grants:
+        row = grant["decision"]
+        if row.get("boundSubject"):
+            known.append(grant)
+            continue
+        subject = None
+        try:
+            _, record = read_admission(home, row["spaceId"], row["inviteId"])
+            subject = record and not record.get("boundSubject") and recorded_account(home, record)
+        except UNREADABLE as error:
+            admissions.unreadable(redemption_key(row["spaceId"], row["inviteId"]), error)
+        if subject:
+            known.append({**grant, "decision": {**row, "boundSubject": subject}, "recorded": True})
+        else:
+            missing.add(row["deviceId"])
+    return known, missing
+
+
+def _recorded_seat(home, scope, grant, seat, uid):
+    row = grant["decision"]
+    _, record = read_admission(home, row["spaceId"], row["inviteId"])
+    if grant["existingMember"] or not record or not (
+        record["state"] == "completed" and record["uid"] == canonical_user_uri(row["owner"])
+        and record["aclSpaceId"] == scope.acl.space_id
+        and (record["dirAddedAt"], record["aclAddedAt"]) == seat
+        and record.get("generation", row["generation"]) == row["generation"]
+        and all(record[key] == row[key] for key in ("tailnetId", "peer", "deviceId"))
+    ):
+        return None
+    return uid, *seat
+
+
 def _verified_grant(home, scope, grant, authority_uid):
     row = grant["decision"]
     space, invite = row["spaceId"], row["inviteId"]
@@ -126,6 +164,8 @@ def _verified_grant(home, scope, grant, authority_uid):
     for ref, entry in _validated_cell_org_members(scope.cell).items():
         if (ref.removeprefix("user:") == uid) != (entry.get("username") == owner):
             return None
+    if grant.get("recorded"):
+        return _recorded_seat(home, scope, grant, seat, uid)
     issuance = read_issuance_state(home, space, row["generation"])
     if not issuance or not (
         issuance.get("inviteStored") is True and issuance.get("storedInviteId") == invite
@@ -198,11 +238,13 @@ def _seats(home, scope, grants, uid, device, admissions):
     current = {device["deviceId"]: (uid, *owner_seat)}
     primary = set(current.values())
     selected = [g for g in grants if g["decision"]["spaceId"] == scope.directory.space_id]
-    counts = Counter(g["decision"]["deviceId"] for g in selected)
+    counts = Counter(g["decision"]["deviceId"] for g in selected if not g.get("recorded"))
     for grant in sorted(selected, key=lambda g: g["existingMember"]):
         row = grant["decision"]
         node = row["deviceId"]
-        _require(node != device["deviceId"] and counts[node] == 1)
+        _require(node != device["deviceId"] and counts[node] <= 1)
+        if grant.get("recorded") and counts[node]:
+            continue
         try:
             seat = _verified_grant(home, scope, grant, uid)
         except UNREADABLE as error:
@@ -228,13 +270,14 @@ def _publication(app, home, tailnet_id, space_id, requester, query, admissions):
     chain = _chain(app, home, tailnet_id, space_id, authority_uid=uid)
     grants = query["grants"]
     _require(all(g["decision"]["tailnetId"] == tailnet_id for g in grants))
+    grants, missing = _with_recorded_accounts(home, grants, admissions)
     verified = [_seats(home, scope, grants, uid, device, admissions) for scope in chain]
     seats = [
         {"deviceId": node, "uid": subject, "addedAt": added, "aclAddedAt": acl_added}
         for node, (subject, added, acl_added) in sorted(verified[0].items())
         if all(node in rows and rows[node][0] == subject for rows in verified)
     ]
-    _require(any(row["deviceId"] == requester for row in seats))
+    _require(requester in missing or any(row["deviceId"] == requester for row in seats))
     scope_ids = {scope.directory.space_id for scope in chain}
     versions = [(s.directory.space_id, s.directory.revision, s.acl.space_id, s.acl.revision) for s in chain]
     generations = sorted(
