@@ -166,3 +166,65 @@ def test_a_daemon_that_stops_during_the_wait_starts_nothing(make_world) -> None:
     assert not world.app._restore_thread.is_alive(), world.events
     assert world.host_starts == 0 and not world.starts(), world.events
     assert world.stored() == "running", world.events
+
+
+def test_a_daemon_that_stops_between_installation_and_start_starts_nothing(make_world) -> None:
+    world = make_world()
+    world.put_host_in_state("absent")
+    supervisor = world.app._member_terminal_supervisor
+    install = supervisor._acquirer
+    asked: list[None] = []
+
+    def installed_when_the_stop_begins():
+        path = install()
+        asked.append(None)
+        if len(asked) == 2:
+            world.app.stop_event.set()
+        return path
+
+    supervisor._acquirer = installed_when_the_stop_begins
+    world.begin_restart()
+    world.app._restore_thread.join(30)
+    time.sleep(SETTLE_SECONDS)
+    assert world.app.stop_event.is_set() and len(asked) == 2, world.events
+    assert world.host_starts == 0 and not world.starts(), world.events
+
+
+def test_a_stop_does_not_wait_for_the_installation(make_world) -> None:
+    """The installation blocks until the case releases it; the stop must be over before."""
+    world = make_world()
+    world.put_host_in_state("absent")
+    world.host_is_installed.clear()
+    supervisor = world.app._member_terminal_supervisor
+    close = supervisor.close_for_daemon_shutdown
+    waited: list[float] = []
+
+    def timed_close() -> None:
+        begun = time.monotonic()
+        close()
+        waited.append(round(time.monotonic() - begun, 2))
+
+    supervisor.close_for_daemon_shutdown = timed_close
+    world.begin_restart()
+    assert world.wait(lambda: supervisor._acquire_future is not None), world.events
+    begun = time.monotonic()
+    world.app.stop_event.set()
+    world.reopen()
+    whole = round(time.monotonic() - begun, 2)
+    print("MEASURED", {"moment": "stop while hc is being installed", "supervisorCloseSeconds": waited,
+                       "wholeStopAndNextDaemonSeconds": whole, "installationBlocked": not world.host_is_installed.is_set()})
+    assert len(waited) == 1 and waited[0] < 5 and whole < 30, (waited, whole)
+
+
+def test_a_slow_installation_is_waited_for(make_world) -> None:
+    world = make_world()
+    world.put_host_in_state("absent")
+    world.app._member_terminal_supervisor._acquire_timeout = 0.5
+    world.host_is_installed.clear()
+    world.begin_restart()
+    time.sleep(SETTLE_SECONDS)
+    world.host_is_installed.set()
+    world.end_restart()
+    world.wait(world.running)
+    seen = world.measure("hc installed after some seconds")
+    assert seen["running"] and seen["starts"] == 1 and seen["hostStarts"] == 1, seen
