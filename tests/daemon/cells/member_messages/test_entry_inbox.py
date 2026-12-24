@@ -3,17 +3,21 @@
 A message from outside is kept at the Agent's address.  A named member has an
 address of its own, so a named entry never saw such a message, and no error said
 so.  The entry is asked for at every request: these tests change it in between.
+The signed-in user has a stable uid from the home's account; only the registration
+of that uid with the local delivery is a stand-in.
 """
 
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
 from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage
 from mobe.core.domain.messaging.inbox.batch import capture_batch
 from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, pin_owner
 
 from .support import Cells, batch_ids
 
@@ -41,6 +45,28 @@ def test_the_entry_is_told_reads_and_answers_as_the_agent(cells: Cells, team) ->
     assert (answer.sender, answer.intent) == (agent, "reply")
     assert json.loads(answer.payload)["replyTo"] == message
     assert cells.rows(agent) == [] and cells.listed(router) == []
+
+
+def test_a_signed_in_user_writes_and_the_entry_answers_as_the_agent(cells: Cells, team, monkeypatch) -> None:
+    agent, router, coder = team
+    app = cells.app
+    pin_owner(app, monkeypatch, app.owner)
+    registered: list[str] = []
+    monkeypatch.setattr(app, "_local_delivery", SimpleNamespace(
+        register_actor=lambda target: registered.append(target) or SimpleNamespace(close=lambda: None)))
+    sent = app.handle(
+        "message.send", {"from": BOUND_TARGET, "to": [agent], "summary": "question", "message": "question"},
+        _trusted_message_origin="ipc",
+    )
+    message = sent["deliveries"][0]["messageId"]
+
+    assert cells.listed(router) == [message] and cells.listed(coder) == []
+    assert cells.reply(router, message)["replied"] is True
+
+    (answer,) = cells.rows(BOUND_TARGET)
+    assert (answer.sender, answer.intent) == (agent, "reply")
+    assert json.loads(answer.payload)["replyTo"] == message
+    assert registered == [BOUND_TARGET] and cells.rows(agent) == []
 
 
 def test_the_shape_the_gui_builds_reaches_its_named_entry(cells: Cells) -> None:
