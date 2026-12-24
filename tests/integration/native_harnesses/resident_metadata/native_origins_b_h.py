@@ -369,6 +369,7 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/cells/member_launch/store.py": ("resident", ("new-module: typed member launch fact store (cell model I6-1B)",)),
     "daemon/impl/composition/cells/reconcile.py": ("resident", ("new-module: production cell member reconcile composition (cell model I6-2)",)),
     "daemon/impl/composition/cells/own_member/__init__.py": ("resident", ("new-module: own cell member effects split from reconcile (cell model I6-5)",)),
+    "daemon/impl/composition/cells/own_member/sdk_wait.py": ("resident", ("new-module: cell members whose start waits for the Claude SDK (#2237)",)),
     "daemon/impl/composition/cells/own_member/effects.py": ("resident", ("new-module: own cell member effects split from reconcile (cell model I6-5)",)),
     "daemon/impl/composition/cells/member_rows/__init__.py": ("resident", ("new-module: member reconcile rows, live digest and startup barrier split from reconcile (cell model I6-5 merge)",)),
     "daemon/impl/composition/cells/member_rows/rows.py": ("resident", ("new-module: member reconcile rows, live digest and startup barrier split from reconcile (cell model I6-5 merge)",)),

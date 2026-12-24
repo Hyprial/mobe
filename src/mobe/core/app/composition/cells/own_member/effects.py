@@ -356,7 +356,7 @@ class OwnMemberEffects:
         else:
             if self._own_running(harnesses, own):
                 self._own_down(own)
-            if self._own_sdk_text(harnesses, own) is None:
+            if self._sdk_answer(intent, harnesses, own.harness_id) is None:
                 policies.forget(own.key)
             self._policy_event("warn", POLICY_APPLY_FAILED_EVENT, intent, spec,
                                code=code, detail=detail, rolledBack=False, action=action)
@@ -475,8 +475,7 @@ class OwnMemberEffects:
         self, harnesses: Any, own: _OwnHarness, started: Any
     ) -> tuple[str | None, str | None]:
         if isinstance(started, Mapping) and started.get("readiness") == "unconfirmed":
-            waiting = self._own_sdk_text(harnesses, own)
-            return "MEMBER_NOT_READY", waiting or f"{own.harness_id} did not confirm readiness"
+            return "MEMBER_NOT_READY", f"{own.harness_id} did not confirm readiness"
         if not self._own_running(harnesses, own):
             return "MEMBER_NOT_RUNNING", f"{own.harness_id} is not running after start"
         return None, None
@@ -498,12 +497,13 @@ class OwnMemberEffects:
             keep_intent=keep_intent,
         )
 
-    @staticmethod
-    def _own_sdk_text(harnesses: Any, own: _OwnHarness) -> str | None:
-        """What the daemon says about the SDK that the start of *own* waits for, if it does (#2237)."""
+    def _sdk_answer(
+        self, intent: MemberEffectIntent, harnesses: Any, harness_id: str
+    ) -> MemberEffectCompletion | None:
+        """The completion for a member whose start waits for the SDK or could not get it (#2237)."""
 
-        row = harnesses.actor.read_harness(own.harness_id)
-        return sdk_not_downloaded_reason(str(getattr(row, "error", None) or ""))
+        text = self._sdk_waits.answer(harnesses, harness_id, intent.fence.cell_id, intent.fence.member)
+        return None if text is None else self._completion(intent, None, "MEMBER_NOT_READY", text)
 
     @staticmethod
     def _own_running(harnesses: Any, own: _OwnHarness) -> bool:

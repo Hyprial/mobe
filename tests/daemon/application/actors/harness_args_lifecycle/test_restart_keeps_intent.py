@@ -17,6 +17,7 @@ import sqlite3
 import threading
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -26,7 +27,7 @@ from mobe.core.app.composition.events import CorrelatedDomainEvents
 from mobe.core.app.composition.harness_ports import HarnessPortClient
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness.actor import HarnessRuntimeActor
-from mobe.core.runtime.ports.interface import SdkNotDownloadedError
+from mobe.core.runtime.ports.interface import SdkDownloadPending, SdkNotDownloadedError
 from mobe.kernel import StateDatabase
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import (
     _cell,
@@ -34,6 +35,7 @@ from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcil
     _member,
     _rows,
     _set_rules,
+    _start,
 )
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile_real_manager import (
     _manager_healthy,
@@ -138,6 +140,43 @@ def test_a_restart_without_the_sdk_records_the_whole_command(
     wait_until(lambda: (member := _member(app, cell.cell_id)) is not None
                and member.last_error is not None, timeout=30.0)
     assert text in _member(app, cell.cell_id).last_error
+
+
+@pytest.mark.parametrize("failure", [None, f"{SdkNotDownloadedError.MARK}：下载超时。请检查网络后手动启动"],
+                         ids=["downloaded", "failed"])
+def test_the_cell_follows_an_agent_that_waited_for_the_sdk(
+    real_rig: Any, monkeypatch: pytest.MonkeyPatch, failure: str | None
+) -> None:
+    app, launcher = real_rig
+    start, asked = launcher.start, []
+    download = SimpleNamespace(running=True, failure=None)
+
+    def waiting(spec: Any) -> Any:
+        asked.append(spec)
+        if download.running:
+            raise SdkDownloadPending(download)
+        return start(spec)
+
+    monkeypatch.setattr(launcher, "start", waiting)
+    _start(app)
+    cell = _cell(app, "foo")[2]
+    wait_until(lambda: (member := _member(app, cell.cell_id)) is not None
+               and (member.last_error or "").startswith(SdkDownloadPending.MARK), timeout=30.0)
+    assert len(asked) == 1
+    rows = _durable_rows(app)
+    assert len(rows) == 1 and rows[0].status == "running", rows
+
+    download.failure, download.running = failure, False
+
+    if failure is None:
+        wait_until(lambda: (member := _member(app, cell.cell_id)).last_error is None
+                   and member.admitting_work, timeout=30.0)
+        assert [row.running for row in _rows(app, "foo")] == [True]
+        assert len(launcher.launches) == 1
+    else:
+        wait_until(lambda: _member(app, cell.cell_id).last_error == failure, timeout=30.0)
+        assert len(asked) == 1
+    _manager_healthy(app)
 
 
 def test_a_first_compose_ensure_whose_starts_fail_keeps_a_restorable_launch_intent(

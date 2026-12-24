@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -51,6 +52,13 @@ def test_a_start_that_waits_for_the_download_is_accepted_and_says_so(
     assert str(pending) in response["result"]["warnings"]
     assert _listed(app)["message"] == str(pending)
     assert launches == 1
+
+
+def test_the_page_knows_the_marks_of_both_texts():
+    page = Path(__file__).parents[6] / "gui/src/features/agents/impl/api/agent-writes.ts"
+    source = page.read_text(encoding="utf-8")
+    for error in (SdkDownloadPending, SdkNotDownloadedError):
+        assert f"message.startsWith('{error.MARK}')" in source
 
 
 @pytest.mark.parametrize("error", [

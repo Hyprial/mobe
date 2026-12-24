@@ -164,6 +164,7 @@ from mobe.core.app.composition.cells.own_member import (
     POLICY_APPLY_STARTED_EVENT,
     POLICY_UNAVAILABLE_EVENT,
     OwnMemberEffects,
+    SdkWaits,
 )
 from mobe.core.app.lifecycle_manager import _LifecycleStore
 from mobe.error.codes import HARNESS_START_FAILED
@@ -398,6 +399,7 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
         self._drift_stopped: set[tuple[str, str]] = set()
         self._drift_exhausted: dict[tuple[str, str], str] = {}
         self._ordinal_counter = 0
+        self._sdk_waits = SdkWaits(app)
 
     def bind_coordinator(self, coordinator: CellReconcileCoordinator) -> None:
         with self._lock:
@@ -418,6 +420,7 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
             if self._closed:
                 return
             self._closed = True
+        self._sdk_waits.close()
         self._executor.shutdown(wait=True, cancel_futures=False)
 
     def _run_intent(self, intent: MemberEffectIntent, ordinal: int) -> None:
@@ -495,6 +498,19 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
             )
         agent_actor = self._agent_actor(intent.agent_id)
         own = self._own_harness(intent)
+        if intent.action is MemberEffectAction.STOP or intent.spec is None:
+            return self._perform(intent, harnesses, agent_actor, own)
+        harness_id = own.harness_id if own else f"{intent.spec.harness}:{intent.spec.launch_member_name}"
+        waits = self._sdk_answer(intent, harnesses, harness_id)
+        if waits is not None:
+            return waits
+        completion = self._perform(intent, harnesses, agent_actor, own)
+        waits = None if completion.succeeded else self._sdk_answer(intent, harnesses, harness_id)
+        return waits or completion
+
+    def _perform(
+        self, intent: MemberEffectIntent, harnesses: Any, agent_actor: str, own: Any
+    ) -> MemberEffectCompletion:
         if own is not None:
             return self._execute_own(intent, harnesses, own)
         if intent.action is MemberEffectAction.ENSURE:

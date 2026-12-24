@@ -48,6 +48,7 @@ from mobe.core.app.composition.events import CorrelatedDomainEvents
 from mobe.core.app.composition.harness_ports import HarnessPortClient
 from mobe.core.runtime.agent.desired_state import DesiredState, DesiredStateStore
 from mobe.core.runtime.harness.actor import HarnessRuntimeActor
+from mobe.core.runtime.ports.interface import SdkDownloadPending
 from mobe.core.app.lifecycle_manager import _LifecycleStore
 from mobe.core.app.lifecycle_manager.steps import (
     CELL_MEMBER_ENSURE,
@@ -259,6 +260,32 @@ def test_declared_member_starts_once_the_startup_barrier_opens(tmp_path: Path) -
         started_spec = world.launcher.started[0][0]
         assert started_spec.name == "worker"
         assert started_spec.member in {None, "worker"}
+    finally:
+        world.close()
+
+
+def test_a_named_member_that_waits_for_the_sdk_says_so_and_becomes_ready(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _World(tmp_path, barrier=CellReconcileStartBarrier(opened=False))
+    start, download = world.launcher.start, SimpleNamespace(running=True, failure=None)
+
+    def waiting(spec: HarnessLaunchSpec) -> object:
+        if download.running:
+            raise SdkDownloadPending(download)
+        return start(spec)
+
+    monkeypatch.setattr(world.launcher, "start", waiting)
+    try:
+        world.declare_member()
+        world.barrier.open()
+        wait_until(lambda: world.member_phase(ReconcileMemberPhase.FAILED))
+        assert world.member().last_error == str(SdkDownloadPending(download))
+
+        download.running = False
+        world.harnesses.reconcile()
+        wait_until(lambda: world.harnesses.reconcile() or world.member_phase(ReconcileMemberPhase.READY), timeout=15.0)
+        assert len(world.launcher.started) == 1
     finally:
         world.close()
 
