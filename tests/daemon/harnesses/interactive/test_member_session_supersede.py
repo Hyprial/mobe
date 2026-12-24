@@ -80,6 +80,13 @@ class _ChannelLauncher:
         return process
 
 
+@pytest.fixture(autouse=True)
+def terminal_agents(monkeypatch):
+    """These cases start or save terminal Agents, which Windows refuses first (#2772)."""
+
+    monkeypatch.setattr("mobe.core.app.application.model_binding.admission.terminal_agents_supported", lambda: True)
+
+
 @pytest.fixture
 def launcher() -> _ChannelLauncher:
     return _ChannelLauncher()

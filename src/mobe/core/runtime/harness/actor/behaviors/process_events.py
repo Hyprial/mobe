@@ -108,29 +108,15 @@ class _ProcessEventsBehavior:
         record.attempt_correlation_id = correlation_id
         generation = record.generation
         scheduled_version = self._version
-        self._start_inflight[correlation_id] = record.spec.name
-        self._start_keys[correlation_id] = key
+        self._start_inflight[correlation_id] = (key, record.spec.name, record.spec.harness)
+        self._start_threads[correlation_id] = key
+        if kind == "restore":
+            self._restore_starts[correlation_id] = key
         # Publish ownership/starting before a fast or blocked I/O worker can
         # report completion; projection readers never observe a ghost gap.
         self._publish()
         assert self._io is not None
-        self._io.start(
-            correlation_id,
-            key,
-            generation,
-            self._version,
-            record.spec,
-            replace=replace,
-        )
-        if correlation_id not in self._start_inflight and record.restore_batch is None:
-            record.explicit_correlation_id = None
-            self._on_start_completed(HarnessProcessStarted(
-                correlation_id, generation, scheduled_version, key, None,
-                error=RuntimeError("process I/O port refused the start"),
-            ))
-            return
-        if allow_lifecycle:
-            self._mark_lifecycle_native_admitted(correlation_id)
+        begun = None
         if self._start_timeout_seconds > 0:
             timer = threading.Timer(
                 self._start_timeout_seconds,
@@ -145,7 +131,25 @@ class _ProcessEventsBehavior:
             )
             timer.daemon = True
             self._timers[(key, generation)] = timer
-            timer.start()
+            begun = timer.start
+        self._io.start(
+            correlation_id,
+            key,
+            generation,
+            self._version,
+            record.spec,
+            replace=replace,
+            begun=begun,
+        )
+        if correlation_id not in self._start_inflight:
+            record.explicit_correlation_id = None
+            self._on_start_completed(HarnessProcessStarted(
+                correlation_id, generation, scheduled_version, key, None,
+                error=RuntimeError("process I/O port refused the start"),
+            ))
+            return
+        if allow_lifecycle:
+            self._mark_lifecycle_native_admitted(correlation_id)
 
 
     def _is_failed(self, record: _Record) -> bool:
@@ -415,6 +419,9 @@ class _ProcessEventsBehavior:
         batch = self._restore_batches.get(batch_id)
         if batch is None or key not in batch.pending:
             return
+        if batch.registered:
+            self._fail_registered_restore(batch_id, key, code, detail)
+            return
         if not batch.terminal_rejected:
             batch.terminal_rejected = True
             self._reject_correlation(batch.correlation_id, code, detail)
@@ -484,6 +491,8 @@ class _ProcessEventsBehavior:
         self, completion: object, error: BaseException
     ) -> None:
         correlation_id = str(getattr(completion, "correlation_id", ""))
+        self._start_thread_freed(correlation_id)
+        self._stop_not_submitted(correlation_id)
         self._finish_start(correlation_id)
         if correlation_id:
             pending = self._calls.pop(correlation_id)
@@ -689,7 +698,7 @@ class _ProcessEventsBehavior:
             active is None or active[0].attempt_token == request.attempt_token
         )
         if owns_custody:
-            if (record := self._records.get(key)) is None or record.process is None:
+            if (record := self._records.get(key)) is None or record.process is None or record.launch_attempt_token == request.attempt_token:
                 self._redeliver_completed_start(self._records.pop(key, None))
             self._lifecycle_effect_resources.discard(key)
             self._lifecycle_effect_requests.pop(key, None)
@@ -724,7 +733,7 @@ class _ProcessEventsBehavior:
         generation: int,
         process: ManagedHarnessProcess,
         identity: ProcessIdentity | None,
-    ) -> str:
+    ) -> None:
         correlation = f"harness:fail-stop:{uuid.uuid4().hex}"
         self._lifecycle_ensure_failure_stops[correlation] = (
             attempt_token,
@@ -733,6 +742,7 @@ class _ProcessEventsBehavior:
             process,
             identity,
         )
+        self._track_late_stop(correlation, process)
         assert self._io is not None
         self._io.stop(
             correlation,
@@ -742,7 +752,6 @@ class _ProcessEventsBehavior:
             process,
             identity,
         )
-        return correlation
 
 
     def _drive_ensure_failure_fence(self, attempt_token: str) -> None:
@@ -768,15 +777,14 @@ class _ProcessEventsBehavior:
         ):
             unstopped = tuple(fence.unstopped)
             fence.unstopped.clear()
-            for previous, harness_id, generation, process, identity in unstopped:
-                retry = self._schedule_ensure_failure_stop(
+            for harness_id, generation, process, identity in unstopped:
+                self._schedule_ensure_failure_stop(
                     attempt_token,
                     harness_id,
                     generation,
                     process,
                     identity,
                 )
-                self._start_stops[retry] = self._start_stops.pop(previous)
         self._maybe_finish_ensure_failure_fence(attempt_token)
 
 
@@ -825,6 +833,7 @@ class _ProcessEventsBehavior:
         if fence is None:
             fence = _EnsureFailureFence(request, provenance, code, detail)
             self._lifecycle_ensure_failure_fences[request.attempt_token] = fence
+            self._fence_running_process(fence)
         if isinstance(command, FailHarnessLifecycleCommand):
             fence.control_correlations.append(command.correlation_id)
         self._drive_ensure_failure_fence(request.attempt_token)
@@ -877,6 +886,8 @@ class _ProcessEventsBehavior:
             result = self._lifecycle_failures[request.attempt_token]
         elif request.attempt_token in self._settled_lifecycle_attempts:
             self._reject(command, ipc_errors.LIFECYCLE_ATTEMPT_SETTLED, "the successful receipt was already retired")
+            return
+        elif self._wait_for_save(command):
             return
         else:
             if isinstance(request.payload, EnsureHarnessCommand):

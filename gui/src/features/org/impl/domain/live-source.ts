@@ -82,6 +82,8 @@
  * 决策（组织地址、申请加入与接受申请开关，2026-12-09）
  * - `org.network` 的 `acceptRequests[org]` 映射到 `OrgDetail.acceptRequests`；
  *   键缺失或读取失败且无已确认值时保持 `null`（状态未知）。
+ * - `org.network` 的 `requestMailboxOpen[org]` 映射到 `OrgDetail.requestMailboxOpen`；仅 `false`
+ *   显示“需要邀请”。开启接受申请成功后清为 `null`，写入前发出的旧读取不再把它带回。
  * - `getOrgAddress` / `requestJoin` / `setRequestPolicy` 分别调用 `org.address` /
  *   `org.request` / `org.request_policy.set`；`DomainError.data` 中的 `requestId` 与
  *   `retryAfterMs` 透传到失败结果供 `REQUEST_PENDING` 与 `RATE_LIMITED` 展示。
@@ -137,6 +139,7 @@ import {
   createOrgRequestActions,
   errorMetadata,
   readAcceptRequests,
+  readRequestMailboxOpen,
 } from '../request/request-actions';
 
 function roleOf(value: string | null): OrgRole | null {
@@ -410,6 +413,7 @@ function detailFor(
     machines,
     network: networkViewFor(org, network),
     acceptRequests,
+    requestMailboxOpen: readRequestMailboxOpen(org, network),
     spaces: orgSpace === null ? [] : [orgSpace],
     files:
       spaceId === null || filesStatus === 'error'
@@ -455,7 +459,9 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         const readValue = read.policyWrite === write ? read.detail.acceptRequests : null;
         const acceptRequests = readValue ?? confirmed?.accept ?? null;
         if (acceptRequests !== null) confirmedPolicyByOrg.set(orgId, { accept: acceptRequests, write });
-        return { ...read.detail, acceptRequests };
+        const enabledSinceRead = read.policyWrite !== write && confirmed?.accept === true;
+        const requestMailboxOpen = enabledSinceRead ? null : read.detail.requestMailboxOpen;
+        return { ...read.detail, acceptRequests, requestMailboxOpen };
       }
 
       /** 当前组织的只读明细；单项失败保持 null/空，由页面显示“状态未确认”。 */
@@ -722,7 +728,10 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             if (!detail) return state;
             return {
               ...state,
-              details: { ...state.details, [orgId]: { ...detail, acceptRequests: accept } },
+              details: {
+                ...state.details,
+                [orgId]: { ...detail, acceptRequests: accept, ...(accept ? { requestMailboxOpen: null } : {}) },
+              },
             };
           });
         },

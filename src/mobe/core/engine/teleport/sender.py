@@ -9,9 +9,13 @@ Decisions:
 - The acknowledged ``persisted`` must equal the end of the chunk just sent.  A
   larger value means the receiver claims bytes the sender never sent; a smaller
   one means it lost bytes it acknowledged.  Both stop the transfer.
-- An optional monotonic ``deadline`` is checked before each chunk; past it the
-  send stops with ``TELEPORT_INCOMPLETE`` so a long stream cannot outlive the
-  caller's budget.
+- A query that raises ``TimeoutError`` (the transport session was replaced)
+  counts as silence.  The chunk may have arrived; resending it is safe because
+  the receiver compares the overlap with what it stored and answers the same
+  position.
+- An optional monotonic ``deadline`` is checked before each query, resends
+  included; past it the send stops with ``TELEPORT_INCOMPLETE`` so a long
+  stream cannot outlive the caller's budget.
 - An empty stream is sent as one zero-length chunk so the receiver can bind
   ``total`` and ``streamSha256``.
 """
@@ -78,12 +82,6 @@ def send_stream(
     persisted = 0
     with path.open("rb") as handle:
         while True:
-            if deadline is not None and time.monotonic() > deadline:
-                raise TeleportError(
-                    "TELEPORT_INCOMPLETE",
-                    f"the stream was not fully sent within its time window "
-                    f"({persisted} of {total} bytes)",
-                )
             data = handle.read(chunk_bytes)
             if not data and total > 0:
                 break
@@ -96,7 +94,7 @@ def send_stream(
                 chunk_sha256=hashlib.sha256(data).hexdigest(),
                 data=data,
             )
-            persisted = _send_chunk(session, key, request, timeout, max_attempts)
+            persisted = _send_chunk(session, key, request, timeout, max_attempts, deadline)
             if not data or persisted >= total:
                 break
     return SendResult(
@@ -113,11 +111,21 @@ def _send_chunk(
     request: ChunkRequest,
     timeout: float,
     max_attempts: int,
+    deadline: float | None,
 ) -> int:
     payload = encode_chunk_request(request)
     end = request.offset + request.size
     for _ in range(max_attempts):
-        samples = session.query(key, payload, timeout=timeout)
+        if deadline is not None and time.monotonic() > deadline:
+            raise TeleportError(
+                "TELEPORT_INCOMPLETE",
+                f"the stream was not fully sent within its time window "
+                f"({request.offset} of {request.total} bytes)",
+            )
+        try:
+            samples = session.query(key, payload, timeout=timeout)
+        except TimeoutError:
+            continue
         if not samples:
             continue
         frame = decode_reply(samples[0].payload)

@@ -369,6 +369,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
         )
         deadline = command.deadline_ms / 1000.0
         for harness_id, record in self._records.items():
+            self._redeliver_completed_start(record)
             record.generation += 1
             record.starting = False
             if record.explicit_correlation_id is not None:
@@ -458,14 +459,14 @@ class _DeliveryBehavior(_DeliveryGateMixin):
                 record.explicit_correlation_id = None
                 record.attempt_correlation_id = None
             if event.process is not None:
-                stop_correlation = self._schedule_ensure_failure_stop(
+                self._late_processes[event.correlation_id] = event
+                self._schedule_ensure_failure_stop(
                     attempt_token,
                     harness_id,
                     event.generation,
                     cast(ManagedHarnessProcess, event.process),
                     ProcessIdentity(event.pid, event.identity_marker),
                 )
-                self._start_stops[stop_correlation] = event.correlation_id
             self._publish()
             self._maybe_finish_ensure_failure_fence(attempt_token)
             return
@@ -478,17 +479,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
             or not record.starting
         ):
             if event.process is not None:
-                assert self._io is not None
-                stop_correlation = uuid.uuid4().hex
-                self._start_stops[stop_correlation] = event.correlation_id
-                self._io.stop(
-                    stop_correlation,
-                    event.harness_id,
-                    event.generation,
-                    self._version,
-                    cast(ManagedHarnessProcess, event.process),
-                    ProcessIdentity(event.pid, event.identity_marker),
-                )
+                self._stop_late_process(event)
             return
         record.starting = False
         if record.attempt_kind == "automatic":
@@ -516,14 +507,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
             self._finish_start_attempt(event.harness_id, record, False, event.error)
             return
         assert event.process is not None
-        record.process = cast(ManagedHarnessProcess, event.process)
-        record.identity = ProcessIdentity(event.pid, event.identity_marker)
-        record.process_generation = record.generation
-        record.last_error = None
-        record.failures = 0
-        record.started_at = self._clock()
-        record.restart_after = None
-        record.restore_failed_terminal = False
+        self._own_restarted_process(record, event)
         record.suppress_failure_alarm = False
         self._finish_start_attempt(event.harness_id, record, True, None)
 
@@ -563,7 +547,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
                 return
             if not event.stopped:
                 fence.unstopped.append(
-                    (event.correlation_id, harness_id, generation, process, identity)
+                    (harness_id, generation, process, identity)
                 )
             self._maybe_finish_ensure_failure_fence(attempt_token)
             return

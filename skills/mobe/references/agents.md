@@ -24,7 +24,9 @@ mobe agent create --name NAME --preferred-harness HARNESS --json
 
 Replace uppercase placeholders with real values before running; use a name not already in the list for `create`. `--preferred-harness` sets the agent's default harness, which `mobe agent start` uses when no other is named. `create` also accepts `--provider` and `--model`, but those only record a preference; the model the agent actually uses is the one saved with `mobe agent model configure`. Keep the returned `agent.uri` for messaging and reports. An agent record does not prove that a harness process is running.
 
-Each signed-in device has one **main agent** (主 Agent), named `mobe` unless the user renamed it. mobe creates it after sign-in, without a harness. `mobe agent list --json` marks it as the one row with `"main": true`, and `mobe agent list --main --json` shows only that row. Identify it by that marker, not by its name. It can be renamed, stopped and reset, but not deleted (`MAIN_AGENT_UNDELETABLE`) or teleported to another device (`MAIN_AGENT_NOT_MOVABLE`).
+Each signed-in device has one **main agent** (主 Agent), named `mobe` unless the user renamed it. mobe creates it after sign-in, without a harness. `mobe agent list --json` marks it as the one row with `"main": true`, and `mobe agent list --main --json` shows only that row. Identify it by that marker, not by its name. It can be renamed, stopped and reset, but not deleted (`MAIN_AGENT_UNDELETABLE`).
+
+Moving an agent to another device is temporarily unavailable: `mobe agent teleport` refuses every agent with `TELEPORT_RUNTIME_UNSUPPORTED` and changes nothing. If a device was upgraded in the middle of a move, run `mobe agent list` on both devices. If only one has the agent, keep that one. If both have it, start it on one device, check that its conversation and files are complete, and only then delete the other. If you are not sure, delete neither and never run both at the same time.
 
 ## Manage listing in an organization
 
@@ -70,6 +72,8 @@ mobe agent start HARNESS --name NAME --headless
 mobe agent list --json
 mobe agent stop NAME --json
 ```
+
+On Windows an agent always runs in the background: a start without `--headless` says so and starts it in the background, and saving `--mode interactive` is refused.
 
 Run `stop` only when asked; it is not part of verifying a start. There is no restart command: after changing the harness or model, stop the agent and start it again, with the user's approval. Check `mobe agent start --help` before starting with a different configuration. Verify that the chosen harness is available to mobe. For Pi workspace trust, use the installed command's help and get permission for the exact working directory before approving it. Report the actual run state from the list. If the user wants to verify the model end to end, send one authorized test request as the user using [Messages](messages.md) and look for an actual reply; registration, credential import, and startup alone do not prove model access.
 

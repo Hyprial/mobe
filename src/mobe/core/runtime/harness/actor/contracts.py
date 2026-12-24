@@ -174,6 +174,12 @@ class HarnessSettlementOutcomeUnknown(TimeoutError):
 
 @dataclass(slots=True)
 class _RestoreBatch:
+    """One restore round.
+
+    ``held`` keys still await their owner's decision.  A ``registered`` round
+    has no caller waiting for it as a whole, so nothing rejects it as a whole.
+    """
+
     correlation_id: str
     attempted: int
     pending: set[str]
@@ -198,6 +204,8 @@ class _RestoreBatch:
     # called for.  Draining this queue one start per settlement keeps every
     # in-flight start owning a real worker thread.
     queued: deque[str] = field(default_factory=deque)
+    held: set[str] = field(default_factory=set)
+    registered: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,7 +239,6 @@ class _EnsureFailureFence:
     control_correlations: list[str] = field(default_factory=list)
     unstopped: list[
         tuple[
-            str,
             str,
             int,
             ManagedHarnessProcess,
@@ -361,6 +368,7 @@ class HarnessProjection:
         self._rows: tuple[HarnessStatusProjection, ...] = ()
         self._last_errors: dict[str, str] = {}
         self._failed: frozenset[str] = frozenset()
+        self.starts_in_flight: frozenset[tuple[str, str, str]] = frozenset()
         self._streaming: tuple[str, ...] = ()
         self._streaming_generations: tuple[tuple[str, int], ...] = ()
         self._session_refs: dict[tuple[str, str, str], str] = {}
@@ -424,6 +432,7 @@ class HarnessProjection:
         processes: dict[str, ManagedHarnessProcess] = {}
         delivery_sessions: dict[str, tuple[str, str, str]] = {}
         for key, record in sorted(records.items()):
+            starting = record.starting or record.restore_batch is not None
             process = None if record.starting else record.process
             if process is not None:
                 processes[key] = process
@@ -448,7 +457,7 @@ class HarnessProjection:
                         if running and record.identity is not None
                         else None
                     ),
-                    starting=record.starting,
+                    starting=starting,
                     state=_state(record),
                     error=error,
                     endpoint=endpoint,
@@ -483,7 +492,7 @@ class HarnessProjection:
             for key, record in records.items():
                 row = rows_by_key[key]
                 # The legacy healthy/running boolean is not an exit fact.
-                state = "running" if row.running else "starting" if record.starting else "unknown"
+                state = "running" if row.running else "starting" if row.starting else "unknown"
                 cause = {"running": "process-running", "starting": "start-pending",
                          "unknown": "process-unavailable"}[state]
                 if state == "unknown":

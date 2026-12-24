@@ -10,6 +10,7 @@ from mobe.core.runtime.harness.runtime.ports import HarnessProcessStarted
 from mobe.kernel import AdmissionResult, DaemonRequestError
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.daemon.harnesses.actors.replacement.test_failed_replacement import (
+    KEY,
     _bad,
     _close_test_applications as _close_test_applications,
     real_rig as real_rig,
@@ -135,7 +136,7 @@ def test_a_start_the_io_port_refuses_is_undone_at_once(rig, monkeypatch, managed
     monkeypatch.setattr(rig.harness, "_admit", admitted)
     monkeypatch.setattr(rig.harness, "_start_timeout_seconds", timeout)
     port, slots = rig.harness._io, 0
-    while port._slots.acquire(blocking=False):
+    while port._start_slots.acquire(blocking=False):
         slots += 1
     try:
         rig.refuse(rig.new, "overloaded")
@@ -143,12 +144,27 @@ def test_a_start_the_io_port_refuses_is_undone_at_once(rig, monkeypatch, managed
         record, harness = rig.record, rig.harness
         assert record.usable_process is rig.owned and record.previous_run is None
         assert record.explicit_correlation_id is None
-        assert not (harness._start_inflight or harness._start_keys or harness._lifecycle_ensure_io or harness._timers)
+        assert not (harness._start_inflight or harness._start_threads or harness._lifecycle_ensure_io or harness._timers)
         assert rig.client.streaming_generations() == rig.generations
         assert not emitted and len(handled) == len(set(handled)) == (3 if managed else 1)
     finally:
-        port._slots.release(slots)
+        port._start_slots.release(slots)
         monkeypatch.setattr(rig.harness, "_admit", admit)
+    rig.run(rig.new)
+    assert rig.running == rig.processes[1:] and len(rig.processes) == 2
+
+
+@pytest.mark.parametrize("managed", [False, True], ids=["direct", "managed"])
+def test_a_start_that_was_never_admitted_keeps_the_old_process(rig, monkeypatch, managed):
+    rig.begin(managed=managed)
+    rig.settled()
+    with monkeypatch.context() as full:
+        full.setattr(rig.harness, "_start_admission_width", 0)
+        rig.refuse(rig.new, "start admission is full")
+    rig.owns_old()
+    rig.tick()
+    rig.owns_old()
+    assert not rig.stops and rig.record.usable_process is rig.owned
     rig.run(rig.new)
     assert rig.running == rig.processes[1:] and len(rig.processes) == 2
 
@@ -241,3 +257,34 @@ def test_stop_and_delete_work_while_a_replacement_is_open(rig, managed, phase, a
     rig.settled()
     wait_until(lambda: not rig.running, timeout=5)
     assert rig.record is None and rig.sentinel.exists() is (action == "stop")
+
+
+@pytest.mark.parametrize("stop", [False, True], ids=["start-ended", "agent-stopped"])
+def test_ending_a_replacement_that_is_being_saved_never_loses_the_running_process(rig, monkeypatch, stop):
+    rig.begin(managed=True)
+    rig.settled()
+    actor, state = rig.harness, rig.app.desired_state
+    apply, applying = state.apply_harness_lifecycle, Event()
+
+    def apply_after_the_end(*args, **kwargs):
+        if not applying.is_set():
+            applying.set()
+            wait_until(lambda: any(entry[1] for entry in tuple(actor._starts_being_applied.values())), timeout=10)
+        return apply(*args, **kwargs)
+
+    monkeypatch.setattr(state, "apply_harness_lifecycle", apply_after_the_end)
+    errors = []
+    thread = _start(rig, rig.new, errors)
+    assert applying.wait(5)
+    if stop:
+        assert KEY in rig.app.handle("agent.stop", {"name": "worker"})["removed"]
+    else:
+        assert rig.client.end_unfinished_starts(("worker",), None, timeout=10) == ((KEY,), ())
+    thread.join(10)
+    assert not thread.is_alive() and len(errors) == 1 and len(rig.processes) == 1
+    if stop:
+        assert not rig.running and rig.record is None
+    else:
+        rig.owns_old()
+    rig.run(rig.new)
+    assert rig.running == rig.processes[1:] and len(rig.processes) == 2

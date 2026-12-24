@@ -17,7 +17,12 @@ if TYPE_CHECKING:
 from mobe.kernel import ReadinessReport
 
 from mobe.core.runtime.ports import HarnessResult
-from mobe.core.runtime.ports import LifecycleReceiptCompleted
+from mobe.core.runtime.ports import (
+    DecideHarnessRestoreCommand,
+    HarnessRestoreRegistered,
+    LifecycleReceiptCompleted,
+    RegisterHarnessRestoreCommand,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -329,6 +334,8 @@ HarnessCommand: TypeAlias = (
     | HarnessTimerElapsedCommand
     | StopHarnessesCommand
     | RestoreHarnessesCommand
+    | RegisterHarnessRestoreCommand
+    | DecideHarnessRestoreCommand
     | DrainHarnessFailedCommand
     | DrainHarnessReadinessCommand
     | WaitHarnessReadyCommand
@@ -699,6 +706,7 @@ class HarnessesStopped:
 HarnessEvent: TypeAlias = (
     HarnessMutationCompleted
     | HarnessRestoreCompleted
+    | HarnessRestoreRegistered
     | HarnessTimerCompleted
     | HarnessFailedDrained
     | HarnessReadinessDrained

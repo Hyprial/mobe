@@ -110,12 +110,17 @@ class ProcessIoPort:
             max_workers=max(1, max_workers),
             thread_name_prefix="mobe-harness-io",
         )
+        self._start_executor = ThreadPoolExecutor(
+            max_workers=max(1, max_workers),
+            thread_name_prefix="mobe-harness-start",
+        )
         self._closed = False
         self._lock = threading.Lock()
         self._condition = threading.Condition(self._lock)
         self._in_flight: set[_CompletionReceipt] = set()
         self._process_owners: set[object] = set()
         self._slots = threading.BoundedSemaphore(max(1, max_workers) * 4)
+        self._start_slots = threading.BoundedSemaphore(max(1, max_workers) * 4)
 
     def start(
         self,
@@ -126,9 +131,18 @@ class ProcessIoPort:
         spec: HarnessLaunchSpec,
         *,
         replace: tuple[ManagedHarnessProcess, ProcessIdentity | None] | None = None,
+        begun: Callable[[], None] | None = None,
     ) -> None:
+        """Launch on a start thread; ``begun`` runs when that thread takes it.
+
+        The start timer hangs on ``begun``, so waiting for a thread is never
+        reported as a launcher that did not answer.
+        """
+
         def operation() -> HarnessProcessStarted:
             incumbent_stopped = None
+            if begun is not None:
+                begun()
             try:
                 validated_args = (
                     validate_harness_launch_args(spec.harness, spec.args)
@@ -363,6 +377,7 @@ class ProcessIoPort:
         with self._condition:
             self._closed = True
         self._executor.shutdown(wait=False, cancel_futures=True)
+        self._start_executor.shutdown(wait=False, cancel_futures=True)
         if deadline is None:
             deadline = time.monotonic()
         with self._condition:
@@ -407,19 +422,27 @@ class ProcessIoPort:
         overload: object,
         orphan_start: bool = False,
     ) -> None:
+        """Queue one operation; starts never share threads or slots with the rest.
+
+        A launcher call that never returns can then fill only the start lane,
+        and stops, deliveries and other calls keep theirs.
+        """
+
+        executor = self._start_executor if orphan_start else self._executor
+        slots = self._start_slots if orphan_start else self._slots
         with self._lock:
             if self._closed:
                 raise HarnessRuntimeClosed("process I/O port is closed")
-            if not self._slots.acquire(blocking=False):
+            if not slots.acquire(blocking=False):
                 self._delivery_failed(
                     overload,
                     HarnessRuntimeClosed("process I/O port is overloaded"),
                 )
                 return
             try:
-                future = self._executor.submit(operation)
+                future = executor.submit(operation)
             except BaseException as error:
-                self._slots.release()
+                slots.release()
                 self._delivery_failed(overload, error)
                 return
             receipt = _CompletionReceipt()
@@ -450,7 +473,7 @@ class ProcessIoPort:
                         harness_id=completion.harness_id,
                     )
             finally:
-                self._slots.release()
+                slots.release()
                 with self._condition:
                     self._in_flight.remove(receipt)
                     self._condition.notify_all()
