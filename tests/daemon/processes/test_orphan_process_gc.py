@@ -292,7 +292,7 @@ def test_actor_takes_persistent_custody_before_real_process_stop_fails(
         )
 
         with pytest.raises(RuntimeError, match="blocked stop"):
-            supervisor.remove("test", "worker")
+            supervisor.remove("jev", "worker")
 
         from mobe.core.app.processes.storage.journal import CustodyJournal
         from mobe.kernel import atomic_json_write
@@ -300,7 +300,7 @@ def test_actor_takes_persistent_custody_before_real_process_stop_fails(
             tmp_path / "orphan-processes.json", atomic_json_write
         ).rows.values())}
         assert len(persisted["orphans"]) == 1
-        assert persisted["orphans"][0]["harness_id"] == "test:worker"
+        assert persisted["orphans"][0]["harness_id"] == "jev:worker"
         assert persisted["orphans"][0]["owner_id"] is None
         assert persisted["orphans"][0]["orphan_since_ms"] is not None
         assert len(supervisor.orphan_status()) == 1
