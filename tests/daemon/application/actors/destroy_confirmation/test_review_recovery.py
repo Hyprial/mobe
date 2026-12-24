@@ -141,8 +141,10 @@ def test_deletion_keeps_runtime_only_process_custody(real_rig, monkeypatch, inte
         process.stop()
 
         def entered_backoff():
+            """The record is in backoff and the published view says so; the actor publishes after it answers."""
+
             app._harnesses.reconcile()
-            return harness._records[key].restart_after == now + 10.0
+            return harness._records[key].restart_after == now + 10.0 and not harness.read_harness(key).running
 
         wait_until(entered_backoff, timeout=3.0)
         assert not harness.read_harness(key).running
