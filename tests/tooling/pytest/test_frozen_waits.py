@@ -1,81 +1,125 @@
-"""The wait of ``tests.support.frozen_waits``: frozen time is free, a lost event is not."""
+"""The wait of ``tests.support.frozen_waits``: frozen time is free, a slow or lost event is not.
+
+A freeze is produced without a platform call: with a long switch interval, a
+thread that computes keeps the interpreter and no other thread runs.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+import sys
 import threading
+import time
 
 import pytest
 
 from tests.support import frozen_waits
-from tests.support.frozen_waits import wait_unfrozen
+from tests.support.frozen_waits import FreezeMeter, wait_unfrozen
 
 
-class Clock:
-    """A clock whose sleeps take the time listed in ``steps`` before the normal interval."""
+@pytest.fixture
+def freeze() -> Iterator[object]:
+    interval = sys.getswitchinterval()
 
-    def __init__(self, *steps: float) -> None:
-        self.now = 100.0
-        self.steps = list(steps)
+    def hold(seconds: float) -> None:
+        sys.setswitchinterval(30.0)
+        try:
+            end = time.monotonic() + seconds
+            while time.monotonic() < end:
+                pass
+        finally:
+            sys.setswitchinterval(interval)
 
-    def __call__(self) -> float:
-        return self.now
-
-    def sleep(self, interval: float) -> None:
-        self.now += self.steps.pop(0) if self.steps else interval
-
-
-def _wait(clock: Clock, predicate, **options) -> None:
-    wait_unfrozen(predicate, timeout=2.0, description="the event", clock=clock, sleep=clock.sleep, **options)
-
-
-def test_a_freeze_longer_than_the_limit_leaves_the_full_limit_for_the_work() -> None:
-    clock = Clock(2.2)
-    _wait(clock, lambda: clock.now >= 100.0 + 2.2 + 1.9)
+    yield hold
+    sys.setswitchinterval(interval)
 
 
-def test_a_freeze_inside_the_predicate_is_not_charged() -> None:
-    clock = Clock()
+def _never() -> bool:
+    return False
+
+
+def test_a_freeze_longer_than_the_limit_leaves_time_for_the_work(freeze) -> None:
+    polls: list[int] = []
 
     def predicate() -> bool:
-        if clock.now == 100.0:
-            clock.now += 2.2
-        return clock.now >= 100.0 + 2.2 + 1.9
+        polls.append(1)
+        if len(polls) == 2:
+            freeze(1.0)
+        return len(polls) == 5
 
-    _wait(clock, predicate)
+    wait_unfrozen(predicate, timeout=0.5, description="the event")
 
 
-def test_an_event_that_never_comes_fails_after_the_limit_and_no_later_than_the_freeze_added() -> None:
-    clock = Clock(2.2)
+def test_a_predicate_that_waits_for_a_lock_gets_no_extra_time() -> None:
+    lock, held = threading.Lock(), threading.Event()
+
+    def hold() -> None:
+        with lock:
+            held.set()
+            time.sleep(1.0)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    assert held.wait(10)
+
+    def predicate() -> bool:
+        with lock:
+            return True
+
+    try:
+        with pytest.raises(AssertionError, match="frozen 0.000s; it came true, but too late"):
+            wait_unfrozen(predicate, timeout=0.5, description="the event")
+    finally:
+        holder.join()
+
+
+def test_an_event_that_never_comes_fails_at_the_limit() -> None:
+    began = time.monotonic()
     with pytest.raises(AssertionError, match="timed out waiting for the event"):
-        _wait(clock, lambda: False)
-    assert 4.1 < clock.now - 100.0 < 4.3
+        wait_unfrozen(_never, timeout=0.3, description="the event")
+    assert time.monotonic() - began >= 0.3
 
 
-def test_short_delays_are_charged() -> None:
-    clock = Clock(*[0.2] * 100)
-    with pytest.raises(AssertionError, match="frozen 0.000s"):
-        _wait(clock, lambda: False)
-    assert clock.now - 100.0 < 2.3
+def test_the_meter_counts_long_pauses_and_not_short_ones() -> None:
+    now = [100.0]
+    meter = FreezeMeter(clock=lambda: now[0])
+    for step in (0.02, 0.24, 2.2, 0.02):
+        now[0] += step
+        meter.beat()
+    assert meter.frozen() == pytest.approx(2.2)
 
 
-def test_a_process_that_keeps_freezing_still_ends_the_wait() -> None:
-    clock = Clock(*[1.0] * 1000)
-    with pytest.raises(AssertionError):
-        _wait(clock, lambda: False)
-    assert clock.now - 100.0 < frozen_waits.FROZEN_CREDIT + 4.0
+def test_the_meter_counts_a_pause_it_has_not_recorded_yet() -> None:
+    now = [100.0]
+    meter = FreezeMeter(clock=lambda: now[0])
+    now[0] += 2.2
+    assert meter.frozen() == pytest.approx(2.2)
+    meter.beat()
+    assert meter.frozen() == pytest.approx(2.2)
+
+
+def test_the_credit_is_bounded() -> None:
+    now = [100.0]
+    meter = FreezeMeter(clock=lambda: now[0])
+    for _ in range(1000):
+        now[0] += 1.0
+        meter.beat()
+    assert meter.frozen() == frozen_waits.FROZEN_CREDIT
 
 
 def test_a_timeout_reports_the_state_and_the_stack_of_the_stuck_thread() -> None:
-    release = threading.Event()
+    entered, release = threading.Event(), threading.Event()
 
     def stuck_here() -> None:
+        entered.set()
         release.wait(30)
 
     worker = threading.Thread(target=stuck_here, name="stuck-worker")
     worker.start()
     try:
+        assert entered.wait(10)
         with pytest.raises(AssertionError) as failure:
-            _wait(Clock(), lambda: False, state=lambda: "queue holds 3")
+            wait_unfrozen(_never, timeout=0.05, description="the event", state=lambda: "queue holds 3")
     finally:
         release.set()
         worker.join()
@@ -89,6 +133,11 @@ def test_a_state_that_cannot_be_read_does_not_hide_the_stacks(monkeypatch: pytes
     release = threading.Event()
     try:
         with pytest.raises(AssertionError, match="(?s)state: not readable within.*-- thread MainThread"):
-            _wait(Clock(), lambda: False, state=lambda: release.wait(30))
+            wait_unfrozen(_never, timeout=0.05, description="the event", state=lambda: release.wait(30))
     finally:
         release.set()
+
+
+def test_no_measuring_thread_is_left_behind() -> None:
+    wait_unfrozen(lambda: True, timeout=1.0, description="the event")
+    assert "frozen-wait-meter" not in {thread.name for thread in threading.enumerate()}
