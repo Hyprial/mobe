@@ -7,6 +7,7 @@ domain actor that owns the corresponding resource.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections.abc import Callable
@@ -128,11 +129,35 @@ class AtomicLifecycleDomainPort:
                 return
             try:
                 self._perform(request)
+            except BaseException as error:  # noqa: BLE001 - one request fails; the thread serves the next
+                self._reject_unexpected(request, error)
             finally:
                 with self._condition:
                     self._pending.discard(request.attempt_token)
                     self._queue.task_done()
                     self._condition.notify_all()
+
+    def _reject_unexpected(self, request: LifecycleMutationRequest, error: BaseException) -> None:
+        """Answer the waiter; a completion that was already delivered keeps its answer."""
+
+        kind = type(error).__name__
+        logger = logging.getLogger(__name__)
+        logger.error("%s lifecycle step failed: %s", self.domain, kind)
+        try:
+            self._router.publish(
+                PortCommandRejected(
+                    correlation_id=request.correlation_id,
+                    domain=self.domain,
+                    generation=self.generation,
+                    version=self.version,
+                    code=ipc_errors.LIFECYCLE_DOMAIN_FAILED,
+                    detail=(f"The {self.domain} step could not be completed ({kind}). Run the command again; "
+                            "if it fails the same way, restart the daemon and run it again."),
+                ),
+                attempt_token=request.attempt_token,
+            )
+        except BaseException as failure:  # noqa: BLE001 - the waiter's own deadline ends it
+            logger.error("%s lifecycle refusal not delivered: %s", self.domain, type(failure).__name__)
 
     def _perform(self, request: LifecycleMutationRequest) -> None:
         admitted_generation = self.generation
