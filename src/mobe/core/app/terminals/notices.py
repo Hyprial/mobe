@@ -10,7 +10,8 @@
 # - Only an arriving message starts a program that ended. Unread messages alone never do, so a program that fails at
 #   its start is not started again and again.
 # - Starts wait for each other at the width the daemon already uses, because a start beyond its queue is refused.
-# - The line has no character that a shell would act on.
+# - The line has no character that a shell would act on. It is always the same text and names no sender, id or title.
+#   Messages of several people can wait at once, so it tells the Agent to look at each header before it answers.
 """One notice per member when a message has arrived."""
 
 from threading import BoundedSemaphore, Lock, Thread, Timer
@@ -20,7 +21,8 @@ from mobe.kernel import START_ADMISSION_WIDTH_DEFAULT
 
 NOTICE = (
     "A Harness Network message has arrived. Call harness_read, answer each request with harness_reply, "
-    "and call harness_ack for each message that needs no reply."
+    "and call harness_ack for each message that needs no reply. "
+    "Check the from and conversationId of each message before you answer it."
 )
 _LATER_SECONDS = 6.0
 _REPORTED = (AgentActivity.IDLE, AgentActivity.WORKING, AgentActivity.ERROR)

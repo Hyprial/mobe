@@ -82,6 +82,11 @@ def test_state_follows_what_hc_reports(desk):
         item.terminals.notice(KEY, NOTICE)
 
 
+def test_the_line_is_one_line_a_shell_would_not_act_on():
+    assert "Check the from and conversationId of each message before you answer it." in NOTICE
+    assert not set(NOTICE) & set("\n\r\t'\"`$;&|<>(){}[]*?!#~\\%=")
+
+
 def test_stop_ends_the_program(desk):
     item = desk()
     item.run()
