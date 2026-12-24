@@ -99,10 +99,17 @@ def test_private_config_is_written_under_secure_core_config(tmp_path: Path) -> N
 _FOLDERS = {"XDG_CONFIG_HOME": ".config", "XDG_DATA_HOME": ".local/share", "XDG_STATE_HOME": ".local/state"}
 
 
+@pytest.fixture
+def home_by_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The program's home is HOME, also when the tests run on Windows."""
+    monkeypatch.setattr(environment_module, "native_profile_environment", lambda home, source: ({}, ()))
+
+
 def _standard(home: Path) -> dict[str, str]:
     return {name: str(home / folder) for name, folder in _FOLDERS.items()}
 
 
+@pytest.mark.usefixtures("home_by_name")
 def test_terminal_folders_follow_the_users_home(tmp_path: Path) -> None:
     user = tmp_path / "user"
     host = {"HOME": str(user), "XDG_DATA_HOME": str(tmp_path / "data"), "XDG_STATE_HOME": "relative",
@@ -113,6 +120,7 @@ def test_terminal_folders_follow_the_users_home(tmp_path: Path) -> None:
     assert terminal_user_folders({}, tmp_path / "mobe", host) == expected
 
 
+@pytest.mark.usefixtures("home_by_name")
 def test_terminal_folders_stay_below_a_members_private_home(tmp_path: Path) -> None:
     private = tmp_path / "agent" / "state" / "agy" / "editor"
     host = {"HOME": str(tmp_path / "user"), "XDG_DATA_HOME": str(tmp_path / "data")}
@@ -123,12 +131,22 @@ def test_terminal_folders_stay_below_a_members_private_home(tmp_path: Path) -> N
     assert not private.exists()
 
 
+@pytest.mark.usefixtures("home_by_name")
+@pytest.mark.parametrize("value", ["", "relative/folder"], ids=["empty", "relative"])
+def test_terminal_folders_replace_values_that_name_no_folder(tmp_path: Path, value: str) -> None:
+    environment = {"HOME": str(tmp_path), **dict.fromkeys(_FOLDERS, value)}
+
+    assert terminal_user_folders(environment, tmp_path / "mobe", {"HOME": str(tmp_path)}) == _standard(tmp_path)
+
+
+@pytest.mark.usefixtures("home_by_name")
 def test_terminal_folders_keep_values_already_given(tmp_path: Path) -> None:
     given = {name: str(tmp_path / "own" / name) for name in _FOLDERS}
 
     assert terminal_user_folders({"HOME": str(tmp_path), **given}, tmp_path / "mobe", {"HOME": str(tmp_path)}) == {}
 
 
+@pytest.mark.usefixtures("home_by_name")
 @pytest.mark.parametrize("copied", [False, True], ids=["daemon-only", "copied-to-terminal"])
 def test_terminal_folders_never_name_an_hc_core(tmp_path: Path, copied: bool) -> None:
     user = tmp_path / "user"

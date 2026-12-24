@@ -79,9 +79,10 @@ def terminal_user_folders(
 ) -> dict[str, str]:
     """User folders a member terminal must be given, as it inherits those of the hc core.
 
-    A value already present is left out of the result, unless it names an hc
-    core folder of any mobe home: a daemon started from a member terminal can
-    carry one. The home is the one the program sees, on Windows its profile.
+    Only an absolute path outside the hc core folders of any mobe home counts as
+    a value: a daemon started from a member terminal can carry such a folder. A
+    value already present that counts is left out of the result. The home is the
+    one the program sees, on Windows its profile.
     """
     host = dict(os.environ if source is None else source)
     native, _ = native_profile_environment(Path(mobe_home).resolve(), host)
@@ -90,16 +91,16 @@ def terminal_user_folders(
     home = Path(environment.get(home_name) or native.get(home_name) or user_home)
     core_tail = hc_core_root(mobe_home).parts[-3:]
 
-    def in_hc_core(value: str) -> bool:
-        return any(parent.parts[-3:] == core_tail for parent in Path(value).parents)
+    def usable(value: str) -> bool:
+        path = Path(value)
+        return path.is_absolute() and all(parent.parts[-3:] != core_tail for parent in path.parents)
 
     folders = {}
     for name, standard in _USER_FOLDERS.items():
-        if name in environment and not in_hc_core(environment[name]):
+        if usable(environment.get(name, "")):
             continue
         own = host.get(name, "") if home == user_home else ""
-        usable = Path(own).is_absolute() and not in_hc_core(own)
-        folders[name] = own if usable else str(home.joinpath(*standard))
+        folders[name] = own if usable(own) else str(home.joinpath(*standard))
     return folders
 
 

@@ -183,6 +183,8 @@ def test_member_terminal_gets_user_folders_instead_of_those_of_the_core(rig, mon
     from mobe.core.runtime.agent.home.environment import ChildEnvironmentLaunch, build_complete_child_environment
 
     names = {'XDG_CONFIG_HOME': '.config', 'XDG_DATA_HOME': '.local/share', 'XDG_STATE_HOME': '.local/state'}
+    monkeypatch.setattr('mobe.core.app.terminals.supervisor.environment.native_profile_environment',
+                        lambda home, source: ({}, ()))
     user = tmp_path / 'user'
     monkeypatch.setenv('HOME', str(user))
     expected = {name: str(user / folder) for name, folder in names.items()}
