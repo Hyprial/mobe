@@ -239,11 +239,13 @@ def guarded_sigterm(daemon: IsolatedDaemon, recorded_pids: dict[str, int]) -> No
 
     expected = recorded_pids.get(daemon.node_id)
     if expected is None:
-        print(f"  {daemon.node_id}: never started, so nothing is signalled", flush=True)
+        print(f"  {daemon.node_id}: no recorded pid (it never started), so nothing is signalled", flush=True)
         return
     lock = ProcessFileLock(daemon.root / "state" / "daemon.lock")
-    if lock.probe() == "free":
-        print(f"  {daemon.node_id}: its lock is free, so no signal is sent", flush=True)
+    state = lock.probe()
+    print(f"  {daemon.node_id}: the fallback sees its daemon lock {state}", flush=True)
+    if state != "held":
+        print(f"  {daemon.node_id}: its lock is {state}, so no signal is sent", flush=True)
         return
     try:
         current = daemon_pid(daemon)

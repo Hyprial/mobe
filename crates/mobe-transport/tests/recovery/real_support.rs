@@ -401,7 +401,10 @@ impl Relay {
             streams.lock().unwrap().push(dialed.try_clone().unwrap());
             let upstream = match TcpStream::connect(target) {
                 Ok(upstream) => upstream,
-                Err(_) => continue,
+                Err(_) => {
+                    let _ = dialed.shutdown(std::net::Shutdown::Both);
+                    continue;
+                }
             };
             streams.lock().unwrap().push(upstream.try_clone().unwrap());
             counters.connections.fetch_add(1, Ordering::Relaxed);

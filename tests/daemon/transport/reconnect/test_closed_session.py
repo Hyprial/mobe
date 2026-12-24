@@ -491,18 +491,25 @@ def test_a_redial_that_fails_on_both_configurations_recovers_and_forgets_a_depar
         window = 2 * CONNECT_RETRY_MAX_MS / 1000
         deadline = time.monotonic() + window
         seen_again = False
-        while time.monotonic() < deadline and not seen_again:
+        living: dict[str, bool] = {"inbound": True, "staying": True}
+        while time.monotonic() < deadline and not seen_again and all(living.values()):
             seen_again = not absent(departed, departed_key)
-            if not seen_again:
+            living = {
+                "inbound": present(inbound_actor, inbound_key),
+                "staying": present(staying, staying_key),
+            }
+            if not seen_again and all(living.values()):
                 time.sleep(POLL_SECONDS)
+        assert not seen_again, (
+            "the departed peer was seen again during the never-present watch that followed the first "
+            "absence check"
+        )
+        assert all(living.values()), f"a living peer went away during the never-present watch: {living}"
         print(
             f"  the departed peer was watched for {window:.2f}s, two maximum redial periods of "
-            f"{CONNECT_RETRY_MAX_MS} ms, while the inbound and staying peers were present",
+            f"{CONNECT_RETRY_MAX_MS} ms, and both living peers were present at every poll: {living}",
             flush=True,
         )
-        assert not seen_again, "a peer that left during the outage is still present after the recovery"
-        assert present(inbound_actor, inbound_key), "the inbound peer went away during the watch"
-        assert present(staying, staying_key), "the staying peer went away during the watch"
         assert all(pair.messages_both_ways("after the recovery")), "messages do not flow after the recovery"
         assert absent(departed, departed_key), "the departed peer came back while other traffic flowed"
         assert present(staying, staying_key), "the staying peer went away while traffic flowed"
