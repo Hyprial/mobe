@@ -264,12 +264,12 @@ def read_issuance_state(
     return data
 
 
-def existing_seat_issuances(home: Path, space_id: str, tailnet_id: str, owner: str | None = None) -> Iterator[dict[str, Any]]:
+def existing_seat_issuances(home: Path, space_id: str, tailnet_id: str | None, owner: str | None = None) -> Iterator[dict[str, Any]]:
     for path in sorted((_root(home) / "issuances").glob("*.json")):
         row = _read_json(path)
         if row is None or row.get("seatVersion") is None or row.get("spaceId") != space_id:
             continue
-        if row.get("tailnetId") != tailnet_id or (owner is not None and row.get("preferredUsername") != owner):
+        if (tailnet_id is not None and row.get("tailnetId") != tailnet_id) or (owner is not None and row.get("preferredUsername") != owner):
             continue
         operation = row.get("operationId")
         seat = row["seatVersion"]
