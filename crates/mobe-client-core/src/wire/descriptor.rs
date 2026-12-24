@@ -1,16 +1,19 @@
 //! Session descriptor validation for `HelloOk` frames (spec sections 4.1, 4.4, 7.4).
 //!
 //! Rejects missing/empty `methods`, `interfaceVersion != 1`, and mismatched
-//! `catalogDigest`. Per-method `revision` mismatches disable only affected
-//! write methods while keeping read methods operational.
+//! `catalogDigest`. Per-method `revision` mismatches disable affected writes
+//! and streams while preserving unpaired reads. Preview/execute pairs and
+//! runtime method mismatches disable only their related operations.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{json, Value};
 
 use crate::keys::{canonical_json, is_valid_sha256_digest, sha256_hex};
-use crate::wire::{CAPABILITY_SERVER_STREAM, INTERFACE_VERSION, WIRE_VERSION};
+use crate::wire::{
+    CAPABILITY_METHOD_METADATA, CAPABILITY_SERVER_STREAM, INTERFACE_VERSION, WIRE_VERSION,
+};
 use crate::ClientError;
 
 /// Method descriptor item carried inside `HelloOk.methods`.
@@ -26,6 +29,20 @@ pub struct MethodDescriptor {
     pub revision: String,
     pub params_schema: Value,
     pub result_schema: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_of: Option<String>,
+    #[serde(
+        rename = "timeoutSeconds",
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_timeout_ms",
+        serialize_with = "serialize_timeout_ms"
+    )]
+    pub timeout_ms: Option<u64>,
 }
 
 impl MethodDescriptor {
@@ -39,6 +56,38 @@ impl MethodDescriptor {
 
     pub fn is_server_stream(&self) -> bool {
         self.effective_mode() == "server-stream"
+    }
+
+    pub fn declares_idempotency_key(&self) -> bool {
+        self.params_schema
+            .get("properties")
+            .and_then(Value::as_object)
+            .is_some_and(|properties| properties.contains_key("idempotencyKey"))
+    }
+}
+
+const MAX_DECLARED_TIMEOUT_SECONDS: f64 = 120.0;
+
+fn deserialize_timeout_ms<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(value.as_f64().and_then(|seconds| {
+        (seconds.is_finite() && seconds > 0.0).then(|| {
+            (seconds.min(MAX_DECLARED_TIMEOUT_SECONDS) * 1_000.0).ceil() as u64
+        })
+    }))
+}
+
+fn serialize_timeout_ms<S>(timeout_ms: &Option<u64>, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    match timeout_ms {
+        Some(ms) if ms % 1_000 == 0 => serializer.serialize_u64(ms / 1_000),
+        Some(ms) => serializer.serialize_f64(*ms as f64 / 1_000.0),
+        None => serializer.serialize_none(),
     }
 }
 
@@ -99,7 +148,7 @@ pub struct BackendConnectionProjection {
     pub capabilities: Vec<String>,
 }
 
-/// Validated session descriptor with runtime write-disablement tracking.
+/// Validated session descriptor with runtime method-disablement tracking.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedDescriptor {
     generation: u64,
@@ -109,8 +158,10 @@ pub struct ValidatedDescriptor {
     catalog_digest: String,
     methods: BTreeMap<String, MethodDescriptor>,
     verified_writes: BTreeSet<String>,
+    disabled_reads: BTreeSet<String>,
     disabled_writes: BTreeSet<String>,
     disabled_streams: BTreeSet<String>,
+    preview_pairs: BTreeMap<String, String>,
     capabilities: BTreeSet<String>,
     diagnostics: Vec<RevisionDiagnostic>,
 }
@@ -134,22 +185,25 @@ pub fn compute_catalog_digest(methods: &[MethodDescriptor]) -> Result<String, Cl
 }
 
 fn digest_obj(m: &MethodDescriptor) -> Value {
+    let mut value = json!({
+        "mutates": m.mutates,
+        "name": m.name,
+        "paramsSchema": m.params_schema,
+        "resultSchema": m.result_schema,
+    });
     if let Some(mode) = m.mode.as_deref().filter(|mode| *mode != "unary") {
-        json!({
-            "mode": mode,
-            "mutates": m.mutates,
-            "name": m.name,
-            "paramsSchema": m.params_schema,
-            "resultSchema": m.result_schema,
-        })
-    } else {
-        json!({
-            "mutates": m.mutates,
-            "name": m.name,
-            "paramsSchema": m.params_schema,
-            "resultSchema": m.result_schema,
-        })
+        value["mode"] = json!(mode);
     }
+    if let Some(confirmation) = &m.confirmation {
+        value["confirmation"] = json!(confirmation);
+    }
+    if let Some(preview) = &m.preview {
+        value["preview"] = preview.clone();
+    }
+    if let Some(preview_of) = &m.preview_of {
+        value["previewOf"] = json!(preview_of);
+    }
+    value
 }
 
 impl ValidatedDescriptor {
@@ -186,8 +240,16 @@ impl ValidatedDescriptor {
             }
         }
         let supports_stream = capabilities.contains(CAPABILITY_SERVER_STREAM);
+        let supports_metadata = capabilities.contains(CAPABILITY_METHOD_METADATA);
         let mut methods = BTreeMap::new();
-        for m in &hello.methods {
+        for original in &hello.methods {
+            let mut m = original.clone();
+            if !supports_metadata {
+                m.confirmation = None;
+                m.preview = None;
+                m.preview_of = None;
+                m.timeout_ms = None;
+            }
             match m.effective_mode() {
                 "unary" => {}
                 "server-stream" => {
@@ -228,8 +290,8 @@ impl ValidatedDescriptor {
                 actual: hello.catalog_digest,
             });
         }
-        let (mut disabled_writes, mut disabled_streams, mut diagnostics) =
-            (BTreeSet::new(), BTreeSet::new(), Vec::new());
+        let mut revision_mismatches = BTreeSet::new();
+        let mut diagnostics = Vec::new();
         for m in methods.values() {
             let (rev, _) = compute_method_revision(m)?;
             if rev != m.revision {
@@ -238,14 +300,41 @@ impl ValidatedDescriptor {
                     expected: rev,
                     received: m.revision.clone(),
                 });
-                if m.mutates {
-                    disabled_writes.insert(m.name.clone());
-                } else if m.is_server_stream() {
-                    disabled_streams.insert(m.name.clone());
-                }
+                revision_mismatches.insert(m.name.clone());
             }
         }
-        Ok(Self {
+        let mut preview_pairs = BTreeMap::new();
+        let mut invalid_pairs = BTreeSet::new();
+        for m in methods.values() {
+            match m.confirmation.as_deref() {
+                Some("execute") => {
+                    let preview = m.preview_of.as_deref().and_then(|name| methods.get(name));
+                    match preview {
+                        Some(preview)
+                            if preview.confirmation.as_deref() == Some("preview")
+                                && preview.preview.is_some() =>
+                        {
+                            preview_pairs.insert(m.name.clone(), preview.name.clone());
+                            preview_pairs.insert(preview.name.clone(), m.name.clone());
+                        }
+                        _ => {
+                            invalid_pairs.insert(m.name.clone());
+                        }
+                    }
+                }
+                Some("preview") => {
+                    let has_execute = methods.values().any(|execute| {
+                        execute.confirmation.as_deref() == Some("execute")
+                            && execute.preview_of.as_deref() == Some(m.name.as_str())
+                    });
+                    if m.preview.is_none() || !has_execute {
+                        invalid_pairs.insert(m.name.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut descriptor = Self {
             generation: hello.generation,
             owner_scope: hello.owner_scope,
             owner_name: hello.owner_name.filter(|name| !name.trim().is_empty()),
@@ -253,11 +342,28 @@ impl ValidatedDescriptor {
             catalog_digest: hello.catalog_digest,
             methods,
             verified_writes,
-            disabled_writes,
-            disabled_streams,
+            disabled_reads: BTreeSet::new(),
+            disabled_writes: BTreeSet::new(),
+            disabled_streams: BTreeSet::new(),
+            preview_pairs,
             capabilities,
             diagnostics,
-        })
+        };
+        let to_disable: Vec<String> = descriptor
+            .methods
+            .values()
+            .filter(|m| {
+                let paired = descriptor.preview_pairs.contains_key(&m.name);
+                let revision_disables = revision_mismatches.contains(&m.name)
+                    && (m.mutates || m.is_server_stream() || paired);
+                invalid_pairs.contains(&m.name) || revision_disables
+            })
+            .map(|m| m.name.clone())
+            .collect();
+        for name in to_disable {
+            descriptor.disable_method(&name);
+        }
+        Ok(descriptor)
     }
 
     pub fn generation(&self) -> u64 {
@@ -285,9 +391,12 @@ impl ValidatedDescriptor {
     }
 
     pub fn is_readable(&self, name: &str) -> bool {
-        self.methods
-            .get(name)
-            .is_some_and(|m| !m.mutates && m.is_unary() && m.callable)
+        self.methods.get(name).is_some_and(|m| {
+            !m.mutates
+                && m.is_unary()
+                && m.callable
+                && !self.disabled_reads.contains(name)
+        })
     }
 
     pub fn is_writable(&self, name: &str) -> bool {
@@ -318,8 +427,46 @@ impl ValidatedDescriptor {
             })
     }
 
-    pub fn disable_write(&mut self, name: &str) {
-        self.disabled_writes.insert(name.to_string());
+    pub fn is_method_disabled(&self, name: &str) -> bool {
+        self.disabled_reads.contains(name)
+            || self.disabled_writes.contains(name)
+            || self.disabled_streams.contains(name)
+    }
+
+    pub fn incompatible_methods(&self) -> Vec<String> {
+        self.disabled_reads
+            .iter()
+            .chain(&self.disabled_writes)
+            .chain(&self.disabled_streams)
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    pub fn disable_method(&mut self, name: &str) -> Vec<String> {
+        let mut affected = Vec::new();
+        self.disable_one(name, &mut affected);
+        if let Some(partner) = self.preview_pairs.get(name).cloned() {
+            self.disable_one(&partner, &mut affected);
+        }
+        affected
+    }
+
+    fn disable_one(&mut self, name: &str, affected: &mut Vec<String>) {
+        let Some(method) = self.methods.get(name) else {
+            return;
+        };
+        let inserted = if method.mutates {
+            self.disabled_writes.insert(name.to_string())
+        } else if method.is_server_stream() {
+            self.disabled_streams.insert(name.to_string())
+        } else {
+            self.disabled_reads.insert(name.to_string())
+        };
+        if inserted {
+            affected.push(name.to_string());
+        }
     }
 
     pub fn diagnostics(&self) -> &[RevisionDiagnostic] {
@@ -342,9 +489,13 @@ impl ValidatedDescriptor {
                     } else if m.is_server_stream() {
                         self.is_streamable(&m.name)
                     } else {
-                        m.callable
+                        self.is_readable(&m.name)
                     },
-                    state: m.state.clone(),
+                    state: if self.is_method_disabled(&m.name) {
+                        "incompatible".into()
+                    } else {
+                        m.state.clone()
+                    },
                     mutates: m.mutates,
                     mode: m.mode.clone().filter(|mode| mode != "unary"),
                 })

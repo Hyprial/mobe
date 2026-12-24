@@ -118,6 +118,10 @@ fn section_7_4_method_revision_and_7_5_key_derivation_vectors() {
         revision: String::new(),
         params_schema: json!({"additionalProperties": false, "properties": {}, "type": "object"}),
         result_schema: json!({"additionalProperties": false, "properties": {"phase": {"type": "string"}, "running": {"const": true}, "version": {"minLength": 1, "type": "string"}}, "required": ["running", "version", "phase"], "type": "object"}),
+        confirmation: None,
+        preview: None,
+        preview_of: None,
+        timeout_ms: None,
     };
     let (rev, len) = compute_method_revision(&m).unwrap();
     assert_eq!(len, 329);

@@ -33,6 +33,10 @@ fn subscribe_method(callable: bool) -> MethodDescriptor {
             "type": "object"
         }),
         result_schema: json!({"type": "object"}),
+        confirmation: None,
+        preview: None,
+        preview_of: None,
+        timeout_ms: None,
     };
     m.revision = compute_method_revision(&m).unwrap().0;
     m

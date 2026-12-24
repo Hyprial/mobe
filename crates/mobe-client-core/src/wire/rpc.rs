@@ -1,8 +1,9 @@
 //! RPC request and response envelope encoding and validation (spec section 4.3).
 //!
-//! Read requests omit `operationKey`; write requests require `revision` and
-//! `operationKey` matching `params.idempotencyKey`. Self-declared identity
-//! fields are rejected locally; params are capped at 1 MiB and results at 8 MiB.
+//! Read requests omit `operationKey`; write requests require `revision` and an
+//! envelope `operationKey`. A business `idempotencyKey` is matched only when
+//! declared by the method schema. Self-declared identity fields are rejected
+//! locally; params are capped at 1 MiB and results at 8 MiB.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -71,16 +72,18 @@ pub fn build_write_request(
         return Err(ClientError::InvalidRequest("expected write method".into()));
     }
     validate_req(&request_id, &params)?;
-    if !is_valid_sha256_digest(&method.revision)
-        || !is_valid_base64url_token(&operation_key, 22, 128)
+    let business_key_matches = !method.declares_idempotency_key()
         || params
             .as_object()
             .and_then(|o| o.get("idempotencyKey"))
             .and_then(Value::as_str)
-            != Some(operation_key.as_str())
+            == Some(operation_key.as_str());
+    if !is_valid_sha256_digest(&method.revision)
+        || !is_valid_base64url_token(&operation_key, 22, 128)
+        || !business_key_matches
     {
         return Err(ClientError::InvalidRequest(
-            "write requires valid revision and matching idempotencyKey".into(),
+            "write requires valid revision, operationKey, and any declared idempotencyKey".into(),
         ));
     }
     Ok(RpcRequest {

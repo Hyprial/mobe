@@ -23,6 +23,21 @@ The GUI returns the original error code to the caller and issues the invocation 
 - Apps that do not list it receive the same `hello-ok` as before. This matters because installed apps reject a `hello-ok` that carries an unknown field.
 - A daemon that negotiates capabilities but does not know `owner-name` ignores it. An older daemon, such as 0.5.6.2, rejects any `hello` that carries `capabilities`; the app then repeats the `hello` without them. In both cases the app connects and shows 「我」.
 
+A local per-method compatibility refusal uses `METHOD_INCOMPATIBLE` with `not-dispatched`. It does not retire unrelated methods.
+
+## Per-method compatibility and negotiated metadata
+
+The unary session requests the optional `method-metadata-v1` capability together with `server-stream`. A daemon that does not return this capability keeps the existing v1 descriptor behavior. Metadata fields are used only when the capability is negotiated; older daemons can leave them absent and older clients do not request them.
+
+- Negotiated methods may carry `confirmation`, `preview`, `previewOf`, and `timeoutSeconds`. Confirmation and preview-pairing fields participate in `revision` and `catalogDigest`; `timeoutSeconds` does not.
+- A descriptor revision inconsistency disables only the affected write or stream. An unpaired read remains callable and records a diagnostic. If either half of a preview/execute pair is inconsistent or incomplete, both halves are disabled.
+- A daemon `VERSION_MISMATCH` for a specific read disables that read (and its preview/execute partner, if any) without disabling unrelated reads or writes. The same rule already applied to writes.
+- `not-ready`, an unverified write, and `incompatible` are distinct states. Temporary unavailability does not produce a version-skew notice.
+- A positive finite `timeoutSeconds` value is capped at 120 seconds and the client adds at most 10 seconds of transport margin. Invalid, non-numeric, non-positive, or missing values use the configured request default (15 seconds by default). A bad value does not reject the catalog.
+- These checks validate descriptor self-consistency and runtime mismatch responses. They do not compare a daemon schema with a separate compile-time client schema.
+
+Every write has a transport `operationKey` in its envelope. The bridge inserts a business `params.idempotencyKey` only when that field is declared in the method's `paramsSchema`; otherwise business params are sent unchanged. An unknown write result is never automatically resent. Reconciliation remains limited to the declared lookup path; unsupported lookups leave the write unknown rather than marking it retryable.
+
 ## Server-stream subscriptions (`daemon.subscribe`)
 
 Foreground mobile clients may negotiate the optional `"server-stream"` capability in the `hello` handshake.
