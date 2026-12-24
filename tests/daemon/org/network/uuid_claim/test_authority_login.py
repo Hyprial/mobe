@@ -1,13 +1,25 @@
 """Account admission when the previous authority cannot serve its mailbox."""
 
+from contextlib import contextmanager
+import json
 from threading import Event
 from types import SimpleNamespace
 
+import pytest
+
 from mobe.core.app.daemon_wiring.onboarding.org_mailbox import OrgRequestAdmission
 from mobe.core.app.daemon_wiring.onboarding.org_registry import OrgRegistryLifecycle
+from mobe.core.domain.cells.kinds.org.network.authorities.login import activate_authority
 from mobe.core.domain.cells.kinds.org.network.request.address import decode_address_v2
+from mobe.core.domain.cells.kinds.org.network.request import read_request_mailbox_ref
+from mobe.core.domain.cells.kinds.org.network.request.ports import (
+    MailboxCapacityReached,
+    MailboxCreationThrottled,
+)
+from mobe.core.domain.cells.kinds.user.interface import MailboxPrincipalMismatch
 from mobe.core.runtime.ports import Scope
 from mobe.identity import MailboxPrincipal, OrgRegistryRecord
+from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.support.tailnet_membership import key
 
 from .support import IsolatedOrgApp, UID, canonical_uuid4
@@ -139,3 +151,87 @@ def test_holder_can_offer_only_to_the_org_owner_and_matching_server(tmp_path, mo
         assert offered == [root]
     finally:
         app.close()
+
+
+@contextmanager
+def _replica_activation(tmp_path, *, accept, failure):
+    from mobe.core.domain.cells.kinds.org.network.ipc import claim_and_create_default_org
+    from .support import FakeOrgRegistryBackend
+
+    app = IsolatedOrgApp(tmp_path, node_id="owner", user_issuer=ISSUER, registry_claim=FakeOrgRegistryBackend())
+    try:
+        created = claim_and_create_default_org(app, "Research").created
+        root = created["spaceId"]
+        app.stop_event = Event()
+        app._orgfs_runtime = app._runtime
+        fs = app._runtime.facade
+        meta = json.loads(fs.read_text(root, "directory/org.json")[0])
+        fs.write_text(root, "directory/org.json", json.dumps({**meta, "acceptRequests": accept}))
+        opened, addresses = [], []
+
+        def create_mailbox(local_id):
+            opened.append(local_id)
+            if failure is not None:
+                raise failure
+            return SimpleNamespace(mailbox_id="new-mailbox", issuer=ISSUER)
+
+        mailbox = SimpleNamespace(
+            lookup_mailbox_for_org=lambda local_id: None,
+            local_mailboxes=lambda: (),
+            create_mailbox=create_mailbox,
+        )
+        admission = OrgRequestAdmission(app, lambda *_: mailbox, None)
+        app._request_mailbox_ports = admission.authority_ports
+        app.org_request_admission = admission
+        principal = MailboxPrincipal(ISSUER, UID, app.owner, 1)
+        admission.principal = lambda: principal
+        registry = SimpleNamespace(set_join_address=lambda space, address: addresses.append(address))
+
+        def activate():
+            return activate_authority(
+                admission, registry, OrgRegistryRecord(root, "personal", UID, 100, None),
+                principal, SimpleNamespace(name=created["org"], seat="active"),
+            )
+
+        yield SimpleNamespace(
+            app=app, activate=activate, opened=opened, addresses=addresses,
+            published=lambda: read_request_mailbox_ref(fs, root),
+        )
+    finally:
+        app.close()
+
+
+def test_replica_activation_publishes_the_mailbox_with_the_switch_off(tmp_path):
+    with _replica_activation(tmp_path, accept=False, failure=None) as state:
+        assert state.activate() is True
+        assert state.published() == (ISSUER, "new-mailbox")
+        assert len(state.addresses) == 1
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [MailboxCapacityReached(), MailboxCreationThrottled(5000), RuntimeError("unavailable")],
+    ids=["capacity", "throttled", "unavailable"],
+)
+def test_replica_activation_with_the_switch_off_survives_a_refused_mailbox(tmp_path, failure):
+    with _replica_activation(tmp_path, accept=False, failure=failure) as state:
+        assert state.activate() is True
+        assert len(state.opened) == 1
+        assert state.published() is None
+        assert state.addresses == []
+        assert not any(level == "error" for level, _event, _fields in state.app.events)
+        assert ("info", "org.authority.mailbox_later") in {(level, event) for level, event, _ in state.app.events}
+
+
+def test_replica_activation_with_the_switch_on_still_raises(tmp_path):
+    with _replica_activation(tmp_path, accept=True, failure=MailboxCapacityReached()) as state:
+        with pytest.raises(DaemonRequestError) as raised:
+            state.activate()
+        assert raised.value.code == ipc_errors.ORG_MAILBOX_LIMIT_REACHED
+
+
+def test_replica_activation_still_raises_when_the_identity_changed(tmp_path):
+    with _replica_activation(tmp_path, accept=False, failure=MailboxPrincipalMismatch("changed")) as state:
+        with pytest.raises(DaemonRequestError) as raised:
+            state.activate()
+        assert raised.value.code == ipc_errors.IDENTITY_CONFLICT
