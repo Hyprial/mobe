@@ -27,7 +27,9 @@ from mobe.core.domain.pac.actors.coordinator import ActorCoordinator, FileLaunch
 from mobe.core.domain.pac.actors.daemon import DaemonActorRuntime
 from mobe.core.domain.pac.storage.store import PacGraphStore
 from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
+from mobe.core.runtime.agent.desired_state.bindings.models import Configuration
 from mobe.kernel import DaemonRequestError
+from tests.daemon.application.actors.model_configuration.test_gateway import Provider
 from tests.daemon.cells.observability.mount.test_mount import Process
 from tests.daemon.cells.observability.mount.test_mount import composed as composed
 from tests.support.identity.cell_runtime import registry_cell_runtime
@@ -200,13 +202,13 @@ def routine(world):
         service.close()
 
 
-def _start_routine(world, routine, *, enabled):
+def _start_routine(world, routine, *, enabled, launch=LAUNCH):
     app = world.app
     target = f"agent:{app.owner}:{app.node_id}:worker"
     routine.service.add(yaml_text=yaml.safe_dump({
         "version": 2, "mode": "scheduled", "name": "coordinate",
         "schedule": {"interval": "1m"}, "task": "one scheduled task",
-        "produces": target, "launch": LAUNCH, "role": "dispatch",
+        "produces": target, "launch": launch, "role": "dispatch",
         "on_task_timeout": {"action": "escalate", "escalate_to": f"user:{app.owner}"},
     }), owner=f"user:{app.owner}", enabled=enabled)
     started = app._ensure_routine_coordinator(
@@ -265,3 +267,44 @@ def test_a_routine_does_not_guess_who_its_agent_is(world, routine, fault):
     with pytest.raises(DaemonRequestError) as refused:
         resolve_routine_target(app, "coordinate", target)
     assert refused.value.code == "ROUTINE_COORDINATOR_IDENTITY_MISMATCH"
+
+
+@pytest.mark.xfail(strict=True, raises=DaemonRequestError,
+                   reason="a saved model configuration still carries the removed run mode")
+def test_a_routine_starts_an_agent_whose_saved_model_says_headless(world, routine):
+    app = world.app
+    app.model_provider = Provider()
+    app.agents.create("worker")
+    status = app.handle("agent.model.status", {"name": "worker"}, _trusted_message_origin="ipc")
+    app.handle("agent.model.configure", {
+        "name": "worker", "operationId": "configure-worker",
+        "expectedCellRevision": status["cell"]["revision"], "expectedBindingRevision": 0,
+        "configuration": {"harness": "pi", "mode": "headless", "model": "group/work"},
+    }, _trusted_message_origin="ipc")
+    _start_routine(world, routine, enabled=False, launch={"harness": "pi", "model": "group/work"})
+    [spec] = world.specs
+    assert spec.headless is False
+
+
+@pytest.mark.parametrize("moment", ["added", "after-restart"])
+def test_a_routine_says_at_once_that_its_agent_uses_a_saved_key(
+    world, routine, monkeypatch, moment
+):
+    app = world.app
+    key = SimpleNamespace(cleanup=None, pending=None, binding=SimpleNamespace(
+        binding_ref="b", binding_revision=1,
+        configuration=Configuration("connection", "m", "pi", "headless", "d", "gateway", 1)))
+    if moment == "after-restart":
+        target, _agent = _start_routine(world, routine, enabled=False)
+        app._harnesses.actor.projection.publish({}, 100)
+    monkeypatch.setattr(app.desired_state.model_binding_store, "status", lambda *_args: key)
+    if moment == "added":
+        app.agents.create("worker")
+    with pytest.raises(DaemonRequestError) as refused:
+        if moment == "added":
+            _start_routine(world, routine, enabled=False)
+        else:
+            resolve_routine_target(app, "coordinate", target)
+    assert refused.value.code == "ROUTINE_COORDINATOR_UNAVAILABLE"
+    assert "saved key" in str(refused.value) and "Magpie" in str(refused.value)
+    assert len(world.specs) == (1 if moment == "after-restart" else 0)

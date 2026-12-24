@@ -294,10 +294,10 @@ def test_back_edge_delivers_explicit_rework_without_resetting_other_owners(servi
     complete(svc, graph, "build")
     complete(svc, graph, "review")
     complete(svc, graph, "reject")
-    assert any(
-        "Explicit rework" in m["text"] and m["recipient"] == AGENT
-        for m in sender.messages.values()
-    )
+    [rework] = [m["text"] for m in sender.messages.values()
+                if "Explicit rework" in m["text"] and m["recipient"] == AGENT]
+    assert f"mobe workflow reset {graph} " in rework
+    assert 0 < rework.index("workflow_complete tool") < rework.index("mobe workflow inspect")
     store = PacGraphStore(svc.database)
     try:
         assert store.node(graph, "build").flag is True

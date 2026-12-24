@@ -402,14 +402,21 @@ class _RoutinesMixin:
                 raise DaemonRequestError("ROUTINE_COORDINATOR_UNAVAILABLE", str(error)) from error
             launch = {"harness": choice.harness, "model": choice.model, "provider": choice.provider}
         self._refuse_routine_launch_while_restoring()
-        launched = self._ipc_lifecycle_start("lifecycle.start", {
-            "provider": launch["harness"], "name": actor_name, "headless": False,
-            "nickname": marker, "model": launch.get("model"),
-            **({"modelProvider": launch["provider"]} if launch.get("provider") is not None else {}),
-            **({"cwd": launch["cwd"]} if launch.get("cwd") is not None else {}),
-            **({"args": launch["args"]} if launch.get("args") else {}),
-            "operationId": f"{marker}:start",
-        })
+        try:
+            launched = self._ipc_lifecycle_start("lifecycle.start", {
+                "provider": launch["harness"], "name": actor_name, "headless": False,
+                "nickname": marker, "model": launch.get("model"),
+                **({"modelProvider": launch["provider"]} if launch.get("provider") is not None else {}),
+                **({"cwd": launch["cwd"]} if launch.get("cwd") is not None else {}),
+                **({"args": launch["args"]} if launch.get("args") else {}),
+                "operationId": f"{marker}:start",
+            })
+        except DaemonRequestError as error:
+            if error.code != ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED:
+                raise
+            from .stored_agent_uris import saved_key_refusal
+
+            raise saved_key_refusal(actor_name) from error
         launched_actor = launched.get("actor") if isinstance(launched, dict) else None
         if not isinstance(launched_actor, str) or (
             self.routine_actor_key(launched_actor)
