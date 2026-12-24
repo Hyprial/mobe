@@ -15,6 +15,7 @@
 | 组织 | `features/org/impl/overview/OrgOverviewView.tsx`、`features/org/impl/manage/OrgManageView.tsx`、`features/org/impl/dialogs/InviteDialog.tsx` | `OrgDomainProvider` 注入数据。`org` 保留稳定 group-UUID，`name` 只来自回执或 `org.list`，未到显示“名称同步中”。创建经 `org.create {name,spaceId,parent?}`，每个对话框意图持有 UUID；所有者经 `org.rename {spaceId,name}` 改名并按同一 ID 重读，未确认回执名称不显示成功。原始 org 路径不直出，空间 ID 只经显式复制入口提供。组织所有者经 `org.invite {org}` 生成一次性链接，收到链接的一方经 `org.join` 兑换。 |
 | 机器、拓扑 | 组织工作区内的对应页签 | 使用现有数据源及兼容展示能力；组织未加入时不泄露预置机器数据 |
 | 设备 | `features/settings/impl/device-page/DevicePageView.tsx`（由 `app/routes/device.tsx` 组合） | 侧栏底部的设备入口（GUI 重构 F，2026-12-09 起由新外壳 `app/shell/` 承载，不再有主导航 tab）；组合当前设备、`LocalManagementSection`、升级、主机、在线诊断与日志；初始化经一次 `onboarding.initialize`（daemon 内准备设备），其余读取继续共用既有 capabilities |
+| 连接手机 | `features/settings/impl/mobile-pairing/MobilePairingDialog.tsx`（由 `app/routes/device.tsx` 组合） | 两个入口打开同一弹窗：侧栏底部设备浮层里的「连接手机」（经外壳的 `mobile-pairing` 弹窗位，#1478）和当前设备页的「连接手机」一行。只在电脑端且目录准许 `mobile.pair.status`、`mobile.pair.create` 时显示；手机端有 `hostLink`，浮层不显示 |
 | 设置 | `features/account/impl/settings/UserSettingsView.tsx`（由 `app/routes/device.tsx` 组合） | 仅组合账号及设备/组织导航；不内嵌 provider、设备卡、daemon 状态卡或组织表单 |
 
 控制器可以有多个，页面不能按预览/正式分叉；规则见 [单套 GUI §1.3.1](ui-development-standard.zh-CN.md#single-gui)。

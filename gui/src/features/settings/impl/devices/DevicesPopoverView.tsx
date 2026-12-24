@@ -8,6 +8,9 @@
  *   「添加电脑」 pairs another computer; that is a real action of the phone, not the prototype's 添加设备.
  * - `model` is null when the composition serves no device read: the popover then holds the 「电脑」 block alone, so
  *   a phone whose computer serves no callable read can still switch or disconnect.
+ * Decision update (#1478, 2026-12-24; owner feedback: the phone entry was expected here):
+ * - 「连接手机」 stands below the list, outside the rows, so a row keeps its one control. The view only reports the
+ *   press: the dialog is a shell modal, because this popover unmounts its content at the first press outside it.
  */
 import { Button, ErrorState, IconButton, ListRow, LoadingState } from '../../../../components/primitives';
 import { PopoverFrame } from '../../../../components/shell';
@@ -17,12 +20,13 @@ import { HostLinkSection } from './HostLinkSection';
 
 export interface DevicesPopoverViewProps {
   readonly onReadOthers?: () => void;
+  readonly onConnectPhone?: () => void;
   readonly model: DevicesViewModel | null;
   readonly actions: DevicesActions;
   readonly hostLink?: { readonly snapshot: HostLinkSnapshot; readonly actions: HostLinkActions } | null;
 }
 
-export function DevicesPopoverView({ model, actions, onReadOthers, hostLink }: DevicesPopoverViewProps) {
+export function DevicesPopoverView({ model, actions, onReadOthers, onConnectPhone, hostLink }: DevicesPopoverViewProps) {
   return (
     <PopoverFrame label={model?.heading ?? '电脑'}>
       <div className="device-popover">
@@ -49,6 +53,7 @@ export function DevicesPopoverView({ model, actions, onReadOthers, hostLink }: D
           </ul>
         ) : null}
         {model && onReadOthers && <Button size="sm" variant="ghost" onClick={onReadOthers}>查看其他设备</Button>}
+        {onConnectPhone ? <Button size="sm" variant="secondary" onClick={onConnectPhone}>连接手机</Button> : null}
       </div>
     </PopoverFrame>
   );
