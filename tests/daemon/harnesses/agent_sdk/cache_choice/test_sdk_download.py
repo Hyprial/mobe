@@ -365,7 +365,7 @@ def test_an_agent_with_another_fault_shows_it_and_harms_no_running_agent(
     _until(_reconciled(daemon, "a1", key="running", value=True))
     rig.uv_of["a2"] = _broken(rig)
 
-    with pytest.raises(RuntimeError, match="this Agent is broken"):
+    with pytest.raises(RuntimeError, match="claude harness failed to start"):
         daemon.start(_spec(rig, "a2"))
 
     assert _rows(daemon)["a1"]["running"]
