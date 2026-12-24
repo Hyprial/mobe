@@ -18,7 +18,7 @@ from ..app_server import (
 from ..carrier import create_member_carrier
 from ..launch import build_codex_launch_inputs
 from ..native_env import preflight_member_credential as preflight_member_credential
-from ..launch.inputs import _config_argv, parse_session_flags, workspace_trust
+from ..launch.inputs import _config_argv, parse_session_flags, trust_ahead, trust_question_expected, workspace_trust
 from .member import CodexMemberClient, connect_codex_member, generation_socket
 
 if TYPE_CHECKING:
@@ -35,6 +35,7 @@ class CodexTerminalPair:
     tui_argv: tuple[str, ...]
     environment: dict[str, str] = field(repr=False)
     client: CodexMemberClient = field(repr=False)
+    trust_question_expected: bool | None = None
 
 
 def prepare_codex_terminals(
@@ -42,7 +43,7 @@ def prepare_codex_terminals(
     generation_dir: Path, environment: Mapping[str, str], session_ref: str | None = None,
     config_args: tuple[str, ...] = (), interactive_channel: Mapping[str, object] | None = None,
     secret_environment_names: tuple[str, ...] = (), gateway_launch=None, extra_skill_roots: tuple[Path, ...] = (),
-    full_access: bool = False, permissions: str | None = None,
+    full_access: bool = False, permissions: str | None = None, mobe_workspace: bool = False,
 ) -> CodexTerminalPair:
     """Build both programs for a private generation. The caller owns the directory and process lifetime."""
     socket = generation_socket(generation_dir)
@@ -61,13 +62,14 @@ def prepare_codex_terminals(
     if full_access:
         args = full_access_args(args)
     trust_args: tuple[str, ...] = ()
-    if permissions is not None:
+    ahead = trust_ahead(cwd, permissions=permissions, mobe_workspace=mobe_workspace)
+    if ahead:
         trust_args = _config_argv(workspace_trust(cwd))
         if 'sandbox' not in _thread_execution_params(args):
             args = (*args, '--sandbox', 'workspace-write')
     inputs = build_codex_launch_inputs(spec, environment, tool_profile=True, member_terminal=True, interactive_channel=interactive_channel,
                                        allow_legacy_home_fallback=False,
-                                       trusted_workspace=cwd if permissions is not None else None,
+                                       trusted_workspace=cwd if ahead else None,
                                        approve_mobe_tools=permissions is not None
                                        and _thread_execution_params(args).get('approvalPolicy') == 'never')
     plugins = validate_codex_member_plugins(config_args)
@@ -111,4 +113,5 @@ def prepare_codex_terminals(
     endpoint = f'unix://{socket}'
     return CodexTerminalPair((*command, '--no-daemon', 'app-server', *server_config, '--listen', endpoint),
                              (*command, *tui_args, *trust_args, '--no-alt-screen', '-c', 'check_for_update_on_startup=false',
-                              '--remote', endpoint), env, client)
+                              '--remote', endpoint), env, client,
+                             None if permissions is None else not ahead and trust_question_expected(cwd, root))

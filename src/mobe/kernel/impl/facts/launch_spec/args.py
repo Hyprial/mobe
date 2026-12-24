@@ -8,14 +8,15 @@ Decision record (hc-only step 2, #2463, 2026-12-24):
 - ``permissions`` is the one internal switch for member terminals.  Its default,
   None, is off: the result is exactly what the stored arguments give.  No caller
   passes it yet.
-- ``ask`` keeps the questions and only trusts the folder, ``no-ask-any`` runs every tool, ``no-ask-listed`` runs
-  only the member's listed tools and refuses the rest.  ``_PERMISSION_ARGS`` is
-  the only table that turns a policy into a flag.
+- ``ask`` keeps the questions, ``no-ask-any`` runs every tool, ``no-ask-listed``
+  runs only the member's listed tools and refuses the rest.
+  ``_PERMISSION_ARGS`` is the only table that turns a policy into a flag.
 - The flag is added to the returned argv only.  A stored spelling is judged
   before it, so a typed no-ask flag stays refused and nothing reaches the row.
-- ``no-ask-listed`` exists for Claude alone.  It and ``ask`` drop Claude's project
-  and local settings, because a folder trusted ahead of time could otherwise add
-  allow rules nobody accepted.  The price is that project CLAUDE.md is not read.
+- ``no-ask-listed`` exists for Claude alone.  It drops Claude's project and local
+  settings, because a trusted folder could otherwise add tools to the member's
+  list.  The price is that project CLAUDE.md is not read.  ``no-ask-any`` and
+  ``ask`` read them (t1rd, 2026-12-24).
 - Codex gets ``never``, not the bypass flag, because bypass also removes the
   sandbox.  An approval choice typed by the user wins over the policy.
 """
@@ -329,7 +330,7 @@ def _reject_unsupported_option(harness: str, key: str) -> None:
 
 _TERMINAL_PERMISSIONS = frozenset({"ask", "no-ask-any", "no-ask-listed"})
 _PERMISSION_ARGS: dict[tuple[str, str], tuple[str, ...]] = {
-    ("claude", "ask"): ("--setting-sources", "user"),
+    ("claude", "ask"): (),
     ("codex", "ask"): (),
     ("pi", "ask"): (),
     ("claude", "no-ask-any"): ("--dangerously-skip-permissions",),

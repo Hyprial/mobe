@@ -84,7 +84,7 @@ def member(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("permissions,policy,allowed,extra", [
-    ("ask", ("--setting-sources", "user"), BRIDGE, {}),
+    ("ask", (), BRIDGE, {}),
     ("no-ask-listed", ("--permission-mode", "dontAsk", "--setting-sources", "user"), BRIDGE, {}),
     ("no-ask-any", ("--dangerously-skip-permissions",), BRIDGE, {"skipDangerousModePermissionPrompt": True}),
 ])
@@ -112,16 +112,93 @@ def test_a_typed_flag_stays_refused_under_every_policy(tmp_path, member, permiss
         prepare(tmp_path, args=args, permissions=permissions, **member)
 
 
-def test_trust_is_one_key_in_the_agents_own_config(tmp_path, member):
+def trusted(member):
     path = member["config_dir"] / ".claude.json"
+    projects = json.loads(path.read_bytes()).get("projects", {}) if path.exists() else {}
+    return {folder for folder, item in projects.items() if item.get("hasTrustDialogAccepted") is True}
+
+
+@pytest.fixture
+def own(member):
+    workspace = member["agent_home"] / "workspace"
+    (workspace / ".git").mkdir(mode=0o700, parents=True)
+    return member | {"cwd": workspace, "mobe_workspace": True}
+
+
+def test_trust_is_one_key_in_the_agents_own_config(tmp_path, own):
+    path = own["config_dir"] / ".claude.json"
     path.write_text(json.dumps({"theme": "dark", "projects": {"/other": {"x": 1}}}))
-    prepare(tmp_path, permissions="ask", **member)
+    launch = prepare(tmp_path, permissions="ask", **own)
     assert json.loads(path.read_bytes()) == {"theme": "dark", "projects": {
-        "/other": {"x": 1}, member["cwd"].resolve().as_posix(): {"hasTrustDialogAccepted": True}}}
+        "/other": {"x": 1}, own["cwd"].resolve().as_posix(): {"hasTrustDialogAccepted": True}}}
+    assert (launch.project_settings_read, launch.trust_question_expected) == (True, False)
     written = path.read_bytes()
-    prepare(tmp_path, permissions="ask", **member)
+    prepare(tmp_path, permissions="ask", **own)
     assert path.read_bytes() == written
     assert (tmp_path / "user" / ".claude.json").read_text() == "{}"
+
+
+def test_a_workspace_that_gains_project_settings_is_asked_about_again(tmp_path, own):
+    key = own["cwd"].resolve().as_posix()
+    assert prepare(tmp_path, permissions="ask", **own).trust_question_expected is False
+    assert trusted(own) == {key}
+    (own["cwd"] / ".claude").mkdir()
+    assert prepare(tmp_path, permissions="ask", **own).trust_question_expected is True
+    assert trusted(own) == set()
+    path = own["config_dir"] / ".claude.json"
+    path.write_text(json.dumps({"projects": {key: {"hasTrustDialogAccepted": True}}}))
+    assert prepare(tmp_path, permissions="ask", **own).trust_question_expected is False
+    assert trusted(own) == {key}
+
+
+def test_a_folder_the_user_named_is_never_trusted_ahead_when_asking(tmp_path, member):
+    launch = prepare(tmp_path, permissions="ask", **member)
+    assert launch.trust_question_expected is True
+    assert not list(member["config_dir"].iterdir())
+    key = member["cwd"].resolve().as_posix()
+    path = member["config_dir"] / ".claude.json"
+    path.write_text(json.dumps({"projects": {key: {"hasTrustDialogAccepted": True}}}))
+    before = path.read_bytes()
+    assert prepare(tmp_path, permissions="ask", **member).trust_question_expected is False
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("permissions,read", [("no-ask-any", True), ("no-ask-listed", False)])
+def test_no_ask_trusts_ahead_and_asking_again_takes_that_back(tmp_path, member, permissions, read):
+    (member["cwd"] / ".claude").mkdir()
+    launch = prepare(tmp_path, permissions=permissions, **member)
+    assert (launch.project_settings_read, launch.trust_question_expected) == (read, False)
+    assert trusted(member) == {member["cwd"].resolve().as_posix()}
+    assert prepare(tmp_path, permissions="ask", **member).trust_question_expected is True
+    assert trusted(member) == set()
+
+
+@pytest.mark.parametrize("worktree", [False, True])
+def test_a_question_is_expected_where_claude_looks_trust_up_elsewhere(tmp_path, member, worktree):
+    main = tmp_path / "user" / "main"
+    if worktree:
+        (main / ".git" / "worktrees" / "w").mkdir(parents=True)
+        (member["cwd"] / ".git").write_text(f"gitdir: {main / '.git' / 'worktrees' / 'w'}\n")
+        root = main
+    else:
+        (member["cwd"] / ".git").mkdir()
+        root, inner = member["cwd"], member["cwd"] / "inner"
+        inner.mkdir()
+        member = member | {"cwd": inner}
+    assert prepare(tmp_path, permissions="no-ask-any", **member).trust_question_expected is True
+    path = member["config_dir"] / ".claude.json"
+    path.write_text(json.dumps({"projects": {root.resolve().as_posix(): {"hasTrustDialogAccepted": True}}}))
+    assert prepare(tmp_path, permissions="ask", **member).trust_question_expected is False
+
+
+def test_a_folder_outside_the_agents_home_is_not_mobes_workspace(tmp_path, member):
+    with pytest.raises(ValueError, match="not made by mobe"):
+        prepare(tmp_path, permissions="ask", mobe_workspace=True, **member)
+
+
+def test_without_a_policy_nothing_is_judged(tmp_path):
+    launch = prepare(tmp_path, mobe_workspace=True)
+    assert (launch.project_settings_read, launch.trust_question_expected) == (True, None)
 
 
 @pytest.mark.parametrize("changes", [
@@ -131,7 +208,7 @@ def test_trust_is_one_key_in_the_agents_own_config(tmp_path, member):
 def test_a_foreign_config_or_a_wider_folder_is_refused(tmp_path, member, changes):
     paths = {name: value and tmp_path / value for name, value in changes.items()}
     with pytest.raises(ValueError):
-        prepare(tmp_path, permissions="ask", **(member | paths))
+        prepare(tmp_path, permissions="no-ask-any", **(member | paths))
     assert (tmp_path / "user" / ".claude.json").read_text() == "{}"
     assert not (member["config_dir"] / ".claude.json").exists()
 
@@ -141,7 +218,7 @@ def test_an_unreadable_config_is_left_alone(tmp_path, member, content):
     path = member["config_dir"] / ".claude.json"
     path.write_text(content)
     with pytest.raises(ValueError):
-        prepare(tmp_path, permissions="ask", **member)
+        prepare(tmp_path, permissions="no-ask-any", **member)
     assert path.read_text() == content
     assert not list((tmp_path / "state").iterdir())
 

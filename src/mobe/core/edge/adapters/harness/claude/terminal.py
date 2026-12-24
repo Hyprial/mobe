@@ -12,8 +12,16 @@ Decision record (hc-only step 2, #2463, 2026-12-24):
 - Claude has no trust flag.  Trust is one key in ``.claude.json`` of the config
   directory, which has to lie inside this agent's home; without such a
   directory the launch is refused, because Claude would use the user's file.
+- Trust ahead of time (t1rd, 2026-12-24): always under a no-ask policy.  Under
+  ``ask`` only in the workspace mobe made for this agent, and only while it has
+  no ``.claude``, because trust also turns on the project's own allow rules.
+  This is judged at every launch.  Elsewhere Claude asks the user once.
+- Trust outlives a launch, so a trust given here is noted beside the config file
+  and taken back when a later launch may not give it.  A trust without a note is
+  the user's own and is never removed.
 - Only the workspace itself is written.  Claude looks trust up by the Git root
-  (for a worktree, the main checkout), so its question may still appear there.
+  (for a worktree, the main checkout), so its question may still appear there;
+  ``trust_question_expected`` says so.
 - Trust also covers folders below the workspace, so a folder that contains the
   user's home or the agent's home is refused.
 """
@@ -22,6 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import secrets
 import shutil
 import sys
@@ -47,6 +56,8 @@ _MANAGED_OPTIONS = frozenset({
     "--mcp-config", "--permission-mode", "--plugin-dir", "--setting-sources",
     "--settings", "--strict-mcp-config",
 })
+_TRUST_KEY = "hasTrustDialogAccepted"
+_TRUST_NOTES = "mobe-folder-trust.json"
 _CHANNEL_PROMPT = (
     "Harness Network is connected through the mobe MCP server. When a Harness channel "
     "notification arrives, call harness_read and handle pending messages in FIFO order. "
@@ -65,6 +76,8 @@ class PreparedClaudeTerminal:
     cwd: Path = field(repr=False)
     environment: dict[str, str] = field(repr=False)
     directory: Path = field(repr=False)
+    project_settings_read: bool = True
+    trust_question_expected: bool | None = None
 
     def cleanup(self) -> None:
         """Release only this generation's files after its program has ended."""
@@ -106,27 +119,64 @@ def _own_config_directory(config_dir: Path | None, agent_home: Path | None) -> P
     return resolved
 
 
-def _trusted_workspace(cwd: Path, agent_home: Path) -> str:
-    workspace = cwd.resolve(strict=True)
-    protected = (Path.home().resolve(), agent_home.resolve(strict=True))
-    if not workspace.is_dir() or any(path.is_relative_to(workspace) for path in protected):
+def _trust_ahead(cwd: Path, agent_home: Path, *, permissions: str, mobe_workspace: bool) -> bool:
+    """Whether this launch may answer Claude's trust question for the user."""
+
+    workspace, home = cwd.resolve(strict=True), agent_home.resolve(strict=True)
+    if mobe_workspace and (workspace == home or not workspace.is_relative_to(home)):
+        raise ValueError("Claude workspace was not made by mobe for this agent")
+    if permissions == "ask" and (not mobe_workspace or os.path.lexists(workspace / ".claude")):
+        return False
+    if not workspace.is_dir() or any(path.is_relative_to(workspace) for path in (Path.home().resolve(), home)):
         raise ValueError("Claude folder trust is limited to the member's workspace")
-    return workspace.as_posix()
+    return True
 
 
-def _trust_workspace(config: Path, workspace: str) -> None:
-    path = config / ".claude.json"
+def _json_object(path: Path) -> dict:
     if path.is_symlink():
         raise ValueError("Claude config file must be a regular file")
-    state = json.loads(path.read_bytes()) if path.exists() else {}
-    projects = state.setdefault("projects", {}) if isinstance(state, dict) else None
-    project = projects.setdefault(workspace, {}) if isinstance(projects, dict) else None
-    if not isinstance(project, dict):
+    value = json.loads(path.read_bytes()) if path.exists() else {}
+    if not isinstance(value, dict):
         raise ValueError("Claude config file has an unexpected shape")
-    if project.get("hasTrustDialogAccepted") is True:
-        return
-    project["hasTrustDialogAccepted"] = True
-    write_private_file_atomic(path, json.dumps(state, ensure_ascii=False, indent=2).encode())
+    return value
+
+
+def _trust_root(workspace: Path) -> Path:
+    """The folder Claude looks trust up by: the main checkout's root, or *workspace* outside Git."""
+
+    root = next((folder for folder in (workspace, *workspace.parents) if (folder / ".git").exists()), workspace)
+    marker = root / ".git"
+    if marker.is_file():
+        target = (root / marker.read_text(encoding="utf-8").partition("gitdir:")[2].strip()).resolve()
+        if target.parent.name == "worktrees":
+            return target.parents[2]
+    return root
+
+
+def _settle_trust(config: Path, workspace: Path, *, ahead: bool) -> bool:
+    """Give or take back mobe's own trust; return whether Claude is expected to ask."""
+
+    path, notes_path, key = config / ".claude.json", config / _TRUST_NOTES, workspace.as_posix()
+    state, notes = _json_object(path), _json_object(notes_path)
+    projects = state.setdefault("projects", {})
+    if not isinstance(projects, dict) or not all(isinstance(item, dict) for item in projects.values()):
+        raise ValueError("Claude config file has an unexpected shape")
+
+    def save(target: Path, value: dict) -> None:
+        write_private_file_atomic(target, json.dumps(value, ensure_ascii=False, indent=2).encode())
+
+    trusted = projects.get(key, {}).get(_TRUST_KEY) is True
+    if ahead and not trusted:
+        save(notes_path, {**notes, key: True})
+        projects.setdefault(key, {})[_TRUST_KEY] = True
+        save(path, state)
+    elif not ahead and key in notes:
+        if trusted:
+            del projects[key][_TRUST_KEY]
+            save(path, state)
+        save(notes_path, {folder: value for folder, value in notes.items() if folder != key})
+    root = _trust_root(workspace)
+    return not any(projects.get(folder.as_posix(), {}).get(_TRUST_KEY) is True for folder in (root, *root.parents))
 
 
 def _settings(
@@ -177,8 +227,14 @@ def prepare_claude_terminal(
     permissions: str | None = None,
     config_dir: Path | None = None,
     agent_home: Path | None = None,
+    mobe_workspace: bool = False,
 ) -> PreparedClaudeTerminal:
-    """Prepare a launch. The caller owns relay lifetime and retains live generations on adoption."""
+    """Prepare a launch. The caller owns relay lifetime and retains live generations on adoption.
+
+    *mobe_workspace* says that mobe made *cwd* for this agent; leave it False
+    when the user named the folder or when that is unknown.  Without
+    *permissions* the trust question is not judged and stays None.
+    """
     if spec.harness != "claude" or spec.headless or not agent_id or not member or member != spec.member:
         raise ValueError("Claude terminal requires a matching interactive member")
     if mode not in ("fresh", "resume") or spec.session_ref not in (None, session_ref):
@@ -190,7 +246,8 @@ def prepare_claude_terminal(
     options = (*validate_harness_launch_args("claude", (), permissions=permissions), *_options(spec))
     trust = None
     if permissions is not None:
-        trust = _own_config_directory(config_dir, agent_home), _trusted_workspace(cwd, agent_home)
+        trust = _own_config_directory(config_dir, agent_home), _trust_ahead(
+            cwd, agent_home, permissions=permissions, mobe_workspace=mobe_workspace)
     configs = tuple(str(_absolute(path)) for path in plugin_mcp_configs)
     plugins = tuple(arg for path in plugin_dirs for arg in ("--plugin-dir", str(_absolute(path))))
     state_env = child_state_environment(mobe_home, state_dir)
@@ -236,10 +293,12 @@ def prepare_claude_terminal(
             **state_env, "MOBE_MANAGED_WORKER": "1", "MOBE_WORKER_ACTOR": actor or agent_id,
             "MOBE_WORKER_SESSION_REF_FILE": str(ref),
         }
+        question = None
         if trust is not None:
-            _trust_workspace(*trust)
+            question = _settle_trust(trust[0], cwd.resolve(strict=True), ahead=trust[1])
         return PreparedClaudeTerminal(
             agent_id, member, session_ref, config_digest, argv, cwd, environment, directory,
+            project_settings_read="--setting-sources" not in options, trust_question_expected=question,
         )
     except BaseException:
         shutil.rmtree(directory)

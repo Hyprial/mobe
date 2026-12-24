@@ -4,6 +4,9 @@ Decision record (hc-only step 2, #2463, 2026-12-24):
 - ``trusted_workspace`` trusts one folder through the launch's own ``-c`` value,
   so no config file is written.  ``approve_mobe_tools`` approves the tools of
   mobe's own server only.  Both default to off and belong to member terminals.
+- Trust turns on the project's ``.codex`` (config, hooks, command rules).  Under
+  ``ask`` the folder is trusted ahead of time only when mobe made it and it has
+  no ``.codex``, judged at every launch (t1rd, 2026-12-24).
 - Under ``never`` Codex refuses MCP calls that need approval.  codex-cli 0.162.1
   was measured to refuse them even with this key set to ``approve``; the current
   upstream source accepts them.  Measure the installed version before use.
@@ -12,6 +15,8 @@ Decision record (hc-only step 2, #2463, 2026-12-24):
 from __future__ import annotations
 
 import json
+import os
+import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -94,6 +99,24 @@ def workspace_trust(cwd: Path) -> dict[str, object]:
     if not workspace.is_dir() or Path.home().resolve().is_relative_to(workspace):
         raise ValueError("Codex folder trust is limited to the member's workspace")
     return {"projects": {str(workspace): {"trust_level": "trusted"}}}
+
+
+def trust_ahead(cwd: Path, *, permissions: str | None, mobe_workspace: bool) -> bool:
+    """Whether a member launch may answer Codex's trust question for the user."""
+
+    if permissions != "ask":
+        return permissions is not None
+    return mobe_workspace and not os.path.lexists(Path(cwd).resolve(strict=True) / ".codex")
+
+
+def trust_question_expected(cwd: Path, native_root: Path) -> bool:
+    """Whether Codex's own config holds no answer for *cwd* or its Git root."""
+
+    path = native_root / "config.toml"
+    projects = tomllib.loads(path.read_text(encoding="utf-8")).get("projects", {}) if path.exists() else {}
+    workspace = Path(cwd).resolve(strict=True)
+    root = next((folder for folder in (workspace, *workspace.parents) if (folder / ".git").exists()), workspace)
+    return not any("trust_level" in projects.get(str(folder), {}) for folder in (workspace, root))
 
 
 def _interactive_server(

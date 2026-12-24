@@ -44,9 +44,9 @@ def member(root, **options):
 
 @pytest.mark.parametrize("permissions,approval", [("ask", "on-request"), ("no-ask-any", "never")])
 def test_a_policy_sets_approval_and_keeps_the_sandbox(root, permissions, approval):
-    fresh = member(root, permissions=permissions)
+    fresh = member(root, permissions=permissions, mobe_workspace=True)
     assert fresh.tui_argv[1:5] == ("--ask-for-approval", approval, "--sandbox", "workspace-write")
-    resumed = member(root, permissions=permissions, resume="thread-1")
+    resumed = member(root, permissions=permissions, mobe_workspace=True, resume="thread-1")
     server = config(resumed.server_argv)
     assert (server["approval_policy"], server["sandbox_mode"]) == (approval, "workspace-write")
     trust = {str(root.resolve()): {"trust_level": "trusted"}}
@@ -78,7 +78,36 @@ def test_a_narrowing_policy_is_refused(root):
 def test_a_folder_that_holds_the_users_home_is_never_trusted(root, monkeypatch):
     monkeypatch.setattr(Path, "home", staticmethod(lambda: root / "someone"))
     with pytest.raises(ValueError, match="workspace"):
-        member(root, permissions="ask")
+        member(root, permissions="no-ask-any")
+
+
+@pytest.mark.parametrize("resume", [None, "thread-1"], ids=["start", "resume"])
+def test_asking_in_a_folder_the_user_named_is_todays_launch(root, resume):
+    asked, today = member(root, permissions="ask", resume=resume), member(root, resume=resume)
+    assert (asked.server_argv, asked.tui_argv, asked.environment) == (
+        today.server_argv, today.tui_argv, today.environment)
+    assert (asked.trust_question_expected, today.trust_question_expected) == (True, None)
+
+
+@pytest.mark.parametrize("level", ["trusted", "untrusted"])
+def test_an_answer_the_user_gave_is_kept_and_not_asked_again(root, level):
+    native = root / "native"
+    native.mkdir(mode=0o700)
+    answer = f'[projects."{root.resolve().as_posix()}"]\ntrust_level = "{level}"\n'
+    (native / "config.toml").write_text(answer)
+    pair = member(root, permissions="ask")
+    assert pair.trust_question_expected is False
+    assert "projects" not in config(pair.server_argv)
+    assert (native / "config.toml").read_text() == answer
+
+
+def test_a_workspace_that_gains_project_settings_loses_trust_at_the_next_launch(root):
+    first = member(root, permissions="ask", mobe_workspace=True)
+    assert "projects" in config(first.server_argv) and first.trust_question_expected is False
+    (root / ".codex").mkdir()
+    second = member(root, permissions="ask", mobe_workspace=True)
+    assert "projects" not in {**config(second.server_argv), **config(second.tui_argv)}
+    assert second.trust_question_expected is True
 
 
 def test_only_member_terminals_accept_the_policy_inputs(root):

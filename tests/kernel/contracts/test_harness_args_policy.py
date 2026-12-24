@@ -451,7 +451,7 @@ def test_agy_dangerous_classification_flags_skip_permissions_and_mode_auto():
 
 
 @pytest.mark.parametrize(("harness", "permissions", "flags"), [
-    ("claude", "ask", ("--setting-sources", "user")),
+    ("claude", "ask", ()),
     ("claude", "no-ask-listed", ("--permission-mode", "dontAsk", "--setting-sources", "user")),
     ("claude", "no-ask-any", ("--dangerously-skip-permissions",)),
     ("pi", "ask", ()),
