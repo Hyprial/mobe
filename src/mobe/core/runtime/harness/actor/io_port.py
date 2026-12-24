@@ -10,8 +10,8 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import CancelledError, ThreadPoolExecutor
-from dataclasses import replace
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import cast
 from mobe.kernel import AdmissionResult
@@ -38,6 +38,7 @@ from mobe.core.runtime.harness.runtime.ports  import (
     HarnessStopIoCompleted,
 )
 
+from ..protocol.start_permit import StartPermit, use_start_permit
 from .contracts import HarnessRuntimeClosed, ProcessIdentity, _CompletionReceipt, _completion_succeeded, _default_identity_reader, _failed_completion
 
 
@@ -69,6 +70,16 @@ def _halt_reconnect(process: object) -> None:
     halt = getattr(process, "halt_reconnect", None)
     if callable(halt):
         halt()
+
+
+@dataclass
+class _OpenStart:
+    """One start whose thread still runs; given up, its answer was already sent."""
+
+    unanswered: HarnessProcessStarted
+    permit: StartPermit = field(default_factory=StartPermit)
+    answer: Future[object] = field(default_factory=Future)
+    given_up: bool = False
 
 
 class ProcessIoPort:
@@ -116,10 +127,6 @@ class ProcessIoPort:
             max_workers=max(1, max_workers),
             thread_name_prefix="mobe-harness-io",
         )
-        self._start_executor = ThreadPoolExecutor(
-            max_workers=max(1, max_workers),
-            thread_name_prefix="mobe-harness-start",
-        )
         self._closed = False
         self._lock = threading.Lock()
         self._condition = threading.Condition(self._lock)
@@ -127,6 +134,7 @@ class ProcessIoPort:
         self._process_owners: set[object] = set()
         self._starts_halted = False
         self._launching: dict[str, ManagedHarnessProcess] = {}
+        self._starts: dict[str, _OpenStart] = {}
         self._slots = threading.BoundedSemaphore(max(1, max_workers) * 4)
         self._start_slots = threading.BoundedSemaphore(max(1, max_workers) * 4)
 
@@ -139,14 +147,44 @@ class ProcessIoPort:
 
         with self._lock:
             self._starts_halted = True
-            processes = (*self._launching.values(), *self._process_owners)
+            processes, starts = tuple(self._process_owners), tuple(self._starts)
+        for correlation_id in starts:
+            self.end_start(correlation_id, "was not started: the daemon is stopping")
         for process in processes:
             _halt_reconnect(process)
+
+    def end_start(self, correlation_id: str, why: str = "was stopped before its program was started") -> None:
+        """Let one start create no program any more; never waits.
+
+        A start that may have created one ends by itself: its waits wake up, and
+        the launcher stops the program. Any other is answered now, and its thread
+        is given up: what it still brings is void.
+        """
+
+        with self._lock:
+            start = self._starts.get(correlation_id)
+        if start is None:
+            return
+        over = start.permit.close(f"{start.unanswered.harness_id} {why}")
+        with self._lock:
+            process = self._launching.get(correlation_id)
+            if over and (start.given_up or correlation_id not in self._starts):
+                return
+            start.given_up = over
+        if over:
+            start.answer.set_result(replace(start.unanswered, error=HarnessRuntimeClosed(start.permit.refusal)))
+        else:
+            _halt_reconnect(process)
+
+    def given_up_starts(self, harness_id: str) -> int:
+        with self._lock:
+            return sum(start.given_up and start.unanswered.harness_id == harness_id for start in self._starts.values())
 
     def _track_launch(self, correlation_id: str, process: ManagedHarnessProcess) -> None:
         with self._lock:
             self._launching[correlation_id] = process
-            halted = self._starts_halted
+            start = self._starts.get(correlation_id)
+            halted = self._starts_halted if start is None else start.permit.closed
         if halted:
             _halt_reconnect(process)
 
@@ -161,19 +199,26 @@ class ProcessIoPort:
         replace: tuple[ManagedHarnessProcess, ProcessIdentity | None] | None = None,
         begun: Callable[[], None] | None = None,
     ) -> None:
-        """Launch on a start thread; ``begun`` runs when that thread takes it.
+        """Launch on a thread of its own; ``begun`` runs when that thread takes it."""
 
-        The start timer hangs on ``begun``, so waiting for a thread is never
-        reported as a launcher that did not answer.
-        """
+        open_start = _OpenStart(HarnessProcessStarted(
+            correlation_id=correlation_id,
+            generation=generation,
+            version=version,
+            harness_id=harness_id,
+            pid=None,
+            error=HarnessRuntimeClosed("process I/O port is overloaded"),
+        ))
+        permit = open_start.permit
 
         def operation() -> HarnessProcessStarted:
             incumbent_stopped = None
+            use_start_permit(permit)
             if begun is not None:
                 begun()
 
             def refused() -> HarnessProcessStarted | None:
-                if not self._starts_halted:
+                if not permit.closed:
                     return None
                 return HarnessProcessStarted(
                     correlation_id=correlation_id,
@@ -181,7 +226,7 @@ class ProcessIoPort:
                     version=version,
                     harness_id=harness_id,
                     pid=None,
-                    error=HarnessRuntimeClosed(f"{harness_id} was not started: the daemon is stopping"),
+                    error=HarnessRuntimeClosed(permit.refusal),
                     incumbent_stopped=incumbent_stopped,
                 )
 
@@ -208,11 +253,12 @@ class ProcessIoPort:
                     pid=None,
                     error=error,
                 )
-            if replace is not None:
+            if replace is not None and permit.hold():
                 old_process, old_identity = replace
                 stopped, detail = self._stop_checked(
                     old_process, old_identity, harness_id=harness_id
                 )
+                permit.release()
                 incumbent_stopped = stopped or detail == _PID_REUSED or not old_process.running
                 if not stopped:
                     return HarnessProcessStarted(
@@ -224,6 +270,8 @@ class ProcessIoPort:
                         error=RuntimeError(f"previous process did not stop: {detail or 'no reason given'}"),
                         incumbent_stopped=incumbent_stopped,
                     )
+            if not getattr(self._launcher, "asks_permit", False):
+                permit.hold()
             if (refusal := refused()) is not None:
                 return refusal
             try:
@@ -237,6 +285,16 @@ class ProcessIoPort:
                 raw_process: ManagedHarnessProcess | None = None
                 process: OwnedHarnessProcess | None = None
                 launch_error: BaseException | None = None
+
+                def own(raw: ManagedHarnessProcess) -> OwnedHarnessProcess:
+                    return self._process_owner_factory(
+                        raw,
+                        observer=lambda token, facts: self._observe(
+                            ProcessFactsObserved(harness_id, token, facts.running)
+                        ),
+                        actor_host=self._actor_host,
+                        actor=validated_spec.name,
+                    )
 
                 def observe_created(raw: ManagedHarnessProcess) -> None:
                     nonlocal created_identity, created_process, custody_started, watcher_thread, watcher_state
@@ -304,14 +362,7 @@ class ProcessIoPort:
                                 )
                 if raw_process is None:
                     raise RuntimeError("harness launcher returned no process")
-                process = self._process_owner_factory(
-                    raw_process,
-                    observer=lambda token, facts: self._observe(
-                        ProcessFactsObserved(harness_id, token, facts.running)
-                    ),
-                    actor_host=self._actor_host,
-                    actor=validated_spec.name,
-                )
+                process = own(raw_process)
                 if validated_spec.headless:
                     self._orphan_processes.observe_start(
                         harness_id, process, pid=identity.pid, marker=identity.marker
@@ -325,17 +376,28 @@ class ProcessIoPort:
                 if launch_error is not None and error is not launch_error:
                     launch_error.add_note(f"Could not reconcile launch custody: {error}")
                     error = launch_error
-                if raw_process is not None:
+                left = raw_process if raw_process is not None else getattr(error, "unstopped_process", None)
+                if left is not None:
                     try:
-                        (process if process is not None else raw_process).stop()
+                        if process is None:
+                            process = own(left)
+                    except BaseException as own_error:
+                        error.add_note(f"Could not take over the worker: {own_error}")
+                    try:
+                        (left if process is None else process).stop()
+                        process = None
                     except BaseException as stop_error:
                         error.add_note(f"Could not stop the worker after launch handoff failed: {stop_error}")
+                if process is not None:
+                    with self._lock:
+                        self._process_owners.add(process)
                 return HarnessProcessStarted(
                     correlation_id=correlation_id,
                     generation=generation,
                     version=version,
                     harness_id=harness_id,
                     pid=identity.pid,
+                    process=process,
                     identity_marker=identity.marker,
                     error=error,
                     incumbent_stopped=incumbent_stopped,
@@ -353,15 +415,8 @@ class ProcessIoPort:
 
         self._submit(
             operation,
-            overload=HarnessProcessStarted(
-                correlation_id=correlation_id,
-                generation=generation,
-                version=version,
-                harness_id=harness_id,
-                pid=None,
-                error=HarnessRuntimeClosed("process I/O port is overloaded"),
-            ),
-            orphan_start=True,
+            overload=open_start.unanswered,
+            open_start=open_start,
         )
 
     def stop(
@@ -429,7 +484,6 @@ class ProcessIoPort:
         with self._condition:
             self._closed = True
         self._executor.shutdown(wait=False, cancel_futures=True)
-        self._start_executor.shutdown(wait=False, cancel_futures=True)
         if deadline is None:
             deadline = time.monotonic()
         with self._condition:
@@ -472,16 +526,16 @@ class ProcessIoPort:
         operation: Callable[[], object],
         *,
         overload: object,
-        orphan_start: bool = False,
+        open_start: _OpenStart | None = None,
     ) -> None:
         """Queue one operation; starts never share threads or slots with the rest.
 
         A launcher call that never returns can then fill only the start lane,
-        and stops, deliveries and other calls keep theirs.
+        and stops, deliveries and other calls keep theirs. A given-up start
+        keeps its slot until its thread ends, but nothing waits for it.
         """
 
-        executor = self._start_executor if orphan_start else self._executor
-        slots = self._start_slots if orphan_start else self._slots
+        slots = self._start_slots if open_start is not None else self._slots
         with self._lock:
             if self._closed:
                 raise HarnessRuntimeClosed("process I/O port is closed")
@@ -492,7 +546,7 @@ class ProcessIoPort:
                 )
                 return
             try:
-                future = executor.submit(operation)
+                future = self._executor.submit(operation) if open_start is None else self._launch(open_start, operation)
             except BaseException as error:
                 slots.release()
                 self._delivery_failed(overload, error)
@@ -515,7 +569,7 @@ class ProcessIoPort:
                 processed = self._handoff(completion, receipt)
                 if (
                     not processed
-                    and orphan_start
+                    and open_start is not None
                     and isinstance(completion, HarnessProcessStarted)
                     and completion.process is not None
                 ):
@@ -525,7 +579,8 @@ class ProcessIoPort:
                         harness_id=completion.harness_id,
                     )
             finally:
-                slots.release()
+                if open_start is None or not open_start.given_up:
+                    slots.release()
                 with self._condition:
                     self._in_flight.remove(receipt)
                     self._condition.notify_all()
@@ -541,6 +596,37 @@ class ProcessIoPort:
             ).start()
 
         future.add_done_callback(schedule_settlement)
+
+    def _launch(self, start: _OpenStart, operation: Callable[[], object]) -> Future[object]:
+        """Run one start on a daemon thread; the caller holds the lock."""
+
+        correlation_id = start.unanswered.correlation_id
+
+        def run() -> None:
+            outcome: object = None
+            failure: BaseException | None = None
+            try:
+                outcome = operation()
+            except BaseException as error:
+                failure = error
+            with self._lock:
+                self._starts.pop(correlation_id)
+            if start.given_up:
+                self._start_slots.release()
+            elif failure is not None:
+                start.answer.set_exception(failure)
+            else:
+                start.answer.set_result(outcome)
+
+        if self._starts_halted:
+            start.permit.close(f"{start.unanswered.harness_id} was not started: the daemon is stopping")
+        self._starts[correlation_id] = start
+        try:
+            threading.Thread(target=run, name="mobe-harness-start", daemon=True).start()
+        except BaseException:
+            del self._starts[correlation_id]
+            raise
+        return start.answer
 
     def _handoff(self, completion: object, receipt: _CompletionReceipt) -> bool:
         while True:

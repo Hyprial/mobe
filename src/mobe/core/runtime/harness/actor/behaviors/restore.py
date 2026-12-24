@@ -151,13 +151,13 @@ class _RestoreBehavior:
             self._admit_restore_starts(batch_id)
 
     def _report_stuck_starts(self) -> None:
-        """Log once when given-up starts hold every start thread and others wait.
+        """Log once when starts that never answer take every place and others wait.
 
-        Only a daemon restart frees such a thread, so the log names both sides.
+        Stopping such an Agent frees its place, so the log names both sides.
         """
         width = self._start_admission_width
         starts = tuple(self._start_threads.items())
-        waiting = tuple(key for _correlation, key in starts[width:]) + tuple(
+        waiting = tuple(
             key
             for batch_id, batch in self._restore_batches.items()
             for key in batch.queued

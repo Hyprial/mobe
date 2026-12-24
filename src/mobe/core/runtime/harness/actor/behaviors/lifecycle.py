@@ -302,6 +302,7 @@ class _LifecycleBehavior:
         self._restore_eligibility.pop(command.member or command.name, None)
         self._restore_eligibility.pop(command.name, None)
         harness_id = f"{command.harness}:{command.member or command.name}"
+        self._end_open_starts(harness_id)
         record = self._records.get(harness_id)
         if record is None:
             self._emit_event(
@@ -710,6 +711,13 @@ class _LifecycleBehavior:
                 f"The last start of {key} has not ended yet. Try again when it has.",
             )
             return
+        if self._io.given_up_starts(key) > 1:
+            self._reject_correlation(
+                command.correlation_id, ipc_errors.HARNESS_LIFECYCLE_IN_PROGRESS,
+                f"{key} is not started: two stopped starts of it still hang in a call to the system. "
+                "Check that its folder and disk answer, then try again. If they do and this stays, restart the daemon.",
+            )
+            return
         if record is None:
             record = _Record(spec=spec)
             self._records[key] = record
@@ -770,6 +778,7 @@ class _LifecycleBehavior:
                 f"{harness_id} is owned by an incomplete lifecycle effect",
             )
             return
+        self._end_open_starts(harness_id)
         self._redeliver_completed_start(self._records.get(harness_id))
         record = self._records.pop(harness_id, None)
         if record is None:

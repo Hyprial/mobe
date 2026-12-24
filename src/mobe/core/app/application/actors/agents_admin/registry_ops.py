@@ -2,6 +2,7 @@
 """Agent administration: registry verbs, migration, destroy/stop and the daemon-internal runtime-launch custody."""
 from __future__ import annotations
 import contextlib
+import threading
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -651,7 +652,7 @@ class _AgentRegistryOpsMixin:
             )
             return rows
 
-    def _acquire_agent_runtime_launch(self, launch_token: str) -> Any:
+    def _acquire_agent_runtime_launch(self, launch_token: str, permit: Any = None) -> Any:
         from mobe.identity import (
             AcquireAgentRuntimeLaunchCommand,
             AgentRuntimeLaunchLeaseCompleted,
@@ -663,6 +664,7 @@ class _AgentRegistryOpsMixin:
                 launch_token,
             ),
             AgentRuntimeLaunchLeaseCompleted,
+            **({} if permit is None else {"permit": permit, "late": self._return_late_runtime_launch}),
         )
         if not event.acquired or not event.lease_token:
             raise DomainCommandError(
@@ -688,8 +690,30 @@ class _AgentRegistryOpsMixin:
             AgentRuntimeLaunchLeaseCompleted,
         )
 
+    def _return_late_runtime_launch(self, event: Any) -> None:
+        """The start was stopped before its lease came: give it back, not on the actor's thread."""
+
+        if getattr(event, "lease_token", None):
+            threading.Thread(target=self._return_agent_runtime_launch, args=(event,), daemon=True).start()
+
+    def _return_agent_runtime_launch(self, lease: Any) -> None:
+        try:
+            self._release_agent_runtime_launch(
+                lease.lease_token,
+                operation_id=lease.correlation_id,
+            )
+        except Exception as error:  # noqa: BLE001 - custody remains visible
+            self._log(
+                "error",
+                "agents",
+                "agent.runtime_launch.release_failed",
+                actor=lease.actor,
+                errorType=type(error).__name__,
+                detail=str(error),
+            )
+
     @contextlib.contextmanager
-    def _agent_runtime_launch_custody(self, context: Any) -> Iterator[None]:
+    def _agent_runtime_launch_custody(self, context: Any, permit: Any = None) -> Iterator[None]:
         if not getattr(context, "authority_prepared", False):
             yield
             return
@@ -699,21 +723,8 @@ class _AgentRegistryOpsMixin:
                 ipc_errors.AGENT_RUNTIME_CONTEXT_STALE,
                 "authority-prepared runtime context has no launch token",
             )
-        lease = self._acquire_agent_runtime_launch(launch_token)
+        lease = self._acquire_agent_runtime_launch(launch_token, permit)
         try:
             yield
         finally:
-            try:
-                self._release_agent_runtime_launch(
-                    lease.lease_token,
-                    operation_id=lease.correlation_id,
-                )
-            except Exception as error:  # noqa: BLE001 - custody remains visible
-                self._log(
-                    "error",
-                    "agents",
-                    "agent.runtime_launch.release_failed",
-                    actor=lease.actor,
-                    errorType=type(error).__name__,
-                    detail=str(error),
-                )
+            self._return_agent_runtime_launch(lease)

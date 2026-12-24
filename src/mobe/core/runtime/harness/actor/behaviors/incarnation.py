@@ -19,7 +19,8 @@ _late_processes holds each late process until a stop of it worked, see ProcessOw
 Nothing else counts as its end: a pid can name an earlier child of the same process.
 A process that a record loses joins them (_let_go), but blocks only a deletion.
 While a launcher call is open, nothing launches that Agent again (_start_unfinished): it may
-have started its program already. A managed start waits for its one call.
+have started its program already. A managed start waits for its one call. A stop ends that call
+(end_start of the I/O port): at once if it has created nothing, else when its program has ended.
 _left_rows: the rows an earlier daemon saved, as found at start; a new start can take one over.
 """
 
@@ -139,8 +140,8 @@ class _IncarnationBehavior:
     def _release_ended(self) -> None:
         for start, late in tuple(self._late_processes.items()):
             if self._has_ended(late.process):
-                self._finish_start(start)
                 del self._late_processes[start]
+                self._finish_start(start)
 
     def _start_unfinished(self, key: str) -> bool:
         return any(start[0] == key for start in self._start_inflight.values())
@@ -274,7 +275,14 @@ class _IncarnationBehavior:
         record.restart_after = None
         record.restore_failed_terminal = False
 
+    def _end_open_starts(self, key: str) -> None:
+        for correlation, start in tuple(self._start_inflight.items()):
+            if start[0] == key:
+                self._io.end_start(correlation)
+
     def _finish_start(self, correlation: str) -> None:
+        if correlation in self._late_processes:
+            return
         self._start_inflight.pop(correlation, None)
         self._restore_starts.pop(correlation, None)
         self._let_go_names.pop(correlation, None)
@@ -322,8 +330,6 @@ class _IncarnationBehavior:
         self._start_completed(done)
 
     def _start_completed(self, event) -> None:
-        if event.correlation_id in self._late_processes:
-            return
         record = self._records.get(event.harness_id)
         if record is not None and record.completed_start is event:
             return

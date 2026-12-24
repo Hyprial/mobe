@@ -208,6 +208,7 @@ class AgentSessionDomains:
         self,
         command: object,
         expected: type[_EventT],
+        **given_up: object,
     ) -> _EventT:
         """Submit once and join that exact Agent completion until settlement."""
 
@@ -225,7 +226,7 @@ class AgentSessionDomains:
                 f"agent command admission is {admission.value}",
             )
         return self._agent_events.wait_settled(
-            correlation_id, expected
+            correlation_id, expected, **given_up
         )
 
     def wait_agent_lifecycle(

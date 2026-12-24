@@ -474,6 +474,9 @@ class _DeliveryBehavior(_DeliveryGateMixin):
             self._maybe_finish_ensure_failure_fence(attempt_token)
             return
         self._cancel_start_timer(event.harness_id, event.generation)
+        if event.error is not None and event.process is not None:
+            self._stop_late_process(event)
+            event = replace(event, process=None)
         record = self._records.get(event.harness_id)
         if (
             record is None
@@ -526,7 +529,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
         ):
             return
         if event.correlation_id in self._lifecycle_ensure_io:
-            record.last_error = f"The start has not answered for {self._start_timeout_seconds:g} s; waiting for it."
+            record.last_error = f"The start is slow: no answer for {self._start_timeout_seconds:g} s. You can stop it and try again."
             return
         record.starting = False
         record.generation += 1

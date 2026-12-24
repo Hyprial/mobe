@@ -382,8 +382,8 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             )
             raise DaemonRequestError(
                 ipc_errors.LIFECYCLE_OPERATION_UNSETTLED,
-                f"Not started yet: the start of {operation.target.harness.name} has not answered. Nothing else is started "
-                f"meanwhile. Check again later, or stop it with `mobe agent stop {operation.target.harness.name}`."
+                f"Not started yet: the start of {operation.target.harness.name} is slow and has not answered. "
+                f"You can stop it and try again: `mobe agent stop {operation.target.harness.name}`."
                 if operation.kind in (LifecycleKind.CREATE, LifecycleKind.RESUME)
                 else f"lifecycle operation did not settle: {operation_id}",
             ) from error
@@ -961,9 +961,9 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         if pending:
             raise DaemonRequestError(
                 ipc_errors.HARNESS_LIFECYCLE_IN_PROGRESS,
-                f"Not stopped yet: {', '.join(pending)}. Its last start is still ending and is "
-                "normally stopped once it answers. Check again later, and stop it again if "
-                "it still runs. Wait before starting it: a start is refused until then. "
-                "If the start never ends, restart the daemon.",
+                f"Not stopped yet: {', '.join(pending)}. Its last start may have created "
+                "its program and cannot be ended from outside while a call to the system hangs. The program "
+                "is stopped as soon as that call returns; until then a new start is refused. "
+                "Check that its folder and disk answer, then stop it again.",
             )
         return {"ok": True, "removed": removed}

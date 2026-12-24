@@ -32,6 +32,7 @@ from mobe.core.edge.adapters.harness.codex.client  import (
     CodexAppServerProcess,
     )
 from mobe.core.runtime.harness.protocol.common  import HarnessStartError
+from mobe.core.runtime.harness.protocol.start_permit import current_start_permit
 from mobe.core.runtime.ports.interface import DeliveryEnqueueGate, PI_CONNECTION_KEY_ENV
 from mobe.core.edge.adapters.harness.pi.rpc_process import (
     PI_RPC_STARTUP_TIMEOUT_SECONDS_DEFAULT,
@@ -65,6 +66,18 @@ InteractiveConnector = Callable[
     [HarnessLaunchSpec, WorkerChannel | None, ChildEnvironmentLaunch | None, Mapping[str, str]],
     ManagedHarnessProcess,
 ]
+
+
+def _stop_unready(process: ManagedHarnessProcess) -> None:
+    """Stop a worker nobody gets; a stop that fails names it, so it is not lost."""
+
+    try:
+        process.stop()
+    except BaseException as error:
+        setattr(error, "unstopped_process", process)
+        raise
+
+
 LaunchMode = Literal["headless", "interactive"]
 
 _INTERACTIVE_HARNESSES = ("claude", "pi", "codex")
@@ -192,6 +205,7 @@ class HarnessLauncher:
         self._turn_failure_observer = turn_failure_observer
         self._turn_completed_observer = turn_completed_observer
         self._process_observer = process_observer
+        self.asks_permit = not any((agent_sdk_factory, pi_rpc_factory, codex_app_server_factory, python_worker_factory, acp_factory))
         self._agent_sdk_uses_observer = agent_sdk_factory is None
         self._agent_sdk_factory = agent_sdk_factory or self._make_agent_sdk_process
         self._pi_rpc_factory = pi_rpc_factory or self._make_pi_process
@@ -234,6 +248,8 @@ class HarnessLauncher:
 
         launch = (None if self._child_environment_factory is None or channel is None
                   else self._child_environment_factory(spec, channel))
+        if (permit := current_start_permit()) is not None:
+            permit.require()
         if ((spec.harness in ('agy', 'jev') and spec.headless or spec.harness in ('claude', 'pi', 'codex'))
                 and spec.model_binding is not None
                 and isinstance(launch, ChildEnvironmentLaunch) and launch.model_execution is not None
@@ -247,6 +263,12 @@ class HarnessLauncher:
 
             raise PiModelBindingError(codes.MODEL_AUTH_UNAVAILABLE, "authorize", "unreadable")
         return launch
+
+    def _launch_custody(self) -> RuntimeLaunchCustody | None:
+        permit = current_start_permit()
+        if permit is None or self._runtime_launch_custody is None:
+            return self._runtime_launch_custody
+        return partial(self._runtime_launch_custody, permit=permit)
 
     def _make_agent_sdk_process(
         self,
@@ -265,7 +287,7 @@ class HarnessLauncher:
             complete_launch=launch,
             on_turn_failure_for_spec=self._turn_failure_observer,
             on_turn_completed=native_auth_observer(launch, self._turn_completed_observer),
-            runtime_launch_custody=self._runtime_launch_custody,
+            runtime_launch_custody=self._launch_custody(),
             last_session_id=(
                 self._last_session_id_reader(spec)
                 if self._last_session_id_reader is not None else None
@@ -288,7 +310,7 @@ class HarnessLauncher:
             complete_launch=launch,
             on_turn_failure_for_spec=self._turn_failure_observer,
             on_turn_completed=native_auth_observer(launch, self._turn_completed_observer),
-            runtime_launch_custody=self._runtime_launch_custody,
+            runtime_launch_custody=self._launch_custody(),
             actor_host=self._actor_host,
             actor_host_fallback=self._actor_host_fallback,
             recorded_codex_versions=self._recorded_codex_versions,
@@ -319,7 +341,7 @@ class HarnessLauncher:
                if isinstance(complete_launch, BoundChildEnvironmentLaunch) else {}),
             on_turn_failure_for_spec=self._turn_failure_observer,
             on_turn_completed=native_auth_observer(complete_launch, self._turn_completed_observer),
-            runtime_launch_custody=self._runtime_launch_custody,
+            runtime_launch_custody=self._launch_custody(),
             actor_host=self._actor_host,
             actor_host_fallback=self._actor_host_fallback,
         )
@@ -373,7 +395,7 @@ class HarnessLauncher:
             on_turn_completed=native_auth_observer(
                 complete_launch, self._turn_completed_observer
             ),
-            runtime_launch_custody=self._runtime_launch_custody,
+            runtime_launch_custody=self._launch_custody(),
             actor_host=self._actor_host,
             actor_host_fallback=self._actor_host_fallback,
         )
@@ -462,6 +484,7 @@ class HarnessLauncher:
                 process.stop()
             except BaseException as stop_error:
                 error.add_note(f"Could not stop the worker after observation failed: {stop_error}")
+                setattr(error, "unstopped_process", process)
             raise
 
     def _start_agent_sdk(
@@ -482,9 +505,10 @@ class HarnessLauncher:
                     process.stop()
                 except BaseException as stop_error:
                     failure.add_note(f"Could not stop the SDK wrapper: {stop_error}")
+                    setattr(failure, "unstopped_process", process)
                 raise failure from None
             detail = getattr(process, "last_error", None)
-            process.stop()
+            _stop_unready(process)
             raise HarnessStartError(
                 "claude", spec.command, str(detail or "Claude SDK worker did not become ready")
             )
@@ -503,7 +527,7 @@ class HarnessLauncher:
         if not getattr(process, "p2_managed", False):
             return process
         if not callable(wait_ready) or not wait_ready(timeout=PI_RPC_STARTUP_TIMEOUT_SECONDS_DEFAULT):
-            process.stop()
+            _stop_unready(process)
             detail = getattr(process, "last_error", None)
             failure = getattr(process, "last_failure", None)
             if isinstance(failure, Exception) and getattr(failure, "permanent_start_failure", False):
@@ -520,7 +544,7 @@ class HarnessLauncher:
         self._notify_created(process, on_created)
         wait_ready = getattr(process, "wait_ready", None)
         if not callable(wait_ready) or not wait_ready(timeout=self._codex_startup_timeout_seconds):
-            process.stop()
+            _stop_unready(process)
             detail = getattr(process, "last_error", None)
             raise HarnessStartError("codex", (), str(detail or "app-server did not become ready"))
         return process
@@ -538,7 +562,7 @@ class HarnessLauncher:
             self._notify_created(process, on_created)
         wait_ready = getattr(process, "wait_ready", None)
         if not callable(wait_ready) or not wait_ready(timeout=PYTHON_WORKER_STARTUP_TIMEOUT_SECONDS_DEFAULT):
-            process.stop()
+            _stop_unready(process)
             detail = getattr(process, "last_error", None)
             raise HarnessStartError(spec.harness, spec.command, str(detail or "python worker did not become ready"))
         return process
@@ -552,7 +576,7 @@ class HarnessLauncher:
         self._notify_created(process, on_created)
         wait_ready = getattr(process, "wait_ready", None)
         if not callable(wait_ready) or not wait_ready(timeout=self._agy_request_timeout_seconds):
-            process.stop()
+            _stop_unready(process)
             detail = getattr(process, "last_error", None)
             failure = getattr(process, "last_failure", None)
             if isinstance(failure, Exception) and getattr(failure, "permanent_start_failure", False):

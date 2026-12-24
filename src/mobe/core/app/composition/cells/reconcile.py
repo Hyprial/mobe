@@ -212,7 +212,13 @@ def member_launch_policy(app: Any, spec: Any) -> LaunchPolicy | None:
     launch = _resolve_launch_policy(app, spec)
     policies = getattr(app, "_cell_member_policies", None)
     if isinstance(policies, MemberLaunchPolicies):
-        policies.note_launch(spec, launch)
+        from mobe.core.runtime.harness import current_start_permit
+
+        permit = current_start_permit()
+        if permit is None:
+            policies.note_launch(spec, launch)
+        else:
+            permit.record(lambda: policies.note_launch(spec, launch))
     return launch
 
 

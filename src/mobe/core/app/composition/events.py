@@ -7,7 +7,8 @@ from __future__ import annotations
 import threading
 import time
 from collections import OrderedDict
-from typing import TypeVar, cast
+from collections.abc import Callable
+from typing import Any, TypeVar, cast
 from mobe.error.domain import DomainCommandError as DomainCommandError
 from mobe.kernel import PortCommandRejected
 from mobe.kernel import ipc_errors
@@ -49,6 +50,7 @@ class CorrelatedDomainEvents:
         self._condition = threading.Condition()
         self._events: OrderedDict[str, list[object]] = OrderedDict()
         self._settlement_reservations: set[str] = set()
+        self._late: dict[str, tuple[type, Callable[[Any], None]]] = {}
         self._closed = False
 
     def reserve_settlement(self, correlation_id: str) -> None:
@@ -81,6 +83,12 @@ class CorrelatedDomainEvents:
             raise TypeError("domain event must carry a non-empty correlation_id")
         with self._condition:
             if self._closed:
+                return
+            expected, late = self._late.get(correlation_id, (None, None))
+            if late is not None and isinstance(event, (expected, PortCommandRejected)):
+                del self._late[correlation_id]
+                self._settlement_reservations.discard(correlation_id)
+                late(event)
                 return
             self._events.setdefault(correlation_id, []).append(event)
             self._events.move_to_end(correlation_id)
@@ -128,9 +136,18 @@ class CorrelatedDomainEvents:
         self,
         correlation_id: str,
         expected: type[_EventT],
+        *,
+        permit: Any = None,
+        late: Callable[[Any], None] | None = None,
     ) -> _EventT:
-        """Join one admitted command without turning a deadline into cancel."""
+        """Join one admitted command without turning a deadline into cancel.
 
+        A closed ``permit`` ends the wait, not the command: ``late`` gets its
+        answer when it comes. It is called under the lock and must not wait.
+        """
+
+        if permit is not None:
+            permit.wake_on_close(self._wake)
         with self._condition:
             while True:
                 events = self._events.get(correlation_id, [])
@@ -149,12 +166,20 @@ class CorrelatedDomainEvents:
                         "DOMAIN_EVENTS_CLOSED",
                         f"domain command {correlation_id} lost its event owner",
                     )
+                if permit is not None and permit.closed:
+                    self._late[correlation_id] = (expected, late)
+                    raise RuntimeError(permit.refusal)
                 self._condition.wait()
+
+    def _wake(self) -> None:
+        with self._condition:
+            self._condition.notify_all()
 
     def close(self) -> None:
         with self._condition:
             self._closed = True
             self._events.clear()
+            self._late.clear()
             self._settlement_reservations.clear()
             self._condition.notify_all()
 

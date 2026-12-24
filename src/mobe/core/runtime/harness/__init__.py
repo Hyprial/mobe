@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from .capabilities import launch_model_selection_error as launch_model_selection_error
     from .capabilities import running_interactive_members as running_interactive_members
     from .capabilities import support as support
+    from .protocol.start_permit import current_start_permit as current_start_permit
     from .runtime.ports import harness_desired_generation as harness_desired_generation
     from .runtime.interactive_env import safe_gateway_setting as safe_gateway_setting
     from mobe.core.edge.adapters.harness.agent_sdk import ClaudeAgentSdkProcess as ClaudeAgentSdkProcess
@@ -36,6 +37,7 @@ if TYPE_CHECKING:
     from mobe.core.runtime.harness.turn_delivery.turn.turn_runtime import TurnRuntime as TurnRuntime
 
 _EXPORTS = {
+    "current_start_permit": ("mobe.core.runtime.harness.protocol.start_permit", "current_start_permit"),
     "reconcile_snapshot": ("mobe.core.runtime.harness.terminal.recovery", "reconcile_snapshot"),
     "MemberCarrierBinding": ("mobe.core.runtime.harness.terminal.carrier", "MemberCarrierBinding"),
     "MemberCarrierReports": ("mobe.core.runtime.harness.terminal.carrier", "MemberCarrierReports"),
