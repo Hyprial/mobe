@@ -233,6 +233,9 @@ fn whitelist_methods(corrupt_send_revision: bool) -> (Vec<MethodDescriptor>, Str
                 preview_of: None,
                 timeout_ms: None,
             };
+            if name == "message.send" {
+                desc.params_schema["properties"] = json!({"idempotencyKey": {"type": "string"}});
+            }
             let (rev, _) = compute_method_revision(&desc).unwrap();
             desc.revision = if corrupt_send_revision && name == "message.send" {
                 format!("sha256:{}", "f".repeat(64))
@@ -246,7 +249,6 @@ fn whitelist_methods(corrupt_send_revision: bool) -> (Vec<MethodDescriptor>, Str
     let digest = compute_catalog_digest(&methods).unwrap();
     (methods, digest)
 }
-
 fn hello_ok_reply(req: &Value, owner: &str, generation: u64, corrupt_send_revision: bool) -> Value {
     let (methods, digest) = whitelist_methods(corrupt_send_revision);
     json!({
@@ -263,7 +265,6 @@ fn hello_ok_reply(req: &Value, owner: &str, generation: u64, corrupt_send_revisi
         "verifiedWrites": ["conversations.post", "message.send"]
     })
 }
-
 fn push_hello(
     transport: &ScriptedTransport,
     sp: &str,
@@ -279,7 +280,6 @@ fn push_hello(
         }),
     );
 }
-
 #[test]
 fn pairing_vault_protection_host_switch_and_disconnect_never_logout() {
     let dir = TempDir::new().unwrap();

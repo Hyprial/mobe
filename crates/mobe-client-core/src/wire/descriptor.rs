@@ -74,9 +74,8 @@ where
 {
     let value = Value::deserialize(deserializer)?;
     Ok(value.as_f64().and_then(|seconds| {
-        (seconds.is_finite() && seconds > 0.0).then(|| {
-            (seconds.min(MAX_DECLARED_TIMEOUT_SECONDS) * 1_000.0).ceil() as u64
-        })
+        (seconds.is_finite() && seconds > 0.0)
+            .then(|| (seconds.min(MAX_DECLARED_TIMEOUT_SECONDS) * 1_000.0).ceil() as u64)
     }))
 }
 
@@ -392,10 +391,7 @@ impl ValidatedDescriptor {
 
     pub fn is_readable(&self, name: &str) -> bool {
         self.methods.get(name).is_some_and(|m| {
-            !m.mutates
-                && m.is_unary()
-                && m.callable
-                && !self.disabled_reads.contains(name)
+            !m.mutates && m.is_unary() && m.callable && !self.disabled_reads.contains(name)
         })
     }
 

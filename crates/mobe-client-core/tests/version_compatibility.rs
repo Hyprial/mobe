@@ -115,7 +115,7 @@ fn timeout_metadata_is_lenient_capped_and_excluded_from_revisions() {
     );
     assert_eq!(
         compute_catalog_digest(&[original.clone()]).unwrap(),
-        compute_catalog_digest(&[timed]).unwrap()
+        compute_catalog_digest(std::slice::from_ref(&timed)).unwrap()
     );
 
     for value in [
@@ -135,7 +135,11 @@ fn timeout_metadata_is_lenient_capped_and_excluded_from_revisions() {
         assert_eq!(descriptor.method("daemon.status").unwrap().timeout_ms, None);
     }
 
-    for (value, expected) in [(json!(0.125), 125), (json!(1.5), 1_500), (json!(1_000), 120_000)] {
+    for (value, expected) in [
+        (json!(0.125), 125),
+        (json!(1.5), 1_500),
+        (json!(1_000), 120_000),
+    ] {
         let (id, hello) = metadata_hello(vec![original.clone()]);
         let mut raw = serde_json::to_value(hello).unwrap();
         raw["methods"][0]["timeoutSeconds"] = value;
@@ -237,7 +241,10 @@ fn runtime_read_version_mismatch_disables_only_that_read() {
     assert_eq!(decode_frames(&transcript.lock().unwrap().written).len(), 3);
     session.connect().unwrap();
     assert!(!session.descriptor().unwrap().is_readable("daemon.status"));
-    assert!(session.descriptor().unwrap().is_readable("conversations.list"));
+    assert!(session
+        .descriptor()
+        .unwrap()
+        .is_readable("conversations.list"));
 }
 
 #[test]

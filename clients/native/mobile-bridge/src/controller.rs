@@ -43,9 +43,9 @@ const WRITE_LEDGER_FILE: &str = "write-ledger.json";
 const HISTORY_CURSORS_FILE: &str = "history-cursors.json";
 
 mod streams;
-mod writes;
 #[cfg(test)]
 mod tests;
+mod writes;
 
 use self::streams::StreamRegistry;
 

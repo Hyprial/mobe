@@ -549,11 +549,7 @@ impl<T: TunnelTransport> MobileSession<T> {
         Ok(())
     }
 
-    fn send_and_recv<P: Serialize>(
-        &mut self,
-        payload: &P,
-        ms: u64,
-    ) -> Result<String, ClientError> {
+    fn send_and_recv<P: Serialize>(&mut self, payload: &P, ms: u64) -> Result<String, ClientError> {
         let bytes =
             serde_json::to_vec(payload).map_err(|e| ClientError::InvalidRequest(e.to_string()))?;
         let conn = self
