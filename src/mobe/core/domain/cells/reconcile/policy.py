@@ -30,27 +30,6 @@ Decision notes (cell model slice I6-5a, PLAN-I5 §I6-5, ruling §13.1.5):
   Agent.  They are dropped here, before the options and the digest are made,
   so a launch and a reconcile of one member agree.  The document is not
   rewritten, and every other deny rule in it still applies.
-
-What a member may use once "do not ask" is on (hc-only step 2, #2463, t1rd
-2026-12-24); no request method, command or launch uses it yet:
-
-- ``member_tools`` is the only place that decides this.  The command and the GUI
-  show its answer before the user turns "do not ask" on, and the launch uses the
-  ``permissions``, ``allow`` and ``deny`` of the same answer.
-- With a list, a member may use "only these tools, and reading files in its
-  folder".  Claude reads files there without a rule, so the text the user
-  confirms has to say both.  A deny rule still stops such a read.
-- A list counts as the user's own when it differs from every default list mobe
-  has shipped.  Nothing stored says who wrote a list, and comparing with today's
-  default alone would turn every older default into a limit.
-- ``SHIPPED_ALLOW_LISTS`` is frozen: a changed default is added, an old entry is
-  never edited or removed.  The order of the rules does not matter.
-- The product had another name before 0.5.5.5.  Those lists name tools that no
-  longer exist, and their homes had to be created anew, so they are left out.
-- A document with problems gives no answer.  The member then asks, and "do not
-  ask" cannot be confirmed for it.
-- Rules on a member whose harness cannot apply them count as a limit, so that no
-  rule is dropped in silence.  "Do not ask" cannot be confirmed for it either.
 """
 
 from __future__ import annotations
@@ -205,62 +184,6 @@ def document_launch_policy(
     )
 
 
-REASON_TOOLS_NO_LIST = "no-list"
-REASON_TOOLS_SHIPPED_LIST = "shipped-list"
-REASON_TOOLS_CHANGED_LIST = "changed-list"
-REASON_TOOLS_RULES_UNSUPPORTED = "rules-unsupported"
-REASON_TOOLS_UNREADABLE = "unreadable"
-
-_FIRST_TOOLS = (
-    "harness_ack", "harness_delegate", "harness_progress", "harness_read", "harness_read_body",
-    "harness_reply", "harness_send", "harness_targets", "harness_whoami", "workflow_complete", "workflow_fail",
-)
-
-
-def _shipped(*tools: str) -> frozenset[str]:
-    return frozenset({*(f"mcp__mobe__{tool}" for tool in tools), "Bash(mobe:*)"})
-
-
-SHIPPED_ALLOW_LISTS = (
-    _shipped(*_FIRST_TOOLS),
-    _shipped(*_FIRST_TOOLS, "harness_admit_member"),
-)
-
-
-@dataclass(frozen=True, slots=True)
-class MemberTools:
-    """The answer shown to the user and the policy a launch without questions uses."""
-
-    permissions: str
-    allow: tuple[str, ...]
-    deny: tuple[str, ...]
-    reason: str
-
-    @property
-    def all_tools(self) -> bool:
-        """Whether every tool except the denied ones runs without asking."""
-
-        return self.permissions == "no-ask-any"
-
-
-def member_tools(cell: Cell, member: str, harness: str, *, waived_deny: tuple[str, ...] = ()) -> MemberTools:
-    """What *member* of *cell*, run by *harness*, may use when it does not ask."""
-
-    structure = parse_structure(cell)
-    declared = next((item for item in structure.members if item.name == member), None)
-    if structure.problems or declared is None:
-        return MemberTools("ask", (), (), REASON_TOOLS_UNREADABLE)
-    allow = declared.allow or ()
-    deny = tuple(rule for rule in declared.deny or () if rule not in waived_deny)
-    if not supports_policy(harness) and (declared.allow is not None or deny):
-        return MemberTools("no-ask-listed", allow, deny, REASON_TOOLS_RULES_UNSUPPORTED)
-    if declared.allow is None:
-        return MemberTools("no-ask-any", allow, deny, REASON_TOOLS_NO_LIST)
-    if frozenset(allow) in SHIPPED_ALLOW_LISTS:
-        return MemberTools("no-ask-any", allow, deny, REASON_TOOLS_SHIPPED_LIST)
-    return MemberTools("no-ask-listed", allow, deny, REASON_TOOLS_CHANGED_LIST)
-
-
 def launch_key(spec: object) -> PolicyKey | None:
     """The ``(harness, actor, member)`` key of a launch spec (member defaults to the name)."""
 
@@ -394,23 +317,15 @@ __all__ = [
     "LaunchPolicy",
     "MemberLaunchPolicies",
     "MemberPolicy",
-    "MemberTools",
     "POLICY_HARNESSES",
     "REASON_POLICY_DOCUMENT_INVALID",
     "REASON_POLICY_NO_MEMBER",
-    "REASON_TOOLS_CHANGED_LIST",
-    "REASON_TOOLS_NO_LIST",
-    "REASON_TOOLS_RULES_UNSUPPORTED",
-    "REASON_TOOLS_SHIPPED_LIST",
-    "REASON_TOOLS_UNREADABLE",
-    "SHIPPED_ALLOW_LISTS",
     "PolicyHandshakeError",
     "PolicyKey",
     "REASON_POLICY_UNSUPPORTED",
     "policy_digest",
     "document_launch_policy",
     "launch_key",
-    "member_tools",
     "protocol_version",
     "require_policy_ack",
     "resolve_member_policy",
