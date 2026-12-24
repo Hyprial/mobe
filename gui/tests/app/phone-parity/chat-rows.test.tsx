@@ -96,6 +96,22 @@ describe('phone chat with the full method table', () => {
     await phone.expectCall('feed.blocks.publish', { conversationId: GROUP, published: false });
   });
 
+  it.each([['王芳', '王芳'], [null, '联系人']])('row 27: names the publisher %j of a private recap as %s', async (name, shown) => {
+    const answers = contactAnswers(name);
+    await mountPhone({ answers: { ...answers, 'conversations.history': (params) => {
+      const page = answers['conversations.history']?.(params);
+      const recap = example<ConversationsHistoryResult>('conversations.history', 'group-page-with-recap').result.entries
+        .find(row => 'published' in row && row.published === true);
+      expect(recap).toBeDefined();
+      return page && { ...page, entries: [...page.entries, {
+        ...recap!, conversationId: 'dc.private-conversation', from: CONTACT, to: `user:${OWNER}`, publishedBy: CONTACT,
+      }] };
+    } } });
+    await openConversation(CONTACT_CHAT);
+    expect(await screen.findByText(`${shown} 已发布到动态`)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(CONTACT);
+  });
+
   it('row 27: edits a recap of the user, and reads its own publication as such', async () => {
     const phone = await mountPhone({ cases: { 'conversations.history': 'group-page-with-recap' } });
     await openConversation(GROUP);
@@ -179,6 +195,17 @@ describe('phone chat with the full method table', () => {
     expect(document.body).not.toHaveTextContent(OWNER_GONE);
     await press('预批一次（60 秒）');
     await phone.expectCall('conversations.admission', { action: 'approve', conversationId: GROUP, request: item.request });
+  });
+
+  it('row 33: hides the account id of an Agent that applies', async () => {
+    const { result } = example<ConversationsAdmissionResult>('conversations.admission', 'pending');
+    const applicant = `agent:${OWNER_GONE}:node:helper`;
+    await openGroupPanel({ answers: {
+      'conversations.admission': () => ({ ...result, items: [{ ...result.items[0], applicant }] }),
+    } });
+    await press('审批入群申请');
+    expect(await screen.findByText(`未知 Agent · ${applicant.slice(-4)} 申请加入「release」`)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(OWNER_GONE);
   });
 
   it('row 33: adds a member to the group', async () => {

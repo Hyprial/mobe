@@ -5,11 +5,10 @@ export function userAddress(identity?: string): string | undefined {
   return identity?.startsWith('u.') ? `user:${identity}` : identity;
 }
 
-/** `value` when a reader may see it as a name. An opaque account id never is one, with or without its prefixes. */
+/** `value` as a reader may see it, without the `user:` prefix. An opaque account id is never a name. */
 export function readableName(value: string | null | undefined): string | undefined {
-  const name = value?.trim();
-  const owner = name?.replace(/^user:/, '');
-  return !owner || isCanonicalUserUri(`user:${owner}`) || isCanonicalUserUri(`user:u.${owner}`) ? undefined : name;
+  const owner = value?.trim().replace(/^user:/, '').trim();
+  return !owner || isCanonicalUserUri(`user:${owner}`) || isCanonicalUserUri(`user:u.${owner}`) ? undefined : owner;
 }
 
 /** Stands for a person without a name in a list, told apart by the end of the address as in the recent chats. */

@@ -2,10 +2,10 @@
  * Rows of `phone-parity.md` that live in the sidebar, on a phone whose computer serves the full method table
  * (#2429, 2026-12-24). Each test names its row, finds the entry, uses it and checks the method that answers it.
  */
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import {
-  CONTACT, CONTACT_CHAT, GROUP, ORG, contactAnswers, mountPhone, openConversation, openMenu, people, press, shownPage, sidebar,
+  CONTACT, CONTACT_CHAT, GROUP, ORG, contactAnswers, mountComputer, mountPhone, openConversation, openMenu, people, press, shownPage, sidebar,
 } from './support';
 
 describe('phone sidebar with the full method table', () => {
@@ -17,6 +17,18 @@ describe('phone sidebar with the full method table', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /^和 mobe 对话/ })).toHaveAttribute('aria-current', 'true'));
     expect(shownPage()).toBe('chat');
     expect(screen.queryByText('主 Agent 读取失败')).toBeNull();
+  });
+
+  it('row 3: offers to sign the computer out on the computer only', async () => {
+    await mountPhone();
+    await screen.findByText('mobe dev');
+    expect((await openMenu('我的账号')).queryByRole('menuitem', { name: '退出本机登录' })).toBeNull();
+    cleanup();
+    await mountComputer();
+    await waitFor(async () => {
+      if (!screen.queryByRole('menu', { name: '账号' })) fireEvent.click(sidebar().getByRole('button', { name: '我的账号' }));
+      expect(await screen.findByRole('menuitem', { name: '退出本机登录' })).toBeInTheDocument();
+    });
   });
 
   it('row 4: lists the organisation and the contacts in the account menu', async () => {

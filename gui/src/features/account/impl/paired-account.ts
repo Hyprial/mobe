@@ -19,7 +19,7 @@ export interface PairedAccount {
 }
 
 function shownName(value: string | undefined, owner: string): string | undefined {
-  const name = readableName(value)?.replace(/^user:/, '').trim();
+  const name = readableName(value);
   return !name || name === owner || `u.${name}` === owner ? undefined : name;
 }
 

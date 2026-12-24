@@ -82,6 +82,7 @@ const DEVICE_ROUTES_REL = 'gui/src/app/routes/device.tsx';
 const GUI_ROUTES_REL = 'gui/src/state/routes.ts';
 const CAPABILITIES_REL = 'gui/src/app/capabilities.tsx';
 const APP_REL = 'gui/src/App.tsx';
+const PAIRED_ACCOUNT_REL = 'gui/src/features/account/impl/paired-account.ts';
 const ROUTE_MODULE_DIR_REL = 'gui/src/app/routes';
 const CHAT_READER_REL = 'gui/src/features/chat/impl/controller/shared-connected-chat.ts';
 const DEVICE_APIS_REL = 'gui/src/features/settings/impl/api/device-apis.ts';
@@ -317,6 +318,7 @@ export function checkMobileShellTsx(ts, root, violations) {
     addViolation(violations, rel, 'mobile-override-not-applied', 'MobileShellRoot must pass the handshake account and host link to renderConnected');
   }
   checkMobileOverrideApplied(ts, root, violations);
+  checkPairedAccountActions(ts, root, violations);
   const forwardsCatalog = hasBoundState && catalogForwarding.length === 1 && catalogForwarding[0]
     && matchesExpression(ts, initializer(ts, bound, 'connection'), 'connection')
     && matchesExpression(ts, initializer(ts, render, 'connection'), 'connectedBinding.connection');
@@ -340,7 +342,14 @@ function checkMobileOverrideApplied(ts, root, violations) {
   if (returned) visitAst(ts, returned, node => {
     if (ts.isJsxOpeningElement(node) && matchesExpression(ts, node.tagName, 'GuiCapabilitiesProvider')) providers.push(node);
   });
-  const applied = matchesExpression(ts, merge, `useMemo<GuiCapabilities | undefined>(() =>
+  const assembles = matchesExpression(ts, constInitializer(ts, statements, 'pairedAccount'), 'capabilities?.pairedAccount')
+    && matchesExpression(ts, constInitializer(ts, statements, 'connectedCapabilities'), `useMemo(() => {
+      if (!connection) return undefined;
+      const ports = createConnectedGuiCapabilities(connection, pairedAccount);
+      return chatDrafts && ports.chatSession && connection.descriptor.driver === 'daemon'
+        ? { ...ports, chatDrafts } : ports;
+    }, [connection, chatDrafts, pairedAccount])`);
+  const applied = assembles && matchesExpression(ts, merge, `useMemo<GuiCapabilities | undefined>(() =>
     connectedCapabilities === undefined ? (capabilities && 'account' in capabilities ? capabilities : undefined)
       : Object.freeze({ ...connectedCapabilities, ...(capabilities ?? {}) }),
     [capabilities, connectedCapabilities])`)
@@ -350,6 +359,21 @@ function checkMobileOverrideApplied(ts, root, violations) {
   if (!applied) {
     addViolation(violations, APP_REL, 'mobile-override-not-applied',
       'App must apply the mobile override after the connected capabilities and give the merged value to the provider wrapping AppShell');
+  }
+}
+
+/** The computer's logout is taken out by name, and nothing else in the assembly may reach the full action set. */
+function checkPairedAccountActions(ts, root, violations) {
+  const assembly = namedFunction(ts, parseTsFile(ts, root, PAIRED_ACCOUNT_REL), 'createPairedAccountActions');
+  let uses = 0;
+  if (assembly?.body) visitAst(ts, assembly.body, node => {
+    if (ts.isIdentifier(node) && ['actions', '_logout', 'logoutAccount'].includes(node.text)) uses += 1;
+  });
+  const withoutLogout = matchesStatements(ts, (assembly?.body?.statements ?? []).slice(0, 1),
+    'const { logoutAccount: _logout, getAccountState, ...offered } = actions;') && uses === 3;
+  if (!withoutLogout) {
+    addViolation(violations, PAIRED_ACCOUNT_REL, 'mobile-account-logout-offered',
+      'createPairedAccountActions must take logoutAccount out of the actions first and must not use it again');
   }
 }
 

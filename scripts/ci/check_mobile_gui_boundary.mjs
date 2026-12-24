@@ -210,52 +210,55 @@ function extractGatedMethods(ts, expr, localGuards) {
   return { usesGuard: usesGuard && !unguarded, methods };
 }
 
-function holdsWithoutMethods(ts, expr, localGuards) {
-  if (ts.isParenthesizedExpression(expr)) return holdsWithoutMethods(ts, expr.expression, localGuards);
+function isUndefinedOrNull(ts, node) {
+  return node.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(node) && node.text === 'undefined');
+}
+
+function refusesEveryListedMethod(ts, call) {
+  const [callback] = call.arguments;
+  const parameter = callback && ts.isArrowFunction(callback) && callback.parameters.length === 1 ? callback.parameters[0].name : null;
+  if (!parameter || !ts.isIdentifier(parameter) || call.arguments.length !== 1) return false;
+  return matchesExpression(ts, callback.body, `accessRefusal(methodAccess, ${parameter.text}) === null`)
+    || matchesExpression(ts, callback.body, `served(${parameter.text})`);
+}
+
+/** Whether `expr` can come out as `wanted` when the computer serves no method. What is not understood can be either. */
+function possibleWithoutMethods(ts, expr, wanted, localGuards) {
+  const possible = (node, value) => possibleWithoutMethods(ts, node, value, localGuards);
+  if (ts.isParenthesizedExpression(expr)) return possible(expr.expression, wanted);
+  if (expr.kind === ts.SyntaxKind.TrueKeyword) return wanted;
+  if (expr.kind === ts.SyntaxKind.FalseKeyword || isUndefinedOrNull(ts, expr)) return !wanted;
+  if (ts.isPrefixUnaryExpression(expr) && expr.operator === ts.SyntaxKind.ExclamationToken) return possible(expr.operand, !wanted);
   if (ts.isBinaryExpression(expr)) {
+    const { left, right } = expr;
     const op = expr.operatorToken.kind;
-    if (op === ts.SyntaxKind.AmpersandAmpersandToken) {
-      return holdsWithoutMethods(ts, expr.left, localGuards)
-        && holdsWithoutMethods(ts, expr.right, localGuards);
+    if (op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken) {
+      const needsBoth = (op === ts.SyntaxKind.AmpersandAmpersandToken) === wanted;
+      return needsBoth ? possible(left, wanted) && possible(right, wanted) : possible(left, wanted) || possible(right, wanted);
     }
-    if (op === ts.SyntaxKind.BarBarToken) {
-      return holdsWithoutMethods(ts, expr.left, localGuards)
-        || holdsWithoutMethods(ts, expr.right, localGuards);
+    const same = op === ts.SyntaxKind.EqualsEqualsEqualsToken;
+    if ((same || op === ts.SyntaxKind.ExclamationEqualsEqualsToken) && isUndefinedOrNull(ts, right)) {
+      if (ts.isCallExpression(left) && ts.isIdentifier(left.expression) && left.expression.text === 'accessRefusal') {
+        const refused = right.kind === ts.SyntaxKind.NullKeyword && Boolean(stringLiteralText(ts, left.arguments[1]));
+        return !refused || wanted !== same;
+      }
+      if (ts.isIdentifier(left) && localGuards.has(left.text)) return possible(left, same ? !wanted : wanted);
     }
-    if (
-      op === ts.SyntaxKind.EqualsEqualsEqualsToken
-      && (expr.right.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(expr.right) && expr.right.text === 'undefined'))
-      && ts.isCallExpression(expr.left)
-      && ts.isIdentifier(expr.left.expression)
-      && expr.left.expression.text === 'accessRefusal'
-      && expr.left.arguments.length >= 2
-    ) {
-      const method = stringLiteralText(ts, expr.left.arguments[1]);
-      return !method;
-    }
-    if (op === ts.SyntaxKind.ExclamationEqualsEqualsToken && ts.isIdentifier(expr.right) && expr.right.text === 'undefined') {
-      return holdsWithoutMethods(ts, expr.left, localGuards);
-    }
-    if (op === ts.SyntaxKind.EqualsEqualsEqualsToken && ts.isIdentifier(expr.right) && expr.right.text === 'undefined') {
-      return !holdsWithoutMethods(ts, expr.left, localGuards);
-    }
+    return true;
   }
   if (ts.isCallExpression(expr)) {
-    if (ts.isIdentifier(expr.expression)) {
-      const fn = expr.expression.text;
-      if ((fn === 'served' || fn === 'declared') && expr.arguments.length >= 1) {
-        const method = stringLiteralText(ts, expr.arguments[0]);
-        return !method;
-      }
+    const callee = expr.expression;
+    if (ts.isIdentifier(callee) && (callee.text === 'served' || callee.text === 'declared')) {
+      return !stringLiteralText(ts, expr.arguments[0]) || !wanted;
     }
-    if (ts.isPropertyAccessExpression(expr.expression) && ts.isArrayLiteralExpression(expr.expression.expression)) {
-      const items = expr.expression.expression.elements.map(el => stringLiteralText(ts, el)).filter(Boolean);
-      if (items.length === expr.expression.expression.elements.length && items.length > 0) {
-        if (expr.expression.name.text === 'some' || expr.expression.name.text === 'every') return false;
-      }
+    if (ts.isPropertyAccessExpression(callee) && ts.isArrayLiteralExpression(callee.expression)
+      && (callee.name.text === 'some' || callee.name.text === 'every')) {
+      const { elements } = callee.expression;
+      const listed = elements.length > 0 && elements.every(element => stringLiteralText(ts, element));
+      return !(listed && refusesEveryListedMethod(ts, expr)) || !wanted;
     }
   }
-  if (ts.isIdentifier(expr) && localGuards.has(expr.text)) return localGuards.get(expr.text).holds;
+  if (ts.isIdentifier(expr) && localGuards.has(expr.text)) return localGuards.get(expr.text).possible(wanted);
   return true;
 }
 
@@ -388,11 +391,10 @@ function checkCapabilitiesTsx(ts, root, baseRef, catalogBounded, violations) {
         const whenFalseUndef = ts.isIdentifier(decl.initializer.whenFalse) && decl.initializer.whenFalse.text === 'undefined';
         if (whenFalseUndef || whenTrueUndef) {
           const info = extractGatedMethods(ts, cond, localGuards);
-          const allows = holdsWithoutMethods(ts, cond, localGuards);
           localGuards.set(name, {
             usesGuard: info.usesGuard,
             methods: info.methods,
-            holds: whenFalseUndef ? allows : !allows,
+            possible: value => possibleWithoutMethods(ts, cond, whenFalseUndef ? value : !value, localGuards),
           });
           continue;
         }
@@ -402,7 +404,7 @@ function checkCapabilitiesTsx(ts, root, baseRef, catalogBounded, violations) {
         localGuards.set(name, {
           usesGuard: true,
           methods: info.methods,
-          holds: holdsWithoutMethods(ts, decl.initializer, localGuards),
+          possible: value => possibleWithoutMethods(ts, decl.initializer, value, localGuards),
         });
       }
     }
@@ -466,10 +468,9 @@ function checkCapabilitiesTsx(ts, root, baseRef, catalogBounded, violations) {
       if (falseObj && ts.isObjectLiteralExpression(falseObj) && falseObj.properties.length > 0) {
         branches.push({ obj: falseObj, activeWhenCondTrue: false });
       }
-      const condHolds = holdsWithoutMethods(ts, expr.condition, localGuards);
       const guardInfo = extractGatedMethods(ts, expr.condition, localGuards);
       for (const branch of branches) {
-        const unguarded = branch.activeWhenCondTrue ? condHolds : !condHolds;
+        const unguarded = possibleWithoutMethods(ts, expr.condition, branch.activeWhenCondTrue, localGuards);
         for (const innerProp of branch.obj.properties) {
           const key = (ts.isPropertyAssignment(innerProp) || ts.isShorthandPropertyAssignment(innerProp))
             ? propertyNameText(ts, innerProp.name)
