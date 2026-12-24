@@ -7,7 +7,11 @@
  * - Pages show invented names. The mapping sits between the page and its own daemon requests, in both directions, so
  *   search, confirmation and rosters stay consistent. The daemons keep the real names.
  *   Captured requests and answers are the daemon's own, so checks on them use the real names.
- * - Every DOM change is searched for the protected strings. One hit sets `leak`, and a run with a leak keeps no video.
+ * - Every DOM change is searched for the protected strings, in text, fields and the attributes a pointer can show, in any
+ *   letter case, and once more before the pages close. One hit sets `leak`, and a run with a leak keeps no video.
+ * - A message counts as sent when the daemon accepted it, not when the page drew it.
+ * - `firstMessageListed` records whether B's first private message appeared in A's recent list by itself. A then opens
+ *   the chat from the contacts, so the answer does not decide the verdict.
  * - Two videos cover the whole session, one per account. Sign-in and joining happen before the pages open.
  * - No write is retried. Counts of add and remove requests prove that choosing and cancelling submit nothing.
  */
@@ -63,13 +67,13 @@ export function aliases(input) {
 
 /** Runs in the page before any product script. */
 export function maskPage({ names, hidden }) {
-  const swap = pairs => {
+  const swap = (pairs, flags) => {
     const rules = pairs.map(([from, to]) => [
-      new RegExp(`(?<![A-Za-z0-9_-])${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_-])`, 'g'), to]);
+      new RegExp(`(?<![A-Za-z0-9_-])${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_-])`, flags), to]);
     return text => rules.reduce((value, [rule, to]) => value.replace(rule, () => to), text);
   };
-  const toPage = swap(names);
-  const toDaemon = swap(names.map(([real, alias]) => [alias, real]));
+  const toPage = swap(names, 'gi');
+  const toDaemon = swap(names.map(([real, alias]) => [alias, real]), 'g');
   const real = window.fetch.bind(window);
   window.fetch = async (input, init) => {
     const response = await real(input, typeof init?.body === 'string' ? { ...init, body: toDaemon(init.body) } : init);
@@ -93,21 +97,28 @@ export function maskPage({ names, hidden }) {
       flush(controller) { if (rest) controller.enqueue(toPage(rest)); },
     })).pipeThrough(new TextEncoderStream()));
   };
-  const seen = text => hidden.some(item => text.includes(item));
+  const secrets = hidden.map(item => item.toLowerCase());
+  const seen = text => Boolean(text) && secrets.some(item => text.toLowerCase().includes(item));
   const scan = () => {
     const values = [document.title, document.body?.textContent ?? ''];
-    for (const node of document.querySelectorAll('input, textarea')) values.push(node.value, node.placeholder);
-    if (values.some(seen)) window.__leak();
+    for (const node of document.querySelectorAll('input, textarea, [title], [aria-label], [alt]')) {
+      values.push(node.value, node.placeholder, node.title, node.ariaLabel, node.alt);
+    }
+    const hit = values.some(value => typeof value === 'string' && seen(value));
+    if (hit) window.__leak();
+    return hit;
   };
+  window.__scan = scan;
   document.addEventListener('DOMContentLoaded', () => {
     scan();
-    new MutationObserver(scan).observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+    new MutationObserver(scan).observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true,
+      attributeFilter: ['title', 'aria-label', 'alt', 'placeholder', 'value'] });
     document.addEventListener('input', scan, true);
   });
 }
 
 export function report() {
-  return { status: 'BLOCKED', step: 'input', leak: false, video: false, addRequests: 0, removeRequests: 0,
+  return { status: 'BLOCKED', step: 'input', leak: false, video: false, addRequests: 0, removeRequests: 0, firstMessageListed: null,
     items: Object.fromEntries(ITEMS.map(item => [item, { status: 'NOT_RUN', startA: null, endA: null, startB: null, endB: null }])) };
 }
 
@@ -176,6 +187,12 @@ async function chooseOrganisation(view, input) {
   await page.getByRole('group', { name: '切换组织' }).waitFor({ state: 'hidden' });
 }
 
+async function messageFromContacts(view, name) {
+  await view.click(button(view.page, '我的账号'));
+  await view.click(view.page.getByRole('menuitem', { name: '通讯录' }));
+  await view.click(button(view.page.locator('[data-contacts-group]'), `给 ${name} 发消息`));
+}
+
 async function openGroup(view, input) {
   await view.click(recent(view.page, input.groupId).getByRole('button').first());
   await button(chatOf(view.page), '打开对象面板').filter({ hasText: input.groupTitle }).waitFor();
@@ -203,17 +220,20 @@ async function say(view, text) {
   const box = chatOf(view.page).getByRole('textbox', { name: '发消息', exact: true });
   await box.pressSequentially(text, { delay: 40 });
   await view.pause();
+  const since = view.calls.length;
   await view.click(button(chatOf(view.page), '发送'));
+  const sent = await until(() => view.calls.slice(since)
+    .find(call => ['conversations.post', 'message.send'].includes(call.method) && call.answer));
+  requireFact(sent.answer.ok === true);
   await chatOf(view.page).locator('[data-message-id]').filter({ hasText: text }).last().waitFor();
 }
 
 async function arrives(view, input, sender, text) {
   await view.page.bringToFront();
-  await button(chatOf(view.page), '打开对象面板').filter({ hasText: input.groupTitle }).waitFor();
   const row = chatOf(view.page).locator('[data-message-id][data-author="other"]').filter({ hasText: text }).last();
   await row.waitFor({ timeout: 90000 });
   await row.scrollIntoViewIfNeeded();
-  requireFact(view.calls.filter(call => call.method === 'conversations.history' && call.answer?.ok)
+  await until(() => view.calls.filter(call => call.method === 'conversations.history' && call.answer?.ok)
     .flatMap(call => call.answer.result.entries ?? [])
     .some(entry => entry.message === text && entry.from === `user:${sender}` && entry.conversationId === input.groupId));
   await view.pause();
@@ -262,14 +282,14 @@ async function exercise(a, b, input, facts) {
     await rosterIs(await openPanel(a, 2), two);
     await closePanel(a);
     await b.page.bringToFront();
-    await b.click(button(b.page, '我的账号'));
-    await b.click(b.page.getByRole('menuitem', { name: '通讯录' }));
-    await b.click(button(b.page.locator('[data-contacts-group]'), `给 ${zhou} 发消息`));
+    await messageFromContacts(b, zhou);
     const text = `你好，我想加入「${input.groupTitle}」。`;
     await say(b, text);
     await a.page.bringToFront();
-    await a.click(a.page.getByRole('navigation', { name: '最近对话' }).getByRole('button', { name: new RegExp(alice) }).first());
-    await chatOf(a.page).locator('[data-message-id]').filter({ hasText: text }).waitFor();
+    const listed = a.page.getByRole('navigation', { name: '最近对话' }).getByRole('button', { name: new RegExp(alice) }).first();
+    facts.firstMessageListed = await listed.waitFor({ timeout: 15000 }).then(() => true, () => false);
+    await messageFromContacts(a, alice);
+    await chatOf(a.page).locator('[data-message-id][data-author="other"]').filter({ hasText: text }).waitFor();
     await openGroup(a, input);
     await rosterIs(await openPanel(a, 2), two);
     quiet(0, 0);
@@ -356,6 +376,7 @@ async function exercise(a, b, input, facts) {
     await rosterIs(await openPanel(b, 3), three);
     await closePanel(b);
     await say(b, '我还在群里。');
+    await arrives(a, input, input.nameB, '我还在群里。');
     quiet(1, 0);
   });
   await step('REMOVE', async () => {
@@ -390,10 +411,12 @@ export async function run(text, launch) {
     } finally {
       for (const view of views) {
         const video = view.page.video();
+        if (await view.page.evaluate(() => window.__scan()).catch(() => true)) facts.leak = true;
         await view.context.close();
         if (video && !facts.leak) await video.saveAs(join(input.video, `${view.side}.webm`));
       }
       facts.video = Boolean(input.video) && !facts.leak;
+      if (facts.leak) facts.status = 'FAIL';
     }
   } catch {
     facts.status = owned ? 'FAIL' : 'BLOCKED';

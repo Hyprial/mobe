@@ -82,7 +82,7 @@ def _check(condition, diag=None, key=None):
 
 
 def initial_record():
-    _check(os.environ.get("GITHUB_JOB") == "staging-user-dm")
+    _check(os.environ.get("GITHUB_JOB") in ("staging-user-dm", "staging-group-members"))
     run_id = os.environ.get("GITHUB_RUN_ID", "")
     attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
     _check(all(re.fullmatch("[1-9][0-9]{0,19}", v) for v in (run_id, attempt)))

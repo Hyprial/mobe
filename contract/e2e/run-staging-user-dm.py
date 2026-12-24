@@ -577,7 +577,11 @@ def main(argv=()):
             settings = None
             if groups and not args:
                 import _staging_group_members as group_members
-                settings = group_members.take_settings()
+                try:
+                    settings = group_members.take_settings()
+                except PrerequisiteUnavailable:
+                    replace_prior = True
+                    raise
             if path is None or args not in ((), ("--recover",)) or not re.fullmatch("[0-9a-f]{40}", sha):
                 raise PrerequisiteUnavailable("recovery setup missing", item="RECOVERY_UNKNOWN")
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

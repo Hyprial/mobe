@@ -27,7 +27,7 @@ def scene(monkeypatch):
 def full_report(scene, **changes):
     row = {"status": "PASS", "startA": 1.5, "endA": 2, "startB": 1, "endB": 2}
     return {"status": "PASS", "step": "complete", "leak": False, "video": False, "addRequests": 1,
-            "removeRequests": 1, "items": {item: dict(row) for item in scene.ITEMS}, **changes}
+            "removeRequests": 1, "firstMessageListed": False, "items": {item: dict(row) for item in scene.ITEMS}, **changes}
 
 
 def test_key_leaves_the_environment_and_is_required(scene, monkeypatch):
@@ -41,6 +41,63 @@ def test_key_leaves_the_environment_and_is_required(scene, monkeypatch):
     with pytest.raises(scene.PrerequisiteUnavailable) as caught:
         scene.take_settings()
     assert caught.value.item == "RECORDING_CERTIFICATE_INVALID"
+
+
+@pytest.mark.skipif(shutil.which("openssl") is None, reason="needs the openssl command")
+def test_certificate_may_be_wrapped_and_must_hold_an_rsa_key(scene, monkeypatch, tmp_path):
+    for algorithm, accepted in (("rsa:2048", True), ("ed25519", False)):
+        certificate = tmp_path / f"{accepted}.pem"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", algorithm, "-nodes", "-subj", "/CN=recording", "-days", "1",
+                        "-keyout", str(tmp_path / "key.pem"), "-out", str(certificate)], check=True, capture_output=True)
+        monkeypatch.setenv(scene.API_KEY_ENV, KEY)
+        monkeypatch.setenv(scene.RECIPIENT_ENV, base64.encodebytes(certificate.read_bytes()).decode())
+        if accepted:
+            assert scene.take_settings() == (KEY, certificate.read_bytes())
+            continue
+        with pytest.raises(scene.PrerequisiteUnavailable) as caught:
+            scene.take_settings()
+        assert caught.value.item == "RECORDING_CERTIFICATE_INVALID"
+
+
+def test_the_browser_receives_one_serialisable_line_with_the_device_name(scene, monkeypatch, tmp_path):
+    received = []
+
+    class Hosts(list):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return None
+
+        def callback(self, *_):
+            return None
+
+    def browser(_script, *, stdin_payload, **_):
+        received.append(json.loads(json.dumps(stdin_payload)))
+        return SimpleNamespace(status="PASS"), full_report(scene)
+
+    monkeypatch.setenv("MOBE_E2E_ARTIFACTS", str(tmp_path))
+    accounts = [SimpleNamespace(email=f"{side}@mail.example.test") for side in "ab"]
+    identities = [SimpleNamespace(owner=owner, user_id=owner) for owner in ("first", "second")]
+    daemons = [SimpleNamespace(env={"PATH": ""}, executable="mobe", command=lambda *_a, **_k: {"conversationId": "g.example00"})
+               for _ in "ab"]
+    dm = SimpleNamespace(ExitStack=Hosts, create_org=lambda *_: ("space", "address", lambda: None))
+    for name, value in {
+        "join_via_org_request": lambda *_: (True, None, None), "wait_until": lambda *_a, **_k: ("first", "second"),
+        "start_agent": lambda *_: "a.example00", "invoke_browser_acceptance": browser, "observe_invitation": lambda *_: {},
+        "start_isolated_gui_host": lambda *_a, **_k: SimpleNamespace(launch_url="http://localhost:1/"),
+        "members": lambda *_: {"user:first", "a.example00"},
+    }.items():
+        monkeypatch.setattr(scene, name, value)
+    monkeypatch.setattr(scene.shutil, "which", lambda *_a, **_k: "/usr/bin/pi")
+    monkeypatch.setattr(scene.socket, "gethostname", lambda: "Runner-1.example.test")
+    evidence = {}
+    config = SimpleNamespace(accounts=accounts)
+    scene.scenario(dm, config, KEY, None)(
+        None, tmp_path, daemons, identities, "https://issuer.example.test", set(), evidence, None, lambda: None)
+    assert received[0]["host"] == "Runner-1" and "Runner-1" in received[0]["protected"]
+    assert KEY not in json.dumps(received) and KEY not in json.dumps(evidence)
+    assert evidence["groupMembers"]["firstMessageListed"] is False
 
 
 def test_only_the_agent_secret_command_receives_the_key(scene, monkeypatch, tmp_path):

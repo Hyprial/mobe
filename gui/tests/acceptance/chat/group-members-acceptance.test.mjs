@@ -67,7 +67,7 @@ test('a browser that does not start is BLOCKED and reports no item', async () =>
 
 test('pages read invented names and daemons receive the real ones', async () => {
   const view = page(() => Response.json({ member: 'user:first-private', other: 'second-private', kept: 'first-private-2',
-    email: input.emailB, device: 'runner-private' }));
+    email: input.emailB, device: 'Runner-Private' }));
   const response = await view.fetch('/daemon/request/x', { method: 'POST', body: '{"member":"user:alice","text":"malice zhou"}' });
   assert.deepEqual(await response.json(), { member: 'user:zhou', other: 'alice', kept: 'first-private-2', email: 'alice@example.com', device: 'laptop' });
   assert.equal(view.sent[0], '{"member":"user:second-private","text":"malice first-private"}');
@@ -97,7 +97,10 @@ test('text, titles and field values that show a protected string are reported', 
   view.document.body.textContent = '';
   view.document.fields = [{ value: 'first-private', placeholder: '' }];
   view.state.scan();
-  assert.equal(view.state.leaks, 2);
+  view.document.fields = [{ title: 'on Issuer.Example.Test' }];
+  view.state.scan();
+  assert.equal(view.state.leaks, 3);
+  assert.equal(window.__scan(), true);
 });
 
 test('the answer must name both items in the order asked', () => {

@@ -805,6 +805,18 @@ def test_no_recovery_outside_bound_dispatch(dm, registry, monkeypatch, key, valu
     assert not registry.events
 
 
+def test_group_member_job_recovers_and_a_missing_model_key_replaces_the_recovery_result(dm, registry, monkeypatch, tmp_path):
+    monkeypatch.setenv("GITHUB_JOB", "staging-group-members")
+    monkeypatch.setenv("MOBE_E2E_EXPECT_SHA", SHA)
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    registry.rows = [[], []]
+    assert dm.main(["--group-members", "--recover"]) == 0
+    assert json.loads((tmp_path / "result.json").read_text())["status"] == "PASS"
+    assert dm.main(["--group-members"]) == 3
+    data = json.loads((tmp_path / "result.json").read_text())
+    assert (data["status"], data["code"]) == ("BLOCKED", "MODEL_KEY_MISSING")
+
+
 def test_recovery_isolated_and_no_reuse(dm, registry, monkeypatch, tmp_path):
     home = os.environ["HOME"]
     secret = os.environ[SECRET]

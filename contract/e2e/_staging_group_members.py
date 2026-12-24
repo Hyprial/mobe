@@ -9,6 +9,8 @@ Decisions:
   other account never receive it. The home that holds it is a temporary directory.
 * Videos are kept only when a recipient certificate was given and no protected string appeared on a page. They are
   encrypted to that certificate before they reach the artifact directory; plain videos stay in the temporary root.
+  The certificate must hold an RSA key, which is what the encryption needs, so a wrong one stops the run at the start.
+* Whether a first private message shows in the recent list by itself is recorded and does not decide the verdict.
 * Whether staging issues a verified invitation is a separate observation. It records an outcome and a public code,
   does not decide the verdict, and says nothing about joining with such an invitation.
 * The report names steps, counts and video seconds. It never holds a name, an address, a message or a model answer.
@@ -31,6 +33,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from cryptography import x509
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 
 from mobe.kernel import RequestPortError, ipc_errors
 
@@ -67,8 +70,9 @@ def take_settings() -> tuple[str, bytes | None]:
     if not encoded:
         return key, None
     try:
-        pem = base64.b64decode(encoded, validate=True)
-        x509.load_pem_x509_certificate(pem)
+        pem = base64.b64decode("".join(encoded.split()), validate=True)
+        if not isinstance(x509.load_pem_x509_certificate(pem).public_key(), RSAPublicKey):
+            raise ValueError
     except ValueError:
         raise PrerequisiteUnavailable("invalid certificate", item="RECORDING_CERTIFICATE_INVALID") from None
     return key, pem
@@ -77,11 +81,12 @@ def take_settings() -> tuple[str, bytes | None]:
 def parse_report(text: str, *, segment: str, exit_code: int, **_: Any) -> tuple[SegmentVerdict, dict[str, Any]]:
     require(len(text.splitlines()) == 1)
     data = json.loads(text, object_pairs_hook=_unique_object_pairs)
-    require(set(data) == {"status", "step", "leak", "video", "addRequests", "removeRequests", "items"})
+    require(set(data) == {"status", "step", "leak", "video", "addRequests", "removeRequests", "items", "firstMessageListed"})
     status = data["status"]
     require({"PASS": 0, "FAIL": 1, "BLOCKED": 2}.get(status) == exit_code)
     require(isinstance(data["step"], str) and STEP.fullmatch(data["step"]))
     require(type(data["leak"]) is bool and type(data["video"]) is bool and not (data["leak"] and data["video"]))
+    require(data["firstMessageListed"] in (None, True, False))
     require(all(type(data[name]) is int and data[name] >= 0 for name in ("addRequests", "removeRequests")))
     require(set(data["items"]) == set(ITEMS))
     for row in data["items"].values():
@@ -145,13 +150,14 @@ def observe_invitation(daemon: Any, org: str, protected: set[str]) -> dict[str, 
 
 def keep_recording(videos: Path, certificate: bytes, root: Path, output: Path) -> dict[str, Any]:
     """Encrypt both videos to the recipient; only the encrypted file reaches the artifact directory."""
-    plain, recipient = root / "recording.tar", root / "recipient.pem"
+    plain, recipient, sealed = root / "recording.tar", root / "recipient.pem", root / RECORDING
     recipient.write_bytes(certificate)
     with tarfile.open(plain, "w") as archive:
         for side in "AB":
             archive.add(videos / f"{side}.webm", arcname=f"{side}.webm")
     subprocess.run(["openssl", "cms", "-encrypt", "-binary", "-aes-256-cbc", "-outform", "DER", "-in", str(plain),
-                    "-out", str(output), str(recipient)], stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=300)
+                    "-out", str(sealed), str(recipient)], stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=300)
+    shutil.move(sealed, output)
     return {"sha256": hashlib.sha256(plain.read_bytes()).hexdigest(), "bytes": plain.stat().st_size}
 
 
@@ -163,6 +169,8 @@ def scenario(dm: Any, config: Any, key: str, certificate: bytes | None):
     def exercise(stack, root, daemons, identities, issuer, protected, evidence, presence, checkpoint):
         a, b = daemons
         protected.add(key)
+        if not SCRIPT.is_file():
+            raise PrerequisiteUnavailable("browser runner unavailable", item="BROWSER_UNAVAILABLE")
         if not shutil.which("pi", path=a.env["PATH"]):
             raise PrerequisiteUnavailable("pi unavailable", item="AGENT_RUNTIME_MISSING")
         uids = tuple("u." + identity.user_id for identity in identities)
@@ -176,6 +184,7 @@ def scenario(dm: Any, config: Any, key: str, certificate: bytes | None):
         evidence["admitted"] = True
         names = wait_until("both active rosters", lambda: dm.verify_pair(daemons, space, name, uids), bool,
                            timeout=180, step="group-join", item="roster")
+        require(names == tuple(identity.owner for identity in identities))
         org = "group-" + space
         for daemon in daemons:
             daemon.command("org", "use", org, "--json")
@@ -185,9 +194,9 @@ def scenario(dm: Any, config: Any, key: str, certificate: bytes | None):
         evidence["step"] = "group"
         group = a.command("message", "group", "create", "--title", TITLE, "--member", AGENT, "--json")["conversationId"]
         first, second = secrets.SystemRandom().sample(THINGS, 2)
-        host = socket.gethostname().split(".")[0]
+        device = socket.gethostname().split(".")[0]
         hidden = sorted({*names, *(account.email for account in config.accounts), urlsplit(issuer).hostname,
-                         host, host.lower()})
+                         device})
         videos = root / "videos"
         evidence["step"] = "browser"
         with dm.ExitStack() as hosts:
@@ -201,13 +210,15 @@ def scenario(dm: Any, config: Any, key: str, certificate: bytes | None):
                 timeout=BROWSER_SECONDS, report_parser=parse_report, require_chromium_pid=True,
                 stdin_payload={
                     **urls, "nameA": names[0], "nameB": names[1],
-                    "emailA": config.accounts[0].email, "emailB": config.accounts[1].email, "host": host, "orgId": org, "groupId": group, "groupTitle": TITLE,
+                    "emailA": config.accounts[0].email, "emailB": config.accounts[1].email,
+                    "host": device, "orgId": org, "groupId": group, "groupTitle": TITLE,
                     "agentId": agent_id, "agentName": AGENT, "firstItem": first, "secondItem": second,
                     "protected": hidden, "video": str(videos) if certificate else None,
                 },
             )
         evidence["groupMembers"] = {k: facts[k] for k in (
-            "status", "step", "leak", "video", "addRequests", "removeRequests", "items") if k in facts}
+            "status", "step", "leak", "video", "addRequests", "removeRequests", "items",
+            "firstMessageListed") if k in facts}
         checkpoint()
         if certificate and facts.get("video") is True:
             output = evidence_directory / RECORDING
