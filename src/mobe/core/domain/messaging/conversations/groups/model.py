@@ -367,6 +367,11 @@ class GroupState:
     created_at_ms: int | None = None
     members: tuple[GroupMember, ...] = ()
     join_ids: tuple[tuple[str, str], ...] = ()
+    departures: tuple[tuple[str, str], ...] = ()
+
+    def last_change(self, member_id: str) -> str | None:
+        """Return the current admission or the last effective departure, if any."""
+        return dict(self.join_ids).get(member_id) or dict(self.departures).get(member_id)
 
     def member(self, member_id: str, *, pending: bool = False) -> GroupMember | None:
         """On a partial read, only the owner who created the group has confirmed membership."""
@@ -398,6 +403,7 @@ def fold_group(entries: Iterable[GroupEntry]) -> GroupState:
     created_at_ms: int | None = None
     members: dict[str, GroupMember] = {}
     joins: dict[str, str] = {}
+    departures: dict[str, str] = {}
     for entry in ordered(entries):
         event = entry.system
         if event is None:
@@ -413,6 +419,7 @@ def fold_group(entries: Iterable[GroupEntry]) -> GroupState:
             if author is not None and author.manager and target is None and event.member:
                 members[event.member_id] = event.member
                 joins[event.member_id] = entry.entry_id
+                departures.pop(event.member_id, None)
         elif target is None or target.manager:
             continue
         elif (event.event == EVENT_MEMBER_REMOVED and author is not None and author.manager) or (
@@ -420,7 +427,9 @@ def fold_group(entries: Iterable[GroupEntry]) -> GroupState:
         ):
             del members[event.member_id]
             del joins[event.member_id]
-    return GroupState(title, created_by, created_at_ms, tuple(members.values()), tuple(joins.items()))
+            departures[event.member_id] = entry.entry_id
+    return GroupState(title, created_by, created_at_ms, tuple(members.values()), tuple(joins.items()),
+                      tuple(departures.items()))
 
 
 def _mapping(document: object) -> Mapping[str, Any]:

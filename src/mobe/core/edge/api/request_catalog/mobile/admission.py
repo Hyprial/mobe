@@ -16,6 +16,7 @@ from mobe.kernel import (
     SchemaValidator,
     canonical_user_uri,
     ipc_errors,
+    is_identity_id_segment,
     project_http_params_schema,
 )
 
@@ -51,6 +52,7 @@ if TYPE_CHECKING:
 
 INVALID_RESPONSE = "INVALID_RESPONSE"
 CAPABILITY_SERVER_STREAM = "server-stream"
+CAPABILITY_OWNER_NAME = "owner-name"
 MOBILE_WHITELIST: tuple[str, ...] = (
     "conversations.get",
     "conversations.history",
@@ -238,6 +240,17 @@ def _serving_owner_uid(app: MobilePort) -> str | None:
     trusted_fn = app.trusted_owner_uid
     owner_uid = trusted_fn() if trusted_fn is not None else None
     return owner_uid.strip() if isinstance(owner_uid, str) and owner_uid.strip() else None
+
+
+def _owner_display_name(app: MobilePort, owner_uid: str) -> str | None:
+    """Return the account's username, or None when only its opaque id is known."""
+
+    read = app.mobile_owner_name
+    name = read() if read is not None else None
+    name = name.strip() if isinstance(name, str) else ""
+    bare = name.lower().removeprefix("user:")
+    key, own = (value.removeprefix("u.").replace("-", "") for value in (bare, owner_uid.lower()))
+    return None if not key or key == own or is_identity_id_segment(bare) else name
 
 
 def resolve_expected_target_host(
@@ -428,6 +441,10 @@ def handle_hello(
     }
     if negotiated_caps:
         reply["capabilities"] = list(negotiated_caps)
+    if CAPABILITY_OWNER_NAME in requested_caps:
+        owner_name = _owner_display_name(app, binding.owner_uid)
+        if owner_name is not None:
+            reply["ownerName"] = owner_name
     return session, reply
 
 

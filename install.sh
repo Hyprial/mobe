@@ -32,6 +32,10 @@
 # Only safe basenames and full platform suffixes are accepted from SHA256SUMS.
 # Preserve the website installer's schema:1 envelope and copy to the destination
 # filesystem before atomic rename.
+# Post-install version verification queries the installed tool interpreter
+# directly via importlib.metadata (`-I -B`) instead of `uv tool list`, so
+# leftover `.mobe-upgrade-*` folders in UV_TOOL_DIR (#2413) do not abort
+# receipt creation in either online or --local-seed mode.
 set -eu
 fail() { printf 'mobe install: %s\n' "$*" >&2; exit 1; }
 
@@ -434,13 +438,6 @@ fi
 version=${wheel#mobe-}
 version=${version%%-*}
 if [ -n "$local_seed" ]; then
-    installed_list=$(run_seed_uv "$seed/uv" tool list) || fail 'Cannot read installed version with uv tool list'
-else
-    installed_list=$(uv tool list) || fail 'Cannot read installed version with uv tool list'
-fi
-installed=$(printf '%s\n' "$installed_list" | awk '$1 == "mobe" { sub(/^v/, "", $2); print $2 }')
-[ "$installed" = "$version" ] || fail "Installed version mismatch: selected $version, installed ${installed:-unknown}"
-if [ -n "$local_seed" ]; then
     run_seed_uv "$seed/uv" tool dir > "$tmp/tool-dir" || fail 'Cannot read uv tool dir'
 else
     uv tool dir > "$tmp/tool-dir" || fail 'Cannot read uv tool dir'
@@ -456,7 +453,16 @@ if [ -n "$local_seed" ]; then
     case "$tool_py_real" in
         "$app_real"|"$app_real"/*|"$seed"|"$seed"/*) fail 'Installed tool interpreter must not reference the app bundle' ;;
     esac
+    /usr/bin/env -i HOME="$HOME" TMPDIR="$tmp" PATH=/usr/bin:/bin LC_ALL=C \
+        "$tool_python" -I -B -c "import importlib.metadata; print(importlib.metadata.version('mobe'))" \
+        > "$tmp/installed-version" || fail "Cannot read installed version from tool interpreter: $tool_python"
+else
+    "$tool_python" -I -B -c "import importlib.metadata; print(importlib.metadata.version('mobe'))" \
+        > "$tmp/installed-version" || fail "Cannot read installed version from tool interpreter: $tool_python"
 fi
+installed=$(awk 'NR == 1 { v = $0 } END { if (NR != 1 || v == "" || v ~ /[[:space:][:cntrl:]]/) exit 1; print v }' "$tmp/installed-version") \
+    || fail "Cannot read installed version from tool interpreter: $tool_python"
+[ "$installed" = "$version" ] || fail "Installed version mismatch: selected $version, installed ${installed:-unknown}"
 
 receipt_dir="${XDG_CONFIG_HOME:-$HOME/.config}/mobe"
 mkdir -p "$receipt_dir" || fail 'Installed, but could not create receipt directory'

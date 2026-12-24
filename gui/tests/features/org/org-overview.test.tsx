@@ -61,7 +61,7 @@ function verifiedInvite(link: string) {
   return {
     org: 'group-acme', spaceId: 'space-acme', aclSpaceId: 'acl-acme',
     link, deepLink: link, invite: 'mobe-invite:v4:test-credential', command: `mobe org join '${link}'`,
-    expiresAt: '2026-12-09T16:30:00Z',
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
   };
 }
 
@@ -201,6 +201,7 @@ describe('viewed organisation detail', () => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('member identities after joining', () => {
@@ -649,20 +650,30 @@ describe('organisation overview page', () => {
 
   it('issues one verified invite without entering the recipient name and removes the link when closed', async () => {
     const link = 'mobe://join#v4.test-credential';
+    const writeText = vi.fn().mockRejectedValueOnce(new Error()).mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
     const port = backend({ 'org.invite': () => verifiedInvite(link) });
     await openOrg(port, { page: 'org', tab: 'invites' });
-    fireEvent.click(await within(shellPage()).findByRole('button', { name: '生成邀请链接' }));
-    const dialog = await screen.findByRole('dialog', { name: /邀请成员加入/ });
-    expect(within(dialog).queryByRole('textbox')).toBeNull();
-    expect(within(dialog).queryByRole('switch', { name: '兼容旧版客户端' })).toBeNull();
-    expect(dialog).toHaveTextContent('每台设备需要一条新邀请');
-    expect(dialog).toHaveTextContent('登录后选择「用邀请链接加入」，粘贴链接');
-    expect(dialog).toHaveTextContent('已有成员换设备时，组织需要核实原账号');
-    expect(dialog).toHaveTextContent('请保持管理设备在线');
+    const card = await screen.findByRole('region', { name: /邀请成员加入/ });
+    expect(within(card).queryByRole('textbox')).toBeNull();
+    expect(within(card).queryByRole('switch', { name: '兼容旧版客户端' })).toBeNull();
+    expect(card).toHaveTextContent('每台设备需要一条新邀请');
+    expect(card).toHaveTextContent('对方需要 mobe 0.5.7 或更新版本');
+    expect(card).toHaveTextContent('登录后选择「用邀请链接加入」，粘贴链接');
+    expect(card).toHaveTextContent('已有成员换设备时，组织需要核实原账号');
+    expect(card).toHaveTextContent('请保持管理设备在线');
     expect(port.calls.filter((call) => call.method === 'org.invite')).toEqual([]);
-    fireEvent.click(within(dialog).getByRole('button', { name: '生成邀请链接' }));
-    const receipt = await screen.findByRole('dialog', { name: '邀请链接已生成' });
+    fireEvent.click(within(card).getByRole('button', { name: '生成邀请链接' }));
+    const receipt = await screen.findByRole('group', { name: '邀请链接已生成' });
     expect(within(receipt).getByText(link)).toBeInTheDocument();
+    expect(card).toHaveTextContent('邀请成员加入 acme');
+    expect(receipt).toHaveTextContent('有效期');
+    const copy = within(receipt).getByRole('button', { name: '复制链接' });
+    fireEvent.click(copy);
+    expect(await within(receipt).findByText(/复制失败/)).toBeVisible();
+    fireEvent.click(copy);
+    expect(await within(receipt).findByText(/已复制邀请链接/)).toBeVisible();
+    expect(writeText.mock.calls).toEqual([[link], [link]]);
     expect(port.calls.filter((call) => call.method === 'org.invite')).toEqual([
       { method: 'org.invite', params: { org: 'group-acme', verifyAccount: true } },
     ]);
@@ -672,9 +683,48 @@ describe('organisation overview page', () => {
     expect(JSON.stringify([localStorage, sessionStorage])).not.toContain('test-credential');
   });
 
+  it('removes expired credentials and requires explicit regeneration even if the expiry timer was delayed', async () => {
+    const link = 'mobe://join#v4.test-credential';
+    const writeText = vi.fn();
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const port = backend({ 'org.invite': () => verifiedInvite(link) });
+    await openOrg(port, { page: 'org', tab: 'invites' });
+    fireEvent.click(await screen.findByRole('button', { name: '生成邀请链接' }));
+    const copy = await screen.findByRole('button', { name: '复制链接' });
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000);
+    fireEvent.click(copy);
+    expect(writeText).not.toHaveBeenCalled();
+    expect(screen.queryByText(link)).toBeNull();
+    expect(await screen.findByText(/已过期.*重新生成/)).toBeVisible();
+    expect(screen.getByRole('button', { name: '生成邀请链接' })).toBeEnabled();
+    expect(port.calls.filter(call => call.method === 'org.invite')).toHaveLength(1);
+  });
+
+  it('discards a delayed receipt after leaving the invitation tab', async () => {
+    let finish!: (value: ReturnType<typeof verifiedInvite>) => void;
+    const waiting = new Promise<ReturnType<typeof verifiedInvite>>(resolve => { finish = resolve; });
+    const port = backend({ 'org.invite': () => waiting });
+    await openOrg(port, { page: 'org', tab: 'invites' });
+    const submit = await screen.findByRole('button', { name: '生成邀请链接' });
+    fireEvent.click(submit);
+    expect(submit).toBeDisabled();
+    fireEvent.click(screen.getByRole('tab', { name: '成员' }));
+    await screen.findByRole('tab', { name: '成员', selected: true });
+    fireEvent.click(screen.getByRole('tab', { name: '邀请' }));
+    await screen.findByRole('region', { name: /邀请成员加入/ });
+    const link = 'mobe://join#v4.test-credential';
+    await act(async () => { finish(verifiedInvite(link)); await waiting; });
+    expect(screen.queryByText(link)).toBeNull();
+    expect(screen.queryByRole('button', { name: '复制链接' })).toBeNull();
+    expect(port.calls.filter(call => call.method === 'org.invite')).toHaveLength(1);
+  });
+
   it.each([
     ['MEMBERSHIP_NOT_INITIALIZED', 'dispatched', 500, '组织网络尚未就绪', '请检查本机网络连接，确认管理设备在线'],
     ['ORG_MAILBOX_LIMIT_REACHED', 'dispatched', 409, '账号的邀请和申请信箱已达上限', '关闭「接受申请」'],
+    ['RATE_LIMITED', 'dispatched', 429, '已达到数量限制', '请等待一段时间'],
+    ['ORG_ACTION_NOT_AUTHORIZED', 'dispatched', 403, '只有组织所有者', '请换到管理设备'],
+    ['IDENTITY_UNBOUND', 'dispatched', 401, '邀请链接未生成', '请先登录'],
     ['DAEMON_RESTORING', 'not-dispatched', 503, '本机服务正在恢复', '请等待恢复完成'],
     ['DAEMON_UNAVAILABLE', 'not-dispatched', 503, '无法连接本机服务', '请确认 mobe 正在运行'],
     ['HTTP_NOT_READY', 'not-dispatched', 503, '邀请功能尚未就绪', '请确认已登录'],
@@ -686,11 +736,10 @@ describe('organisation overview page', () => {
       return verifiedInvite(link);
     } });
     await openOrg(port, { page: 'org', tab: 'invites' });
-    fireEvent.click(await within(shellPage()).findByRole('button', { name: '生成邀请链接' }));
-    const dialog = await screen.findByRole('dialog', { name: /邀请成员加入/ });
-    const submit = within(dialog).getByRole('button', { name: '生成邀请链接' });
+    const card = await screen.findByRole('region', { name: /邀请成员加入/ });
+    const submit = within(card).getByRole('button', { name: '生成邀请链接' });
     fireEvent.click(submit);
-    const alert = await within(dialog).findByRole('alert');
+    const alert = await within(card).findByRole('alert');
     expect(alert).toHaveTextContent(reason);
     expect(alert).toHaveTextContent(check);
     expect(alert).toHaveTextContent('再点「生成邀请链接」');
@@ -705,7 +754,7 @@ describe('organisation overview page', () => {
     expect(port.calls.filter(call => call.method === 'org.invite')).toEqual([invite]);
     ready = true;
     fireEvent.click(submit);
-    const receipt = await screen.findByRole('dialog', { name: '邀请链接已生成' });
+    const receipt = await screen.findByRole('group', { name: '邀请链接已生成' });
     expect(within(receipt).getByText(link)).toBeInTheDocument();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(port.calls.filter(call => call.method === 'org.invite')).toEqual([invite, invite]);
@@ -719,18 +768,17 @@ describe('organisation overview page', () => {
   ] as const)('withholds network invite recovery for %s with %s dispatch', async (code, dispatch, status, message, retry) => {
     const port = backend({ 'org.invite': () => { throw inviteFailure(code, dispatch, status); } });
     await openOrg(port, { page: 'org', tab: 'invites' });
-    fireEvent.click(await within(shellPage()).findByRole('button', { name: '生成邀请链接' }));
-    const dialog = await screen.findByRole('dialog', { name: /邀请成员加入/ });
-    fireEvent.click(within(dialog).getByRole('button', { name: '生成邀请链接' }));
-    const alert = await within(dialog).findByRole('alert');
+    const card = await screen.findByRole('region', { name: /邀请成员加入/ });
+    fireEvent.click(within(card).getByRole('button', { name: '生成邀请链接' }));
+    const alert = await within(card).findByRole('alert');
     expect(alert).toHaveTextContent(message);
     expect(alert).not.toHaveTextContent('再点');
-    const generate = within(dialog).queryByRole('button', { name: '生成邀请链接' });
+    const generate = within(card).queryByRole('button', { name: '生成邀请链接' });
     if (retry) expect(generate).toBeEnabled();
     else {
       expect(generate).toBeNull();
-      expect(within(dialog).queryByRole('button', { name: '取消' })).toBeNull();
-      expect(within(dialog).getAllByRole('button', { name: '关闭' }).length).toBeGreaterThan(0);
+      expect(within(card).queryByRole('button', { name: '取消' })).toBeNull();
+      expect(within(card).getAllByRole('button', { name: '关闭' }).length).toBeGreaterThan(0);
     }
     expect(port.calls.filter(call => call.method === 'org.invite')).toHaveLength(1);
   });
@@ -742,11 +790,10 @@ describe('organisation overview page', () => {
       command: 'mobe org join v3.old', expiresAt: '2026-12-09T16:30:00Z',
     }) });
     await openOrg(port, { page: 'org', tab: 'invites' });
-    fireEvent.click(await within(shellPage()).findByRole('button', { name: '生成邀请链接' }));
-    const dialog = await screen.findByRole('dialog', { name: /邀请成员加入/ });
-    expect(within(dialog).queryByRole('switch')).toBeNull();
-    fireEvent.click(within(dialog).getByRole('button', { name: '生成邀请链接' }));
-    expect(await within(dialog).findByRole('alert')).toBeInTheDocument();
+    const card = await screen.findByRole('region', { name: /邀请成员加入/ });
+    expect(within(card).queryByRole('switch')).toBeNull();
+    fireEvent.click(within(card).getByRole('button', { name: '生成邀请链接' }));
+    expect(await within(card).findByRole('alert')).toBeInTheDocument();
     expect(screen.queryByText('mobe://join#v3.old')).toBeNull();
     expect(port.calls.filter((call) => call.method === 'org.invite')).toEqual([
       { method: 'org.invite', params: { org: 'group-acme', verifyAccount: true } },

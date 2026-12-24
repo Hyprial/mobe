@@ -181,11 +181,23 @@ describe('mobile-shell composition root', () => {
     await screen.findByRole('navigation', { name: '侧栏' });
     expect(screen.queryByRole('region', { name: '目标电脑切换栏' })).toBeNull();
     expect(screen.queryByText('请先登录')).toBeNull();
-    const caps = createMobileCapabilities('u:verified-owner');
+  });
+
+  it.each([['alice', 'alice'], [undefined, '我'], ['  ', '我']])('names the account from ownerName %j as %s, never by its id', async (ownerName, shown) => {
+    const owner = 'u.00000000-0000-4000-8000-000000000001';
+    const caps = createMobileCapabilities({ ownerScope: owner, ...(ownerName === undefined ? {} : { ownerName }) });
     expect(await caps.account.getAccountState?.()).toEqual({
-      account: { status: 'authenticated', owner: 'u:verified-owner' },
-      device: { status: 'ready' },
+      account: { status: 'authenticated', owner, username: shown }, device: { status: 'ready' },
     });
+    const hosts = [{ targetHost: 'h.aaaaaaaaaaaaaaaaaaaaaaaaaa', label: 'PC', port: 7448, active: true, paired: true }];
+    const { bridge } = makeBridge({ status: 'connected', targetHost: hosts[0].targetHost, hosts,
+      descriptor: { ...makeDescriptor('1:1', owner), ...(ownerName === undefined ? {} : { ownerName }) } });
+    render(<MobileShellRoot bridge={bridge} renderConnected={({ hostKey, connection, capabilities }) => (
+      <App key={hostKey} backend={{ status: 'connected', connection }} capabilities={capabilities} />
+    )} />);
+    fireEvent.click(await screen.findByRole('button', { name: '我的账号' }));
+    expect((await screen.findAllByText(shown)).length).toBeGreaterThan(0);
+    expect(document.body.innerHTML).not.toContain('00000000-0000-4000');
   });
 
   it('retires previous ManagedBackendConnection when switching hosts and displays skew notice', async () => {

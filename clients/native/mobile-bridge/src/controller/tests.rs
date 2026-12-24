@@ -81,6 +81,7 @@ fn successful_call_with_closed_session_publishes_bridge_transport_error() {
             generation: "1:1".into(),
             catalog_digest: String::new(),
             owner_scope: "u:test-owner".into(),
+            owner_name: None,
             daemon_version: "0.5.6".into(),
             methods: vec![],
             verified_writes: vec![],

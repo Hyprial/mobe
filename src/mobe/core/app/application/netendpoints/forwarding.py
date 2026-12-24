@@ -56,6 +56,7 @@ from mobe.core.app.bootstrap.discovery  import (
     ForwardingEndpoints,
 )
 from mobe.core.edge.api import desired_mobile_exposure_for_app
+from mobe.identity import read_settings_username
 from mobe.core.edge.services.forwarding  import (
     ForwardingSidecarError,
     ForwardingSidecarSupervisor,
@@ -262,6 +263,9 @@ class _ForwardingOpsMixin(ForwardingRedialMixin):
         fn = getattr(sup, "endpoints", None)
         pub = getattr(getattr(fn() if callable(fn) else None, "controller", None), "server_public", None)
         return pub if isinstance(pub, str) and len(pub) == 72 and pub.startswith("nodekey:") and all(c in "0123456789abcdef" for c in pub[8:]) else None
+
+    def mobile_owner_name(self) -> str | None:
+        return read_settings_username(self.mobe_home) or self.owner
 
     def mobile_forwarding_intro(self) -> tuple[str, str] | None:
         pub = self.mobile_forwarding_server_public()

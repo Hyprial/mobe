@@ -71,6 +71,13 @@ mock 数据只来自契约例子与 `gui/contract-mock`。例外清单只减不�
 新增或迁移组件遵循 [前端组件规范](docs/guides/frontend-components.md)，交接按
 [UI 交接模板](gui/docs/ui-change-handoff-template.zh-CN.md)。
 
+## 对话正文只有一份
+
+每个对话（含私聊）只有一份大家共同读写的记录。发消息就是写进本机这份记录，由同步带到其他设备。
+不得给对话新增逐条投递、替发送方选设备或另存正文副本的写法；旧投递路径只减不增，由 `gate` 的
+`scripts/ci/check_conversation_writes.py` 检查，做法见[群成员对等副本设计](docs/design/group-equal-replicas-2026-12-21.md)。
+检查失败时按提示改写法；确实需要例外，先在议题里说明，不要直接改账本。
+
 ## 提交与 PR
 
 - 设计先行、PR 正文的各项声明（`Submitted-by:` 首行、`Issue:` 与 `Part-of:`/`Closes:`、`Design-PR:`、
@@ -81,8 +88,10 @@ mock 数据只来自契约例子与 `gui/contract-mock`。例外清单只减不�
 - GitHub 上的 PR、评审与 CI 一律用 `gh` CLI（`gh pr create`、`gh pr view`、`gh run watch`）。
   `gh pr create --body`/`--body-file` 不套用 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md)：先复制模板，
   填好再用 `--body-file` 提交，不要删掉其中的节（尤其 `## Architecture` 的五个键）。
-- 需要分层的改动每条线一个 `intg/<line>` 集成分支，层在本地门通过后由线主直接合入，只在里程碑、别的线依赖或
-  发版切点开节点 PR 进 dev；操作见 [intg-workflow](.agents/skills/intg-workflow/SKILL.md)。公开 CI（`gate`、
+- 做完、评审通过、检查全绿就合 dev，不按版本排期，也不为发版冻结 dev；版本由产品负责人从 dev 历史切分，见
+  [CONTRIBUTING.md「做完就合 dev」](CONTRIBUTING.md#merge-when-done)。
+- 需要分层的改动每条线一个 `intg/<line>` 集成分支，层在本地门通过后由线主直接合入，在有一段可用的
+  成果或别的线依赖时开节点 PR 进 dev；操作见 [intg-workflow](.agents/skills/intg-workflow/SKILL.md)。公开 CI（`gate`、
   `contributing-rules`）只对 base 为 dev 或 main 的 PR 触发。
 - 架构评审会读的 PR（改 `src/mobe/`、[声明的生成物](scripts/ci/architecture-review-generated.json) 或其清单，
   或带 replay 声明）正文须有 `## Architecture` 一节，含 `模块与公共面`、`边界账本`、`生成物`、`契约影响`、

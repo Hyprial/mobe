@@ -469,7 +469,7 @@ def test_org_invite_json_passes_the_three_link_forms_through(
     assert "aclMember" not in payload
     assert observed == {
         "method": "org.invite",
-        "params": {"org": "group-acme"},
+        "params": {"org": "group-acme", "verifyAccount": True},
     }
 
 
@@ -526,7 +526,7 @@ def test_org_invite_and_group_alias_reject_user_and_send_userless_org(
     assert "aclMember" not in payload
     assert calls == [
         ("org.resolve", {"org": "acme"}),
-        ("org.invite", {"org": "group-acme"}),
+        ("org.invite", {"org": "group-acme", "verifyAccount": True}),
     ]
 
 
@@ -539,7 +539,7 @@ def test_org_invite_human_prints_the_link_and_the_command(
         if method == "org.resolve":
             return {"ok": True, "org": "group-acme", "spaceId": "space-1", "notices": []}
         assert method == "org.invite"
-        assert params == {"org": "group-acme"}
+        assert params == {"org": "group-acme", "verifyAccount": True}
         return _invite_result()
 
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
@@ -663,9 +663,7 @@ def test_org_join_never_starts_a_device_grant(monkeypatch, tmp_path: Path) -> No
     assert "identityBinding" not in settings
 
 
-def test_org_leave_and_remove_pass_their_arguments_through(
-    monkeypatch, tmp_path: Path
-) -> None:
+def test_org_leave_and_remove_pass_their_arguments_through(monkeypatch, tmp_path: Path) -> None:
     _org_ipc_env(monkeypatch, tmp_path)
     calls: list[dict[str, object]] = []
 
@@ -684,6 +682,7 @@ def test_org_leave_and_remove_pass_their_arguments_through(
     assert left.exit_code == 0, left.output
     assert json.loads(left.stdout)["phase"] == "complete"
     assert "on this machine" in left.stderr
+    assert "permanently deletes this organization's files on this device and cannot be undone; copy the files you need elsewhere first" in left.stderr
     assert "administrator" in left.stderr
     assert "After leaving, this device currently cannot rejoin this organization." in left.stderr
     assert "global propagation" not in left.stderr
@@ -979,7 +978,7 @@ def test_org_invite_keeps_the_membership_timeout_code(monkeypatch, tmp_path: Pat
         if method == "org.resolve":
             return {"ok": True, "org": "group-acme", "spaceId": "space-1", "notices": []}
         assert method == "org.invite"
-        assert params == {"org": "group-acme"}
+        assert params == {"org": "group-acme", "verifyAccount": True}
         raise _cli_support.CliError(
             "MEMBERSHIP_SIDECAR_TIMEOUT",
             "Tailnet membership command invite-create timed out after 10s.",

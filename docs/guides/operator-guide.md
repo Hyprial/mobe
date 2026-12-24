@@ -214,7 +214,7 @@ schema v2 记录：`version`、`org`、`issuer` 和公开的 OIDC `clientId`。�
 `controlPlane` 和 `join` 字段已退役，不再配置 Tailscale
 或 Headscale；reachability 由 Tailcat sidecar 处理。没有 profile 文件时使用内建
 默认 profile；不要把生产 issuer、client id 或 key 从文档复制到新部署。邀请落地页已退役，
-v2 记录里遗留的 `inviteBaseUrl` 读取时忽略、不再写出；邀请链接固定为 `mobe://join#v3.<…>`。
+v2 记录里遗留的 `inviteBaseUrl` 读取时忽略、不再写出；命令行和网页生成 `mobe://join#v4.<…>`，旧的 `#v3.<…>` 链接仍可用来加入。
 
 | 东西 | 落点 | 说明 |
 | --- | --- | --- |
@@ -351,7 +351,7 @@ CLI 能力，不代表生产 peer 可达或目标服务已安全配置；实际�
 - **不可变 UUID 地址：** 切换后，组织加入申请地址统一采用 `mobe-org:v2:<规范无填充 base64url JSON>`，绑定目录 UUID `orgId`（含子组织自身目录 UUID）、`issuer`、`mailboxId` 与 `authorityServerPublic`。**编辑组织名称不会改变 `mobe-org:v2` 地址**；只有在邮箱或 authority 密钥变化时，才需要替换已分享的 `mobe-org:v2` 地址。
 - **拒绝 `v1` 与重新签发：** 旧版按组织名编码的 `mobe-org:v1` 地址会在版本边界被显式拒绝。创建者须重新获取并分发当前的 `mobe-org:v2` 地址，更新群组公告、书签或已发布的组加入提示。
 - **替换待处理 `v1` 申请：** 切换前以旧组织名封存、尚未完成加入的待处理 `org.request` 链接或申请不会跨版本自动续接，申请人须改用新签发的 `mobe-org:v2` 地址重新发起一次 `org.request`。
-- **已有成员换设备**。组织管理设备可以在关闭公开申请时签发一次性核验邀请。网页「生成邀请链接」默认核验账号，命令行使用 `mobe org invite <org> --verify-account`。历史 v3 邀请不能凭同名认领原席位。操作步骤和冲突处理见[邀请指南](migration-org-invite-v3.md)和 [KP-365](../reference/known-problems.md#kp-365-已有成员的第二台设备不能用一次性链接加入)。
+- **已有成员换设备**。组织管理设备可以在关闭公开申请时签发一次性核验邀请。网页「生成邀请链接」和命令行 `mobe org invite <org>` 都核验账号。历史 v3 邀请不能凭同名认领原席位。操作步骤和冲突处理见[邀请指南](migration-org-invite-v3.md)和 [KP-365](../reference/known-problems.md#kp-365-已有成员的第二台设备不能用一次性链接加入)。
 
 ## 组织文件的签出目录
 

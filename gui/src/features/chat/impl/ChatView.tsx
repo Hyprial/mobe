@@ -10,6 +10,8 @@
  *   keeps the rows and says so in place. The outgoing operation and the recovery key sit under the stream and stay
  *   until settled; they are never a toast.
  * - A group the reader is not in, or a conversation without the send port, draws no input and says why.
+ * - (#1307) `application` exists only in a direct conversation with another account's Agent; it adds the title row's
+ *   更多 menu, whose one item opens the service-group application above the stream.
  * - (main-agent S3a, 2026-12-20) In the main Agent's conversation the controller supplies `mainAgent`; its harness
  *   setup guidance replaces the composer until first start (#1304). Reading history is independent of setup.
  */
@@ -18,6 +20,9 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Avatar } from '../../../components/avatar';
 import { Button, Chip, Dialog, EmptyState, ErrorState, Field, IconButton, LoadingState, Tabs, TruncatedText } from '../../../components/primitives';
 import { ShellBackButton } from '../../../components/shell';
+import { ApplyForGroup } from './admission/Admission';
+import { PeerMore } from './admission/PeerMore';
+import type { PeerApplication } from './admission/use-peer-application';
 import type { ChatActions, ChatTabs, ChatViewModel } from './chat-view-model';
 import { Composer } from './composer/Composer';
 import { MessageList } from './message/MessageList';
@@ -210,9 +215,11 @@ export interface ChatViewProps {
   readonly model: ChatViewModel;
   readonly actions: ChatActions;
   readonly mainAgent?: MainAgentChat;
+  readonly application?: PeerApplication;
 }
 
-export function ChatView({ model, actions, mainAgent }: ChatViewProps) {
+export function ChatView({ model, actions, mainAgent, application }: ChatViewProps) {
+  const [applyingTo, setApplyingTo] = useState<string | null>(null);
   const agentHistory = model.subject?.kind === 'direct' && model.subject.avatar.kind === 'agent';
   const closed = model.membership === 'not-member' || model.membership === 'removed' ? model.membership : null;
   const root = useRef<HTMLElement>(null);
@@ -229,7 +236,7 @@ export function ChatView({ model, actions, mainAgent }: ChatViewProps) {
       <header className="chat-view__head">
         <ShellBackButton />
         <SubjectPill model={model} onOpenPanel={actions.onOpenPanel} />
-        {(agentHistory || actions.onRefreshHistory || actions.onNewGroup) && (
+        {(agentHistory || application || actions.onRefreshHistory || actions.onNewGroup) && (
           <div className="chat-view__actions">
             {agentHistory && <DeviceHistoryHelp key={model.subject?.id} />}
             {actions.onRefreshHistory && <IconButton icon="arrow-clockwise" label="刷新消息" onClick={actions.onRefreshHistory} />}
@@ -239,6 +246,7 @@ export function ChatView({ model, actions, mainAgent }: ChatViewProps) {
                 新建群聊
               </Button>
             )}
+            {application && <PeerMore key={application.recipient} onApply={() => setApplyingTo(application.recipient)} />}
           </div>
         )}
       </header>
@@ -251,6 +259,9 @@ export function ChatView({ model, actions, mainAgent }: ChatViewProps) {
           <span role="status">{model.staleNotice}</span>
           {actions.onRetryRead && <Button variant="ghost" onClick={actions.onRetryRead}>重试</Button>}
         </div>
+      )}
+      {application && applyingTo === application.recipient && (
+        <ApplyForGroup key={`${application.via.org}:${application.recipient}`} {...application} onClose={() => setApplyingTo(null)} />
       )}
       <div className="chat-view__body">
         <Body model={model} actions={actions} mainAgent={mainAgent} />

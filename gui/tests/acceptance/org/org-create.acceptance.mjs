@@ -60,6 +60,7 @@ test('org-create: the pill creates distinct organisations with the same display 
       assert.equal(org, `group-${spaceId}`);
       assert.equal(listed[0].name, MOCK_NAME);
       const dialog = await openOrgDialog(page);
+      await dialog.getByRole('tab', { name: '创建', exact: true }).click();
       const pillLabel = await sidebarPill(page).getAttribute('aria-label');
 
       await dialog.getByLabel('组织名称').fill('   ');
@@ -111,6 +112,7 @@ test('org-create: the pill creates distinct organisations with the same display 
     const { page } = app;
     const unique = `研发 设计 ${Date.now()}`;
     const dialog = await openOrgDialog(page);
+    await dialog.getByRole('tab', { name: '创建', exact: true }).click();
     assert.equal(await sidebarPill(page).innerText(), '加入 / 创建组织');
 
     await dialog.getByLabel('组织名称').fill('   ');
@@ -147,6 +149,7 @@ test('org-create: the pill creates distinct organisations with the same display 
     assert.equal(members.members.some((member) => member.user === `user:${OWNER}`), true);
 
     const again = await openOrgDialog(page);
+    await again.getByRole('tab', { name: '创建', exact: true }).click();
     await again.getByLabel('组织名称').fill(unique);
     const duplicate = await nextResponse(page, 'org.create', () =>
       again.getByRole('button', { name: '创建组织', exact: true }).click());
