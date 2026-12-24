@@ -4,6 +4,9 @@
 #   non-inbox close() provider check now matches exact provider
 #   ('mobe.core.domain.pac.interface', 'RoutineService') instead of
 #   ('mobe.biz', 'RoutineService'), keeping single-provider strictness.
+# - 2026-12-24 (#2467): ``hand_on`` writes the inbox (it closes one row and stores
+#   the next), so the scan covers it. Its one caller is in the manifest and its
+#   implementation in SANCTIONED_INBOX_OPERATIONS.
 """AST inventory for raw inbox mutation/construction bypasses."""
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ MUTATION_METHODS = frozenset(
         "drain_system_notices",
         "fail",
         "fetch_pending",
+        "hand_on",
         "prune_inbox",
         "prune_outbox",
         "receive",
