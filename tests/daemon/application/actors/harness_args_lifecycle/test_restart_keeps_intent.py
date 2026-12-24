@@ -152,12 +152,9 @@ def test_a_restart_without_the_sdk_records_the_whole_command(
     assert _member(app, cell_id).last_error.splitlines()[0] == text
 
 
-@pytest.mark.parametrize("failure", [None, f"{SdkNotDownloadedError.MARK}：下载超时。请检查网络后手动启动"],
-                         ids=["downloaded", "failed"])
-def test_the_cell_follows_an_agent_that_waited_for_the_sdk(
-    real_rig: Any, monkeypatch: pytest.MonkeyPatch, failure: str | None
-) -> None:
-    app, launcher = real_rig
+def _downloading(launcher: Any, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, list[Any]]:
+    """Starts wait until ``running`` of the returned download is cleared; the list holds what was started."""
+
     start, asked = launcher.start, []
     download = SimpleNamespace(running=True, failure=None)
 
@@ -168,10 +165,24 @@ def test_the_cell_follows_an_agent_that_waited_for_the_sdk(
         return start(spec)
 
     monkeypatch.setattr(launcher, "start", waiting)
+    return download, asked
+
+
+def _waits(app: Any, cell_id: str) -> None:
+    wait_until(lambda: (member := _member(app, cell_id)) is not None
+               and (member.last_error or "").startswith(SdkDownloadPending.MARK), timeout=30.0)
+
+
+@pytest.mark.parametrize("failure", [None, f"{SdkNotDownloadedError.MARK}：下载超时。请检查网络后手动启动"],
+                         ids=["downloaded", "failed"])
+def test_the_cell_follows_an_agent_that_waited_for_the_sdk(
+    real_rig: Any, monkeypatch: pytest.MonkeyPatch, failure: str | None
+) -> None:
+    app, launcher = real_rig
+    download, asked = _downloading(launcher, monkeypatch)
     _start(app)
     cell = _cell(app, "foo")[2]
-    wait_until(lambda: (member := _member(app, cell.cell_id)) is not None
-               and (member.last_error or "").startswith(SdkDownloadPending.MARK), timeout=30.0)
+    _waits(app, cell.cell_id)
     assert len(asked) == 1
     rows = _durable_rows(app)
     assert len(rows) == 1 and rows[0].status == "running", rows
@@ -191,6 +202,49 @@ def test_the_cell_follows_an_agent_that_waited_for_the_sdk(
         _start(app)
         wait_until(lambda: (member := _member(app, cell.cell_id)).admitting_work
                    and member.policy_digest == _digest(allow, [*deny, _EXTRA_DENY]), timeout=30.0)
+    _manager_healthy(app)
+
+
+def test_a_member_removed_while_it_waits_for_the_sdk_does_not_start(
+    real_rig: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, launcher = real_rig
+    download, asked = _downloading(launcher, monkeypatch)
+    _start(app)
+    runtime, _agent, cell = _cell(app, "foo")
+    _waits(app, cell.cell_id)
+
+    params = {key: cell.param(key) for key in cell.params if key not in {"cell.members", "cell.entry"}}
+    runtime.update(cell.cell_id, members=(), params=params, expect_revision=cell.revision)
+    wait_until(lambda: _rows(app, "foo") == [], timeout=30.0)
+    download.running = False
+    for _ in range(3):
+        app._harnesses.actor.reconcile()
+
+    assert len(asked) == 1
+    assert launcher.launches == []
+    assert _rows(app, "foo") == []
+    _manager_healthy(app)
+
+
+def test_a_policy_changed_while_the_sdk_is_missing_starts_once_with_the_new_rules(
+    real_rig: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, launcher = real_rig
+    cell = _started_with_template(app)
+    launched = len(launcher.launches)
+    download, asked = _downloading(launcher, monkeypatch)
+    allow, deny = _template_rules()
+    _set_rules(app, "foo", allow=allow, deny=[*deny, _EXTRA_DENY])
+    _waits(app, cell.cell_id)
+    assert len(asked) == 1
+
+    download.running = False
+    wait_until(lambda: (member := _member(app, cell.cell_id)).admitting_work
+               and member.policy_digest == _digest(allow, [*deny, _EXTRA_DENY]), timeout=30.0)
+
+    assert len(launcher.launches) == launched + 1
+    assert launcher.launches[-1][1]["disallowedTools"] == [*deny, _EXTRA_DENY]
     _manager_healthy(app)
 
 

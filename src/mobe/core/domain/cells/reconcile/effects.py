@@ -331,7 +331,11 @@ class MemberEffectIntent:
 
 @dataclass(frozen=True, slots=True)
 class MemberEffectCompletion:
-    """Completion reported back to the reconcile actor with its fence."""
+    """Completion reported back to the reconcile actor with its fence.
+
+    ``start_waits`` marks a failure after which the member still starts by
+    itself, so its removal needs a stop.
+    """
 
     fence: ReconcileFence
     attempt_id: str
@@ -341,6 +345,7 @@ class MemberEffectCompletion:
     error_code: str | None = None
     error_detail: str | None = None
     adopted: bool = False
+    start_waits: bool = False
 
 
 class MemberEffectPort(Protocol):

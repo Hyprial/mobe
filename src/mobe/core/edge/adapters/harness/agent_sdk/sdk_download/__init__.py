@@ -128,6 +128,11 @@ class SdkDownload:
         self._run: _Run | None = None
         self._closed = self._swept = False
 
+    @property
+    def running(self) -> bool:
+        run = self._run
+        return run is not None and run.running
+
     def sweep(self, caches: Iterable[Path], logger: Logger | None) -> None:
         """Delete what interrupted downloads left, once and before the first Agent starts.
 

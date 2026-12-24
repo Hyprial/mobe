@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import uuid
 
+import pytest
+
 from mobe.core.domain.cells.model import Cell, CellBinding, CellMember, CellScope
 from mobe.core.domain.cells.reconcile import (
     CellReconcileCoordinator,
@@ -237,6 +239,34 @@ def test_zero_members_stops_running_members_and_enters_empty_without_deleting_ag
     assert snap_empty is not None
     assert snap_empty.state is CellReconcileState.EMPTY
     assert snap_empty.members == ()
+
+
+@pytest.mark.parametrize("waits", [True, False])
+@pytest.mark.parametrize("retired", [True, False])
+def test_a_member_that_still_starts_by_itself_is_stopped_when_it_is_removed(waits: bool, retired: bool) -> None:
+    aid = _agent_id()
+    facts = DictLocalMemberFacts({(aid, "w1"): _facts(aid, "w1")})
+    effects = _RecordingEffects()
+    coordinator = CellReconcileCoordinator(facts_port=facts, effects_port=effects)
+    members = {"cell_members": {"w1": {"kind": "claude"}}}
+    coordinator.reconcile_cell(_agent_cell(aid, revision=1, **members))
+    ensure = effects.intents.pop()
+    coordinator.complete_effect(
+        MemberEffectCompletion(
+            fence=ensure.fence, attempt_id=ensure.attempt_id, action=MemberEffectAction.ENSURE,
+            succeeded=False, error_detail="waits for a download", start_waits=waits,
+        )
+    )
+    assert effects.intents == []
+
+    if retired:
+        coordinator.reconcile_cell(_agent_cell(aid, revision=2, retired=True, **members))
+    else:
+        coordinator.reconcile_cell(_agent_cell(aid, members=(), revision=2))
+
+    assert [(intent.action, intent.spec) for intent in effects.intents] == (
+        [(MemberEffectAction.STOP, None)] if waits else []
+    )
 
 
 def test_retiring_drains_in_flight_work_and_stops_members_before_retired() -> None:

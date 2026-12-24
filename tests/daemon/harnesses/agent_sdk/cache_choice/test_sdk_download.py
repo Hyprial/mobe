@@ -414,7 +414,8 @@ async def test_checks_that_ran_out_of_time_begin_no_download(
 class _Asked:
     """Stands in for the download of the daemon and keeps the commands that it was asked to run."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, running: bool = False) -> None:
+        self.running = running
         self.commands: list[tuple[str, ...]] = []
 
     def sweep(self, caches: object, logger: object) -> None:
@@ -471,6 +472,22 @@ async def test_only_a_shared_cache_that_is_known_to_lack_the_sdk_is_filled(
         assert download.commands == [("uv", "run", "--cache-dir", str(tmp_path / target), "--version")]
         assert failed == {offline[name] for name in skipped}
     assert checked == list(codes)
+
+
+@pytest.mark.anyio
+async def test_a_running_download_is_waited_for_without_a_check_of_its_cache(tmp_path: Path) -> None:
+    download, checked = _Asked(running=True), []
+
+    async def spawn(argv: tuple[str, ...], **options: object) -> ExitedCheck:
+        checked.append("shared" if "--cache-dir" in argv else "agent")
+        return ExitedCheck(1)
+
+    with pytest.raises(ConnectionError, match="asked for the download"):
+        await sdk_cache.choose_sdk_cache(
+            ("uv", "run", "--cache-dir", str(tmp_path / "uv"), "worker"), spawn=spawn,
+            started=lambda process: None, group=SlowToStop(seconds=0.0), env={}, logger=Log(), download=download,
+        )
+    assert checked == ["agent"]
 
 
 def _damage(rig: Rig) -> list[Path]:

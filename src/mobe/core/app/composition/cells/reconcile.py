@@ -691,7 +691,8 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
                 "info", POLICY_APPLIED_EVENT, intent, spec, previous=previous, action="apply"
             )
             return self._completion(intent, digest, None, None)
-        if previous is None:
+        harness_id = f"{spec.harness}:{spec.launch_member_name}"
+        if previous is None or self._sdk_answer(intent, harnesses, harness_id) is not None:
             self._policy_event("warn", POLICY_APPLY_FAILED_EVENT, intent, spec,
                                code=code, detail=detail, rolledBack=False)
             return self._completion(intent, None, code, detail)

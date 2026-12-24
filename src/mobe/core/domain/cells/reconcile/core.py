@@ -155,6 +155,7 @@ class _MemberSlot:
     policy_failed: bool = False
     ensure_failed: bool = False
     recheck_deferred: bool = False
+    start_waits: bool = False
 
     def to_runtime_record(self) -> MemberRuntimeRecord:
         return MemberRuntimeRecord(
@@ -595,6 +596,7 @@ class _CellReconcileCore:
                 return self.snapshot()
             if not completion.succeeded:
                 slot.phase = ReconcileMemberPhase.FAILED
+                slot.start_waits = completion.start_waits
                 slot.active_digest = None
                 slot.running = False
                 slot.admitting_work = False
@@ -772,6 +774,7 @@ class _CellReconcileCore:
     def _member_active_or_pending(slot: _MemberSlot) -> bool:
         return (
             slot.running
+            or slot.start_waits
             or slot.pending_intent is not None
             or slot.phase
             in {
@@ -800,6 +803,7 @@ class _CellReconcileCore:
         )
         slot.phase = ReconcileMemberPhase.STARTING
         slot.admitting_work = False
+        slot.start_waits = False
         slot.pending_intent = intent
         self.effects_port.submit(intent)
 
@@ -817,6 +821,7 @@ class _CellReconcileCore:
         slot.pending_policy_spec = None
         slot.phase = ReconcileMemberPhase.STARTING
         slot.admitting_work = False
+        slot.start_waits = False
         slot.pending_intent = intent
         self.effects_port.submit(intent)
 
@@ -862,6 +867,7 @@ class _CellReconcileCore:
         slot.running = False
         slot.admitting_work = False
         slot.phase = ReconcileMemberPhase.FAILED
+        slot.start_waits = completion.start_waits
         slot.last_error = error if not completion.succeeded else "config-digest-mismatch"
         return self.snapshot()
 
@@ -878,6 +884,7 @@ class _CellReconcileCore:
         )
         slot.phase = ReconcileMemberPhase.STOPPING
         slot.admitting_work = False
+        slot.start_waits = False
         slot.pending_intent = intent
         self.effects_port.submit(intent)
 

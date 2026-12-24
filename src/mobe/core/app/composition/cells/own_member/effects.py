@@ -97,7 +97,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any
 
-from mobe.core.runtime.ports.interface import sdk_not_downloaded_reason
+from mobe.core.runtime.ports.interface import SdkDownloadPending, sdk_not_downloaded_reason
 from mobe.core.domain.cells.reconcile import (
     DesiredMemberSpec,
     MemberEffectAction,
@@ -208,7 +208,7 @@ class OwnMemberEffects:
         policies = self._policies()
         if intent.action is MemberEffectAction.STOP:
             if intent.spec is None:
-                if self._own_running(harnesses, own):
+                if self._own_runs_or_will(harnesses, own):
                     self._own_down(own)
                 if policies is not None:
                     policies.forget(own.key)
@@ -347,16 +347,17 @@ class OwnMemberEffects:
                 )
             digest = self._live_digest(intent, spec, harnesses, own.harness_id)
             return self._completion(intent, digest, None, None)
-        if previous is not None:
+        lacks_sdk = self._sdk_answer(intent, harnesses, own.harness_id) is not None
+        if previous is not None and not lacks_sdk:
             back_code, back_detail = self._own_launch(
                 intent, previous, harnesses, own, policies, restore=True
             )
-        elif before.running:
+        elif before.running and not lacks_sdk:
             back_code, back_detail = self._own_relaunch(harnesses, own, policies, before)
         else:
             if self._own_running(harnesses, own):
                 self._own_down(own)
-            if self._sdk_answer(intent, harnesses, own.harness_id) is None:
+            if not lacks_sdk:
                 policies.forget(own.key)
             self._policy_event("warn", POLICY_APPLY_FAILED_EVENT, intent, spec,
                                code=code, detail=detail, rolledBack=False, action=action)
@@ -503,7 +504,23 @@ class OwnMemberEffects:
         """The completion for a member whose start waits for the SDK or could not get it (#2237)."""
 
         text = self._sdk_waits.answer(harnesses, harness_id, intent.fence.cell_id, intent.fence.member)
-        return None if text is None else self._completion(intent, None, "MEMBER_NOT_READY", text)
+        if text is None:
+            return None
+        return replace(
+            self._completion(intent, None, "MEMBER_NOT_READY", text),
+            start_waits=text.startswith(SdkDownloadPending.MARK),
+        )
+
+    @staticmethod
+    def _own_runs_or_will(harnesses: Any, own: _OwnHarness) -> bool:
+        """Whether it runs, or starts by itself when the SDK is there (#2237)."""
+
+        row = harnesses.actor.read_harness(own.harness_id)
+        return row is not None and bool(
+            getattr(row, "running", False)
+            or getattr(row, "starting", False)
+            or str(getattr(row, "error", "")).startswith(SdkDownloadPending.MARK)
+        )
 
     @staticmethod
     def _own_running(harnesses: Any, own: _OwnHarness) -> bool:
