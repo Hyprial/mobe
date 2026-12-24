@@ -120,6 +120,24 @@ class _AgentStartMixin:
                 params, name, requested_member, confirm_deadline=confirm_deadline
             )
 
+    def _bring_back(self, params, name, harness, member) -> JsonObject | None:
+        """Answer for a member the restore after a daemon restart gave up on; None leaves it to the launch."""
+        from mobe.core.app.terminals.members import restore_by_hand, started_member_refs
+
+        row = restore_by_hand(self, name, harness, member)
+        if row is None or params.get("sessionRef") not in (None, row.session_ref):
+            return None
+        current = next((item for item in self.desired_state.load().harnesses if item.status == "running"
+                        and (item.harness, item.name, item.member) == (row.harness, row.name, row.member)), None)
+        if current is None:
+            return None
+        ready = self._observe_start_readiness(row.harness, name, member=row.member)
+        options = sorted(set(params) - {"name", "harness", "mode", "member", "sessionRef"})
+        warnings = [f"Started again with its saved options; not used: {', '.join(options)}. "
+                    "Stop the Agent and start it to use them."] if options else []
+        return {"ok": True, "accepted": True, "running": ready, "mode": "interactive",
+                **({"warnings": warnings} if warnings else {}), **started_member_refs(self, current)}
+
     def _start_agent_member(self, params, name, requested_member, *, confirm_deadline=None):
         agent = self.agents.get(name)
         requested_harness = _optional_string_param(params.get("harness"), "harness")
@@ -129,6 +147,10 @@ class _AgentStartMixin:
         session_ref = _optional_string_param(params.get("sessionRef"), "sessionRef")
         if session_ref is not None and agent is None:
             raise DaemonRequestError(ipc_errors.AGENT_NOT_FOUND, "Resume requires an existing Agent.")
+        if params.get("mode") == "interactive":
+            restored = self._bring_back(params, name, requested_harness, requested_member or name)
+            if restored is not None:
+                return restored
         members = [item for item in self.desired_state.load().harnesses
                    if item.name == name and (item.member or name) == (requested_member or name)]
         retained = next((item for item in members if item.status == "stopped" and requested_harness in (None, item.harness)), None)
