@@ -40,6 +40,6 @@ export function deviceText(deviceId: string): string {
 
 export function ownerName(owner: string, people: readonly ConversationPerson[]): string {
   const account = owner.replace(/^user:/, '');
-  const person = people.find(row => sameUser(row.owner, account));
+  const person = people.find(row => sameUser(account, row.owner));
   return person?.displayName || person?.nickname || (account.startsWith('u.') ? `成员 · ${account.slice(-4)}` : account);
 }

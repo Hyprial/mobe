@@ -73,7 +73,7 @@ function Picker({ port, navigate }: { readonly port: GuiCapabilities; readonly n
 }
 
 function Direct({ port, targetUri }: { readonly port: GuiCapabilities; readonly targetUri: string }) {
-  const chat = useChatController({ capabilities: port, route: { page: 'chat', targetUri }, navigate: vi.fn() });
+  const chat = useChatController({ capabilities: port, route: { targetUri }, navigate: vi.fn() });
   const application = usePeerApplication({ capabilities: port, subject: chat.model.subject, people: PEOPLE });
   return <ChatView {...chat} application={application} />;
 }
