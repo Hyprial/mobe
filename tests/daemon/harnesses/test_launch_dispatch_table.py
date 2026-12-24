@@ -296,7 +296,7 @@ def test_no_proxy_never_refuses_a_terminal_start(
         python_delivery_gate=python_worker_delivery_gate,
         recorded_codex_versions=recorded_codex_versions)
 
-    process = launcher.start(HarnessLaunchSpec(harness, "agent"))
+    process = launcher.start(HarnessLaunchSpec(harness, "agent", False))
 
     received = (connector.call_args.args[2].environment.for_exec() if with_resolution
                 else connector.call_args.args[3])
