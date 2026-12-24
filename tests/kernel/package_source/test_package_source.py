@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -78,6 +79,7 @@ def serving(**behaviour):
         for thread in threading.enumerate():
             if thread.name == "mobe-package-source":
                 thread.join(10)
+                assert not thread.is_alive()
 
 
 @pytest.fixture(autouse=True)
@@ -92,6 +94,12 @@ def plain_environment(monkeypatch, tmp_path):
         catalog,
         "_uv_config_files",
         lambda environ: tuple(p for p in real(environ) if p.is_relative_to(tmp_path)),
+    )
+    folders = catalog._project_folders
+    monkeypatch.setattr(
+        catalog,
+        "_project_folders",
+        lambda directory: tuple(p for p in folders(directory) if p.is_relative_to(tmp_path)),
     )
 
 
@@ -164,6 +172,15 @@ def test_a_mirror_that_redirects_to_a_working_host_is_left_out(environ):
             assert reached.seen == []
 
 
+def test_a_download_that_lost_ends_soon_although_its_server_stays_silent(environ):
+    with serving(first_byte_delay=30) as (official, _), serving() as (mirror, _):
+        assert measure(environ, official, mirror, head_start=0.1, limit=1.0).source == mirror
+        ends = time.monotonic() + 3
+        while any(item.name == "mobe-package-source" for item in threading.enumerate()):
+            assert time.monotonic() < ends
+            time.sleep(0.02)
+
+
 def test_the_time_limit_holds_when_nothing_delivers(environ):
     with serving(first_byte_delay=3) as (official, _), serving(first_byte_delay=3) as (mirror, _):
         found = measure(environ, official, mirror, limit=0.6)
@@ -193,6 +210,28 @@ def test_a_uv_configuration_file_is_left_alone(environ, tmp_path, variable):
     (root / "uv").mkdir(parents=True)
     (root / "uv" / "uv.toml").write_text("not even toml [", encoding="utf-8")
     assert catalog.why_not_to_choose(child) == "set by the user"
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "kept"),
+    [
+        ("uv.toml", "", True),
+        ("pyproject.toml", "[tool.uv]\noffline = false\n", True),
+        ("pyproject.toml", "[[tool.uv.index]]\nurl = 'https://example.invalid'\n", True),
+        ("pyproject.toml", "not even toml [", True),
+        ("pyproject.toml", "[project]\nname = 'x'\n", False),
+        ("pyproject.toml", "tool = 1\n", False),
+    ],
+)
+@pytest.mark.parametrize("below", [".", "a/b"])
+def test_the_settings_of_the_project_uv_runs_in_are_left_alone(environ, tmp_path, name, text, kept, below):
+    directory = tmp_path / "project" / below
+    directory.mkdir(parents=True)
+    assert subject.why_not_to_choose(environ, directory) is None
+    (tmp_path / "project" / name).write_text(text, encoding="utf-8")
+    assert subject.why_not_to_choose(environ, directory) == ("set by the user" if kept else None)
+    assert subject.why_not_to_choose(environ) is None
+    assert subject.why_not_to_choose({**environ, "UV_NO_CONFIG": "1"}, directory) is None
 
 
 def test_isolation_of_either_environment_stops_the_measurement(environ, monkeypatch):

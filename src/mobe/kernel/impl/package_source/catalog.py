@@ -8,6 +8,7 @@ published terms were read: the terms and the sources left out are recorded in
 from __future__ import annotations
 
 import os
+import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -103,13 +104,42 @@ def _exists(path: Path) -> bool:
     return True
 
 
-def why_not_to_choose(environ: Mapping[str, str]) -> str | None:
-    """The reason to leave uv's own source alone, or ``None`` to choose one."""
+def _project_folders(directory: Path) -> tuple[Path, ...]:
+    return (directory, *directory.parents)
+
+
+def _project_configures_uv(directory: Path) -> bool:
+    """Whether uv finds settings in ``directory`` or above it, as it does even with ``--no-project``."""
+
+    for folder in _project_folders(directory):
+        if _exists(folder / "uv.toml"):
+            return True
+        try:
+            tool = tomllib.loads((folder / "pyproject.toml").read_text(encoding="utf-8")).get("tool")
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except (OSError, ValueError):
+            return True
+        if isinstance(tool, dict) and "uv" in tool:
+            return True
+    return False
+
+
+def why_not_to_choose(environ: Mapping[str, str], directory: Path | None = None) -> str | None:
+    """The reason to leave uv's own source alone, or ``None`` to choose one.
+
+    ``directory`` is the absolute path a ``uv run`` child starts in. Leave it out
+    for ``uv tool``, which does not read the settings of a project.
+    """
 
     if NETWORK_ISOLATED_NAME in environ or NETWORK_ISOLATED_NAME in os.environ:
         return "network isolated"
     if any(environ.get(name) for name in USER_INDEX_NAMES):
         return "set by the user"
-    if environ.get("UV_NO_CONFIG", "").lower() not in _TRUE and any(map(_exists, _uv_config_files(environ))):
+    if environ.get("UV_NO_CONFIG", "").lower() in _TRUE:
+        return None
+    if any(map(_exists, _uv_config_files(environ))):
+        return "set by the user"
+    if directory is not None and _project_configures_uv(directory):
         return "set by the user"
     return None
