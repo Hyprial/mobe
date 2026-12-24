@@ -71,7 +71,7 @@
 
 登录属于 Host 和 Provider，但今天还有一些在 Agent 目录里：没有绑定模型的成员和 agy 的 `secrets/native/<harness>`，Codex 的 `state/credential-backups`，密钥库里的 Claude setup token。绑定 Magpie 模型的成员启动时不用这些，但可能留有旧文件。
 
-文件由 adapter 标为「留下」。Claude setup token 是密钥库里的一条，由 Claude adapter 报出条目名，Cell 导出密钥库时去掉这一条和它的授权。teleport 不知道有这回事。Provider 设计第 6、20 条已定删除这些登录，还没做，由 #2712 跟踪。**#2712 完成后，adapter 里的这段一起删。** 两件事要先在那里定：agy 今天不能绑定模型；旧文件按原设计由用户自己删，daemon 不动，所以在它们清掉之前仍要认得出来。
+文件由 adapter 标为「留下」。Claude setup token 是密钥库里的一条，由 Claude adapter 报出条目名，Cell 导出密钥库时去掉这一条和它的授权。teleport 不知道有这回事。[Provider 设计的修订](provider-magpie-2026-11-27.md#own-sign-in)定了：没指定模型的成员由程序自己登录，文件仍在 Agent 目录里，所以**「留下」登录文件这段要一直保留**。#2712 完成后只删 Claude setup token 这一条的处理，但旧条目清掉之前仍要认得出来。
 
 Provider 设计第 22 条写「teleport 只迁移状态、会话与绑定的模型 ID，不预检目标机的 Magpie」。本设计取代它的两点：Agent 自己的密钥（不是模型 Key）随迁；目标缺模型时提示，但仍不拒绝。
 
