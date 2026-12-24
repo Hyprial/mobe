@@ -8,6 +8,7 @@ import pytest
 
 from mobe.core.edge.adapters.harness.codex.launch import build_codex_launch_inputs
 from mobe.core.edge.adapters.harness.codex.launch import inputs as launch_inputs_module
+from mobe.core.edge.adapters.harness.codex.launch import validation as launch_validation_module
 from mobe.core.edge.adapters.harness.codex.native_env import (
     CodexAgentHomeError,
     _validate_codex_native_load,
@@ -275,6 +276,11 @@ def test_only_the_named_tools_may_run_without_a_question(tmp_path: Path, tools: 
             model_provider="openai",
             expected_session_flags=expected,
         )
+
+
+def test_the_launch_and_its_check_name_the_same_tools() -> None:
+    given = launch_inputs_module.MOBE_MESSAGE_TOOLS
+    assert len(given) == 10 and frozenset(given) == launch_validation_module._CODEX_APPROVED_MCP_TOOLS
 
 
 def test_mobe_value_mismatch_is_refused(tmp_path: Path) -> None:
