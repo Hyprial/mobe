@@ -29,7 +29,7 @@
 #   checks it after starting, so a request that starts late is cancelled too.
 # - No wait is unbounded because a cancel failed. A waiting operation looks at the
 #   stop flag every _WAIT_SLICE_SECONDS; once stopped or timed out it cancels
-#   again and waits at most _SETTLE_SECONDS.
+#   again and waits at most _CANCEL_WAIT_SECONDS.
 # - An operation whose end is not proven is kept alive in _ABANDONED with its
 #   event, its buffer and the pipe handle, since the system may still write to
 #   them; the stream takes no further operation. The handle is not closed: the
@@ -43,9 +43,9 @@
 #   KeyboardInterrupt around the start or in the waits of the clean-up therefore
 #   does not release memory the system may still use. If it lands before the system took
 #   the request, the event is never signalled: the clean-up then waits
-#   _SETTLE_SECONDS and keeps the operation, because the cases look the same here.
+#   _CANCEL_WAIT_SECONDS and keeps the operation, because the cases look the same here.
 # - close() leaves the handle to the last operation that returns if that takes
-#   longer than _SETTLE_SECONDS. A failed CloseHandle is logged, not raised: it
+#   longer than _CANCEL_WAIT_SECONDS. A failed CloseHandle is logged, not raised: it
 #   must not hide a result or the reason of a refusal.
 """Windows foreign named-pipe connector and overlapped stream behind a seam."""
 
@@ -93,7 +93,7 @@ _ERROR_OPERATION_ABORTED = 995
 _ERROR_IO_INCOMPLETE = 996
 _BROKEN_PIPE_WINERRORS = frozenset({109, 232, 233})
 _PIPE_BUSY_RETRY_SECONDS = 0.01
-_SETTLE_SECONDS = 5.0
+_CANCEL_WAIT_SECONDS = 5.0
 _WAIT_SLICE_SECONDS = 0.25
 
 _LOG = logging.getLogger(__name__)
@@ -336,7 +336,7 @@ class ForeignPipeStream:
     def _settle(self, handle: Any, operation: Any) -> bool:
         self._cancel(handle)
         try:
-            return self._api.wait_overlapped(operation, _SETTLE_SECONDS)
+            return self._api.wait_overlapped(operation, _CANCEL_WAIT_SECONDS)
         except (Win32CallError, OSError) as error:
             _LOG.warning("cannot wait for cancelled named pipe I/O: %s", error)
             return False
@@ -391,7 +391,7 @@ class ForeignPipeStream:
                         errno.EIO, f"named pipe {verb} did not end after cancellation"
                     )
             try:
-                count = self._api.finish_overlapped(handle, operation, _SETTLE_SECONDS)
+                count = self._api.finish_overlapped(handle, operation, _CANCEL_WAIT_SECONDS)
                 pending = False
                 return count
             except Win32CallError as error:
@@ -505,7 +505,7 @@ class ForeignPipeStream:
             self._closing = True
         self._stop_io()
         with self._cond:
-            if not self._cond.wait_for(lambda: self._users == 0, _SETTLE_SECONDS):
+            if not self._cond.wait_for(lambda: self._users == 0, _CANCEL_WAIT_SECONDS):
                 self._close_deferred = True
                 _LOG.warning("named pipe close is left to an operation that has not ended")
                 return
