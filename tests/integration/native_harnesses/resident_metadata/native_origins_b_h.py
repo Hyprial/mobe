@@ -422,6 +422,7 @@ NATIVE_ORIGINS_PART = {
     "core/app/terminals/carrier/__init__.py": ("resident", ("new-module: private member carrier relay (ce78649a3a)",)),
     "core/app/terminals/members.py": ("resident", ("new-module: member terminal recovery and attach resolution (ce78649a3a)",)),
     "core/app/lifecycle/program_check.py": ("resident", ("new-module: missing harness program check",)),
+    "core/app/lifecycle/recovery/__init__.py": ("resident", ("new-module: errors of the lifecycle recovery thread (#2905)",)),
     "core/edge/api/mcp/channel/member.py": ("resident", ("new-module: MCP member report client (ce78649a3a)",)),
     "core/edge/api/request_catalog/agent/member/__init__.py": ("resident", ("new-module: member report request handlers (ce78649a3a)",)),
     "core/edge/api/request_catalog/agent/tui/__init__.py": ("resident", ("new-module: local operator attach request (ce78649a3a)",)),

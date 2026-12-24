@@ -21,6 +21,7 @@ from mobe.kernel import PortAdmission, LifecycleTarget
 from .observation import LifecycleObservationOwner
 from .observation.actor_reader import ActorLifecycleObservationReader
 from .observation.operations import capture_operation
+from .recovery import UNPLANNABLE_ERRORS, RecoveryFaults, fault_name, undecodable_request
 from mobe.kernel import (
     LIFECYCLE_OPERATION_DEADLINE_SECONDS, LIFECYCLE_WAIT_MARGIN_SECONDS,
 )
@@ -56,31 +57,6 @@ LIFECYCLE_WAIT_STORE_RECHECK_SECONDS = 1.0
 
 # Resource scheduling key namespace; these keys are not canonical Agent URIs.
 _AGENT_RESOURCE_NAMESPACE = "agent"
-
-_UNPLANNABLE_ERRORS = (LookupError, TypeError, ValueError, AttributeError, OverflowError, RecursionError)
-_UNDECODABLE_REQUEST = "Could not decode to UTF-8 column 'request_json'"
-_RECOVER_PASS_SECONDS = 0.2
-_RECOVER_FAULT_MAX_WAIT_SECONDS = 5.0
-_RECOVER_FAULT_REPEAT_LOG_SECONDS = 300.0
-
-
-def _fault_name(error: BaseException) -> str:
-    """The type of an error, and SQLite's own name for it; never its text, which can quote a saved row."""
-
-    code = getattr(error, "sqlite_errorname", None) if isinstance(error, sqlite3.Error) else None
-    return f"{type(error).__name__} {code}" if isinstance(code, str) else type(error).__name__
-
-
-def _undecodable_request(error: Exception) -> bool:
-    """Whether the saved request is not UTF-8.
-
-    SQLite reports it while it fetches the row, with the class of a locked
-    database, so only the message tells them apart. It names the column:
-    the same error in another column is a database error like any other.
-    """
-
-    return (type(error) is sqlite3.OperationalError and bool(error.args)
-            and str(error.args[0]).startswith(_UNDECODABLE_REQUEST))
 
 
 class LifecycleReservationOutcomeUnknown(TimeoutError):
@@ -789,9 +765,9 @@ class LifecycleCoordinator:
             except _ReservationRowMissing:
                 continue
             except LegacyLifecycleOperationError as error:
-                unreadable = _fault_name(error.__cause__ or error)
+                unreadable = fault_name(error.__cause__ or error)
             except (OSError, sqlite3.OperationalError) as error:
-                if not _undecodable_request(error):
+                if not undecodable_request(error):
                     raise
                 unreadable = "not UTF-8"
             except Exception as error:
@@ -800,8 +776,8 @@ class LifecycleCoordinator:
             else:
                 try:
                     _plan(reservation.operation)
-                except _UNPLANNABLE_ERRORS as error:
-                    unreadable = _fault_name(error)
+                except UNPLANNABLE_ERRORS as error:
+                    unreadable = fault_name(error)
                 else:
                     reservations.append(reservation)
                     continue
@@ -982,9 +958,7 @@ class LifecycleCoordinator:
         occurrence is logged, and the same error again only once per interval.
         """
 
-        faults = 0
-        logged: str | None = None
-        logged_at = 0.0
+        faults = RecoveryFaults()
         while not self._closed:
             fault: BaseException | None = None
             try:
@@ -998,24 +972,18 @@ class LifecycleCoordinator:
                     self._deliver(Recovered(reservations[:available]))
             except (OSError, sqlite3.OperationalError) as error:
                 with self._condition:
-                    self._last_error = f"recover: {_fault_name(error)}"
+                    self._last_error = f"recover: {fault_name(error)}"
                     self._errors += 1
             except BaseException as error:
                 fault = error
-            wait = _RECOVER_PASS_SECONDS
-            if fault is None:
-                faults = 0
-            else:
-                faults += 1
-                wait = min(wait * 2 ** min(faults, 10), _RECOVER_FAULT_MAX_WAIT_SECONDS)
-                detail = f"recover: {_fault_name(fault)}"
+            wait = faults.wait_after(fault)
+            if fault is not None:
+                detail = f"recover: {fault_name(fault)}"
                 with self._condition:
                     self._last_error = detail
                     self._errors += 1
-                now = time.monotonic()
-                if detail != logged or now - logged_at >= _RECOVER_FAULT_REPEAT_LOG_SECONDS:
-                    logged, logged_at = detail, now
-                    self._effects_engine._emit("thread_error", detail=detail, consecutiveFaults=faults)
+                if faults.due_in_log(detail):
+                    self._effects_engine._emit("thread_error", detail=detail, consecutiveFaults=faults.count)
             for _ in range(round(wait / 0.02)):
                 if self._closed:
                     return
