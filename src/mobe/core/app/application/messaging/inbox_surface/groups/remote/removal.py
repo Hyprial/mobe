@@ -1,88 +1,153 @@
-"""Durable member-side join and removal facts for authenticated group projections."""
+"""What a device knows for certain about its own account's membership in another account's groups.
 
+Member side, one durable row per group:
+
+* The row holds the newest fact: when the account joined, left or was removed, and the entry id of a removal. A fact
+  older than the row is stale and refused, whether it comes in a snapshot or in a notice, so nothing moves backwards.
+* The row also pins the group authority's account, organization scope and device. A frame from any other source never
+  changes it, even for the same group id.
+* A device without a row cannot tell whose group it was. It acknowledges the notice and records nothing.
+* A notice dated more than a minute ahead is refused, because it would block later facts.
+* Reads take no write lock. Only a new fact opens a write transaction.
+
+Authority side: ``Notices`` repeats a notice until the device confirms it. There is no final attempt, because a device
+may return days later. The cost is bounded instead: each notice waits 20, 40 and then 60 seconds, and one sharing round
+sends at most one repeat, so any number of unreachable devices delays the other members by one query at most.
+"""
+
+from contextlib import closing
+from dataclasses import dataclass
 import sqlite3
+import time
 
 from mobe.core.domain.messaging.interface import RecordUnavailable
 from mobe.kernel import canonical_user_uri
 
+from ..requests import EVENT_MEMBER_REMOVED
 from . import seats
 from .authority import _store
-from ..requests import EVENT_MEMBER_REMOVED
+
+FUTURE_MS = 60_000
 
 
-def _failed(error):
-    raise RecordUnavailable("group-removal-store") from error
+def _source(route):
+    return canonical_user_uri(route.peer["owner"]), seats.scope(route), route.peer["deviceId"]
+
+
+def _row(app, cid):
+    path = app.state_dir / "group-admission.sqlite3"
+    if not path.exists():
+        return None
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True, timeout=2)) as db:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='own_membership'").fetchone() is None:
+                return None
+            row = db.execute("SELECT authority,scope,device,stamp,entry FROM own_membership WHERE cid=?", (cid,)).fetchone()
+    except sqlite3.Error as error:
+        raise RecordUnavailable("group-membership-store") from error
+    return None if row is None else (row[:3], row[3:])
+
+
+def _write(app, cid, source, fact):
+    try:
+        with _store(app) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS own_membership (
+                cid TEXT PRIMARY KEY, authority TEXT NOT NULL, scope TEXT NOT NULL, device TEXT NOT NULL,
+                stamp INTEGER NOT NULL, entry TEXT
+            )""")
+            db.execute("INSERT OR REPLACE INTO own_membership VALUES (?,?,?,?,?,?)", (cid, *source, *fact))
+    except sqlite3.Error as error:
+        raise RecordUnavailable("group-membership-store") from error
+
+
+def _fact(app, read):
+    owner = canonical_user_uri(app.owner)
+    entry_id = dict(read.state.join_ids).get(owner) or dict(read.state.departures).get(owner)
+    entry = next((row for row in read.entries if row.entry_id == entry_id), None)
+    if entry is None:
+        return None
+    return entry.created_at_ms, entry.entry_id if entry.system.event == EVENT_MEMBER_REMOVED else None
 
 
 def accept_snapshot(app, route, cid, read):
+    """Whether this snapshot is as new as the recorded fact and from the same authority; records a newer fact."""
     if getattr(app, "state_dir", None) is None:
         return True
-    owner = canonical_user_uri(app.owner)
-    member = read.state.member(owner)
-    authority = canonical_user_uri(route.peer["owner"])
-    scope = seats.scope(route)
-    try:
-        with _store(app) as db:
-            row = db.execute("SELECT * FROM group_views WHERE cid=?", (cid,)).fetchone()
-            if member is None:
-                if row is None or (row["authority"], row["scope"]) != (authority, scope):
-                    return True
-                entry_id = dict(read.state.departures).get(owner)
-                entry = next((item for item in read.entries if item.entry_id == entry_id
-                              and item.system and item.system.event == EVENT_MEMBER_REMOVED), None)
-                if entry is None or entry.created_at_ms <= row["joined"]:
-                    return True
-                if (row["entry"], row["removed_at"]) == (entry.entry_id, entry.created_at_ms):
-                    return True
-                db.execute("UPDATE group_views SET entry=?, removed_at=? WHERE cid=?",
-                           (entry.entry_id, entry.created_at_ms, cid))
-                return True
-            if row and row["removed_at"] is not None and member.joined_at_ms <= row["removed_at"]:
-                return False
-            values = authority, scope, member.joined_at_ms
-            if row and (row["authority"], row["scope"], row["joined"]) == values and row["removed_at"] is None:
-                return True
-            db.execute("""INSERT INTO group_views (cid,authority,scope,joined,entry,removed_at)
-                VALUES (?,?,?,?,NULL,NULL) ON CONFLICT(cid) DO UPDATE SET
-                authority=excluded.authority, scope=excluded.scope, joined=excluded.joined,
-                entry=NULL, removed_at=NULL""", (cid, *values))
-        return True
-    except sqlite3.Error as error:
-        _failed(error)
+    fact, known, source = _fact(app, read), _row(app, cid), _source(route)
+    if known is not None and (known[0] != source or fact is None or (fact != known[1] and fact[0] <= known[1][0])):
+        return False
+    if fact is not None and (known is None or fact != known[1]):
+        _write(app, cid, source, fact)
+    return True
 
 
 def accept_removed(app, route, cid, data):
-    if getattr(app, "state_dir", None) is None:
-        return False
-    if (not isinstance(data, dict) or set(data) != {"entryId", "createdAtMs"}
+    """True for a new removal, None when there is nothing to record, False when the notice is refused."""
+    if (getattr(app, "state_dir", None) is None or not isinstance(data, dict)
+            or set(data) != {"entryId", "createdAtMs"}
             or not isinstance(data["entryId"], str) or not data["entryId"]
-            or type(data["createdAtMs"]) is not int or data["createdAtMs"] < 0
+            or type(data["createdAtMs"]) is not int
+            or not 0 <= data["createdAtMs"] <= time.time_ns() // 1_000_000 + FUTURE_MS
             or route.peer["deviceId"] != route.view["authorityDeviceId"]
             or not seats.owns(app, route, route.peer["owner"])):
         return False
-    authority, scope = canonical_user_uri(route.peer["owner"]), seats.scope(route)
-    try:
-        with _store(app) as db:
-            row = db.execute("SELECT * FROM group_views WHERE cid=?", (cid,)).fetchone()
-            if row is None or (row["authority"], row["scope"]) != (authority, scope):
-                return False
-            if (row["entry"], row["removed_at"]) == (data["entryId"], data["createdAtMs"]):
-                return None
-            if data["createdAtMs"] <= row["joined"]:
-                return False
-            db.execute("UPDATE group_views SET entry=?, removed_at=? WHERE cid=?",
-                       (data["entryId"], data["createdAtMs"], cid))
-        return True
-    except sqlite3.Error as error:
-        _failed(error)
+    fact, known, source = (data["createdAtMs"], data["entryId"]), _row(app, cid), _source(route)
+    if known is None:
+        return None
+    if known[0] != source:
+        return False
+    if fact == known[1]:
+        return None
+    if fact[0] <= known[1][0]:
+        return False
+    _write(app, cid, source, fact)
+    return True
 
 
 def is_removed(app, cid):
-    if getattr(app, "state_dir", None) is None:
-        return False
-    try:
-        with _store(app) as db:
-            row = db.execute("SELECT removed_at FROM group_views WHERE cid=?", (cid,)).fetchone()
-        return row is not None and row["removed_at"] is not None
-    except sqlite3.Error as error:
-        _failed(error)
+    known = None if getattr(app, "state_dir", None) is None else _row(app, cid)
+    return known is not None and known[1][1] is not None
+
+
+@dataclass
+class _Notice:
+    entry: str
+    due: float
+    delay: int = 20
+    confirmed: bool = False
+
+
+class Notices:
+    def __init__(self):
+        self.rows = {}
+        self.turn = None
+
+    def start_round(self):
+        """Give the longest waiting repeat this round's only turn."""
+        now = time.monotonic()
+        due = [key for key, row in self.rows.items() if not row.confirmed and row.due <= now]
+        self.turn = min(due, key=lambda key: self.rows[key].due, default=None)
+        if self.turn is not None:
+            row = self.rows[self.turn]
+            row.due, row.delay = now + row.delay, min(row.delay * 2, 60)
+
+    def wanted(self, key, entry, *, shared):
+        """Whether to send now: at once for a group shared until this round, otherwise only on its turn."""
+        row = self.rows.get(key)
+        if row is None or row.entry != entry:
+            now = time.monotonic()
+            self.rows[key] = _Notice(entry, now + 20, 40) if shared else _Notice(entry, now)
+            return shared
+        return key == self.turn and not row.confirmed
+
+    def confirmed(self, key):
+        return key in self.rows and self.rows[key].confirmed
+
+    def confirm(self, key):
+        self.rows[key].confirmed = True
+
+    def forget(self, key):
+        self.rows.pop(key, None)
+
+    def keep(self, active):
+        self.rows = {key: row for key, row in self.rows.items() if key[1] in active}

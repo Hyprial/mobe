@@ -145,6 +145,8 @@ def _snapshot(app, route, cid, lines):
 
 class GroupExchange:
     def __init__(self, direct, local):
+        from .removal import Notices
+
         self.app = direct.app
         self.local = local
         self.channel = GroupChannel(direct, self.receive)
@@ -153,7 +155,8 @@ class GroupExchange:
         self.lock = threading.RLock()
         self.views = {}
         self.sent = {}
-        self.removed = {}
+        self.facts = threading.Lock()
+        self.notices = Notices()
         self.worker = threading.Thread(target=self._run, name="mobe-group-share", daemon=True)
 
     def close(self):
@@ -209,6 +212,7 @@ class GroupExchange:
         if not groups:
             return
         active = set()
+        self.notices.start_round()
         for route in seats.routes_for(self.app):
             if self.stop.is_set():
                 return
@@ -228,36 +232,30 @@ class GroupExchange:
                 except FAILURES as error:
                     self._delayed(type(error).__name__)
         self.sent = {key: data for key, data in self.sent.items() if key[1] in active}
+        self.notices.keep(active)
 
     def _sync_group(self, route, pin, cid, read):
         key = (cid, pin)
         data = _project(read, route)
         if not data:
             entry = _removal(read, route)
-            if entry is not None:
-                previous = self.removed.get(key)
-                if previous is not None and previous[0] != entry.entry_id:
-                    previous = None
-                now = time.monotonic()
-                if previous is not None and previous[3]:
+            if entry is None:
+                self.notices.forget(key)
+            elif self.notices.wanted(key, entry.entry_id, shared=key in self.sent):
+                payload = {"entryId": entry.entry_id, "createdAtMs": entry.created_at_ms}
+                if self.channel.send(route, cid, "removed", payload):
+                    self.notices.confirm(key)
+                    self.sent.pop(key, None)
                     return
-                if previous is None or now - previous[1] >= previous[2]:
-                    delay = 20 if previous is None else min(previous[2] * 2, 60)
-                    self.removed[key] = entry.entry_id, now, delay, False
-                    payload = {"entryId": entry.entry_id, "createdAtMs": entry.created_at_ms}
-                    if self.channel.send(route, cid, "removed", payload):
-                        self.removed[key] = entry.entry_id, now, delay, True
-                        self.sent.pop(key, None)
-                        return
-            else:
-                self.removed.pop(key, None)
+            elif self.notices.confirmed(key):
+                return
             if key in self.sent and not read.pending:
                 if self.channel.send(route, cid, "withdraw", []):
                     del self.sent[key]
                 else:
                     self._delayed("WithdrawUnconfirmed")
             return
-        self.removed.pop(key, None)
+        self.notices.forget(key)
         signature = hashlib.sha256("".join(data).encode()).digest()
         previous, stamp = self.sent.get(key, (None, 0))
         if previous == signature and time.monotonic() - stamp < 20:
@@ -295,17 +293,16 @@ class GroupExchange:
         if action == "removed":
             if cid in self.local().groups():
                 return False
-            with self.lock:
+            with self.facts:
                 accepted = removal.accept_removed(self.app, route, cid, data)
-                if accepted is False:
-                    return False
-                self.views.pop(cid, None)
-            if accepted is None:
-                return True
-            notify_history(self.app, cid, reset=True, membership=True)
-            if (hub := getattr(self.app, "_subscriptions", None)) is not None:
-                hub.groups_changed()
-            return True
+                if accepted:
+                    with self.lock:
+                        self.views.pop(cid, None)
+            if accepted:
+                notify_history(self.app, cid, reset=True, membership=True)
+                if (hub := getattr(self.app, "_subscriptions", None)) is not None:
+                    hub.groups_changed()
+            return accepted is not False
         if action == "withdraw":
             with self.lock:
                 old = self.views.get(cid)
@@ -319,14 +316,18 @@ class GroupExchange:
         read = _snapshot(self.app, route, cid, data)
         if read is None:
             return False
-        with self.lock:
-            old = self.views.get(cid)
-            if self.stop.is_set() or (old and (seats.binding(old[1]) != seats.binding(route)
-                                              or old[2].entries[-1].order > read.entries[-1].order)):
+        with self.facts:
+            with self.lock:
+                old = self.views.get(cid)
+            if old and (seats.binding(old[1]) != seats.binding(route)
+                        or old[2].entries[-1].order > read.entries[-1].order):
                 return False
             if not removal.accept_snapshot(self.app, route, cid, read):
                 return False
-            self.views[cid] = time.monotonic(), route, read
+            with self.lock:
+                if self.stop.is_set():
+                    return False
+                self.views[cid] = time.monotonic(), route, read
         if old is None or old[2] != read:
             notify_history(self.app, cid, reset=True, membership=True)
         known = set() if old is None else {row.entry_id for row in old[2].entries}

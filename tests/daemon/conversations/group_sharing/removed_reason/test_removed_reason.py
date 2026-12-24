@@ -1,7 +1,9 @@
 """Removed members keep a durable, authenticated reason without changing other departures."""
 
+from contextlib import closing
 from dataclasses import replace
 import json
+import sqlite3
 from types import SimpleNamespace
 
 from jsonschema import Draft202012Validator
@@ -9,20 +11,14 @@ import pytest
 
 from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from mobe.core.app.application.messaging.inbox_surface.groups import requests
-from mobe.core.app.application.messaging.inbox_surface.groups.history import group_history
+from mobe.core.app.application.messaging.inbox_surface.groups.history import group_history, group_read_state
 from mobe.core.app.application.messaging.inbox_surface.groups.messages import reply_in_group, send_to_group
-from mobe.core.app.application.messaging.inbox_surface.groups.remote import exchange
+from mobe.core.app.application.messaging.inbox_surface.groups.remote import exchange, removal
 from mobe.core.app.application.messaging.subscription import _SubscriptionMixin
 from mobe.core.app.composition.conversations import OwnerHomePlacement
 from mobe.core.domain.messaging.conversations.groups import EVENT_MEMBER_LEFT, SystemEvent
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
-from mobe.core.edge.api.request_catalog.conversations import CONVERSATIONS_HISTORY_SPEC
-from mobe.core.edge.api.request_catalog.conversations.groups import (
-    CONVERSATIONS_GET_SPEC,
-    CONVERSATIONS_POST_SPEC,
-)
-from mobe.core.edge.api.request_catalog.message.consumer.specs import REPLY_SPEC
-from mobe.core.edge.api.request_catalog.message.send.specs import MESSAGE_SEND_SPEC
+from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError
 from tests.daemon.conversations.group_messages.group_message_support import send
 from tests.daemon.conversations.group_sharing.test_group_peer import _pair
@@ -171,7 +167,7 @@ def test_online_remove_returns_reason_and_notifies(pair):
             frame = groups.next_frame(within(5))
             assert frame is not None and frame["result"]["type"] == "groups"
             notice = history.next_frame(within(2))
-            assert notice is None or notice["result"]["type"] in {"reset", "history"}
+            assert notice is not None and notice["result"]["type"] in {"reset", "history"}
 
     for call in (
         lambda: _history(pair),
@@ -282,7 +278,8 @@ def test_removed_requires_authority_and_a_known_snapshot(pair):
     assert pair.receiver.receive(wrong_owner, pair.cid, "removed", data) is False
     assert pair.receiver.receive(wrong_device, pair.cid, "removed", data) is False
     assert pair.receiver.receive(other_org, pair.cid, "removed", data) is False
-    assert pair.receiver.receive(pair.route, unknown, "removed", data) is False
+    assert pair.receiver.receive(pair.route, unknown, "removed", data) is True
+    _assert_error(_refused(lambda: _history(pair, unknown)), unknown, code="CONVERSATION_NOT_FOUND", reason=None)
     pair.source.sync()
     assert pair.receiver.receive(pair.route, pair.cid, "removed", data) is True
 
@@ -350,12 +347,145 @@ def test_removed_backoff_does_not_delay_withdraw_retry(pair, monkeypatch):
     assert actions == [(0, "removed"), (0, "withdraw"), (1, "withdraw")]
 
 
-@pytest.mark.parametrize(
-    "spec",
-    (CONVERSATIONS_HISTORY_SPEC, CONVERSATIONS_GET_SPEC, CONVERSATIONS_POST_SPEC, MESSAGE_SEND_SPEC, REPLY_SPEC),
-)
-def test_not_member_contract_accepts_only_removed_reason(spec):
-    error = next(item for item in spec.errors if item.code == "CONVERSATION_NOT_MEMBER")
+def _forget_view(pair):
+    with pair.receiver.lock:
+        pair.receiver.views.pop(pair.cid, None)
+
+
+def _lines(pair):
+    return [row.to_line() for row in pair.receiver.current()[pair.cid][2].entries]
+
+
+def _rejoin(pair):
+    pair.boot.advance()
+    pair.boot.call(ADD, conversationId=pair.cid, member="org/support/" + GUEST, idempotencyKey="rejoin")
+    pair.source.sync()
+
+
+@pytest.mark.parametrize("agent", [False, True], ids=["account", "agent-stays"])
+def test_stale_frames_after_a_rejoin_change_nothing_without_a_view(pair, agent):
+    _join(pair, agent=agent)
+    before = _lines(pair)
+    removed = _remove(pair)
+    between = _lines(pair) if agent else None
+    notice = _removed_payload(pair, removed["entryId"])
+    _rejoin(pair)
+    _forget_view(pair)
+    for lines in filter(None, (before, between)):
+        assert pair.receiver.receive(pair.route, pair.cid, "snapshot", lines) is False
+        assert pair.receiver.receive(pair.route, pair.cid, "removed", notice) is False
+        _assert_error(_refused(lambda: _history(pair)), pair.cid, code="CONVERSATION_NOT_FOUND", reason=None)
+    pair.source.sent.clear()
+    pair.source.sync()
+    assert _history(pair)["ok"] is True
+
+
+def test_leaving_after_a_missed_rejoin_is_not_a_removal(pair, monkeypatch):
+    _join(pair, agent=True)
+    _remove(pair)
+    _assert_error(_refused(lambda: _history(pair)), pair.cid)
+    query = pair.bus.query
+    monkeypatch.setattr(pair.bus, "query", lambda *args, **kwargs: [])
+    _rejoin(pair)
+    _leave(pair)
+    monkeypatch.setattr(pair.bus, "query", query)
+    pair.source.sync()
+    _forget_view(pair)
+    _assert_error(_refused(lambda: _history(pair)), pair.cid, code="CONVERSATION_NOT_FOUND", reason=None)
+
+
+@pytest.mark.parametrize("known", ["authority", "scope", "device"])
+@pytest.mark.parametrize("marked", [True, False], ids=["removed", "member"])
+def test_another_source_cannot_change_the_recorded_fact(pair, monkeypatch, known, marked):
+    _join(pair)
+    lines = _lines(pair)
+    if marked:
+        _remove(pair)
+        _assert_error(_refused(lambda: _history(pair)), pair.cid)
+    _forget_view(pair)
+    source = dict(zip(("authority", "scope", "device"), removal._source(pair.route), strict=True))
+    other = tuple({**source, known: "other"}.values())
+    before = removal._row(pair.guest, pair.cid)
+    monkeypatch.setattr(removal, "_source", lambda route: other)
+    monkeypatch.setattr(removal, "_fact", lambda app, read: (before[1][0] + 5, None))
+    assert pair.receiver.receive(pair.route, pair.cid, "snapshot", lines) is False
+    notice = {"entryId": "forged", "createdAtMs": before[1][0] + 5}
+    assert pair.receiver.receive(pair.route, pair.cid, "removed", notice) is False
+    assert removal._row(pair.guest, pair.cid) == before
+    assert pair.cid not in pair.receiver.current()
+
+
+def test_a_notice_from_the_future_is_refused(pair):
+    _join(pair)
+    now = exchange.time.time_ns() // 1_000_000
+    before = removal._row(pair.guest, pair.cid)
+    far = {"entryId": "far", "createdAtMs": max(now, before[1][0]) + 3_600_000}
+    assert pair.receiver.receive(pair.route, pair.cid, "removed", far) is False
+    assert _history(pair)["ok"] is True
+
+
+def test_unreachable_devices_cost_one_repeat_per_round(monkeypatch):
+    clock = [0]
+    monkeypatch.setattr(removal.time, "monotonic", lambda: clock[0])
+    notices = removal.Notices()
+    keys = [(f"group-{index}", "device") for index in range(100)]
+    sent = []
+    for clock[0] in range(0, 3000, 5):
+        notices.start_round()
+        sent.append([key for key in keys if notices.wanted(key, "entry", shared=False)])
+    assert max(map(len, sent)) == 1
+    assert {key for row in sent for key in row} == set(keys)
+    assert all(sum(key in row for row in sent) >= 5 for key in keys)
+
+
+def test_an_unknown_device_stops_the_repeats(pair, monkeypatch):
+    _join(pair)
+    monkeypatch.setattr(removal, "_row", lambda app, cid: None)
+    actions = []
+    send_wire = pair.source.channel.send
+    monkeypatch.setattr(pair.source.channel, "send",
+                        lambda route, cid, action, data, **kw: actions.append(action) or send_wire(route, cid, action, data, **kw))
+    clock = [exchange.time.monotonic()]
+    monkeypatch.setattr(exchange.time, "monotonic", lambda: clock[0])
+    _remove(pair)
+    for _ in range(20):
+        clock[0] += 60
+        pair.source.sync()
+    assert actions == ["removed"]
+
+
+def test_asking_about_an_unknown_group_takes_no_write_lock(pair):
+    _join(pair)
+    unknown = "g." + "y" * 26
+    database = pair.guest.state_dir / "group-admission.sqlite3"
+    with closing(sqlite3.connect(database, isolation_level=None)) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        _assert_error(_refused(lambda: _history(pair, unknown)), unknown, code="CONVERSATION_NOT_FOUND", reason=None)
+        pair.source.sent.clear()
+        pair.source.sync()
+        assert any(cid == pair.cid for cid, _ in pair.source.sent)
+    database.unlink()
+    _assert_error(_refused(lambda: _history(pair, unknown)), unknown, code="CONVERSATION_NOT_FOUND", reason=None)
+    assert not database.exists()
+
+
+def test_marking_a_removed_group_as_read_gives_a_declared_error(pair):
+    _join(pair)
+    _remove(pair)
+    refused = _refused(lambda: group_read_state(
+        pair.guest, "conversations.read.mark", {"conversationId": pair.cid, "throughMessageId": "m"}, "ipc"))
+    _assert_error(refused, pair.cid)
+
+
+def _member_errors():
+    for spec in METHOD_REGISTRY.specs:
+        for error in spec.errors:
+            if error.code == "CONVERSATION_NOT_MEMBER" and error.data_schema is not None:
+                yield pytest.param(error, id=spec.name)
+
+
+@pytest.mark.parametrize("error", _member_errors())
+def test_not_member_contract_accepts_only_removed_reason(error):
     validator = Draft202012Validator(error.data_schema)
     validator.validate({"conversationId": "g." + "a" * 26})
     validator.validate({"conversationId": "g." + "a" * 26, "reason": "removed"})

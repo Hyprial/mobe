@@ -41,10 +41,6 @@ def _store(app):
             request TEXT PRIMARY KEY, root TEXT NOT NULL, proof TEXT NOT NULL,
             issued INTEGER NOT NULL, profile TEXT NOT NULL, phase TEXT NOT NULL, decision INTEGER
         )""")
-        db.execute("""CREATE TABLE IF NOT EXISTS group_views (
-            cid TEXT PRIMARY KEY, authority TEXT NOT NULL, scope TEXT NOT NULL,
-            joined INTEGER NOT NULL, entry TEXT, removed_at INTEGER
-        )""")
         db.row_factory = sqlite3.Row
         yield db
         db.commit()
