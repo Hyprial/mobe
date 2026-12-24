@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -209,6 +210,45 @@ func TestOldPeerIsServedByTodaysReport(t *testing.T) {
 			t.Errorf("an old peer was asked %d times in five minutes", got)
 		}
 	})
+}
+
+func TestOnlyTheVersionMakesAPeerOld(t *testing.T) {
+	for name, test := range map[string]struct {
+		version int
+		code    string
+		asked   int
+	}{
+		"an old peer":               {2, "PEER_UPGRADE_REQUIRED", 1},
+		"a new peer that claims it": {3, "PEER_UPGRADE_REQUIRED", 7},
+		"a refusal":                 {3, "ROSTER_REFUSED", 7},
+		"another old error":         {2, "BAD_REQUEST", 7},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			n, a, b, c := trio(t)
+			var asked atomic.Int64
+			n.set(func() {
+				n.taps["c"] = func(conn net.Conn, _ *device) {
+					defer conn.Close()
+					line, _ := newTalk(t, conn).line()
+					var r frame
+					if json.Unmarshal([]byte(line), &r) != nil || r.V != 3 {
+						return
+					}
+					asked.Add(1)
+					_ = json.NewEncoder(conn).Encode(map[string]any{"v": test.version, "event": "error", "requestId": r.RequestID, "op": r.Op, "code": test.code})
+				}
+			})
+			n.put(b, active(a), active(b), active(c))
+			n.run(b)
+			time.Sleep(32 * time.Second)
+			if got := int(asked.Load()); got != test.asked {
+				t.Errorf("%s: asked %d times, want %d", name, got, test.asked)
+			}
+			if b.admits(c) {
+				t.Errorf("%s: recognized", name)
+			}
+		})
+	}
 }
 
 func TestFailedAttemptsAreRepeatedAndRecover(t *testing.T) {

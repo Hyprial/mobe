@@ -8,8 +8,9 @@
 //
 // The nonce is a local variable of one connection, so it serves one answer. Every value
 // of the proof is this device's own: the connecting side comes from the row it keeps, or
-// from the submitted row when that one wins by the merge rules; the connection key comes
-// from the transport. The row is read again after the answer, because the list may
+// from the submitted row when that one wins by the merge rules (a row of another device
+// changes nothing, because only the row of the claimed device is read); the connection key
+// comes from the transport. The row is read again after the answer, because the list may
 // have changed in between.
 //
 // recognizes is checked again before every page, so a device that is removed in the
@@ -84,7 +85,7 @@ func (x *Exchange) Serve(conn net.Conn, frame []byte, peer string, deadline time
 func (l list) claim(h hello) (signedroster.Row, bool) {
 	if h.Row != nil {
 		f, err := signedroster.Decode(h.Row.Raw)
-		if err == nil && f.Device == h.DeviceID && f.State == signedroster.StateActive {
+		if err == nil && f.State == signedroster.StateActive {
 			l.merge([]Row{*h.Row})
 		}
 	}
