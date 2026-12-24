@@ -72,7 +72,7 @@ async def choose_sdk_cache(
     loop = asyncio.get_running_loop()
     checks_end = loop.time() + OFFLINE_CHECK_SECONDS - 2 * _REAP_SECONDS
     for name, candidate in choices:
-        await _settled(group)
+        await settled(group)
         if loop.time() >= checks_end:
             break
         if await _starts_offline(
@@ -80,14 +80,14 @@ async def choose_sdk_cache(
         ):
             source, command = name, candidate
             break
-    await _settled(group)
+    await settled(group)
     if logger is not None:
         elapsed = round(time.monotonic() - began, 3)
         logger.info("worker.sdk_cache", source=source, elapsedSeconds=elapsed)
     return command
 
 
-async def _settled(group: OwnedProcessGroup) -> None:
+async def settled(group: OwnedProcessGroup) -> None:
     """Make sure that the next process can be started and owned by ``group``.
 
     The group owns one process at a time: a process started before the last one

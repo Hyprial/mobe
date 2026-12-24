@@ -498,6 +498,12 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   `mobe agent start pi --name worker --headless --cwd /absolute/path/to/git-working-tree -- --approve`。
 - `mobe agent start claude|pi|codex --headless --resume <session-id> --name ... --cwd ...` —— 恢复一个既有会话。
   不加 `--resume` 时，若同一 harness/name 已有 desired-state 行，会接续其已学 sessionRef（708）；
+  Claude headless 例外（#2542）：接续时 Claude 回答没有这个会话，且该 Agent 配置目录的 `projects/` 能读、里面确实
+  没有这个会话文件，才用新会话号新开；`agent list` 显示「没有找到之前的会话，已新开」（`restoreStatus: new-session`，
+  后台再重启后不再显示）。旧编号记在 `agents/<name>/state/replaced-claude-sessions.jsonl`；把会话文件放回后可先
+  `mobe agent stop <name>`，再 `--resume <旧编号>` 续上。
+  后台在新编号存下之前就退出时，下次恢复沿这份记录接回最后一个有会话文件的编号，不另开，也不显示上面那句。
+  显式 `--resume` 从不新开；用过 `--resume` 的编号在后台重启之前一直只报错不新开。
   要显式新会话请先 stop 掉旧规格再 start。id 取自 start/transfer 返回的 `sessionRef`,或 transcript 文件名
   (claude `~/.claude/projects/<编码cwd>/<id>.jsonl`)。要么续上那个会话,要么拒绝,⛔ 不会悄悄换新会话:
   找不到 transcript ⇒ `RESUME_SESSION_NOT_FOUND`(什么都不起);起了却没续上 ⇒ `STRICT_RESUME_FAILED`(worker 已停)。

@@ -365,7 +365,11 @@ def agent_status_row(*, with_activity: bool, include_user_agent: bool = False) -
             "additionalProperties": False,
         },
         "workerState": {"enum": ["blocked", "dormant"]},
-        "restoreStatus": {"type": "string", "minLength": 1},
+        "restoreStatus": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
+        },
         "blockReason": {"type": "string", "minLength": 1},
         "blockedAtMs": {"type": "integer"},
         "blockedAgeMs": {"type": "integer"},

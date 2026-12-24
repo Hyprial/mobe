@@ -250,7 +250,7 @@ export function createConnectedAccountPort(
   // relogin. It is never a credential and never survives a reload.
   let lastStatus: AccountSnapshot | null = null;
   let lastSeenLogin: string | undefined;
-  let awaitingBeginStatus = false;
+  let awaitingBeginStatus: 'unknown' | 'unavailable' | null = null;
   let loginConflict: { operationId: string; message: string } | null = null;
   // The one login receipt this port has not reconciled yet.  It is public data
   // (an operation id) and it is what stops a retry from opening a second login.
@@ -278,7 +278,8 @@ export function createConnectedAccountPort(
       return true;
     }
     const changedCatalog = error instanceof CatalogDriftError && error.diagnostics.status === 409;
-    const replacedSession = error.code === 'SESSION_REQUIRED' && error.diagnostics.status === 401;
+    const replacedSession = (error.code === 'SESSION_REQUIRED' && error.diagnostics.status === 401)
+      || (error.code === 'GUI_SESSION_CHANGED' && error.diagnostics.status === 409);
     if (!changedCatalog && !replacedSession) return false;
     viewRetired = true;
     onReconnect?.();
@@ -330,15 +331,23 @@ export function createConnectedAccountPort(
       const latest = [...receipt.operations].reverse().find((operation) => operation.kind === 'login');
       const failedBeforeVerification = awaitingBeginStatus && latest?.state === 'failed'
         && latest.operationId !== lastSeenLogin && projected.account.status === 'failed' && !unreconciledLoginId;
+      const prior = lastStatus?.account;
+      let failedStart = false;
+      if (failedBeforeVerification && awaitingBeginStatus === 'unavailable'
+        && (prior?.status === 'unauthenticated' || (prior?.status === 'failed' && prior.loginEnding === 'start-failed'))) {
+        const seen = new Set(lastStatus?.endedLogins?.map(row => row.operationId));
+        const fresh = projected.endedLogins?.filter(row => !seen.has(row.operationId));
+        failedStart = fresh?.length === 1 && fresh[0].operationId === latest.operationId;
+      }
       if (latest?.state !== 'failed' || latest.operationId !== loginConflict?.operationId
         || projected.account.status !== 'failed') loginConflict = null;
       const snapshot = loginConflict
         ? { ...projected, account: failed(loginConflict.message, false) }
         : failedBeforeVerification
-          ? { ...projected, account: failed('未能获取授权页，请检查网络或登录服务后重试。') }
+          ? { ...projected, account: failed('未能获取授权页，请检查网络或登录服务后重试。', true, failedStart ? 'start-failed' : undefined) }
           : projected;
       lastSeenLogin = latest?.operationId;
-      awaitingBeginStatus = false;
+      awaitingBeginStatus = null;
       lastStatus = snapshot;
       return snapshot;
     } catch (error) {
@@ -562,12 +571,12 @@ export function createConnectedAccountPort(
       if (error instanceof DOMException && error.name === 'AbortError') throw error;
       if (error instanceof ClientError) {
         if (!operationId && ipcTimeout(error) && error.dispatch === 'unknown') {
-          awaitingBeginStatus = true;
+          awaitingBeginStatus = 'unknown';
           loginStatusDue = true;
           return unknown(LOGIN_TIMEOUT);
         }
         if (!operationId && error.code === 'IDENTITY_SOURCE_UNAVAILABLE') {
-          awaitingBeginStatus = true;
+          awaitingBeginStatus = error.dispatch === 'dispatched' ? 'unavailable' : 'unknown';
           return unknown('尚未确认登录结果，请刷新账号状态。');
         }
         if (error.dispatch === 'unknown' || error.code === 'SUBMIT_OUTCOME_UNKNOWN') {

@@ -52,18 +52,20 @@ function panelSession(api: GroupAdminApi, chatTargets: Targets) {
   const caps = { ...createWebGuiCapabilities(), groupAdmin: api, chatTargets };
   return async (id = GROUP_A) => {
     const harness = renderWithNotifications(<Panel id={id} caps={caps} />);
-    await userEvent.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
+    await userEvent.click(await screen.findByRole('button', { name: '管理成员' }));
+    await userEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
     return harness;
   };
 }
 
 async function submit(name: string) {
-  const candidate = await screen.findByRole('switch', { name });
+  const candidate = await screen.findByRole('checkbox', { name });
   expect(candidate).toBeEnabled();
   await userEvent.click(candidate);
-  const add = screen.getByRole('button', { name: '添加' });
+  const add = screen.getByRole('button', { name: '下一步' });
   expect(add).toBeEnabled();
   await userEvent.click(add);
+  await userEvent.click(screen.getByRole('button', { name: '确认添加' }));
 }
 
 function addReceipt(conversationId: string, added: GroupMember): AddResult {
@@ -94,7 +96,7 @@ it.each([
   const open = panelSession(adminApi(addMember, groupMembers), chatTargets);
   const first = await open();
   await submit(targetLabel);
-  const row = screen.getByRole('switch', { name: targetLabel }).closest('li')!;
+  const row = screen.getByRole('checkbox', { name: targetLabel }).closest('li')!;
   expect(await within(row).findByRole('button', { name: '重试' })).toBeEnabled();
   expect(screen.getAllByRole('button', { name: '放弃' })).toHaveLength(1);
   first.unmount();
@@ -103,11 +105,11 @@ it.each([
   await open();
   const dismiss = await screen.findByRole('button', { name: '放弃' });
   if (scenario === 'removed') {
-    expect(await screen.findByRole('switch', { name: visibleState })).toBeInTheDocument();
+    expect(await screen.findByRole('checkbox', { name: visibleState })).toBeInTheDocument();
   } else {
     expect(await screen.findByText(visibleState)).toBeInTheDocument();
   }
-  expect(screen.queryByRole('switch', { name: targetLabel })).toBeNull();
+  expect(screen.queryByRole('checkbox', { name: targetLabel })).toBeNull();
   const recovery = within(dismiss.closest('[role="status"]') as HTMLElement);
   expect(recovery.getByText(recoveryLabel, { exact: scenario === 'joined' })).toBeVisible();
   expect(addMember).toHaveBeenCalledTimes(1);
@@ -221,7 +223,7 @@ it('uses a new operation key after dismissing an unknown add without a candidate
 
   directory = [];
   const second = await open();
-  expect(screen.queryByRole('switch', { name: 'Alice' })).toBeNull();
+  expect(screen.queryByRole('checkbox', { name: 'Alice' })).toBeNull();
   await userEvent.click(await screen.findByRole('button', { name: '放弃' }));
   expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
   second.unmount();
@@ -241,9 +243,10 @@ it('retries the unknown add with its own key before continuing the queued select
     .mockResolvedValueOnce(addReceipt(GROUP_A, member(BOB, 'Bob')));
   const open = panelSession(adminApi(addMember), async () => [alice, bob]);
   await open();
-  await userEvent.click(await screen.findByRole('switch', { name: 'Alice' }));
-  await userEvent.click(await screen.findByRole('switch', { name: 'Bob' }));
-  await userEvent.click(screen.getByRole('button', { name: '添加' }));
+  await userEvent.click(await screen.findByRole('checkbox', { name: 'Alice' }));
+  await userEvent.click(await screen.findByRole('checkbox', { name: 'Bob' }));
+  await userEvent.click(screen.getByRole('button', { name: '下一步' }));
+  await userEvent.click(screen.getByRole('button', { name: '确认添加' }));
   expect(await screen.findByRole('button', { name: '放弃' })).toBeVisible();
   expect(addMember).toHaveBeenCalledTimes(1);
   await userEvent.click(screen.getByRole('button', { name: '重试' }));

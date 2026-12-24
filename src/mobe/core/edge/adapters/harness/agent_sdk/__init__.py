@@ -7,6 +7,13 @@ Decision record (W2B-3 manysys sweep, 2026-11-21):
   creation, and forced group drain delegate uniformly to mobe.kernel /
   manysys primitives (create_owned_process_group, is_windows_owned_process_group,
   spawn_kwargs, file_modes_are_significant).
+
+Missing sessions (#2542): Claude writes no transcript before the first prompt,
+so ``resume`` of a session that never had a turn fails. A saved session is
+replaced by a new one, once per process, only when Claude itself answers that it
+has no such conversation and the launch's own ``projects`` directory reads
+cleanly without the transcript. An explicit ``--resume`` never gets here
+without a transcript: the lifecycle refuses it before anything starts.
 """
 
 from __future__ import annotations
@@ -35,6 +42,7 @@ from mobe.core.runtime.ports.interface import (
     TurnFailureSpecObserver,
     WorkerChannel,
     claude_provider_environment,
+    is_user_named_session,
     summarize_stderr,
     whitelist_replacement_environment,
 )
@@ -61,8 +69,9 @@ from mobe.core.edge.adapters.harness.claude.runtime  import (
 from mobe.core.runtime.harness.streaming.process  import (
     StreamingTurnProcess,
     )
-from .readiness import observe_readiness
-from .sdk_cache import choose_sdk_cache
+from .missing_session import RECORD_NAME, claude_answered_missing, replace_session, transcript_is_absent
+from .readiness import observe_readiness, startup_stderr_tail
+from .sdk_cache import choose_sdk_cache, settled
 
 # The turn-client seam predates the shared pump under these names; retain
 # them so existing composition and tests keep one import path.
@@ -316,21 +325,6 @@ class _WireResult:
     is_error: bool = False
 
 
-#: Larger stderr budget for startup-critical failure records (startup
-#: timeout, unexpected worker exit): a rate-limit error body the CLI kept
-#: retrying against must not be truncated away from the explaining line.
-_STARTUP_STDERR_TAIL_LINES = 32
-_STARTUP_STDERR_TAIL_BYTES = 16 * 1024
-
-
-def _startup_stderr_tail(raw: bytes) -> str:
-    return summarize_stderr(
-        raw,
-        max_lines=_STARTUP_STDERR_TAIL_LINES,
-        max_bytes=_STARTUP_STDERR_TAIL_BYTES,
-    )
-
-
 class _SdkCreationObserverError(RuntimeError):
     """Carry a failed creation observer through the SDK readiness thread."""
 
@@ -359,6 +353,7 @@ class IsolatedAgentSdkClient:
         last_session_id: str | None = None,
         on_session_established: Callable[[str], None] | None = None,
         on_created: Callable[[], None] | None = None,
+        on_missing_session: Callable[[Mapping[str, str], str], tuple[str, str]] | None = None,
         process_group: OwnedProcessGroup | None = None,
         complete_launch: "ChildEnvironmentLaunch | None" = None,
         runtime_launch_custody: (
@@ -374,6 +369,7 @@ class IsolatedAgentSdkClient:
         self._job_owned = is_windows_owned_process_group(self._process_group)
         self._on_session_established = on_session_established
         self._on_created = on_created
+        self._on_missing_session = on_missing_session
         self._last_session_id = last_session_id
         sdk_cache = (
             worker_channel.mobe_home / "state" / "xdg" / "cache" / "uv"
@@ -515,6 +511,30 @@ class IsolatedAgentSdkClient:
             env=self._env,
             logger=self._logger,
         )
+        try:
+            return await self._start_worker()
+        except ConnectionError as refusal:
+            missing = self.options.get("resume")
+            if (
+                missing is None
+                or self._on_missing_session is None
+                or is_user_named_session(missing)
+                or not claude_answered_missing(self._stderr_tail, missing)
+                or not transcript_is_absent(self._env, missing)
+            ):
+                raise
+            await settled(self._process_group)
+            try:
+                option, session_id = self._on_missing_session(self._env, missing)
+            except (OSError, ValueError) as error:
+                raise refusal from error
+        del self.options["resume"]
+        self.options[option] = session_id
+        self._env["MOBE_AGENT_SDK_OPTIONS"] = json.dumps(self.options, separators=(",", ":"))
+        self._stderr_tail.clear()
+        return await self._start_worker()
+
+    async def _start_worker(self) -> Self:
         options = dict(
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
@@ -604,7 +624,7 @@ class IsolatedAgentSdkClient:
                     "worker.startup_timeout",
                     pid=self._process.pid,
                     timeoutSeconds=self._startup_timeout_seconds,
-                    stderrTail=_startup_stderr_tail(bytes(self._stderr_tail)),
+                    stderrTail=startup_stderr_tail(bytes(self._stderr_tail)),
                 )
             await self._close_process()
             resume_ref = self.options.get("resume")
@@ -778,7 +798,7 @@ class IsolatedAgentSdkClient:
             stderrTail=(
                 summarize_stderr(bytes(self._stderr_tail))
                 if self._expected_stop
-                else _startup_stderr_tail(bytes(self._stderr_tail))
+                else startup_stderr_tail(bytes(self._stderr_tail))
             ),
         )
 
@@ -793,6 +813,7 @@ def create_claude_sdk_client(
     last_session_id: str | None = None,
     on_session_established: Callable[[str], None] | None = None,
     on_created: Callable[[], None] | None = None,
+    on_missing_session: Callable[[Mapping[str, str], str], tuple[str, str]] | None = None,
     process_group: OwnedProcessGroup | None = None,
     complete_launch: "ChildEnvironmentLaunch | None" = None,
     runtime_launch_custody: (
@@ -814,6 +835,7 @@ def create_claude_sdk_client(
         last_session_id=last_session_id,
         on_session_established=on_session_established,
         on_created=on_created,
+        on_missing_session=on_missing_session,
         process_group=process_group,
         complete_launch=complete_launch,
         runtime_launch_custody=runtime_launch_custody,
@@ -848,6 +870,9 @@ class ClaudeAgentSdkProcess(StreamingTurnProcess):
         self._session_id = spec.session_ref or str(uuid4())
         self._established = spec.session_ref is not None
         self._last_session_id = last_session_id
+        self.replaced_session: str | None = None
+        self._opening: tuple[str, str] | None = None
+        self._replacement_pending = False
         self._env = env
         self._complete_launch = complete_launch
         self._runtime_launch_custody = runtime_launch_custody
@@ -921,6 +946,9 @@ class ClaudeAgentSdkProcess(StreamingTurnProcess):
     def _session_established(self, session_id: str) -> None:
         self._session_id = session_id
         self._established = True
+        self._replacement_pending = False
+        if self._opening is not None and self._opening[0] == session_id:
+            self.replaced_session = self._opening[1]
 
     @property
     def creation_observer_error(self) -> BaseException | None:
@@ -934,6 +962,27 @@ class ClaudeAgentSdkProcess(StreamingTurnProcess):
             except BaseException as error:
                 raise _SdkCreationObserverError(error) from error
 
+    def _replace_missing_session(self, environment: Mapping[str, str], missing: str) -> tuple[str, str]:
+        context = None if self.worker_channel is None else self.worker_channel.runtime_context
+        if context is not None:
+            directory = Path(context.roots.session_root).parent.parent
+        elif self.worker_channel is not None:
+            directory = self.worker_channel.state_dir / "agents" / self.spec.name
+        else:
+            raise OSError("no state directory to keep the replaced session id")
+        try:
+            option, session_id = replace_session(directory, environment, missing=missing, cwd=self.spec.cwd)
+        except (OSError, ValueError) as error:
+            if self._logger is not None:
+                self._logger.error("worker.session.record_failed", missingSessionId=missing, recordFile=str(directory / RECORD_NAME), errorType=type(error).__name__)
+            raise
+        if option == "sessionId":
+            self._opening = (session_id, missing)
+        self._replacement_pending = True
+        if self._logger is not None:
+            self._logger.warn("worker.session.replaced", missingSessionId=missing, sessionId=session_id, decision=option)
+        return option, session_id
+
     def _build_client(self) -> AgentSdkClient:
         return create_claude_sdk_client(
             self.spec,
@@ -944,6 +993,7 @@ class ClaudeAgentSdkProcess(StreamingTurnProcess):
             last_session_id=self._last_session_id,
             on_session_established=self._session_established,
             on_created=self._observe_worker_creation if self._on_created is not None else None,
+            on_missing_session=None if self._replacement_pending else self._replace_missing_session,
             process_group=self._process_group,
             complete_launch=self._complete_launch,
             runtime_launch_custody=self._runtime_launch_custody,

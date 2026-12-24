@@ -5,6 +5,8 @@ import asyncio
 from contextlib import suppress
 import time
 
+from mobe.core.runtime.ports.interface import summarize_stderr
+
 
 def report_wait(logger, stage: str, elapsed: float) -> None:
     if logger is not None:
@@ -28,3 +30,21 @@ async def observe_readiness(awaitable, *, logger, stage: str):
         observer.cancel()
         with suppress(asyncio.CancelledError):
             await observer
+
+
+_STARTUP_STDERR_TAIL_LINES = 32
+_STARTUP_STDERR_TAIL_BYTES = 16 * 1024
+
+
+def startup_stderr_tail(raw: bytes) -> str:
+    """Larger stderr budget for startup timeouts and unexpected worker exits.
+
+    A rate-limit error body the CLI kept retrying against must not be
+    truncated away from the explaining line.
+    """
+
+    return summarize_stderr(
+        raw,
+        max_lines=_STARTUP_STDERR_TAIL_LINES,
+        max_bytes=_STARTUP_STDERR_TAIL_BYTES,
+    )
