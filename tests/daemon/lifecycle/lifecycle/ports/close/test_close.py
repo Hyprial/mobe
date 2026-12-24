@@ -80,9 +80,10 @@ def test_harness_ensure_failure_control_waits_for_late_process_stop(
         assert actor.submit(request) is PortAdmission.ACCEPTED
         assert entered.wait(PER_STEP_WAIT_SECONDS)
         deadline = time.monotonic() + TERMINAL_WAIT_SECONDS
-        while launcher.start_calls < 2:
+        while (row := actor.read_harness("codex:fenced-start")) is None or not row.error:
             assert time.monotonic() < deadline
             time.sleep(0.005)
+        assert row.starting and launcher.start_calls == 1
         with pytest.raises(TimeoutError, match="settlement unresolved"):
             client.fail_lifecycle(
                 request,
@@ -114,7 +115,7 @@ def test_harness_ensure_failure_control_waits_for_late_process_stop(
         assert not failure_thread.is_alive()
         assert len(settled) == 1
         assert isinstance(settled[0], LifecycleMutationFailed)
-        assert len(launcher.processes) == 2
+        assert len(launcher.processes) == 1
         assert all(process.stop_calls == 1 for process in launcher.processes)
         assert not any(process.running for process in launcher.processes)
         assert actor.read_harness("codex:fenced-start") is None
