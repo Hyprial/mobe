@@ -6,7 +6,7 @@ from threading import Lock
 
 from mobe.core.runtime.harness import reconcile_snapshot
 from mobe.core.runtime.ports import MemberTerminalKey
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.kernel import DaemonRequestError, ipc_errors, member_actor_parts, member_actor_uri, parse_agent_uri
 
 from . import HcTransportError, PrivateCoreSupervisor, load_bundled_hc_lock, terminal_errors
 from .supervisor.pair import observe_pair
@@ -128,14 +128,31 @@ def start_ended_member(app, address):
                  errorType=type(error).__name__, error=str(error)[:300])
 
 
-def wake_ended_members(app):
-    """At daemon start, unread messages of an ended member count as one arrival."""
+def message_reader(app, address):
+    """The member that reads mail sent to *address*: for an Agent's own address, the entry of its cell."""
+    agent = app.agents.get(address)
+    entry = app._harness_entry_member(agent) if agent is not None and agent.uri == address else None
+    if entry is None or entry == address:
+        return address
+    return app._agent_address(member_actor_uri(agent.actor, entry), agent.owner)
+
+
+def has_unread(app, inbox, address):
+    parsed = parse_agent_uri(address)
+    named = member_actor_parts(parsed[2]) if parsed is not None else None
+    agent = app.agents.get(named[0]) if named is not None else None
+    sources = {address} if agent is None else {address, agent.uri}
+    return any(inbox.has_pending_work(source) and message_reader(app, source) == address for source in sources)
+
+
+def announce_unread(app):
+    """Once a restore is done, a member's unread messages count as one arrival."""
     connector = getattr(app, "_member_terminal_connector", None)
-    if connector is None:
+    if connector is None or app._inbox is None:
         return
     for address in {app._canonical_harness_uri(row.name, row) for row in app.desired_state.load().harnesses}:
-        if _ended_row(app, address) is not None and app._inbox.has_pending_work(address):
-            connector.message_arrived(address)
+        if has_unread(app, app._inbox, address):
+            connector.notices.arrived(address)
 
 
 def live_terminal_digest(app, agent_id, member, *, paired=False):

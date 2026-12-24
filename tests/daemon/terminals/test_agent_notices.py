@@ -6,15 +6,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.app.terminals import members
+from mobe.core.app.terminals import members, notices
 from mobe.core.app.terminals.agents import HcAgentTerminals
 from mobe.core.app.terminals.notices import NOTICE, AgentNotices
 from mobe.core.app.terminals.supervisor.supervisor import PrivateCoreSupervisor
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.ports import (
-    AgentActivity, AgentBlocked, AgentCommand, AgentTerminalError, MemberTerminalKey,
+    AgentActivity, AgentBlocked, AgentCommand, AgentNotReady, AgentTerminalError, MemberTerminalKey,
 )
-from mobe.kernel import START_ADMISSION_WIDTH_DEFAULT, HarnessLaunchSpec
+from mobe.kernel import START_ADMISSION_WIDTH_DEFAULT, HarnessLaunchSpec, member_actor_uri
 from tests.daemon.terminals.fake_hc.server import FakeHcServer, fake_hc_endpoint
 from tests.daemon.terminals.supervisor.test_supervisor_lifecycle import _lock, _wait_until
 
@@ -28,9 +28,10 @@ class Desk:
         self.server = FakeHcServer(fake_hc_endpoint(home / "state" / "hc" / "core" / "hc.sock"), **server_options)
         self.supervisor = PrivateCoreSupervisor(home, lock=_lock(), active_launch_rows=[("a", "m")])
         self.terminals = HcAgentTerminals(self.supervisor)
-        self.unread, self.started, self.changed = set(), [], []
+        self.unread, self.started, self.changed, self.refused = set(), [], [], []
         self.notices = AgentNotices(lambda: self.terminals, pending=self.unread.__contains__,
-                                    start=self.started.append, changed=self.changed.append)
+                                    start=self.started.append, changed=self.changed.append,
+                                    refused=lambda *words: self.refused.append(words))
 
     def run(self):
         self.terminals.start(KEY, AgentCommand(("program",), "/", {}))
@@ -159,6 +160,55 @@ def test_a_failed_send_is_tried_again_at_the_next_state(desk):
     _wait_until(lambda: len(item.tries()) == 2)
 
 
+@pytest.mark.parametrize("next_report", [True, False])
+def test_a_program_that_is_still_starting_gets_its_line_later_once(desk, monkeypatch, next_report):
+    monkeypatch.setattr(notices, "_LATER_SECONDS", 0.6)
+    item = desk()
+    row = item.run()
+    item.report(row, "idle")
+    item.server.unsettled.add(row.ref)
+    item.notices.attach(ADDRESS, row)
+    item.notices.arrived(ADDRESS)
+    _wait_until(lambda: len(item.tries()) == 1)
+    time.sleep(QUIET_SECONDS)
+    assert len(item.tries()) == 1
+    item.server.unsettled.clear()
+    if next_report:
+        item.report(row, "working")
+    _wait_until(lambda: len(item.tries()) == 2)
+    time.sleep(0.6 + QUIET_SECONDS)
+    assert len(item.tries()) == 2 and item.refused == []
+
+
+def test_a_program_that_never_gets_ready_has_one_later_try_only(desk, monkeypatch):
+    monkeypatch.setattr(notices, "_LATER_SECONDS", 0.2)
+    item = desk()
+    row = item.run()
+    item.report(row, "idle")
+    item.server.unsettled.add(row.ref)
+    with pytest.raises(AgentNotReady, match="still starting"):
+        item.terminals.notice(KEY, NOTICE)
+    item.notices.attach(ADDRESS, row)
+    item.notices.arrived(ADDRESS)
+    _wait_until(lambda: len(item.tries()) == 3)
+    time.sleep(0.8)
+    assert len(item.tries()) == 3
+    item.report(row, "working")
+    _wait_until(lambda: len(item.tries()) == 4)
+
+
+def test_any_other_refusal_is_shown_and_not_tried_again(desk):
+    item = desk(late_errors={"terminal.send": "internal"})
+    row = item.run()
+    item.report(row, "idle")
+    item.notices.attach(ADDRESS, row)
+    item.notices.arrived(ADDRESS)
+    _wait_until(lambda: item.refused == [(ADDRESS, "the operation may already have completed")])
+    item.report(row, "working")
+    time.sleep(QUIET_SECONDS)
+    assert len(item.tries()) == 1
+
+
 def test_only_an_arriving_message_starts_an_ended_program(desk):
     item = desk()
     row = item.run()
@@ -175,42 +225,70 @@ def test_only_an_arriving_message_starts_an_ended_program(desk):
     assert len(item.tries()) == 1
 
 
-def _ended_members(tmp_path, statuses, unread, start):
+def _uri(name):
+    return f"agent:owner:node:{name}"
+
+
+def _members(tmp_path, rows, unread, start, entries=None):
+    """*rows* maps ``agent`` or ``agent@member`` to a row status."""
     from mobe.core.app.terminals.connector import MemberTerminalConnector
 
     desired = DesiredStateStore(tmp_path / "desired.json")
-    for name, status in statuses.items():
-        desired.upsert_harness(HarnessLaunchSpec("claude", name, True, member=name, cwd=str(tmp_path), status=status))
+    agents = {}
+    for key, status in rows.items():
+        name, _, member = key.partition("@")
+        agents[name] = agents[_uri(name)] = SimpleNamespace(actor=name, uri=_uri(name), owner="owner")
+        desired.upsert_harness(HarnessLaunchSpec("claude", name, True, member=member or name, cwd=str(tmp_path),
+                                                 status=status))
     logged = []
     app = SimpleNamespace(
-        desired_state=desired, _inbox=SimpleNamespace(has_pending_work=unread.__contains__), start_agent=start,
-        _canonical_harness_uri=lambda name, row: f"agent:owner:node:{name}",
+        desired_state=desired, _inbox=SimpleNamespace(has_pending_work=set(map(_uri, unread)).__contains__),
+        agents=SimpleNamespace(get=agents.get), start_agent=start,
+        _harness_entry_member=lambda agent: (entries or {}).get(agent.actor),
+        _agent_address=lambda name, owner=None: f"agent:{owner}:node:{name}",
+        _canonical_harness_uri=lambda name, row: _uri(member_actor_uri(name, row.member)),
         _log=lambda *args, **fields: logged.append(fields),
     )
     app._member_terminal_connector = MemberTerminalConnector(app, inbox=app._inbox, drain_member_turns=lambda: None)
     return app, logged
 
 
+def _start_of(name, member=None):
+    return {"name": name, "member": member or name, "harness": "claude", "mode": "interactive"}
+
+
 def test_daemon_start_wakes_an_ended_agent_with_unread_messages(tmp_path):
     started = []
-    unread = {f"agent:owner:node:{name}" for name in ("ended", "running", "stopped-by-user")}
-    app, _ = _ended_members(tmp_path, {"ended": "stopped", "running": "running", "nothing-unread": "stopped"},
-                            unread, started.append)
-    members.wake_ended_members(app)
+    app, _ = _members(tmp_path, {"ended": "stopped", "running": "running", "nothing-unread": "stopped"},
+                      ("ended", "running", "stopped-by-user"), started.append)
+    members.announce_unread(app)
     _wait_until(lambda: started)
     time.sleep(QUIET_SECONDS)
-    assert started == [{"name": "ended", "member": "ended", "harness": "claude", "mode": "interactive"}]
+    assert started == [_start_of("ended")]
 
 
 def test_a_message_never_starts_an_agent_the_user_stopped(tmp_path):
     started = []
-    app, _ = _ended_members(tmp_path, {"ended": "stopped"}, set(), started.append)
-    app._member_terminal_connector.message_arrived("agent:owner:node:stopped-by-user")
-    app._member_terminal_connector.message_arrived("user:owner")
-    app._member_terminal_connector.message_arrived("agent:owner:node:ended")
+    app, _ = _members(tmp_path, {"ended": "stopped"}, (), started.append)
+    for address in (_uri("stopped-by-user"), "user:owner", _uri("ended")):
+        app._member_terminal_connector.message_arrived(address)
     _wait_until(lambda: started)
     time.sleep(QUIET_SECONDS)
-    assert [params["name"] for params in started] == ["ended"]
+    assert started == [_start_of("ended")]
+
+
+@pytest.mark.parametrize("arrival", ["message", "daemon-start"])
+def test_mail_for_an_agent_starts_the_entry_of_its_cell(tmp_path, arrival):
+    started = []
+    app, _ = _members(tmp_path, {"team": "stopped", "team@harness": "stopped", "team@harness-2": "stopped"},
+                      ("team",), started.append, entries={"team": "harness"})
+    if arrival == "message":
+        app._member_terminal_connector.message_arrived(_uri("team"))
+    else:
+        members.announce_unread(app)
+    _wait_until(lambda: started)
+    time.sleep(QUIET_SECONDS)
+    assert started == [_start_of("team", "harness")]
 
 
 def test_many_ended_agents_start_within_the_existing_limit(tmp_path):
@@ -227,9 +305,8 @@ def test_many_ended_agents_start_within_the_existing_limit(tmp_path):
             done.append(params["name"])
         raise RuntimeError("a failed start does not hold the others")
 
-    app, logged = _ended_members(tmp_path, dict.fromkeys(names, "stopped"),
-                                 {f"agent:owner:node:{name}" for name in names}, start)
-    members.wake_ended_members(app)
+    app, logged = _members(tmp_path, dict.fromkeys(names, "stopped"), names, start)
+    members.announce_unread(app)
     deadline = time.monotonic() + 10
     while len(logged) < len(names) and time.monotonic() < deadline:
         time.sleep(0.01)

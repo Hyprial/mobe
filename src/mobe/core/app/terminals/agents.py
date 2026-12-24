@@ -1,12 +1,14 @@
 # Decision record (#2464, 2026-12-25):
 # - States come from the supervisor's event stream, so reading one asks hc nothing. "Not running" needs a stream that
 #   works, or no hc at all; anything else is "cannot tell".
-# - Every failed send is an error for the caller, also when hc may have typed the line: it carries no message text, so a
+# - hc refuses text for some seconds after a start, with kind "unavailable" and "still starting" in its message, and has
+#   typed nothing then (measured). The kind alone does not say so, because hc also uses it after typing.
+# - No answer from hc counts as "not ready" too, though the line may have been typed: it carries no message text, so a
 #   second one does no harm, and a missing one leaves a message unread.
 """The Agent terminal port over this home's private hc core."""
 
 from mobe.core.runtime.ports import (
-    AgentActivity, AgentBlocked, AgentTerminalError, AgentTerminalState, TerminalEvidence,
+    AgentActivity, AgentBlocked, AgentNotReady, AgentTerminalError, AgentTerminalState, TerminalEvidence,
 )
 
 from .client import HcRpcError, HcTransportError
@@ -74,13 +76,16 @@ class HcAgentTerminals:
     def _call(self, key, request):
         record = (self._supervisor.member_records() or {}).get(key)
         if record is None:
-            raise AgentTerminalError("the Agent has no terminal that hc knows")
+            raise AgentNotReady("the Agent has no terminal that hc knows")
         try:
             return request(self._supervisor.require_client(), record.address)
-        except HcRpcError as error:
-            raise (AgentBlocked if error.kind == "blocked" else AgentTerminalError)(error.message) from error
         except _FAILURES as error:
-            raise AgentTerminalError(str(error)) from error
+            refusal = error if isinstance(error, HcRpcError) else error.__cause__
+            if not isinstance(refusal, HcRpcError):
+                raise AgentNotReady(str(error)) from error
+            starting = refusal.kind == "unavailable" and "still starting" in refusal.message
+            kind = AgentBlocked if refusal.kind == "blocked" else AgentNotReady if starting else AgentTerminalError
+            raise kind(refusal.message) from error
 
 
 __all__ = ["HcAgentTerminals"]

@@ -863,9 +863,9 @@ class _RestoreMixin:
         reset_start_failures(self.state_dir)
         self._start_maintenance_scheduler()
         self._resume_agent_destroy_plans(destroy_plans)
-        from mobe.core.app.terminals.members import wake_ended_members
+        from mobe.core.app.terminals.members import announce_unread
 
-        wake_ended_members(self)
+        announce_unread(self)
         # #1803: PAC is restored, so a held graph can be aged and reminded.
         # Its own failure is logged and never undoes a finished restore.
         self._start_held_reminder()

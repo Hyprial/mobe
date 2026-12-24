@@ -52,6 +52,10 @@ class AgentBlocked(AgentTerminalError):
     """The program waits for a person; a notice was not typed."""
 
 
+class AgentNotReady(AgentTerminalError):
+    """Nobody has to act: the program is still starting, or hc gave no answer. Try again."""
+
+
 class AgentTerminals(Protocol):
     def start(self, key: MemberTerminalKey, command: AgentCommand) -> None: ...
 

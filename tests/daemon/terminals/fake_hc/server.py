@@ -192,6 +192,7 @@ class FakeHcServer:
         self._workers: list[threading.Thread] = []
         self._seq = 0
         self._next_address = 1
+        self.unsettled: set[str] = set()
         self._next_pid = 41000
         self._accept_thread = threading.Thread(target=self._accept_loop, daemon=True)
         self._heartbeat_thread = threading.Thread(target=self._heartbeat_loop, daemon=True)
@@ -491,6 +492,8 @@ class FakeHcServer:
                 raise _FakeError("finished", f"{record.address} has finished")
             if (record.status or {}).get("state") == "blocked" and params.get("force") is not True:
                 raise _FakeError("blocked", f"{record.address} is blocked")
+            if record.address in self.unsettled:
+                raise _FakeError("unavailable", f"{record.address} is still starting: its output has not settled")
             return dict(self._terminal_send_result), None
         if method == "terminal.keys":
             self._require_terminal(str(params.get("terminal")))

@@ -21,7 +21,8 @@ from mobe.kernel import (
 
 from ..agents import HcAgentTerminals
 from ..members import (
-    launch_resource_token, member_launch_binding, member_supervisor, shelve_member_launch, start_ended_member,
+    has_unread, launch_resource_token, member_launch_binding, member_supervisor, message_reader, shelve_member_launch,
+    start_ended_member,
 )
 from ..notices import AgentNotices
 from .prepare import prepare_launch
@@ -51,15 +52,24 @@ class MemberTerminalConnector:
         self.supervisor_for = supervisor_for
         self.observe = observe
         self.notices = AgentNotices(
-            lambda: HcAgentTerminals(self.supervisor_for(app)), pending=lambda address: inbox.has_pending_work(address),
-            start=partial(start_ended_member, app), changed=partial(notify_agent_directory, app))
+            lambda: HcAgentTerminals(self.supervisor_for(app)), pending=self._unread,
+            start=partial(start_ended_member, app), changed=partial(notify_agent_directory, app),
+            refused=self._notice_refused)
         self._processes = set()
         self._guard = Lock()
         self._closed = False
 
     def message_arrived(self, address):
         if not self._closed and address.startswith('agent:'):
-            self.notices.arrived(address)
+            self.notices.arrived(message_reader(self.app, address))
+
+    def _notice_refused(self, address, text):
+        self.app._log('warn', 'daemon', 'member.terminal.notice_refused', actor=address, error=text[:300])
+
+    def _unread(self, address):
+        """Before a restore is done the entry may not be known; ``announce_unread`` follows it."""
+        restored = getattr(self.app, '_restore_done', None)
+        return (restored is None or restored.is_set()) and has_unread(self.app, self.inbox, address)
 
     def automatic_restore_allowed(self, spec):
         if self.app.agents.find_destroy_plan(self.app._agent_address(spec.name, spec.pinned_owner)) is not None:

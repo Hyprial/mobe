@@ -40,6 +40,7 @@ def member_launch(tmp_path_factory, authority):
     app.mobe_home.chmod(0o700)
     app.epoch = "daemon-a"
     app.agents.require = app.agents.get
+    app._harness_entry_member = lambda _agent: None
     app._agent_session_domains = SimpleNamespace(
         agent=SimpleNamespace(resolve_workspace_path=lambda _: home)
     )
