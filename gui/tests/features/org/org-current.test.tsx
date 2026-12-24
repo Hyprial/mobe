@@ -366,6 +366,36 @@ describe('the shell organisation follows the list', () => {
     expect(port.calls.filter(call => call.method.startsWith('org.join')).map(call => call.method)).toEqual(['org.join']);
   });
 
+  it('waits for the joined organisation name without reading the previous roster or joining twice', async () => {
+    const { port, state } = listing(TREE);
+    const key = 'group-' + JOIN_SPACE_ID;
+    port.handler = method => {
+      if (method === 'org.join') return joinResult(key);
+      if (method === 'org.list') return orgList(state.rows);
+      if (method === 'targets') return { targets: [] };
+      return notServed(method);
+    };
+    await renderOrgShell(port);
+    const switcher = await openSwitcher();
+    fireEvent.click(within(switcher).getByRole('button', { name: '加入或创建组织' }));
+    const dialog = await screen.findByRole('dialog', { name: '加入或创建组织' });
+    const before = port.calls.length;
+    fireEvent.change(within(dialog).getByLabelText('邀请码或邀请链接'), { target: { value: 'v4.example' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '加入组织' }));
+    await within(dialog).findByRole('button', { name: '完成' });
+    const reads = () => port.calls.slice(before).filter(call => call.method === 'orgfs.members');
+    expect(reads()).toHaveLength(0);
+    expect(within(dialog).getByText('已加入组织，名称同步中')).toBeVisible();
+    state.rows = [...TREE, { org: key, spaceId: JOIN_SPACE_ID, name: 'partner', role: 'member' }];
+    fireEvent.click(within(dialog).getByRole('button', { name: '重新读取组织名称' }));
+    expect(await within(dialog).findByText('已加入 partner')).toBeVisible();
+    expect(reads().map(call => call.params.spaceId)).toEqual([JOIN_SPACE_ID]);
+    expect(within(dialog).queryByRole('button', { name: '重新读取组织名称' })).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: '完成' }));
+    await waitFor(() => expect(harnessViewedOrg()).toBe(key));
+    expect(port.calls.filter(call => call.method === 'org.join')).toHaveLength(1);
+  });
+
   it('writes the joined organisation and opens its page after preview and confirmation', async () => {
     const { port, state } = listing(TREE);
     port.handler = (method) => {

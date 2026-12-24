@@ -612,14 +612,14 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           }
           const listed = new Set(orgs.map((org) => org.id));
           const currentOrgId = rows.find((row) => row.current === true)?.org ?? orgs[0]?.id ?? null;
-          const target = listOnly ? null : orgId !== null && listed.has(orgId) ? orgId : currentOrgId;
+          const target = listOnly ? null : orgId ?? currentOrgId;
           let accepted: DetailRead | null = null;
-          if (listReadGeneration === generation && target !== null) {
+          if (listReadGeneration === generation && target !== null && listed.has(target)) {
             const detailGeneration = beginDetailRead(target);
             const read = await loadDetail(
               target,
               nextAgentsByOrg.get(target) ?? null,
-              target === null ? null : nextSpaceByOrg.get(target) ?? null,
+              nextSpaceByOrg.get(target) ?? null,
             );
             if (detailLoadGeneration.get(target) === detailGeneration) accepted = read;
           }

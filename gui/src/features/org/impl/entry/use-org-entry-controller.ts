@@ -537,10 +537,21 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
   };
 
   const reviewMembership = async () => {
-    if (busy || checking || !outcome?.reviewMembership || !domain.guard('核对组织列表', 'refresh')) return;
+    if (busy || checking || (!joined?.namePending && !outcome?.reviewMembership)) return;
+    const label = joined ? '重新读取组织名称' : '核对组织列表';
+    if (!domain.guard(label, 'refresh')) return;
     const id = round.current;
     setChecking(true);
     try {
+      if (joined) {
+        setOutcome(null);
+        const result = await domain.labelled(label).refresh(joined.id);
+        if (alive.current && round.current === id && result.kind === 'failed') {
+          setOutcome({ tone: 'error', text: '读取组织名称失败，请稍后重试。' });
+        }
+        return;
+      }
+      if (!outcome?.reviewMembership) return;
       const result = await domain.gateway.refresh(null, { listOnly: true });
       if (!alive.current || round.current !== id) return;
       if (result.kind !== 'ok' || !domain.currentSnapshot().orgs?.length) {
@@ -646,7 +657,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
     onSubmit,
     onRecheck: () => {
       if (mode === 'request' && continuation) void submitRequest(continuation.address);
-      else if (mode === 'join' && outcome?.reviewMembership) void reviewMembership();
+      else if (mode === 'join') void reviewMembership();
     },
     onClose: () => {
       discard();

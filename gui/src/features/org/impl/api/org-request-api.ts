@@ -356,6 +356,7 @@ function createdOrg(org: string, name: string | null, parent: string | null, spa
   return {
     id: org,
     name: name ?? ORG_COPY.nameSyncing,
+    ...(name === null ? { namePending: true } : {}),
     spaceId,
     kind: 'work',
     role: null,

@@ -143,7 +143,7 @@ it('keeps the answer of the one join when the shell renders again while it runs'
   const page = workspace?.getAttribute('data-shell-page');
   await act(async () => { releaseJoin(); });
   await waitFor(() => expect(attempt.joins()).toEqual([JOIN]));
-  expect(await screen.findByText('已加入名称同步中')).toBeVisible();
+  expect(await screen.findByText('已加入组织，名称同步中')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: '完成' }));
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(workspace).toBeInTheDocument();
