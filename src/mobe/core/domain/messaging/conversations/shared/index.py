@@ -243,7 +243,7 @@ class ArrivalIndex:
 
         return [key for (key,) in self._rows("SELECT key FROM entries WHERE file = ? AND kind = 'progress'", (file,))]
 
-    def answered(self, file: str, messages: Sequence[str]) -> set[tuple[str, str]]:
+    def repliers(self, file: str, messages: Sequence[str]) -> set[tuple[str, str]]:
         """Each of the given messages with the endpoint key of everyone who replied to it."""
 
         found: set[tuple[str, str]] = set()

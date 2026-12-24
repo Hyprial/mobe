@@ -518,7 +518,7 @@ class Conversations:
     def _folded(self, name: str, keys: list[str]) -> Iterator[Message | Unknown]:
         entries = self._entries(name, keys)
         changes: dict[str, list[Entry]] = {}
-        reading, answered = self._progress(name), self._index.answered(name, keys)
+        reading, answered = self._progress(name), self._index.repliers(name, keys)
         for item in self._overlays(name, keys):
             if item.target is not None:
                 changes.setdefault(item.target, []).append(item)
