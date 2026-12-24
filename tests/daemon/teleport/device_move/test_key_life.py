@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from dataclasses import replace
 import logging
@@ -56,13 +57,21 @@ def held_keys(*roots) -> list:
 
 
 def raised_values(error: BaseException) -> list:
-    """The locals of every frame of the adapter that the raised error still refers to."""
-    values, trace = [error.__context__, error.__cause__], error.__traceback__
-    while trace is not None:
-        if trace.tb_frame.f_globals["__name__"].startswith(devices.__package__):
-            values.extend(trace.tb_frame.f_locals.values())
-        trace = trace.tb_next
-    assert len(values) > 2
+    """The locals of every frame of the adapter that the raised error, or one attached to it, still refers to."""
+    values, errors, seen = [], [error], []
+    while errors:
+        current = errors.pop()
+        if current is None or any(current is other for other in seen):
+            continue
+        seen.append(current)
+        values.append(current)
+        errors += [current.__context__, current.__cause__]
+        trace = current.__traceback__
+        while trace is not None:
+            if trace.tb_frame.f_globals["__name__"].startswith(devices.__package__):
+                values.extend(trace.tb_frame.f_locals.values())
+            trace = trace.tb_next
+    assert len(values) > len(seen)
     return values
 
 
@@ -275,3 +284,129 @@ def test_replies_that_fail_drop_the_key(fixed_key, ends) -> None:
         source.open_reply(replies())
     assert held_keys(source, *parts, *raised_values(caught.value)) == []
     assert_closed(source)
+
+
+def interrupted(monkeypatch, box: KeyBox, place: str, error: BaseException) -> None:
+    """Let the next step after the key exists end with ``error``."""
+
+    def fail(*_values, **_options):
+        raise error
+
+    if place == "key port":
+        box.seal_move_key = box.open_move_key = fail
+    elif place == "encoding":
+        monkeypatch.setattr(devices, "json", SimpleNamespace(dumps=fail, loads=devices.json.loads))
+        monkeypatch.setattr(devices, "_binding", fail)
+    else:
+        monkeypatch.setattr(channel, "HKDF", lambda **_options: SimpleNamespace(derive=fail))
+
+
+@pytest.mark.parametrize("place", ["key port", "encoding", "channel"])
+@pytest.mark.parametrize("error", [KeyboardInterrupt(), SystemExit(3), asyncio.CancelledError("stop"), RuntimeError(PAYLOAD)])
+@pytest.mark.parametrize("name", ["offer", "accept"])
+def test_an_interrupted_handover_keeps_no_key(fixed_key, monkeypatch, place, error, name) -> None:
+    box = KeyBox()
+    offer, _source = device(LAPTOP, box).offer(OPERATION, DESKTOP)
+    source, target = device(LAPTOP, box), device(DESKTOP, box)
+    interrupted(monkeypatch, box, place, error)
+    with pytest.raises(BaseException) as caught:
+        source.offer("operation-2", DESKTOP) if name == "offer" else target.accept(OPERATION, offer)
+    assert type(caught.value) is (MoveChannelBroken if isinstance(error, RuntimeError) else type(error))
+    assert held_keys(*raised_values(caught.value)) == []
+    assert not any(form in repr(caught.value) for form in FORMS)
+    if not isinstance(error, RuntimeError):
+        assert caught.value.args == error.args
+
+
+def test_an_accept_interrupted_at_its_end_closes_the_channel(fixed_key) -> None:
+    box = KeyBox()
+    offer, _source = device(LAPTOP, box).offer(OPERATION, DESKTOP)
+    target = device(DESKTOP, box)
+
+    class Accepted(set):
+        def add(self, _operation):
+            raise KeyboardInterrupt
+
+    target._accepted = Accepted()
+    with pytest.raises(KeyboardInterrupt) as caught:
+        target.accept(OPERATION, offer)
+    assert held_keys(*raised_values(caught.value)) == []
+
+
+def test_an_interrupted_seal_drops_the_key(fixed_key, monkeypatch) -> None:
+    source, _target = connected()
+    sending = source._sending
+
+    def fail(*_values):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(channel, "_HEADER", SimpleNamespace(pack=fail))
+    with pytest.raises(KeyboardInterrupt) as caught:
+        source.seal("file", b"one", last=True)
+    assert held_keys(source, sending, *raised_values(caught.value)) == []
+    assert_closed(source)
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt(), RuntimeError(PAYLOAD)])
+def test_an_interrupted_first_block_drops_the_key(fixed_key, monkeypatch, error) -> None:
+    source, target = connected()
+    wire = source.seal("file", b"one", last=True)
+
+    def fail(_secret):
+        raise error
+
+    monkeypatch.setattr(channel, "HKDF", lambda **_options: SimpleNamespace(derive=fail))
+    with pytest.raises(BaseException) as caught:
+        target.open(wire)
+    assert type(caught.value) is (MoveChannelBroken if isinstance(error, RuntimeError) else KeyboardInterrupt)
+    assert held_keys(target, *raised_values(caught.value)) == []
+    assert_closed(target)
+
+
+def waiting_readers():
+    """Two threads that read from one end. The first waits for the network until ``release``."""
+    source, target = talking()
+    first, second = target.seal("file", b"one", last=True), target.seal("file", b"two", last=True)
+    waiting, asked, release, results = Event(), Event(), Event(), {}
+
+    def slow():
+        waiting.set()
+        release.wait(5)
+        yield first
+
+    def quick():
+        asked.set()
+        yield second
+
+    def read(name, replies) -> None:
+        try:
+            results[name] = source.open_reply(replies()).data
+        except MoveChannelBroken as error:
+            results[name] = type(error)
+
+    readers = [Thread(target=read, args=("first", slow)), Thread(target=read, args=("second", quick))]
+    readers[0].start()
+    assert waiting.wait(5)
+    readers[1].start()
+    early = asked.wait(0.3)
+    return source, readers, release, results, early
+
+
+def test_two_readers_take_turns() -> None:
+    _source, readers, release, results, early = waiting_readers()
+    release.set()
+    for reader in readers:
+        reader.join(5)
+    assert results == {"first": b"one", "second": b"two"} and not early
+
+
+def test_cancel_waits_for_no_reader() -> None:
+    source, readers, release, results, _early = waiting_readers()
+    closing = Thread(target=source.close)
+    closing.start()
+    closing.join(2)
+    closed = not closing.is_alive()
+    release.set()
+    for reader in readers:
+        reader.join(5)
+    assert closed and results == {"first": MoveChannelBroken, "second": MoveChannelBroken}
