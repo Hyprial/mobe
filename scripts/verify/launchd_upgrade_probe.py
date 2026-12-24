@@ -119,8 +119,8 @@ class Probe:
             return 127, "", type(error).__name__
 
     def mobe(self, args: list, *, record: str | None = None, argv0: list | None = None,
-             path: str | None = None, timeout: float = 120.0):
-        code, out, err = self.run([*(argv0 or [self.mobe_bin]), *args], path=path, timeout=timeout)
+             path: str | None = None, extra: dict | None = None, timeout: float = 120.0):
+        code, out, err = self.run([*(argv0 or [self.mobe_bin]), *args], path=path, extra=extra, timeout=timeout)
         payload = None
         for text in (out.strip(), *reversed(out.splitlines())):
             try:
@@ -310,8 +310,10 @@ class Probe:
         for key, value in self.product_env.items():
             self.check(self.launchctl("setenv", key, value)[0] == 0, f"launchctl setenv {key}")
         self.install_old()
-        code, _ = self.mobe(["init", "--no-service", "--json"], record="init", timeout=240.0)
+        code, _ = self.mobe(["init", "--no-service", "--json"], record="init",
+                            extra={"MOBE_SERVICE_AUTOINSTALL": "0"}, timeout=240.0)
         self.check(code == 0, f"{old}: init without a service")
+        self.check(not self.unit.exists(), f"{old}: init left no service file")
         plain = self.wait_serving()
         self.check(isinstance(plain.get("pid"), int) and plain.get("version") == old,
                    f"{old}: plain daemon serving (phase {plain.get('phase')})")
