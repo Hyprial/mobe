@@ -3,6 +3,9 @@
 ``restart_world`` says which parts are real.  No test calls a start, a stop or a
 restore by hand after the daemon was restarted.
 
+- ``silent-first``: the host does not answer at first and does so during the
+  restore round.  It stays silent for the whole round in one case, whose round is
+  shortened.
 - Every case prints one ``MEASURED`` line (use ``-rA`` to see it in a pass).
 - Which states of the terminal host an Agent survives, and which addresses stay
   published, is in ``test_restart_and_host_states``.
@@ -14,7 +17,11 @@ import time
 
 import pytest
 
+from mobe.core.app.application import restore
+
 from .restart_world import SETTLE_SECONDS, World
+
+SHORT_ROUND_SECONDS = 8.0
 
 
 @pytest.fixture
@@ -26,7 +33,8 @@ def world(tmp_path_factory, request):
         built.close()
 
 
-def test_a_running_member_stays_reachable_while_the_host_is_silent(world) -> None:
+def test_a_running_member_stays_reachable_while_the_host_is_silent(world, monkeypatch) -> None:
+    monkeypatch.setattr(restore, "RESTORE_ROUND_SECONDS", SHORT_ROUND_SECONDS)
     world.start_host()
     world.run_program_before_the_restart()
     world.host.silent = True
@@ -40,9 +48,9 @@ def test_a_running_member_stays_reachable_while_the_host_is_silent(world) -> Non
 def test_a_program_that_still_runs_is_adopted_and_reachable(world, silent_first) -> None:
     world.start_host()
     world.run_program_before_the_restart()
-    world.host.silent = silent_first
+    if silent_first:
+        world.silence_host_until_after_the_restart()
     world.restart_daemon()
-    world.host.silent = False
     world.wait(world.running)
     time.sleep(SETTLE_SECONDS)
     seen = world.measure("host answers, program runs")
@@ -55,10 +63,10 @@ def test_a_program_that_still_runs_is_adopted_and_reachable(world, silent_first)
 def test_a_program_that_ended_is_not_shown_as_running(world, silent_first) -> None:
     world.start_host()
     world.run_program_before_the_restart()
-    world.host.silent = silent_first
+    if silent_first:
+        world.silence_host_until_after_the_restart()
     world.host.finish_terminal(world.terminal)
     world.restart_daemon()
-    world.host.silent = False
     world.wait(lambda: world.stored() != "running")
     time.sleep(SETTLE_SECONDS)
     seen = world.measure("host answers, program ended")
@@ -69,9 +77,9 @@ def test_a_program_that_ended_is_not_shown_as_running(world, silent_first) -> No
 @pytest.mark.parametrize("silent_first", [False, True], ids=["answers-at-once", "silent-first"])
 def test_a_program_the_host_lost_is_started_again_with_its_session(world, silent_first) -> None:
     world.start_host()
-    world.host.silent = silent_first
+    if silent_first:
+        world.silence_host_until_after_the_restart()
     world.restart_daemon()
-    world.host.silent = False
     _assert_started_again(world, "host answers, no terminal")
 
 

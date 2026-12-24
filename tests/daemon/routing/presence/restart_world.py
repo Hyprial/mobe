@@ -55,8 +55,8 @@ WAIT_SECONDS = min(RESTORE_ROUND_SECONDS, 20.0)
 
 
 class Host(FakeHcServer):
-    def __init__(self, endpoint: Path, programs: list[subprocess.Popen], *, silent: bool = False) -> None:
-        self.silent = silent
+    def __init__(self, endpoint: Path, programs: list[subprocess.Popen]) -> None:
+        self.silent = False
         self.programs = programs
         super().__init__(endpoint)
 
@@ -146,9 +146,9 @@ class World:
         self.host_starts += 1
         self.start_host()
 
-    def start_host(self, *, silent: bool = False) -> None:
+    def start_host(self) -> None:
         if self.host is None or not self.host.socket_alive:
-            self.hosts.append(Host(self.endpoint, self.programs, silent=silent))
+            self.hosts.append(Host(self.endpoint, self.programs))
 
     def _end_host(self) -> None:
         if self.host is not None:
@@ -161,11 +161,16 @@ class World:
         self.host_starts = 0
         if state == "absent":
             return
-        self.start_host(silent=state == "starting")
+        self.start_host()
         if state == "starting":
-            timer = Timer(STARTING_SECONDS, setattr, (self.host, "silent", False))
-            timer.daemon = True
-            self.timers.append(timer)
+            self.silence_host_until_after_the_restart()
+
+    def silence_host_until_after_the_restart(self) -> None:
+        """The host answers again some seconds after the next restart of the daemon."""
+        self.host.silent = True
+        timer = Timer(STARTING_SECONDS, setattr, (self.host, "silent", False))
+        timer.daemon = True
+        self.timers.append(timer)
 
     def run_program_before_the_restart(self) -> None:
         """Put a running Claude into the host, as the daemon before this one left it."""

@@ -3,6 +3,7 @@
 from hashlib import sha256
 import json
 from threading import Lock
+from time import monotonic
 
 from mobe.core.runtime.harness import reconcile_snapshot
 from mobe.core.runtime.ports import MemberTerminalKey
@@ -12,6 +13,9 @@ from . import HcTransportError, PrivateCoreSupervisor, load_bundled_hc_lock, ter
 
 
 _supervisor_lock = Lock()
+_host_start_lock = Lock()
+_HOST_POLL_SECONDS = 0.5
+_RELAUNCH_RESERVE_SECONDS = 5.0
 
 
 def _active_members(app):
@@ -80,6 +84,36 @@ def shelve_member_launch(app, row, token, *, launch_binding=None):
     return True
 
 
+def _host_answers(app, key, wanted):
+    """Whether the terminal host answers for *key* in this restore round.
+
+    After a machine restart no host runs, and one that hangs may answer later.
+    The Agents of a round share one start; then each one asks again until shortly
+    before the round ends, or until nobody wants this Agent any more.
+    """
+    supervisor = member_supervisor(app)
+    if supervisor.member_snapshot(key) is not None:
+        return True
+    with _host_start_lock:
+        if (supervisor.member_snapshot(key) is None
+                and getattr(app, "_host_start_round", None) != app._restore_deadline):
+            app._host_start_round = app._restore_deadline
+            try:
+                supervisor.ensure_running()
+            except Exception as error:  # noqa: BLE001 - whatever the reason, the host may still answer in this round
+                app._log("warn", "daemon", "member.terminal.host_start_failed", member=key.member,
+                         errorType=type(error).__name__, error=str(error)[:300])
+    while supervisor.member_snapshot(key) is None:
+        if app.stop_event.is_set() or not wanted():
+            return False
+        if monotonic() >= app._restore_deadline - _RELAUNCH_RESERVE_SECONDS:
+            app._log("error", "daemon", "member.terminal.not_restored", member=key.member,
+                     detail="The terminal host did not answer, so this Agent was not started again.")
+            return False
+        app.stop_event.wait(_HOST_POLL_SECONDS)
+    return True
+
+
 def restore_member(app, state, row):
     if row.headless or row.harness not in {"claude", "pi", "codex", "agy"}:
         return True
@@ -89,6 +123,8 @@ def restore_member(app, state, row):
         return False
     key = MemberTerminalKey(agent.agent_id, row.member or row.name, "tui")
     try:
+        if not _host_answers(app, key, lambda: launch_resource_token(app.desired_state.load(), row) == token):
+            return False
         supervisor = member_supervisor(app)
         snapshot = supervisor.member_snapshot(key)
     except (OSError, ValueError, HcTransportError):
