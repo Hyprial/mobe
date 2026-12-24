@@ -23,9 +23,9 @@
 # - PURPOSE: a dm-seal purpose other than the two that carry conversations (CONVERSATION_PURPOSES) is an error unless
 #   PURPOSES registers that purpose, file and function. Seen are: the name of a registered purpose as a string, the names
 #   that stand for it (PURPOSE_NAMES: its constant and the methods that wrap the seal), and in a file that uses the
-#   channel every value given as `purpose`, also a computed one, and the purpose passed to _seal and _open. The old
-#   modules hand their two purposes on as a variable, so only a literal counts there. It has no ledger: a new purpose
-#   needs a row in PURPOSES, which a reader sees in the diff of this file.
+#   channel every value given as `purpose`, also a computed one, and the purpose passed to _seal and _open, and
+#   to params in the old modules. The old modules hand their two purposes on as a variable, so only a literal counts
+#   there. It has no ledger: a new purpose needs a row in PURPOSES, which a reader sees in the diff of this file.
 # - COPY (reminder): a table with a message text column, or a class named like a delivery queue, that is new against
 #   the base. Adapters and workflows have good reasons for both, so it never fails the run.
 #
@@ -369,6 +369,8 @@ class _Scanner(ast.NodeVisitor):
             self._use(node, str(node.args[1].value), _last_name(node.args[0]) in self.peers)
         if name in ("_seal", "_open") and len(node.args) > 1:
             self._purpose_value(node.args[1], computed=False)
+        if name == "params" and self.old and node.args:
+            self._purpose_value(node.args[0], computed=False)
         if self.uses_channel:
             for keyword in node.keywords:
                 if keyword.arg == "purpose":
@@ -423,6 +425,8 @@ CONTROLS: dict[str, tuple[str, str, list[str]]] = {
         ["CHANNEL", "PURPOSE"]),
     "a new purpose in the old code": (
         OLD_FILE, "class _A:\n    def _f(self, r, x):\n        return self._seal(r, 'device-copy', x, b'')\n", ["PURPOSE"]),
+    "a new purpose for the parameters of the old route": (
+        OLD_FILE, "def _f(route):\n    return route.params('device-copy'), route.params('body')\n", ["PURPOSE"]),
     "the purposes of a conversation": (
         OLD_FILE, "class _A:\n    def _f(self, r, purpose):\n        self.keys.dm_seal({'purpose': purpose})\n"
         "        return self._seal(r, 'body', 1, b''), self._open(r, 'receipt', 2)\n", ["CHANNEL"]),
