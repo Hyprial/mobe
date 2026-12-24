@@ -11,7 +11,15 @@ Decision record (hc-only step 2, #2463, t1rd 2026-12-24):
   refused.  An agent that runs the command in its own shell is admitted: on this
   computer it acts as the user (d-agent-acts-as-user, owner 2026-12-21).
 - A cell document is never read here, so whoever may edit a cell cannot change
-  the choice.
+  the choice.  To keep them from widening it either, the row holds the answer of
+  ``member_tools`` that the user confirmed.  While the current answer is wider,
+  the member asks: all tools instead of a list, a listed rule that was not
+  confirmed, or a confirmed deny rule that is gone.  Rules are compared as text.
+  The row stays, so the choice holds again once the answer is back within it.
+- An answer that cannot be confirmed (an unreadable document, or rules the
+  harness cannot apply) makes the member ask as well.
+- ``Asking`` says why.  Its truth value is the answer, so a caller that forgets
+  ``.asks`` is not misled.
 - Every change is logged inside its transaction, so a change that cannot be
   logged does not happen.  The log names the asking process and its parents by
   id, and the member terminal when the caller can tell.  A command line may hold
@@ -25,9 +33,11 @@ Decision record (hc-only step 2, #2463, t1rd 2026-12-24):
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Callable, Mapping
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Protocol
 
 from mobe.kernel import ipc_errors, process_parent_pid
 
@@ -35,15 +45,75 @@ from .._base import AgentError
 
 CHANGED_EVENT = "agent.member_ask_changed"
 REQUESTED, MEMBER_LEFT, HARNESS_CHANGED = "requested", "member-left", "harness-changed"
+NOT_CHOSEN, OTHER_HARNESS, UNREADABLE_CHOICE = "not-chosen", "other-harness", "unreadable-choice"
+UNCONFIRMABLE, ALL_TOOLS_NOW, TOOLS_ADDED, DENY_REMOVED = (
+    "unconfirmable-tools", "all-tools-now", "tools-added", "deny-removed")
 _NO_ASK = "no-ask"
+_ANY, _LISTED = "no-ask-any", "no-ask-listed"
+_RULES_UNSUPPORTED = "rules-unsupported"
 _MAX_PARENTS = 8
 _TABLE = (
     "CREATE TABLE IF NOT EXISTS agent_member_ask_choices ("
     "actor TEXT NOT NULL, entity_token TEXT NOT NULL, member TEXT NOT NULL, "
-    "harness TEXT NOT NULL, choice TEXT NOT NULL, set_at_ms INTEGER NOT NULL, "
+    "harness TEXT NOT NULL, choice TEXT NOT NULL, confirmed TEXT NOT NULL, set_at_ms INTEGER NOT NULL, "
     "PRIMARY KEY (actor, member), "
     "FOREIGN KEY (actor, entity_token) REFERENCES agents(actor, entity_token) ON DELETE CASCADE)"
 )
+
+
+class Tools(Protocol):
+    """The answer of ``member_tools`` for one member."""
+
+    permissions: str
+    allow: tuple[str, ...]
+    deny: tuple[str, ...]
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class Asking:
+    """Whether a member asks, and why; *reason* is None when it does not."""
+
+    reason: str | None
+
+    @property
+    def asks(self) -> bool:
+        return self.reason is not None
+
+    def __bool__(self) -> bool:
+        return self.asks
+
+
+def _confirmable(tools: Tools) -> bool:
+    return tools.permissions in (_ANY, _LISTED) and tools.reason != _RULES_UNSUPPORTED
+
+
+def _encoded(tools: Tools) -> str:
+    rules = {"allow": tools.allow, "deny": tools.deny}
+    if any(isinstance(value, str) or not all(isinstance(rule, str) for rule in value) for value in rules.values()):
+        raise ValueError("confirmed tool rules must be lists of text")
+    return json.dumps({"permissions": tools.permissions, **{key: sorted(set(value)) for key, value in rules.items()}})
+
+
+def _decoded(stored: object) -> tuple[str, frozenset[str], frozenset[str]]:
+    value = json.loads(stored) if isinstance(stored, str) else None
+    if not isinstance(value, dict) or value.get("permissions") not in (_ANY, _LISTED):
+        raise ValueError("unreadable confirmed tools")
+    rules = [value.get("allow"), value.get("deny")]
+    if not all(isinstance(item, list) and all(isinstance(rule, str) for rule in item) for item in rules):
+        raise ValueError("unreadable confirmed tools")
+    return value["permissions"], frozenset(rules[0]), frozenset(rules[1])
+
+
+def _wider(stored: object, now: Tools) -> str | None:
+    """Why *now* allows more than the *stored* confirmation, or None."""
+
+    permissions, allow, deny = _decoded(stored)
+    if permissions == _LISTED and now.permissions == _ANY:
+        return ALL_TOOLS_NOW
+    if permissions == _LISTED and not allow.issuperset(now.allow):
+        return TOOLS_ADDED
+    return None if deny.issubset(now.deny) else DENY_REMOVED
 
 
 def _asking_processes(pid: int | None) -> list[int]:
@@ -61,37 +131,53 @@ class MemberAskChoices:
         self._registry = registry
         self._log = log
 
-    def asks(self, actor: str, member: str, harness: str) -> bool:
-        """False only when a readable row turned the questions off for this member."""
+    def _has_table(self) -> bool:
+        return self._registry._db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_member_ask_choices'"
+        ).fetchone() is not None
+
+    def asks(self, actor: str, member: str, harness: str, now: Tools) -> Asking:
+        """Does not ask only while a readable choice covers *now*, the current answer of ``member_tools``."""
 
         try:
             agent = self._registry.get(actor)
             if agent is None:
-                return True
+                return Asking(NOT_CHOSEN)
             with self._registry._lock:
                 row = self._registry._db.execute(
-                    "SELECT choice FROM agent_member_ask_choices "
-                    "WHERE actor = ? AND entity_token = ? AND member = ? AND harness = ?",
-                    (agent.actor, agent.entity_token, member, harness),
-                ).fetchone()
+                    "SELECT harness, choice, confirmed FROM agent_member_ask_choices "
+                    "WHERE actor = ? AND entity_token = ? AND member = ?",
+                    (agent.actor, agent.entity_token, member),
+                ).fetchone() if self._has_table() else None
+            if row is None:
+                return Asking(NOT_CHOSEN)
+            if row[0] != harness:
+                return Asking(OTHER_HARNESS)
+            if row[1] != _NO_ASK:
+                return Asking(UNREADABLE_CHOICE)
+            return Asking(_wider(row[2], now) if _confirmable(now) else UNCONFIRMABLE)
         except (sqlite3.Error, AgentError, ValueError):
-            return True
-        return row is None or row[0] != _NO_ASK
+            return Asking(UNREADABLE_CHOICE)
 
     def set(
-        self, actor: str, member: str, harness: str, *, ask: bool, origin: str | None, peer_pid: int | None = None,
+        self, actor: str, member: str, harness: str, *, ask: bool, origin: str | None,
+        confirmed: Tools | None = None, peer_pid: int | None = None,
         terminal_of: Callable[[tuple[int, ...]], str | None] | None = None,
     ) -> bool:
         """Store the choice and return whether it changed.
 
         *origin* and *peer_pid* are what the socket recorded, never request
-        parameters.  *terminal_of* maps the asking processes to the name of the
-        member terminal they run in.
+        parameters.  Turning the questions off needs *confirmed*, the answer of
+        ``member_tools`` the user was shown.  *terminal_of* maps the asking
+        processes to the name of the member terminal they run in.
         """
 
         ipc_errors.require_local_operator(origin, "Only this computer can change whether a member asks.")
         if type(ask) is not bool or not all(isinstance(item, str) and item for item in (member, harness)):
             raise ValueError("a member name, its harness and a true or false choice are required")
+        if not ask and (confirmed is None or not _confirmable(confirmed)):
+            raise ValueError("turning the questions off needs tools that the user can confirm")
+        tools = None if ask else _encoded(confirmed)
         agent = self._registry.require(actor)
         processes = _asking_processes(peer_pid)
         terminal = terminal_of(tuple(processes)) if terminal_of is not None and processes else None
@@ -99,19 +185,24 @@ class MemberAskChoices:
         with self._registry._lock, db:
             db.execute("BEGIN IMMEDIATE")
             db.execute(_TABLE)
-            before = self.asks(agent.actor, member, harness)
+            wanted = (agent.entity_token, harness, _NO_ASK, tools)
+            before = None if ask else db.execute(
+                "SELECT entity_token, harness, choice, confirmed FROM agent_member_ask_choices "
+                "WHERE actor = ? AND member = ?", (agent.actor, member),
+            ).fetchone()
             removed = db.execute(
                 "DELETE FROM agent_member_ask_choices WHERE actor = ? AND member = ?", (agent.actor, member)
             ).rowcount
-            changed = bool(removed) if ask else before
+            changed = bool(removed) if ask else before is None or tuple(before) != wanted
             if not ask:
                 db.execute(
-                    "INSERT INTO agent_member_ask_choices VALUES (?, ?, ?, ?, ?, ?)",
-                    (agent.actor, agent.entity_token, member, harness, _NO_ASK, self._registry.now_ms()),
+                    "INSERT INTO agent_member_ask_choices VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (agent.actor, agent.entity_token, member, harness, _NO_ASK, tools, self._registry.now_ms()),
                 )
             if changed:
                 self._log("info", "agents", CHANGED_EVENT, agent=agent.actor, member=member,
-                          ask=ask, cause=REQUESTED, askedByPids=processes, askedInTerminal=terminal)
+                          ask=ask, tools=None if ask else confirmed.permissions, cause=REQUESTED,
+                          askedByPids=processes, askedInTerminal=terminal)
         return changed
 
     def members_changed(self, actor: str, members: Mapping[str, str | None]) -> tuple[str, ...]:
@@ -124,8 +215,7 @@ class MemberAskChoices:
         agent = self._registry.require(actor)
         db = self._registry._db
         with self._registry._lock:
-            if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = "
-                          "'agent_member_ask_choices'").fetchone() is None:
+            if not self._has_table():
                 return ()
             stale = [
                 (member, HARNESS_CHANGED if member in members else MEMBER_LEFT)
@@ -143,8 +233,12 @@ class MemberAskChoices:
                     db.execute("DELETE FROM agent_member_ask_choices WHERE actor = ? AND member = ?",
                                (agent.actor, member))
                     self._log("info", "agents", CHANGED_EVENT, agent=agent.actor, member=member,
-                              ask=True, cause=cause, askedByPids=[], askedInTerminal=None)
+                              ask=True, tools=None, cause=cause, askedByPids=[], askedInTerminal=None)
         return tuple(member for member, _ in stale)
 
 
-__all__ = ["CHANGED_EVENT", "HARNESS_CHANGED", "MEMBER_LEFT", "MemberAskChoices", "REQUESTED"]
+__all__ = [
+    "ALL_TOOLS_NOW", "Asking", "CHANGED_EVENT", "DENY_REMOVED", "HARNESS_CHANGED", "MEMBER_LEFT",
+    "MemberAskChoices", "NOT_CHOSEN", "OTHER_HARNESS", "REQUESTED", "TOOLS_ADDED", "UNCONFIRMABLE",
+    "UNREADABLE_CHOICE",
+]

@@ -46,8 +46,8 @@ What a member may use once "do not ask" is on (hc-only step 2, #2463, t1rd
   longer exist, and their homes had to be created anew, so they are left out.
 - A document with problems gives no answer.  The member then asks, and "do not
   ask" cannot be confirmed for it.
-- Rules on a member whose harness cannot apply them count as a limit, which its
-  launch refuses, so that no rule is dropped in silence.
+- Rules on a member whose harness cannot apply them count as a limit, so that no
+  rule is dropped in silence.  "Do not ask" cannot be confirmed for it either.
 """
 
 from __future__ import annotations
