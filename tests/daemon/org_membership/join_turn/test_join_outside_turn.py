@@ -497,6 +497,11 @@ def test_without_a_host_a_turn_and_a_join_do_not_wait_for_each_other(tmp_path):
 
 
 def test_a_replaced_actor_shares_the_lock_of_the_join_that_still_runs(tmp_path, host):
+    """Afterwards no lock is left, although the engine still runs.
+
+    The thread of a stopped actor lets go of its handler just after the stop is
+    confirmed, so the last check waits for that.
+    """
     entered, release = threading.Event(), threading.Event()
 
     def join(_link):
@@ -525,10 +530,16 @@ def test_a_replaced_actor_shares_the_lock_of_the_join_that_still_runs(tmp_path, 
                 release.set()
             assert joining.result(timeout=20) == JOINED
 
+    def no_lock_is_left():
+        gc.collect()
+        assert list(registry._membership_locks) == []
+
     try:
         join_across_a_replacement()
         assert registry.evict(ORG)
-        gc.collect()
-        assert ORG not in registry._membership_locks
+        for number in range(5):
+            registry.for_org(f"group-{number}")
+            assert registry.evict(f"group-{number}")
+        eventually(no_lock_is_left)
     finally:
         registry.close()

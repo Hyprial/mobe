@@ -59,6 +59,12 @@
 #   `_membership_lock` in a turn or while holding `_mutation_lock`. Leave
 #   processing, removal, deletion, publication and the forwarding reconcile
 #   never take it, so whatever a join waits for can finish (KP-370).
+# - The handler factory refers to the actor weakly: the engine keeps the record
+#   of a stopped cell, with its factory, until it shuts down, and would keep
+#   every retired actor and its join lock with it. While the cell runs, its
+#   handler is a bound method and holds the actor.
+# - `read_login_generation` is imported where it is used: importing it loads the
+#   credentials package, which the daemon application must not load (T11).
 """Per-org ``OrgCellActor`` wrapping org membership/network services and roster state."""
 
 from __future__ import annotations
@@ -71,6 +77,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from weakref import proxy
 
 from mobe.core.domain.cells.kinds.org.cell_actor.sub_org import (
     snapshot_sub_org_status,
@@ -90,7 +97,6 @@ from mobe.core.domain.cells.kinds.org.cell_actor.sync import (
 )
 from mobe.core.domain.cells.kinds.org.network.binding import is_unknown_org_space
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
-from mobe.identity import read_login_generation
 from mobe.kernel import (
     ActorSpec,
     AdmissionResult,
@@ -187,7 +193,7 @@ class OrgCellActor:
     def _spawn(self) -> None:
         spec = ActorSpec(
             name=f"{ORG_CELL_ACTOR_GROUP}-{self._org}",
-            handler_factory=lambda: self._receive,
+            handler_factory=lambda self=proxy(self): self._receive,
             undelivered_sink=self._settle_undelivered,
             mailbox_capacity=128,
             supervision_profile=STATE_AUTHORITY,
@@ -546,6 +552,8 @@ class OrgCellActor:
 
     def _serving_identity(self) -> tuple[Any, Any, int | None]:
         """The account and device, the storage, and the generation of the sign-in."""
+        from mobe.identity import read_login_generation
+
         home = getattr(self._app, "mobe_home", None)
         return (
             (getattr(self._app, "owner", None), getattr(self._app, "node_id", None)),
@@ -580,18 +588,19 @@ class OrgCellActor:
                 self._refresh_snapshot(retired=result.get("phase") == "complete")
             return result
 
-        def _complete(operation: str) -> dict[str, Any]:
-            receipt = self._service_factory().leave_complete(self._org, operation)
-            self._refresh_snapshot(retired=True)
-            return receipt
-
         with self._serialize_membership():
             result = self._dispatch(_prepare)
             if result.get("phase") != "orgfs-pending":
                 return result
             operation = result["operationId"]
             self._service_factory().leave_settle(self._org, operation)
-            return self._dispatch(lambda: _complete(operation))
+
+            def _complete() -> dict[str, Any]:
+                receipt = self._service_factory().leave_complete(self._org, operation)
+                self._refresh_snapshot(retired=True)
+                return receipt
+
+            return self._dispatch(_complete)
 
     def org_remove(
         self,
