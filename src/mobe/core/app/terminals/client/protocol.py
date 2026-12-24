@@ -53,6 +53,13 @@ class TerminalStatus:
 
 
 @dataclass(frozen=True, slots=True)
+class TerminalSendResult:
+    started: bool | None
+    turn: int | None
+    status: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class TerminalRecord:
     address: str
     name: str | None
@@ -90,6 +97,10 @@ class HcStreamEvent:
 
 class HcTransportError(Exception):
     """A local IPC failure while exchanging a protocol frame."""
+
+
+class HcDeliveryUnknownError(HcTransportError):
+    """The transport failed before hc confirmed a terminal delivery."""
 
 
 class HcStreamClosed(HcTransportError):
@@ -235,6 +246,17 @@ def parse_terminal_status(value: Mapping[str, Any]) -> TerminalStatus:
         kind=value.get("kind") if isinstance(value.get("kind"), str) else None,
         app=value.get("app") if isinstance(value.get("app"), str) else None,
         msg=value.get("msg") if isinstance(value.get("msg"), str) else None,
+    )
+
+
+def parse_terminal_send(value: Mapping[str, Any]) -> TerminalSendResult:
+    started = value.get("started")
+    turn = value.get("turn")
+    status = value.get("status")
+    return TerminalSendResult(
+        started=started if isinstance(started, bool) else None,
+        turn=turn if type(turn) is int and 0 <= turn <= 2**64 - 1 else None,
+        status=status if isinstance(status, str) else None,
     )
 
 

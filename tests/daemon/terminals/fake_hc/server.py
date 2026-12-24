@@ -22,7 +22,7 @@ import json
 from pathlib import Path
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Container, Mapping, Sequence
 from typing import Any
 
 from mobe.kernel import listen_local_ipc
@@ -102,6 +102,9 @@ class FakeHcServer:
         initial_subscription_event: Mapping[str, Any] | None = None,
         terminal_run_events: Sequence[str] | None = None,
         before_subscribe_response: Callable[[], None] | None = None,
+        response_delays: Mapping[str, float] | None = None,
+        drop_methods: Container[str] | None = None,
+        terminal_send_result: Mapping[str, Any] | None = None,
     ) -> None:
         self.endpoint = Path(endpoint)
         self.version = version
@@ -115,6 +118,13 @@ class FakeHcServer:
         )
         self.terminal_run_events = tuple(terminal_run_events or ())
         self._before_subscribe_response = before_subscribe_response
+        self._response_delays = dict(response_delays or {})
+        self._drop_methods = drop_methods or ()
+        self._terminal_send_result = dict(
+            terminal_send_result
+            if terminal_send_result is not None
+            else {"started": True, "turn": 7, "status": "idle", "future": "ignored"}
+        )
         self._core = {"id": "fake-core-id", "name": "fake-core"}
         self._holders = [dict(holder) for holder in holders or ()]
         self.server_pid = server_pid
@@ -122,6 +132,7 @@ class FakeHcServer:
         self._stop = threading.Event()
         self._lock = threading.RLock()
         self.frames: list[dict[str, Any]] = []
+        self.request_received = threading.Event()
         self._terminals: dict[str, _FakeTerminal] = {}
         self._subscriptions: list[_Subscription] = []
         self._workers: list[threading.Thread] = []
@@ -274,10 +285,17 @@ class FakeHcServer:
                 return
             with self._lock:
                 self.frames.append(dict(frame))
+            self.request_received.set()
             if frame.get("method") == "events.subscribe":
                 subscription = self._handle_subscribe_and_respond(frame, stream)
             else:
                 response, subscription = self._handle_request(frame, stream)
+                method = frame.get("method")
+                if method in self._drop_methods:
+                    return
+                delay = self._response_delays.get(str(method), 0.0)
+                if delay > 0 and self._stop.wait(delay):
+                    return
                 self._send_response(stream, response)
             if subscription is None:
                 return
@@ -389,9 +407,19 @@ class FakeHcServer:
         if method == "terminal.read":
             self._require_terminal(str(params.get("terminal")))
             return {"text": "", "lines": []}, None
-        if method == "terminal.send" or method == "terminal.keys":
+        if method == "terminal.send":
             self._require_terminal(str(params.get("terminal")))
-            return {"sent": True}, None
+            if not isinstance(params.get("text"), str):
+                raise _FakeError("invalid_params", "text must be a string")
+            return dict(self._terminal_send_result), None
+        if method == "terminal.keys":
+            self._require_terminal(str(params.get("terminal")))
+            keys = params.get("keys")
+            if not isinstance(keys, list) or any(
+                not isinstance(item, str) for item in keys
+            ):
+                raise _FakeError("invalid_params", "keys must be a string list")
+            return {"turn": 0, "status": None}, None
         if method == "events.subscribe":
             with self._lock:
                 snapshot = self._snapshot_locked(params)

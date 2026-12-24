@@ -14,19 +14,23 @@ from mobe.kernel import connect_local_ipc
 
 from .protocol import (
     CoreStatus,
+    HcDeliveryUnknownError,
     HcRpcError,
     HcTransportError,
     HelloResult,
     SubscribeSnapshot,
     TerminalRecord,
+    TerminalSendResult,
     parse_core_status,
     parse_hello,
     parse_snapshot,
     parse_terminal,
     parse_terminal_list,
+    parse_terminal_send,
 )
 
 _NAME_PATTERN = re.compile(r"^[a-z0-9._-]{1,32}$")
+_DEFAULT_TIMEOUT = object()
 
 
 class HcClient:
@@ -37,6 +41,24 @@ class HcClient:
         self.timeout = timeout
         self._request_ids = itertools.count(1)
         self._request_lock = threading.Lock()
+        self._stream_lock = threading.Lock()
+        self._active_streams: set[Any] = set()
+        self._closed = False
+
+    def close(self) -> None:
+        """Cancel active requests and refuse new requests on this client."""
+        with self._stream_lock:
+            self._closed = True
+            streams = tuple(self._active_streams)
+        for stream in streams:
+            try:
+                stream.shutdown(2)
+            except (OSError, ValueError):
+                pass
+            try:
+                stream.close()
+            except (OSError, ValueError):
+                pass
 
     def hello(self) -> HelloResult:
         value = self._request("hello", {"generation": 1, "framed": False})
@@ -118,11 +140,29 @@ class HcClient:
     def terminal_read(self, terminal: str, **params: Any) -> Mapping[str, Any]:
         return self._request("terminal.read", {"terminal": terminal, **params})
 
-    def terminal_send(self, terminal: str, text: str) -> Mapping[str, Any]:
-        return self._request("terminal.send", {"terminal": terminal, "text": text})
+    def terminal_send(self, terminal: str, text: str) -> TerminalSendResult:
+        try:
+            value = self._request(
+                "terminal.send",
+                {"terminal": terminal, "text": text},
+                timeout=None,
+            )
+        except HcRpcError:
+            raise
+        except HcTransportError as error:
+            raise HcDeliveryUnknownError(
+                f"hc terminal delivery is unknown: {error}"
+            ) from error
+        return parse_terminal_send(value)
 
-    def terminal_keys(self, terminal: str, keys: str) -> Mapping[str, Any]:
-        return self._request("terminal.keys", {"terminal": terminal, "keys": keys})
+    def terminal_keys(
+        self, terminal: str, keys: Sequence[str]
+    ) -> Mapping[str, Any]:
+        if isinstance(keys, str) or any(not isinstance(item, str) for item in keys):
+            raise ValueError("keys must be a sequence of strings")
+        return self._request(
+            "terminal.keys", {"terminal": terminal, "keys": list(keys)}
+        )
 
     def subscribe(
         self,
@@ -142,12 +182,27 @@ class HcClient:
     ) -> Any:
         return self.subscribe(labels=labels, read_timeout=read_timeout)
 
-    def _request(self, method: str, params: Mapping[str, Any]) -> Any:
+    def _request(
+        self,
+        method: str,
+        params: Mapping[str, Any],
+        *,
+        timeout: Any = _DEFAULT_TIMEOUT,
+    ) -> Any:
         with self._request_lock:
             request_id = next(self._request_ids)
-        with self._connect() as stream:
-            self._send(stream, request_id, method, params)
-            response = _decode_line(_read_line(stream, self.timeout))
+        read_timeout = self.timeout if timeout is _DEFAULT_TIMEOUT else timeout
+        stream = self._connect()
+        try:
+            self._register_stream(stream)
+            try:
+                self._send(stream, request_id, method, params)
+                response = _decode_line(_read_line(stream, read_timeout))
+            finally:
+                with self._stream_lock:
+                    self._active_streams.discard(stream)
+        finally:
+            stream.close()
         if response.get("id") != request_id:
             raise HcTransportError("hc returned a response for another request")
         if "error" in response:
@@ -159,9 +214,18 @@ class HcClient:
             raise HcTransportError("hc response result is not an object")
         return result
 
+    def _register_stream(self, stream: Any) -> None:
+        with self._stream_lock:
+            if self._closed:
+                raise HcTransportError("hc client is closed")
+            self._active_streams.add(stream)
+
     def _open_subscription(
         self, params: Mapping[str, Any]
     ) -> tuple[Any, SubscribeSnapshot, bytearray]:
+        with self._stream_lock:
+            if self._closed:
+                raise HcTransportError("hc client is closed")
         with self._request_lock:
             request_id = next(self._request_ids)
         stream = self._connect()
@@ -216,9 +280,12 @@ def probe_socket_alive(socket_path: Path, timeout: float = 1.0) -> bool:
 
 
 def _read_line(
-    stream: Any, timeout: float, buffer: bytearray | None = None
+    stream: Any, timeout: float | None, buffer: bytearray | None = None
 ) -> bytes:
-    stream.settimeout(timeout)
+    try:
+        stream.settimeout(timeout)
+    except OSError as error:
+        raise HcTransportError(str(error)) from error
     pending = buffer if buffer is not None else bytearray()
     while True:
         newline = pending.find(b"\n")

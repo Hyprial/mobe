@@ -1,8 +1,9 @@
 from pathlib import Path
+import threading
 
 import pytest
 
-from mobe.core.app.terminals.client.protocol import HcRpcError
+from mobe.core.app.terminals.client.protocol import HcRpcError, HcTransportError
 from mobe.core.app.terminals.client.rpc import HcClient, probe_socket_alive
 from tests.daemon.terminals.fake_hc.server import FakeHcServer
 
@@ -93,3 +94,118 @@ def test_rpc_error_uses_data_kind_over_numeric_code(tmp_path: Path) -> None:
 
 def test_client_does_not_expose_server_restart() -> None:
     assert not hasattr(HcClient, "server_restart")
+
+
+def test_terminal_keys_uses_an_array_and_send_returns_typed_fields(
+    tmp_path: Path,
+) -> None:
+    endpoint = tmp_path / "hc.sock"
+    with FakeHcServer(endpoint) as server:
+        client = HcClient(endpoint)
+        terminal = client.terminal_run(["pi"])
+
+        result = client.terminal_send(terminal.address, "new message")
+        client.terminal_keys(terminal.address, ["ctrl+c", "enter"])
+
+        assert (result.started, result.turn, result.status) == (True, 7, "idle")
+        send_frame = next(
+            frame for frame in server.frames if frame["method"] == "terminal.send"
+        )
+        keys_frame = next(
+            frame for frame in server.frames if frame["method"] == "terminal.keys"
+        )
+        assert send_frame["params"] == {
+            "terminal": terminal.address,
+            "text": "new message",
+        }
+        assert keys_frame["params"]["keys"] == ["ctrl+c", "enter"]
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ({}, (None, None, None)),
+        ({"turn": 4}, (None, 4, None)),
+        (
+            {"started": False, "turn": 5, "status": None, "future": "ignored"},
+            (False, 5, None),
+        ),
+        (
+            {"started": "yes", "turn": "6", "status": {"state": "idle"}},
+            (None, None, None),
+        ),
+    ],
+)
+def test_terminal_send_missing_or_unknown_fields_are_not_started(
+    monkeypatch: pytest.MonkeyPatch,
+    payload: dict[str, object],
+    expected: tuple[bool | None, int | None, str | None],
+) -> None:
+    client = HcClient(Path("unused"))
+    monkeypatch.setattr(
+        client, "_request", lambda _method, _params, **_kwargs: payload
+    )
+
+    result = client.terminal_send("t1", "new message")
+
+    assert (result.started, result.turn, result.status) == expected
+
+
+def test_terminal_send_has_no_client_read_deadline(tmp_path: Path) -> None:
+    endpoint = tmp_path / "hc.sock"
+    with FakeHcServer(endpoint, response_delays={"terminal.send": 0.1}):
+        terminal = HcClient(endpoint).terminal_run(["pi"])
+        client = HcClient(endpoint, timeout=0.01)
+
+        result = client.terminal_send(terminal.address, "wait for my draft")
+
+        assert result.started is True
+
+
+def test_other_requests_keep_the_client_read_deadline(tmp_path: Path) -> None:
+    endpoint = tmp_path / "hc.sock"
+    with FakeHcServer(endpoint, response_delays={"terminal.get": 0.1}):
+        terminal = HcClient(endpoint).terminal_run(["pi"])
+        client = HcClient(endpoint, timeout=0.01)
+
+        with pytest.raises(HcTransportError, match="timed out"):
+            client.terminal_get(terminal.address)
+
+
+def test_closing_client_interrupts_send_with_unknown_delivery(tmp_path: Path) -> None:
+    endpoint = tmp_path / "hc.sock"
+    with FakeHcServer(
+        endpoint,
+        response_delays={"terminal.send": 30.0},
+    ) as server:
+        client = HcClient(endpoint)
+        terminal = client.terminal_run(["pi"])
+        errors: list[BaseException] = []
+        server.request_received.clear()
+
+        def send() -> None:
+            try:
+                client.terminal_send(terminal.address, "wait for my draft")
+            except BaseException as error:
+                errors.append(error)
+
+        sender = threading.Thread(target=send, daemon=True)
+        sender.start()
+        assert server.request_received.wait(timeout=2.0)
+        client.close()
+        sender.join(timeout=2.0)
+
+        assert not sender.is_alive()
+        assert len(errors) == 1
+        assert isinstance(errors[0], HcTransportError)
+        assert "delivery is unknown" in str(errors[0])
+
+
+def test_losing_hc_connection_reports_unknown_delivery(tmp_path: Path) -> None:
+    endpoint = tmp_path / "hc.sock"
+    with FakeHcServer(endpoint, drop_methods={"terminal.send"}):
+        client = HcClient(endpoint)
+        terminal = client.terminal_run(["pi"])
+
+        with pytest.raises(HcTransportError, match="delivery is unknown"):
+            client.terminal_send(terminal.address, "new message")
