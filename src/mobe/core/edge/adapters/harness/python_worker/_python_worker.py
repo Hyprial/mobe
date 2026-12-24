@@ -3,6 +3,9 @@
 The parent process owns admission and inbox custody.  This module owns only
 the v1 JSONL wire and a bounded executor; it never acknowledges, retries, or
 discards an inbox row.
+
+Frames are written to stdout as bytes: the parent accepts only a bare ``\\n``
+ending, and text mode on Windows would write ``\\r\\n``.
 """
 
 from __future__ import annotations
@@ -350,8 +353,8 @@ def build_route_frame(
 def _emit(lock: threading.Lock, value: dict[str, object]) -> None:
     encoded = json.dumps(value, sort_keys=True, separators=(",", ":"))
     with lock:
-        sys.stdout.write(encoded + "\n")
-        sys.stdout.flush()
+        sys.stdout.buffer.write(encoded.encode("utf-8") + b"\n")
+        sys.stdout.buffer.flush()
 
 
 def _error_frame(
