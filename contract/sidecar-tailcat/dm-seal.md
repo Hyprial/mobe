@@ -150,6 +150,18 @@ nonce `08 × 12` and yields
 BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcICAgICAgICAgICAi7OqajpApe8idzkGdARrdsbtzRezuJwp5MN1YDDqoqxPRUNBxLFTxmE6ZxGO7ZWcsaxs1pxy9Y2DuR77CK3WL9CMTgOFP-C7cuLa3wYNhzRffFiHVNfrJORO1boQykFPwbK66lGSSLzciQTyHVxn5dZCmY4Oa2
 ```
 
+A `device-move` from `a` to `b` uses the same roster values, the binding
+
+```json
+{"senderUid":"u.a","recipientUid":"u.a","senderDeviceId":"a","recipientDeviceId":"b","messageId":"operation-1","conversationId":"operation-1","digest":"8c0cc17a04942cc4f8e0fe0b302606d3108860c126428ba2ceeb5f9ed41c2b05"}
+```
+
+the payload `09 × 32`, salt `0a × 32`, nonce `0b × 12` and yields
+
+```text
+CgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoLCwsLCwsLCwsLCwsNSKQkzojl8xJfjY4QEz75t1M-6xPPvqIoEoNg8fsW403KsoD0zsbpXz-BNYDrs899kwiBjNW7sq_iL37pE8VJ_DV5RfAjA4-X-Q6mhmLlJObUHeOBLGoj5Nu5NWOu-UEEaDdjKr6k_VYsZHNRoaP9bmX5_QXroMHLPKhBlkOTAh8kcrPMY0FcWNoz71mvMF2-o8yUEAHwvQ5JY4x-e2fP_SHJKcoTqetmag
+```
+
 From `sidecar/mobe-tailcat` run
 `go test ./internal/keys ./internal/proto ./internal/engine -run '^TestDM' -count=1`
 and `go test ./internal/serve -run '^TestApprovedDeviceRedemptionThroughServe$/^DM$' -count=1`.

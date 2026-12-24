@@ -93,6 +93,8 @@ class DeviceMoves:
         if device_id == state.device_id:
             raise MoveRefused(MoveRefusal.THIS_DEVICE)
         for view in state.views:
+            if space_id not in (None, view["spaceId"]):
+                continue
             device = _own_device(view, state, device_id)
             if device is not None:
                 return device

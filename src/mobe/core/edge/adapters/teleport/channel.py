@@ -11,8 +11,8 @@
 #   at its second block, also at a target that restarted. The first block cannot be bound like this, so the target must
 #   not act on it. The salt goes into the associated data and not into the key, so the key and nonce rules stay as above.
 # - The user, the operation and both devices are part of the derivation, so another value of any of them gives another key.
-# - Every failure and close() drop the keys, and the cipher is cleared inside its holder too, because a raised error can
-#   still refer to that holder. Python cannot erase the bytes from memory.
+# - Every failure, also one raised by the replies themselves, and close() drop the keys. The cipher is cleared inside
+#   its holder too, because a raised error can still refer to that holder. Python cannot erase the bytes from memory.
 # - A lock keeps two threads from using one number. It is not held while a caller waits for a reply, so close() is
 #   never delayed by the network.
 """The two ends of one move's encrypted channel."""
@@ -121,7 +121,8 @@ class EncryptedMoveChannel:
         with self._lock:
             sending = self._sending
             if (
-                sending is None or _KIND.fullmatch(kind) is None or len(data) > MAX_MOVE_BLOCK_BYTES
+                sending is None or not isinstance(kind, str) or not isinstance(data, bytes)
+                or _KIND.fullmatch(kind) is None or len(data) > MAX_MOVE_BLOCK_BYTES
                 or not sending.fits(kind)
             ):
                 raise self._break()
@@ -162,8 +163,17 @@ class EncryptedMoveChannel:
         return direction, MoveBlock(kind, data, bool(last))
 
     def open_reply(self, candidates: Iterable[bytes]) -> MoveBlock:
+        try:
+            return self._next_block(candidates)
+        except BaseException:
+            self.close()
+            raise
+
+    def _next_block(self, candidates: Iterable[bytes]) -> MoveBlock:
         for wire in candidates:
             with self._lock:
+                if self._sending is None:
+                    raise self._break()
                 opened = self._try(wire)
                 if opened is None:
                     continue
@@ -175,8 +185,7 @@ class EncryptedMoveChannel:
                 if self._source and self._sending is not None:
                     self._sending.confirms = direction.salt
                 return block
-        with self._lock:
-            raise self._break()
+        raise MoveChannelBroken
 
     def open(self, block: bytes) -> MoveBlock:
         return self.open_reply((block,))
