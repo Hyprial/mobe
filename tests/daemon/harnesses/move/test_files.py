@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 
 from mobe.core.runtime.ports.interface import (
-    FileKind, MoveError, MovingCell, entries, inner_folders, made_entry, read_entry, remove_entries, renamed, write_entries,
+    FileKind, MoveError, MoveFile, MovingCell, entries, inner_folders, leads_outside, made_entry, new_file, read_entry,
+    read_inner, remove_entries, renamed, write_entries,
 )
 from mobe.kernel import link_directory
 
@@ -157,3 +158,110 @@ def test_every_folder_on_the_way_to_a_file_is_private(homes):
     write_entries(target, [read_entry(source / "state/config/deeper/file", "state/config/deeper/file")])
     assert {path.name: path.stat().st_mode & 0o777 for path in target.rglob("*") if path.is_dir()} == {
         "state": 0o700, "config": 0o700, "deeper": 0o700}
+
+
+def link(name, target):
+    return MoveFile(name, FileKind.LINK, target=str(target))
+
+
+@pytest.mark.parametrize("links", [
+    [("a", "{outside}")], [("a", "../source")], [("a", "{home}/../source")], [("a", "b/../../source")],
+    [("a", "b/../../source"), ("b", "folder")], [("a", "b/../source"), ("b", ".")], [("b", "."), ("a", "b/../source")],
+    [("folder/a", "../b/../source"), ("b", "{home}")],
+])
+def test_no_link_that_leads_out_of_the_home_is_left(homes, links):
+    outside, target = homes
+    sent = [made_entry("folder/file", b"")] + [link(name, to.format(outside=outside, home=target)) for name, to in links]
+    with pytest.raises(MoveError, match="out of the agent home"):
+        write_entries(target, sent)
+    assert list(entries(target)) == [("folder/file", FileKind.FILE)]
+
+
+def test_a_second_part_cannot_turn_a_link_of_the_first_one_outside(homes):
+    _, target = homes
+    write_entries(target, [link("a", "b/../source")])
+    with pytest.raises(MoveError, match="out of the agent home"):
+        write_entries(target, [link("b", ".")])
+    assert [name for name, _ in entries(target)] == ["a"]
+
+
+def test_links_that_stay_inside_arrive_also_through_each_other(homes):
+    _, target = homes
+    write_entries(target, [link("a", "b/file"), link("b", "folder"), link("c", target / "folder"), made_entry("folder/file", b"text")])
+    assert (target / "a").read_text() == "text" and (target / "c").resolve() == target / "folder"
+
+
+def test_a_link_counts_by_where_it_really_leads(homes):
+    source, target = homes
+    write(source, "real/file")
+    for name, to in (("in", "real"), ("out", target), ("via", "out/file"), ("up", "../target")):
+        link_directory(to, source / name)
+    assert {name: leads_outside(source, name) for name in ("in", "out", "via", "up")} == {
+        "in": False, "out": True, "via": True, "up": True}
+
+
+def test_an_absolute_link_is_sent_with_the_real_path_of_the_home(homes, tmp_path):
+    source, _ = homes
+    write(source, "real/file")
+    link_directory(source, tmp_path / "other-name")
+    link_directory(tmp_path / "other-name/real", source / "link")
+    link_directory("real", source / "relative")
+    assert read_inner(source, "link").target == str(source / "real")
+    assert read_inner(source, "relative").target == "real"
+
+
+def test_a_file_that_appears_during_the_transfer_is_kept(homes):
+    _, target = homes
+
+    def blocks():
+        yield b"te"
+        write(target, "a/file", "of somebody else")
+        yield b"xt"
+
+    with pytest.raises(MoveError, match="exists already"):
+        write_entries(target, [replace(made_entry("a/file", b"text"), blocks=blocks)])
+    assert list(entries(target)) == [("a/file", FileKind.FILE)] and (target / "a/file").read_text() == "of somebody else"
+
+
+def test_without_hard_links_nothing_is_written(homes, monkeypatch):
+    def refuse(*_, **__):
+        raise PermissionError("not supported")
+
+    monkeypatch.setattr(os, "link", refuse)
+    with pytest.raises(OSError, match="not supported"):
+        write_entries(homes[1], [made_entry("file", b"text")])
+    assert not list(entries(homes[1]))
+
+
+@pytest.mark.parametrize("replaces", [False, True])
+def test_a_new_file_gets_its_name_at_the_end_and_replaces_only_if_asked(homes, replaces):
+    path = write(homes[0], "file", "before")
+    if replaces:
+        with new_file(path, 0o640, replaces=True) as copy:
+            copy.write_text("after")
+            assert path.read_text() == "before"
+        assert path.read_text() == "after"
+    else:
+        with pytest.raises(MoveError, match="exists already"), new_file(path, 0o640) as copy:
+            copy.write_text("after")
+        assert path.read_text() == "before"
+    with pytest.raises(ValueError), new_file(path, 0o640, replaces=True) as copy:
+        copy.write_text("half")
+        raise ValueError
+    assert [name for name, _ in entries(homes[0])] == ["file"] and path.read_text() != "half"
+
+
+def test_an_absolute_name_is_refused_even_inside_the_home(homes):
+    with pytest.raises(MoveError, match="does not lie"):
+        write_entries(homes[1], [made_entry(str(homes[1] / "file"), b"")])
+
+
+@pytest.mark.parametrize("name", ["", "../source/kept", "{home}/own", "{outside}/kept", "a/../own", "link/kept"])
+def test_only_names_inside_the_home_are_removed(homes, name):
+    source, target = homes
+    write(source, "kept")
+    write(target, "own")
+    link_directory(source, target / "link")
+    with pytest.raises(MoveError, match="does not lie"):
+        remove_entries(target, ["own", name.format(home=target, outside=source)])
+    assert (source / "kept").is_file() and (target / "own").is_file()

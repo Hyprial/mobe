@@ -11,8 +11,8 @@ import pytest
 from mobe.core.app.composition.harness_homes import harness_homes
 from mobe.core.runtime.agent.home.native_credential import NATIVE_CREDENTIAL_FILES
 from mobe.core.runtime.harness.move import HarnessMovePart
-from mobe.core.runtime.ports.interface import entries, member_folder_name
-from mobe.kernel import HarnessLaunchSpec
+from mobe.core.runtime.ports.interface import MoveError, entries, member_folder_name
+from mobe.kernel import HarnessLaunchSpec, link_directory
 
 from .support import FILES, KEY, OWN, WAITING, WAITING_FOLDER, cell, database, fates, full_home, part, pi_talk, write
 
@@ -140,6 +140,7 @@ def test_a_conversation_only_an_older_folder_holds_refuses_the_move(tmp_path, in
     write(home, f"{current}/sessions/{'1_x' if in_current else '1_y'}.jsonl", pi_talk(name="x" if in_current else "y"))
     problems = part().check(cell(home, replace(WAITING, session_ref="x")))
     assert [item.blocks for item in problems if "older version" in item.message] == blocks
+    assert any(item.blocks for item in problems) is not in_current
 
 
 def blocking(home):
@@ -161,7 +162,7 @@ def test_a_locked_codex_database_is_found_before_the_move(tmp_path):
     assert blocking(tmp_path) == []
 
 
-@pytest.mark.parametrize("text", ["damaged", "", '{"type": "message"}\n'])
+@pytest.mark.parametrize("text", ["damaged", "", '{"type": "message"}\n', pi_talk(name="other")])
 def test_a_damaged_pi_header_is_found_before_the_move(tmp_path, text):
     path = write(tmp_path, "state/pi/1_x.jsonl", text)
     message, = blocking(tmp_path)
@@ -185,3 +186,87 @@ def test_a_database_in_use_is_read_with_its_latest_changes(tmp_path):
         before = path.read_bytes()
         assert blocking(tmp_path) == []
         assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("name", [
+    "secrets/native/pi/sessions", "secrets/native/claude/projects", f"{OWN}/codex/sessions", f"{OWN}/claude/claude/projects/-work",
+    f"{OWN}/codex/sessions/2026/12/24/rollout-x.jsonl", "secrets/native/codex/state_5.sqlite", "state/pi", "state/sessions",
+    "state/home/.claude", "harness",
+])
+@pytest.mark.parametrize("there", [True, False])
+def test_a_conversation_behind_a_link_out_of_the_home_refuses_the_move(tmp_path, name, there):
+    home, outside = tmp_path / "home", tmp_path / "outside"
+    (home / name).parent.mkdir(parents=True)
+    if there:
+        outside.mkdir()
+    link_directory(outside, home / name)
+    assert any(message.startswith(f"{name} is a link") for message in blocking(home))
+    assert list(part().export(cell(home))) == []
+
+
+def test_a_conversation_link_that_leads_nowhere_refuses_the_move(tmp_path):
+    (tmp_path / "state/pi").mkdir(parents=True)
+    link_directory("missing", tmp_path / "state/pi/1_x.jsonl")
+    assert any(message.startswith("state/pi/1_x.jsonl is a link") for message in blocking(tmp_path))
+
+
+def test_the_links_a_start_makes_do_not_refuse_the_move(tmp_path):
+    for harness, name in (("claude", "projects"), ("codex", "sessions")):
+        (tmp_path / "state/sessions" / harness).mkdir(parents=True)
+        (tmp_path / "secrets/native" / harness).mkdir(parents=True)
+        link_directory(tmp_path / "state/sessions" / harness, tmp_path / "secrets/native" / harness / name)
+        assert fates(tmp_path)[f"secrets/native/{harness}/{name}"] == "carried"
+    assert part().check(cell(tmp_path)) == ()
+
+
+def member(harness, **changes):
+    return HarnessLaunchSpec(harness, "worker", True, session_ref="talk", **changes)
+
+
+@pytest.mark.parametrize(("harness", "name"), [
+    ("claude", "state/sessions/claude/-old/talk.jsonl"), ("codex", "state/sessions/codex/2026/12/24/rollout-talk.jsonl"),
+    ("pi", "state/pi/1_talk.jsonl"),
+])
+def test_a_conversation_in_use_that_is_not_in_the_home_refuses_the_move(tmp_path, harness, name):
+    moving = cell(tmp_path, member(harness))
+    assert [item.blocks for item in part().check(moving) if "conversation" in item.message] == [True]
+    write(tmp_path, name, pi_talk(tmp_path, "talk"))
+    assert not [item for item in part().check(moving) if item.blocks]
+
+
+def test_the_folder_of_the_pi_conversation_in_use_is_named_as_data(tmp_path):
+    write(tmp_path, "state/pi/1_talk.jsonl", pi_talk("/elsewhere/now", "talk"))
+    write(tmp_path, "state/pi/1_old.jsonl", pi_talk("/elsewhere/before", "old"))
+    write(tmp_path, "state/pi/2_old2.jsonl", pi_talk("/work/app/sub", "old2"))
+    write(tmp_path, "state/pi/3_old3.jsonl", pi_talk(tmp_path / "gone", "old3"))
+    problems = part().check(cell(tmp_path, member("pi", cwd="/work/app")))
+    assert not [item for item in problems if item.blocks]
+    assert [item.folder for item in problems if item.folder] == ["/elsewhere/now"]
+    assert [item.message for item in problems if "/before" in item.message] and not [
+        item for item in problems if "/work/app/sub" in item.message or "gone" in item.message]
+
+
+def test_a_folder_in_the_home_that_the_conversation_in_use_misses_refuses_the_move(tmp_path):
+    write(tmp_path, "state/pi/1_talk.jsonl", pi_talk(tmp_path / "workspace", "talk"))
+    moving = cell(tmp_path, member("pi"))
+    assert [item.blocks for item in part().check(moving) if "workspace" in item.message] == [True]
+    (tmp_path / "workspace").mkdir()
+    assert not [item for item in part().check(moving) if item.blocks or item.folder]
+
+
+def test_files_that_may_hold_a_key_travel_and_are_named(tmp_path):
+    root = "secrets/native/pi/skills/own"
+    named = {f"{root}/{name}" for name in (".env", ".env.local", "id_ed25519", "server.pem", "server.KEY")}
+    for name in (*named, f"{root}/SKILL.md", f"{root}/id_ed25519.pub", f"{root}/environment"):
+        write(tmp_path, name)
+    assert set(fates(tmp_path).values()) == {"carried"}
+    problems = part().check(cell(tmp_path))
+    assert {item.message.rsplit(" ", 1)[1] for item in problems} == named and not any(item.blocks for item in problems)
+
+
+def test_an_unreadable_list_of_copied_files_is_reported_without_its_content(tmp_path):
+    write(tmp_path, "secrets/native/claude/.mobe-projection.json").write_bytes(b'{"paths": ["' + KEY.encode() + b'\xff"]}')
+    message, = blocking(tmp_path)
+    assert ".mobe-projection.json" in message and KEY not in message
+    with pytest.raises(MoveError, match="mobe-projection"):
+        list(part().export(cell(tmp_path)))

@@ -12,10 +12,10 @@ import pytest
 
 from mobe.core.app.composition.harness_conversations import conversation_locators
 from mobe.core.runtime.ports.interface import (
-    ConversationPlaces, MoveError, binding_directory, claude_project_dir_name, entries, made_entry,
+    ConversationPlaces, FileKind, MoveError, MoveFile, binding_directory, claude_project_dir_name, entries, made_entry,
     member_folder_name,
 )
-from mobe.kernel import link_directory
+from mobe.kernel import HarnessLaunchSpec, link_directory
 
 from .support import (
     EMPTIED, FILES, NEW_ADDRESS, OLD_ADDRESS, OTHER, OWN, WAITING, WAITING_FOLDER,
@@ -32,7 +32,7 @@ def places(tmp_path):
     new = tmp_path.resolve() / "new" / "agents" / "worker"
     new.mkdir(parents=True, mode=0o700)
     moved = ((str(old), str(new)), (str(old / "workspace"), str(new / "workspace")), ("/work/app", "/moved/app"))
-    return cell(old, WAITING), cell(new, moved=moved, addresses=((OLD_ADDRESS, NEW_ADDRESS),))
+    return cell(old, WAITING), cell(new, moved=moved, addresses=((OLD_ADDRESS, NEW_ADDRESS),), arriving=True)
 
 
 def arrived(name):
@@ -174,11 +174,14 @@ def test_links_follow_a_renamed_folder(places):
         link_directory(source.home / folder / "real", source.home / folder / "absolute")
         link_directory("real", source.home / folder / "relative")
     link_directory("/outside", source.home / "secrets/native/pi/skills")
+    link_directory("../../../../outside", source.home / "secrets/native/pi/prompts")
     part().land(target, part().export(source))
     for folder in (f"{WAITING_FOLDER}/agent/skills", f"{OTHER}/pi/agent/skills"):
         here = target.home / arrived(folder)
         assert (here / "absolute").readlink() == here / "real" and (here / "relative").resolve() == here / "real"
-    assert (target.home / "secrets/native/pi/skills").readlink() == Path("/outside")
+    for name in ("secrets/native/pi/skills", "secrets/native/pi/prompts"):
+        assert not (target.home / name).is_symlink()
+        assert [item.blocks for item in part().check(source) if item.message == f"Not carried: {name}"] == [False]
 
 
 def test_a_link_that_a_renamed_folder_would_break_is_named(places):
@@ -246,3 +249,132 @@ def test_the_old_home_can_be_neither_landed_on_nor_undone(places):
         with pytest.raises(MoveError):
             attempt()
     assert {name for name, _ in entries(source.home)} == set(FILES)
+
+
+UNBOUND = {name: HarnessLaunchSpec(name, "worker", True, session_ref="talk", cwd="/work/app") for name in ("claude", "codex", "pi")}
+TALKS = {"claude": "state/sessions/claude/-moved-app/talk.jsonl", "codex": "state/sessions/codex/2026/12/24/rollout-talk.jsonl",
+         "pi": "state/pi/1_talk.jsonl"}
+
+
+@pytest.mark.parametrize("harness", sorted(TALKS))
+def test_the_landing_fails_if_the_conversation_in_use_did_not_arrive(places, harness):
+    _, target = places
+    here = replace(target, members=(UNBOUND[harness],))
+    with pytest.raises(MoveError, match="talk"):
+        part().land(here, ())
+    part().land(replace(target, members=(replace(UNBOUND[harness], session_ref=None),)), ())
+    body = pi_talk(target.home, "talk") if harness == "pi" else "{}\n"
+    part().land(here, [made_entry(TALKS[harness], body.encode())])
+
+
+def test_the_landing_finds_the_conversation_of_a_bound_member(places):
+    _, target = places
+    here = replace(target, members=(replace(WAITING, session_ref="talk"),))
+    with pytest.raises(MoveError, match="talk"):
+        part().land(here, [made_entry("state/pi/1_talk.jsonl", pi_talk(target.home, "talk").encode())])
+    name = f"harness/{member_folder_name('helper')}/pi/sessions/1_talk.jsonl"
+    part().land(here, [made_entry(name, pi_talk(target.home, "talk").encode())])
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+def test_a_conversation_that_is_a_link_to_nothing_fails_the_landing(places, harness):
+    _, target = places
+    name = TALKS[harness]
+    lost = MoveFile(name, FileKind.LINK, target="missing.jsonl")
+    with pytest.raises(MoveError, match="talk"):
+        part().land(target, [made_entry(str(Path(name).with_name("first.jsonl")), b'{"cwd": "/moved/app"}\n'), lost])
+
+
+def test_a_codex_row_is_checked_without_a_link_to_the_conversations(places):
+    database(places[0].home, ("u", "/gone/rollout-u.jsonl"))
+    fails(*places, "state_5.sqlite", "/gone/rollout-u.jsonl")
+
+
+def test_a_codex_database_without_conversations_fails_the_landing(places):
+    path = write(places[0].home, f"{NATIVE}/state_5.sqlite", "")
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute("CREATE TABLE other (id TEXT)")
+    fails(*places, "state_5.sqlite", "no list of conversations")
+
+
+def test_a_codex_database_that_is_a_link_is_not_opened(places):
+    _, target = places
+    database(target.home, ("u", str(places[0].home / ROLLOUT)), name="workspace/other.sqlite")
+    before = (target.home / "workspace/other.sqlite").read_bytes()
+    with pytest.raises(MoveError, match="not a regular file"):
+        part().land(target, [made_entry(ROLLOUT, b"{}\n"),
+                             MoveFile(f"{NATIVE}/state_5.sqlite", FileKind.LINK, target=str(target.home / "workspace/other.sqlite"))])
+    assert (target.home / "workspace/other.sqlite").read_bytes() == before
+
+
+@pytest.mark.parametrize(("folder", "words"), [("sessions/2026/12/25", "multiple rollouts"), ("sessions", "multiple rollouts")])
+def test_two_codex_files_of_one_conversation_fail_the_landing(places, folder, words):
+    for name in (f"sessions/2026/12/24/rollout-{'1' * 36}.jsonl", f"{folder}/rollout-x-{'1' * 36}.jsonl"):
+        write(places[0].home, f"{OWN}/codex/{name}")
+    fails(*places, words)
+
+
+def test_two_claude_files_of_one_conversation_fail_the_landing(places):
+    for folder in ("-a", "-b"):
+        write(places[0].home, f"state/sessions/claude/{folder}/same.jsonl")
+    fails(*places, "multiple project dirs")
+
+
+def test_a_name_that_is_taken_fails_the_landing(places):
+    source, _ = places
+    write(source.home, "state/sessions/claude/-work-app/one.jsonl", json.dumps({"cwd": "/work/app"}) + "\n")
+    write(source.home, "state/sessions/claude/-moved-app/two.jsonl")
+    fails(*places, "-moved-app exists already")
+
+
+def test_a_pi_name_that_is_taken_fails_the_landing(places):
+    source, _ = places
+    root = "state/home/.pi/agent/sessions"
+    write(source.home, f"{root}/--work-app--/1_talk.jsonl", pi_talk("/work/app", "talk"))
+    write(source.home, f"{root}/--moved-app--/1_talk.jsonl", pi_talk("/moved/app", "talk"))
+    fails(*places, "1_talk.jsonl exists already")
+
+
+@pytest.mark.parametrize("target_name", ["--moved-app--", ".1_talk.jsonl.tmp"])
+def test_pi_writes_through_no_link(places, target_name):
+    _, target = places
+    root = "state/home/.pi/agent/sessions"
+    kept = write(target.home, "workspace/kept", "kept")
+    place = f"{root}/{target_name}" if target_name.startswith("--") else f"{root}/--moved-app--/{target_name}"
+    sent = [made_entry(f"{root}/--work-app--/1_talk.jsonl", pi_talk("/work/app", "talk").encode()),
+            MoveFile(place, FileKind.LINK, target=str(kept.parent if target_name.startswith("--") else kept))]
+    if target_name.startswith("--"):
+        with pytest.raises(MoveError, match="--moved-app--"):
+            part().land(target, sent)
+    else:
+        part().land(target, sent)
+    assert [path.name for path in kept.parent.iterdir()] == ["kept"] and kept.read_text() == "kept"
+
+
+@pytest.mark.parametrize(("cwd", "exists"), [("/work/app", False), ("{work}", True), ("{work}/gone", False)])
+def test_the_folder_of_the_pi_conversation_in_use_must_exist(places, tmp_path, cwd, exists):
+    source, target = places
+    work = tmp_path.resolve() / "work"
+    work.mkdir()
+    write(source.home, "state/pi/1_talk.jsonl", pi_talk(cwd.format(work=work), "talk"))
+    here = replace(target, members=(UNBOUND["pi"],))
+    if exists:
+        part().land(here, part().export(source))
+    else:
+        with pytest.raises(MoveError, match="/moved/app|/gone"):
+            part().land(here, part().export(source))
+
+
+def test_two_devices_with_the_same_paths(places, tmp_path):
+    source, _ = places
+    sent = []
+    for item in part().export(source):
+        body = b"".join(item.blocks())
+        sent.append(replace(item, blocks=lambda body=body: iter((body,))))
+    source.home.rename(tmp_path / "other-device")
+    source.home.mkdir(mode=0o700)
+    here = cell(source.home, WAITING, arriving=True)
+    part().land(here, sent)
+    assert {name for name, _ in entries(here.home)} == {item.path for item in sent}
+    part().undo(here)
+    assert not list(entries(here.home))
