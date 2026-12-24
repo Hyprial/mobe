@@ -19,7 +19,7 @@ from typing import Any
 
 from mobe.core.app.application.shutdown import _RESTORE_THREAD_JOIN_TIMEOUT
 from mobe.core.app.composition import DomainCommandError
-from mobe.kernel import DaemonStartupPhase, HarnessLaunchSpec
+from mobe.kernel import DaemonStartupPhase, HarnessLaunchSpec, ipc_errors
 
 _RESTORE_POLL_SECONDS = 0.2
 RESTORE_ROUND_SECONDS = 65.0
@@ -69,15 +69,26 @@ class _RestoreRoundMixin:
             ]
         )
 
-    def _restore_after_the_round(self, spec: HarnessLaunchSpec) -> None:
-        """Restore one Agent by itself; the actor refuses one that already runs or starts."""
+    def _restore_after_the_round(self, spec: HarnessLaunchSpec, launch: str) -> None:
+        """Restore one Agent by itself; the actor refuses one that already runs or starts.
+
+        Only the *launch* with that token is restored.  A registration that did
+        not answer in time may still have been accepted.  It is decided as usual,
+        or the Agent would stay held and every later try would be refused.
+        """
 
         settlement_id = f"harness:restore:{uuid.uuid4().hex}"
-        if self._harnesses.register_restore(settlement_id, (spec,)):
-            self._decide_restores((spec,), settlement_id)
+        try:
+            if not self._harnesses.register_restore(settlement_id, (spec,)):
+                return
+        except (DomainCommandError, TimeoutError) as error:
+            if not isinstance(error, TimeoutError) and error.code != ipc_errors.DOMAIN_COMMAND_TIMEOUT:
+                raise
+        self._decide_restores((spec,), settlement_id, launch)
 
     def _decide_restores(
-        self, specs: tuple[HarnessLaunchSpec, ...], settlement_id: str | None = None
+        self, specs: tuple[HarnessLaunchSpec, ...], settlement_id: str | None = None,
+        launch: str | None = None,
     ) -> None:
         """Decide and deliver; one that cannot be delivered yet goes to the back.
 
@@ -94,7 +105,7 @@ class _RestoreRoundMixin:
             spec = waiting.popleft()
             key = _restore_key(spec)
             if key not in decisions:
-                decisions[key] = self._restore_decision_or_error(spec)
+                decisions[key] = self._restore_decision_or_error(spec, launch)
             decided, failure = decisions[key]
             if self.stop_event.is_set():
                 return
@@ -114,12 +125,26 @@ class _RestoreRoundMixin:
                         errorType=type(error).__name__,
                     )
                 self.stop_event.wait(_RESTORE_POLL_SECONDS)
+            else:
+                if decided is None and failure is None and not spec.headless:
+                    self._retry_for_waiting_message(spec)
+
+    def _retry_for_waiting_message(self, spec: HarnessLaunchSpec) -> None:
+        from mobe.core.app.terminals.members import retry_for_waiting_message
+
+        try:
+            retry_for_waiting_message(self, spec)
+        except Exception as error:  # noqa: BLE001 - the next message tries again
+            self._log(
+                "warn", "daemon", "member.terminal.message_start_failed", actor=spec.name,
+                errorType=type(error).__name__, error=str(error)[:300],
+            )
 
     def _restore_decision_or_error(
-        self, spec: HarnessLaunchSpec
+        self, spec: HarnessLaunchSpec, launch: str | None = None
     ) -> tuple[HarnessLaunchSpec | None, str | None]:
         try:
-            decided = self._restore_decision(spec)
+            decided = self._restore_decision(spec, launch)
         except Exception as error:  # noqa: BLE001 - one Agent never holds up the rest
             self._log(
                 "error",
@@ -135,21 +160,30 @@ class _RestoreRoundMixin:
                 self._readiness_expected -= {_restore_key(spec)}
         return decided, None
 
-    def _restore_decision(self, spec: HarnessLaunchSpec) -> HarnessLaunchSpec | None:
+    def _restore_decision(
+        self, spec: HarnessLaunchSpec, launch: str | None = None
+    ) -> HarnessLaunchSpec | None:
         """The launch to start now, or None.
 
         The row is read again after the terminal host answered: the user may
-        have stopped or changed the Agent meanwhile.
+        have stopped or changed the Agent meanwhile.  With *launch*, a row that
+        belongs to another launch by then is left alone.
         """
 
-        from mobe.core.app.terminals.members import restore_member
+        from mobe.core.app.terminals.members import launch_resource_token, restore_member
+
+        def row_now(state: Any) -> HarnessLaunchSpec | None:
+            row = self._running_row(state, spec)
+            if row is not None and launch not in (None, launch_resource_token(state, row)):
+                return None
+            return row
 
         state = self.desired_state.load()
-        row = self._running_row(state, spec)
+        row = row_now(state)
         if row is None or not restore_member(self, state, row):
             return None
         with _classify_lock:
-            row = self._running_row(self.desired_state.load(), spec)
+            row = row_now(self.desired_state.load())
             if row is None:
                 return None
             self._restore_classifying = True

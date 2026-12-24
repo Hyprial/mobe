@@ -415,12 +415,18 @@ function avatarToneOf(actor: string): ManagedAgentView['avatarTone'] {
 
 export const UNKNOWN_AGENT_HOST = '未提供';
 
-const NOT_RESTORED = /not started again after the daemon restart.*`(mobe agent start [^`]+)`/;
+const NOT_RESTORED = /not started again after the daemon restart: the terminal host (.*?)\. .*`(mobe agent start [^`]+)`/;
+const HOST_PROBLEMS: Readonly<Record<string, string>> = {
+  'is not installed and could not be installed': '终端程序没有安装成功',
+  'is still being installed': '终端程序还在安装',
+  'could not be started': '终端程序无法启动',
+  'did not answer': '终端程序没有回应',
+};
 
 function startupFailureText(message: string): string {
-  const command = NOT_RESTORED.exec(message)?.[1];
+  const [, problem, command] = NOT_RESTORED.exec(message) ?? [];
   if (command) {
-    return `重启后没有启动：终端程序没有回应。发一条消息会再试一次，也可以在终端运行 ${command}`;
+    return `重启后没有启动：${HOST_PROBLEMS[problem ?? ''] ?? '无法确认它的终端状态'}。发一条消息会再试一次，也可以在终端运行 ${command}`;
   }
   return message.includes('configured Pi model')
     ? '启动失败：未找到所选模型，请修改模型配置后重新启动。'

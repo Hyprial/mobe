@@ -7,11 +7,18 @@ A restore needs the terminal host, which is gone after a restart of the computer
 (#2853).  The first Agent of a restore round that gets no answer starts the host,
 once, and asks again until the host answers or the round's time is over; every
 other Agent of the round waits for that one result.  While the host answers, no
-Agent waits and none asks it more than before.  An Agent that could not be
-restored keeps its row, so the next daemon restart or the next message to it tries
-again; ``_not_restored`` holds the reason for the Agent list.  It counts only for
-the launch it was written for and while that member does not run, so nothing has
-to clear it.
+Agent waits and none asks it more than before.  When hc cannot be installed or
+started, the round ends for them at once, with that reason; an installation that
+only takes long is waited for.
+
+An Agent that could not be restored keeps its row, so the next daemon restart or
+the next message to it tries again; ``_not_restored`` holds the reason for the
+Agent list.  It counts only for the launch it was written for and while that
+member does not run.  It goes away when the host gives a clear state or the member
+runs, so later messages do not ask the host.  Readers take the entry once and pass
+it along, because a try may remove it meanwhile.  A try restores only that launch.
+A message that is already there when a restore gives up counts like a new one:
+each expired round and each arrival gives one try, and a try gives none.
 """
 
 from dataclasses import dataclass, field
@@ -26,8 +33,11 @@ from mobe.core.runtime.harness import reconcile_snapshot
 from mobe.core.runtime.ports import MemberTerminalKey
 from mobe.kernel import DaemonRequestError, ipc_errors, terminal_agents_supported
 
-from . import HcTransportError, PrivateCoreSupervisor, load_bundled_hc_lock, terminal_errors
+from . import (
+    HcGenerationIncompatibleError, HcTransportError, PrivateCoreSupervisor, load_bundled_hc_lock, terminal_errors,
+)
 from .supervisor.pair import observe_pair
+from .supervisor.supervisor import HcStartFailedError
 
 
 _supervisor_lock = Lock()
@@ -35,6 +45,7 @@ _host_round_lock = Lock()
 _host_start_lock = Lock()
 _HOST_POLL_SECONDS = 0.5
 _RELAUNCH_RESERVE_SECONDS = 5.0
+_MESSAGE_TRY_SECONDS = 60.0
 
 
 def _active_members(app):
@@ -110,6 +121,7 @@ class _HostRound:
     deadline: float
     over: Event = field(default_factory=Event)
     answered: bool = False
+    problem: str | None = None
 
 
 def _host_answers(supervisor):
@@ -119,22 +131,43 @@ def _host_answers(supervisor):
         return False
 
 
+def _installed(app, supervisor, wanted):
+    """Whether the installation ended in time; a request waits for it only for a while, the round longer."""
+    while True:
+        try:
+            supervisor.viewer_executable()
+            return True
+        except TimeoutError:
+            if not wanted():
+                return False
+        app.stop_event.wait(_HOST_POLL_SECONDS)
+
+
 def _start_host(app, supervisor, wanted):
-    """Start or take over the host; the download comes first, so a stop meanwhile starts nothing."""
+    """Start or take over the host; returns why no answer can come, or None when one still may.
+
+    The installation comes first, so a stop meanwhile starts nothing.
+    """
+    problem = "is not installed and could not be installed"
     try:
         with _host_start_lock:
             if _host_answers(supervisor):
-                return
-            supervisor.viewer_executable()
+                return None
+            if not _installed(app, supervisor, wanted):
+                return "is still being installed"
+            problem = None
             if wanted():
-                supervisor.ensure_running()
-    except Exception as error:  # noqa: BLE001 - the host may still answer; the caller asks it
+                supervisor.ensure_running(wanted=wanted)
+    except Exception as error:  # noqa: BLE001 - the caller asks the host and writes the reason
+        if isinstance(error, (HcStartFailedError, HcGenerationIncompatibleError)):
+            problem = "could not be started"
         app._log("warn", "daemon", "member.terminal.host_start_failed",
                  errorType=type(error).__name__, error=str(error)[:300])
+    return problem
 
 
 def _host_answered_in_round(app, supervisor):
-    """Whether the host answers before the restore round's time is over."""
+    """The round's shared result: does the host answer before the time is over, and if not, why."""
     deadline = getattr(app, "_restore_deadline", 0.0) - _RELAUNCH_RESERVE_SECONDS
 
     def wanted():
@@ -151,17 +184,17 @@ def _host_answered_in_round(app, supervisor):
     if not leads:
         while not current.over.wait(_HOST_POLL_SECONDS):
             if app.stop_event.is_set() or monotonic() >= deadline:
-                return False
-        return current.answered
+                break
+        return current
     try:
         if wanted():
-            _start_host(app, supervisor, wanted)
-        while not (answers := _host_answers(supervisor)) and wanted():
+            current.problem = _start_host(app, supervisor, wanted)
+        while not (answers := _host_answers(supervisor)) and current.problem is None and wanted():
             app.stop_event.wait(_HOST_POLL_SECONDS)
         current.answered = answers
     finally:
         current.over.set()
-    return current.answered
+    return current
 
 
 def _start_command(row):
@@ -169,10 +202,9 @@ def _start_command(row):
     return f"mobe agent start {row.harness} --name {quote(row.name)}{member}"
 
 
-def _remember_not_restored(app, row, token, *, answered):
+def _remember_not_restored(app, row, token, reason):
     if app.stop_event.is_set() or launch_resource_token(app.desired_state.load(), row) != token:
         return
-    reason = "gave no clear state for its terminal" if answered else "did not answer"
     message = (f"This Agent was not started again after the daemon restart: the terminal host {reason}. "
                f"The next message to it tries again; to start it by hand, run `{_start_command(row)}`.")
     app._log("error", "daemon", "member.terminal.not_restored", member=row.member or row.name, detail=message)
@@ -182,17 +214,16 @@ def _remember_not_restored(app, row, token, *, answered):
     })
 
 
-def _not_restored_row(app, address, state):
-    """The row a refused restore still stands for, or None once it was stopped, changed or deleted."""
-    _name, token, _failure = app._not_restored[address]
+def _row_of_launch(state, token):
+    """The running row of that launch, or None once it was stopped, changed or deleted."""
     return next((row for row in state.harnesses if row.status == "running"
                  and launch_resource_token(state, row) == token), None)
 
 
 def not_restored_failure(app, name, state, running):
     """Why a member of *name* did not come back; *running* tells by address which members run."""
-    for address, (owner, _token, failure) in tuple(app.__dict__.get("_not_restored", {}).items()):
-        if owner == name and not running.get(address) and _not_restored_row(app, address, state) is not None:
+    for address, (owner, token, failure) in tuple(app.__dict__.get("_not_restored", {}).items()):
+        if owner == name and not running.get(address) and _row_of_launch(state, token) is not None:
             return failure
     return None
 
@@ -203,46 +234,78 @@ def restore_on_message(app, address):
     if address not in refused or app.stop_event.is_set():
         return
     with _host_round_lock:
-        under_way = app.__dict__.setdefault("_restoring_on_message", set())
+        under_way = app.__dict__.setdefault("_restoring_on_message", {})
         if address in under_way:
+            under_way[address] = True
             return
-        under_way.add(address)
+        under_way[address] = False
     Thread(target=_restore_again, args=(app, address), name="mobe-restore-on-message", daemon=True).start()
+
+
+def retry_for_waiting_message(app, row):
+    """A restore gave up on *row*; try once more if a message already waits, unless this was such a try."""
+    address = app._canonical_harness_uri(row.name, row)
+    if (address not in app.__dict__.get("_not_restored", {})
+            or address in app.__dict__.get("_restoring_on_message", {})):
+        return
+    agent = app.agents.get(row.name)
+    has_work = getattr(app._inbox, "has_pending_work", None)
+    itself = row.member in (None, row.name)
+    if (itself and agent is not None and app._pending_restore_work(agent)) or (callable(has_work) and has_work(address)):
+        restore_on_message(app, address)
 
 
 def _restore_again(app, address):
     try:
-        row = _not_restored_row(app, address, app.desired_state.load())
-        if row is None:
-            app._not_restored.pop(address, None)
-            return
-        _start_host(app, member_supervisor(app), lambda: not app.stop_event.is_set())
-        app._restore_after_the_round(row)
+        _restore_once_more(app, address)
     except Exception as error:  # noqa: BLE001 - the message stays; the next one tries again
         app._log("warn", "daemon", "member.terminal.message_start_failed", actor=address,
                  errorType=type(error).__name__, error=str(error)[:300])
-    finally:
-        with _host_round_lock:
-            app._restoring_on_message.discard(address)
+    with _host_round_lock:
+        arrived_meanwhile = app._restoring_on_message.pop(address)
+    if arrived_meanwhile:
+        restore_on_message(app, address)
+
+
+def _restore_once_more(app, address):
+    entry = app._not_restored.get(address)
+    if entry is None:
+        return
+    _name, token, _failure = entry
+    row = _row_of_launch(app.desired_state.load(), token)
+    key = f"{row.harness}:{row.member or row.name}" if row is not None else None
+    if key is None or any(item["id"] == key and item["running"] for item in app._harnesses.status()):
+        app._not_restored.pop(address, None)
+        return
+    until = monotonic() + _MESSAGE_TRY_SECONDS
+    problem = _start_host(app, member_supervisor(app),
+                          lambda: not app.stop_event.is_set() and monotonic() < until)
+    concluded = _HostRound(app._restore_deadline - _RELAUNCH_RESERVE_SECONDS, problem=problem)
+    concluded.over.set()
+    with _host_round_lock:
+        app._host_round = concluded
+    app._restore_after_the_round(row, token)
 
 
 def _read_member(app, row, token, read, unknown):
     """What *read* gives; it is asked again once a host that gave no answer does.  Says why if it stays unknown."""
-    answered = True
+    reason = "gave no clear state for its terminal"
     try:
         supervisor = member_supervisor(app)
         result = read(supervisor)
-        if not unknown(result):
-            return result
-        answered = _host_answers(supervisor) or _host_answered_in_round(app, supervisor)
-        if answered:
+        if unknown(result) and not _host_answers(supervisor):
+            shared = _host_answered_in_round(app, supervisor)
+            if not shared.answered or not _host_answers(supervisor):
+                reason = shared.problem or "did not answer"
+        if unknown(result):
             result = read(supervisor)
         if not unknown(result):
+            app.__dict__.get("_not_restored", {}).pop(app._canonical_harness_uri(row.name, row), None)
             return result
     except (OSError, ValueError, HcTransportError):
         result = None
     app._log("warn", "daemon", "member.terminal.restore_deferred", member=row.member or row.name)
-    _remember_not_restored(app, row, token, answered=answered)
+    _remember_not_restored(app, row, token, reason)
     return result
 
 

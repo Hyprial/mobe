@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     pass
 
 from mobe.core.app.application.initialization.restore_round import (
+    _RESTORE_POLL_SECONDS,
     RESTORE_ROUND_SECONDS,
     _restore_key,
     _RestoreRoundMixin,
@@ -806,10 +807,21 @@ class _RestoreMixin(_RestoreRoundMixin):
     def _restore_in_background(self, destroy_plans: tuple[Any, ...]) -> None:
         """Every step may be slow or fail; none of them affects serving.
 
-        Cell changes, held-graph reminders and organization discovery keep
-        waiting for the restore round, as before (#2524 lifts the first).
+        Three steps need no Agent and run beside the round: organization
+        discovery reads the sign-in receipt and the registry, the login check
+        reads stored marks and credentials, the held reminder reads the PAC
+        store and leaves durable messages.  Each may be slow, so none of them
+        holds up the Agents either.
+
+        Two wait for the round.  Cell changes and routines may start or restart
+        an Agent the round still decides about (#2524 makes that wait per Agent).
+        A begun deletion ends the Agent's terminal, which needs a host that
+        answers, and it is not tried again before the next daemon start.
         """
 
+        round_over = threading.Event()
+        self._restore_worker("organizations", lambda: self._discover_organizations(round_over))
+        self._restore_worker("reminders", self._restore_logins_and_reminders)
         adapters = self._restore_worker(
             "adapters",
             lambda: self._restore_step(self._restore_adapters, DaemonStartupPhase.RESTORE_ADAPTERS),
@@ -817,7 +829,7 @@ class _RestoreMixin(_RestoreRoundMixin):
         self._restore_step(self._restore_harnesses, DaemonStartupPhase.RESTORE_HARNESSES)
         self._restore_step(self._settle_harness_restore, DaemonStartupPhase.RESTORE_HARNESSES)
         self._wait_for_workers([adapters])
-        self._restore_step(self._restore_provider_auth, DaemonStartupPhase.RESTORE_PROVIDER_AUTH)
+        round_over.set()
         if self.stop_event.is_set():
             return
         for error in self._cell_reconcile_barrier.open():
@@ -829,11 +841,25 @@ class _RestoreMixin(_RestoreRoundMixin):
                 error=str(error)[:300],
             )
         self._resume_agent_destroy_plans(destroy_plans)
-        self._start_held_reminder()
-        discover = getattr(self, "_organization_discovery_after_restore", None)
-        if discover is not None and not self.stop_event.is_set():
-            self._organization_discovery_after_restore = None
-            discover()
+
+    def _restore_logins_and_reminders(self) -> None:
+        self._restore_step(self._restore_provider_auth, DaemonStartupPhase.RESTORE_PROVIDER_AUTH)
+        if not self.stop_event.is_set():
+            self._start_held_reminder()
+
+    def _discover_organizations(self, round_over: threading.Event) -> None:
+        """Run the announced discovery; a first sign-in may announce it only during the round."""
+
+        while not self.stop_event.is_set():
+            last_look = round_over.is_set()
+            discover = getattr(self, "_organization_discovery_after_restore", None)
+            if discover is not None:
+                self._organization_discovery_after_restore = None
+                discover()
+                return
+            if last_look:
+                return
+            round_over.wait(_RESTORE_POLL_SECONDS)
 
     def _restore_provider_auth(self) -> None:
         """Re-open broken provider-auth episodes after a daemon restart.
