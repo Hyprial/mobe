@@ -514,7 +514,9 @@ def execute_confirmed_deletion(
         _durable_write(path, operation)
     if operation["phase"] == "cleanup-pending":
         try:
-            mark_deleted_org(service._home, space_id)
+            mark_deleted_org(
+                service._home, space_id, getattr(service, "_request_mailbox_ports", None), service._log,
+            )
         except MailboxStoreError as error:
             raise OrgNetworkError(
                 "ORG_NETWORK_ERROR", "Deletion is not finished: could not save pending mailbox cleanup. Retry deletion."

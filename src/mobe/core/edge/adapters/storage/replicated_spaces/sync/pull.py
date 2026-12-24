@@ -62,12 +62,20 @@
 #   the member table current when they arrive (result-state admission): a
 #   write made while this node was already removed but did not know it is
 #   accepted after a re-invite.
+# - #2144: a ``TimeoutError`` of ``session.query`` means that this node
+#   replaced its session meanwhile; a silent holder gives an empty list.
+#   The same holder is asked again within the time of the caller, with growing
+#   pauses (``_attempts``), because a complete answer is thrown away for as
+#   long as the replacement lasts and may be large.  Then ``SyncInterrupted``
+#   leaves the round, which is no failure of the holder.  A cut blob does
+#   not end its page: the other entries are applied and the bookkeeping is
+#   done before the round raises, so the round is no success either.
 """Requester rounds and the supplier's answer to one pull."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import AbstractContextManager, suppress
 from dataclasses import replace
 import time
 from typing import TYPE_CHECKING
@@ -95,6 +103,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import (
     PeerObservation,
     QueryRefused,
     SyncError,
+    SyncInterrupted,
     SyncStopped,
     outcome_kind,
 )
@@ -103,6 +112,9 @@ from mobe.core.edge.adapters.storage.replicated_spaces.sync.vectors import Frame
 if TYPE_CHECKING:
     from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import SyncHost
     from mobe.core.runtime.ports.interface import KeySpace, TransportSession
+
+INTERRUPTED_PAUSE_SECONDS = 0.1
+INTERRUPTED_PAUSE_LIMIT_SECONDS = 1.0
 
 
 def _b64_length(size: int) -> int:
@@ -216,6 +228,32 @@ class SyncPullMixin:
                     chosen.append(doc_id)
         return chosen
 
+    def _attempts(self, timeout: float, until: float) -> Iterator[float]:
+        """The time of each query, while a session replacement cuts them; then ``SyncInterrupted``.
+
+        The caller leaves the loop with the first query that returns.  The next
+        attempt comes after a growing pause and not after ``until``.  A stop of
+        the owner is ``SyncStopped``, also when no time is left.
+        """
+
+        yield timeout
+        pause = INTERRUPTED_PAUSE_SECONDS
+        while not self._asking_ended() and time.monotonic() + pause < until:
+            time.sleep(pause)
+            pause = min(2 * pause, INTERRUPTED_PAUSE_LIMIT_SECONDS)
+            remaining = min(timeout, until - time.monotonic())
+            if self._asking_ended() or remaining <= 0:
+                break
+            yield remaining
+        raise SyncInterrupted("this node replaced its transport session during the query")
+
+    def _asking_ended(self) -> bool:
+        """Whether this space is closed; ``SyncStopped`` when the owner of the pull stopped it."""
+
+        if self._asking_stopped is not None and self._asking_stopped():
+            raise SyncStopped(self.space_id)
+        return self._closed
+
     def _round(
         self, supplier: str, timeout: float, deadline: float | None
     ) -> tuple[int, bool, dict[str, int]]:
@@ -238,6 +276,7 @@ class SyncPullMixin:
         )
         payload = encode_request(request)
         query_timeout = timeout
+        until = time.monotonic() + timeout if deadline is None else deadline
         if self._asking_stopped is not None and self._asking_stopped():
             raise SyncStopped(self.space_id)
         if deadline is not None:
@@ -248,9 +287,12 @@ class SyncPullMixin:
                     reason="deadline-expired-mid-sync",
                 )
             query_timeout = min(timeout, remaining)
-        replies = self.session.query(
-            self._keys.orgfs3_sync(self.space_id, supplier), payload, timeout=query_timeout
-        )
+        for seconds in self._attempts(query_timeout, until):
+            with suppress(TimeoutError):
+                replies = self.session.query(
+                    self._keys.orgfs3_sync(self.space_id, supplier), payload, timeout=seconds
+                )
+                break
         metrics = {
             "pages": 1,
             "requestBytes": len(payload),
@@ -273,7 +315,7 @@ class SyncPullMixin:
             if reply.code == "no-holder-online":
                 raise SyncError("unknown-space", reply.message, reason=reply.code, **metrics)
             raise SyncError(reply.code, reply.message, reason=reply.code, **metrics)
-        accepted, dependency, incomplete, awaiting_authority = self._apply_reply(reply, supplier)
+        accepted, dependency, incomplete, awaiting_authority, cut = self._apply_reply(reply, supplier, deadline)
         if awaiting_authority:
             metrics["authorityPending"] = len(awaiting_authority)
         with self._worker_lock:
@@ -282,13 +324,17 @@ class SyncPullMixin:
             )
             self._remember_peer(supplier)
             leftover_priority = [
-                doc_id for doc_id in priority if doc_id in reply.omitted or doc_id in awaiting_authority
+                doc_id for doc_id in priority
+                if doc_id in reply.omitted or doc_id in awaiting_authority or doc_id in cut
             ]
             self._priority[:0] = [d for d in leftover_priority if d not in self._priority]
             del self._priority[SYNC_CONTENT_DOCUMENT_LIMIT:]
             retries = self._dependency_retries.get(supplier, 0)
-            retries = retries + 1 if dependency else 0
-            self._dependency_retries[supplier] = retries
+            if not cut:
+                retries = retries + 1 if dependency else 0
+                self._dependency_retries[supplier] = retries
+        if cut:
+            raise SyncInterrupted(f"{len(cut)} blobs of the page were not fetched")
         if self._closed:
             return accepted, False, metrics
         member_now = self._local_member()
@@ -303,12 +349,15 @@ class SyncPullMixin:
                       spaceId=self.space_id, attempts=retries)
         return accepted, rerun, metrics
 
-    def _apply_reply(self, reply: SyncReply, supplier: str) -> tuple[int, bool, bool, set[str]]:
+    def _apply_reply(
+        self, reply: SyncReply, supplier: str, deadline: float | None
+    ) -> tuple[int, bool, bool, set[str], set[str]]:
         order = {doc_id: index for index, doc_id in enumerate(ordered_ids(e.doc_id for e in reply.entries))}
         accepted = 0
         dependency = False
         incomplete = False
         awaiting_authority: set[str] = set()
+        cut: set[str] = set()
         for entry in sorted(reply.entries, key=lambda item: order[item.doc_id]):
             if self._closed:
                 break
@@ -316,10 +365,17 @@ class SyncPullMixin:
                 continue
             update = entry.update
             if update is None:
+                if cut:
+                    cut.add(entry.doc_id)
+                    continue
                 try:
                     update = self._fetch_blob(
-                        str(entry.blob), int(entry.size or 0), timeout=SYNC_BLOB_FETCH_TIMEOUT_SECONDS
+                        str(entry.blob), int(entry.size or 0), timeout=SYNC_BLOB_FETCH_TIMEOUT_SECONDS,
+                        deadline=deadline,
                     )
+                except SyncInterrupted:
+                    cut.add(entry.doc_id)
+                    continue
                 except SyncError as exc:
                     incomplete = True
                     self._log("warn", "orgfs.sync.blob-fetch-failed", supplier=supplier,
@@ -344,7 +400,7 @@ class SyncPullMixin:
             else:
                 self._log("warn", "orgfs.update.rejected", docId=entry.doc_id,
                           code=getattr(outcome, "code", "rejected"), peer=supplier)
-        return accepted, dependency, incomplete, awaiting_authority
+        return accepted, dependency, incomplete, awaiting_authority, cut
 
     def serve_sync(self, request: SyncRequest) -> bytes:
         """The reply frame for one decoded request, or ``QueryRefused``."""

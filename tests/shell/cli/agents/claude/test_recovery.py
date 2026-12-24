@@ -29,6 +29,7 @@ import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composit
         "--fork-session",
     ],
 )
+@pytest.mark.usefixtures("terminal_agents")
 def test_start_claude_interactive_rejects_session_identity_runtime_args(
     monkeypatch: Any, tmp_path: Path, flag: str
 ) -> None:

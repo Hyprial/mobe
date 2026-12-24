@@ -2,13 +2,12 @@
 
 Decision record (file header; no inline comments by repository rule):
 - This is the one deliberate exception to the suite's rule that every session
-  is opened through ``TransportSessionAuthority``. The authority's command
-  pump makes a control command (declare, retire, reconfigure, close) wait for
-  the running puts and queries before it, on both implementations, so through
-  the authority these operations would wait for the blocked query by design
-  and the claim under test could not be observed. That waiting is the
-  authority's documented ordering, not a defect; no test here asserts it as
-  wanted behaviour. The transports are still built by
+  is opened through ``TransportSessionAuthority``. The authority lets a close
+  wait for the running puts and queries, and a reconfigure for a bounded time
+  (#2144), so through the authority these operations would wait for the
+  blocked query by design and the claim under test could not be observed. That
+  waiting is the authority's documented ordering, not a defect; no test here
+  asserts it as wanted behaviour. The transports are still built by
   ``build_native_transport``, which is the only constructor the daemon uses.
 - The claim under test: a query that waits for its replies must not hold up
   the session's other operations. Before the fix the Rust transport kept one

@@ -15,6 +15,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.runtime
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator import LocalOrgFs
 from tests.daemon.orgfs.batch_commit.conftest import runtime as runtime
 from tests.daemon.orgfs.batch_commit.support import open_runtime
+from tests.daemon.orgfs.known_spaces.support import seed_inventory
 from tests.daemon.orgfs.runtime_state.support import snapshot
 
 from .support import space_path
@@ -71,6 +72,7 @@ def _discard_and_exit(home, sid, point):
 
 @pytest.mark.parametrize("point", ["rename", "sync-rename", *range(1, 8), "sync-removal"])
 def test_startup_finishes_discard_after_each_step(tmp_path, runtime, point):
+    """The space is taken off the list because it stands for one that never was complete."""
     sid = str(uuid4())
     home = tmp_path / "home"
     node = runtime(home, author="user:remote")
@@ -79,6 +81,7 @@ def test_startup_finishes_discard_after_each_step(tmp_path, runtime, point):
     node.close()
     path = space_path(home, sid)
     (path / "join.pending").write_text("{}")
+    seed_inventory(home, replace=True)
     assert len(snapshot(path)) == 6
     child = get_context("spawn").Process(target=_discard_and_exit, args=(home, sid, point))
     child.start()

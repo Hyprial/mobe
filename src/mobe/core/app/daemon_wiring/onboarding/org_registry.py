@@ -19,13 +19,20 @@
 #   after the write. A departure is committed before its own row deletion, so either
 #   the second read sees it and deletes the row, or that deletion comes later. If
 #   the second read or its deletion fails, the row stays until the next pass, which
-#   deletes it.
+#   deletes it. Reading and writing share one lock with the join and leave notices,
+#   so taking a row back never removes the row of a later join.
+# - With acceptRequests off (2026-12-24), an unavailable mailbox address or a
+#   refused registry write does not fail discovery or turning the switch off.
+#   The registry keeps its address and the organization is marked unpublished,
+#   so mailbox upkeep publishes it again. Identity failures always raise.
 """App-layer composition seam for E1 organization UUID claim."""
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable, Mapping
+from dataclasses import replace
+import threading
+import time
 from typing import Any
 
 from mobe.core.domain.cells.kinds.org.interface import (
@@ -102,6 +109,9 @@ class _RegistryUnavailableForRequest(DaemonRequestError):
         self.registry_diagnostics = unavailable.diagnostics()
 
 
+_IDENTITY_CODES = frozenset({ipc_errors.IDENTITY_CONFLICT, "PRINCIPAL_MISMATCH", "NOT_LOGGED_IN"})
+
+
 def _registry_failure(error: OrgRegistryError) -> DaemonRequestError:
     code = ipc_errors.IDENTITY_CONFLICT if error.code == "PRINCIPAL_MISMATCH" else ipc_errors.DAEMON_ERROR
     message = f"organization registry failed ({error.code}: {error.detail})"
@@ -126,6 +136,7 @@ class OrgRegistryLifecycle:
         self.admission = admission
         self.app = admission.app
         self.reregistration = OrgReregistration(self)
+        self._own_row = threading.Lock()
 
     @property
     def enabled(self) -> bool:
@@ -368,13 +379,26 @@ class OrgRegistryLifecycle:
             if automatic(record):
                 continue
             self.require_current(principal)
-            if self._departed(record.org_id):
-                registry.delete_self(record.org_id)
-            else:
+            if not self._drop_departed_row(registry, record.org_id):
                 if replica is not None and replica.seat == "active" and not self.keep_member_row(registry, record.org_id):
                     continue
                 if replica is None or not replica.attached:
-                    self._request(record, principal, before_join=before_join, pending=pending)
+                    target = record
+                    if (
+                        record.org_type == "personal"
+                        and record.creator is None
+                        and record.join_address is None
+                    ):
+                        try:
+                            locator = registry.get_join_address(record.org_id)
+                        except OrgRegistryError as error:
+                            if error.code in {"PRINCIPAL_MISMATCH", "NOT_LOGGED_IN"}:
+                                raise
+                            locator = None
+                        if locator is None:
+                            continue
+                        target = replace(record, join_address=locator)
+                    self._request(target, principal, before_join=before_join, pending=pending)
 
         for org_id, replica in local.items():
             if org_id not in known and replica.seat == "active" and org_id not in left:
@@ -393,11 +417,21 @@ class OrgRegistryLifecycle:
     def keep_member_row(self, registry: Any, org_id: str) -> bool:
         """Write this account's member row; take it back if the account departed meanwhile."""
 
-        registry.upsert_self(org_id)
-        if not self._departed(org_id):
+        with self._own_row:
+            registry.upsert_self(org_id)
+            if not self._departed(org_id):
+                return True
+            registry.delete_self(org_id)
+            return False
+
+    def _drop_departed_row(self, registry: Any, org_id: str) -> bool:
+        """Delete this account's member row if the account departed; tell whether it did."""
+
+        with self._own_row:
+            if not self._departed(org_id):
+                return False
+            registry.delete_self(org_id)
             return True
-        registry.delete_self(org_id)
-        return False
 
     def _default_creation_name(self, uid: str) -> str:
         username = read_settings_username(self.app.mobe_home)
@@ -493,20 +527,41 @@ class OrgRegistryLifecycle:
         if fresh:
             self.admission.set_policy(org, True, bound_principal=principal, registry_claim=registry)
         else:
-            try:
-                locator = self.admission.address(org)["address"]
-            except DaemonRequestError as error:
-                if error.code != ipc_errors.ORG_REQUESTS_CLOSED:
-                    raise
-            else:
-                if locator != record.join_address:
-                    self.require_current(principal)
-                    registry.set_join_address(record.org_id, locator)
+            self._write_address(
+                registry, record, org, may_wait=lambda: not self.admission.accepts_requests(org),
+                require_current=lambda: self.require_current(principal),
+            )
         self.require_current(principal)
         self.keep_member_row(registry, record.org_id)
 
+    def _write_address(
+        self, registry: Any, record: OrgRegistryRecord, org: str,
+        *, may_wait: Callable[[], bool], require_current: Callable[[], None],
+    ) -> None:
+        try:
+            locator = self.admission.locator(org)
+        except DaemonRequestError as error:
+            self._address_later(org, error, may_wait)
+            return
+        require_current()
+        if locator is None or locator == record.join_address:
+            return
+        try:
+            registry.set_join_address(record.org_id, locator)
+        except OrgRegistryError as error:
+            self._address_later(org, error, may_wait)
+
+    def _address_later(
+        self, org: str, error: DaemonRequestError | OrgRegistryError, may_wait: Callable[[], bool],
+    ) -> None:
+        if error.code in _IDENTITY_CODES or not may_wait():
+            raise error
+        self.app._log("info", "org", "org.registry.address_later", code=error.code)
+        getattr(self.app, "_public_addresses", {}).pop(org, None)
+
     def policy_committed(
-        self, org: str, accept: bool, space_id: str | None, *, bound_principal: Any = None, registry_claim: Any = None,
+        self, org: str, space_id: str | None, *, bound_principal: Any = None, registry_claim: Any = None,
+        address_may_wait: bool = False,
     ) -> None:
         if space_id is None or not self.enabled:
             return
@@ -526,11 +581,10 @@ class OrgRegistryLifecycle:
             if record.creator is not None:
                 if registry_directory_id(self.app, org) != space_id:
                     raise OrgRegistryUnavailable("response-mismatch")
-                locator = self.admission.address(org)["address"] if accept else None
-                if bound_principal is not None:
-                    self.require_current(bound_principal)
-                if locator != record.join_address:
-                    registry.set_join_address(space_id, locator)
+                self._write_address(
+                    registry, record, org, may_wait=lambda: address_may_wait,
+                    require_current=lambda: None if bound_principal is None else self.require_current(bound_principal),
+                )
         except OrgRegistryError as error:
             raise _registry_failure(error) from None
 
@@ -542,6 +596,25 @@ class OrgRegistryLifecycle:
             return pinned_seat_subject(self.app.mobe_home, seat, owner)
         except (_AdmitFailure, OSError, ValueError, KeyError):
             return None
+
+    def _settle_own_row(self, registry: Any, action: str, org_id: str) -> None:
+        """Write this account's row for what is true now; the notices may arrive in either order."""
+
+        with self._own_row:
+            left = org_id in left_organization_ids(self.app)
+            if action == "leave":
+                if left:
+                    registry.delete_self(org_id)
+                return
+            if left:
+                return
+            try:
+                registry.upsert_self(org_id)
+            except OrgRegistryError as error:
+                if not is_missing_row(error):
+                    raise
+                self.app._log("info", "org", "org.registry.member_pending", orgId=org_id)
+                self.reregistration.request_check(org_id)
 
     def changed(self, action: str, result: dict, *, target: tuple[str, str] | None = None) -> None:
         if not self.enabled:
@@ -555,24 +628,16 @@ class OrgRegistryLifecycle:
             target is None or target[0] != org_id or result.get("membershipAction") == "preserved"
         ):
             return
-        if action == "leave" and org_id not in left_organization_ids(self.app):
-            return
         if action == "delete" and result.get("orgfsMarked") is not True:
             return
         try:
             registry = self.admission.org_registry_claim()
             if registry is None:
                 return
-            if action in {"create", "join"}:
-                try:
-                    registry.upsert_self(org_id)
-                except OrgRegistryError as error:
-                    if action == "create" or not is_missing_row(error):
-                        raise
-                    self.app._log("info", "org", "org.registry.member_pending", orgId=org_id)
-                    self.reregistration.request_check(org_id)
-            elif action == "leave":
-                registry.delete_self(org_id)
+            if action == "create":
+                registry.upsert_self(org_id)
+            elif action in {"join", "leave"}:
+                self._settle_own_row(registry, action, org_id)
             elif action in {"remove", "delete"}:
                 record = registry.get_org(org_id)
                 if record is not None and record.creator is not None:

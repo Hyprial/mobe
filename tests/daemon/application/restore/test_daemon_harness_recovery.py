@@ -25,6 +25,7 @@ first test below is what keeps them so.
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -35,13 +36,14 @@ from mobe.core.runtime.harness.runtime.ports import HarnessRestoreProjection
 
 
 from mobe.core.app.daemon_wiring import daemon_dependencies as _app_injections
+from tests.support.restore_round import BatchRestore, restore_harnesses
 from tests.support.runtime.environment import UNIT_USER_ID
 
 NODE = "recovery-node"
 OWNER = "tester"
 
 
-class _RecordingHarnesses:
+class _RecordingHarnesses(BatchRestore):
     """Records what the composer asks to be restored."""
 
     def __init__(self) -> None:
@@ -124,7 +126,7 @@ def test_declared_harnesses_come_back_and_lark_is_left_to_its_owner(
     harnesses = _RecordingHarnesses()
     app._harnesses = harnesses  # type: ignore[assignment]
 
-    app._restore_harnesses()
+    restore_harnesses(app)
 
     assert harnesses.calls == 1
     assert harnesses.restored == [("pi", "squire")], (
@@ -145,7 +147,7 @@ def test_a_declaration_with_nothing_to_restore_asks_for_nothing(
     harnesses = _RecordingHarnesses()
     app._harnesses = harnesses  # type: ignore[assignment]
 
-    app._restore_harnesses()
+    restore_harnesses(app)
 
     assert harnesses.calls == 0
     assert harnesses.restored == []
@@ -163,32 +165,24 @@ def test_daemon_startup_actually_asks_for_the_restore(
     """
 
     app = _application(tmp_path, desired=[_provider("pi", "squire")])
-    reached: list[str] = []
+    reached = threading.Event()
 
     for name in (
         "_start_runtime",
         "_start_server",
         "_restore_adapters",
         "_write_pid_file",
-        "_serve",
         "_start_maintenance_scheduler",
     ):
         monkeypatch.setattr(app, name, lambda: None)
     monkeypatch.setattr(
-        app, "_restore_harnesses", lambda: reached.append("restore")
+        app, "_restore_harnesses", reached.set
     )
+    monkeypatch.setattr(app, "_serve", lambda: reached.wait(5.0))
 
     app.run()
-    # Restore runs on its own thread now (accept no longer waits for it), so
-    # `run()` returning proves nothing about restore: the gate opening is the
-    # "restore completed" observation, and it must already have happened.
-    assert app._restore_done.wait(2.0), (
-        "daemon startup completed without asking for a harness restore; a "
-        "restart would leave every declared connector down, and the only "
-        "test that noticed last time was a contract runner nobody runs"
-    )
-
-    assert reached == ["restore"], (
+    assert app._restore_done.is_set()
+    assert reached.is_set(), (
         "daemon startup completed without asking for a harness restore; a "
         "restart would leave every declared connector down, and the only "
         "test that noticed last time was a contract runner nobody runs"

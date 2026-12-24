@@ -4,14 +4,15 @@ The whole pass is real. The registry keeps member rows as the server does, and a
 departure does what the daemon does: commit first, then delete the own row.
 """
 
+from threading import Thread
 from types import SimpleNamespace
 
 import pytest
 
 from mobe.kernel import DaemonRequestError
 
-from .test_org_registry_discovery import ORG_ID
-from .test_org_registry_lifecycle import OTHER_ID, harness, record
+from ..test_org_registry_discovery import ORG_ID
+from ..test_org_registry_lifecycle import OTHER_ID, WatchedRowLock, harness, record
 
 
 class _Pass:
@@ -161,3 +162,35 @@ def test_a_row_that_could_not_be_taken_back_goes_with_the_next_pass(monkeypatch)
     run.registry.delete_self = run.members.discard
     run.lifecycle.discover()
     assert run.members == {ORG_ID}
+
+
+@pytest.mark.parametrize("departed", ["before the write", "during the write"])
+def test_a_later_join_keeps_its_row_while_the_old_one_is_taken_back(monkeypatch, departed):
+    run = _Pass(monkeypatch)
+    if departed == "before the write":
+        run.during(run.lifecycle.admission, "claim_and_create_default_org", run.leave)
+    else:
+        leaving = [run.leave]
+
+        def upsert(org_id):
+            if org_id == OTHER_ID and leaving:
+                leaving.pop()()
+            run.write(org_id)
+
+        run.registry.upsert_self = upsert
+    lock = run.lifecycle._own_row = WatchedRowLock()
+    joining = Thread(target=run.lifecycle.changed, args=("join", {"spaceId": OTHER_ID}))
+    waited = []
+
+    def delete(org_id):
+        run.left.clear()
+        joining.start()
+        waited.append(lock.awaited.wait(5))
+        run.members.discard(org_id)
+
+    run.registry.delete_self = delete
+    run.lifecycle.discover()
+    joining.join(10)
+    assert waited == [True]
+    assert run.written.count(OTHER_ID) == (1 if departed == "before the write" else 2)
+    assert run.members == {ORG_ID, OTHER_ID}

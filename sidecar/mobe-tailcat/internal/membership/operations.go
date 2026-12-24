@@ -238,8 +238,11 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		if Decode(snapshot, &roster) != nil {
 			return nil, fail("BAD_REQUEST")
 		}
+		if roster.TailnetID != id || len(pins) < 2 && roster.Authority != pin {
+			err = fail("AUTHORITY_PIN_MISMATCH")
+		}
 		m.mu.Lock()
-		if m.store.Tailnets[id] == nil && (r.Op == "invite-redeem" || r.Op == confirmOp) {
+		if err == nil && m.store.Tailnets[id] == nil && (r.Op == "invite-redeem" || r.Op == confirmOp) {
 			next := cloneStore(m.store)
 			next.Tailnets[id] = &Tailnet{TailnetID: id, Authority: pin, Members: map[string]Member{}, Migration: Migration{Source: "new", SourceDigest: "", Completed: true}, Invites: map[string]InvitationRecord{}}
 			if m.roster.Drop(id, true) != nil {

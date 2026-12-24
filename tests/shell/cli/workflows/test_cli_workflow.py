@@ -9,6 +9,7 @@ from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
+from tests.kernel.manysys.filesystem.test_session_ref_file import share_with_everyone
 
 DOC = "version: 2\nname: cli-work\nnodes: [{id: work, task: Implement the task.}]\n"
 
@@ -156,7 +157,7 @@ def test_unsafe_interactive_binding_file_fails_closed(
     calls = []
     binding_file = tmp_path / "world-readable.ref"
     binding_file.write_text("session-interactive", encoding="utf-8")
-    binding_file.chmod(0o644)
+    share_with_everyone(binding_file)
     monkeypatch.setenv("MOBE_AGENT_SESSION", "1")
     monkeypatch.setenv("MOBE_WORKER_ACTOR", "agent:test:node:interactive")
     monkeypatch.setenv("MOBE_WORKER_SESSION_REF_FILE", str(binding_file))

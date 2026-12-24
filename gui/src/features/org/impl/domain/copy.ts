@@ -90,6 +90,7 @@ export const ORG_COPY = {
   inviteSecretHint: '链接一小时内有效，只能使用一次。请私发给被邀请人。对方需要 mobe 0.5.7 或更新版本。',
   inviteVerified: '每台设备需要一条新邀请。请让对方登录后选择「用邀请链接加入」，粘贴链接。已有成员换设备时，组织需要核实原账号。请保持管理设备在线。',
   inviteWait: '等待组织核验这台设备',
+  joinWaitingOwner: '正在加入，可能要等组织所有者的设备确认…',
   inviteEarlierRequest: '这台设备之前的加入申请仍在处理，约一分钟后会自动用新链接继续。',
   inviteProofSharing: '加入会向组织提供当前账号和设备证明。',
   invitePendingStopped: '已停止等待组织核验。加入请求可能仍在处理，请先核对组织列表。如果没有找到该组织，可以再次粘贴同一条邀请链接继续查询。',
@@ -139,8 +140,9 @@ export const ORG_COPY = {
   resumeRequest: '再次查询',
   requestFailed: (reason: string) => `申请未完成：${reason}`,
   requestUnknown: '结果未知：加入申请可能已生效。请点击「再次查询」确认。',
+  invitationRequired: '这个组织暂时需要邀请才能加入',
   acceptRequests: '接受申请',
-  acceptRequestsHint: '开启后，持有地址的人都可以申请，通过核验后自动加入。关闭后停止接收新申请。',
+  acceptRequestsHint: '开启后，非成员持有组织地址也可申请加入，通过核验后自动加入。关闭后仅拒绝非成员的新申请，已有成员的新设备仍可自动加入。',
   acceptRequestsEnabled: '已开启',
   acceptRequestsDisabled: '已关闭',
   acceptRequestsUnknown: '状态未知',
@@ -257,7 +259,7 @@ export const ORG_FAILURE_REASONS: Readonly<Record<string, string>> = {
   IDENTITY_CONFLICT: '当前部署的账号来源或本机身份不一致，请核对登录状态。',
   IDENTITY_UNBOUND: '当前账号未绑定到该部署，请先登录对应部署账号。',
   SERVICE_UNAVAILABLE: '申请服务暂时离线，请稍后再试。',
-  ORG_MAILBOX_LIMIT_REACHED: '当前账号的邀请和申请信箱已达上限。若有组织不再接收申请，可在其管理设备上进入组织管理，确认没有待处理申请后关闭「接受申请」。这会停止接收新申请，不会撤销邀请链接。',
+  ORG_MAILBOX_LIMIT_REACHED: '当前账号的邀请和申请信箱已达上限。请删除不再使用的组织，或等待空闲邀请信箱自动过期后再试。',
   ORG_REQUESTS_CLOSED: '该组织已关闭加入申请，请先在组织设置中开启「接受申请」。',
   RATE_LIMITED: '操作过于频繁，请稍后再试。',
 };
@@ -549,3 +551,8 @@ export const JOIN_FAILURES: Readonly<
     retry: true,
   },
 };
+
+export const JOIN_NOT_INVITED_FAILURE = {
+  reason: '等待组织所有者确认超时。',
+  next: '先在这里用同一条邀请再试一次；如果提示邀请已经用过，请向所有者要一条新邀请，并改用新的数据目录：MOBE_HOME=<新目录> mobe login && MOBE_HOME=<新目录> mobe org join -',
+} as const;

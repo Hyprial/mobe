@@ -26,7 +26,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { membershipNotice } from '../domain/membership';
 import { useMembershipRecheck } from './use-membership-recheck';
 import { useOrgDomain } from '../domain/context';
-import { JOIN_FAILURES, ORG_COPY, ORG_REQUEST_FAILURES } from '../domain/copy';
+import { JOIN_FAILURES, JOIN_NOT_INVITED_FAILURE, ORG_COPY, ORG_REQUEST_FAILURES } from '../domain/copy';
 import type { InvitePreview, JoinStep, OrgResult, OrgSummary } from '../domain/types';
 import { useCountdown } from '../request/use-countdown';
 import {
@@ -73,6 +73,7 @@ export function invitationVersion(raw: string): 'v3' | 'v4' | null {
 const INVITE_WAIT_MS = 120_000;
 const INVITE_EARLIER_WAIT_MAX_MS = 120_000;
 const INVITE_FOLLOW_UP_MS = 30_000;
+const JOIN_SLOW_WAIT_MS = 5_000;
 
 function waitForInvite(delay: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -230,6 +231,7 @@ export interface OrgDialogController {
   readonly deviceReady: boolean;
   readonly deviceOnly: boolean;
   readonly verifiedInvite: boolean;
+  readonly joinSlowWait: boolean;
   readonly inviteWaiting: boolean;
   /** What the dialog says while it waits; the default is the ordinary verification wait. */
   readonly inviteWaitText: string;
@@ -273,6 +275,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
   const [preview, setPreview] = useState<InvitePreview | null>(null);
   const [checking, setChecking] = useState(false);
   const [checkUnavailable, setCheckUnavailable] = useState(false);
+  const [joinSlowWait, setJoinSlowWait] = useState(false);
   const [inviteWaiting, setInviteWaiting] = useState(false);
   const [inviteWaitText, setInviteWaitText] = useState<string>(ORG_COPY.inviteWait);
   const inviteAttempt = useRef<AbortController | null>(null);
@@ -303,6 +306,15 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
       inviteAttempt.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    if (mode !== 'join' || !busy || inviteWaiting) {
+      setJoinSlowWait(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setJoinSlowWait(true), JOIN_SLOW_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [mode, busy, inviteWaiting]);
 
   const discard = useCallback(() => {
     round.current += 1;
@@ -383,7 +395,11 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
       setOutcome({ tone: 'unknown', text: result.message, reviewMembership: verified });
       return;
     }
-    const known = result.kind === 'failed' && result.code ? JOIN_FAILURES[result.code] : undefined;
+    const known = result.kind === 'failed' && result.code
+      ? (result.code === 'not-a-member' && result.reason === 'not-invited'
+          ? JOIN_NOT_INVITED_FAILURE
+          : JOIN_FAILURES[result.code])
+      : undefined;
     const text = result.message ?? ORG_COPY.unknown;
     if (lastStep !== null && known) {
       setProgress(null);
@@ -631,6 +647,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
     deviceReady,
     deviceOnly: preview !== null && invitationVersion(draft) === 'v3',
     verifiedInvite: mode === 'join' && invitationVersion(draft) === 'v4',
+    joinSlowWait,
     inviteWaiting,
     inviteWaitText: inviteWaiting ? inviteWaitText : ORG_COPY.inviteWait,
     onStopWaiting: () => inviteAttempt.current?.abort(),
