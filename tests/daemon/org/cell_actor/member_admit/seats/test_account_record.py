@@ -59,12 +59,18 @@ class Rig:
             self.app, tailnet_id=self.root, owner=owner, verified_sub=subject, device_public_key=peer,
         )
 
+    def marked(self, space=None):
+        """Devices whose account the daemon vouches for."""
+        self.roster(space, self.app.node_id)
+        return {row["deviceId"] for row in self.reply["seats"] if row.get("accountVerified") is True}
+
     def roster(self, space=None, requester="bob-dev"):
         query = {
             "authority": _identity(self.sidecar.local), "tailnetRevision": 1,
             "grants": [{"decision": deepcopy(row), "existingMember": False} for row in self.decisions],
         }
         reply = _ForwardingOpsMixin._serve_dm_roster(self.app, self.root, space or self.root, requester, query)
+        self.reply = reply
         return None if reply is None else {row["deviceId"]: row["uid"] for row in reply["seats"]}
 
     def files(self):
@@ -88,9 +94,11 @@ def _accounts(rig):
 def test_a_proven_device_enters_the_roster_and_nothing_else_changes(old):
     fs = old.app._orgfs_runtime.facade
     assert "bob-dev" not in old.roster()
+    assert old.marked() == set()
     before = old.files(), [fs.read_space_members(space) for space in (old.root, old.acl)]
     assert old.record() == ""
     assert old.roster() == {old.app.node_id: old.roster()[old.app.node_id], "bob-dev": BOB_UID}
+    assert old.marked() == {"bob-dev"}
     assert (old.files(), [fs.read_space_members(space) for space in (old.root, old.acl)]) == before
     assert old.record() == ""
     assert len(_accounts(old)) == 1
@@ -154,6 +162,7 @@ def test_parent_and_joined_sub_organization_are_recorded_together(old):
     assert "bob-dev" not in old.roster(joined)
     assert old.record() == ""
     assert old.roster()["bob-dev"] == old.roster(joined)["bob-dev"] == BOB_UID
+    assert old.marked(joined) == {"bob-dev"}
     assert len(_accounts(old)) == 2
     assert old.roster(other) is None
 
@@ -200,6 +209,7 @@ def test_a_record_of_an_earlier_membership_proves_nothing(old):
         fs.invite(space, "user:bob", mode)
     assert old.roster() is None
     assert set(old.roster(requester=old.app.node_id)) == {old.app.node_id}
+    assert old.marked() == set()
 
 
 def test_a_device_that_joins_again_can_belong_to_another_account(old):
@@ -207,8 +217,10 @@ def test_a_device_that_joins_again_can_belong_to_another_account(old):
     fs = old.app._orgfs_runtime.facade
     for space in (old.root, old.acl):
         fs.remove_member(space, "user:bob")
+    assert old.marked() == set()
     old.join(old.root, "-again")
     assert "bob-dev" not in old.roster()
+    assert old.marked() == set()
     assert old.record(subject=CAROL) == ""
     assert old.roster()["bob-dev"] == CAROL_UID
     assert old.record(subject=BOB) == "MEMBER_CONFLICT"
@@ -225,11 +237,29 @@ def test_the_admission_itself_wins_over_a_differing_account_record(old):
     assert admitted_account(old.app.mobe_home, {**admission, "dirAddedAt": "another-time"}) is None
 
 
+@pytest.mark.parametrize("field,value", [
+    ("peer", key("another-device")), ("deviceId", "another-dev"), ("dirAddedAt", "2020-01-01T00:00:00Z"),
+    ("aclAddedAt", "2020-01-01T00:00:00Z"), ("inviteId", "another-invite"), ("uid", "user:carol"),
+])
+def test_a_record_that_names_anything_else_gives_no_mark(old, field, value):
+    assert old.record() == ""
+    path, = _accounts(old)
+    path.write_text(json.dumps({**json.loads(path.read_text()), field: value}))
+    assert old.marked() == set()
+
+
+def test_only_the_managing_device_records_and_marks(old):
+    old.sidecar.tailnets[old.root]["authority"]["deviceId"] = "bob-dev"
+    assert old.record() == "AUTHORITY_UNREACHABLE"
+    assert _accounts(old) == []
+
+
 @pytest.mark.parametrize("damage", ["{", "[]", '{"version": 1}'])
 def test_a_damaged_record_affects_only_its_device(old, damage):
     assert old.record() == ""
     _accounts(old)[0].write_text(damage)
     assert set(old.roster(requester=old.app.node_id)) == {old.app.node_id}
+    assert old.marked() == set()
     assert old.record() == "AUTHORITY_UNREACHABLE"
 
 

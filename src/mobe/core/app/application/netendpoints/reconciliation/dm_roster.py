@@ -118,6 +118,8 @@ def _with_recorded_accounts(home, grants, admissions):
     """Split grants into those with an account and the devices still without one.
 
     A device admitted without an account counts once its account is on record.
+    Its seat then carries ``accountVerified``; the sidecar refuses such a device
+    without that mark, so no answer about it is never taken for consent.
     """
     known, missing = [], set()
     for grant in grants:
@@ -232,7 +234,7 @@ class _Admissions:
         return self.found[key]
 
 
-def _seats(home, scope, grants, uid, device, admissions):
+def _seats(home, scope, grants, uid, device, admissions, marked):
     owner_seat = scope.seat(scope.directory.owner)
     _require(owner_seat)
     current = {device["deviceId"]: (uid, *owner_seat)}
@@ -258,6 +260,8 @@ def _seats(home, scope, grants, uid, device, admissions):
         else:
             primary.add(seat)
         current[node] = seat
+        if grant.get("recorded"):
+            marked.add(node)
     return current
 
 
@@ -271,9 +275,13 @@ def _publication(app, home, tailnet_id, space_id, requester, query, admissions):
     grants = query["grants"]
     _require(all(g["decision"]["tailnetId"] == tailnet_id for g in grants))
     grants, missing = _with_recorded_accounts(home, grants, admissions)
-    verified = [_seats(home, scope, grants, uid, device, admissions) for scope in chain]
+    marked: set[str] = set()
+    verified = [_seats(home, scope, grants, uid, device, admissions, marked) for scope in chain]
     seats = [
-        {"deviceId": node, "uid": subject, "addedAt": added, "aclAddedAt": acl_added}
+        {
+            "deviceId": node, "uid": subject, "addedAt": added, "aclAddedAt": acl_added,
+            **({"accountVerified": True} if node in marked else {}),
+        }
         for node, (subject, added, acl_added) in sorted(verified[0].items())
         if all(node in rows and rows[node][0] == subject for rows in verified)
     ]

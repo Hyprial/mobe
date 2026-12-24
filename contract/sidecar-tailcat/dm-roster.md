@@ -131,7 +131,12 @@ refused without a load.
    added by the authority.
 4. The private v8 `dm-roster-description` reply echoes the callback ID and
    returns `description` containing `scopeRevision` and `seats`. Each seat
-   has only `deviceId`, `uid`, `addedAt` and `aclAddedAt`. An unavailable or
+   has only `deviceId`, `uid`, `addedAt` and `aclAddedAt`, and
+   `accountVerified: true` when the provider took the account from its own
+   record because the grants carry none. The sidecar refuses a device without
+   a bound grant in the root and the requested space unless its seat has that
+   mark; a missing, false or malformed mark never admits it. The mark does not
+   override a bound grant and is not part of the published roster. An unavailable or
    inconsistent read returns null. The provider rereads the committed
    evidence before replying. The sidecar rechecks the sender, active
    membership and invitation decisions after the callback and supplies the

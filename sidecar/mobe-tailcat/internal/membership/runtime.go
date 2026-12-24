@@ -283,30 +283,36 @@ func (m *Manager) dmQueryLocked(r Request, peer string, params AdmissionFetchPar
 		query.Grants = append(query.Grants, dmGrant{row, record.ExistingMember})
 	}
 	sort.Slice(query.Grants, func(i, j int) bool { return query.Grants[i].Decision.InviteID < query.Grants[j].Decision.InviteID })
-	if r.Sender != nil && !query.bound(params, r.Sender.DeviceID, "") {
+	if r.Sender != nil && !query.bound(params, r.Sender.DeviceID, "", true) {
 		return nil, fail("MEMBER_UNKNOWN")
 	}
 	return query, nil
 }
 
-func (q *DMRosterQuery) bound(params AdmissionFetchParams, deviceID, uid string) bool {
-	root, target := false, false
-	subject, proven := "", map[string]bool{}
+func (q *DMRosterQuery) bound(params AdmissionFetchParams, deviceID, uid string, verified bool) bool {
+	subject, known, proven := "", map[string]bool{}, map[string]bool{}
 	for _, grant := range q.Grants {
 		row := grant.Decision
 		if row.DeviceID != deviceID || (row.SpaceID != params.SpaceID && row.SpaceID != params.TailnetID) {
 			continue
 		}
-		if row.BoundSubject != "" {
-			if proven[row.SpaceID] || (subject != "" && subject != row.BoundSubject) {
-				return false
-			}
-			subject, proven[row.SpaceID] = row.BoundSubject, true
+		known[row.SpaceID] = true
+		if row.BoundSubject == "" {
+			continue
 		}
-		target = target || row.SpaceID == params.SpaceID
-		root = root || row.SpaceID == params.TailnetID
+		if proven[row.SpaceID] || (subject != "" && subject != row.BoundSubject) {
+			return false
+		}
+		subject, proven[row.SpaceID] = row.BoundSubject, true
 	}
-	return root && target && (uid == "" || subject == "" || uid == "u."+subject)
+	return known[params.TailnetID] && known[params.SpaceID] &&
+		(verified || (proven[params.TailnetID] && proven[params.SpaceID])) &&
+		(uid == "" || subject == "" || uid == "u."+subject)
+}
+
+type dmSeats struct {
+	ScopeRevision string   `json:"scopeRevision"`
+	Seats         []dmSeat `json:"seats"`
 }
 
 func (m *Manager) publishDMRoster(ctx context.Context, r Request, peer string) (json.RawMessage, error) {
@@ -355,7 +361,7 @@ func (m *Manager) publishDMRoster(ctx context.Context, r Request, peer string) (
 		TailnetRevision: tn.Revision, ScopeRevision: proof.ScopeRevision,
 	}
 	for _, seat := range proof.Seats {
-		if seat.DeviceID != out.AuthorityDeviceID && !current.bound(params, seat.DeviceID, seat.UID) {
+		if seat.DeviceID != out.AuthorityDeviceID && !current.bound(params, seat.DeviceID, seat.UID, seat.AccountVerified) {
 			return nil, fail("MEMBER_UNKNOWN")
 		}
 		member := tn.Members[seat.DeviceID]

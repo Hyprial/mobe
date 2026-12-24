@@ -156,15 +156,37 @@ func TestDMRosterRefusesDeviceWithoutSeat(t *testing.T) {
 	}
 }
 
-func TestDMRosterLeavesAnUnboundDeviceToTheProvider(t *testing.T) {
+func markProof(f *peerFixture, mark string) json.RawMessage {
+	return bytes.Replace(dmProof(f, true), []byte(`"uid":"u.uid123"`), []byte(`"uid":"u.uid123"`+mark), 1)
+}
+
+func TestDMRosterAdmitsAnUnboundDeviceOnlyWithTheAccountMark(t *testing.T) {
 	f, server, client := dmPair(t, false, false)
+	mark := ""
 	server.SetAdmissionDescriptionProvider(func(_ context.Context, _ membership.AdmissionRead, _ membership.Sender) (json.RawMessage, error) {
-		return dmProof(f, true), nil
+		return markProof(f, mark), nil
 	})
-	if _, err := client.Execute(t.Context(), dmRequest(t, "root")); err != nil {
-		t.Fatal(err)
+	for _, mark = range []string{
+		"", `,"accountVerified":false`, `,"accountVerified":null`, `,"accountVerified":"true"`, `,"accountVerified":1`,
+		`,"accountverified":true`, `,"accountChecked":true`, `,"accountVerified":true,"accountVerified":false`,
+	} {
+		if _, err := client.Execute(t.Context(), dmRequest(t, "root")); err == nil {
+			t.Fatalf("admitted with mark %q", mark)
+		}
 	}
-	_, err := client.Execute(t.Context(), dmRequest(t, "sibling"))
+	mark = `,"accountVerified":true`
+	data, err := client.Execute(t.Context(), dmRequest(t, "root"))
+	if err != nil || !bytes.Contains(data, []byte("u.uid123")) || bytes.Contains(data, []byte("accountVerified")) {
+		t.Fatalf("marked device: %s %v", data, err)
+	}
+	_, err = client.Execute(t.Context(), dmRequest(t, "sibling"))
+	requireCode(t, err, "MEMBER_UNKNOWN")
+	scope := membership.AdmissionFetchParams{TailnetID: "root", SpaceID: "root"}
+	evidence, err := server.RosterEvidence(scope, "")
+	if err != nil || !evidence.Valid() || len(evidence.Query.Grants) != 0 {
+		t.Fatalf("signed roster evidence changed: %v", err)
+	}
+	_, err = server.RosterEvidence(scope, f.sender.DeviceID)
 	requireCode(t, err, "MEMBER_UNKNOWN")
 }
 
@@ -178,7 +200,7 @@ func TestDMRosterBoundGrantDecidesBesideAnUnboundOne(t *testing.T) {
 			if len(read.Query.Grants) != 2 {
 				t.Errorf("got %d grants", len(read.Query.Grants))
 			}
-			return bytes.Replace(dmProof(f, true), []byte("u.uid123"), []byte(claim.uid), 1), nil
+			return bytes.Replace(markProof(f, `,"accountVerified":true`), []byte("u.uid123"), []byte(claim.uid), 1), nil
 		})
 		_, err := client.Execute(t.Context(), dmRequest(t, "root"))
 		if claim.code == "" && err != nil {

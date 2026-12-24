@@ -277,7 +277,8 @@ func (m *Manager) RosterEvidence(scope AdmissionFetchParams, peer string) (OrgEv
 		if err != nil {
 			return OrgEvidence{}, err
 		}
-		if peer != "" && !query.bound(scope, peer, "") {
+		query.Grants = slices.DeleteFunc(query.Grants, func(g dmGrant) bool { return g.Decision.BoundSubject == "" })
+		if peer != "" && !query.bound(scope, peer, "", false) {
 			return OrgEvidence{}, fail("MEMBER_UNKNOWN")
 		}
 		out.Role, out.Query, out.SigningKeys = "authority", query, &[]SigningKey{}
@@ -327,7 +328,7 @@ func (e OrgEvidence) Valid() bool {
 	last = ""
 	for _, grant := range e.Query.Grants {
 		d := grant.Decision
-		if d.InviteID <= last || d.TailnetID != e.TailnetID || d.State != InviteStateRedeemed || !validInviteDecision(d) || active[d.DeviceID] != (dmDevice{d.DeviceID, d.Owner, d.MasterPublic, d.ServerPublic}) {
+		if d.InviteID <= last || d.TailnetID != e.TailnetID || d.State != InviteStateRedeemed || d.BoundSubject == "" || !validInviteDecision(d) || active[d.DeviceID] != (dmDevice{d.DeviceID, d.Owner, d.MasterPublic, d.ServerPublic}) {
 			return false
 		}
 		last = d.InviteID

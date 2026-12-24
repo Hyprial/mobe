@@ -31,15 +31,15 @@ func TestDeviceAdmittedWithoutAnAccountIsLeftToTheDaemon(t *testing.T) {
 	peer.request(t, "invite-redeem", "join", membership.RedeemParams{OperationID: "redeem", Invite: created.Invite})
 	peer.expect(t, "membership-result", "join")
 
-	founder := map[string]string{"deviceId": pin.DeviceID, "uid": "u.ou_1111111111111111", "addedAt": "first", "aclAddedAt": "one"}
-	joiner := map[string]string{"deviceId": peer.self.DeviceID, "uid": "u.ou_2222222222222222", "addedAt": "second", "aclAddedAt": "two"}
+	founder := map[string]any{"deviceId": pin.DeviceID, "uid": "u.ou_1111111111111111", "addedAt": "first", "aclAddedAt": "one"}
+	joiner := map[string]any{"deviceId": peer.self.DeviceID, "uid": "u.ou_2222222222222222", "addedAt": "second", "aclAddedAt": "two", "accountVerified": true}
 	for _, step := range []struct {
-		seats []map[string]string
+		seats []map[string]any
 		event string
 		code  string
 	}{
-		{[]map[string]string{founder}, "error", "MEMBER_UNKNOWN"},
-		{[]map[string]string{founder, joiner}, "membership-result", ""},
+		{[]map[string]any{founder}, "error", "MEMBER_UNKNOWN"},
+		{[]map[string]any{founder, joiner}, "membership-result", ""},
 	} {
 		peer.request(t, "dm-roster", "lookup", membership.AdmissionFetchParams{TailnetID: "root", SpaceID: "root"})
 		callback := auth.expect(t, "dm-roster-read", "")
