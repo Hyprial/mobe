@@ -141,18 +141,12 @@ class HcClient:
         return self._request("terminal.read", {"terminal": terminal, **params})
 
     def terminal_send(self, terminal: str, text: str) -> TerminalSendResult:
-        try:
-            value = self._request(
-                "terminal.send",
-                {"terminal": terminal, "text": text},
-                timeout=None,
-            )
-        except HcRpcError:
-            raise
-        except HcTransportError as error:
-            raise HcDeliveryUnknownError(
-                f"hc terminal delivery is unknown: {error}"
-            ) from error
+        value = self._request(
+            "terminal.send",
+            {"terminal": terminal, "text": text},
+            timeout=None,
+            delivery_unknown=True,
+        )
         return parse_terminal_send(value)
 
     def terminal_keys(
@@ -188,31 +182,44 @@ class HcClient:
         params: Mapping[str, Any],
         *,
         timeout: Any = _DEFAULT_TIMEOUT,
+        delivery_unknown: bool = False,
     ) -> Any:
         with self._request_lock:
             request_id = next(self._request_ids)
         read_timeout = self.timeout if timeout is _DEFAULT_TIMEOUT else timeout
         stream = self._connect()
+        send_started = False
         try:
             self._register_stream(stream)
             try:
+                send_started = True
                 self._send(stream, request_id, method, params)
                 response = _decode_line(_read_line(stream, read_timeout))
             finally:
                 with self._stream_lock:
                     self._active_streams.discard(stream)
+            if response.get("id") != request_id:
+                raise HcTransportError("hc returned a response for another request")
+            if "error" in response:
+                raise HcRpcError.from_response(response)
+            if "result" not in response:
+                raise HcTransportError("hc response has neither result nor error")
+            result = response["result"]
+            if not isinstance(result, Mapping):
+                raise HcTransportError("hc response result is not an object")
+            return result
+        except HcTransportError as error:
+            if (
+                delivery_unknown
+                and send_started
+                and not isinstance(error, HcRpcError)
+            ):
+                raise HcDeliveryUnknownError(
+                    f"hc terminal delivery is unknown: {error}"
+                ) from error
+            raise
         finally:
             stream.close()
-        if response.get("id") != request_id:
-            raise HcTransportError("hc returned a response for another request")
-        if "error" in response:
-            raise HcRpcError.from_response(response)
-        if "result" not in response:
-            raise HcTransportError("hc response has neither result nor error")
-        result = response["result"]
-        if not isinstance(result, Mapping):
-            raise HcTransportError("hc response result is not an object")
-        return result
 
     def _register_stream(self, stream: Any) -> None:
         with self._stream_lock:

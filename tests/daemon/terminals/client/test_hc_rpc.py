@@ -3,7 +3,11 @@ import threading
 
 import pytest
 
-from mobe.core.app.terminals.client.protocol import HcRpcError, HcTransportError
+from mobe.core.app.terminals.client.protocol import (
+    HcDeliveryUnknownError,
+    HcRpcError,
+    HcTransportError,
+)
 from mobe.core.app.terminals.client.rpc import HcClient, probe_socket_alive
 from tests.daemon.terminals.fake_hc.server import FakeHcServer
 
@@ -197,7 +201,7 @@ def test_closing_client_interrupts_send_with_unknown_delivery(tmp_path: Path) ->
 
         assert not sender.is_alive()
         assert len(errors) == 1
-        assert isinstance(errors[0], HcTransportError)
+        assert isinstance(errors[0], HcDeliveryUnknownError)
         assert "delivery is unknown" in str(errors[0])
 
 
@@ -207,5 +211,29 @@ def test_losing_hc_connection_reports_unknown_delivery(tmp_path: Path) -> None:
         client = HcClient(endpoint)
         terminal = client.terminal_run(["pi"])
 
-        with pytest.raises(HcTransportError, match="delivery is unknown"):
+        with pytest.raises(HcDeliveryUnknownError, match="delivery is unknown"):
             client.terminal_send(terminal.address, "new message")
+
+
+def test_terminal_send_connect_failure_is_certain_non_delivery(
+    tmp_path: Path,
+) -> None:
+    client = HcClient(tmp_path / "missing.sock", timeout=0.01)
+
+    with pytest.raises(HcTransportError) as error:
+        client.terminal_send("t1", "new message")
+
+    assert not isinstance(error.value, HcDeliveryUnknownError)
+
+
+def test_terminal_send_on_closed_client_is_certain_non_delivery(
+    tmp_path: Path,
+) -> None:
+    with FakeHcServer(tmp_path / "hc.sock"):
+        client = HcClient(tmp_path / "hc.sock")
+        client.close()
+
+        with pytest.raises(HcTransportError, match="client is closed") as error:
+            client.terminal_send("t1", "new message")
+
+        assert not isinstance(error.value, HcDeliveryUnknownError)
