@@ -28,8 +28,7 @@ from mobe.core.edge.adapters.harness.codex import interface
 from mobe.core.edge.api.mcp.channel import ownership
 from mobe.core.runtime.harness import HarnessLauncher
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
-from mobe.core.runtime.ports import ProcessLivenessState
-from mobe.kernel import DaemonRequestError, hc_core_socket_path
+from mobe.kernel import DaemonRequestError, ProcessLivenessState, hc_core_socket_path
 from tests.daemon.terminals.fake_hc.server import FakeHcServer
 from tests.daemon.terminals.supervisor.test_supervisor_lifecycle import _lock
 
