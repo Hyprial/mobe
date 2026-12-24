@@ -6,7 +6,8 @@ import pytest
 
 from mobe.core.runtime.harness.actor.contracts import ProcessIdentity
 from mobe.error.domain import DomainCommandError
-from mobe.kernel import DaemonRequestError
+from mobe.core.runtime.harness.runtime.ports import HarnessProcessStarted
+from mobe.kernel import AdmissionResult, DaemonRequestError
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.daemon.harnesses.actors.replacement.test_failed_replacement import (
     _bad,
@@ -14,6 +15,7 @@ from tests.daemon.harnesses.actors.replacement.test_failed_replacement import (
     real_rig as real_rig,
     rig as rig,
 )
+from tests.support.agent_destroy import destroy_agent
 
 BUSY = "previous start is still replacing the running process"
 
@@ -25,7 +27,7 @@ def _start(rig, spec, errors):
         except (DomainCommandError, DaemonRequestError) as error:
             errors.append(error)
 
-    thread = Thread(target=run)
+    thread = Thread(target=run, daemon=True)
     thread.start()
     return thread
 
@@ -109,11 +111,28 @@ def test_a_slow_managed_start_keeps_waiting_for_its_only_job(rig, monkeypatch, s
         assert len(rig.processes) == 1
 
 
+@pytest.mark.parametrize("full", [False, True], ids=["mailbox-free", "mailbox-full"])
 @pytest.mark.parametrize("timeout", [30.0, 0.0], ids=["with-timer", "no-timer"])
 @pytest.mark.parametrize("managed", [False, True], ids=["direct", "managed"])
-def test_a_start_the_io_port_refuses_is_undone_at_once(rig, monkeypatch, managed, timeout):
+def test_a_start_the_io_port_refuses_is_undone_at_once(rig, monkeypatch, managed, timeout, full):
+    """The refusal is settled in the same turn: nothing is sent, so a full mailbox cannot lose or repeat it."""
+
     rig.begin(managed=managed)
     rig.settled()
+    completed, handled, emitted = rig.harness._on_start_completed, [], []
+    monkeypatch.setattr(
+        rig.harness, "_on_start_completed", lambda event: handled.append(event.correlation_id) or completed(event)
+    )
+    admit = rig.harness._admit
+
+    def admitted(command):
+        if isinstance(command, HarnessProcessStarted):
+            emitted.append(command)
+            if full:
+                return AdmissionResult.OVERLOADED
+        return admit(command)
+
+    monkeypatch.setattr(rig.harness, "_admit", admitted)
     monkeypatch.setattr(rig.harness, "_start_timeout_seconds", timeout)
     port, slots = rig.harness._io, 0
     while port._slots.acquire(blocking=False):
@@ -126,8 +145,10 @@ def test_a_start_the_io_port_refuses_is_undone_at_once(rig, monkeypatch, managed
         assert record.explicit_correlation_id is None
         assert not (harness._start_inflight or harness._start_keys or harness._lifecycle_ensure_io or harness._timers)
         assert rig.client.streaming_generations() == rig.generations
+        assert not emitted and len(handled) == len(set(handled)) == (3 if managed else 1)
     finally:
         port._slots.release(slots)
+        monkeypatch.setattr(rig.harness, "_admit", admit)
     rig.run(rig.new)
     assert rig.running == rig.processes[1:] and len(rig.processes) == 2
 
@@ -140,3 +161,83 @@ def test_starting_the_running_configuration_clears_the_old_error(rig, managed):
     rig.run(rig.spec)
     rig.owns_old()
     assert "error" not in rig.row and len(rig.processes) == 1
+
+
+@pytest.mark.parametrize("stops", [False, True], ids=["still-running", "stopped-late"])
+def test_a_job_that_ends_after_the_operation_deadline_still_decides(rig, monkeypatch, stops):
+    rig.begin(managed=True)
+    rig.hold_stop = Event()
+    if not stops:
+        rig.stop_failures[id(rig.old)] = 1000
+    engine = rig.app._lifecycle_manager._effects_engine
+    monkeypatch.setattr(engine, "_operation_deadline", 0.5)
+    monkeypatch.setattr(engine, "_completion_timeout", 0.05)
+    monkeypatch.setattr(rig.harness, "_start_timeout_seconds", 0.1)
+    errors = []
+    thread = _start(rig, rig.new, errors)
+    assert rig.stopping.wait(5)
+    thread.join(1.5)
+    assert rig.old.running and len(rig.harness._start_inflight) == 1
+    rig.hold_stop.set()
+    thread.join(20)
+    assert not thread.is_alive() and len(errors) == 1
+    rig.settled()
+    if stops:
+        wait_until(lambda: not rig.running, timeout=5)
+        assert rig.record is None
+    else:
+        rig.owns_old()
+        assert len(rig.processes) == 1
+
+
+@pytest.mark.parametrize("managed", [False, True], ids=["direct", "managed"])
+@pytest.mark.parametrize("phase", ["stopping", "launching", "refused-second"])
+@pytest.mark.parametrize("action", ["stop", "delete"])
+def test_stop_and_delete_work_while_a_replacement_is_open(rig, managed, phase, action):
+    """A stop ends every process; a deletion is refused until the job has ended, and then works.
+
+    The caller of a direct start that is stopped gets no answer before its own time limit.
+    """
+
+    rig.begin(managed=managed)
+    hold = Event()
+    if phase == "launching":
+        rig.hold_launch, reached = hold, rig.launching
+    else:
+        rig.hold_stop, reached = hold, rig.stopping
+    errors, ended = [], []
+    first = _start(rig, rig.new, errors)
+    assert reached.wait(5)
+    if phase == "refused-second" and not managed:
+        rig.refuse(rig.new, BUSY)
+
+    def act():
+        try:
+            if action == "delete":
+                destroy_agent(rig.app, "worker")
+            elif managed:
+                rig.app.handle("down", {"target": "worker"})
+            else:
+                rig.client.remove("pi", "worker")
+            ended.append("done")
+        except (DomainCommandError, DaemonRequestError) as error:
+            ended.append(error.code)
+
+    second = Thread(target=act)
+    second.start()
+    second.join(0.5)
+    hold.set()
+    second.join(20)
+    assert not second.is_alive()
+    if managed:
+        first.join(20)
+        assert not first.is_alive()
+    rig.settled()
+    if action == "delete":
+        assert ended == ["LIFECYCLE_OPERATION_UNSETTLED"] and rig.sentinel.exists()
+        ended.clear()
+        act()
+    assert ended == ["done"]
+    rig.settled()
+    wait_until(lambda: not rig.running, timeout=5)
+    assert rig.record is None and rig.sentinel.exists() is (action == "stop")
