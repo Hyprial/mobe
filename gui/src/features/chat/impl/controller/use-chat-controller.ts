@@ -414,6 +414,7 @@ function useChatProjection({
     membershipStatus: groupEntry?.membershipStatus,
     messages: groupEntry?.messages,
     groupAdmin,
+    watchGroupList: capabilities.watchGroupList,
   });
 
   const confirmed = directEntry?.historyStatus !== 'new' && typeof directEntry?.conversationId === 'string' && directEntry.conversationId.length > 0;

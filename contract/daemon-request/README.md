@@ -112,7 +112,14 @@ agent data. Without the parameter, or with `false`, none is sent and the sequenc
 contiguous, so a decoder that does not know the type is never sent one. Only a caller that
 may use `agent.list` receives them: bootstrap and mobile streams never do, whatever they send.
 The daemon tracks agent changes only while such a subscription is open; the first one waits,
-bounded, for a baseline before its open event. `: ping` comments have no sequence number. Read history
+bounded, for a baseline before its open event. The optional boolean `groups: true` works the
+same way for the groups `conversations.list` shows the caller, and is asked for separately from
+`agents`. A `groups` notice of exactly `type`, `seq`, `epoch` and `phase` means a group appeared
+or disappeared, or its name, its number of members or the caller's own membership changed; reread
+`conversations.list`. It names no group. Messages never send one. A `reset` also stands for any
+`groups` or `agents` notice still waiting, so reread on `reset` as well. Only a caller that may
+use `conversations.list` as the local owner receives them: bootstrap and mobile streams never
+do, whatever they send. `: ping` comments have no sequence number. Read history
 again after reconnect. A notice never confirms a write. See the [wire and lifecycle rules](../../docs/design/gui-sse-2026-12-18.md).
  Error responses are a typed
 `oneOf` over the method's declared domain codes and their `data` schemas.

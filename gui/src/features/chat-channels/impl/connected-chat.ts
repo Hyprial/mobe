@@ -38,6 +38,7 @@ import { refreshHistory } from './history-read';
 import { appendReceipt, pendingMessage } from './pending-message';
 import { TemporaryHumanTargets } from './directory/people';
 import { documentKey, readDirectoryPages } from './directory/pages';
+import { DirectoryNotices } from './directory/notices';
 import { sendSessionsFromMessages } from './send-session-selection';
 import { DirectDrafts, clearAcceptedDraft, type RecapDraft } from './composer-draft';
 import { mergeMessages, readDirectTargets, targetOf, type Reader, type ConnectedChatTargetRow } from './direct-targets';
@@ -122,6 +123,8 @@ export class ConnectedChatController {
   /** (peer, send id) → attach budget of an entry waiting for its document. */
   private attaching = new Map<string, AttachBudget>();
   private directoryRefused = false;
+  private readonly notices = new DirectoryNotices(() => { if (this.snapshot.status !== 'loading') void this.refreshDirectory(); });
+  readonly directoryChanged = () => this.notices.changed();
 
   constructor(private readonly port: ConnectedChatPort) {
     port.draftStore?.onDiscard(address => {
@@ -300,7 +303,7 @@ export class ConnectedChatController {
   private async readDirectory(fresh: () => boolean): Promise<Directory | null> {
     const list = this.port.conversations;
     if (!list) return { sessions: [], groups: [], groupsUnknown: false };
-    const dir = await readDirectoryPages(list, this.port.includeGroups, fresh);
+    const dir = await this.notices.read(() => readDirectoryPages(list, this.port.includeGroups, fresh));
     if (!dir || !fresh()) return null;
     return dir;
   }
@@ -456,6 +459,7 @@ export class ConnectedChatController {
   }
 
   close(): void {
+    this.notices.stop();
     this.people.clear();
     this.deselect();
     for (const [targetId, entry] of Object.entries(this.snapshot.entries)) {

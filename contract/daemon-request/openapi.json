@@ -49890,6 +49890,13 @@
                     "conversationId": "c.conversationoneaaaaaaaaaaa"
                   }
                 },
+                "groups": {
+                  "description": "Reread the conversation list",
+                  "summary": "groups",
+                  "value": {
+                    "groups": true
+                  }
+                },
                 "history": {
                   "description": "Read the current document",
                   "summary": "history",
@@ -49919,6 +49926,9 @@
                     "agents": true
                   },
                   {
+                    "groups": true
+                  },
+                  {
                     "conversationId": "c.conversationoneaaaaaaaaaaa"
                   },
                   {}
@@ -49943,6 +49953,10 @@
                     "minLength": 1,
                     "pattern": "^user:u\\.(?:ou_[0-9a-f]{16,64}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$",
                     "type": "string"
+                  },
+                  "groups": {
+                    "default": false,
+                    "type": "boolean"
                   }
                 },
                 "type": "object"
@@ -49978,6 +49992,12 @@
                       "phase": "serving",
                       "seq": 2,
                       "type": "agents"
+                    },
+                    {
+                      "epoch": "example-epoch",
+                      "phase": "serving",
+                      "seq": 2,
+                      "type": "groups"
                     },
                     {
                       "epoch": "example-epoch",
@@ -50143,6 +50163,40 @@
                         "phase"
                       ],
                       "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "epoch": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "phase": {
+                          "enum": [
+                            "bootstrap",
+                            "restoring",
+                            "serving",
+                            "reconciled"
+                          ],
+                          "type": "string"
+                        },
+                        "seq": {
+                          "maximum": 9007199254740991,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "type": {
+                          "const": "groups",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "seq",
+                        "epoch",
+                        "phase"
+                      ],
+                      "type": "object"
                     }
                   ],
                   "properties": {
@@ -50183,7 +50237,8 @@
                         "reset",
                         "catalog",
                         "history",
-                        "agents"
+                        "agents",
+                        "groups"
                       ],
                       "type": "string"
                     },
@@ -50359,6 +50414,20 @@
               "phase": "serving",
               "seq": 2,
               "type": "agents"
+            }
+          },
+          {
+            "description": "Reread the conversation list",
+            "kind": "success",
+            "name": "groups",
+            "params": {
+              "groups": true
+            },
+            "result": {
+              "epoch": "example-epoch",
+              "phase": "serving",
+              "seq": 2,
+              "type": "groups"
             }
           },
           {
@@ -161057,6 +161126,10 @@
             "minLength": 1,
             "type": "string",
             "x-mobe-http-forbidden": true
+          },
+          "groups": {
+            "default": false,
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -161220,6 +161293,40 @@
               "phase"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "epoch": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "phase": {
+                "enum": [
+                  "bootstrap",
+                  "restoring",
+                  "serving",
+                  "reconciled"
+                ],
+                "type": "string"
+              },
+              "seq": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "type": {
+                "const": "groups",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "seq",
+              "epoch",
+              "phase"
+            ],
+            "type": "object"
           }
         ],
         "properties": {
@@ -161260,7 +161367,8 @@
               "reset",
               "catalog",
               "history",
-              "agents"
+              "agents",
+              "groups"
             ],
             "type": "string"
           },
@@ -161317,6 +161425,20 @@
             "phase": "serving",
             "seq": 2,
             "type": "agents"
+          }
+        },
+        {
+          "description": "Reread the conversation list",
+          "kind": "success",
+          "name": "groups",
+          "params": {
+            "groups": true
+          },
+          "result": {
+            "epoch": "example-epoch",
+            "phase": "serving",
+            "seq": 2,
+            "type": "groups"
           }
         },
         {
