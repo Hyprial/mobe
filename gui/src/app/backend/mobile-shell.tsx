@@ -228,10 +228,10 @@ export function getMobileShellBridge(): MobileShellBridge | undefined {
 }
 
 /** Build the read-only account projection. */
-export function createMobileCapabilities({ ownerScope, ownerName }: Pick<MobilePublicDescriptor, 'ownerScope' | 'ownerName'>,
+export function createMobileCapabilities(descriptor: Pick<MobilePublicDescriptor, 'ownerScope' | 'ownerName'>,
   hostLink?: HostLinkPort): MobileCapabilitiesProjection {
   const snapshot = Object.freeze({
-    account: Object.freeze({ status: 'authenticated' as const, owner: ownerScope, username: ownerName?.trim() || '我' }),
+    account: Object.freeze({ status: 'authenticated' as const, owner: descriptor.ownerScope, username: descriptor.ownerName?.trim() || '我' }),
     device: Object.freeze({ status: 'ready' as const }),
   });
   return Object.freeze({
