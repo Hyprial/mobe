@@ -34,7 +34,7 @@ def key_of(kind: str) -> str:
     return (
         "rust-deps-v1-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST_VERSION }}-"
         + kind
-        + "-${{ hashFiles('crates/Cargo.lock') }}"
+        + "-${{ hashFiles('crates/Cargo.lock', 'scripts/build/build_native_engine.sh') }}"
     )
 
 
@@ -60,20 +60,25 @@ def job_offenders(name: str, steps: list[dict]) -> list[str]:
             found.append(f"{name}/{ident}: restore takes only path and key, got {sorted(settings)}")
         kind = next((kind for kind in KINDS.get(name, {}) if settings.get("key") == key_of(kind)), None)
         if kind is None:
-            found.append(f"{name}/{ident}: key is not target, Rust version, kind and lock file: {settings.get('key')}")
+            found.append(f"{name}/{ident}: key is not target, Rust version, kind, lock file and build script: {settings.get('key')}")
             continue
         kinds[kind] = ident
         target = KINDS[name][kind]
         if settings["path"].split() != paths_of(target):
             found.append(f"{name}/{ident}: restores more or other than the dependency directories")
-        discard = f"rust_deps_cache.py discard {target} --hit"
+        hit = f"${{{{ steps.{ident}.outputs.cache-hit }}}}"
         cold = [
             at
             for at, other in enumerate(steps)
-            if f"steps.{ident}.outputs.cache-hit }}}}" in str(other.get("env", {})) and discard in runs[at]
+            for variable, value in other.get("env", {}).items()
+            if value == hit
+            and any(
+                line.endswith(f'rust_deps_cache.py discard {target} --hit "${{{variable}}}"')
+                for line in runs[at].splitlines()
+            )
         ]
         if not (builds and cold and index < cold[0] < builds[0]):
-            found.append(f"{name}/{ident}: no discard of {target} between the restore and the build")
+            found.append(f"{name}/{ident}: no discard of {target} by its own hit between the restore and the build")
     if set(kinds) != set(KINDS.get(name, {})):
         found.append(f"{name}: restores {sorted(kinds)}, expected {sorted(KINDS.get(name, {}))}")
     for index, step in enumerate(steps):
@@ -93,8 +98,9 @@ def job_offenders(name: str, steps: list[dict]) -> list[str]:
         before = steps[index - 1]
         if not before.get("run", "").endswith(f"rust_deps_cache.py prune {target}") or before.get("if") != step.get("if"):
             found.append(f"{label}: our own crates are not removed from {target} right before the save")
-        if not (builds and builds[-1] < index):
-            found.append(f"{label}: saves before the build")
+        verdicts = [at for at, run in enumerate(runs) if "native_conformance.py verify" in run]
+        if not (verdicts and verdicts[-1] < index - 1):
+            found.append(f"{label}: the cache is pruned or saved before the tests have their verdict")
     return found
 
 
@@ -142,6 +148,21 @@ def pruning(documents: dict, target: str) -> dict:
     return next(step for step in entries if step.get("run", "").endswith(f"rust_deps_cache.py prune {target}"))
 
 
+def swap_hits(documents: dict) -> None:
+    step = next(step for step in steps(documents, "native-conformance") if "HIT_FT" in step.get("env", {}))
+    env = step["env"]
+    env["HIT"], env["HIT_FT"] = env["HIT_FT"], env["HIT"]
+
+
+def save_before_the_tests(documents: dict) -> None:
+    entries = steps(documents, "native-conformance")
+    index = entries.index(using(documents, "native-conformance", SAVE))
+    pair = entries[index - 1 : index + 1]
+    del entries[index - 1 : index + 1]
+    tests = next(at for at, step in enumerate(entries) if "conformance/actor_engine" in step.get("run", ""))
+    entries[tests:tests] = pair
+
+
 def drop(documents: dict, job: str, fragment: str) -> None:
     entries = steps(documents, job)
     entries.remove(next(step for step in entries if fragment in step.get("run", "")))
@@ -159,6 +180,10 @@ def drop(documents: dict, job: str, fragment: str) -> None:
         (lambda d: using(d, "gui-unit", RESTORE)["with"].update({"key": key_of("abi3").replace("${{ runner.arch }}-", "")}), "key is not target"),
         (lambda d: using(d, "gui-unit", RESTORE)["with"].update({"key": key_of("abi3").split("-${{ hashFiles")[0]}), "key is not target"),
         (lambda d: using(d, "gui-unit", RESTORE)["with"].update({"key": key_of("free-threaded")}), "key is not target"),
+        (lambda d: using(d, "gui-unit", RESTORE)["with"].update({"key": key_of("abi3").replace(", 'scripts/build/build_native_engine.sh'", "")}), "key is not target"),
+        (swap_hits, "no discard of crates/target-ft by its own hit"),
+        (swap_hits, "no discard of crates/target by its own hit"),
+        (save_before_the_tests, "before the tests have their verdict"),
         (lambda d: using(d, "pytest", RESTORE)["with"].update({"path": "crates/target"}), "other than the dependency directories"),
         (lambda d: drop(d, "gui-unit", "rust_deps_cache.py discard"), "no discard"),
         (lambda d: steps(d, "native-conformance").remove(pruning(d, "crates/target")), "our own crates are not removed from crates/target "),

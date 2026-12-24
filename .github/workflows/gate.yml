@@ -125,9 +125,11 @@
 # - gui-unit builds the ordinary engine: its loopback tests start a daemon.
 # - Rust dependency cache: pytest, gui-unit and native-conformance restore
 #   compiled third-party crates by an exact key (runner target, Rust version,
-#   build kind, crates/Cargo.lock), with no restore-keys. Only a push to dev
-#   saves, and only native-conformance: its abi3 build differs from the ordinary
-#   one by a feature of our own crate, so the third-party crates are the same.
+#   build kind, crates/Cargo.lock, build_native_engine.sh), with no
+#   restore-keys. Only a push to dev saves, and only native-conformance: its
+#   abi3 build differs from the ordinary one by a feature of our own crate, so
+#   the third-party crates are the same. It saves after its verdict step, so a
+#   cache failure cannot keep the tests from running.
 #   The pytest steps carry no condition: that job allows none on such steps.
 #   scripts/ci/rust_deps_cache.py removes our own crates before a save, so
 #   the engine is always compiled from the checked-out commit, and deletes
@@ -397,7 +399,7 @@ jobs:
             crates/target/release/.fingerprint
             crates/target/release/build
             crates/target/release/deps
-          key: rust-deps-v1-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST_VERSION }}-abi3-${{ hashFiles('crates/Cargo.lock') }}
+          key: rust-deps-v1-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST_VERSION }}-abi3-${{ hashFiles('crates/Cargo.lock', 'scripts/build/build_native_engine.sh') }}
       - name: Start cold without an exact Rust cache hit
         env:
           HIT: ${{ steps.rust_deps.outputs.cache-hit }}
@@ -542,7 +544,7 @@ jobs:
             crates/target/release/.fingerprint
             crates/target/release/build
             crates/target/release/deps
-          key: rust-deps-v1-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST_VERSION }}-abi3-${{ hashFiles('crates/Cargo.lock') }}
+          key: rust-deps-v1-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST_VERSION }}-abi3-${{ hashFiles('crates/Cargo.lock', 'scripts/build/build_native_engine.sh') }}
       - name: Start cold without an exact Rust cache hit
         if: steps.scope.outputs.selected == 'true'
         env:
@@ -658,7 +660,7 @@ jobs:
             crates/target-ft/release/.fingerprint
             crates/target-ft/release/build
             crates/target-ft/release/deps
-          key: rust-deps-v1-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST_VERSION }}-free-threaded-${{ hashFiles('crates/Cargo.lock') }}
+          key: rust-deps-v1-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST_VERSION }}-free-threaded-${{ hashFiles('crates/Cargo.lock', 'scripts/build/build_native_engine.sh') }}
       - name: Restore conformance Rust dependencies
         id: rust_deps
         if: steps.scope.outputs.selected == 'true'
@@ -668,7 +670,7 @@ jobs:
             crates/target/release/.fingerprint
             crates/target/release/build
             crates/target/release/deps
-          key: rust-deps-v1-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST_VERSION }}-abi3-${{ hashFiles('crates/Cargo.lock') }}
+          key: rust-deps-v1-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST_VERSION }}-abi3-${{ hashFiles('crates/Cargo.lock', 'scripts/build/build_native_engine.sh') }}
       - name: Start cold without an exact Rust cache hit
         if: steps.scope.outputs.selected == 'true'
         env:
@@ -685,6 +687,29 @@ jobs:
           rustup toolchain install "${RUST_VERSION}" --profile minimal
           bash scripts/build/build_native_engine.sh --free-threaded --conformance
           bash scripts/build/build_native_engine.sh --conformance
+      - name: Run the conformance suite on native
+        if: steps.scope.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          MOBE_CONFORMANCE_FT_PYTHON="$(uv python find 3.14t)"
+          export MOBE_CONFORMANCE_FT_PYTHON
+          export MOBE_CONFORMANCE_FT_PATH="${PWD}/crates/target-ft/stage"
+          uv run --locked --no-sync pytest conformance/actor_engine --actor-backend=native -q \
+            -p no:cacheprovider --verdict-json="${RUNNER_TEMP}/native-verdict.json"
+      - name: Run the engine port tests on the conformance build
+        if: steps.scope.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          uv run --locked --no-sync pytest tests/kernel/actors/port -q -rs \
+            -p no:cacheprovider --junitxml="${RUNNER_TEMP}/native-port.xml"
+      - name: Require the verdict or an explicit non-selection
+        env:
+          SELECTED: ${{ steps.scope.outputs.selected }}
+        run: |
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/native_conformance.py verify \
+            --selected "${SELECTED}" \
+            --verdict "${RUNNER_TEMP}/native-verdict.json" \
+            --junit "${RUNNER_TEMP}/native-port.xml"
       - name: Remove our own crates before saving free-threaded Rust dependencies
         if: steps.scope.outputs.selected == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.rust_deps_ft.outputs.cache-hit != 'true'
         run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/rust_deps_cache.py prune crates/target-ft
@@ -709,29 +734,6 @@ jobs:
             crates/target/release/build
             crates/target/release/deps
           key: ${{ steps.rust_deps.outputs.cache-primary-key }}
-      - name: Run the conformance suite on native
-        if: steps.scope.outputs.selected == 'true'
-        run: |
-          set -euo pipefail
-          MOBE_CONFORMANCE_FT_PYTHON="$(uv python find 3.14t)"
-          export MOBE_CONFORMANCE_FT_PYTHON
-          export MOBE_CONFORMANCE_FT_PATH="${PWD}/crates/target-ft/stage"
-          uv run --locked --no-sync pytest conformance/actor_engine --actor-backend=native -q \
-            -p no:cacheprovider --verdict-json="${RUNNER_TEMP}/native-verdict.json"
-      - name: Run the engine port tests on the conformance build
-        if: steps.scope.outputs.selected == 'true'
-        run: |
-          set -euo pipefail
-          uv run --locked --no-sync pytest tests/kernel/actors/port -q -rs \
-            -p no:cacheprovider --junitxml="${RUNNER_TEMP}/native-port.xml"
-      - name: Require the verdict or an explicit non-selection
-        env:
-          SELECTED: ${{ steps.scope.outputs.selected }}
-        run: |
-          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/native_conformance.py verify \
-            --selected "${SELECTED}" \
-            --verdict "${RUNNER_TEMP}/native-verdict.json" \
-            --junit "${RUNNER_TEMP}/native-port.xml"
 
   actor-turn-audit:
     runs-on: ubuntu-latest
