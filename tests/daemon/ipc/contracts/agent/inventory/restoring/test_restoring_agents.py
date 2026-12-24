@@ -11,15 +11,17 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Any
 
 import pytest
 
 from mobe.core.engine.teleport.errors import TeleportError
 from mobe.core.engine.teleport.wiring.source import AppSourceHost
+from mobe.core.runtime.harness.actor import io_port
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.harnesses.actors.authority.support import _Process
+from tests.identity.agents.registry.entity.support import enable_routines
 
 from ..enumeration import _application
 
@@ -64,6 +66,7 @@ def restarted(pinned_binary, managed_lifecycle, tmp_path) -> Iterator[tuple[Any,
     launches = _Launches()
     with managed_lifecycle(_application(home), launches.start) as app:
         app._inbox.pending_messages = lambda _actor: ()
+        enable_routines(app, tmp_path)
         app._register_restore_targets()
         try:
             yield app, launches
@@ -79,6 +82,10 @@ def _begin(app: Any, launches: _Launches) -> None:
 def _destroy(app: Any) -> Any:
     preview = app.handle("agent.destroy.preview", {"name": "foo"})
     return app.handle("agent.destroy", {"operationId": preview["operationId"]})
+
+
+def _stop(app: Any) -> Any:
+    return app.handle("agent.stop", {"name": "foo"})
 
 
 def _start(app: Any) -> Any:
@@ -109,7 +116,7 @@ def test_starting_an_agent_twice_is_refused_while_its_restore_starts(restarted) 
     assert (launches.starts, launches.live()) == (1, 1)
 
 
-@pytest.mark.parametrize("end", [_destroy, lambda app: app.handle("agent.stop", {"name": "foo"})])
+@pytest.mark.parametrize("end", [_destroy, _stop])
 def test_ending_a_held_agent_starts_nothing(restarted, end) -> None:
     app, launches = restarted
 
@@ -121,7 +128,7 @@ def test_ending_a_held_agent_starts_nothing(restarted, end) -> None:
     assert app.desired_state.load().harnesses == ()
 
 
-@pytest.mark.parametrize("end", [_destroy, lambda app: app.handle("agent.stop", {"name": "foo"})])
+@pytest.mark.parametrize("end", [_destroy, _stop])
 def test_ending_a_starting_agent_leaves_no_process(restarted, end) -> None:
     app, launches = restarted
     _begin(app, launches)
@@ -136,6 +143,38 @@ def test_ending_a_starting_agent_leaves_no_process(restarted, end) -> None:
 
     _eventually(lambda: launches.processes and not launches.live(), "the late process's stop")
     assert launches.starts == 1
+    assert app.desired_state.load().harnesses == ()
+
+
+@pytest.mark.parametrize("end", [_destroy, _stop])
+def test_ending_an_agent_before_its_program_is_launched_leaves_none(
+    restarted, monkeypatch, end
+) -> None:
+    """The restore start is submitted, and its thread has not called the launcher."""
+
+    app, launches = restarted
+    launches.release.set()
+    checking, checked = threading.Event(), threading.Event()
+    check = io_port.validate_harness_cwd
+
+    def slow_check(spec: Any) -> None:
+        checking.set()
+        assert checked.wait(_WAIT)
+        check(spec)
+
+    monkeypatch.setattr(io_port, "validate_harness_cwd", slow_check)
+    app._restore_harnesses()
+    assert checking.wait(_WAIT)
+    with ThreadPoolExecutor(1) as pool:
+        ended = pool.submit(end, app)
+        try:
+            wait([ended], timeout=1.0)
+        finally:
+            checked.set()
+        assert ended.result(_WAIT)["ok"]
+
+    _eventually(lambda: not app._harnesses.actor.has_inflight_start("foo"), "the start's end")
+    assert launches.live() == 0
     assert app.desired_state.load().harnesses == ()
 
 

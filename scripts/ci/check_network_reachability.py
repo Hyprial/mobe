@@ -25,7 +25,8 @@ has no baseline. It follows direct calls, functions passed to
 ``READY_RUNNERS``, lambdas, and imports written inside functions. Not followed,
 because serving does not wait for them: a callback registered for later, a
 thread that does not itself open the gate, and an ``except`` block that ends by
-raising (startup has failed). ``agent_request`` dispatches by method name, so
+raising (startup has failed). Known limit: a bound method kept in a variable and
+called through it is not followed. ``agent_request`` dispatches by method name, so
 on this path it may only create an Agent record (``READY_REQUEST``).
 """
 
@@ -667,14 +668,29 @@ class _ReadyBody(ast.NodeVisitor):
 
     def _body(self, node: ast.AST) -> None:
         for statement in getattr(node, "body", ()):
-            if self.end is None or statement.lineno <= self.end:
-                self.visit(statement)
+            self.visit(statement)
 
     def visit(self, node: ast.AST) -> None:
-        if self.end is not None and getattr(node, "lineno", 0) >= self.end:
+        if self.end is not None and _position(node) >= self.end:
             self.ended = True
             return
         super().visit(node)
+
+    def visit_Try(self, node: ast.Try) -> None:
+        """A block that opens the gate may fail before it does: its handlers count."""
+
+        self.generic_visit(node)
+        last = node.body[-1]
+        if self.end is None or not (
+            _position(node.body[0]) <= self.end <= (last.end_lineno, last.end_col_offset)
+        ):
+            return
+        end, self.end = self.end, None
+        for handler in node.handlers:
+            self.visit(handler)
+        self.end = end
+
+    visit_TryStar = visit_Try
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         return
@@ -705,7 +721,7 @@ class _ReadyBody(ast.NodeVisitor):
             else:
                 self._target(parts)
             if parts[-1] in READY_RUNNERS:
-                for argument in node.args:
+                for argument in (*node.args, *(keyword.value for keyword in node.keywords)):
                     self._run(argument)
             if parts[-1] == "Thread":
                 for keyword in node.keywords:
@@ -731,8 +747,12 @@ class _ReadyBody(ast.NodeVisitor):
         return receiver[1] if len(receiver) == 2 and receiver[1] in READY_PORTS else None
 
 
-def _ready_end(node: ast.AST) -> int | None:
-    """The line that surely opens the gate: not one in a branch, a loop or a nested function."""
+def _position(node: ast.AST) -> tuple[int, int]:
+    return getattr(node, "lineno", 0), getattr(node, "col_offset", 0)
+
+
+def _ready_end(node: ast.AST) -> tuple[int, int] | None:
+    """The place that surely opens the gate: not one in a branch, a loop or a nested function."""
 
     for statement in getattr(node, "body", ()):
         if isinstance(statement, (ast.Try, ast.With, ast.AsyncWith)):
@@ -744,7 +764,7 @@ def _ready_end(node: ast.AST) -> int | None:
             and isinstance(statement.value, ast.Call)
             and _attribute(statement.value.func) in READY_ENDS
         ):
-            return statement.lineno
+            return _position(statement)
     return None
 
 

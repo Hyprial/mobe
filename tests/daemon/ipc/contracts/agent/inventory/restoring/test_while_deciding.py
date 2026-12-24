@@ -16,7 +16,7 @@ import pytest
 
 from mobe.core.app.terminals import members
 
-from .test_restoring_agents import _WAIT, _destroy, _start, restarted  # noqa: F401
+from .test_restoring_agents import _WAIT, _destroy, _eventually, _start, _stop, restarted  # noqa: F401
 
 
 @pytest.fixture
@@ -46,7 +46,7 @@ def deciding(restarted, monkeypatch) -> Iterator[tuple[Any, Any, Callable[[], No
             answer.set()
 
 
-@pytest.mark.parametrize("end", [_destroy, lambda app: app.handle("agent.stop", {"name": "foo"})])
+@pytest.mark.parametrize("end", [_destroy, _stop])
 def test_an_agent_ended_meanwhile_does_not_come_back(deciding, end) -> None:
     app, launches, finish = deciding
 
@@ -76,17 +76,40 @@ def test_an_agent_stopped_and_started_meanwhile_has_one_process(deciding) -> Non
     assert (launches.starts, launches.live()) == (1, 1)
 
 
+def _unreadable(_specs: Any) -> Any:
+    raise RuntimeError("the restore policy cannot be read")
+
+
+@pytest.mark.parametrize("readable", [True, False])
+@pytest.mark.parametrize(
+    "stop", [lambda app: app.stop_event.set(), lambda app: app._harnesses.halt_starts()]
+)
+def test_a_daemon_that_began_to_stop_starts_nothing_and_saves_no_failure(
+    deciding, monkeypatch, stop, readable
+) -> None:
+    app, launches, finish = deciding
+    if not readable:
+        monkeypatch.setattr(app, "_classify_restore_specs", _unreadable)
+
+    stop(app)
+    finish()
+    for worker in app._restore_workers:
+        worker.join(_WAIT)
+        assert not worker.is_alive()
+
+    _eventually(lambda: not app._harnesses.actor.has_inflight_start("foo"), "the start's end")
+    assert launches.starts == 0
+    assert [item.status for item in app.desired_state.load().harnesses] == ["running"]
+
+
 def test_a_decision_that_fails_shows_as_failed_and_a_start_repairs_it(
     restarted, monkeypatch  # noqa: F811
 ) -> None:
     app, launches = restarted
     launches.release.set()
 
-    def unreadable(_specs: Any) -> Any:
-        raise RuntimeError("the restore policy cannot be read")
-
     with monkeypatch.context() as patch:
-        patch.setattr(app, "_classify_restore_specs", unreadable)
+        patch.setattr(app, "_classify_restore_specs", _unreadable)
         app._restore_harnesses()
         app._settle_harness_restore()
 

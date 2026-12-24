@@ -94,6 +94,7 @@ def test_work_after_the_gate_or_on_another_thread_is_allowed(tmp_path: Path) -> 
         ("self._helper()", "_lark_client.start"),
         ("step('adapters', self._helper)", "_lark_client.start"),
         ("step('adapters', lambda: self._helper())", "_lark_client.start"),
+        ("step('adapters', operation=self._helper)", "_lark_client.start"),
         ("port = self._harnesses; port.restore(())", "_harnesses.restore"),
         ("getattr(self._harnesses, 'restore')(())", "_harnesses.restore"),
         ("member_supervisor()", "mobe.core.app.terminals.members.member_supervisor"),
@@ -127,6 +128,23 @@ def test_a_gate_that_may_not_open_yet_does_not_end_the_path(tmp_path: Path, earl
     report = GATE.scan_ready_path(_tree(tmp_path, gate=f"{early}\n        self._helper()"))
 
     assert _uses(report) == ["_lark_client.start"]
+
+
+def test_a_wait_on_the_line_that_opens_the_gate_is_found(tmp_path: Path) -> None:
+    text = STARTUP.replace("self._restore_done.set()", "self._helper(); self._restore_done.set()")
+
+    assert _uses(GATE.scan_ready_path(_tree(tmp_path, text=text))) == ["_lark_client.start"]
+
+
+@pytest.mark.parametrize(("end", "uses"), [("pass", ["_lark_client.start"]), ("raise", [])])
+def test_a_failure_before_the_gate_opens_is_followed(tmp_path: Path, end: str, uses) -> None:
+    text = STARTUP.replace(
+        "        self._restore_done.set()\n",
+        "        try:\n            self._restore_done.set()\n"
+        f"        except OSError:\n            self._helper()\n            {end}\n",
+    )
+
+    assert _uses(GATE.scan_ready_path(_tree(tmp_path, text=text))) == uses
 
 
 def test_an_except_block_that_carries_on_is_followed(tmp_path: Path) -> None:

@@ -41,8 +41,8 @@ class _RestoreRoundMixin:
 
     def _restore_worker(self, name: str, operation: Callable[[], Any]) -> threading.Thread:
         worker = threading.Thread(target=operation, name=f"mobe-restore-{name}", daemon=True)
-        self._restore_workers = (*self._restore_workers, worker)
         worker.start()
+        self._restore_workers = (*self._restore_workers, worker)
         return worker
 
     def _wait_for_workers(self, workers: list[threading.Thread]) -> None:
@@ -73,7 +73,8 @@ class _RestoreRoundMixin:
 
         It is never given up: an undelivered decision would hold its Agent
         forever.  The actor ignores a repeat, and a decision about a target
-        somebody else took over.
+        somebody else took over.  A daemon that began to stop meanwhile
+        delivers none: the next one restores the Agent as before.
         """
 
         delayed: set[str] = set()
@@ -85,11 +86,13 @@ class _RestoreRoundMixin:
             if key not in decisions:
                 decisions[key] = self._restore_decision_or_error(spec)
             decided, failure = decisions[key]
+            if self.stop_event.is_set():
+                return
             try:
                 self._harnesses.decide_restore(
                     self._restore_settlement_id, key, decided, error=failure
                 )
-            except (DomainCommandError, RuntimeError) as error:
+            except (DomainCommandError, RuntimeError, TimeoutError) as error:
                 waiting.append(spec)
                 if key not in delayed:
                     delayed.add(key)
@@ -164,7 +167,8 @@ class _RestoreRoundMixin:
         """
 
         if not self._restore_targets:
-            self._log_restore_summary(0, 0, 0, 0)
+            if not self._restore_settlement_id:
+                self._log_restore_summary(0, 0, 0, 0)
             return
         summary = None
         while not self.stop_event.is_set():
@@ -226,6 +230,11 @@ class _RestoreRoundMixin:
         """
 
         deadline = time.monotonic() + _RESTORE_THREAD_JOIN_TIMEOUT
-        for thread in (self._restore_thread, *self._restore_workers):
-            if thread is not None and thread is not threading.current_thread():
-                thread.join(timeout=max(0.0, deadline - time.monotonic()))
+        joined: set[threading.Thread | None] = {None, threading.current_thread()}
+        waiting = [self._restore_thread]
+        while waiting:
+            for thread in waiting:
+                if thread not in joined:
+                    thread.join(timeout=max(0.0, deadline - time.monotonic()))
+                    joined.add(thread)
+            waiting = [thread for thread in self._restore_workers if thread not in joined]

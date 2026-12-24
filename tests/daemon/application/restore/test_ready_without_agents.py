@@ -27,6 +27,7 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.app.application import DaemonApplication, restore
+from mobe.core.app.application.initialization import restore_round
 from mobe.core.app.composition import DomainCommandError
 from mobe.core.app.terminals import members
 from mobe.core.app.daemon_wiring import daemon_dependencies as _app_injections
@@ -36,6 +37,7 @@ from mobe.core.domain.messaging.inbox import (
     DeliveryCustodyFacade,
     MemoryDeliveryTransport,
 )
+from mobe.core.runtime.ports.adapter_spec import AdapterSpec
 from mobe.kernel import HarnessLaunchSpec, ipc_errors
 from tests.daemon.application.restore.test_daemon_harness_recovery import (
     _provider,
@@ -79,6 +81,25 @@ def root() -> Iterator[Path]:
     path = Path(tempfile.mkdtemp(prefix="mobe-ready-", dir=mobe_test_tmp_root()))
     yield path
     shutil.rmtree(path, ignore_errors=True)
+
+
+@contextmanager
+def _idle_app(root: Path, *agents: str) -> Iterator[DaemonApplication]:
+    """An application that is composed and closed, but never runs."""
+
+    home = root / "home"
+    home.mkdir(mode=0o700)
+    if agents:
+        _write_desired(home / "state", [_provider("pi", name) for name in agents])
+    app = DaemonApplication(
+        state_dir=home / "state", socket_path=home / "state" / "daemon.sock",
+        node_id="ready-test", mobe_home=home, owner="tester", user_id=UNIT_USER_ID,
+        **_app_injections(),
+    )
+    try:
+        yield app
+    finally:
+        app._close()
 
 
 @dataclass
@@ -245,8 +266,13 @@ def test_an_agent_whose_terminal_host_does_not_answer_holds_up_nothing_else(
             release.set()
 
 
+@pytest.mark.parametrize(
+    "refusal",
+    [DomainCommandError("PORT_OVERLOADED", "the actor is busy"), TimeoutError("no answer in time")],
+    ids=["refused", "timed-out"],
+)
 def test_a_decision_that_cannot_be_delivered_holds_up_nothing_else(
-    monkeypatch: pytest.MonkeyPatch, root: Path
+    monkeypatch: pytest.MonkeyPatch, root: Path, refusal: Exception
 ) -> None:
     refused, accept, adapters = threading.Event(), threading.Event(), threading.Event()
 
@@ -256,7 +282,7 @@ def test_a_decision_that_cannot_be_delivered_holds_up_nothing_else(
         def decide(settlement: str, key: str, *args: object, **kwargs: object) -> bool:
             if key == "pi:alpha" and not accept.is_set():
                 refused.set()
-                raise DomainCommandError("PORT_OVERLOADED", "the actor is busy")
+                raise refusal
             return deliver(settlement, key, *args, **kwargs)
 
         monkeypatch.setattr(runtime, "decide_restore", decide)
@@ -293,54 +319,85 @@ def test_an_adapter_stopped_while_restore_starts_it_stays_stopped(
         def read_adapter(self, _name: str) -> SimpleNamespace:
             return SimpleNamespace(to_payload=lambda: {})
 
-    home = root / "home"
-    home.mkdir(mode=0o700)
-    app = DaemonApplication(
-        state_dir=home / "state", socket_path=home / "state" / "daemon.sock",
-        node_id="ready-test", mobe_home=home, owner="tester", user_id=UNIT_USER_ID,
-        **_app_injections(),
-    )
-    state = app.desired_state.load()
-    monkeypatch.setattr(
-        app.desired_state, "load",
-        lambda: replace(state, adapters=(SimpleNamespace(name="chat"), SimpleNamespace(name="news"))),
-    )
-    app._register_restore_targets()
-    monkeypatch.setattr(app, "_lark_client", _Adapters())
-    with ThreadPoolExecutor(2) as pool:
-        restored = pool.submit(app._restore_adapters)
-        try:
-            assert starting.wait(_ANSWER_TIMEOUT)
-            app.adapter_stop({"name": "news"})
-            stopped = pool.submit(app.adapter_stop, {"name": "chat"})
-            time.sleep(0.2)
-        finally:
-            release.set()
-        restored.result(_ANSWER_TIMEOUT)
-        stopped.result(_ANSWER_TIMEOUT)
+    with _idle_app(root) as app, monkeypatch.context() as patch:
+        state = app.desired_state.load()
+        declared = (AdapterSpec("lark", "chat"), AdapterSpec("lark", "news"))
+        patch.setattr(app.desired_state, "load", lambda: replace(state, adapters=declared))
+        app._register_restore_targets()
+        patch.setattr(app, "_lark_client", _Adapters())
+        with ThreadPoolExecutor(2) as pool:
+            restored = pool.submit(app._restore_adapters)
+            try:
+                assert starting.wait(_ANSWER_TIMEOUT)
+                app.adapter_stop({"name": "news"})
+                stopped = pool.submit(app.adapter_stop, {"name": "chat"})
+                time.sleep(0.2)
+            finally:
+                release.set()
+            restored.result(_ANSWER_TIMEOUT)
+            stopped.result(_ANSWER_TIMEOUT)
 
     assert calls == ["stop news", "start chat", "stop chat"]
 
 
-def test_a_begun_deletion_goes_on_after_the_restore_round(monkeypatch, tmp_path) -> None:
-    home = tmp_path / "home"
-    home.mkdir(mode=0o700)
-    app = DaemonApplication(
-        state_dir=home / "state", socket_path=home / "state" / "daemon.sock",
-        node_id="ready-test", mobe_home=home, owner="tester", user_id=UNIT_USER_ID,
-        **_app_injections(),
-    )
+def test_a_begun_deletion_goes_on_after_the_restore_round(monkeypatch, root) -> None:
     begun = SimpleNamespace(name="begun", last_error=None)
     refused = SimpleNamespace(name="refused", last_error="the folder is in use")
     order: list[object] = []
-    monkeypatch.setattr(app.agents, "list_destroy_plans", lambda: ((begun, 1), (refused, 1)))
-    monkeypatch.setattr(app, "_announce_ready", lambda: order.append(app._restore_done.is_set()))
-    monkeypatch.setattr(app, "_restore_adapters", lambda: None)
-    monkeypatch.setattr(app, "_restore_harnesses", lambda: order.append("restored"))
-    monkeypatch.setattr(app, "_restore_provider_auth", lambda: None)
-    monkeypatch.setattr(app, "_start_held_reminder", lambda: None)
-    monkeypatch.setattr(app, "_resume_agent_destroy_plans", order.append)
+    with _idle_app(root) as app, monkeypatch.context() as patch:
+        patch.setattr(app.agents, "list_destroy_plans", lambda: ((begun, 1), (refused, 1)))
+        patch.setattr(app, "_announce_ready", lambda: order.append(app._restore_done.is_set()))
+        patch.setattr(app, "_restore_adapters", lambda: None)
+        patch.setattr(app, "_restore_harnesses", lambda: order.append("restored"))
+        patch.setattr(app, "_restore_provider_auth", lambda: None)
+        patch.setattr(app, "_start_held_reminder", lambda: None)
+        patch.setattr(app, "_resume_agent_destroy_plans", order.append)
 
-    app._open_gate_then_restore(lambda operation, _phase: operation())
+        app._open_gate_then_restore(lambda operation, _phase: operation())
 
     assert order == [True, "restored", (begun,)]
+
+
+@pytest.mark.parametrize(
+    ("failure", "kept"),
+    [
+        (DomainCommandError("PORT_OVERLOADED", "the actor is busy"), []),
+        (DomainCommandError(ipc_errors.DOMAIN_COMMAND_TIMEOUT, "no answer in time"), ["alpha"]),
+        (TimeoutError("no answer in time"), ["alpha"]),
+    ],
+    ids=["refused", "timed-out", "facade-timed-out"],
+)
+def test_a_refused_registration_leaves_nothing_to_wait_for(
+    monkeypatch: pytest.MonkeyPatch, root: Path, failure: Exception, kept: list[str]
+) -> None:
+    def register(*_args: object) -> tuple[str, ...]:
+        raise failure
+
+    with _idle_app(root, "alpha") as app, monkeypatch.context() as patch:
+        patch.setattr(app, "_harnesses", SimpleNamespace(register_restore=register))
+        app._register_restore_targets()
+
+        assert [spec.name for spec in app._restore_targets] == kept
+        assert app._readiness_expected == {f"pi:{name}" for name in kept}
+
+
+def test_the_daemon_can_stop_while_a_restore_thread_is_being_started(
+    monkeypatch: pytest.MonkeyPatch, root: Path
+) -> None:
+    ran = threading.Event()
+    with _idle_app(root) as app, monkeypatch.context() as patch:
+
+        class _Starting(threading.Thread):
+            def start(self) -> None:
+                app._join_restore_thread()
+                super().start()
+
+        patch.setattr(
+            restore_round, "threading",
+            SimpleNamespace(Thread=_Starting, current_thread=threading.current_thread),
+        )
+        app._restore_worker("alpha", ran.set)
+        app._join_restore_thread()
+
+        assert ran.is_set()
+        assert not any(worker.is_alive() for worker in app._restore_workers)

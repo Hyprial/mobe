@@ -153,6 +153,7 @@ class HarnessRuntimeFacade:
                 desired,
             ),
             HarnessRestoreRegistered,
+            timeout=5.0,
         )
         return cast(HarnessRestoreRegistered, event).harness_ids
 
@@ -169,6 +170,7 @@ class HarnessRuntimeFacade:
                 error,
             ),
             HarnessMutationCompleted,
+            timeout=5.0,
         )
         return cast(HarnessMutationCompleted, event).changed
 

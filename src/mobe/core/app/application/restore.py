@@ -23,7 +23,7 @@ from mobe.identity import (
 )
 from mobe.kernel import DaemonStartupPhase
 from mobe.kernel import PortAdmission
-from mobe.kernel import HarnessLaunchSpec
+from mobe.kernel import HarnessLaunchSpec, ipc_errors
 from mobe.core.app.composition  import (
     DomainCommandError,
 )
@@ -85,7 +85,11 @@ class _RestoreMixin(_RestoreRoundMixin):
         )
 
     def _leave_adapter_stopped(self, name: str) -> None:
-        """Called before a stop: restore no longer starts this adapter."""
+        """Called before a stop: restore no longer starts this adapter.
+
+        It waits for a start of this adapter that is under way, at most as long
+        as ``LarkPortClient`` waits for one command (15 seconds).
+        """
 
         lock = self._adapters_to_restore.get(name)
         if lock is not None:
@@ -650,7 +654,11 @@ class _RestoreMixin(_RestoreRoundMixin):
                 self._wake_dormant_agent(agent.actor, reason=reason)
 
     def _retire_failed_member_routes(self) -> None:
-        """Retire only leases acquired at this boot for definitively failed launches."""
+        """Retire only leases acquired at this boot for definitively failed launches.
+
+        This runs once, when the restore round ends.  A launch that fails after
+        that keeps its lease until the Agent is started, stopped or deleted.
+        """
         seeded = getattr(self, "_seeded_member_routes", None)
         if not seeded:
             return
@@ -687,7 +695,8 @@ class _RestoreMixin(_RestoreRoundMixin):
         Restore stays the only restart-time starter of a declared row
         (U0BRACE); an explicit start takes the registration over in the actor.
         A registration that fails leaves the daemon serving without those
-        Agents, and the launch summary names it.
+        Agents, and the log names it.  One that only did not answer in time may
+        still have been accepted, so its targets are decided as usual.
         """
 
         from mobe.core.app.application.model_binding.cleanup import recover_destroyed
@@ -727,6 +736,12 @@ class _RestoreMixin(_RestoreRoundMixin):
             _mirror_startup_event_to_stderr(
                 "harness.recovery.failed", declared=len(targets)
             )
+            if not (
+                isinstance(error, TimeoutError)
+                or getattr(error, "code", None) == ipc_errors.DOMAIN_COMMAND_TIMEOUT
+            ):
+                self._restore_targets = ()
+                self._readiness_expected = frozenset()
 
     def _start_restore_thread(
         self,
