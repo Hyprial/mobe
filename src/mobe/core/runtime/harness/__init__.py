@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .terminal.recovery import reconcile_snapshot as reconcile_snapshot
     from .terminal.carrier import MemberCarrierBinding as MemberCarrierBinding
-    from .terminal.carrier import MemberCarrierReports as MemberCarrierReports
     from .capabilities import PLUGIN_KINDS as PLUGIN_KINDS
     from .capabilities import launch_model_selection_error as launch_model_selection_error
     from .capabilities import running_interactive_members as running_interactive_members
@@ -13,7 +12,6 @@ if TYPE_CHECKING:
     from .runtime.ports import harness_desired_generation as harness_desired_generation
     from .runtime.interactive_env import safe_gateway_setting as safe_gateway_setting
     from mobe.core.edge.adapters.harness.codex.app_server import CodexInteractiveAppServer as CodexInteractiveAppServer
-    from mobe.core.edge.adapters.harness.codex.carrier import CodexInteractiveCarrier as CodexInteractiveCarrier
     from mobe.core.runtime.harness.probe import ComboSpec as ComboSpec
     from mobe.core.runtime.harness.probe import ProbeRun as ProbeRun
     from mobe.core.runtime.harness.probe import ProbeRunner as ProbeRunner
@@ -33,7 +31,6 @@ if TYPE_CHECKING:
 _EXPORTS = {
     "reconcile_snapshot": ("mobe.core.runtime.harness.terminal.recovery", "reconcile_snapshot"),
     "MemberCarrierBinding": ("mobe.core.runtime.harness.terminal.carrier", "MemberCarrierBinding"),
-    "MemberCarrierReports": ("mobe.core.runtime.harness.terminal.carrier", "MemberCarrierReports"),
     "PLUGIN_KINDS": ("mobe.core.runtime.harness.capabilities", "PLUGIN_KINDS"),
     "harness_desired_generation": ("mobe.core.runtime.harness.runtime.ports", "harness_desired_generation"),
     "launch_model_selection_error": ("mobe.core.runtime.harness.capabilities", "launch_model_selection_error"),
@@ -41,7 +38,6 @@ _EXPORTS = {
     "support": ("mobe.core.runtime.harness.capabilities", "support"),
     "safe_gateway_setting": ("mobe.core.runtime.harness.runtime.interactive_env", "safe_gateway_setting"),
     'CodexInteractiveAppServer': ('mobe.core.edge.adapters.harness.codex.app_server', 'CodexInteractiveAppServer'),
-    'CodexInteractiveCarrier': ('mobe.core.edge.adapters.harness.codex.carrier', 'CodexInteractiveCarrier'),
     'ComboSpec': ('mobe.core.runtime.harness.probe', 'ComboSpec'),
     'ProbeRun': ('mobe.core.runtime.harness.probe', 'ProbeRun'),
     'ProbeRunner': ('mobe.core.runtime.harness.probe', 'ProbeRunner'),
@@ -61,9 +57,7 @@ _EXPORTS = {
 
 __all__ = [
     "MemberCarrierBinding",
-    "MemberCarrierReports",
     "CodexInteractiveAppServer",
-    "CodexInteractiveCarrier",
     "ComboSpec",
     "ConfirmHarnessMemberObservationCommand",
     "HarnessFailureNotice",

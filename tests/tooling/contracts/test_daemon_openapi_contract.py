@@ -28,22 +28,13 @@ def test_the_committed_snapshot_is_the_deterministic_export() -> None:
     assert _dump(daemon_openapi()) == _dump(daemon_openapi())
 
 
-def test_member_reports_belong_only_to_the_private_relay() -> None:
-    from mobe.core.edge.api.request_catalog.agent.member import REPORT_REGISTRY
-
-    private = set(REPORT_REGISTRY.names)
-    assert private == {
-        "agent.member.carrier.hello", "agent.member.turn.started",
-        "agent.member.turn.ended", "agent.member.turn.refresh",
-    }
+def test_local_only_methods_have_no_http_path() -> None:
     document = daemon_openapi()
+    local = {"agent.tui.attach", "message.member_delivery.retry"}
     for declarations in (document["x-mobe-methods"], daemon_catalog()["methods"]):
         methods = {entry["name"]: entry for entry in declarations}
-        assert private.isdisjoint(methods)
-        assert methods["agent.tui.attach"]["httpExposed"] is False
-        assert methods["message.member_delivery.retry"]["httpExposed"] is False
-    for name in private | {"agent.tui.attach", "message.member_delivery.retry"}:
-        assert f"/daemon/request/{name}" not in document["paths"]
+        assert all(methods[name]["httpExposed"] is False for name in local)
+    assert not {f"/daemon/request/{name}" for name in local} & set(document["paths"])
 
 
 def test_export_is_independent_of_declaration_order() -> None:

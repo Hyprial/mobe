@@ -1,5 +1,12 @@
 # Interactive current-run refresh
 
+Status (2026-12-25, #2464): the daemon no longer receives these reports. Every
+member runs in one terminal of the private hc core, the daemon reads its state
+from hc, and the member relay with its report registry is removed. The text
+below describes the reports as the remaining senders write them (the Claude
+channel server and the Pi attach extension, which nothing starts any more) and
+the rules of `RunLedger.refresh`; it goes away together with them.
+
 `agent.member.turn.refresh` is the data-only current-run report that an
 interactive member's carrier sends on its member relay. Turn receipts
 (`agent.member.turn.started` / `agent.member.turn.ended`) cannot survive a
@@ -23,7 +30,7 @@ The daemon chooses the expected reporter at launch. Claude runs its carrier in a
 
 Codex runs its app-server and TUI in two terminals of the same launch. Its carrier runs inside the daemon and uses the private report registry after verifying both terminal identities and the native thread. On adoption the new producer connects to the existing server, verifies the thread, sends hello and refreshes the open set. A verified idle thread can establish an empty open set when there are no outstanding receipts. Settling an outstanding delivery requires evidence for its native turn ID. Business requests from the carrier use the existing `worker.channel.request` envelope.
 
-The private relay registry (`src/mobe/core/edge/api/request_catalog/agent/member/__init__.py`) defines and validates the parameters and results for the four reports below. Only the carrier bound to the launch can submit them. The closed schemas exclude `channelLeaseToken`.
+A private relay registry defined and validated the parameters and results for the four reports below. Only the carrier bound to the launch could submit them. The closed schemas exclude `channelLeaseToken`.
 
 | Report | Effect |
 | --- | --- |

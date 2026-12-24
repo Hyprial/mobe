@@ -817,51 +817,6 @@ Operator envs and defaults for local message bodies in `inbox.sqlite3`:
   Both run on a controlled clock. Never shorten retention on a production
   home to observe a drop.
 
-## Codex interactive settled-batch recovery (0.5.5.3)
-
-Run `uv run pytest tests/daemon/harnesses/interactive/test_codex_carrier_replay.py`
-and the Codex/carrier focus with isolated HOME and daemon state. Cover settled,
-partial, unavailable and malformed inbox answers; pending system notices;
-reopened inbox/carrier stores; the real local turn pump; the 900-second idle
-boundary; continuous native notification and thread/read progress; and late
-finals. A fake server or reopened SQLite owner is not attended Codex acceptance.
-
-Recovery, enqueue, and the native query after FIFO waiting use daemon evidence.
-An on-list sweep self-heals settled FETCHED rows; do not edit a carrier database
-manually. Partial batches replay their frozen cursor through the daemon so
-only pending members appear in the new daemon-rendered inline/spill text.
-STATUS_UNKNOWN releases only the local observer, never interrupts the native
-turn or acknowledges inbox work. A restart grants a new 900-second observation
-grace. Live native progress must renew that grace even on a long-running turn.
-
-Inspect the actor's Codex worker file under `state/logs/workers/`, not only
-`daemon.jsonl`. Require `worker.carrier.recovery_summary`, `fetched_skipped`,
-`fetched_removed`, `turn_progress` and (when applicable) `turn_status_unknown`.
-For the actual FIFO-late-injection incident, inspect
-`worker.carrier.dequeue.skipped` / `worker.carrier.dequeue.rerendered`:
-compare `enqueuedAtMs`, `dequeuedAtMs`, `settledAtMs` and `ackSource`.
-The last timestamp is carrier observation, not the daemon's actual ack time.
-Test external settlement before dequeue, including a sweep that removes the
-mapping first: no native prompt, no retry, no turn-result error.
-Do not log message bodies. Contract: `contract/wire/inbox-batch-v1.md`.
-
-For Codex E2 recovery, run
-`uv run pytest tests/daemon/harnesses/codex/whole_terminal` with isolated HOME
-and `MOBE_NETWORK_ISOLATED=1`. Disconnect an established observation socket,
-not only the initial subscription; finish a turn during the gap and type another
-after reconnect without inbox traffic. Require coverage withdrawal, a new
-initialized connection, snapshot reconciliation, and retained listener delivery.
-Fail the durable report sink during initial adoption and live start/end reports;
-require worker survival, withdrawn coverage, and retry before dedup advances.
-While snapshot adoption of A fails, queue completion of A and start of B;
-require durable start(A), end(A), start(B) in that order before recovery.
-Hold the sink unavailable with a live-event backlog: no later submission may
-replace pending A, memory must remain bounded, and overflow must withdraw
-coverage rather than imply lossless retention. Run these cross-path checks in
-`test_pending_order.py`, not only separate snapshot/live failure tests.
-The `codex.whole-terminal.coverage-gap` recovery diagnostic is a coverage
-interval, not proof that every short turn during disconnection was retained.
-
 ## Run the gate matrix
 
 Run from the repository root and preserve the exact command, commit SHA,

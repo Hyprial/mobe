@@ -372,32 +372,6 @@ def test_member_reports_are_unknown_to_the_serving_daemon(app, method):
     assert refused.value.code == ipc_errors.METHOD_NOT_FOUND
 
 
-def test_member_turn_end_reports_content_validation_refusal():
-    from unittest.mock import Mock
-
-    from mobe.core.edge.api import invoke_member_report
-    from mobe.core.runtime.harness import MemberCarrierBinding, MemberCarrierReports
-    from mobe.kernel import RequestPortError
-
-    inbox = Mock()
-    inbox.complete_member_turns.side_effect = RequestPortError(
-        ipc_errors.INBOX_CONTENT_INVALID, "turn content validation",
-    )
-    binding = MemberCarrierBinding("agent-a", "member-a", "launch-a", "session-a", 10, "process-a")
-    reports = MemberCarrierReports(binding, "daemon-a", Mock(), inbox=inbox, drain_member_turns=Mock())
-    reports.ready = True
-    reports.producer = "producer-a"
-    params = {
-        "actor": binding.actor, "member": binding.member, "sessionRef": binding.session_ref,
-        "producerEpoch": reports.producer, "daemonEpoch": reports.daemon_epoch, "reportIds": ["report-a"],
-    }
-
-    with pytest.raises(DaemonRequestError) as refused:
-        invoke_member_report(reports, "agent.member.turn.ended", params)
-    assert refused.value.code == ipc_errors.INBOX_CONTENT_INVALID
-    inbox.complete_member_turns.assert_called_once()
-
-
 def test_an_unmigrated_agent_method_still_routes_through_the_legacy_branch(
     app: DaemonApplication,
 ) -> None:

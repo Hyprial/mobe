@@ -373,6 +373,21 @@ HISTORICAL_ROWS = frozenset(
         "daemon/impl/harnesses/pi/stderr_warnings.py",
         "daemon/impl/harnesses/model_routes/connection.py",
         "daemon/impl/harnesses/runtime/native_auth.py",
+        "core/app/terminals/carrier/__init__.py",
+        "daemon/impl/harnesses/codex/carrier.py",
+        "core/edge/adapters/harness/codex/interface/member.py",
+        "daemon/impl/harnesses/codex/observation/__init__.py",
+        "core/edge/adapters/harness/codex/observation/member.py",
+        "core/edge/adapters/harness/codex/observation/submissions.py",
+        "daemon/impl/harnesses/codex/observation/whole_session.py",
+        "daemon/impl/harnesses/codex/settlement.py",
+        "core/edge/api/request_catalog/agent/member/__init__.py",
+        "daemon/impl/harnesses/carrier/__init__.py",
+        "daemon/impl/harnesses/carrier/codex_carrier_store.py",
+        "daemon/impl/harnesses/carrier/codex_carrier_support.py",
+        "daemon/impl/harnesses/carrier/codex_recovery.py",
+        "daemon/impl/harnesses/carrier/contract.py",
+        "daemon/impl/harnesses/carrier/interactive_carrier_runtime.py",
     }
 )
 
