@@ -464,6 +464,7 @@ class IsolatedAgentSdkClient:
                 env=self._env,
                 logger=self._logger,
                 download=self.sdk_download,
+                reconnects=self.reconnects,
             )
         except SdkDownloadPending as pending:
             pending.permanent_start_failure = not self.reconnects

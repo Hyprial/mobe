@@ -536,10 +536,10 @@ export function isDownloading(message: unknown): message is string {
   return typeof message === 'string' && message.startsWith('正在下载组件');
 }
 
-/** HARNESS_START_FAILED 的句子：daemon 写的「正在下载组件」「组件…」原样显示，其他原文可能含程序输出，换成固定句子。 */
+/** HARNESS_START_FAILED 的句子：daemon 写的「正在下载组件」「组件没有下载成功」原样显示，其他原文可能含程序输出，换成固定句子。 */
 export function startFailureText(message: unknown, detail?: unknown): string {
   if (isDownloading(message)) return message;
-  if (typeof message === 'string' && /^组件(没有下载成功|下载后仍不完整)/.test(message)) return `启动失败：${message}`;
+  if (typeof message === 'string' && message.startsWith('组件没有下载成功')) return `启动失败：${message}`;
   return [message, detail].some(value => typeof value === 'string' && value.includes('configured Pi model'))
     ? '启动失败：未找到所选模型，请修改模型配置后重新启动。'
     : '启动失败：运行程序未就绪，请检查配置后重新启动。';

@@ -184,6 +184,7 @@ class Rig:
         uv = shutil.which("uv")
         assert uv is not None
         self.root, self.index, self.uv = root, index, uv
+        self.uv_of: dict[str, str] = {}
         self.home = root / "mobe home"
         self.shared = self.home / "state" / "xdg" / "cache" / "uv"
 

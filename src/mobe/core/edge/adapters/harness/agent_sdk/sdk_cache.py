@@ -92,6 +92,7 @@ async def choose_sdk_cache(
     env: Mapping[str, str],
     logger: Logger | None,
     download: SdkDownload | None = None,
+    reconnects: bool = False,
 ) -> tuple[str, ...]:
     """Return the command to start: offline from a complete cache, else unchanged.
 
@@ -105,12 +106,15 @@ async def choose_sdk_cache(
     and download again.
 
     A start for which the checks confirm that no cache has the SDK ends with the
-    refusal of ``download``. If only the time ran out, it goes on as before.
+    refusal of ``download``. If only the time ran out, or the daemon has already
+    downloaded the SDK, it goes on.
     """
 
     choices = offline_commands(command)
     if not choices:
         return command
+    if download is not None:
+        await asyncio.to_thread(download.sweep, command)
     began = time.monotonic()
     source = "network"
     loop = asyncio.get_running_loop()
@@ -124,14 +128,21 @@ async def choose_sdk_cache(
         ):
             source, command = name, candidate
             break
-    if source == "network" and loop.time() >= checks_end:
-        source, command = "unchecked", dict(choices).get("downloaded", command)
+    refusal = None
+    if source == "network":
+        ran_out = loop.time() >= checks_end
+        if download is not None and not ran_out:
+            refusal = download.refusal(
+                _check_command(command), env=env, logger=logger, began=began, reconnects=reconnects
+            )
+        if ran_out or (download is not None and refusal is None):
+            source, command = "unchecked", dict(offline_commands(command)).get("downloaded", command)
     await settled(group)
     if logger is not None:
         elapsed = round(time.monotonic() - began, 3)
         logger.info("worker.sdk_cache", source=source, elapsedSeconds=elapsed)
-    if source == "network" and download is not None:
-        raise download.refusal(_check_command(command), env=env, logger=logger, began=began)
+    if refusal is not None:
+        raise refusal
     return command
 
 

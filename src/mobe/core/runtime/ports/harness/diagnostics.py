@@ -81,7 +81,7 @@ class SdkDownloadPending(RuntimeError):
         self.sdk_download = sdk_download
 
 
-_SDK_MARKS = (SdkDownloadPending.MARK, SdkNotDownloadedError.MARK, "组件下载后仍不完整")
+_SDK_MARKS = (SdkDownloadPending.MARK, SdkNotDownloadedError.MARK)
 
 
 def sdk_not_downloaded_reason(error: str) -> str | None:

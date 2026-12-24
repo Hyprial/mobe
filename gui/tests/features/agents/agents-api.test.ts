@@ -919,7 +919,6 @@ it('shows the daemon text for an SDK that is not downloaded, and only that text'
     return (await createAgentsApi(port).list())[0].startupFailure?.message;
   };
   expect(await read(text)).toBe(`启动失败：${text}`);
-  expect(await read('组件下载后仍不完整，请手动启动')).toBe('启动失败：组件下载后仍不完整，请手动启动');
   const waiting = '正在下载组件（约 160 MB），下好后会自动启动';
   expect(await read(waiting)).toBe(waiting);
   expect(await read(`secret=not-for-ui ${text}`)).toBe('启动失败：运行程序未就绪，请检查配置后重新启动。');

@@ -44,7 +44,9 @@ def daemon(rig: Rig, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(launcher_module, "START_TIMEOUT_SECONDS_DEFAULT", _LIMIT)
     monkeypatch.setattr(
         agent_sdk, "create_claude_sdk_client",
-        lambda spec, **options: rig.client(spec.name, process_group=options["process_group"]),
+        lambda spec, **options: rig.client(
+            spec.name, uv=rig.uv_of.get(spec.name), process_group=options["process_group"]
+        ),
     )
     launcher = launcher_module.HarnessLauncher(
         agent_sdk_factory=lambda spec: ClaudeAgentSdkProcess(
@@ -251,7 +253,10 @@ def test_cleaning_up_leaves_another_uv_and_finished_copies_alone(
         assert rig.index.downloads == 2
         assert run.failure is not None
         assert other.poll() is None
+        assert _copies(rig) == [finished, left]
+        download.sweep(_check(rig))
         assert _copies(rig) == [finished]
+        assert other.poll() is None
 
         rig.index.released.set()
         assert other.wait(30) == 0
@@ -272,16 +277,63 @@ def test_a_slower_start_shares_the_outcome_of_the_download_it_missed(rig: Rig, d
     assert rig.index.downloads == asked
 
 
-def test_a_download_that_does_not_help_is_not_repeated(rig: Rig, download: SdkDownload) -> None:
-    assert _ended(_refusal(download, rig)).failure is None
-    assert len(_copies(rig)) == 1
+def test_a_reconnecting_agent_never_repeats_a_failed_download(rig: Rig, download: SdkDownload) -> None:
+    rig.index.gone.set()
+    run = _ended(_refusal(download, rig))
+    asked = rig.index.downloads
 
-    refusal = _refusal(download, rig)
+    again = download.refusal(
+        _check(rig), env=rig.environment("a1"), logger=None, began=time.monotonic(), reconnects=True
+    )
 
-    assert isinstance(refusal, SdkNotDownloadedError)
-    assert str(refusal) == "组件下载后仍不完整，请手动启动"
-    assert _copies(rig) == []
+    assert isinstance(again, SdkNotDownloadedError) and str(again) == run.failure
+    assert rig.index.downloads == asked
+
+
+def _broken_for_offline_runs(rig: Rig) -> str:
+    """A uv that says why it cannot run offline, which has nothing to do with the SDK."""
+
+    uv = rig.root / "uv"
+    uv.write_text(
+        f'#!/bin/sh\ncase " $* " in *" --offline "*) echo "this Agent is broken" >&2; exit 3;; esac\n'
+        f'exec "{rig.uv}" "$@"\n', encoding="utf-8",
+    )
+    uv.chmod(0o755)
+    return str(uv)
+
+
+@posix
+def test_an_agent_with_another_fault_shows_it_and_harms_no_running_agent(
+    rig: Rig, daemon: ManagedHarnessRuntime
+) -> None:
+    assert daemon.start(_spec(rig, "a1"))
+    _until(_reconciled(daemon, "a1", key="running", value=True))
+    copy, = _copies(rig)
+    files = {path for path in copy.rglob("*") if "claude_agent_sdk" in path.parts}
+    assert files
+    rig.uv_of["a2"] = _broken_for_offline_runs(rig)
+
+    with pytest.raises(RuntimeError, match="this Agent is broken"):
+        daemon.start(_spec(rig, "a2"))
+
+    assert _copies(rig) == [copy]
+    assert files <= set(copy.rglob("*"))
+    assert _rows(daemon)["a1"]["running"]
     assert rig.index.downloads == 1
+
+
+def test_a_replaced_copy_is_deleted_only_by_the_next_daemon(rig: Rig, download: SdkDownload) -> None:
+    assert _ended(_refusal(download, rig)).failure is None
+    old, = _copies(rig)
+    second, third = SdkDownload(), SdkDownload()
+
+    second.sweep(_check(rig))
+    assert _ended(_refusal(second, rig)).failure is None
+    second.sweep(_check(rig))
+    assert old in _copies(rig) and len(_copies(rig)) == 2
+
+    third.sweep(_check(rig))
+    assert old not in _copies(rig) and len(_copies(rig)) == 1
 
 
 @posix
@@ -290,12 +342,12 @@ def test_a_full_disk_is_named(rig: Rig, download: SdkDownload) -> None:
     uv.write_text("#!/bin/sh\necho 'error: No space left on device (os error 28)' >&2\nexit 2\n", encoding="utf-8")
     uv.chmod(0o755)
     run = _ended(_refusal(download, rig, str(uv)))
-    assert run.failure == "组件没有下载成功：磁盘空间不足。请检查网络后手动启动"
+    assert run.failure == "组件没有下载成功：磁盘空间不足。请清理磁盘后手动启动"
 
 
 def test_a_uv_that_cannot_run_ends_the_download(rig: Rig, download: SdkDownload, tmp_path: Path) -> None:
     run = _ended(_refusal(download, rig, str(tmp_path / "absent")))
-    assert run.failure == "组件没有下载成功：无法运行下载程序。请检查网络后手动启动"
+    assert run.failure == "组件没有下载成功：无法运行下载程序。请查看日志后手动启动"
     assert _copies(rig) == []
 
 
