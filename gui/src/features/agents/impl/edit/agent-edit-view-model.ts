@@ -15,6 +15,11 @@
  *   non-zero count is given only when the Agent is known not to be main; otherwise it is null and not shown.
  * - Connection options follow the daemon's routing rule without copying the parser: `user` goes to an adapter member,
  *   `done` / `ask` go to another harness member. The daemon still decides validity on publish.
+ * - A saved harness member shows the CLI command that opens its terminal, when its harness has a screen. The daemon
+ *   publishes no such capability to the GUI, so `HARNESSES_WITH_SCREEN` lists them. A member not saved in the cell,
+ *   and the create page, have nothing to open.
+ * - A member the page shows as running (ready or online) whose terminal reports `blocked` says what it waits for,
+ *   from the reported kind only; a kind that is missing or unknown says that the reason was not reported.
  */
 import type { AvatarSubject, MobeLook } from '../../../../components/avatar';
 import type { AgentCellGetResult } from '../../../../client/generated/types';
@@ -35,7 +40,7 @@ import {
 } from './cell-draft';
 import type { ProviderAccountsApi } from '../../../model';
 import type { AgentDirectoryRow } from '../api';
-import type { AgentModelConfiguration, AgentModelHarness, AgentModelMode, HarnessModelPorts } from '../api/model-binding';
+import type { AgentModelConfiguration, AgentModelHarness, HarnessModelPorts } from '../api/model-binding';
 import { connectionSummary, diffGroups, type DiffExtra, type DiffGroup } from './cell-diff';
 import type { ModelEdits } from './model/publication';
 
@@ -83,6 +88,7 @@ export interface HarnessMemberRow {
   readonly isEntry: boolean;
   readonly runtime: HarnessRuntime;
   readonly lastError: string | null;
+  readonly waiting?: string;
 }
 
 export interface AdapterMemberRow {
@@ -119,7 +125,8 @@ export type AgentEditEditor =
       readonly displayName: string;
       readonly harness: string | null;
       readonly model: string | null;
-      readonly mode: AgentModelMode;
+      readonly attachCommand: string | null;
+      readonly waiting?: string;
       readonly modelSaveBlocked: string | null;
       readonly activeModel: AgentModelConfiguration | null;
       readonly allow: number;
@@ -215,7 +222,6 @@ export interface AgentEditActions {
   readonly onSetModel?: (ref: string, model: string) => void;
   readonly providerTools?: ProviderAccountsApi['tools'];
   readonly readModelChoices?: HarnessModelPorts['readModelChoices'];
-  readonly onSetModelMode?: (ref: string, mode: AgentModelMode) => void;
   readonly onSetAdapter?: (ref: string, adapterId: string) => void;
   readonly onSetRoute?: (ref: string, route: string | null) => void;
   readonly onRemoveMember?: (ref: string) => void;
@@ -338,6 +344,14 @@ function snapshotMember(snapshot: CellSnapshot | null, ref: string) {
   return snapshot?.members.find((member) => member.name === ref) ?? null;
 }
 
+const WAITING_TEXT = { permission: '等你确认权限', question: '等你回答问题', auth: '等你登录' } as const;
+
+function waitingOf(snapshot: CellSnapshot | null, ref: string, runtime: HarnessRuntime | undefined): string | undefined {
+  const terminal = snapshotMember(snapshot, ref)?.terminal;
+  if ((runtime !== 'ready' && runtime !== 'online') || terminal?.status !== 'blocked') return undefined;
+  return WAITING_TEXT[terminal.statusKind as keyof typeof WAITING_TEXT] ?? '在等你处理（原因没有报告）';
+}
+
 function adapterName(adapters: readonly AdapterInfo[] | null, adapterId: string | null): string {
   if (adapterId === null) return '未选择接入';
   return adapters?.find((adapter) => adapter.adapterId === adapterId)?.name ?? adapterId;
@@ -418,6 +432,17 @@ function connectionEditor(source: AgentEditSource, index: number): AgentEditEdit
   };
 }
 
+const HARNESSES_WITH_SCREEN: readonly string[] = ['claude', 'codex', 'pi'];
+
+function attachCommand(source: AgentEditSource, ref: string, kind: string | null): string | null {
+  const agent = directoryAgent(source);
+  const saved = source.base?.members.some((member) => member.ref === ref);
+  if (agent === null || !saved || kind === null || !HARNESSES_WITH_SCREEN.includes(kind)) return null;
+  const word = (value: string) => /^[\w.:-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+  const member = ref === agent.uri ? '' : ` --member ${word(ref)}`;
+  return `mobe agent tui attach ${word(agent.actor)}${member}`;
+}
+
 function editorOf(source: AgentEditSource, harness: readonly HarnessMemberRow[]): AgentEditEditor | null {
   const target = source.editor;
   if (target === null) return null;
@@ -426,13 +451,15 @@ function editorOf(source: AgentEditSource, harness: readonly HarnessMemberRow[])
   if (member === null) return null;
   if (member.role === ADAPTER_ROLE) return adapterEditor(source, member.ref);
   const row = harness.find((item) => item.ref === member.ref);
+  const kind = source.modelEditor?.selection?.harness ?? stringField(member.data, 'kind');
   return {
     kind: 'harness',
     ref: member.ref,
     displayName: row?.isDefault ? `${row.displayName} · ${row.kindLabel}` : `${member.ref} · harness`,
-    harness: source.modelEditor?.selection?.harness ?? stringField(member.data, 'kind'),
+    harness: kind,
     model: source.modelEditor?.selection?.model ?? stringField(member.data, 'model'),
-    mode: source.modelEditor?.selection?.mode ?? 'headless',
+    attachCommand: attachCommand(source, member.ref, kind),
+    waiting: waitingOf(source.snapshot, member.ref, row?.runtime),
     activeModel: source.modelEditor?.active ?? null,
     modelSaveBlocked: source.modelEditor?.saveBlocked ?? null,
     allow: ruleCount(member.data, 'allow'),
@@ -463,7 +490,7 @@ function diffExtra(source: AgentEditSource): DiffExtra {
     cwd: create ? ['', source.cwd.trim()] : undefined,
     models: Object.entries(source.modelEdits ?? {}).flatMap(([ref, selection]) => selection ? [{
       label: ref === selfRef ? '默认 harness 的模型' : `成员 ${ref} 的模型`,
-      value: `${harnessKindLabel(selection.harness)} · ${selection.mode} · ${selection.model.trim() || '未填写'}`,
+      value: `${harnessKindLabel(selection.harness)} · ${selection.model.trim() || '未填写'}`,
     }] : []),
   };
 }
@@ -492,6 +519,7 @@ export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewM
         isEntry: member.ref === entry,
         runtime,
         lastError: runtime === 'failed' ? live?.lastError ?? null : null,
+        waiting: waitingOf(snapshot, member.ref, runtime),
       };
     });
   const adapters = draft.members

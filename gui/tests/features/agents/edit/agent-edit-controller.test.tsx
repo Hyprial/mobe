@@ -216,7 +216,7 @@ describe('manual model edits', () => {
     await act(async () => { result.current.actions.onPublish?.(); });
     expect(configureMember).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       name: 'a.lead', member: 'lead', expectedBindingRevision: 0, expectedCellRevision: 4,
-      configuration: { harness: 'claude', mode: 'headless', model: 'group/missing' },
+      configuration: { harness: 'claude', model: 'group/missing' },
     }));
     expect(cellUpdate).not.toHaveBeenCalled();
     expect(shell.toast).not.toHaveBeenCalled();
@@ -310,7 +310,7 @@ describe('manual model edits', () => {
     expect(cell.params['cell.entry']).toBe('harness');
     expect(drafts.creation?.launch).toBe(enabled ? '启动成功，运行中。' : '未请求启动。');
     if (enabled) {
-      expect(start).toHaveBeenCalledExactlyOnceWith('a.lead', { member: 'harness', harness: 'claude', mode: 'headless' });
+      expect(start).toHaveBeenCalledExactlyOnceWith('a.lead', { member: 'harness', harness: 'claude' });
     } else {
       expect(start).not.toHaveBeenCalled();
     }
@@ -336,7 +336,6 @@ describe('manual model edits', () => {
     await act(async () => { result.current.actions.onCreate?.(); });
     expect(create).not.toHaveBeenCalled();
     act(() => result.current.actions.onSetHarnessKind?.('harness', 'jev'));
-    act(() => result.current.actions.onSetModelMode?.('harness', 'interactive'));
     act(() => result.current.actions.onSetModel?.('harness', '  typesafe/jev-latest  '));
     await act(async () => {
       result.current.actions.onCreate?.();
@@ -346,13 +345,13 @@ describe('manual model edits', () => {
     expect(cellUpdate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ members: [{ ref: 'harness', role: 'harness' }] }));
     expect(cellUpdate.mock.calls).toHaveLength(1);
     expect(configureMember).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      expectedCellRevision: 4, configuration: { harness: 'jev', mode: 'headless', model: 'typesafe/jev-latest' },
+      expectedCellRevision: 4, configuration: { harness: 'jev', model: 'typesafe/jev-latest' },
     }));
     expect(start).not.toHaveBeenCalled();
     expect(shell.toast).not.toHaveBeenCalled();
     expect(shell.navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: 'a.lead', focusTitle: true });
     expect(drafts.get('agent:a.lead')).toMatchObject({
-      base: { revision: 4 }, modelEdits: { harness: { harness: 'jev', mode: 'headless', model: '  typesafe/jev-latest  ' } },
+      base: { revision: 4 }, modelEdits: { harness: { harness: 'jev', model: '  typesafe/jev-latest  ' } },
     });
   });
 
@@ -414,7 +413,7 @@ describe('manual model edits', () => {
     expect(cellUpdate).not.toHaveBeenCalled();
     expect(shell.toast).not.toHaveBeenCalled();
     expect(result.current.model.revision).toBe(5);
-    expect(drafts.get('agent:a.lead')?.modelEdits).toEqual({ reviewer: { harness: 'pi', mode: 'headless', model: 'group/missing' } });
+    expect(drafts.get('agent:a.lead')?.modelEdits).toEqual({ reviewer: { harness: 'pi', model: 'group/missing' } });
     expect(drafts.get('agent:a.lead')?.pendingModel).toBeUndefined();
   });
 
@@ -659,7 +658,7 @@ describe('edit controller edge cases on fake ports', () => {
       cell: { revision: 2, intentMatches: null },
     }) } });
     await act(async () => { result.current.actions.onCreate?.(); });
-    expect(start).toHaveBeenCalledExactlyOnceWith('a.builder', { member: 'lead', harness: 'claude', mode: 'headless' });
+    expect(start).toHaveBeenCalledExactlyOnceWith('a.builder', { member: 'lead', harness: 'claude' });
     expect(drafts.creation?.problems).toContain('启动未受理。');
     expect(shell.toast).not.toHaveBeenCalledWith(expect.stringContaining('正在启动'));
   });

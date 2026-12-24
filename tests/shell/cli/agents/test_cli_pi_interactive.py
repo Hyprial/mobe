@@ -101,6 +101,6 @@ def test_start_claude_interactive_routes_to_daemon(launch_rig: dict[str, Any], t
     )
     assert result.exit_code == 0, result.output
     assert launch_rig["daemon_calls"] == [("agent.start", {
-        "name": "cc-tui", "cwd": str(tmp_path), "harness": "claude", "mode": "interactive",
+        "name": "cc-tui", "cwd": str(tmp_path), "harness": "claude",
     })]
     assert not launch_rig["observed"]
