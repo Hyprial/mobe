@@ -3,11 +3,12 @@
 A headless worker hands its work on by finishing a turn, and that hop lives in
 bridge memory.  A member in a terminal has no turn result the daemon can read,
 so it names the label and the text itself and the daemon writes the next
-member's own inbox row.  No request reaches this module yet: the method spec is
-declared in ``request_catalog/message/handoff`` and is not registered.
+member's own inbox row.  No request reaches this module yet and none is declared.
 
 Decision notes:
 
+- The request that will call this module gives its own name as ``method``.  The
+  name belongs to the request declaration, so it is not repeated here.
 - The routing rule is the one the headless hop uses.  This module asks
   ``explicit_handoff`` on the app's cell delivery port and never reads the cell
   actor or builds an envelope.
@@ -72,7 +73,6 @@ from mobe.kernel import (
     parse_agent_uri,
 )
 
-HANDOFF_METHOD = "message.handoff"
 HANDOFF_FIELD = "cellHandoff"
 
 NOT_CURRENT_HOP = "not_current_hop"
@@ -294,7 +294,11 @@ def _not_holder() -> DaemonRequestError:
 
 
 def hand_off_cell_work(
-    app: Any, params: Mapping[str, Any], trusted_message_origin: str | None = None
+    app: Any,
+    params: Mapping[str, Any],
+    trusted_message_origin: str | None = None,
+    *,
+    method: str,
 ) -> dict[str, Any]:
     """Hand the caller's current work to the next member of its cell."""
 
@@ -303,7 +307,7 @@ def hand_off_cell_work(
             ipc_errors.STALE_SESSION, "a cell handoff needs the member's own session"
         )
     caller = app._authenticated_message_caller(
-        params, method=HANDOFF_METHOD, trusted_origin=trusted_message_origin
+        params, method=method, trusted_origin=trusted_message_origin
     ).subject
     message_id = _text(params, "messageId")
     label = _text(params, "label")
@@ -366,7 +370,6 @@ __all__ = [
     "CellHandoff",
     "CellMemberRef",
     "HANDOFF_FIELD",
-    "HANDOFF_METHOD",
     "hand_off_cell_work",
     "handed_member",
     "handoff_message_id",

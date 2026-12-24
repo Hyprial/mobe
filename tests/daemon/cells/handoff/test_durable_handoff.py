@@ -23,8 +23,6 @@ from mobe.core.app.runtime.cell_results.handoff import (
 )
 from mobe.core.domain.cells.actor.contracts import CellActorState
 from mobe.core.domain.cells.actor.snapshot import CellActorSnapshot
-from mobe.core.edge.api.request_catalog.message.handoff import BINDING, HANDOFF_REFUSALS
-from mobe.core.edge.api.request_catalog.registry import MethodRegistry
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.support.members import bring_member_online
 
@@ -32,6 +30,7 @@ from .support import (
     ASKER,
     CELL,
     CODER,
+    METHOD,
     OWN_SESSION,
     REVIEWER,
     ROUTER,
@@ -164,7 +163,7 @@ def test_the_member_session_is_required(world: World) -> None:
             key: value for key, value in params.items() if key != "sessionRef"
         }
         with pytest.raises(DaemonRequestError) as raised:
-            hand_off_cell_work(world.app, attempt)
+            hand_off_cell_work(world.app, attempt, method=METHOD)
         assert raised.value.code == ipc_errors.STALE_SESSION
     assert pending_ids(world.inbox, CODER) == []
 
@@ -260,31 +259,3 @@ def test_a_member_that_left_the_cell_loses_the_right_to_read(world: World) -> No
     world.hand_off(ROUTER, "m-1")
     world.cell = snapshot(members=("router", "reviewer"))
     assert world.app._cell_delivery.interactive_admission(CODER) is None
-
-
-def test_the_request_binding_keeps_every_refusal_code(world: World) -> None:
-    registry = MethodRegistry.from_bindings((BINDING,))
-    registry.verify()
-    world.app.hand_off_cell_work = lambda params, origin: hand_off_cell_work(
-        world.app, params, origin
-    )
-
-    def invoke(actor: str, **change: Any) -> Any:
-        params = {**world.params(actor, "m-1", "code", "please build"), **change}
-        return registry.invoke(
-            world.app, "message.handoff", params, trusted_message_origin="ipc"
-        )
-
-    with pytest.raises(DaemonRequestError) as raised:
-        invoke(CODER)
-    assert (raised.value.code, raised.value.data) == (
-        ipc_errors.INVALID_ARGUMENT,
-        {"reason": "not_current_hop"},
-    )
-    with pytest.raises(DaemonRequestError) as raised:
-        invoke(ROUTER, label=" ")
-    assert raised.value.data["reason"] in HANDOFF_REFUSALS
-    with pytest.raises(DaemonRequestError) as raised:
-        invoke(ROUTER, sessionRef="s-gone")
-    assert raised.value.code == ipc_errors.STALE_SESSION
-    assert invoke(ROUTER)["to"] == CODER

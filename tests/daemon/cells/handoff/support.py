@@ -45,6 +45,7 @@ REVIEWER = f"{TEAM}@reviewer"
 ASKER = f"agent:op:{NODE}:asker"
 SESSIONS = {ROUTER: "s-router", CODER: "s-coder", REVIEWER: "s-reviewer"}
 OWN_SESSION = "s-team"
+METHOD = "test.cell_handoff"
 
 
 def snapshot(
@@ -167,7 +168,9 @@ class World:
     def hand_off(
         self, actor: str, message_id: str, label: str = "code", text: str = "please build"
     ) -> dict[str, Any]:
-        return hand_off_cell_work(self.app, self.params(actor, message_id, label, text))
+        return hand_off_cell_work(
+            self.app, self.params(actor, message_id, label, text), method=METHOD
+        )
 
     def refused(self, *args: Any, **kwargs: Any) -> str:
         with pytest.raises(DaemonRequestError) as raised:
