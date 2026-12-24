@@ -24,8 +24,12 @@ from uuid import uuid4
 
 import pytest
 
-from mobe.core.app.application.messaging.orgfs_binding import OrganizationUnread, space_tailnet
-from mobe.core.app.application.messaging.orgfs_bridge import _TAILNET_OWNERS_TTL_S, TailnetDeviceOwners
+from mobe.core.app.application.messaging.orgfs_binding import (
+    _TAILNET_OWNERS_TTL_S,
+    OrganizationUnread,
+    TailnetDeviceOwners,
+    space_tailnet,
+)
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.domain.cells.kinds.org.network.service import DEFAULT_JOIN_TIMEOUT_SECONDS, OrgNetworkService
 from mobe.core.domain.cells.kinds.org.network.tailnet.budget import JoinBudget
