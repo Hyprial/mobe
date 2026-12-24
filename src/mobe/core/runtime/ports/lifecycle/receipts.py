@@ -216,6 +216,26 @@ class FailHarnessLifecycleCommand:
 
 
 @dataclass(frozen=True, slots=True)
+class EndUnfinishedHarnessStartsCommand:
+    """Give up starts nobody wants any more, with their retries.
+
+    ``targets`` names Agents, bare or as ``harness:name``; ``None`` means all.
+    """
+
+    correlation_id: str
+    targets: tuple[str, ...] | None
+    harness: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class UnfinishedHarnessStartsEnding:
+    """``starts`` pairs each harness id with the correlation its end settles under."""
+
+    correlation_id: str
+    starts: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class HarnessLifecycleFailureSettled:
     correlation_id: str
     result: LifecycleMutationCompleted | LifecycleMutationFailed

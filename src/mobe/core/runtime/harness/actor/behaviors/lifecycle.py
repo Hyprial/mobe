@@ -70,6 +70,11 @@ class _LifecycleBehavior:
                 f"unsupported Harness lifecycle payload: {type(payload).__name__}",
             )
             return
+        if self._start_withdrawn(request):
+            failure = self._settled_lifecycle_failure(request.attempt_token)
+            if failure is not None:
+                self._emit_event(failure)
+            return
         spec = payload.spec if isinstance(payload, EnsureHarnessCommand) else payload
         key = self._key(spec)
         if self._reject_harness_owner(request, key, spec.name):
@@ -83,7 +88,7 @@ class _LifecycleBehavior:
             return
         else:
             self._withdraw_restore(key)
-        self._persist_desired(
+        accepted = self._persist_desired(
             DesiredStateOperation.APPLY_HARNESS_LIFECYCLE,
             request,
             (request,),
@@ -93,6 +98,8 @@ class _LifecycleBehavior:
             ),
             context=("lifecycle_apply", request),
         )
+        if accepted and isinstance(payload, EnsureHarnessCommand):
+            self._start_applying(request)
 
 
     def _continue_lifecycle_apply(
@@ -104,6 +111,8 @@ class _LifecycleBehavior:
         from mobe.kernel import LifecycleMutationRequest
 
         assert isinstance(request, LifecycleMutationRequest)
+        if self._start_withdrawn(request):
+            return
         entity_error = self._lifecycle_entity_error(request)
         if entity_error is not None:
             self._reject_correlation(request.correlation_id, *entity_error)
@@ -148,6 +157,8 @@ class _LifecycleBehavior:
             # result must not supersede that native generation.
             return
         record = self._records.get(harness_id)
+        if isinstance(payload, EnsureHarnessCommand):
+            self._redeliver_completed_start(record)
         runtime_satisfied = bool(
             isinstance(payload, EnsureHarnessCommand)
             and record is not None
@@ -304,8 +315,8 @@ class _LifecycleBehavior:
             )
             return
         self._end_restore_claim(harness_id, record)
-        record.generation += 1
         self._redeliver_completed_start(record)
+        record.generation += 1
         process = record.process
         binding = record.liveness_binding
         correlation = self._register_call(
@@ -759,6 +770,7 @@ class _LifecycleBehavior:
                 f"{harness_id} is owned by an incomplete lifecycle effect",
             )
             return
+        self._redeliver_completed_start(self._records.get(harness_id))
         record = self._records.pop(harness_id, None)
         if record is None:
             self._emit_event(
@@ -773,7 +785,6 @@ class _LifecycleBehavior:
             return
         self._end_restore_claim(harness_id, record)
         record.generation += 1
-        self._redeliver_completed_start(record)
         process = record.process
         binding = record.liveness_binding
         if process is None and binding is None:

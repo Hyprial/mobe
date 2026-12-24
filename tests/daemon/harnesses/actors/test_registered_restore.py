@@ -237,6 +237,33 @@ def test_a_start_the_full_io_port_refuses_is_settled(fleet, kind) -> None:
     assert (held.launcher.calls["a"], held.launcher.live("a")) == (1, 1)
 
 
+def test_a_late_restore_process_is_stopped_again_until_it_ends(fleet, monkeypatch) -> None:
+    held = fleet(_Launcher("a"), start_timeout_seconds=0.3)
+    stop = _Process.stop
+    failed = threading.Event()
+
+    def stop_the_second_time(process: _Process) -> None:
+        if not failed.is_set():
+            failed.set()
+            raise RuntimeError("the process did not stop")
+        stop(process)
+
+    monkeypatch.setattr(_Process, "stop", stop_the_second_time)
+    held.register("a")
+    held.release("a")
+    _eventually(lambda: held.row("a").get("state") == "failed", "start timeout")
+    held.launcher.gates["a"].set()
+    assert failed.wait(_WAIT)
+
+    _eventually(
+        lambda: held.facade.reconcile() is not None and not held.facade._actor._start_inflight,
+        "the next stop",
+    )
+    assert held.launcher.live("a") == 0
+    assert held.facade.start(_spec("a"))
+    assert held.launcher.live("a") == 1
+
+
 def test_a_decision_during_a_user_start_starts_nothing(fleet) -> None:
     held = fleet(_Launcher("a"))
     held.register("a")

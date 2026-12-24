@@ -583,6 +583,7 @@ class HarnessRuntimeActor(
             receipt.mark_processed()
     def _receive_lifecycle_command(self, command: object) -> bool:
         from mobe.core.runtime.ports import (
+            EndUnfinishedHarnessStartsCommand,
             FailHarnessLifecycleCommand,
             TerminalizeHarnessLifecycleCommand,
             ConfirmLifecycleReceiptCommand,
@@ -608,6 +609,11 @@ class HarnessRuntimeActor(
             return True
         if isinstance(command, TerminalizeHarnessLifecycleCommand):
             self._terminalize_incomplete_lifecycle(command)
+            return True
+        if isinstance(command, EndUnfinishedHarnessStartsCommand):
+            with self._generation_lock:
+                self._on_end_unfinished_starts(command)
+            self._publish()
             return True
         if isinstance(command, FailHarnessLifecycleCommand):
             with self._generation_lock:
@@ -852,6 +858,7 @@ class HarnessRuntimeActor(
 
 
     def _publish(self) -> None:
+        self._projection.starts_in_flight = frozenset(self._start_inflight.values())
         self._projection.publish(
             self._records,
             self._version,
