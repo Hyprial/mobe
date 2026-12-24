@@ -24,8 +24,9 @@ in the folders of the user, if a newer one replaced it, or if ``has_talked`` ans
 from the records of the device. It answers None if no record can tell.
 
 The new device cannot tell "none" from "lost". ``LANDED_TALKS`` tells it which members
-have a conversation, and nothing of its text. The file stays in the new home and names
-the members as they are called there.
+have a conversation, and nothing of its text. Both must be true there: a conversation
+that is missing and one that should not be there fail the landing. The file stays in the
+new home and names the members as they are called there.
 """
 
 from __future__ import annotations
@@ -169,6 +170,8 @@ class HarnessMovePart:
     def export(self, cell: MovingCell) -> Iterator[MoveFile]:
         home = cell.home.resolve()
         try:
+            for problem in self._lost_links(home):
+                raise MoveError(problem.message)
             talks = {_name(spec): self._saved(home, spec) is not None for spec in cell.members}
         except (OSError, SessionFileError) as error:
             raise MoveError(f"A conversation cannot be checked: {error}") from error
@@ -203,6 +206,8 @@ class HarnessMovePart:
                         path = self._conversation(home, spec)
                 if path is None and talks[_name(spec)]:
                     raise MoveError(f"The conversation {spec.session_ref} of {_name(spec)} did not arrive")
+                if path is not None and not talks[_name(spec)]:
+                    raise MoveError(f"The conversation {spec.session_ref} of {_name(spec)} arrived, but the old device had none")
                 folder = None if path is None else self._needed_folder(home, spec, path)
                 if folder is not None and not Path(folder).is_dir():
                     raise MoveError(f"The conversation of {_name(spec)} needs the folder {folder}, which does not exist")
@@ -219,6 +224,9 @@ class HarnessMovePart:
         for spec in cell.members:
             if not isinstance(talks.get(_name(spec)), bool):
                 raise MoveError(f"{LANDED_TALKS} does not tell whether {_name(spec)} has a conversation")
+        strangers = talks.keys() - {_name(spec) for spec in cell.members}
+        if strangers:
+            raise MoveError(f"{LANDED_TALKS} names members this Cell does not have: {', '.join(sorted(strangers))}")
         write_private_file_atomic(place, json.dumps(talks).encode())
         return talks
 
