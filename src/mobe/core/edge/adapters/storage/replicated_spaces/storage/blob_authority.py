@@ -35,6 +35,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.storage.blobs  import (
     BlobPayload,
     BlobRangeError,
     BlobStore)
+from mobe.core.edge.adapters.storage.replicated_spaces.storage.known_spaces import read_known_spaces
 
 
 _BLOB_QUEUE_CAPACITY = 64
@@ -101,6 +102,12 @@ class _QueueReclaims:
     space_id: str | None
     digests: tuple[str, ...]
     reason: str | None
+    retire: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _RegisterKnownSpaces:
+    space_ids: frozenset[str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +121,7 @@ class _ReclaimBlobs:
     unused: tuple[str, ...]
     retained: tuple[str, ...]
     deadline: float
+    opened: frozenset[str] | None = None
     fence: threading.Lock = field(default_factory=threading.Lock)
     unlinked: threading.Event = field(default_factory=threading.Event)
     processed: int = 0
@@ -147,6 +155,7 @@ _BlobOperation = (
     | _ReleaseBlob
     | _UnpinBlob
     | _QueueReclaims
+    | _RegisterKnownSpaces
     | _ListReclaims
     | _ReclaimBlobs
     | _ReadBlobChunk
@@ -367,7 +376,9 @@ class BlobAuthority:
                     operation.space_id, operation.digest, operation.reason
                 )
             elif isinstance(operation, _QueueReclaims):
-                value = self._store.queue_reclaims(operation.space_id, operation.digests, operation.reason)
+                value = self._store.queue_reclaims(operation.space_id, operation.digests, operation.reason, retire=operation.retire)
+            elif isinstance(operation, _RegisterKnownSpaces):
+                value = self._store._register_known_spaces(operation.space_ids)
             elif isinstance(operation, _ListReclaims):
                 value = self._store.reclaim_candidates(operation.after, operation.limit)
             elif isinstance(operation, _ReclaimBlobs):
@@ -385,12 +396,15 @@ class BlobAuthority:
             return _BlobExecution(error=self._freeze_error(error))
         return _BlobExecution(value=value)
 
-    def _execute_reclaim(self, operation: _ReclaimBlobs) -> None:
+    def _execute_reclaim(self, operation: _ReclaimBlobs) -> bool | None:
         try:
             with operation.fence:
                 if operation.cancelled or time.monotonic() >= operation.deadline:
-                    return
-                processed, directories = self._store._unlink_reclaims(operation.unused, operation.deadline)
+                    return None
+                unlinked = self._store._unlink_reclaims(operation.unused, operation.deadline, operation.opened)
+                if unlinked is None:
+                    return False
+                processed, directories = unlinked
                 completed = operation.retained + processed
                 operation.processed = len(completed)
         finally:
@@ -486,8 +500,8 @@ class BlobAuthority:
     def _call(self, operation: _BlobOperation) -> Any:
         call_id = uuid.uuid4().hex
         waiter = _Waiter(threading.Event())
-        reclamation = isinstance(operation, (_ListReclaims, _ReclaimBlobs))
-        if reclamation:
+        try_admission = isinstance(operation, (_ListReclaims, _ReclaimBlobs, _RegisterKnownSpaces))
+        if try_admission:
             if not self._lock.acquire(blocking=False):
                 return None
             try:
@@ -517,7 +531,7 @@ class BlobAuthority:
             if admitted is AdmissionResult.OVERLOADED:
                 raise BlobError("blob authority mailbox is full")
             raise BlobError("blob authority is closed")
-        if reclamation:
+        if try_admission:
             return waiter
         if not waiter.done.wait(_BLOB_CALL_TIMEOUT):
             # Timeout reports only that this caller stopped waiting. The
@@ -529,6 +543,9 @@ class BlobAuthority:
         if waiter.error is not None:
             raise self._restore_error(waiter.error)
         return waiter.result
+
+    def known_space_ids(self, *, timeout: float = 0.0) -> frozenset[str] | None:
+        return read_known_spaces(self._store.refs_path, timeout)
 
     def put(self, space_id: str, data: BlobPayload, *, reason: str) -> str:
         return self._call(_PutBlob(space_id, bytes(data), reason))
@@ -568,6 +585,9 @@ class BlobAuthority:
         if digests:
             self._call(_QueueReclaims(space_id, digests, reason))
 
+    def retire_known_space(self, space_id: str) -> None:
+        self._call(_QueueReclaims(space_id, (), None, retire=True))
+
     def pending_reclaim_count(self) -> int:
         return self._store.pending_reclaim_count()
 
@@ -585,12 +605,13 @@ class BlobAuthority:
 
     def try_reclaim(
         self, unused: tuple[str, ...], retained: tuple[str, ...], deadline: float,
+        *, opened: frozenset[str] | None = None,
     ) -> tuple[int, _Waiter] | None:
         """Fence cancellation from before admission until unlink has finished or cannot start.
 
         The guarantee covers one interruption during the call or its cleanup.
         """
-        operation = _ReclaimBlobs(unused, retained, deadline)
+        operation = _ReclaimBlobs(unused, retained, deadline, opened=opened)
 
         def cancel() -> None:
             with operation.fence:
@@ -673,3 +694,44 @@ class BlobAuthority:
             release_off_turn(self.close)
         except Exception:
             pass
+
+
+class KnownSpaceInventory:
+    """Per-runtime inventory state guarded by the facade lock.
+
+    Retirement takes that lock before submitting its SQL without it. Publication under the same
+    lock puts any earlier registration in the effect lane before the removal.
+    """
+
+    def __init__(self) -> None:
+        self.complete = False
+        self.pending: set[str] = set()
+        self._initialized = False
+        self._write: tuple[frozenset[str], _Waiter] | None = None
+
+    def retire(self, space_id: str) -> None:
+        """Invalidate this ID's pending work before its durable row is removed."""
+        self.pending.discard(space_id)
+        if self._write is not None:
+            written, receipt = self._write
+            self._write = written.difference({space_id}), receipt
+
+    def flush(self, blobs: BlobAuthority, *, retiring: frozenset[str] = frozenset()) -> None:
+        """Poll the previous receipt and try to submit eligible IDs without waiting."""
+        if self._write is not None:
+            written, receipt = self._write
+            if not receipt.done.is_set():
+                return
+            self._write = None
+            if receipt.error is None:
+                self._initialized = True
+                self.pending.difference_update(written)
+        eligible = frozenset(self.pending.difference(retiring))
+        if not eligible and self._initialized:
+            return
+        try:
+            receipt = blobs._call(_RegisterKnownSpaces(eligible))
+        except BlobError:
+            return
+        if receipt is not None:
+            self._write = eligible, receipt

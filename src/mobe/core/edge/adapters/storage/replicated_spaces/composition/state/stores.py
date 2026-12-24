@@ -201,7 +201,7 @@ def join_has_local_writes(path: Path, author: str) -> bool:
     return False
 
 
-def _classify_space(path: Path, purging: set[str], author: str) -> ScanEntry:
+def _classify_space(path: Path, purging: set[str], author: str, known: set[str] | None) -> ScanEntry:
     name = path.name
     if name in purging or (name.startswith(DISCARD_PREFIX) and is_space_directory_name(name.removeprefix(DISCARD_PREFIX))):
         return ScanEntry(path, "skip")
@@ -215,7 +215,7 @@ def _classify_space(path: Path, purging: set[str], author: str) -> ScanEntry:
     with os.scandir(path) as children:
         next(children, None)
     if (path / JOIN_MARKER).exists(follow_symlinks=False):
-        if join_has_local_writes(path, author):
+        if known is None or name in known or join_has_local_writes(path, author):
             return ScanEntry(path, "keep-join")
         return ScanEntry(path, "discard", "join-in-progress")
     kind = space_directory_kind(path)
@@ -230,7 +230,7 @@ def _classify_space(path: Path, purging: set[str], author: str) -> ScanEntry:
     return ScanEntry(path, "discard", "uninitialized")
 
 
-def classify_spaces(spaces_root: Path, purging: set[str], author: str) -> tuple[ScanEntry, ...]:
+def classify_spaces(spaces_root: Path, purging: set[str], author: str, known: set[str] | None) -> tuple[ScanEntry, ...]:
     """Classify every directory under ``spaces_root`` without changing any."""
 
     try:
@@ -240,7 +240,7 @@ def classify_spaces(spaces_root: Path, purging: set[str], author: str) -> tuple[
     entries: list[ScanEntry] = []
     for path in paths:
         try:
-            entries.append(_classify_space(path, purging, author))
+            entries.append(_classify_space(path, purging, author, known))
         except OSError as error:
             if not is_space_directory_name(path.name):
                 raise

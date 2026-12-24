@@ -21,7 +21,7 @@ from tests.daemon.orgfs.lifecycle.test_shared_blob_reclamation import (
     offline_runtime as offline_runtime,
     peers as peers,
 )
-from tests.daemon.orgfs.runtime_state.support import pending_reclaims, reclaim_until
+from tests.daemon.orgfs.runtime_state.support import create_listed_space, pending_reclaims, reclaim_until
 
 
 @pytest.mark.parametrize("restart", [True, False], ids=["restart", "reload"])
@@ -44,7 +44,7 @@ def test_repaired_space_catalog_allows_unused_blob_reclamation(peers, restart):
     else:
         assert local.fs.load_space(other).space_id == other
     assert not local.fs.has_refused_space(other)
-    assert not runtime.blobs.contains(digest)
+    reclaim_until(runtime, lambda: not runtime.blobs.contains(digest))
     assert pending_reclaims(runtime.blobs) == ()
 
 
@@ -111,7 +111,7 @@ def test_moving_a_refused_catalog_keeps_shared_and_unused_bytes_until_restart(pe
     assert not local.fs.has_refused_space(other)
     assert local.fs.read_bytes(other, "shared.bin") == PAYLOAD
     assert runtime.blobs.references(digest=shared) == ()
-    assert not runtime.blobs.contains(unused)
+    reclaim_until(runtime, lambda: not runtime.blobs.contains(unused))
     assert pending_reclaims(runtime.blobs) == ()
 
 
@@ -154,7 +154,11 @@ def test_moved_refused_id_cannot_be_created_or_joined_until_restart(peers, opera
         assert "put it back, and then restart the daemon" in refusal.value.message
         assert refusal.value.message.endswith("do not remove it unless this copy is no longer needed")
     assert not directory.exists()
-    local.reopen()
+    runtime = local.reopen()
+    with pytest.raises(OrgFsError) as listed:
+        allocate()
+    assert listed.value.details["reason"] == "space-inventory-unavailable"
+    assert runtime.purge_space(other)["purged"]
     assert allocate().space_id == other
 
 
@@ -170,7 +174,7 @@ def test_interrupt_at_reclaim_cleanup_preserves_remote_commit_order(peers, monke
     source.close()
     with closing(OrgFsRuntime(local.state_dir, node_id=local.node_id, author=OWNER)) as runtime:
         facade = runtime.facade
-        target = facade.create_space("cleanup").space_id
+        target = create_listed_space(runtime, "cleanup")
         authority = runtime.blobs
         digest = authority.put(target, PAYLOAD, reason="test")
         authority.queue_reclaims(target, (digest,))
@@ -266,7 +270,7 @@ def test_interrupt_at_reclaim_cleanup_preserves_remote_commit_order(peers, monke
 @pytest.mark.parametrize("failed_index", [0, 1])
 def test_slow_unlink_failure_does_not_starve_its_neighbours(offline_runtime, monkeypatch, failed_index):
     runtime = offline_runtime
-    space = runtime.facade.create_space("cleanup").space_id
+    space = create_listed_space(runtime, "cleanup")
     candidates = sorted(runtime.blobs.put(space, bytes([i]), reason="test") for i in range(failed_index + 2))
     runtime.blobs.queue_reclaims(space, tuple(candidates))
     failed, later = candidates[failed_index:]
@@ -303,14 +307,13 @@ def test_slow_unlink_failure_does_not_starve_its_neighbours(offline_runtime, mon
         assert failed_path.exists()
         assert not later_path.exists()
         assert pending_reclaims(runtime.blobs) == (failed,)
-    runtime._retry_blob_reclaims()
-    assert not failed_path.exists()
+    reclaim_until(runtime, lambda: not failed_path.exists())
     assert pending_reclaims(runtime.blobs) == ()
 
 
 def test_healthy_reclaim_queue_drains_multiple_pages_in_one_round(offline_runtime, monkeypatch):
     runtime = offline_runtime
-    space = runtime.facade.create_space("cleanup").space_id
+    space = create_listed_space(runtime, "cleanup")
     candidates = tuple(runtime.blobs.put(space, bytes([i]), reason="test") for i in range(5))
     runtime.blobs.queue_reclaims(space, candidates)
     monkeypatch.setattr(reclaims, "_RECLAIM_BATCH", 2)

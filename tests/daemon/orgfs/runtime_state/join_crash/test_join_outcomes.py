@@ -237,13 +237,13 @@ def _completed_join_fault(member: Peer, fault: str, monkeypatch: pytest.MonkeyPa
     elif fault.startswith("reclaim"):
         runtime.blobs.queue_reclaims(None, ("a" * 64,))
         if fault == "reclaim-list-io-and-log":
-            monkeypatch.setattr(runtime.blobs, "request_reclaim_page", raising("list", OSError(5, "I/O error")))
+            monkeypatch.setattr(runtime, "_check_before_reclaim_listing", raising("list", OSError(5, "I/O error")))
         elif fault == "reclaim-deferred-and-log":
             runtime.facade.refuse_space("00000000-0000-4000-8000-000000000001", "unavailable", {"spaceId": "x"})
         elif fault == "reclaim-memory-error":
-            monkeypatch.setattr(runtime.blobs, "request_reclaim_page", raising("memory", MemoryError()))
+            monkeypatch.setattr(runtime, "_check_before_reclaim_listing", raising("memory", MemoryError()))
         elif fault == "reclaim-native-panic":
-            monkeypatch.setattr(runtime.blobs, "request_reclaim_page", raising("panic", JoinPanic("borrow")))
+            monkeypatch.setattr(runtime, "_check_before_reclaim_listing", raising("panic", JoinPanic("borrow")))
     elif fault == "spaces-full":
         monkeypatch.setattr(runtime, "_mesh", raising("spaces-full", OrgFsError("spaces-full", {
             "message": "the space is joined but its sync has no registration room; join again to finish",
@@ -310,6 +310,8 @@ def test_completed_join_is_never_rolled_back(
     else:
         assert failure is None
     assert hits or fault == "control"
+    raised = {"reclaim-list-io-and-log": "list", "reclaim-memory-error": "memory", "reclaim-native-panic": "panic"}
+    assert raised.get(fault) in {None, *hits}
     assert space_id in {info.space_id for info in member.fs.spaces()}
     assert not (member.spaces_root / space_id / JOIN_MARKER).exists()
     assert not member.fs.has_refused_space(space_id)

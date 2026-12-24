@@ -31,6 +31,7 @@ from typing import Iterable, Iterator, Mapping
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, SpaceInfo
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.space_purge.refused import RefusedSpacePurge
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.space_purge.unloaded import UnloadedSpacePurge
 from mobe.core.edge.adapters.storage.replicated_spaces.projection.checkout import make_checkout_writable
 from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import (
     DISCARD_PREFIX, REFUSED_PURGE_GUARD_PREFIX, REFUSED_PURGE_REASONS,
@@ -87,7 +88,7 @@ def _decode_retirement(value: object) -> tuple[_PurgeTarget | None, _PurgeTarget
     return identities[0], identities[1]
 
 
-class RuntimeSpacePurge(RefusedSpacePurge):
+class RuntimeSpacePurge(RefusedSpacePurge, UnloadedSpacePurge):
     """Detach every live owner before deleting one fenced local space tree."""
 
     def _intent_directory(self) -> Path:
@@ -610,6 +611,18 @@ class RuntimeSpacePurge(RefusedSpacePurge):
         except (OSError, RuntimeError, ValueError) as error:
             self._log_unreadable_purge_projection(space_id, getattr(error, "code", type(error).__name__))
 
+    def _release_purge_mark(self, space_id: str) -> None:
+        """Keep the space blocked while an unfinished departure names it, or a departure record cannot be read."""
+        try:
+            paths = (self.state_dir / "orgfs" / "member-departures").glob("*.json")
+            records = [json.loads(path.read_text("utf-8")) for path in paths]
+            kept = any(not item.get("complete") and space_id in (item["directory"], item["acl"]) for item in records)
+        except (AttributeError, KeyError, OSError, TypeError, ValueError):
+            kept = True
+        if not kept:
+            with self._resource_lock:
+                self._purging_spaces.discard(space_id)
+
     @contextmanager
     def _withdraw_on_refusal(self, space_id: str) -> Iterator[None]:
         try:
@@ -620,8 +633,7 @@ class RuntimeSpacePurge(RefusedSpacePurge):
                 self.blobs.queue_reclaims(None, intent.cleanup_digests)
             path = self._intent_path(space_id)
             path.unlink(missing_ok=True)
-            with self._resource_lock:
-                self._purging_spaces.discard(space_id)
+            self._release_purge_mark(space_id)
             with self.facade._lock:
                 self.facade._detached_spaces.discard(space_id)
             self._fsync_directory(path.parent)
@@ -648,11 +660,11 @@ class RuntimeSpacePurge(RefusedSpacePurge):
             with self._withdraw_on_refusal(space_id) if withdraw else nullcontext():
                 for lock in locks.values():
                     if not lock.acquire(blocking=False):
-                        raise self._purge_refusal(space_id, "unreadable-acl-binding")
+                        raise self._purge_refusal(space_id, "space-busy")
                     stack.callback(lock.release)
                 with self.facade._lock:
                     if any(self.facade._space_locks.get(sid) is not lock for sid, lock in locks.items()):
-                        raise self._purge_refusal(space_id, "unreadable-acl-binding")
+                        raise self._purge_refusal(space_id, "space-busy")
             yield frozenset(candidates)
 
     def _check_fenced_refused_purge(
@@ -779,6 +791,7 @@ class RuntimeSpacePurge(RefusedSpacePurge):
             self._space_purge_readback(space_id)
             if intent_state.refused_reason is not None:
                 self._clear_refused_purge_guard(space_id)
+            self._retire_known_space(space_id)
         intent_path = self._intent_path(space_id)
         intent_path.unlink(missing_ok=True)
         if intent_path.parent.is_dir():
@@ -789,8 +802,7 @@ class RuntimeSpacePurge(RefusedSpacePurge):
                     refusal = self.facade._refused_spaces.get(space_id)
                     if refusal is not None and refusal[1].get("reason") == intent_state.refused_reason:
                         del self.facade._refused_spaces[space_id]
-            with self._resource_lock:
-                self._purging_spaces.discard(space_id)
+            self._release_purge_mark(space_id)
         self._retry_blob_reclaims()
 
     def _resume_space_purges(self) -> frozenset[str]:
@@ -803,6 +815,7 @@ class RuntimeSpacePurge(RefusedSpacePurge):
                     with self._space_purge_lock:
                         self._finish_space_purge(space_id, intent_state)
                     completed.add(space_id)
+                    self._release_purge_mark(space_id)
             except Exception as error:
                 if self.logger is not None:
                     fields = {"reason": error.details["reason"]} if isinstance(error, OrgFsError) and "reason" in error.details else {}
@@ -820,6 +833,8 @@ class RuntimeSpacePurge(RefusedSpacePurge):
         intent = self._read_space_purge_intent(space_id)
         if intent is None:
             if self._space_info(space_id) is None:
+                if not self._replica_exists(space_id) and self._purge_lost_space(space_id):
+                    return
                 self._raise_unloaded_purge_refusal(space_id)
                 self._space_purge_readback(space_id)
                 return
@@ -836,6 +851,9 @@ class RuntimeSpacePurge(RefusedSpacePurge):
         except OrgFsError as error:
             if error.code == "space-purge-refused":
                 self._log("warn", "orgfs.space-purge.refused", spaceId=space_id, reason=error.details.get("reason"))
+                named = self._name_missing_space_file(space_id, error)
+                if named is not error:
+                    raise named from error
             raise
 
     def _purge_space(self, space_id: str) -> dict[str, object]:
@@ -849,6 +867,8 @@ class RuntimeSpacePurge(RefusedSpacePurge):
             self._validate_space_purge_policy(space_id, info)
             self._write_space_purge_intent(space_id, "prepared")
             return self._run_space_purge(space_id, _SpacePurgeIntent("prepared"))
+        if self._purge_lost_space(space_id):
+            return {"spaceId": space_id, "purged": True, "localOnly": True}
 
         with self.facade._lock:
             refusal = self.facade._refused_spaces.get(space_id)
