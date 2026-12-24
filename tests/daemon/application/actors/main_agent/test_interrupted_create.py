@@ -608,8 +608,9 @@ def interrupted_create(app, monkeypatch, params):
     return pending_create_payload(app, "worker")
 
 
-def assert_settings(app, params, reserved):
-    agent = app.agents.require("worker")
+def assert_settings(app, params, reserved, agents=None):
+    """Read through the app's view unless the create under test went to the registry directly."""
+    agent = (agents or app.agents).require("worker")
     assert (agent.cwd, agent.provider, agent.model) == (params["cwd"], params["provider"], params["model"])
     assert (agent.entity_token, agent.created_at_ms) == (reserved["entityToken"], reserved["createdAtMs"])
     return agent
@@ -698,14 +699,15 @@ def test_both_create_paths_take_the_new_config_and_harness_args(app, tmp_path, m
     unreserved(app, reserved)
     source = tmp_path / "config"
     source.mkdir()
-    create = app.agents.create if path == "actor" else app._agent_registry.create
+    agents = app.agents if path == "actor" else app._agent_registry
+    create = agents.create
     second = asked(tmp_path, "second")
     create(
         "worker", cwd=second["cwd"], provider=second["provider"], model=second["model"],
         config=AgentConfig(source=str(source)).to_json(), harness_args={"pi": ("--second",)},
         preferred_harness="pi",
     )
-    agent = assert_settings(app, second, reserved["agent"])
+    agent = assert_settings(app, second, reserved["agent"], agents)
     assert agent.config.source == str(source) and agent.harness_args == {"pi": ("--second",)}
 
 
@@ -714,7 +716,7 @@ def test_a_cancelled_retry_leaves_the_name_usable_and_the_files(app, tmp_path, m
     reserved = interrupted_create(app, monkeypatch, asked(tmp_path, "first"))
     unreserved(app, reserved)
     kept = app._agent_registry.home_provisioner.agents_root / "worker" / "workspace" / "kept"
-    kept.parent.mkdir(exist_ok=True)
+    kept.parent.mkdir(exist_ok=True, mode=0o700)
     kept.write_text("user file")
     if claimed:
         interrupted_create(app, monkeypatch, asked(tmp_path, "second"))
