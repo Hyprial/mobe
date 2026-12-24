@@ -18,7 +18,8 @@ silently skipping it would let the HTTP checks disappear when the path moves.
 Decision (t1rd 2026-12-24, #2493): two full names, ``page.open`` and ``page.methods``, are
 accepted in one directory, ``core/edge/api/ipc/page``.  They open and describe a desktop
 window's connection and are not daemon methods; contract/daemon-request/desktop-page.md
-declares them.  Another name for the connection needs a design change, not a new entry here.
+declares them.  Every file there is always checked for dynamic dispatch, with or without a name.
+Another name for the connection needs a design change, not a new entry here.
 """
 
 from __future__ import annotations
@@ -334,10 +335,14 @@ def _mentions_method(node: ast.AST) -> bool:
     return False
 
 
+def _in_page_entry(relative: str) -> bool:
+    return relative.rpartition("/")[0] == PAGE_ENTRY_DIRECTORY
+
+
 def _reviewed_page_entry(relative: str, value: str) -> bool:
     """The two connection names of the page entry, in its own directory only."""
 
-    return value in PAGE_ENTRY_METHODS and relative.rpartition("/")[0] == PAGE_ENTRY_DIRECTORY
+    return value in PAGE_ENTRY_METHODS and _in_page_entry(relative)
 
 
 def _accept(value: str, *, router: bool) -> bool:
@@ -544,6 +549,7 @@ def collect(root: Path) -> dict[str, Any]:
             for child in ast.iter_child_nodes(parent)
         }
         router = relative == ROUTER
+        page_entry = _in_page_entry(relative)
         local_names: set[str] = set()
         local_prefixes: set[str] = set()
         tables: set[str] = set()
@@ -562,7 +568,7 @@ def collect(root: Path) -> dict[str, Any]:
                 unsupported.add(f"unresolved-method-table:{relative}")
             else:
                 for value in values:
-                    if _accept(value, router=router) and not _reviewed_page_entry(relative, value):
+                    if _accept(value, router=router):
                         local_names.add(value)
         for node in ast.walk(tree):
             if isinstance(node, ast.Compare) and not _reviewed_http_verb_check(relative, node, parents):
@@ -579,7 +585,7 @@ def collect(root: Path) -> dict[str, Any]:
                                 unsupported.add(f"unresolved-method-comparison:{relative}")
                                 continue
                         for value in values:
-                            if _accept(value, router=router) and not _reviewed_page_entry(relative, value):
+                            if _accept(value, router=router):
                                 local_names.add(value)
                                 if _positive_comparison(node):
                                     classification = _branch_classification(
@@ -624,7 +630,7 @@ def collect(root: Path) -> dict[str, Any]:
                                 unsupported.add(
                                     f"unresolved-route-return:{relative}:{node.lineno}"
                                 )
-            if not (router or local_names or local_prefixes):
+            if not (router or page_entry or local_names or local_prefixes):
                 continue
             if (
                 isinstance(node, ast.Subscript)
@@ -661,7 +667,7 @@ def collect(root: Path) -> dict[str, Any]:
                 unsupported.add(f"getattr-dispatch:{relative}")
             if isinstance(node, ast.Match) and _mentions_method(node.subject):
                 unsupported.add(f"match-dispatch:{relative}")
-        names.update(local_names)
+        names.update(name for name in local_names if not _reviewed_page_entry(relative, name))
         prefixes.update(local_prefixes)
     return {
         "methods": sorted(names),
