@@ -18,6 +18,8 @@ Decision notes:
 - The worker→cell resolution re-reads the in-memory agent projection on
   every call, so an agent created after the bridge composes is admitted by
   its next tick without any bridge-side cache.
+- ``handed_work`` reads the inbox only for an actor that is not its cell's
+  entry.  No row carries a handoff until the handoff request is registered.
 """
 
 from __future__ import annotations
@@ -73,7 +75,12 @@ def compose_headless_cell_delivery(app: Any) -> CellDeliveryPort:
         except Exception:  # noqa: BLE001 - a failed read defers this cell only
             return None
 
-    return HeadlessCellDelivery(cell_of_worker, snapshot_of_cell)
+    def handed_work(actor: str) -> tuple[str, str] | None:
+        from mobe.core.app.runtime.cell_results.handoff import handed_member
+
+        return handed_member(app, actor)
+
+    return HeadlessCellDelivery(cell_of_worker, snapshot_of_cell, handed_work)
 
 
 __all__ = [
