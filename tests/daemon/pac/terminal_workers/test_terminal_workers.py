@@ -12,6 +12,7 @@ whether the program is busy or how often it stopped working.
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import replace
 from types import SimpleNamespace
@@ -78,11 +79,13 @@ def world(composed):
 
 
 def _complete(app, agent, message):
-    """Run the command that the message carries, as the Agent's own session."""
+    """Call the tool with the arguments the message carries, as the Agent's own session."""
 
-    graph_id, node_id, option, request_id = message["text"].split(
-        "Complete explicitly: mobe workflow complete ")[1].split()[:4]
-    assert option == "--request-id"
+    text = message["text"]
+    graph_id, node_id, request_id = re.search(
+        r"Complete explicitly: call the workflow_complete tool with "
+        r"graphId (\S+), nodeId (\S+), requestId (\S+) and reasonRef", text).groups()
+    assert text.index("workflow_fail tool") < text.index("mobe workflow ")
     return app.handle("workflow.complete", {
         "actor": agent.uri, "sessionRef": SESSION, "graphId": graph_id, "nodeId": node_id,
         "requestId": request_id, "reasonRef": "test:done",

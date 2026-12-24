@@ -776,9 +776,9 @@ def main() -> int:
                 for text in back_bodies.values()
             ), f"explicit rework event expected={back_event_id} actual={back_bodies}"
             assert any(
-                "Complete explicitly: mobe workflow complete" in text
+                "Complete explicitly: call the workflow_complete tool" in text
                 for text in back_bodies.values()
-            ), f"explicit completion command expected=True actual={back_bodies}"
+            ), f"explicit completion instruction expected=True actual={back_bodies}"
             code, cancelled, diagnostic = run_cli(
                 daemon, "workflow", "cancel", cadence["graphId"], "--json"
             )
