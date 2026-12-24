@@ -23,7 +23,7 @@ from mobe.kernel import DaemonRequestError, HarnessLaunchSpec
 from tests.daemon.harnesses.interactive.claude_connector.test_production import Supervisor
 
 RESUMES = {'claude': '--resume', 'codex': 'resume', 'agy': '--conversation'}
-SAID = '没有找到之前的会话，已新开'
+SAID = '没有可以接续的会话，已新开'
 
 
 @pytest.fixture

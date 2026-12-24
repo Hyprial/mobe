@@ -185,7 +185,7 @@ function statusLineOf(running: boolean | null): string {
 }
 
 function sessionNoteOf(row: AgentDirectoryRow | null): string {
-  const session = row?.newSession ? ' · 没有接上之前的对话，已新开' : '';
+  const session = row?.newSession ? ' · 没有可以接续的会话，已新开' : '';
   const services = row?.withheldServices?.join('、');
   return services ? `${session} · 保存的 ${services} 密钥没有给到 Agent` : session;
 }

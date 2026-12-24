@@ -124,5 +124,5 @@ def test_agent_list_text_says_so_and_tolerates_unknown_values() -> None:
     def rendered(value: str) -> str:
         return str(render_agent_list({"agents": [{"actor": "a2", "restoreStatus": value}]}))
 
-    assert "没有找到之前的会话，已新开" in rendered("new-session")
+    assert "没有可以接续的会话，已新开" in rendered("new-session")
     assert "已新开" not in rendered("some-later-value") and "some-later-value" in rendered("some-later-value")

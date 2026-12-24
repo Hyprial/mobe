@@ -493,7 +493,7 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
 - `mobe agent start claude|pi|codex --resume <session-id> --name ... --cwd ...` —— 恢复一个既有会话。
   不加 `--resume` 时，若同一 harness/name 已有 desired-state 行，会接续其已学 sessionRef（708）；
   接续时如果会话文件不在了（#2542，Claude、Codex、Pi、agy 相同），就新开会话：启动结果与 `agent list` 显示
-  「没有找到之前的会话，已新开」（`restoreStatus: new-session`，下次启动或后台重启后不再显示），日志
+  「没有可以接续的会话，已新开」（`restoreStatus: new-session`，下次启动或后台重启后不再显示），日志
   `member.terminal.new_conversation` 记下旧编号。Pi 的会话属于另一个目录时也算没有找到。会话目录读不了，或同一编号有
   两个文件时，不新开也不接续，启动失败并说明原因。agy 不报会话编号，只能比对它自己目录里的记录。
   显式 `--resume` 从不新开。

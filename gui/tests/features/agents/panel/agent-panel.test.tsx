@@ -286,7 +286,7 @@ describe('Agent panel on fake ports', () => {
   it('says when the earlier conversation was not resumed', async () => {
     mount({ list: async () => [row('online', { newSession: true })], cellGet: async () => cellResult() });
 
-    await screen.findByText('运行中 · 本机 · 没有接上之前的对话，已新开');
+    await screen.findByText('运行中 · 本机 · 没有可以接续的会话，已新开');
   });
 
   it('names the services whose stored keys were not given to the agent', async () => {

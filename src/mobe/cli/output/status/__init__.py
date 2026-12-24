@@ -91,7 +91,7 @@ def _list_label(row: Mapping[str, Any]) -> str:
 def _session_note(row: Mapping[str, Any]) -> dict[str, str]:
     notes = {}
     if row.get("restoreStatus") == "new-session":
-        notes["restoreStatus"] = "没有找到之前的会话，已新开"
+        notes["restoreStatus"] = "没有可以接续的会话，已新开"
     services = row.get("withheldServices")
     if services:
         notes["withheldServices"] = f"保存的 {'、'.join(services)} 密钥没有给到 Agent"

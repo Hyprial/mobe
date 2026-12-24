@@ -26,7 +26,7 @@ from typing import Any
 
 from mobe.kernel import DECLARED_HARNESSES, WORKER_HARNESS, StateDatabase
 
-NEW_CONVERSATION_NOTE = "The earlier conversation is not continued; a new one was opened."
+NEW_CONVERSATION_NOTE = "There was no conversation to continue, so a new one was opened."
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS replaced_sessions (
     harness TEXT NOT NULL, member TEXT NOT NULL, session_ref TEXT NOT NULL,
