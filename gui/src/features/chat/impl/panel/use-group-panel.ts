@@ -21,6 +21,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
 import { defaultMobeLook, type AvatarSubject } from '../../../../components/avatar';
 import { useNotifyUnavailable, type Notify } from '../../../../components/notifications';
+import { userAddress } from '../../../../lib/user-address';
 import type { GuiRoute, ObjectPanelSubject } from '../../../../state/routes';
 import { avatarKey, useAvatar, useAvatars, type AvatarKey, type ResolvedAvatar } from '../../../avatar';
 import type { GroupMember } from '../../../chat-channels';
@@ -176,7 +177,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     return map;
   }, [org.snapshot.orgAgentDirectory, candidates.agentRows]);
 
-  const selfActor = detail?.self ?? capabilities.chatSession?.actor;
+  const selfActor = detail?.self ?? userAddress(capabilities.chatSession?.actor);
 
   const panelMembers = useMemo<readonly PanelMember[]>(() => members.map((row) => {
     const resolveOwner = (rawOwner: string | null | undefined) => {

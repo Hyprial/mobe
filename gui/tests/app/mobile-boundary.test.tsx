@@ -3,8 +3,10 @@
  *
  * Decision record (2026-12-09, mobile regression guard CI):
  * - Reads MOBILE_WHITELIST and VERIFIED_WRITES directly from
- *   src/mobe/core/edge/api/request_catalog/mobile/admission.py so runtime
- *   checks stay bound to the daemon single source of truth.
+ *   src/mobe/core/edge/api/request_catalog/mobile/admission.py. Since #2429
+ *   (2026-12-24) that list is what an old computer sends, not a rule about the
+ *   phone: a phone shows what the served catalog has. The full catalog is
+ *   covered in `phone-parity/`.
  * - Mounts the real MobileShellRoot and App with a spy MobileShellBridge
  *   advertising only MOBILE_WHITELIST methods, traverses visible mobile pages,
  *   and proves:

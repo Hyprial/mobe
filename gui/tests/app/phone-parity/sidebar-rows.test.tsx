@@ -1,0 +1,103 @@
+/**
+ * Rows of `phone-parity.md` that live in the sidebar, on a phone whose computer serves the full method table
+ * (#2429, 2026-12-24). Each test names its row, finds the entry, uses it and checks the method that answers it.
+ */
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { GROUP, ORG, mountPhone, openConversation, openMenu, press, shownPage, sidebar } from './support';
+
+describe('phone sidebar with the full method table', () => {
+  it('row 2: shows the main Agent and opens its chat', async () => {
+    const phone = await mountPhone();
+    const card = await screen.findByRole('button', { name: /^和 mobe 对话/ });
+    await phone.expectCall('agent.list');
+    fireEvent.click(card);
+    await waitFor(() => expect(screen.getByRole('button', { name: /^和 mobe 对话/ })).toHaveAttribute('aria-current', 'true'));
+    expect(shownPage()).toBe('chat');
+    expect(screen.queryByText('主 Agent 读取失败')).toBeNull();
+  });
+
+  it('row 4: lists the organisation and the contacts in the account menu', async () => {
+    const phone = await mountPhone();
+    await waitFor(() => expect(sidebar().getByRole('button', { name: '当前组织，点击切换' })).toHaveTextContent('mobe dev'));
+    const menu = await openMenu('我的账号');
+    expect(document.querySelector('.app-account-menu__line')).toHaveTextContent('mobe dev');
+    fireEvent.click(menu.getByRole('menuitem', { name: '通讯录' }));
+    await waitFor(() => expect(shownPage()).toBe('contacts'));
+    await phone.expectCall('identity.users.list');
+  });
+
+  it('row 5: shows the current organisation and switches it', async () => {
+    const phone = await mountPhone();
+    const pill = await screen.findByRole('button', { name: '当前组织，点击切换' });
+    await waitFor(() => expect(pill).toHaveTextContent('mobe dev'));
+    await phone.expectCall('org.list');
+    fireEvent.click(pill);
+    const switcher = within(await screen.findByRole('group', { name: '切换组织' }));
+    fireEvent.click(switcher.getByRole('button', { name: 'mobe design' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '当前组织，点击切换' })).toHaveTextContent('mobe design'));
+  });
+
+  it('row 6: offers a new Agent, a new group and an invitation', async () => {
+    const phone = await mountPhone();
+    await waitFor(() => expect(sidebar().getByRole('button', { name: '当前组织，点击切换' })).toHaveTextContent('mobe dev'));
+    const menu = await openMenu('新建');
+    expect(menu.getByRole('menuitem', { name: '创建 Agent' })).toBeInTheDocument();
+    expect(menu.getByRole('menuitem', { name: '新建群聊' })).toBeInTheDocument();
+    fireEvent.click(menu.getByRole('menuitem', { name: /邀请成员.*mobe dev/ }));
+    await press('生成邀请链接');
+    await phone.expectCall('org.invite', { org: ORG });
+  });
+
+  it('row 7: reads the notifications without asking first', async () => {
+    const phone = await mountPhone();
+    fireEvent.click(await sidebar().findByRole('button', { name: /^通知/ }));
+    await waitFor(() => expect(document.querySelector('.notifications-list li')).not.toBeNull());
+    await phone.expectCall('notifications.list');
+    expect(screen.queryByRole('button', { name: '查看通知' })).toBeNull();
+  });
+
+  it('row 8: opens the feed with its items', async () => {
+    const phone = await mountPhone();
+    fireEvent.click(await sidebar().findByRole('button', { name: /^动态/ }));
+    await waitFor(() => expect(shownPage()).toBe('feed'));
+    await phone.expectCall('feed.blocks.list');
+    await waitFor(() => expect(screen.queryByRole('button', { name: '查看动态' })).toBeNull());
+  });
+
+  it('row 9: opens the services', async () => {
+    const phone = await mountPhone();
+    fireEvent.click(await sidebar().findByRole('button', { name: '服务' }));
+    expect(await screen.findByRole('tab', { name: '共享给我' })).toBeInTheDocument();
+    await phone.expectCall('network.exposures');
+  });
+
+  it('row 10: shows the group preview and unread count, and marks the group read', async () => {
+    const phone = await mountPhone({ cases: { 'conversations.unread.list': 'group' } });
+    await waitFor(() => expect(document.querySelector(`[data-conversation-id="${GROUP}"]`)).toHaveTextContent('tagged the release'));
+    expect(document.querySelector(`[data-conversation-id="${GROUP}"]`)).toHaveTextContent('1 条未读');
+    await openConversation(GROUP);
+    await phone.expectCall('conversations.read.mark', {
+      conversationId: GROUP, throughMessageId: 'e92ae14b-dccb-57c9-ae32-6ec373320caa',
+    });
+  });
+
+  it('row 11: reads the people directory that names the contacts', async () => {
+    const phone = await mountPhone();
+    await phone.expectCall('targets', { kind: 'user' });
+  });
+
+  it('row 13: finds every page from the search', async () => {
+    await mountPhone();
+    await screen.findByRole('button', { name: '当前组织，点击切换' });
+    fireEvent.click(await sidebar().findByRole('button', { name: '搜索' }));
+    const box = await screen.findByRole('searchbox', { name: '搜索对话' });
+    for (const name of ['通讯录', '组织', '动态', '创建 Agent']) {
+      fireEvent.change(box, { target: { value: name } });
+      const results = within(screen.getByRole('group', { name: '搜索对话' }));
+      expect(await results.findByRole('button', { name })).toBeInTheDocument();
+    }
+    fireEvent.click(within(screen.getByRole('group', { name: '搜索对话' })).getByRole('button', { name: '创建 Agent' }));
+    await waitFor(() => expect(shownPage()).toBe('agent-create'));
+  });
+});

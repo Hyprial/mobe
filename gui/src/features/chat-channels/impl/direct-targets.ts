@@ -8,7 +8,7 @@
  * person is 「联系人」 and an agent 「未知 Agent」, since no read proves that an agent was removed. Several unnamed
  * conversations of one kind add the last four characters of the address.
  */
-import { isCanonicalUserUri } from '../../../lib/user-address';
+import { isCanonicalUserUri, userAddress } from '../../../lib/user-address';
 import { historyBlockMetadata, type HistoryPage } from './message-read-api';
 import type { SessionTarget, ConversationMessage } from '../../../state/gui-view-model';
 import { agentTargetDisplayName } from '../../agent-chat';
@@ -70,10 +70,6 @@ export function directReadonlyReason(
     return listing.users.includes(peer) ? '这位联系人现在不能接收消息，只能查看。' : '这位联系人已不在目录中，只能查看。';
   }
   return listing.agents.includes(peer) ? '这个 Agent 现在不能接收消息，只能查看。' : '这个 Agent 已不在目录中，只能查看。';
-}
-
-function userAddress(identity?: string): string | undefined {
-  return identity?.startsWith('u.') ? `user:${identity}` : identity;
 }
 
 export async function readDirectTargets(read: ReadChatTargets, identity?: string) {

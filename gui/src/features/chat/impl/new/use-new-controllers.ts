@@ -24,6 +24,7 @@ import type { GuiCapabilities } from '../../../../app/capabilities';
 import { unavailableText, useNotifyUnavailable, type Notify } from '../../../../components/notifications';
 import type { SessionTarget } from '../../../../state/gui-view-model';
 import type { GuiRoute } from '../../../../state/routes';
+import { userAddress } from '../../../../lib/user-address';
 import { agentTargetDisplayName } from '../../../agent-chat';
 import { useAgentDirectory } from '../../../agents';
 import { useAvatars, type AvatarPorts } from '../../../avatar';
@@ -384,7 +385,7 @@ export function useGroupCandidates(capabilities: GuiCapabilities, reportUnavaila
   const agentDirectory = useAgentDirectory(enabled ? capabilities.agents : undefined);
   const roster = useConversationPeople(enabled ? people : undefined);
   const org = useOrgDomain();
-  const self = capabilities.chatSession?.actor;
+  const self = userAddress(capabilities.chatSession?.actor);
   const hasAgentsList = enabled && capabilities.agents?.list !== undefined;
   const ownerDisplayNames = useMemo(() => {
     const map = new Map<string, string>();

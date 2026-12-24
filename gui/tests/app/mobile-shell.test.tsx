@@ -2,7 +2,7 @@
  * Unit tests for `MobileShellRoot`, `createMobileCapabilities`, and `getMobileShellBridge`.
  *
  * Verifies the unpaired pairing journey, connected `<App />` mounting with
- * read-only `ownerScope` capabilities, host switching retiring the prior
+ * the account of the handshake, host switching retiring the prior
  * `ManagedBackendConnection`, major protocol version mismatch upgrade hints,
  * non-blocking write revision skew banner, and revocation cleanup.
  */
@@ -186,9 +186,7 @@ describe('mobile-shell composition root', () => {
   it.each([['alice', 'alice'], [undefined, '我'], ['  ', '我']])('names the account from ownerName %j as %s, never by its id', async (ownerName, shown) => {
     const owner = 'u.00000000-0000-4000-8000-000000000001';
     const caps = createMobileCapabilities({ ownerScope: owner, ...(ownerName === undefined ? {} : { ownerName }) });
-    expect(await caps.account.getAccountState?.()).toEqual({
-      account: { status: 'authenticated', owner, username: shown }, device: { status: 'ready' },
-    });
+    expect(caps).toEqual({ pairedAccount: { owner, name: ownerName }, hostLink: undefined });
     const hosts = [{ targetHost: 'h.aaaaaaaaaaaaaaaaaaaaaaaaaa', label: 'PC', port: 7448, active: true, paired: true }];
     const { bridge } = makeBridge({ status: 'connected', targetHost: hosts[0].targetHost, hosts,
       descriptor: { ...makeDescriptor('1:1', owner), ...(ownerName === undefined ? {} : { ownerName }) } });

@@ -6,8 +6,7 @@
  *   `npm --prefix gui ci`, matching check_gui_mock_source.selftest.mjs because
  *   TypeScript AST checks require gui/node_modules/typescript which the main
  *   Python pytest shards in gate.yml do not install.
- * - Verifies the real repository passes Layer 3 and reads MOBILE_WHITELIST and
- *   VERIFIED_WRITES directly from admission.py as single source of truth.
+ * - Verifies the real repository passes Layer 3.
  * - Copies the minimal real files into an isolated temporary workspace for each
  *   negative control and proves every intentional Layer 3 regression turns the
  *   gate red with the exact expected violation kind.
@@ -20,14 +19,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { parseAdmissionWhitelist } from './check_mobile_gui_boundary.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRIPT = join(REPO_ROOT, 'scripts', 'ci', 'check_mobile_gui_boundary.mjs');
-const ADMISSION_REL = 'src/mobe/core/edge/api/request_catalog/mobile/admission.py';
 
 const FIXTURE_FILES = [
-  ADMISSION_REL,
   'scripts/ci/mobile-gui-boundary-baseline.json',
   'clients/native/src-tauri/tauri.android.conf.json',
   'clients/native/src-tauri/tauri.ios.conf.json',
@@ -84,51 +80,21 @@ function withFixture(fn) {
   }
 }
 
-test('real repository passes Layer 3 and reads MOBILE_WHITELIST from admission.py', () => {
-  const admissionSource = readFileSync(join(REPO_ROOT, ADMISSION_REL), 'utf8');
-  const expected = parseAdmissionWhitelist(admissionSource);
+test('real repository passes Layer 3', () => {
   const { code, payload } = runGuard(REPO_ROOT);
   assert.equal(code, 0, JSON.stringify(payload));
   assert.equal(payload.status, 'PASS');
   assert.deepEqual(payload.violations, []);
   assert.equal(payload.catalogBoundedClient, true);
-  assert.deepEqual(payload.whitelist, [...expected.methods].sort());
-  assert.deepEqual(payload.verifiedWrites, [...expected.verifiedWrites].sort());
-  assert.ok(payload.mobileGuiMethods.includes('conversations.get'));
-  assert.deepEqual(payload.verifiedWrites, ['conversations.post', 'message.send']);
-  for (const method of payload.mobileGuiMethods) {
-    assert.ok(expected.methods.has(method), `mobile GUI method ${method} outside MOBILE_WHITELIST`);
-  }
 });
 
 const NEGATIVE_CASES = [
-  {
-    id: 'group-management-in-whitelist',
-    relPath: ADMISSION_REL,
-    target: '"daemon.status",',
-    replacement: '"daemon.status",\n    "conversations.members.add",',
-    expectedKind: 'unaudited-method-in-mobile-whitelist',
-  },
   {
     id: 'host-link-not-the-shell-store',
     relPath: 'gui/src/app/backend/mobile-shell.tsx',
     target: '    hostLink,\n  });',
     replacement: '    hostLink: hostLink ?? (globalThis as never),\n  });',
     expectedKind: 'mobile-projection-expanded',
-  },
-  {
-    id: 'pc-method-in-whitelist',
-    relPath: ADMISSION_REL,
-    target: '"daemon.status",',
-    replacement: '"daemon.status",\n    "agent.start",',
-    expectedKind: 'forbidden-pc-method-in-mobile-whitelist',
-  },
-  {
-    id: 'tui-attach-in-whitelist',
-    relPath: ADMISSION_REL,
-    target: '"daemon.status",',
-    replacement: '"daemon.status",\n    "agent.tui.attach",',
-    expectedKind: 'forbidden-pc-method-in-mobile-whitelist',
   },
   {
     id: 'tauri-global-enabled',
@@ -147,8 +113,8 @@ const NEGATIVE_CASES = [
   {
     id: 'mobile-wizard-enabled',
     relPath: 'gui/src/app/backend/mobile-shell.tsx',
-    target: '      getAccountState: async () => snapshot,\n    }),',
-    replacement: '      getAccountState: async () => snapshot,\n    }),\n    firstRunWizardEnabled: true as const,',
+    target: '    hostLink,\n  });',
+    replacement: '    hostLink,\n    firstRunWizardEnabled: true as const,\n  });',
     expectedKind: 'mobile-wizard-not-disabled',
   },
   {
@@ -159,11 +125,11 @@ const NEGATIVE_CASES = [
     expectedKind: 'missing-hidden-page-guard',
   },
   {
-    id: 'mobile-account-port-expanded',
+    id: 'mobile-projection-replaces-the-account',
     relPath: 'gui/src/app/backend/mobile-shell.tsx',
-    target: '      getAccountState: async () => snapshot,',
-    replacement: '      getAccountState: async () => snapshot,\n      logout: async () => undefined,',
-    expectedKind: 'mobile-first-run-expanded',
+    target: '    hostLink,\n  });',
+    replacement: '    hostLink,\n    account: Object.freeze({}),\n  });',
+    expectedKind: 'mobile-projection-expanded',
   },
   {
     id: 'mobile-account-override-order',
@@ -173,17 +139,17 @@ const NEGATIVE_CASES = [
     expectedKind: 'mobile-override-not-applied',
   },
   {
-    id: 'mobile-account-override-key',
+    id: 'mobile-account-named-by-its-id',
     relPath: 'gui/src/app/backend/mobile-shell.tsx',
-    target: '    account: Object.freeze({\n      getAccountState:',
-    replacement: '    firstRun: Object.freeze({\n      getAccountState:',
-    expectedKind: 'mobile-first-run-invalid',
+    target: 'name: descriptor.ownerName }',
+    replacement: 'name: descriptor.ownerScope }',
+    expectedKind: 'mobile-paired-account-invalid',
   },
   {
     id: 'mobile-direct-fetch',
     relPath: 'gui/src/app/backend/mobile-shell.tsx',
-    target: 'const snapshot = Object.freeze({',
-    replacement: "void fetch('/daemon/status');\n  const snapshot = Object.freeze({",
+    target: '  return Object.freeze({\n    pairedAccount:',
+    replacement: "  void fetch('/daemon/status');\n  return Object.freeze({\n    pairedAccount:",
     expectedKind: 'mobile-shell-network-primitive',
   },
   {
@@ -233,26 +199,38 @@ const NEGATIVE_CASES = [
     capability: 'client',
   },
   {
-    id: 'mobile-restart-transition-reachable',
+    id: 'restart-transition-without-method-guard',
     relPath: 'gui/src/app/capabilities.tsx',
     target: "connection.beginTransition && served('daemon.restart')",
     replacement: 'connection.beginTransition',
-    expectedKind: 'mobile-reachable-pc-capability',
+    expectedKind: 'capability-without-method-guard',
     capability: 'beginTransition',
   },
   {
-    id: 'stale-baseline-when-fixed',
+    id: 'adapter-bindings-without-method-guard',
     relPath: 'gui/src/app/capabilities.tsx',
-    target: '    agentAdapterBindings: createAgentAdapterBindingsFromClient(client, methodAccess),',
-    replacement: "    ...(served('adapter.list') ? { agentAdapterBindings: createAgentAdapterBindingsFromClient(client, methodAccess) } : {}),",
-    expectedKind: 'stale-baseline-entry',
+    target: "    ...(served('adapter.list') ? { agentAdapterBindings: createAgentAdapterBindingsFromClient(client, methodAccess) } : {}),",
+    replacement: '    agentAdapterBindings: createAgentAdapterBindingsFromClient(client, methodAccess),',
+    expectedKind: 'unconditional-capability-on-mobile',
+    capability: 'agentAdapterBindings',
   },
   {
-    id: 'mobile-page-reads-gap03-binding',
-    relPath: 'gui/src/app/routes/conversations.tsx',
-    target: 'export const conversationsModule',
-    replacement: 'function _leak(capabilities: GuiCapabilities) { return capabilities.agentAdapterBindings; }\nexport const conversationsModule',
-    expectedKind: 'mobile-component-reads-pc-capability',
+    id: 'phone-account-ignores-the-catalog',
+    relPath: 'gui/src/app/capabilities.tsx',
+    target: "pairedAccount, served('onboarding.status'))",
+    replacement: 'pairedAccount, true)',
+    expectedKind: 'unconditional-capability-on-mobile',
+    capability: 'account',
+  },
+  {
+    id: 'stale-baseline-when-fixed',
+    relPath: 'scripts/ci/mobile-gui-boundary-baseline.json',
+    target: '"unconditionalPcCapabilities": []',
+    replacement: `"unconditionalPcCapabilities": [${JSON.stringify({
+      capability: 'agentAdapterBindings', file: 'gui/src/app/capabilities.tsx', gapId: 'GAP-03',
+      group: 'agent-adapter-bindings', pcMethodsOrPaths: ['adapter.list'], reason: 'already gated',
+    })}]`,
+    expectedKind: 'stale-baseline-entry',
   },
   {
     id: 'mobile-page-direct-client-call',
@@ -346,17 +324,8 @@ const REVIEW_CASES = [
     'capabilities: undefined,', 'mobile-override-not-applied'),
   mutation('review-M2-provider-value', 'gui/src/App.tsx', '<GuiCapabilitiesProvider value={effectiveCapabilities}',
     '<GuiCapabilitiesProvider value={connectedCapabilities}', 'mobile-override-not-applied'),
-  mutation('review-M2-opaque-projection-return', MOBILE, '  const snapshot = Object.freeze({',
-    '  if (ownerScope) return someProjection;\n  const snapshot = Object.freeze({', 'mobile-first-run-invalid'),
-  mutation('mobile-account-write', MOBILE, '      getAccountState: async () => snapshot,',
-    '      getAccountState: async () => snapshot,\n      login: async () => undefined,', 'mobile-first-run-expanded'),
-  ...[
-    ['id-fallback', "descriptor.ownerName?.trim() || '我'", 'descriptor.ownerName?.trim() || descriptor.ownerScope'],
-    ['id-as-name', "descriptor.ownerName?.trim() || '我'", 'descriptor.ownerScope'],
-    ['other-source', 'descriptor.ownerName?.trim()', 'descriptor.daemonVersion?.trim()'],
-    ['retired-snapshot', ", username: descriptor.ownerName?.trim() || '我'", ''],
-    ['with-email', "descriptor.ownerName?.trim() || '我'", "descriptor.ownerName?.trim() || '我', email: 'a@example.test'"],
-  ].map(([id, target, replacement]) => mutation(`mobile-account-name-${id}`, MOBILE, target, replacement, 'mobile-first-run-invalid')),
+  mutation('review-M2-opaque-projection-return', MOBILE, '  return Object.freeze({\n    pairedAccount:',
+    '  if (descriptor.ownerScope) return someProjection;\n  return Object.freeze({\n    pairedAccount:', 'mobile-paired-account-invalid'),
   ...[
     ['forged', 'createMobileCapabilities({ ...descriptor, ownerName: descriptor.ownerScope }, hostLink)'],
     ['retired', 'createMobileCapabilities(descriptor.ownerScope, hostLink)'],
@@ -389,7 +358,7 @@ const REVIEW_CASES = [
     'checkDaemonStatus(await client.daemon.status({}, { signal })).map(() => unknownHelper(client))', DEVICE_METHOD),
   mutation('review-minor-bridge-method-argument', MOBILE,
     'bridge.invoke<TResult>(\n          targetHost,\n          descriptor.generation,\n          method,',
-    "bridge.invoke<TResult>(\n          targetHost,\n          descriptor.generation,\n          'message.query',", 'mobile-shell-non-whitelisted-invoke'),
+    "bridge.invoke<TResult>(\n          targetHost,\n          descriptor.generation,\n          'message.query',", 'mobile-shell-literal-method'),
 ];
 
 test('review-M5 wizard decision stays in the file header', () => {
