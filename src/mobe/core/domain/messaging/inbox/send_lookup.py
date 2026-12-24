@@ -10,7 +10,7 @@ content than the send it already names, and which conversation holds that send:
   That id is a pure function of the two addresses, and every build whose
   message ids match today's derived it the same way, so a copy stored anywhere
   else was sent to a named conversation and is a conflict.  The default is
-  taken from the stored ends: a sender address that changed since the first
+  taken from the stored ends, by the caller's ``default_conversation``: a sender address that changed since the first
   attempt is not other content.
 - Only a proven difference is a conflict.  Known limits, where the first
   result is still answered:
@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Callable
 from dataclasses import replace
 
 from mobe.core.domain.messaging.delivery import INVALID_TEXT_DIGEST, digest_text, text_sha256
@@ -60,6 +61,7 @@ def compare_send(
     text: str,
     summary: str,
     conversation_id: str | None,
+    default_conversation: Callable[[str, str], str],
     reply_to: str | None,
     topic: object,
     block: dict[str, object],
@@ -69,17 +71,13 @@ def compare_send(
     The conversation is None when no sender copy is left.
     """
 
-    from mobe.core.domain.messaging.conversations.ids import default_conversation_id, endpoint_key
-
     row = connection.execute(
         "SELECT * FROM sender_copies WHERE message_id = ?", (message_id,)
     ).fetchone()
     if row is None:
         return False, None
     stored_in = str(row["conversation_id"])
-    meant = conversation_id or default_conversation_id(
-        endpoint_key(row["sender"]), endpoint_key(row["recipient"])
-    )
+    meant = conversation_id or default_conversation(row["sender"], row["recipient"])
     differs = stored_in != meant or _body_differs(
         row, text=text, reply_to=reply_to, topic=topic, block=block
     ) or _summary_differs(connection, row, summary)

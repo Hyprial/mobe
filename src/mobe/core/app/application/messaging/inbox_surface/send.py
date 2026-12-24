@@ -371,12 +371,17 @@ class _MessageSendMixin(_SendReceiptsMixin):
             str(params["conversationId"]) if params.get("conversationId") else None
         )
         operation_id = str(operation_key or uuid4())
+
+        def default_conversation(sender: str, recipient: str) -> str:
+            return default_conversation_id(endpoint_key(sender), endpoint_key(recipient))
+
         legacy_message_ids = tuple(
             str(uuid5(NAMESPACE_URL, f"mobe:send:{operation_id}:{target}:{index}"))
             for index, target in enumerate(requested_targets)
         )
         content = {
             "text": text, "summary": summary, "conversation_id": explicit_conversation,
+            "default_conversation": default_conversation,
             "reply_to": reply_to, "topic": params.get("topic"), "block": block,
         }
         replays: list[JsonObject | None] = []
@@ -393,7 +398,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
         conversations = tuple(
             (replay or {}).get("conversationId")
             or explicit_conversation
-            or default_conversation_id(endpoint_key(source), endpoint_key(target))
+            or default_conversation(source, target)
             for target, replay in zip(requested_targets, replays, strict=True)
         )
         gate_conversation = explicit_conversation or f"operation:{operation_id}"
