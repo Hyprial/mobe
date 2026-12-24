@@ -137,9 +137,8 @@ def make(rig, tmp_path, monkeypatch):
     submit = app._lifecycle_manager.submit
 
     def carry_out(operation):
-        """The stand-in knows create and stop.  Taking up a saved conversation starts the program the same way."""
+        """The stand-in knows create and stop.  A resume, also the first start of a named member, starts the program the same way."""
         if operation.kind is LifecycleKind.RESUME:
-            assert operation.target.harness.to_payload().get("sessionRef")
             operation = replace(operation, kind=LifecycleKind.CREATE)
         return submit(operation)
 
