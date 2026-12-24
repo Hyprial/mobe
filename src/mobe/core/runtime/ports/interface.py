@@ -111,7 +111,9 @@ from .inbox_watch import (
     Wait,
     backoff_ms,
 )
-from .model_projection import adopted_directory, binding_directory, execution_directory, takeover_pending, write_settings
+from .model_projection import (
+    adopted_directory, binding_directory, execution_directory, older_directory, takeover_pending, write_settings,
+)
 from .member_terminal import MemberTerminalKey, ObservedTerminal, TerminalEvidence
 from .observation import (
     AgentDirectoryNotice,
@@ -539,6 +541,7 @@ __all__ = [
     "adopted_directory",
     "binding_directory",
     "execution_directory",
+    "older_directory",
     "takeover_pending",
     "write_settings",
     "ModelProviderError",

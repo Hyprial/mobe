@@ -7,7 +7,8 @@ is corrected rather than the database deleted, because Codex keeps more there th
 paths, and rather than a link left at the old place, because an older mobe refuses
 to start with such a link.
 
-This runs before every start while no program uses the folder. A path is corrected
+This runs before every start in the new folder, while no program uses it. A start
+in the old folder skips it: another program may still be running there. A path is corrected
 only when it lies outside this home and the same file exists inside it, so a start
 that was interrupted after the rename is repaired by the next one. A database
 without the expected table is left alone, and one that is damaged or locked is

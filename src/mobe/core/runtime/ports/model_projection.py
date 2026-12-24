@@ -11,9 +11,10 @@ Older versions kept the data under ``model-launch``, in a folder named after the
 member, harness, model and binding. ``binding_directory`` only looks: it answers
 that old folder until it has been moved. The move is one atomic rename, made by
 ``execution_directory`` when a program is about to start, so after the checks that
-no earlier program of the member runs. If that is not certain the launch says so
-(``keep_folder``) and the program starts in the old folder, as older versions did.
-An empty new folder holds nothing and does not count. A resumable launch has been admitted against
+no earlier program of the member runs. The launch can ask for the old folder instead
+(``keep_folder``): when that is not certain, or when both folders have content and
+the conversation to resume lies in the old one (``older_directory``). An empty new
+folder holds nothing and does not count. A resumable launch has been admitted against
 its saved row before that, with the same member, harness, model and binding, so its
 own fields name the saved row's folder. A program that is already running is adopted
 through ``adopted_directory`` in the folder recorded when it started. Without a
@@ -33,9 +34,9 @@ from mobe.kernel import secure_private_directory, write_private_file_atomic
 def execution_directory(spec, launch) -> Path:
     """The folder for a program about to start, moved from the old place if needed."""
     current, old = _directories(spec, _agent_home(spec, launch))
+    if launch.model_execution.keep_folder:
+        return secure_private_directory(old)
     if _waits_for_move(current, old):
-        if launch.model_execution.keep_folder:
-            return secure_private_directory(old)
         try:
             secure_private_directory(current.parent, create=True)
             if current.exists():
@@ -61,6 +62,12 @@ def binding_directory(spec, agent_home) -> Path:
     """The folder that holds the member's data now; creates and moves nothing."""
     current, old = _directories(spec, agent_home)
     return old if _waits_for_move(current, old) else current
+
+
+def older_directory(spec, agent_home) -> Path | None:
+    """The old folder, if it was left behind because the new one already had content."""
+    current, old = _directories(spec, agent_home)
+    return old if old.is_dir() and not _waits_for_move(current, old) else None
 
 
 def takeover_pending(spec, agent_home) -> bool:

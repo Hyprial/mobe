@@ -10,7 +10,8 @@ from .saved_paths import correct_saved_paths
 
 def gateway_home(spec, launch):
     root = execution_directory(spec, launch)
-    correct_saved_paths(root)
+    if not launch.model_execution.keep_folder:
+        correct_saved_paths(root)
     model = launch.model_execution.model_id
     endpoint = launch.model_execution.gateway_url
     catalog = write_settings(root, 'models.json', {'models': [{

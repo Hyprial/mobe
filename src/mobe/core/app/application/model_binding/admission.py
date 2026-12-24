@@ -144,6 +144,54 @@ def saved_session_model(rows, spec):
     return matches[0].model
 
 
+def saved_session_folder(spec, session_ref, agent_home):
+    """The folder that holds the conversation: the one in use, or else the one an older version left behind."""
+    from mobe.core.runtime.ports.interface import binding_directory, older_directory
+
+    root, older = binding_directory(spec, agent_home), older_directory(spec, agent_home)
+    try:
+        _require_session(spec, session_ref, root)
+    except DaemonRequestError:
+        if older is None:
+            raise
+        try:
+            _require_session(spec, session_ref, older)
+        except DaemonRequestError:
+            older = None
+        if older is None:
+            raise
+        return older
+    return root
+
+
+def _require_session(spec, session_ref, root):
+    from mobe.core.app.lifecycle.primitives import require_resumable_session
+
+    if not root.is_dir():
+        raise DaemonRequestError(codes.RESUME_SESSION_NOT_FOUND, 'Private model session is missing.')
+    if spec.harness in {'claude', 'codex', 'pi'}:
+        require_resumable_session(
+            harness=spec.harness, name=spec.name, headless=spec.headless,
+            cwd=spec.cwd or '', session_ref=session_ref, home=root,
+            config_home=root / 'claude' if spec.harness == 'claude' else root,
+        )
+
+
+def must_keep_folder(app, spec, agent_home):
+    """Whether this launch has to run in the folder an older version used."""
+    from mobe.core.runtime.ports.interface import older_directory
+
+    if earlier_worker_may_run(app, spec, agent_home):
+        return True
+    older = older_directory(spec, agent_home) if spec.session_ref else None
+    if older is None:
+        return False
+    try:
+        return saved_session_folder(spec, spec.session_ref, agent_home) == older
+    except DaemonRequestError:
+        return False
+
+
 def earlier_worker_may_run(app, spec, agent_home):
     """Whether a worker an earlier daemon left may still use the folder this headless start would move."""
     from mobe.core.runtime.ports.interface import takeover_pending
