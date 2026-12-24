@@ -73,9 +73,11 @@ function setup() {
     const chat = useChatController({ capabilities, route, navigate, openPanel: vi.fn() });
     return <ChatView {...chat} />;
   }
-  render(<Page />);
+  const view = render(<Page />);
   return {
     state, history, navigate,
+    leavePage: () => act(async () => { view.rerender(<p>通讯录</p>); }),
+    returnToPage: () => act(async () => { view.rerender(<Page />); }),
     show: (conversationId?: string) => act(async () => { show({ conversationId }); }),
     historyNotice: () => act(async () => { notifyHistory('reset'); }),
     listNotice: () => act(async () => { for (const notify of listWatchers) notify(); }),
@@ -151,6 +153,28 @@ describe('the open group after the reader was removed', () => {
     await chat.show(GROUP_ID);
     expect(await screen.findByText(REMOVED)).toBeVisible();
     expect(screen.getByRole('heading', { name: 'release', level: 1 })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['the removal', removed(), REMOVED],
+    ['the read failure', domain('CONVERSATION_NOT_FOUND', { conversationId: GROUP_ID }), FAILED],
+  ])('shows %s again after leaving the chat page and coming back', async (_name, error, text) => {
+    const chat = setup();
+    expect(await screen.findByText('shared draft')).toBeVisible();
+    chat.state.listed = false;
+    chat.state.fail = error;
+    await chat.listNotice();
+    expect(await screen.findByText(text)).toBeVisible();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 200)); });
+    await chat.leavePage();
+    expect(screen.queryByText(text)).toBeNull();
+    await chat.returnToPage();
+    expect(await screen.findByText(text)).toBeVisible();
+    expect(composer()).toBeNull();
+    chat.state.listed = true;
+    chat.state.fail = null;
+    await chat.listNotice();
+    expect(await screen.findByText('shared draft')).toBeVisible();
   });
 
   it('keeps the notice and tries again when the first read after being added back fails for now', async () => {

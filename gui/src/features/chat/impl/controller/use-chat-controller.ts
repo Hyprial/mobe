@@ -30,8 +30,9 @@
  * - (#2132, 2026-12-24) An open group that leaves the list stays open until its history answers: leaving the list is
  *   not proof of a removal, and closing it would drop the subscription that brings the answer. While its access is
  *   lost it is read again on a group list notice and when the page is shown, not on a timer. Leaving the list or
- *   coming back to it also reads the history once. A group opened on this page stays reachable by its route after it
- *   left the list, so going back to it shows the same answer.
+ *   coming back to it also reads the history once. Once the list was read, a route that names a group outside it
+ *   still opens that group, so going back to it, also from another page, shows what its history answers instead of
+ *   loading for good. Its title is known only while the page that last saw it listed is open.
  */
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
@@ -263,11 +264,13 @@ function useChatProjection({
     attempted.current = target;
     if (!state.targets.some(row => row.id === target)) void controller.refreshTargets();
   }, [controller, target, draftId, state.status, state.targetRefresh, state.targets]);
-  const openedGroupId = route.conversationId && groupState.entries[route.conversationId] ? route.conversationId : null;
+  const listRead = state.status === 'ready' && !state.groupsUnknown;
+  const routedGroupId = route.conversationId && (groupState.entries[route.conversationId]
+    || (groupController && listRead && route.conversationId.startsWith('g.'))) ? route.conversationId : null;
   const groupIds = useMemo(() => {
     const listed = state.groups.map(group => group.conversationId);
-    return openedGroupId && !listed.includes(openedGroupId) ? [...listed, openedGroupId] : listed;
-  }, [state.groups, openedGroupId]);
+    return routedGroupId && !listed.includes(routedGroupId) ? [...listed, routedGroupId] : listed;
+  }, [state.groups, routedGroupId]);
   const targetIds = useMemo(() => verified.row ? [verified.row.uri] : state.targets
     .filter(row => !member || (row.kind === 'human' && (!route.orgId || row.orgs?.includes(route.orgId))))
     .map(row => row.id), [state.targets, member, route.orgId, verified.row]);
@@ -367,7 +370,7 @@ function useChatProjection({
     ? new Map([...peopleNames, [directSelected, verifiedName]]) : peopleNames, [peopleNames, directSelected, verifiedName]);
   const seed: SubjectSeed | null = groupSelected
     ? {
-      subject: { kind: 'group', id: groupSelected, title: groupHead?.title ?? groupSelected,
+      subject: { kind: 'group', id: groupSelected, title: groupHead?.title ?? '群聊',
         panel: { kind: 'group', conversationId: groupSelected } },
       key: avatarKey({ kind: 'group', conversationId: groupSelected }),
       avatarKind: 'group',
