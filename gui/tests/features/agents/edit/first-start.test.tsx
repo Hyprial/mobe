@@ -198,7 +198,7 @@ describe('主 Agent 首次保存并启动', () => {
     expect(start).not.toHaveBeenCalled();
     await launch();
     expect(configureMember).toHaveBeenCalledTimes(1);
-    expect(start).toHaveBeenCalledExactlyOnceWith(agentId, { harness: 'codex' });
+    expect(start).toHaveBeenCalledExactlyOnceWith(agentId, { harness: 'codex', agentName: 'desk' });
     expect(shell.navigate).toHaveBeenCalledExactlyOnceWith({ page: 'chat', targetUri: uri });
     expect(shell.toast).toHaveBeenCalledWith(expect.stringContaining('在线'));
   });

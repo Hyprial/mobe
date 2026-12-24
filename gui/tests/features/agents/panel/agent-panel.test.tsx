@@ -379,7 +379,7 @@ describe('Agent panel on fake ports', () => {
     mount({ list: async () => [row('offline')], runtime, cellGet: async () => cell, readMember });
     fireEvent.click(await screen.findByRole('switch', { name: '启用' }));
     await waitFor(() => expect(runtime).toHaveBeenCalledTimes(1));
-    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'review', harness: 'codex' });
+    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'review', harness: 'codex', agentName: 'worker' });
   });
 
   it.each([
@@ -458,7 +458,7 @@ describe('Agent panel on fake ports', () => {
     await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '启用' })); });
 
     await waitFor(() => expect(screen.getByRole('switch', { name: '启用' }).getAttribute('aria-checked')).toBe('true'));
-    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'lead', harness: 'claude' });
+    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'lead', harness: 'claude', agentName: 'worker' });
     expect(shell.toast).toHaveBeenCalledWith('启动已受理，运行中。');
     expect(screen.getByText('运行中 · 本机')).toBeTruthy();
   });
