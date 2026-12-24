@@ -256,6 +256,16 @@ def test_wait_maps_time_limits_and_states(windows: _Windows, api: Any) -> None:
         api.wait_overlapped(operation, 0.0)
 
 
+@pytest.mark.parametrize(
+    ("seconds", "milliseconds"), [(0.0, 0), (0.0004, 1), (0.0015, 2), (5.0, 5000)]
+)
+def test_a_wait_is_never_shorter_than_asked(
+    windows: _Windows, api: Any, seconds: float, milliseconds: int
+) -> None:
+    api.wait_overlapped(api.create_overlapped(), seconds)
+    assert [call[1] for call in windows.named("WaitForSingleObject")] == [milliseconds]
+
+
 def test_result_is_read_without_waiting_and_with_a_limit(windows: _Windows, api: Any) -> None:
     operation = api.create_overlapped()
     windows.failures["GetOverlappedResult"] = [996, 996]

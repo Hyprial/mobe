@@ -44,6 +44,7 @@ class FakeOperation:
         self.cancelled = False
         self.kind = ""
         self.data = b""
+        self.buffer: bytes | bytearray | None = None
         self.error: int | None = None
 
 
@@ -154,6 +155,7 @@ class FakeWin32ForeignPipeApi:
         buffer = bytearray(size)
         with self._lock:
             operation.kind = "read"
+            operation.buffer = buffer
             operation.pending = True
             self.active_ops.setdefault(handle, []).append(operation)
             if not self.block_reads:
@@ -176,6 +178,7 @@ class FakeWin32ForeignPipeApi:
             raise Win32CallError(self.write_error, "immediate write error")
         with self._lock:
             operation.kind = "write"
+            operation.buffer = data
             operation.pending = True
             self.active_ops.setdefault(handle, []).append(operation)
             self.write_started.set()
