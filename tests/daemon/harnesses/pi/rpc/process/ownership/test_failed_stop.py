@@ -23,7 +23,6 @@ from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.edge.adapters.harness.agy.acp_client import AgyAcpClient
 from mobe.core.edge.adapters.harness.agy.process import AgyAcpProcess
 from mobe.core.edge.adapters.harness.pi.rpc_process import PiRpcProcess
-from mobe.core.runtime.harness.streaming.protocol import ended_after_loop
 from mobe.kernel import HarnessLaunchSpec
 from tests.daemon.harnesses.agy.conftest import FAKE_ACP, agy_spec
 
@@ -144,6 +143,8 @@ def _raise(*_args):
     SimpleNamespace(get_extra_info=lambda _name: SimpleNamespace(poll=_raise)),
 ], ids=["no-transport", "info-fails", "no-child", "poll-fails"])
 def test_an_exit_that_cannot_be_asked_for_is_not_confirmed(transport) -> None:
+    from mobe.core.runtime.harness.streaming.protocol import ended_after_loop
+
     loop = SimpleNamespace(is_closed=lambda: True)
     assert ended_after_loop(SimpleNamespace(_loop=loop, _transport=transport)) is False
 
