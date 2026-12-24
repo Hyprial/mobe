@@ -317,6 +317,39 @@ func TestNoKeyOfTheEarlierManagingDeviceAfterARelease(t *testing.T) {
 	}
 }
 
+func TestLastPageIsNotSentAfterARelease(t *testing.T) {
+	for moment := range 3 {
+		x, self, peer := open(t), member("self"), member("peer")
+		begin(t, x, sign(self, signedroster.StateActive, 1, 1), sign(peer, signedroster.StateActive, 1, 1))
+		near, far := net.Pipe()
+		s := &session{org: "root", conn: near}
+		x.store.enter(s)
+		s.peer = proven{peer.Device, 1, peer.MasterPublic, peer.ServerPublic, key.NewNode().Public().String()}
+		if err := x.apply("root", nil, func(l *list) error { l.proven[peer.Device] = s.peer; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		released := false
+		x.host = &pinned{org: Org{ID: "root", Self: self, Members: []Member{peer}}, before: func(question int) {
+			if question == moment {
+				released = true
+				if err := x.Release("root"); err != nil {
+					t.Error(err)
+				}
+			}
+		}}
+		sent := make(chan int, 1)
+		go func() {
+			data, _ := io.ReadAll(far)
+			sent <- len(data)
+		}()
+		err := x.serve(newLink(near, "q", nil), s, request{V: Version, Op: "roster-pull", RequestID: "q", Params: []byte(`{"after":""}`)})
+		near.Close()
+		if size := <-sent; released != (moment > 0) || (err != nil) != released || (size == 0) != released {
+			t.Errorf("released at %d (%v): %d bytes sent, %v", moment, released, size, err)
+		}
+	}
+}
+
 func (x *Exchange) submitted(t *testing.T, p PutParams) error {
 	t.Helper()
 	p.TailnetID, p.Rows = "root", append([]Row{}, p.Rows...)
@@ -609,7 +642,7 @@ func TestFirstFrameCounts(t *testing.T) {
 		l.frames = 0
 	}
 	<-done
-	if pages != 254 || host.asked != pages+2 {
+	if pages != 254 || host.asked != 2*pages+2 {
 		t.Errorf("%d pages, asked %d times: the request after the last page was still read", pages, host.asked)
 	}
 }
