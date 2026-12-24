@@ -103,7 +103,7 @@ class ModelMovePart:
             made = {item["member"]: self._bind(cell, addresses.get(item["member"], item["member"]), item) for item in body["models"]}
             rows = [{"row": self._corrected(cell, addresses, item, made).to_json()} for item in body["rows"]]
         except (ValueError, KeyError, TypeError, DesiredStateError, DaemonRequestError) as error:
-            raise MoveError(f"The members cannot be set up here: {error!r}") from error
+            raise MoveError(f"The members cannot be set up here: {error}") from error
         write_private_file_atomic(place, json.dumps({"rows": rows}).encode())
 
     def undo(self, cell: MovingCell) -> None:
