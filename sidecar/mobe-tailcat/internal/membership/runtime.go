@@ -8,6 +8,7 @@
 // messages until the next tick. The read and the wait share one time limit.
 // A roster fetch without an answer is tried again after 2, 4 and 8 seconds, then at the
 // next tick. Until those tries are used up, a roster within its lease stays in use.
+// A failed regular fetch counts as a try; a refusal the authority sent ends the tries.
 package membership
 
 import (
@@ -509,9 +510,10 @@ func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request,
 	}
 	return result.Data, nil
 }
-func (m *Manager) noteFailure(id, code string) {
+func (m *Manager) noteFailure(id string, err error) {
+	code := Code(err)
 	m.mu.Lock()
-	m.retryRosterLocked(id, code)
+	m.retryRosterLocked(id, err)
 	m.codes[id] = code
 	// A definitive revocation or invalid snapshot cannot keep stale admission.
 	if code == "MEMBERSHIP_STORE_INVALID" || code == "MEMBER_REVOKED" || code == "MEMBER_UNKNOWN" || code == "ROSTER_ROLLBACK" || code == "AUTHORITY_PIN_MISMATCH" {

@@ -667,3 +667,70 @@ func TestRosterFetchIsTriedAgainSoonAfterAFailure(t *testing.T) {
 		}
 	})
 }
+
+func TestRosterRetryWindow(t *testing.T) {
+	for name, silent := range map[string]bool{"no answer": true, "refusal": false} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f, server, _ := dmPair(t, true, false)
+				var failing atomic.Bool
+				var dials atomic.Int32
+				client := f.client(t, func(ctx context.Context, _ membership.Authority) (net.Conn, error) {
+					a, b := net.Pipe()
+					if !failing.Load() {
+						go server.ServeControl(b, f.peer)
+						return a, nil
+					}
+					dials.Add(1)
+					if silent {
+						<-ctx.Done()
+						return nil, ctx.Err()
+					}
+					go func() {
+						defer b.Close()
+						var asked membership.Request
+						if json.NewDecoder(b).Decode(&asked) == nil {
+							_ = json.NewEncoder(b).Encode(membership.Response{V: asked.V, Event: "error", RequestID: asked.RequestID, Op: asked.Op, Code: "AUTHORITY_UNREACHABLE"})
+						}
+					}()
+					return a, nil
+				})
+				if _, err := client.Execute(t.Context(), membership.Request{V: 8, Op: "membership-init", RequestID: "init", Params: mustJSONBytes(t, membership.InitParams{
+					OperationID: "init", TailnetID: "root", Authority: f.invite.Authority,
+					Migration: membership.Migration{Source: "new", Completed: true}, Members: []membership.Member{},
+				})}); err != nil {
+					t.Fatal(err)
+				}
+				start := time.Now()
+				ctx, stop := context.WithCancel(t.Context())
+				defer stop()
+				go client.Run(ctx)
+				local := func(at time.Duration) error {
+					time.Sleep(at - time.Since(start))
+					synctest.Wait()
+					_, err := client.RosterEvidence(membership.AdmissionFetchParams{TailnetID: "root", SpaceID: "root"}, "")
+					return err
+				}
+				if err := local(30 * time.Second); err != nil {
+					t.Fatal(err)
+				}
+				failing.Store(true)
+				if !silent {
+					requireCode(t, local(61*time.Second), "AUTHORITY_UNREACHABLE")
+					requireCode(t, local(119*time.Second), "AUTHORITY_UNREACHABLE")
+					if got := dials.Load(); got != 1 {
+						t.Errorf("a refusal the authority sent was tried again: %d fetches", got)
+					}
+					return
+				}
+				if err := local(150 * time.Second); err != nil {
+					t.Errorf("refused before the tries were used up: %v", err)
+				}
+				requireCode(t, local(196*time.Second), "AUTHORITY_UNREACHABLE")
+				if got := dials.Load(); got < 4 {
+					t.Errorf("want at least 4 fetches, got %d", got)
+				}
+			})
+		})
+	}
+}

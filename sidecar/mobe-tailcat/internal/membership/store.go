@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -976,16 +977,17 @@ func (m *DecisionStore) Project(r Request) (json.RawMessage, error) {
 	return marshal(out), nil
 }
 
-func (m *Manager) retryRosterLocked(id, code string) {
+func (m *Manager) retryRosterLocked(id string, err error) {
 	retry := m.retries[id]
 	if m.codes[id] == "" {
 		retry = rosterRetry{}
 	}
-	if code == "AUTHORITY_UNREACHABLE" && retry.due.IsZero() && retry.tries <= len(rosterRetryDelays) {
-		if retry.tries < len(rosterRetryDelays) {
-			retry.due = time.Now().Add(rosterRetryDelays[retry.tries])
-		}
-		retry.tries++
+	var e *Error
+	unanswered := errors.As(err, &e) && !e.Remote && e.Value == "AUTHORITY_UNREACHABLE"
+	if unanswered && retry.tries < len(rosterRetryDelays) {
+		retry = rosterRetry{retry.tries + 1, time.Now().Add(rosterRetryDelays[retry.tries])}
+	} else {
+		retry = rosterRetry{tries: len(rosterRetryDelays) + 1}
 	}
 	if m.retries == nil {
 		m.retries = make(map[string]rosterRetry)
