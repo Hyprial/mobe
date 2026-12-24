@@ -29,6 +29,7 @@ CUTS = [
     ("cache", "advance_withdrawal", "before"),
     ("fs", "remove", "before"),
     ("fs", "remove", "after"),
+    ("cache", "drop_copy", "before"),
     ("cache", "clear_withdrawal", "before"),
 ]
 IDS = ["-".join(cut) for cut in CUTS]
@@ -133,3 +134,26 @@ def test_before_the_first_pass_a_record_does_not_count(world, monkeypatch):
     leave_agent_space(rt, w.sid)
     nothing_left(w, rt, log, [w.a])
     assert reg.cell_cleanups() == (record,)
+
+
+@pytest.mark.parametrize("method", ["drop_copy", "clear_withdrawal"])
+def test_a_stop_inside_the_last_step_keeps_the_journal_row(world, monkeypatch, method):
+    """The remembered copy goes first, so the row that stays lets the next leave finish."""
+    w = world
+    cid = w.a.cell_id
+
+    def interrupt(*args, **kwargs):
+        raise Crash
+
+    with monkeypatch.context() as m:
+        m.setattr(w.rt._cache, method, interrupt)
+        with pytest.raises(Crash):
+            leave_agent_space(w.rt, w.sid)
+    assert not w.rt._pass_lock.locked() and not w.rt._lock._is_owned()
+    w.sync()
+    missing(w.fs, w.sid, path(w.a))
+    assert [(c, s) for c, s, *_ in w.rt._cache.withdrawals()] == [(cid, w.sid)]
+    assert (w.sid in w.rt._cache.copies(cid)) is (method == "drop_copy")
+
+    leave_agent_space(w.rt, w.sid)
+    nothing_left(w, w.rt, w.log, [w.a])

@@ -317,12 +317,14 @@ class Retirement:
         return removed
 
     def _forget(self, cid, sid, node) -> None:
-        """The remembered copy goes only with its own node: the other layout keeps its own."""
+        """The remembered copy goes only with its own node: the other layout keeps its own.
+        The journal row goes last, so the next attempt finishes a stop between the two.
+        """
         cache = self.rt._cache
-        cache.clear_withdrawal(cid, sid)
         if cache.copies(cid).get(sid, (node,))[0] == node:
             cache.drop_copy(cid, sid)
             self.copies.written.pop((cid, sid), None)
+        cache.clear_withdrawal(cid, sid)
 
     def _finish(self, record, cid: str) -> None:
         """Cell before record: a retired cell without its record has no reason to stay quiet."""
