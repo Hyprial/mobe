@@ -79,12 +79,13 @@ describe('phone chat with the full method table', () => {
     const tabs = within(await screen.findByRole('tablist', { name: 'release 的对话' }));
     expect(await tabs.findByRole('tab', { name: 'release · planning' })).toBeInTheDocument();
     await phone.expectCall('conversations.group.list', { groupId: GROUP });
+    await screen.findByRole('button', { name: '在 release 新建对话' });
+    expect(screen.queryByText('待实现')).toBeNull();
     await press('在 release 新建对话');
     const dialog = within(await screen.findByRole('dialog', { name: '新建群内对话' }));
     fireEvent.change(dialog.getByLabelText('对话标题'), { target: { value: 'planning' } });
     fireEvent.click(dialog.getByRole('button', { name: '创建对话' }));
     await phone.expectCall('conversations.group.create', { groupId: GROUP, title: 'planning' });
-    expect(screen.queryByText('待实现')).toBeNull();
   });
 
   it('row 27: publishes and unpublishes a recap', async () => {

@@ -653,7 +653,7 @@ describe('mobile-shell composition root', () => {
     const extra = ['daemon.subscribe', 'conversations.get', ...served];
     const { bridge } = makeBridge({
       status: 'connected', targetHost, hosts: [{ targetHost, label: 'PC', port: 7448, active: true, paired: true }],
-      descriptor: { ...base, capabilities: ['server-stream'], methods: [...base.methods, ...extra.map(name => ({
+      descriptor: { ...base, capabilities: ['server-stream'], verifiedWrites: [...base.verifiedWrites, ...served], methods: [...base.methods, ...extra.map(name => ({
         name, callable: true, state: 'available', mutates: name === 'conversations.create',
         ...(name === 'daemon.subscribe' ? { mode: 'server-stream' as const } : {}),
       }))] },
