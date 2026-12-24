@@ -687,15 +687,17 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
       async function applyRemoval(
         action: () => Promise<{ readonly phase: string; readonly complete: boolean }>,
         orgId: string,
-        unfinished: string,
+        removesMember: boolean,
       ): Promise<OrgResult> {
         try {
           const outcome = await action();
           await refresh(orgId);
           if (outcome.complete) return { kind: 'ok', value: undefined };
+          const memberStays = removesMember && outcome.phase === 'pending-authority';
           return {
             kind: 'submitted',
-            message: `${unfinished}（阶段：${outcome.phase}）。`,
+            message: `${memberStays ? ORG_COPY.removalUnfinished : ORG_COPY.submitted}（阶段：${outcome.phase}）。`,
+            ...(memberStays ? { memberStays } : {}),
           };
         } catch (error) {
           return writeFailure(error);
@@ -893,7 +895,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           }
         },
         async leaveOrg(orgId, operationId) {
-          return applyRemoval(() => api.leave(orgId, operationId), orgId, ORG_COPY.submitted);
+          return applyRemoval(() => api.leave(orgId, operationId), orgId, false);
         },
         async previewRemoveMember(orgId, personId) {
           try {
@@ -903,7 +905,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           }
         },
         async removeMember(orgId, personId, revision) {
-          return applyRemoval(() => api.remove(orgId, personId, revision), orgId, ORG_COPY.removalUnfinished);
+          return applyRemoval(() => api.remove(orgId, personId, revision), orgId, true);
         },
       };
     },

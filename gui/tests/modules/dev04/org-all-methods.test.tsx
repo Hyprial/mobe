@@ -213,25 +213,31 @@ describe('org all-method gateway', () => {
     expect(port.calls.filter((call) => call.method === 'org.remove')).toHaveLength(1);
   });
 
-  it('says the member is still in the organisation only for an unfinished member removal', async () => {
+  it.each([
+    ['pending-authority', { kind: 'submitted', message: '移除还没有完成，对方暂时仍在组织里（阶段：pending-authority）。', memberStays: true }],
+    ['orgfs-pending', { kind: 'submitted', message: '已提交，等待处理（阶段：orgfs-pending）。' }],
+    ['tailnet-pending', { kind: 'submitted', message: '已提交，等待处理（阶段：tailnet-pending）。' }],
+    ['complete', { kind: 'ok', value: undefined }],
+  ])('reports a member removal in phase %s', async (phase, expected) => {
     const port = fakePort({
-      'org.remove': (params: Record<string, unknown>) =>
-        ({ ...REMOVAL(false), ...(params.confirmed === true ? { phase: 'pending-authority' } : {}) }),
-      'org.leave': (params: Record<string, unknown>) =>
-        ({ ...LEAVE(false), ...(params.confirmed === true ? { phase: 'orgfs-pending' } : {}) }),
+      'org.remove': (params: Record<string, unknown>) => ({ ...REMOVAL(false), ...(params.confirmed === true ? { phase } : {}) }),
     });
     const gateway = gatewayFor(port);
-    const removal = await gateway.previewRemoveMember(ORG, 'user:bob');
-    if (removal.kind !== 'ok') throw new Error('removal preview failed');
-    await expect(gateway.removeMember(ORG, 'user:bob', removal.value.revision)).resolves.toEqual({
-      kind: 'submitted',
-      message: '移除还没有完成，对方暂时仍在组织里（阶段：pending-authority）。',
+    const preview = await gateway.previewRemoveMember(ORG, 'user:bob');
+    if (preview.kind !== 'ok') throw new Error('preview failed');
+    await expect(gateway.removeMember(ORG, 'user:bob', preview.value.revision)).resolves.toEqual(expected);
+  });
+
+  it.each(['pending-authority', 'orgfs-pending'])('never speaks of another member when leaving in phase %s', async (phase) => {
+    const port = fakePort({
+      'org.leave': (params: Record<string, unknown>) => ({ ...LEAVE(false), ...(params.confirmed === true ? { phase } : {}) }),
     });
-    const leave = await gateway.previewLeave(ORG);
-    if (leave.kind !== 'ok') throw new Error('leave preview failed');
-    await expect(gateway.leaveOrg(ORG, leave.value.operationId)).resolves.toEqual({
+    const gateway = gatewayFor(port);
+    const preview = await gateway.previewLeave(ORG);
+    if (preview.kind !== 'ok') throw new Error('preview failed');
+    await expect(gateway.leaveOrg(ORG, preview.value.operationId)).resolves.toEqual({
       kind: 'submitted',
-      message: '已提交，等待处理（阶段：orgfs-pending）。',
+      message: `已提交，等待处理（阶段：${phase}）。`,
     });
   });
 

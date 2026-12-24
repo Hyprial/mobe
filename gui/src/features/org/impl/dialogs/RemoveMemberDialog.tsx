@@ -5,8 +5,8 @@
  *   preview's `operationId` and `deviceIds` with the tailnet revision; the dialog never builds them.
  * - A stale confirmation shows the latest preview, marks newly affected devices, clears the typed name and asks
  *   for another confirmation (再次确认移除); the old confirmation is never reused.
- * - A confirmed removal shows its stages; the roster changes only on an event or refresh. An unfinished one says so
- *   and that the member is still in the organisation for now; a complete one reads 已提交，等待处理.
+ * - A confirmed removal shows its stages; the roster changes only on an event or refresh. Only when the
+ *   gateway reports `memberStays` does it say that the member is still in the organisation; otherwise 已提交，等待处理.
  * - Inside a sub-organisation removal frees only that seat; the dialog says so.
  * - Reads and writes go through the gateway labelled with the pressed control, so an unavailable result is one
  *   toast and closes the dialog. A reply after the dialog closed is dropped; an in-flight ref blocks double clicks.
@@ -40,7 +40,7 @@ export function RemoveMemberDialog({ orgId, orgName, person, subSeat, onSubmitte
   const [typed, setTyped] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [unknown, setUnknown] = useState(false);
-  const [submitted, setSubmitted] = useState<'ok' | 'submitted' | null>(null);
+  const [submitted, setSubmitted] = useState<'submitted' | 'member-stays' | null>(null);
   const [busy, setBusy] = useState(false);
   const requested = useRef(false);
   const inFlight = useRef(false);
@@ -84,8 +84,9 @@ export function RemoveMemberDialog({ orgId, orgName, person, subSeat, onSubmitte
         return;
       }
       if (result.kind === 'ok' || result.kind === 'submitted') {
-        setSubmitted(result.kind);
-        onSubmitted(`移出 ${person.name}：${result.kind === 'submitted' ? ORG_COPY.removalUnfinished : ORG_COPY.submitted}`);
+        const memberStays = result.kind === 'submitted' && result.memberStays === true;
+        setSubmitted(memberStays ? 'member-stays' : 'submitted');
+        onSubmitted(`移出 ${person.name}：${memberStays ? ORG_COPY.removalUnfinished : ORG_COPY.submitted}`);
         return;
       }
       if (result.kind === 'failed' && result.unknown) {
@@ -107,7 +108,7 @@ export function RemoveMemberDialog({ orgId, orgName, person, subSeat, onSubmitte
   };
 
   if (submitted !== null) {
-    const unfinished = submitted === 'submitted';
+    const unfinished = submitted === 'member-stays';
     return (
       <Dialog
         open

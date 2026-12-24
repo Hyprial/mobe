@@ -255,6 +255,7 @@ describe('organisation manage page', () => {
     fireEvent.click(confirm);
     const unfinished = await screen.findByRole('dialog', { name: '移出 bob：还没有完成' });
     expect(within(unfinished).getByText('移除还没有完成，对方暂时仍在组织里')).toBeInTheDocument();
+    expect(within(unfinished).getByText(/在那之前会保留这一行/)).toBeInTheDocument();
     expect(within(unfinished).queryByText(/已提交/)).toBeNull();
     expect(writes(port, 'org.remove')).toEqual([
       { org: 'group-acme', user: 'user:bob' },
@@ -263,10 +264,10 @@ describe('organisation manage page', () => {
     await waitFor(() => expect(toastText()).toContain('移出 bob：移除还没有完成，对方暂时仍在组织里'));
   });
 
-  it('does not say the member is still there when the removal is complete', async () => {
+  it.each(['orgfs-pending', 'tailnet-pending', 'complete'])('does not say the member is still there in phase %s', async (phase) => {
     const port = backend({
       'org.remove': (_method, params) => (params.confirmed
-        ? { phase: 'complete', operationId: 'op-1' }
+        ? { phase, operationId: 'op-1' }
         : removalPreview('op-1', ['dev-b'], 7)),
     });
     const sheet = await openMember(await openManage(port), 'bob');
@@ -276,7 +277,9 @@ describe('organisation manage page', () => {
     fireEvent.change(within(dialog).getByLabelText(/输入组织名确认/), { target: { value: 'acme' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '确认移除' }));
     const done = await screen.findByRole('dialog', { name: '已提交：移出 bob' });
-    expect(within(done).queryByText(/还没有完成|仍在组织里/)).toBeNull();
+    expect(within(done).getByText('已提交，等待处理')).toBeInTheDocument();
+    expect(within(done).getByText('名册收到事件或刷新后才更新，不会立即删除这一行。')).toBeInTheDocument();
+    expect(within(done).queryByText(/还没有完成|仍在组织里|保留这一行/)).toBeNull();
     await waitFor(() => expect(toastText()).toContain('移出 bob：已提交，等待处理'));
   });
 
