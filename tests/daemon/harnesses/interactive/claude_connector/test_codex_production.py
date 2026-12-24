@@ -227,6 +227,14 @@ def test_delete_stops_detached_member_before_clearing_home(rig, codex_host, tmp_
         _TEST_APPLICATIONS.remove(app)
 
 
+@pytest.fixture(autouse=True)
+def terminal_agents(monkeypatch):
+    """These cases start or save terminal Agents, which Windows refuses first (#2772)."""
+
+    monkeypatch.setattr("mobe.core.app.application.model_binding.admission.terminal_agents_supported", lambda: True)
+    monkeypatch.setattr("mobe.core.app.terminals.members.terminal_agents_supported", lambda: True)
+
+
 @pytest.mark.parametrize(('change', 'refusal'), [
     ('same', None), ('revision', None), ('policy', 'binding differs'), ('model', 'configuration differs'),
     ('stale', 'revision-mismatch'), ('saved-row', 'configuration differs'), ('member', 'lifecycle resource'),

@@ -1,4 +1,8 @@
-"""Compose the private terminal host with the daemon's durable member launch rows."""
+"""Compose the private terminal host with the daemon's durable member launch rows.
+
+Where terminal Agents are not supported (Windows, #2772), ``restore_member``
+does not ask the terminal host; the launch itself then refuses with its reason.
+"""
 
 from dataclasses import replace
 from hashlib import sha256
@@ -7,7 +11,7 @@ from threading import Lock
 
 from mobe.core.runtime.harness import reconcile_snapshot
 from mobe.core.runtime.ports import MemberTerminalKey
-from mobe.kernel import DaemonRequestError, ipc_errors, process_exited_unreaped
+from mobe.kernel import DaemonRequestError, ipc_errors, process_exited_unreaped, terminal_agents_supported
 
 from . import HcTransportError, PrivateCoreSupervisor, load_bundled_hc_lock, terminal_errors
 from .supervisor.pair import observe_pair
@@ -125,7 +129,7 @@ def shelve_member_launch(app, row, token, *, launch_binding=None):
 
 
 def restore_member(app, state, row):
-    if row.headless or row.harness not in {"claude", "pi", "codex"}:
+    if row.headless or row.harness not in {"claude", "pi", "codex"} or not terminal_agents_supported():
         return True
     agent = app.agents.get(row.name)
     token = launch_resource_token(state, row)

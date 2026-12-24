@@ -22,6 +22,7 @@ from mobe.core.domain.messaging.inbox.contracts.api  import (
     DeliveryLifecycle,
     DeliveryTransport,
     InboxMessage,
+    first_custodian,
 )
 
 
@@ -328,15 +329,15 @@ class DeliveryIoWorker:
                 recipient_online=online,
                 direct_attempted=direct_attempted,
             )
-        for mailbox in self._transport.online_mailboxes():
-            if self._transport.transfer_custody(mailbox, message):
-                return DispatchOutcome(
-                    message_id=message.message_id,
-                    kind=DispatchOutcomeKind.CUSTODY,
-                    recipient_online=online,
-                    direct_attempted=direct_attempted,
-                    custody_mailbox=mailbox,
-                )
+        mailbox = first_custodian(self._transport, message)
+        if mailbox is not None:
+            return DispatchOutcome(
+                message_id=message.message_id,
+                kind=DispatchOutcomeKind.CUSTODY,
+                recipient_online=online,
+                direct_attempted=direct_attempted,
+                custody_mailbox=mailbox,
+            )
         return DispatchOutcome(
             message_id=message.message_id,
             kind=DispatchOutcomeKind.QUEUED,
