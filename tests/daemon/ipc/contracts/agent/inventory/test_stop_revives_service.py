@@ -266,9 +266,11 @@ def test_an_unconfirmed_process_is_not_offered_for_ending(terminals, monkeypatch
     service.die()
     monkeypatch.setattr(ownership, "_owner_process_status", lambda *_: ownership._OwnerProcessStatus.UNKNOWN)
 
-    for stop, request in (("Not stopped", lambda: app.handle("agent.stop", {"name": "worker"})),
-                          ("was not deleted", lambda: _delete(app, "worker"))):
-        with pytest.raises(DaemonRequestError, match=f"{stop}.*cannot be confirmed") as refused:
+    for reason, next_step, request in (
+            ("Not stopped", "then stop it again", lambda: app.handle("agent.stop", {"name": "worker"})),
+            ("was not deleted", "then delete the Agent again", lambda: _delete(app, "worker"))):
+        way_out = f"close it, {next_step}. If that is still refused, restart the computer"
+        with pytest.raises(DaemonRequestError, match=f"{reason}.*cannot be confirmed.*{way_out}") as refused:
             request()
         assert str(service.program.pid) not in str(refused.value) and "End process" not in str(refused.value)
 

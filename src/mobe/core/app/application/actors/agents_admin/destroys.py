@@ -99,7 +99,7 @@ _LEFT = "The Agent was not deleted: its program from before the last daemon rest
 _LEFT_UNKNOWN = "The Agent was not deleted: it cannot be confirmed that its program from before the last daemon restart has ended. If you still see that program, close it, then delete the Agent again. If that is still refused, restart the computer."
 _TERMINAL = "The Agent was not deleted: the terminal service cannot be checked. Make sure it works, then delete the Agent again."
 _UNLISTED = "The Agent was not deleted: process {0} is still running, but the terminal service no longer lists it. End process {0}, then delete the Agent again."
-_UNSURE = "The Agent was not deleted: the terminal service no longer lists its program, and it cannot be confirmed that it has stopped."
+_UNSURE = "The Agent was not deleted: the terminal service no longer lists its program, and it cannot be confirmed that it has stopped. If you still see that program, close it, then delete the Agent again. If that is still refused, restart the computer."
 
 
 def _destroy_failure(spec: MethodSpec, error: BaseException) -> DaemonRequestError:
