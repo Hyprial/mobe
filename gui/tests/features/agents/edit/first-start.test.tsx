@@ -22,9 +22,9 @@ const unbound: AgentModelStatus = {
 
 const NOT_WOKEN = 'This Agent runs in a terminal with a Magpie model, so new messages do not wake it by themselves: '
   + 'type in the terminal. To receive messages automatically, run it in the background.';
-const NOT_WOKEN_NOTICE = {
-  tone: 'warning', text: '这个 Agent 在终端里用 Magpie 模型，新消息不会自动叫醒它，需要在终端里输入；要自动收消息，请用后台方式。',
-};
+const notWokenNotice = (name: string) => ({
+  tone: 'warning', text: name + ' 在终端里用 Magpie 模型，新消息不会自动叫醒它，需要在终端里输入；要自动收消息，请用后台方式。',
+});
 
 function fixture(overrides: Partial<AgentDirectoryRow> = {}, harness = 'codex') {
   const row: AgentDirectoryRow = {
@@ -388,7 +388,19 @@ describe('start warnings of the first start (#2874)', () => {
 
   it('says once that new messages do not wake the main Agent', async () => {
     const shell = await firstStart(['other warning', NOT_WOKEN]);
-    expect(shell.notify).toHaveBeenCalledExactlyOnceWith(NOT_WOKEN_NOTICE);
+    expect(shell.notify).toHaveBeenCalledExactlyOnceWith(notWokenNotice('我的助手'));
+  });
+
+  it('names the main Agent when another Agent is opened before the answer', async () => {
+    const { input, start, shell, rerender, launch } = await setup();
+    start.mockImplementationOnce(async () => {
+      rerender({ ...input, mode: { kind: 'edit', agentId: 'a.other' } });
+      return { accepted: true, running: true, warnings: [NOT_WOKEN] };
+    });
+    await launch();
+    expect(shell.notify).toHaveBeenCalledExactlyOnceWith(notWokenNotice('我的助手'));
+    expect(shell.navigate).not.toHaveBeenCalled();
+    expect(shell.toast).not.toHaveBeenCalled();
   });
 
   it.each([[[]], [['other warning']]])('shows only the usual result for %o', async (warnings) => {

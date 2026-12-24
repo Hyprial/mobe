@@ -9,16 +9,16 @@ import { createAgentPorts } from '../../../../src/features/agents/impl/ports/age
 
 const NOT_WOKEN = 'This Agent runs in a terminal with a Magpie model, so new messages do not wake it by themselves: '
   + 'type in the terminal. To receive messages automatically, run it in the background.';
-const NOT_WOKEN_NOTICE = {
-  tone: 'warning', text: '这个 Agent 在终端里用 Magpie 模型，新消息不会自动叫醒它，需要在终端里输入；要自动收消息，请用后台方式。',
-};
+const notWokenNotice = (name: string) => ({
+  tone: 'warning', text: name + ' 在终端里用 Magpie 模型，新消息不会自动叫醒它，需要在终端里输入；要自动收消息，请用后台方式。',
+});
 
 function harness({ ports, modelPorts, drafts = createAgentDraftStore() }: {
   ports: AgentEditPorts; modelPorts?: HarnessModelPorts; drafts?: AgentDraftStore;
 }) {
   const shell = { navigate: vi.fn(), toast: vi.fn(), notify: vi.fn() };
   const hook = renderHook(() => useAgentEditController({
-    ports, modelPorts, drafts, shell, mode: { kind: 'create' }, ownerName: 'alice', avatar: { look: null, image: null },
+    ports, modelPorts, drafts, shell, sessionIdentity: 'user-a', mode: { kind: 'create' }, ownerName: 'alice', avatar: { look: null, image: null },
   }));
   return { ...hook, shell, drafts };
 }
@@ -81,28 +81,37 @@ describe('start warnings after creation (#2874)', () => {
     cellId: 'c.1', revision: 1, members: [{ ref: 'lead', role: 'harness' }],
     params: { 'cell.members': { lead: { kind: 'claude' } } },
   } as CellDocument;
-  const createAndStart = async (warnings: readonly string[]) => {
+  const createAndStart = async (warnings: readonly string[], leaveBeforeAnswer = false) => {
     const drafts = createAgentDraftStore();
     drafts.set('create', {
-      base: null, draft: draftFromCell(cell), displayName: 'builder', cwd: '', startAfterCreate: true, tab: 'basics',
+      base: null, draft: draftFromCell(cell), displayName: '研究助手', cwd: '', startAfterCreate: true, tab: 'basics',
     });
-    const { result, shell } = harness({ drafts, ports: {
+    const { result, shell, unmount } = harness({ drafts, ports: {
       create: async () => ({ agentId: 'a.builder', actor: 'builder' }),
       cellGet: async () => ({ ok: true, cell, snapshot: null }) as Awaited<ReturnType<NonNullable<AgentEditPorts['cellGet']>>>,
       cellUpdate: vi.fn().mockResolvedValue({ revision: 2 }),
-      start: async () => ({ accepted: true, running: true, warnings }),
+      start: async () => {
+        if (leaveBeforeAnswer) unmount();
+        return { accepted: true, running: true, warnings };
+      },
     }, modelPorts: { readMember: async () => ({
       agentId: 'a.builder', member: 'lead', binding: null, operation: null, cleanupPending: false,
       cell: { revision: 2, intentMatches: null },
     }) } as HarnessModelPorts });
     await act(async () => { result.current.actions.onCreate?.(); });
-    expect(drafts.creation).toMatchObject({ launch: '启动成功，运行中。', problems: [] });
+    if (!leaveBeforeAnswer) expect(drafts.creation).toMatchObject({ launch: '启动成功，运行中。', problems: [] });
     return shell;
   };
 
   it('says once that new messages do not wake the new Agent', async () => {
     const shell = await createAndStart(['other warning', NOT_WOKEN]);
-    expect(shell.notify).toHaveBeenCalledExactlyOnceWith(NOT_WOKEN_NOTICE);
+    expect(shell.notify).toHaveBeenCalledExactlyOnceWith({ ...notWokenNotice('研究助手'), identity: 'user-a' });
+  });
+
+  it('names the new Agent when the page is left before the answer', async () => {
+    const shell = await createAndStart([NOT_WOKEN], true);
+    expect(shell.notify).toHaveBeenCalledExactlyOnceWith({ ...notWokenNotice('研究助手'), identity: 'user-a' });
+    expect(shell.navigate).not.toHaveBeenCalled();
   });
 
   it.each([[[]], [['other warning']]])('shows only the usual result for %o', async (warnings) => {

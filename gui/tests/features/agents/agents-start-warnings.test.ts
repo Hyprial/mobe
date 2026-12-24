@@ -23,10 +23,20 @@ describe('start warnings', () => {
 
   it('says a repeated warning once and leaves a similar one alone', () => {
     const notify = vi.fn();
-    notifyStartWarnings([CLAUDE_NOT_WOKEN_NOTICE, CLAUDE_NOT_WOKEN_NOTICE], notify);
+    notifyStartWarnings([CLAUDE_NOT_WOKEN_NOTICE, CLAUDE_NOT_WOKEN_NOTICE], 'worker', notify);
     expect(notify).toHaveBeenCalledTimes(1);
-    notifyStartWarnings([CLAUDE_NOT_WOKEN_NOTICE + ' More.', 'other'], notify);
-    notifyStartWarnings(undefined, notify);
+    notifyStartWarnings([CLAUDE_NOT_WOKEN_NOTICE + ' More.', 'other'], 'worker', notify);
+    notifyStartWarnings(undefined, 'worker', notify);
     expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a name of 40 characters and shortens a longer one', () => {
+    const notify = vi.fn();
+    const start = (name: string) => {
+      notifyStartWarnings([CLAUDE_NOT_WOKEN_NOTICE], name, notify);
+      return notify.mock.lastCall![0].text.split(' 在终端里')[0];
+    };
+    expect(start('长'.repeat(40))).toBe('长'.repeat(40));
+    expect(start('🚀'.repeat(300))).toBe('🚀'.repeat(39) + '…');
   });
 });
