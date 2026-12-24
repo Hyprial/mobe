@@ -122,8 +122,13 @@ class _ProcessEventsBehavior:
             record.spec,
             replace=replace,
         )
-        if correlation_id not in self._start_inflight:
-            record.retiring = False
+        if correlation_id not in self._start_inflight and record.restore_batch is None:
+            record.explicit_correlation_id = None
+            self._on_start_completed(HarnessProcessStarted(
+                correlation_id, generation, scheduled_version, key, None,
+                error=RuntimeError("process I/O port refused the start"),
+            ))
+            return
         if allow_lifecycle:
             self._mark_lifecycle_native_admitted(correlation_id)
         if self._start_timeout_seconds > 0:
@@ -478,10 +483,6 @@ class _ProcessEventsBehavior:
     def _fail_completion_delivery(
         self, completion: object, error: BaseException
     ) -> None:
-        if isinstance(completion, HarnessProcessStarted) and completion.process is None:
-            refused = replace(completion, error=completion.error or error)
-            if self._emit_completion(refused)[0] is AdmissionResult.ACCEPTED:
-                return
         correlation_id = str(getattr(completion, "correlation_id", ""))
         self._finish_start(correlation_id)
         if correlation_id:
