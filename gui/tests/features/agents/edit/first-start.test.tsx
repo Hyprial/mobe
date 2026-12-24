@@ -391,6 +391,14 @@ describe('start warnings of the first start (#2874)', () => {
     expect(shell.notify).toHaveBeenCalledExactlyOnceWith(notWokenNotice('我的助手'));
   });
 
+  it('names the main Agent by its actor when it has no display name', async () => {
+    const { start, shell, launch } = await setup({ displayName: '' });
+    start.mockResolvedValueOnce({ accepted: false, running: false, warnings: [NOT_WOKEN] });
+    await launch();
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(shell.notify).toHaveBeenCalledExactlyOnceWith(notWokenNotice('desk'));
+  });
+
   it('names the main Agent when another Agent is opened before the answer', async () => {
     const { input, start, shell, rerender, launch } = await setup();
     start.mockImplementationOnce(async () => {
