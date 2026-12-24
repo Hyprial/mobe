@@ -446,6 +446,7 @@ export type OrgResult<T = undefined> =
       readonly kind: 'failed';
       readonly message: string;
       readonly code?: string;
+      readonly reason?: string;
       /**
        * 写请求可能已生效（超时、中断、响应损坏或返回结果无法校验）。
        * 界面不展示失败步骤、不自动重试，先提示刷新/核对真实状态。
