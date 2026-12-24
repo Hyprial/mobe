@@ -18,7 +18,13 @@ from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.app.composition.harness_ports import HarnessPortClient
 from mobe.core.app.composition.views import AgentIdentityProjectionView
 from mobe.core.app.lifecycle_manager import LifecycleOperation
-from mobe.kernel import HarnessLaunchSpec, ProcessLiveness, ProcessLivenessState
+from mobe.core.runtime.harness.actor.behaviors import incarnation
+from mobe.kernel import (
+    HarnessLaunchSpec,
+    ProcessLiveness,
+    ProcessLivenessProbeError,
+    ProcessLivenessState,
+)
 from tests.daemon.application.actors.destroy_confirmation.test_late_stop import _refusal
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile_real_manager import (
     CorrelatedDomainEvents,
@@ -91,16 +97,16 @@ def _end(child):
 
 
 class _Daemons:
-    def __init__(self, tmp_path):
+    def __init__(self, tmp_path, **options):
         self.home, self.work, self.events = tmp_path / "state", tmp_path / "work", []
         self.work.mkdir()
         self.child = subprocess.Popen(
             [sys.executable, "-c", _CHILD], start_new_session=True, stdout=subprocess.PIPE, text=True)
         assert self.child.stdout.readline() == "ready\n"
         self.spec = HarnessLaunchSpec("pi", "worker", True, cwd=str(self.work))
-        self.open(ends=False)
+        self.open(ends=False, **options)
 
-    def open(self, *, ends):
+    def open(self, *, ends, **options):
         app = application(self.home)
         if self.events:
             app._expire_previous_generation_lifecycle_state()
@@ -112,7 +118,7 @@ class _Daemons:
             actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort,
             orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process,
             orphan_state_path=self.home / "orphan-processes.json",
-            agent_identity=AgentIdentityProjectionView(app._agent_session_domains),
+            agent_identity=AgentIdentityProjectionView(app._agent_session_domains), **options,
         )
         self.client = app._harnesses = HarnessPortClient(self.harness, events)
         app._lifecycle_manager = None
@@ -128,12 +134,12 @@ class _Daemons:
         self.spec = HarnessLaunchSpec("pi", "worker", True, member=member, cwd=str(self.work))
         self.app._run_lifecycle_operation(LifecycleOperation.create("start", self.app._lifecycle_spec(self.spec)))
 
-    def restart(self, *, ends=False):
+    def restart(self, *, ends=False, identity=True):
         _shut_down(self.app)
         assert self.child.poll() is None
         self.open(ends=ends)
         row, = self.client.orphan_status()
-        assert row["pid"] == self.child.pid and row["marker"] is not None
+        assert row["pid"] == self.child.pid and (row["marker"] is not None) is identity
 
     def refused(self):
         assert _refusal(self.app) == ("LIFECYCLE_OPERATION_UNSETTLED", LEFT.format(self.child.pid))
@@ -144,8 +150,11 @@ class _Daemons:
 
 
 @pytest.fixture
-def daemons(tmp_path):
-    daemons = _Daemons(tmp_path)
+def daemons(tmp_path, request):
+    """With ``no-identity`` the first daemon could not read who its child is."""
+
+    unknown = {"identity_reader": lambda _pid: None}
+    daemons = _Daemons(tmp_path, **(unknown if getattr(request, "param", None) == "no-identity" else {}))
     yield daemons
     _end(daemons.child)
     daemons.child.stdout.close()
@@ -231,3 +240,39 @@ def test_a_continued_deletion_asks_too(daemons, monkeypatch):
     daemons.refused()
     _end(daemons.child)
     daemons.deleted()
+
+
+@pytest.mark.parametrize("daemons", ["no-identity"], indirect=True)
+@pytest.mark.parametrize("group", ["there", "gone", "unreadable"])
+def test_a_row_without_an_identity_blocks_until_its_pid_and_group_are_gone(daemons, monkeypatch, group):
+    """``gone`` with a living child is a child that leads no group, as Pi and Agy children."""
+
+    def probe(pid):
+        if group == "unreadable":
+            raise ProcessLivenessProbeError("injected")
+        return ProcessLiveness(ProcessLivenessState.DEAD, observed=True, pid=pid)
+
+    daemons.run()
+    daemons.restart(identity=False)
+    with monkeypatch.context() as fault:
+        if group != "there":
+            fault.setattr(incarnation, "probe_process_group_or_pid", probe)
+        daemons.refused()
+        if group == "unreadable":
+            daemons.child.kill()
+            daemons.child.wait(5)
+            daemons.refused()
+    _end(daemons.child)
+    daemons.deleted()
+
+
+def test_a_second_restart_still_knows_the_program(daemons):
+    daemons.run()
+    daemons.restart()
+    daemons.refused()
+    daemons.restart()
+    daemons.refused()
+    _end(daemons.child)
+    daemons.deleted()
+    daemons.harness.collect_orphans()
+    assert not daemons.client.orphan_status()

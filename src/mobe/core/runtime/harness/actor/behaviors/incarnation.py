@@ -25,7 +25,7 @@ import uuid
 
 from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessProcessStarted
 from mobe.core.runtime.ports import FailHarnessLifecycleCommand, OwnedHarnessProcess, UnfinishedHarnessStartsEnding
-from mobe.kernel import LifecycleMutationRequest, ProcessLivenessState, ipc_errors, probe_process_group_or_pid
+from mobe.kernel import LifecycleMutationRequest, ProcessLivenessProbeError, ProcessLivenessState, ipc_errors, probe_process_group_or_pid
 
 from ..contracts import ProcessIdentity, _EnsureFailureFence
 
@@ -88,13 +88,24 @@ class _IncarnationBehavior:
         """The pid of a program of an earlier daemon that is not seen ended now."""
 
         for row in self._left_rows:
-            key, pid, marker = row["harnessId"], row["pid"], row["marker"]
-            if pid is None or marker is None or (key not in keys and key.partition(":")[2] != actor):
-                continue
-            verdict = self._io._recorded_identity_verdict(ProcessIdentity(pid, marker))
-            if verdict == "alive" or verdict == "dead" and probe_process_group_or_pid(pid).state is not ProcessLivenessState.DEAD:
+            key, pid = row["harnessId"], row["pid"]
+            if pid is not None and (key in keys or key.partition(":")[2] == actor) and self._may_run(pid, row["marker"]):
                 return pid
         return None
+
+    def _may_run(self, pid: int, marker: str | None) -> bool:
+        """Only another identity, or neither the pid nor its group being there, shows the end.
+
+        The pid counts by itself: a Pi or Agy child leads no process group.
+        """
+
+        try:
+            verdict = self._io._recorded_identity_verdict(ProcessIdentity(pid, marker or ""))
+            if verdict == "dead":
+                return probe_process_group_or_pid(pid).state is not ProcessLivenessState.DEAD
+            return verdict == "alive" or marker is None
+        except ProcessLivenessProbeError:
+            return True
 
     @staticmethod
     def _has_ended(process) -> bool:
