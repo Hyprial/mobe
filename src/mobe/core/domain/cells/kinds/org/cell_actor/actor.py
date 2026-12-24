@@ -60,6 +60,7 @@ from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 from mobe.kernel import (
     ActorSpec,
     AdmissionResult,
+    MEMBERSHIP_BUDGETS,
     STATE_AUTHORITY,
     ipc_errors,
     is_agent_id_segment,
@@ -68,6 +69,8 @@ from mobe.kernel import (
 
 ORG_CELL_ACTOR_GROUP = "org-cell"
 DEFAULT_CALL_TIMEOUT_S = 30.0
+JOIN_CALL_TIMEOUT_MARGIN_S = 5.0
+JOIN_CALL_TIMEOUT_S = MEMBERSHIP_BUDGETS["join"].seconds + JOIN_CALL_TIMEOUT_MARGIN_S
 DEFAULT_STOP_TIMEOUT_S = 5.0
 
 
@@ -114,6 +117,7 @@ class OrgCellActor:
         service_factory: Callable[[], Any],
         actor_host: Any = None,
         call_timeout_s: float = DEFAULT_CALL_TIMEOUT_S,
+        join_call_timeout_s: float | None = None,
         stop_timeout_s: float = DEFAULT_STOP_TIMEOUT_S,
     ) -> None:
         self._org = org
@@ -121,6 +125,9 @@ class OrgCellActor:
         self._service_factory = service_factory
         self._actor_host = actor_host
         self._call_timeout_s = call_timeout_s
+        self._join_call_timeout_s = (
+            JOIN_CALL_TIMEOUT_S if join_call_timeout_s is None else join_call_timeout_s
+        )
         self._stop_timeout_s = stop_timeout_s
         self._guard = threading.RLock()
         self._fallback_lock = threading.RLock()
@@ -176,7 +183,9 @@ class OrgCellActor:
             )
             message.done.set()
 
-    def _dispatch(self, fn: Callable[[], Any]) -> Any:
+    def _dispatch(
+        self, fn: Callable[[], Any], *, timeout_s: float | None = None
+    ) -> Any:
         with self._guard:
             if self._closed:
                 raise self._closed_error()
@@ -188,7 +197,7 @@ class OrgCellActor:
             if cell is None:
                 with self._fallback_lock:
                     return fn()
-            return self._run_command(cell, fn)
+            return self._run_command(cell, fn, timeout_s=timeout_s)
         finally:
             with self._guard:
                 self._active_calls -= 1
@@ -196,11 +205,12 @@ class OrgCellActor:
     def _closed_error(self) -> OrgNetworkError:
         return OrgNetworkError("unavailable", f"org cell actor for {self._org!r} is closed")
 
-    def _timeout_error(self) -> OrgNetworkError:
+    def _timeout_error(self, timeout_s: float | None = None) -> OrgNetworkError:
+        effective = self._call_timeout_s if timeout_s is None else timeout_s
         return OrgNetworkError(
             ipc_errors.ORG_ACTOR_TIMEOUT,
             f"org cell actor for {self._org!r} did not respond in time",
-            {"org": self._org, "timeoutSeconds": self._call_timeout_s},
+            {"org": self._org, "timeoutSeconds": effective},
         )
 
     @contextmanager
@@ -212,7 +222,9 @@ class OrgCellActor:
         finally:
             self._mutation_lock.release()
 
-    def _run_command(self, cell: Any, fn: Callable[[], Any]) -> Any:
+    def _run_command(
+        self, cell: Any, fn: Callable[[], Any], *, timeout_s: float | None = None
+    ) -> Any:
         cmd = _RunCommand(fn=fn)
         admission = cell.tell(cmd)
         if admission is AdmissionResult.CLOSED:
@@ -223,8 +235,9 @@ class OrgCellActor:
                 f"org cell actor mailbox for {self._org!r} is full",
                 {"org": self._org},
             )
-        if not cmd.done.wait(timeout=self._call_timeout_s):
-            raise self._timeout_error()
+        effective = self._call_timeout_s if timeout_s is None else timeout_s
+        if not cmd.done.wait(timeout=effective):
+            raise self._timeout_error(effective)
         if cmd.error is not None:
             raise cmd.error
         return cmd.outcome
@@ -446,7 +459,7 @@ class OrgCellActor:
             self._refresh_snapshot(retired=False)
             return result
 
-        return self._dispatch(_op)
+        return self._dispatch(_op, timeout_s=self._join_call_timeout_s)
 
     def org_join(self, link: str) -> dict[str, Any]:
         def _op() -> dict[str, Any]:
@@ -455,7 +468,7 @@ class OrgCellActor:
             self._refresh_snapshot(retired=False)
             return result
 
-        return self._dispatch(_op)
+        return self._dispatch(_op, timeout_s=self._join_call_timeout_s)
 
     def org_leave(
         self,
