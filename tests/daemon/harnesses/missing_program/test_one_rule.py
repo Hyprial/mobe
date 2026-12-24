@@ -9,12 +9,20 @@ from __future__ import annotations
 import shutil
 import time
 from dataclasses import replace
+from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
 from mobe.core.app.lifecycle import program_check
+from mobe.core.app.terminals import members
+from mobe.core.app.terminals.connector import MemberTerminalConnector
 from mobe.core.app.terminals.members import restore_member, start_ended_member
+from mobe.core.domain.pac.contracts.restore import PacRestoreFacts
+from mobe.core.runtime.harness import HarnessLauncher
+from mobe.core.runtime.harness.worker_channel import build_worker_channel
 from mobe.kernel import HarnessLaunchSpec
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 from tests.daemon.ipc.contracts.agent.inventory.conftest import (
     app as app,
     lifecycle_host as lifecycle_host,
@@ -112,20 +120,39 @@ def test_a_message_start_saves_the_replaced_path_nowhere(app, interactive_member
     assert "/bin/claude" not in str(_journal_commands(app)[-1])
 
 
-def test_a_restore_saves_the_replaced_path_nowhere(app, interactive_member, monkeypatch, request):
+def _restart_the_daemon_runtime(app, lifecycle_host):
+    """A new harness runtime with no records, the same stored state, and the restore a daemon start runs."""
+
+    connector = MemberTerminalConnector(app, inbox=SimpleNamespace(has_pending_work=lambda _: False),
+                                        drain_member_turns=lambda: None, supervisor_for=members.member_supervisor)
+
+    def channel(spec):
+        return build_worker_channel(actor=app.agents.require(spec.name).uri, session_ref=str(uuid4()),
+                                    mobe_home=app.mobe_home, state_dir=app.state_dir)
+
+    launcher = HarnessLauncher(interactive_connectors={"claude": connector}, worker_channel_factory=channel,
+                               python_delivery_gate=python_worker_delivery_gate)
+    lifecycle_host(launcher.start, automatic_restore_allowed=connector.automatic_restore_allowed)
+    app._pac_graph_authority = SimpleNamespace(restore_facts=lambda _: PacRestoreFacts(), close=lambda *_: True)
+    app._restore_harnesses()
+    return connector
+
+
+def test_a_restore_saves_the_replaced_path_nowhere(app, interactive_member, lifecycle_host, monkeypatch, request):
     supervisor, _, _ = interactive_member
     supervisor.rows = ()
-    monkeypatch.setattr(app._harnesses, "status", lambda: ())
     request.getfixturevalue("only_on_path")
     row, = app.desired_state.load().harnesses
     app.desired_state.upsert_harness(replace(row, command=GONE))
-    stale, = app.desired_state.load().harnesses
-    assert restore_member(app, app.desired_state.load(), stale) is True
-    app._harnesses.actor._records.clear()
-    app._harnesses.restore((stale,))
-    deadline = time.monotonic() + 10
-    while supervisor.launches[-1][0][0] != "/bin/claude" and time.monotonic() < deadline:
-        time.sleep(0.05)
-    assert supervisor.launches[-1][0][0] == "/bin/claude"
-    saved, = app.desired_state.load().harnesses
-    assert saved.command == GONE
+    launched = len(supervisor.launches)
+    connector = _restart_the_daemon_runtime(app, lifecycle_host)
+    try:
+        deadline = time.monotonic() + 10
+        while len(supervisor.launches) == launched and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert len(supervisor.launches) == launched + 1
+        assert supervisor.launches[-1][0][0] == "/bin/claude"
+        saved, = app.desired_state.load().harnesses
+        assert saved.command == GONE and saved.status == "running"
+    finally:
+        connector.close()
