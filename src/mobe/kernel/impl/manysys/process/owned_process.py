@@ -800,6 +800,11 @@ class OwnedProcessGroup:
     def _darwin_group_has_live_members(process_group_id: int) -> bool | None:
         return darwin_group_has_live_members(process_group_id)
 
+    @property
+    def stop_requested(self) -> bool:
+        """Whether ``force_close`` was called; no later process may be started."""
+        return self._stop_requested
+
     def register(self, pid: int) -> None:
         with self._lock:
             self._registrations += 1
@@ -817,9 +822,7 @@ class OwnedProcessGroup:
             self._close_unregistered_group(pid)
             self.release_if_gone(pid)
             if identity is None:
-                raise ConnectionError(
-                    f"cannot establish {self._label} process identity"
-                )
+                raise ConnectionError(f"cannot establish {self._label} process identity")
             raise ConnectionError(f"{self._label} process is stopping")
         finally:
             with self._lock:
@@ -874,9 +877,7 @@ class OwnedProcessGroup:
                 marker=marker,
             )
         except OSError as error:
-            raise ProcessLivenessProbeError(
-                f"cannot probe process group {pid}: {error}"
-            ) from error
+            raise ProcessLivenessProbeError(f"cannot probe process group {pid}: {error}") from error
         observed_marker = self._process_birth_identity(pid)
         if observed_marker is None:
             return ProcessLiveness(
@@ -887,9 +888,7 @@ class OwnedProcessGroup:
                 detail="live process identity cannot be read",
             )
         if observed_marker != marker:
-            raise ProcessLivenessProbeError(
-                f"process identity changed for group {pid}"
-            )
+            raise ProcessLivenessProbeError(f"process identity changed for group {pid}")
         return ProcessLiveness(
             ProcessLivenessState.ALIVE,
             observed=True,

@@ -139,12 +139,15 @@ class ExitedCheck:
 class SlowToStop:
     """A process group that is seen as stopped only ``seconds`` after it was signalled."""
 
-    def __init__(self, *, seconds: float) -> None:
-        self.seconds, self.seen_stopped = seconds, False
-        self._signalled = float("inf")
+    stop_requested = False
+
+    def __init__(self, *, seconds: float, refuses: bool = False) -> None:
+        self.seconds, self.refuses, self.seen_stopped = seconds, refuses, False
+        self._signalled = float("-inf")
 
     def register(self, pid: int) -> None:
-        pass
+        if self.refuses:
+            raise ConnectionError("cannot establish Claude SDK process identity")
 
     def signal(self, pid: int, signum: int) -> None:
         self._signalled = time.monotonic()

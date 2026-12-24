@@ -179,6 +179,41 @@ async def test_cleanup_that_crosses_the_limit_is_finished_and_keeps_the_result(
     assert len(spawned) == 1
 
 
+async def test_nothing_is_started_while_the_last_check_is_still_ending(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sdk_cache, "_REAP_SECONDS", 0.2)
+    group, log = SlowToStop(seconds=0.6), Log()
+    spawned: list[tuple[str, ...]] = []
+
+    async def spawn(command: tuple[str, ...], **options: object) -> ExitedCheck:
+        assert group.stopped()
+        spawned.append(command)
+        return ExitedCheck(0)
+
+    command = ("uv", "run", "--cache-dir", "shared", "worker")
+    for started in (1, 1):
+        with pytest.raises(ConnectionError, match="has not ended yet"):
+            await sdk_cache.choose_sdk_cache(command, spawn=spawn, group=group, env={}, logger=log)
+        assert len(spawned) == started
+    await asyncio.sleep(0.3)
+    group.seconds = 0.0
+    chosen = await sdk_cache.choose_sdk_cache(command, spawn=spawn, group=group, env={}, logger=log)
+
+    assert "--offline" in chosen
+    assert log.sources == ["agent"]
+
+
+async def test_a_check_that_ends_before_it_is_registered_keeps_its_result() -> None:
+    group, log = SlowToStop(seconds=0.0, refuses=True), Log()
+
+    async def spawn(command: tuple[str, ...], **options: object) -> ExitedCheck:
+        return ExitedCheck(0)
+
+    command = ("uv", "run", "--cache-dir", "shared", "worker")
+    await sdk_cache.choose_sdk_cache(command, spawn=spawn, group=group, env={}, logger=log)
+
+    assert log.sources == ["agent"]
+
+
 @pytest.mark.skipif(os.name == "nt", reason="the stand-in uv is a POSIX script")
 async def test_an_old_cache_is_used_while_another_agent_holds_up_the_shared_one(rig: Rig) -> None:
     rig.fill()
@@ -210,9 +245,8 @@ async def test_a_stop_during_the_check_leaves_no_process(rig: Rig) -> None:
     assert time.monotonic() - began < 3
     assert client._process_group.stopped()
     assert rig.index.requests == []
-    for group in [int(line) for line in runs.read_text().split()]:
-        with pytest.raises(ProcessLookupError):
-            os.killpg(group, 0)
+    assert rig.log.sources == []
+    _assert_ended(runs, 1)
 
 
 async def test_the_bundled_sdk_is_started_without_a_check(

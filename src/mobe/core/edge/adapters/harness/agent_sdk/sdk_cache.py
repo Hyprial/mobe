@@ -56,10 +56,10 @@ async def choose_sdk_cache(
     cleanup, because it counts against the 60 s start limit: in the worst case
     the real start keeps 40 s. The end of it is kept for the cleanup of a
     check: the checks must end before that, and no further check begins then.
-    A cleanup is never cut short, and a check that passed in time keeps its
-    result. Checks normally take well under a second. In #1919 starts with a
-    full cache took 12 and 21 s on a slow disk; a much shorter limit would take
-    a full cache there for a missing one and download again.
+    A check that passed in time keeps its result. Checks normally take well
+    under a second. In #1919 starts with a full cache took 12 and 21 s on a slow
+    disk; a much shorter limit would take a full cache there for a missing one
+    and download again.
     """
 
     choices = offline_commands(command)
@@ -70,15 +70,35 @@ async def choose_sdk_cache(
     loop = asyncio.get_running_loop()
     checks_end = loop.time() + OFFLINE_CHECK_SECONDS - 2 * _REAP_SECONDS
     for name, candidate in choices:
+        await _settled(group)
         if loop.time() >= checks_end:
             break
         if await _starts_offline(candidate, spawn=spawn, group=group, env=env, checks_end=checks_end):
             source, command = name, candidate
             break
+    await _settled(group)
     if logger is not None:
         elapsed = round(time.monotonic() - began, 3)
         logger.info("worker.sdk_cache", source=source, elapsedSeconds=elapsed)
     return command
+
+
+async def _settled(group: OwnedProcessGroup) -> None:
+    """Make sure that the next process can be started and owned by ``group``.
+
+    The group owns one process at a time: a process started before the last one
+    is gone would be refused on Windows and would replace its owner on POSIX. A
+    group that is still busy, or that was told to stop, ends this start with an
+    error; the first one is retried like any failed start.
+    """
+
+    deadline = time.monotonic() + _REAP_SECONDS
+    while not group.stop_requested and not group.stopped():
+        if time.monotonic() >= deadline:
+            raise ConnectionError("the last Claude SDK process has not ended yet")
+        await asyncio.sleep(0.01)
+    if group.stop_requested:
+        raise ConnectionError("Claude SDK process is stopping")
 
 
 async def _starts_offline(
@@ -96,7 +116,8 @@ async def _starts_offline(
     error means "not available"; a real fault is reported by the start that
     follows. ``checks_end`` (loop time) limits the start of the check and the
     wait for it, not its cleanup. The check belongs to the worker's process
-    group, so a stop ends it as well.
+    group, so a stop ends it as well. The group refuses a check that is over
+    before it is registered; its exit code still counts.
     """
 
     quiet = asyncio.subprocess.DEVNULL
@@ -106,7 +127,8 @@ async def _starts_offline(
             process = await spawn(
                 (*command[:-1], "--version"), stdin=quiet, stdout=quiet, stderr=quiet, env=env
             )
-            group.register(process.pid)
+            with suppress(ConnectionError):
+                group.register(process.pid)
             return await process.wait() == 0
     except Exception:  # noqa: BLE001 - every failed check falls back to today's start
         return False
@@ -115,6 +137,3 @@ async def _starts_offline(
             group.signal(process.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
             with suppress(TimeoutError):
                 await asyncio.wait_for(process.wait(), timeout=_REAP_SECONDS)
-            deadline = time.monotonic() + _REAP_SECONDS
-            while not group.stopped() and time.monotonic() < deadline:
-                await asyncio.sleep(0.01)
