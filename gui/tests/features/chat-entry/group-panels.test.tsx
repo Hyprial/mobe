@@ -129,7 +129,7 @@ describe('group panel members', () => {
   it('offers unavailable feedback for missing title/avatar edits and separates ordinary member application from manager add', async () => {
     renderWithNotifications(<GroupHarness caps={capabilities({ getGroup: async () => detail(BASE_MEMBERS, false) })} />);
     await screen.findByText('3 位成员');
-    expect(screen.queryByRole('button', { name: '＋ 添加成员' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '管理成员' })).toBeNull();
     expect(screen.queryByRole('button', { name: '审批入群申请' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '申请带入 Agent' }));
@@ -253,16 +253,18 @@ describe('group panel add members', () => {
       return { conversationId: GROUP_ID, members: current, entryId: null };
     });
     render(<GroupHarness caps={capabilities({ addMember })} />);
-    fireEvent.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
-    const research = await screen.findByRole('switch', { name: 'Research' });
-    expect(screen.queryByRole('switch', { name: 'Worker' })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    const research = await screen.findByRole('checkbox', { name: 'Research' });
+    expect(screen.queryByRole('checkbox', { name: 'Worker' })).toBeNull();
     fireEvent.click(research);
-    fireEvent.click(screen.getByRole('switch', { name: 'Writer' }));
-    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Writer' }));
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认添加' }));
 
     expect(await screen.findByRole('button', { name: '放弃' })).toBeInTheDocument();
-    expect(screen.queryByRole('switch', { name: 'Research' })).toBeNull();
-    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+    expect(screen.queryByRole('checkbox', { name: 'Research' })).toBeNull();
+    expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
 
     fireEvent.click(screen.getByRole('button', { name: '重试' }));
     expect(await screen.findByText('5 位成员')).toBeInTheDocument();
@@ -277,16 +279,18 @@ describe('group panel add members', () => {
       throw new DomainError('AGENT_NOT_FOUND', 'gone', null, { ...DIAGNOSTICS, method: 'conversations.members.add', dispatch: 'dispatched' });
     });
     render(<GroupHarness caps={capabilities({ addMember })} />);
-    fireEvent.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
-    fireEvent.click(await screen.findByRole('switch', { name: 'Research' }));
-    fireEvent.click(screen.getByRole('switch', { name: 'Writer' }));
-    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Research' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Writer' }));
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认添加' }));
     expect(await screen.findByRole('button', { name: '放弃' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '放弃' }));
     expect(addMember).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('switch', { name: 'Research' })).toHaveAttribute('aria-checked', 'false');
-    expect(screen.getByRole('switch', { name: 'Writer' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('checkbox', { name: 'Research' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Writer' })).toBeChecked();
   });
 
   it('starts one add run and leaves the edit view alone when a member receipt arrives', async () => {
@@ -305,7 +309,8 @@ describe('group panel add members', () => {
         result.current.actions.onToggle(RESEARCH_ID, true);
         result.current.actions.onToggle(WRITER_ID, true);
       });
-      const submit = result.current.actions.onAddSelected;
+      act(() => { result.current.actions.onReviewSelected(); });
+      const submit = result.current.actions.onConfirm;
       act(() => { submit(); submit(); });
       expect(add).toHaveBeenCalledTimes(1);
       act(() => { result.current.actions.onBack(); });
@@ -323,7 +328,8 @@ describe('group panel add members', () => {
   it('says everyone is already in the group when no candidate is left', async () => {
     const everyone = [...BASE_MEMBERS, member(RESEARCH_ID, 'agent', 'Research'), member(WRITER_ID, 'agent', 'Writer')];
     render(<GroupHarness caps={capabilities({ getGroup: async () => detail(everyone) })} />);
-    fireEvent.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
+    fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
     expect(await screen.findByText('所有成员都已在群里')).toBeInTheDocument();
   });
 });
@@ -366,12 +372,14 @@ describe('organization members on existing root groups', () => {
       conversationId: GROUP_ID, members: [...BASE_MEMBERS, member('user:bob', 'user', '小鲍')], entryId: null,
     }));
     render(<OrgDomainProvider source={source}><GroupHarness caps={capabilities({ addMember })} /></OrgDomainProvider>);
-    fireEvent.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
+    fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
     fireEvent.change(await screen.findByRole('searchbox'), { target: { value: 'bob' } });
-    fireEvent.click(await screen.findByRole('switch', { name: '小鲍' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: '小鲍' }));
     expect(reads.mock.calls).toEqual([['group-desk']]);
     expect(addMember).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认添加' }));
     expect(await screen.findByText('4 位成员')).toBeTruthy();
     expect(addMember.mock.calls.map(([params]) => params.member)).toEqual(['org/group-desk/user:bob']);
   });
@@ -381,24 +389,26 @@ describe('organization members on existing root groups', () => {
     const { source, reads } = groupDirectory(() => verified, true, true);
     const addMember = vi.fn();
     render(<OrgDomainProvider source={source}><GroupHarness caps={capabilities({ addMember })} /></OrgDomainProvider>);
-    fireEvent.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
-    expect(await screen.findByRole('switch', { name: '小鲍' })).toBeDisabled();
+    fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    expect(await screen.findByRole('checkbox', { name: '小鲍' })).toBeDisabled();
     expect(screen.getByText(/尚未核验，请重新读取组织成员。.*联系组织所有者核对入组账号/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
     verified = true;
     fireEvent.click(screen.getByRole('button', { name: '重新读取组织成员' }));
-    await waitFor(() => expect(screen.getByRole('switch', { name: '小鲍' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: '小鲍' })).toBeEnabled());
     expect(reads).toHaveBeenCalledTimes(2);
-    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
     expect(addMember).not.toHaveBeenCalled();
   });
 
   it('keeps local agents available when this device cannot admit remote users', async () => {
     const { source } = groupDirectory(() => true, false, true);
     render(<OrgDomainProvider source={source}><GroupHarness caps={capabilities({})} /></OrgDomainProvider>);
-    fireEvent.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
-    expect(await screen.findByRole('switch', { name: '小鲍' })).toBeDisabled();
-    expect(await screen.findByRole('switch', { name: 'Research' })).toBeEnabled();
+    fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    expect(await screen.findByRole('checkbox', { name: '小鲍' })).toBeDisabled();
+    expect(await screen.findByRole('checkbox', { name: 'Research' })).toBeEnabled();
     expect(screen.getByText(/组织所有者/)).toBeTruthy();
   });
 
@@ -406,11 +416,12 @@ describe('organization members on existing root groups', () => {
     const { source, reads } = groupDirectory(() => true, true, true);
     const addMember = vi.fn();
     render(<OrgDomainProvider source={source}><GroupHarness caps={capabilities({ addMember })} /></OrgDomainProvider>);
-    fireEvent.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
-    const choice = () => screen.getByRole('switch', { name: '小鲍' });
+    fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    const choice = () => screen.getByRole('checkbox', { name: '小鲍' });
     await waitFor(() => expect(choice()).toBeEnabled());
     fireEvent.click(choice());
-    expect(screen.getByRole('button', { name: '添加' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '下一步' })).toBeEnabled();
     reads.mockRejectedValueOnce(new Error('offline'));
     fireEvent.click(screen.getByRole('button', { name: '重新读取组织成员' }));
     expect(await screen.findByText(/暂时无法读取组织成员/)).toBeTruthy();
@@ -418,16 +429,17 @@ describe('organization members on existing root groups', () => {
     fireEvent.click(screen.getByRole('button', { name: '重新读取组织成员' }));
     await waitFor(() => expect(choice()).toBeEnabled());
     expect(choice()).not.toBeChecked();
-    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
     expect(addMember).not.toHaveBeenCalled();
   });
 
   it('keeps verified peers disabled when the owner has no verified account', async () => {
     const { source } = groupDirectory(() => true, true, true, false);
     render(<OrgDomainProvider source={source}><GroupHarness caps={capabilities({})} /></OrgDomainProvider>);
-    fireEvent.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
+    fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
     expect(await screen.findByText(/尚未核验/)).toBeTruthy();
-    expect(screen.getByRole('switch', { name: '小鲍' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: '小鲍' })).toBeDisabled();
   });
 
   it('does not carry a checked name into another organization', async () => {
@@ -439,24 +451,26 @@ describe('organization members on existing root groups', () => {
     const panel = (id: string) =>
       <OrgDomainProvider source={two}><GroupHarness currentOrgId={id} caps={caps} /></OrgDomainProvider>;
     const { rerender } = render(panel('group-desk'));
-    fireEvent.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
-    const choice = () => screen.getByRole('switch', { name: '小鲍' });
+    fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    const choice = () => screen.getByRole('checkbox', { name: '小鲍' });
     await waitFor(() => expect(choice()).toBeEnabled());
     fireEvent.click(choice());
-    expect(screen.getByRole('button', { name: '添加' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '下一步' })).toBeEnabled();
     rerender(panel('other'));
     expect(await screen.findByText(/另一组织/)).toBeTruthy();
     await waitFor(() => expect(choice()).toBeEnabled());
     expect(reads.mock.calls).toEqual([['group-desk'], ['other']]);
     expect(choice()).not.toBeChecked();
-    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
     expect(addMember).not.toHaveBeenCalled();
   });
 
   it('states the search scope and a recovery action for a missing account', async () => {
     const { source } = groupDirectory(() => true, true, true);
     render(<OrgDomainProvider source={source}><GroupHarness caps={capabilities({})} /></OrgDomainProvider>);
-    fireEvent.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
+    fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
     fireEvent.change(await screen.findByRole('searchbox'), { target: { value: 'unlisted' } });
     expect(await screen.findByText('没有匹配的成员')).toBeTruthy();
     expect(screen.getByText(/案头/)).toBeTruthy();

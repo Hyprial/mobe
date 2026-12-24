@@ -329,9 +329,9 @@ describe('GroupAdminController', () => {
     expect(addKeys).toEqual([addKeys[0], addKeys[0]]);
 
     await controller.removeMember(GROUP_ID, WORKER_ID);
-    expect(controller.getSnapshot().removeMember).toMatchObject({ status: 'unknown', message: '结果未知。' });
+    expect(controller.getSnapshot().removeMembers[GROUP_ID]).toMatchObject({ status: 'unknown', message: '结果未知。' });
     failRemove = false;
-    await controller.retryRemoveMember();
+    await controller.retryRemoveMember(GROUP_ID);
     expect(removeKeys).toEqual([removeKeys[0], removeKeys[0]]);
 
     await controller.createGroup('second', []);
