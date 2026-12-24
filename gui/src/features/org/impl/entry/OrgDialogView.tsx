@@ -108,10 +108,12 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
         )}
         {heldJoining && busy ? <Notice><span id={inviteHintId}>已登录为 <bdi>{accountName}</bdi>，正在用此账号加入组织。</span></Notice> : null}
         {asking || verifiedInvite && !(heldJoining && busy) ? <Notice><span id={inviteHintId}>
-          {accountName ? <>当前账号 <bdi>{accountName}</bdi>。</> : null}{ORG_COPY.inviteProofSharing}
+          {accountName ? <>当前账号 <bdi>{accountName}</bdi>。</> : null}
+          {!controller.deviceReady && '当前设备状态未确认，请检查设备状态后重试。'}
+          {ORG_COPY.inviteProofSharing}
         </span></Notice> : null}
         {asking ? (
-          <Button type="button" variant="primary" aria-describedby={inviteHintId} onClick={onConfirmAccount}>
+          <Button type="button" variant="primary" aria-describedby={inviteHintId} onClick={onConfirmAccount} disabled={!controller.deviceReady}>
             {ORG_COPY.joinOrg}
           </Button>
         ) : preview ? (
@@ -149,7 +151,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
         ) : !heldJoining && !checkUnavailable && !requestUnknown && (request || !pending) ? (
           <Button type="submit" variant="primary" loading={busy || checking}
             aria-describedby={verifiedInvite ? inviteHintId : undefined}
-            disabled={existing !== null || waiting || cooldown > 0 || checking}>
+            disabled={existing !== null || waiting || cooldown > 0 || checking || (verifiedInvite && !controller.deviceReady)}>
             {submitLabel}
           </Button>
         ) : null}
@@ -193,11 +195,12 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
 }
 
 /** The `org-dialog` modal wired to the shell. */
-export function OrgDialogScreen({ shell, accountName, initialMode, held }: {
+export function OrgDialogScreen({ shell, accountName, deviceReady, initialMode, held }: {
   readonly shell: OrgEntryShell;
   readonly accountName: string | null;
+  readonly deviceReady: boolean;
   readonly initialMode?: OrgDialogMode;
   readonly held?: HeldInvitation;
 }) {
-  return <OrgDialogView controller={useOrgDialog(shell, accountName, initialMode, held)} />;
+  return <OrgDialogView controller={useOrgDialog(shell, accountName, deviceReady, initialMode, held)} />;
 }
