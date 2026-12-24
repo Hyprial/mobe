@@ -208,6 +208,21 @@ def test_a_failed_start_kept_by_a_refused_deletion_is_not_retried(slow, exit_fir
     slow.finish()
 
 
+def _hold_the_admitted_restart(slow):
+    """Pause an automatic restart directly after its admission, before it is launched."""
+
+    allowed, admitted, proceed = slow.harness._automatic_restore_allowed, Event(), Event()
+
+    def held(spec):
+        answer = allowed(spec)
+        admitted.set()
+        assert proceed.wait(20)
+        return answer
+
+    slow.monkeypatch.setattr(slow.harness, "_automatic_restore_allowed", held)
+    return admitted, proceed
+
+
 def _after_the_early_check(slow, action):
     """Run ``action`` once, directly after the deletion found no start in flight."""
 
@@ -237,15 +252,7 @@ def test_a_restart_admitted_before_the_plan_keeps_the_folder(slow, early, phase,
     if phase == "timed-out":
         slow.monkeypatch.setattr(slow.harness, "_start_timeout_seconds", 0.2)
     slow.now += 11.0
-    allowed, admitted, proceed, failures = slow.harness._automatic_restore_allowed, Event(), Event(), []
-
-    def held(spec):
-        answer = allowed(spec)
-        admitted.set()
-        assert proceed.wait(20)
-        return answer
-
-    slow.monkeypatch.setattr(slow.harness, "_automatic_restore_allowed", held)
+    (admitted, proceed), failures = _hold_the_admitted_restart(slow), []
 
     def stop():
         try:
@@ -297,6 +304,56 @@ def test_a_restart_admitted_before_the_plan_keeps_the_folder(slow, early, phase,
     slow.client.reconcile()
     slow.release = None
     slow.finish()
+
+
+@pytest.mark.parametrize("desired", [False, True], ids=["first", "desired"])
+def test_a_late_process_whose_first_stop_fails_is_stopped_by_a_retry(slow, desired):
+    slow.client.start(slow.spec)
+    if desired:
+        slow.app.desired_state.upsert_harness(slow.spec)
+    slow.exit()
+    slow.release, launch, stops = Event(), slow.launch, []
+
+    def launch_with_one_failing_stop(spec):
+        process = launch(spec)
+        stop = process.stop
+
+        def stop_process():
+            stops.append(process.running)
+            if len(stops) == 1:
+                raise OSError("injected stop failure")
+            stop()
+
+        process.stop = stop_process
+        return process
+
+    slow.launch = launch_with_one_failing_stop
+    slow.now += 11.0
+    admitted, proceed = _hold_the_admitted_restart(slow)
+
+    def start():
+        proceed.set()
+        assert slow.held.wait(5)
+
+    restart = Thread(target=slow.client.reconcile)
+    restart.start()
+    try:
+        assert admitted.wait(5)
+        asked = _after_the_early_check(slow, start)
+        with pytest.raises(DaemonRequestError) as failure:
+            destroy_agent(slow.app, "worker")
+        assert asked == [False] and failure.value.code == "LIFECYCLE_OPERATION_UNSETTLED"
+    finally:
+        proceed.set()
+        slow.release.set()
+        restart.join(20)
+    slow.release = None
+    wait_until(lambda: stops or (slow.record is not None and slow.record.completed_start is not None), timeout=3)
+    slow.client.reconcile()
+    process = slow.launcher.launches[-1][2]
+    assert process.running and slow.step() == "1" and slow.sentinel.is_file()
+    slow.finish()
+    assert stops == [True, True]
 
 
 @pytest.mark.parametrize("kind", ["create", "resume"])
