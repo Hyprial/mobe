@@ -200,7 +200,7 @@ func (n *mesh) carry(from, to *device, conn net.Conn) {
 	_ = json.Unmarshal(frame, &r)
 	n.note(from.id, to.id, r.Op)
 	n.mu.Lock()
-	old, reports := n.old[to.id], n.reports
+	old, reports, m := n.old[to.id], n.reports, to.m
 	n.mu.Unlock()
 	if r.Op == "member-announce" && !reports {
 		return
@@ -213,7 +213,7 @@ func (n *mesh) carry(from, to *device, conn net.Conn) {
 	}
 	near, far := net.Pipe()
 	defer near.Close()
-	go to.m.ServeControl(far, from.keyTo(to.serverPublic()))
+	go m.ServeControl(far, from.keyTo(to.serverPublic()))
 	if _, err := near.Write(frame); err != nil {
 		return
 	}
