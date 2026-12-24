@@ -85,9 +85,14 @@ Who is served:
 For a space of an organization, a node first checks the device against the
 roster of that organization. A device that the roster marks removed is served
 nothing (`not-a-member`) and is not a supplier: its updates are not applied and
-a member does not pull from it. Only a row marked removed counts. A device that
-the roster does not list, an expired lease or a roster that cannot be read
-changes nothing.
+a member does not send it a pull. A blob is checked by its digest, not by which
+device answered: a chunk may come from any node, and bytes that do not match the
+digest are dropped. Only a row marked removed counts. A device that the roster
+does not list, an expired lease or a roster that cannot be read changes nothing.
+
+A node applies a change of its roster to these checks within about 7 seconds:
+it keeps what it read for 5 seconds, and a read may take 2 seconds. While the
+roster cannot be read, the last removals it read stay in force.
 
 A closed organization marks every device removed, so this protocol serves its
 former members nothing, including the `deleted` marker. A member that missed the
