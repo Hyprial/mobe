@@ -58,3 +58,51 @@ it decides only whether the account may add devices.
 `contract/fixtures/signed-roster/rows.json` is read by the Python tests
 (`tests/daemon/org/signed_roster/`) and the Go tests
 (`sidecar/mobe-tailcat/internal/signedroster/`). `reissue.py` beside it writes the file.
+
+## Connection proof
+
+Status: pure functions only. No product path sends or checks this proof yet.
+
+A device connects to each other device with a different connection key, derived from its
+master private key and the other device's server public key. A row holds only the long-term
+keys, so the connecting device proves to the accepting device that a connection key is its own.
+The accepting device picks a random number of 32 bytes for one connection. The connecting
+device answers with 32 bytes.
+
+The message is these fields in this order. Each is a 4-byte big-endian length followed by the
+bytes. Text and node keys are their UTF-8 text, a node key in the `nodekey:` spelling of a row.
+
+| # | Field | Accepting device takes it from |
+|---|---|---|
+| 1 | purpose, `mobe-tailcat/connection-proof/v1` | itself |
+| 2 | random number, 32 raw bytes | itself |
+| 3 | `org` | itself |
+| 4 | connecting `device` | the connecting device's row |
+| 5 | connecting `masterPublic` | the connecting device's row |
+| 6 | connecting `serverPublic` | the connecting device's row |
+| 7 | accepting `device` | itself |
+| 8 | accepting `masterPublic` | itself |
+| 9 | accepting `serverPublic` | itself |
+| 10 | connection public key | the connection |
+
+The answer is HMAC-SHA256 of the message. Its key is 32 bytes of HKDF-SHA256 with the X25519
+shared secret of the connecting master key and the accepting server key as input, the random
+number as salt and the purpose as info.
+
+Both sides refuse the exchange unless:
+
+- `org` and both device IDs are 1 to 1024 bytes of UTF-8 without U+FFFD, and the two device
+  IDs differ;
+- the five keys are canonical X25519 public keys, not all zero and not of low order, and no two
+  are equal;
+- the random number is not all zero.
+
+The connecting device also refuses when its private key does not match its `masterPublic`, and
+when the connection public key is not the one it derives for the accepting `serverPublic`. It
+answers only for itself: it takes the accepting device from its own list and the connection
+public key from its own derivation. The accepting device also refuses when its server private
+key does not match its `serverPublic`, and compares the answer in constant time. It uses each
+random number for one answer only; the functions keep no state.
+
+`contract/fixtures/connection-proof/examples.json` is read by the Go tests
+(`sidecar/mobe-tailcat/internal/connproof/`). `reissue.py` beside it writes the file.
