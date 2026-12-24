@@ -92,7 +92,7 @@ def test_an_agent_stopped_afterwards_gives_no_reason_and_is_not_started_by_a_mes
     world = not_restored("claude")
     _host_later(world, "answers-again")
     assert world.app.handle("agent.stop", {"name": "writer"})["ok"]
-    answer = world.send("hello")
+    answer = world.send("hello", may_be_refused=True)
     time.sleep(SETTLE_SECONDS)
     seen = world.measure("message after a stop by the user", answer=answer)
     assert seen["starts"] == 0 and not seen["running"] and seen["stored"] != "running", seen
@@ -112,10 +112,11 @@ def test_a_message_from_the_time_of_the_wait_is_tried_once_when_the_wait_ends(ma
     seen = world.measure("one message during the wait, the host never answers", answer=answer)
     assert seen["hostStarts"] == 2 and seen["starts"] == 0 and not seen["running"], seen
     _host_later(world, "still-absent")
-    world.send("again")
+    again = world.send("again")
     world.wait(world.running)
     time.sleep(SETTLE_SECONDS)
-    seen = world.measure("a new message, the host can start")
+    seen = world.measure("a new message, the host can start", answer=again)
+    assert again["ok"], seen
     assert seen["running"] and seen["starts"] == 1 and seen["hostStarts"] == 3, seen
 
 
@@ -143,11 +144,11 @@ def test_a_host_that_cannot_run_ends_the_wait_at_once_with_its_reason(make_world
 def test_two_messages_start_it_once(not_restored) -> None:
     world = not_restored("claude")
     _host_later(world, "still-absent")
-    world.send("first")
-    world.send("second")
+    answers = [world.send("first"), world.send("second")]
     world.wait(world.running)
     time.sleep(SETTLE_SECONDS)
     seen = world.measure("two messages")
+    assert all(answer["ok"] for answer in answers), seen
     assert seen["running"] and seen["starts"] == 1, seen
     assert "startupFailure" not in seen["agentList"][0], seen
 
@@ -164,6 +165,25 @@ def test_a_new_message_starts_it(not_restored, state, harness) -> None:
     assert answer["ok"], seen
     assert seen["running"] and seen["starts"] == 1, seen
     assert world.session in world.starts()[0], seen
+
+
+@pytest.mark.parametrize("harness", ["claude", "pi", "codex"])
+@pytest.mark.parametrize("before", ["nothing", "a-refused-start-by-hand"])
+def test_a_message_some_time_after_the_round_starts_it(not_restored, before, harness) -> None:
+    """The runtime has forgotten the named member by then; its address must still take the message."""
+    world = not_restored(harness)
+    if before != "nothing":
+        world.start_host()
+        world.host.silent = True
+        assert not world.start_by_hand()["ok"]
+        world.host.silent = False
+    time.sleep(ONE_TRY_SECONDS)
+    world.measure(f"some time after the round, before: {before}")
+    _host_later(world, "answers-again")
+    answer = world.send("hello")
+    world.wait(world.running)
+    seen = world.measure("message some time later", answer=answer)
+    assert seen["running"] and seen["starts"] == 1, seen
 
 
 @pytest.mark.parametrize("harness", ["claude", "pi", "codex"])

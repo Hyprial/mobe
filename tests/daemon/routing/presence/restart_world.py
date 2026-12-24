@@ -36,7 +36,9 @@ import json
 import socket
 import subprocess
 import sys
+import threading
 import time
+import traceback
 from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
@@ -61,6 +63,7 @@ RESTORE_SECONDS = 80
 LATER_SECONDS = 15
 SETTLE_SECONDS = 2
 STARTING_SECONDS = 4
+IDLE_MS = 400 * 24 * 60 * 60 * 1000
 WAIT_SECONDS = min(RESTORE_ROUND_SECONDS, 20.0)
 
 
@@ -104,6 +107,7 @@ class World:
         self.terminal: str | None = None
         self.seconds: float | str | None = None
         self.events: list[tuple[str, dict]] = []
+        self.answers: list[dict] = []
         self.timers: list[Timer] = []
         self.endpoint = hc_core_socket_path(home)
         self.app: DaemonApplication | None = None
@@ -277,22 +281,41 @@ class World:
         self.app._close_home_lease()
         self.app = self._daemon()
 
-    def send(self, text: str) -> dict:
-        """A message of the user to the Agent, on the path a client uses."""
-        return self._answer("message.send", {
+    def send(self, text: str, *, may_be_refused: bool = False) -> dict:
+        """A message of the user to the Agent, on the path a client uses; a refused one ends the case."""
+        answer = self._answer("message.send", {
             "from": "user:owner", "to": [self.address], "message": text, "summary": text, "idempotencyKey": uuid4().hex,
         })
+        assert may_be_refused or answer["ok"], self.measure(f"the message {text!r} was refused", answer=answer)
+        return answer
 
-    def start_by_hand(self) -> dict:
+    def start_by_hand(self, **more) -> dict:
         """What ``mobe agent start <program> --name writer --member <member>`` asks the daemon."""
         return self._answer("agent.start", {
-            "name": "writer", "harness": self.harness, "mode": "interactive", "member": self.member})
+            "name": "writer", "harness": self.harness, "mode": "interactive", "member": self.member, **more})
+
+    def leave_the_agent_idle(self) -> None:
+        """Now is so late that the daemon would leave the Agent alone after a restart."""
+        later = time.time_ns() // 1_000_000 + IDLE_MS
+        self.app._restore_now_ms = lambda: later
 
     def _answer(self, method: str, params: dict) -> dict:
         try:
-            return self.app.handle(method, params, _trusted_message_origin="ipc")
+            answer = self.app.handle(method, params, _trusted_message_origin="ipc")
         except DaemonRequestError as error:
-            return {"ok": False, "code": error.code, "error": str(error)}
+            answer = {"ok": False, "code": error.code, "error": str(error)}
+        self.answers.append({"method": method, "answer": answer})
+        return answer
+
+    def tries(self) -> dict:
+        """The refused restores, the tries under way, and where a try stands."""
+        frames = sys._current_frames()
+        return {
+            "refused": sorted(self.app.__dict__.get("_not_restored", {})),
+            "underWay": dict(self.app.__dict__.get("_restoring_on_message", {})),
+            "standing": [traceback.format_stack(frames[thread.ident])[-6:] for thread in threading.enumerate()
+                         if thread.name == "mobe-restore-on-message" and thread.ident in frames],
+        }
 
     def published(self) -> bool:
         return self.address in self.app._routes.registered()
@@ -340,6 +363,7 @@ class World:
             "secondsUntilRunning": self.seconds, "waitLimit": WAIT_SECONDS,
             "published": self.published(), "running": self.running(), "stored": self.stored(),
             "starts": len(self.starts()), "hostStarts": self.host_starts, "status": self.status(),
+            "address": self.address, "answers": self.answers, "tries": self.tries(),
             "agentList": [row for row in self.app.handle("agent.list", {})["agents"]
                           if names & {row.get("actor"), row.get("name"), row.get("uri")}],
             "log": [event for event in self.events

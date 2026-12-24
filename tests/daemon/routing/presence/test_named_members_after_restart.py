@@ -5,7 +5,8 @@ daemon serves; it does not depend on the terminal host.  A member the user stopp
 or whose Agent was deleted, has none.
 
 Every case prints one ``MEASURED`` line before it checks anything (use ``-rA`` to
-see it in a pass).
+see it in a pass).  When a program ends, its row is stored as stopped first; the
+list of running members follows with the next look at it.
 """
 
 from __future__ import annotations
@@ -76,6 +77,7 @@ def test_a_member_whose_program_ended_keeps_its_address_no_matter_when_it_ended(
     with_daemon.restart_daemon(watch=True)
     with_daemon.end_program()
     assert with_daemon.wait(lambda: with_daemon.stored() == "stopped"), with_daemon.measure("not noticed")
+    assert with_daemon.wait(lambda: not with_daemon.running()), with_daemon.measure("still shown as running")
     first = without_daemon.measure("ended while no daemon ran")
     second = with_daemon.measure("ended while the daemon ran")
     assert first["published"] == second["published"], (first, second)
