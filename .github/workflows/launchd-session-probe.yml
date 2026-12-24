@@ -50,6 +50,8 @@ jobs:
           uv tool install --python 3.12 'mobe==0.5.6.1' || { note FAIL "install 0.5.6.1"; exit 1; }
           py="$(uv tool dir)/mobe/bin/python"
           "$py" -m mobe.cli version --json
+          check "0.5.6.1: init without a service" "$py" -m mobe.cli init --no-service --json
+          check "0.5.6.1: stop the plain daemon" "$py" -m mobe.cli daemon stop --json
           check "0.5.6.1: writes and loads its own service" "$py" -m mobe.cli daemon service install --yes
           unit="$HOME/Library/LaunchAgents/com.hyprial.mobe.daemon.plist"
           job="$domain/com.hyprial.mobe.daemon"
