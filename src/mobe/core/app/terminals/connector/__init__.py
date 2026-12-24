@@ -18,6 +18,7 @@ from mobe.kernel import (
 )
 
 from ..members import launch_resource_token, member_launch_binding, member_supervisor, shelve_member_launch
+from ..supervisor import terminal_user_folders
 from .prepare import prepare_launch
 from .process import MemberProcess
 
@@ -122,6 +123,7 @@ class MemberTerminalConnector:
                 operator_skill=selects_operator_skill(agent),
             )
             terminal_environment = {**environment, **prepared.environment}
+            terminal_environment.update(terminal_user_folders(terminal_environment, app.mobe_home))
             if 'MOBE_WORKER_SESSION_REF_FILE' in prepared.environment:
                 terminal_environment.pop('MOBE_WORKER_SESSION_REF', None)
             try:
