@@ -768,6 +768,8 @@ NATIVE_ORIGINS_PART = {
     "core/domain/cells/documents/repair.py": ("resident", ("new-module: the path owner's care for its cell documents (#1747, #1689, #1860)",)),
     "core/edge/adapters/storage/replicated_spaces/composition/state/reclaims.py": ("resident", ("new-module: reclaim OrgFS blobs against all local projections (#2103)",)),
     "core/app/autoupdate/retry.py": ("resident", ("new-module: daemon-owned upgrade retry journal",)),
+    "core/runtime/ports/platform_messaging/__init__.py": ("resident", ("new-module: platform outbound text messaging port and frozen value contracts (#2308)",)),
+    "core/edge/adapters/platform/lark/outbound/messaging/__init__.py": ("resident", ("new-module: Lark outbound text messaging adapter implementing PlatformMessaging (#2308)",)),
     "core/domain/messaging/conversations/groups/membership.py": ("resident", ("new-module: commit manual group member changes and record retries (#2133)",)),
     "core/domain/cells/kinds/org/signed_roster/__init__.py": ("resident", ("new-module: signed device list rows (#2629)",)),
 }
