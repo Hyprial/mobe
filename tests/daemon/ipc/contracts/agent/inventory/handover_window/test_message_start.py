@@ -1,4 +1,8 @@
-"""A message starts a member whose program ended by itself, and never one the user stopped."""
+"""A message starts a member whose program ended by itself, and never one the user stopped.
+
+One start checks twice that the session can be resumed. ``agent.start`` checks before it changes the Agent's record;
+the lifecycle start checks again with the saved model added, and is the only check for callers that go there directly.
+"""
 
 from dataclasses import replace
 
@@ -38,7 +42,7 @@ def test_a_message_starts_only_a_program_that_ended_by_itself(app, interactive_m
     else:
         assert len(supervisor.launches) == 2
         argv, _ = supervisor.launches[1]
-        assert argv[argv.index('--resume') + 1] == native and resumed == [native]
+        assert argv[argv.index('--resume') + 1] == native and set(resumed) == {native}
 
 
 @pytest.mark.parametrize('saved', [None, 'same', 'moved-link'])
