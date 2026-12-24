@@ -92,7 +92,8 @@ does not list, an expired lease or a roster that cannot be read changes nothing.
 
 A node applies a change of its roster to these checks within about 7 seconds:
 it keeps what it read for 5 seconds, and a read may take 2 seconds. While the
-roster cannot be read, the last removals it read stay in force.
+roster cannot be read, the last removals it read stay in force. After a restart
+these come from the roster stored on the device, until the first read succeeds.
 
 A closed organization marks every device removed, so this protocol serves its
 former members nothing, including the `deleted` marker. A member that missed the
