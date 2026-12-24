@@ -93,7 +93,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import (
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.blob_authority import BlobAuthority
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import announce_payload
-from mobe.core.edge.adapters.transport.transport import KeySpace, Registration, TransportSession
+from mobe.core.runtime.ports.interface import KeySpace, Registration, TransportSession
 
 if TYPE_CHECKING:
     from mobe.kernel import ActorHost, EffectLane
