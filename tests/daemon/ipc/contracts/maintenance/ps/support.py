@@ -33,6 +33,14 @@ from tests.shell.diagnostics.test_ps_status_snapshot import (
 )
 from tests.support.application_port import FakeMaintenancePort
 
+class _StatusTransport:
+    def transport_info(self) -> dict[str, object]:
+        return {}
+
+    def close(self) -> None:
+        return None
+
+
 TOP_LEVEL_CORE_FIELDS = frozenset(
     {
         "daemon",
@@ -242,6 +250,9 @@ class StaticTransport:
             raise self.error
         return dict(self.status)
 
+    def transport_info(self) -> dict[str, object]:
+        return {}
+
     def close(self) -> None:
         return None
 
@@ -256,6 +267,9 @@ class BlockingTransport:
         self.entered.set()
         assert self.release.wait(5.0)
         return dict(self.status)
+
+    def transport_info(self) -> dict[str, object]:
+        return {}
 
     def close(self) -> None:
         self.release.set()
@@ -312,6 +326,7 @@ def base_application(
     app._inbox = FakeInbox()  # type: ignore[assignment]
     app._harnesses = CountingSupervisor()  # type: ignore[assignment]
     app._presence = StubPresence()  # type: ignore[assignment]
+    app._transport = _StatusTransport()  # type: ignore[assignment]
     app._lifecycle_manager = _InlineLifecycleManager(app)  # type: ignore[assignment]
     return app
 

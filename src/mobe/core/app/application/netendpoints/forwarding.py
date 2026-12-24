@@ -50,9 +50,10 @@ from mobe.core.app.application.netendpoints.reconcile_requests import (
     ForwardingReconcileRequests,
     ReconcileWaiter,
 )
+from mobe.core.app.application.netendpoints.endpoints import validate_runtime_zenoh_endpoints
+from mobe.core.app.application.netendpoints.reconciliation.redial import ForwardingRedialMixin
 from mobe.core.app.bootstrap.discovery  import (
     ForwardingEndpoints,
-    merge_endpoints,
 )
 from mobe.core.edge.api import desired_mobile_exposure_for_app
 from mobe.identity import read_settings_username
@@ -104,7 +105,7 @@ def record_tcp_slot_ports(app: object, reported: tuple[str, ...]) -> None:
         )
 
 
-class _ForwardingOpsMixin:
+class _ForwardingOpsMixin(ForwardingRedialMixin):
     """Application cluster mixin; the state owner is DaemonApplication."""
 
     _attach_org_peers = staticmethod(attach)
@@ -528,6 +529,8 @@ class _ForwardingOpsMixin:
             reconcile_slot_bindings(self, reason="tick")
         previous = self._forwarding_effective
         current = backend.list_reachable_endpoints()
+        if not validate_runtime_zenoh_endpoints(self, current):
+            return
         self._forwarding_effective = current
         poll = getattr(backend, "last_poll", None)
         peers = poll.get("peers") if isinstance(poll, dict) else None
@@ -597,34 +600,8 @@ class _ForwardingOpsMixin:
                 remaining_forwarding = backend.list_reachable_endpoints()
             else:
                 remaining_forwarding = backend.list_reachable_endpoints()
-        configured = getattr(self, "_connect_configured", ())
-        discovered = getattr(self, "_connect_discovered", ())
-        connect = merge_endpoints(configured, remaining_forwarding, discovered)
-        transport = getattr(self, "_transport", None)
-        if transport is None:
-            self._forwarding_effective = remaining_forwarding
-            self._forwarding_dialed = remaining_forwarding
-            self._forwarding_redial_attempted = None
-            self.zenoh_connect = connect
-            return
-        started_at = time.monotonic()
-        transport.reconfigure_connect(connect)
-        set_endpoint_peers = getattr(transport, "set_endpoint_peers", None)
-        if callable(set_endpoint_peers):
-            set_endpoint_peers(remaining_endpoint_peers)
-        self._forwarding_effective = remaining_forwarding
-        self._forwarding_dialed = remaining_forwarding
-        self._forwarding_redial_attempted = None
-        self.zenoh_connect = connect
-        self._log(
-            "info",
-            "zenoh",
-            "zenoh.forwarding.detached",
-            tailnetId=tailnet_id,
-            action="rebuilt",
-            dialed=list(remaining_forwarding),
-            connect=len(connect),
-            durationMs=int((time.monotonic() - started_at) * 1000),
+        self._withdraw_forwarding_connect(
+            tailnet_id, remaining_forwarding, remaining_endpoint_peers
         )
 
     def _retry_degraded_redemption_throttled(
@@ -714,56 +691,6 @@ class _ForwardingOpsMixin:
             self._org_directory_address_digest = digest
             self._org_inventory_quick_retry = False
             self._org_inventory_retry_attempted_at = None
-
-    def _redial_forwarding(self, current: tuple[str, ...]) -> None:
-        """Rebuild the session to dial ``current`` when it names a new endpoint.
-
-        Zenoh fixes its connect set when the session opens, so a peer the
-        sidecar mapped later -- or a relaunch that re-mapped every port -- was
-        never dialed until a daemon restart (plan §C, step 3). Only a NEW
-        endpoint triggers a rebuild: a pure removal (the sidecar died and
-        reports nothing) leaves Zenoh retrying a dead port, which is harmless,
-        instead of costing two interruptions per sidecar blip. The configured
-        and host-tailnet endpoints are recomposed in startup order, so a
-        redial never drops them. Each distinct set is attempted once; a failed
-        rebuild restores the old session and stays visible as
-        ``restartRequired`` until the set changes again.
-        """
-
-        dialed = self._forwarding_dialed or ()
-        if not set(current) - set(dialed):
-            return
-        transport = self._transport
-        if transport is None or current == self._forwarding_redial_attempted:
-            return
-        self._forwarding_redial_attempted = current
-        connect = merge_endpoints(
-            self._connect_configured, current, self._connect_discovered
-        )
-        started_at = time.monotonic()
-        try:
-            transport.reconfigure_connect(connect)
-        except Exception as error:  # noqa: BLE001 - the old session is restored
-            self._log(
-                "warn",
-                "zenoh",
-                "zenoh.forwarding.redial_failed",
-                dialed=list(dialed),
-                wanted=list(current),
-                detail=str(error)[:300],
-            )
-            return
-        self._forwarding_dialed = current
-        self.zenoh_connect = connect
-        self._log(
-            "info",
-            "zenoh",
-            "zenoh.forwarding.redialed",
-            previous=list(dialed),
-            dialed=list(current),
-            connect=len(connect),
-            durationMs=int((time.monotonic() - started_at) * 1000),
-        )
 
 
     # -- reply-before-reconcile (0.5.5.1 hotfix, 2026-10-28) -----------------

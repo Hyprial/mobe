@@ -57,6 +57,10 @@ _SESSION_LOG = "mobe log --component daemon --event zenoh.session"
 
 def _metrics(result: JsonObject, base: dict[str, object]) -> dict[str, object]:
     metrics = dict(base)
+    zenoh = result.get("zenoh")
+    transport = zenoh.get("transport") if isinstance(zenoh, dict) else None
+    if isinstance(transport, dict):
+        metrics["transport"] = dict(transport)
     forwarding = result.get("forwarding")
     if not isinstance(forwarding, dict):
         metrics["connectionTelemetry"] = {
