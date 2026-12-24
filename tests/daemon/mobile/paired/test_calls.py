@@ -21,7 +21,7 @@ METHODS = PageMethod.from_catalog(
     [{**entry, "state": "available", "callable": True, "reason": None} for entry in daemon_request_declarations()]
 )[0]
 EXECUTES = sorted(method.name for method in METHODS.values() if method.confirmation == "execute")
-WRITE, READ = "conversations.title.set", "conversations.get"
+WRITE, READ = "conversations.members.remove", "conversations.get"
 
 
 def _params(name: str) -> dict[str, Any]:

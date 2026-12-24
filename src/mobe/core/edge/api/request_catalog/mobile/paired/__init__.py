@@ -18,6 +18,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
+from math import ceil
 from typing import TYPE_CHECKING, Any
 
 from mobe.kernel import DaemonRequestError, PageAccessError, PageMethod, ipc_errors
@@ -110,7 +111,7 @@ def published_entry(method: PageMethod, *, ready: bool) -> dict[str, Any]:
         "resultSchema": result_schema,
         **({"mode": method.mode} if method.mode != "unary" else {}),
         **confirmation,
-        "timeoutSeconds": method.deadline(UNDECLARED_CALL_SECONDS),
+        "timeoutSeconds": ceil(method.deadline(UNDECLARED_CALL_SECONDS)),
     }
 
 
