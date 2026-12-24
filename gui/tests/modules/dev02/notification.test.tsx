@@ -67,7 +67,7 @@ describe('统一通知：状态层', () => {
     expect(state.notices.map((n) => n.text)).toEqual(['功能暂不可用。']);
   });
 
-  it('push-notice 携带来源，去重键为文案+来源', () => {
+  it('push-notice 携带来源；看起来相同的提示只留最新一条，来源不同也一样', () => {
     let state: AppState = createFixtureState(DEMO_BASELINE);
     state = appReducer(state, {
       type: 'push-notice', tone: 'warning', text: '功能暂不可用。', source: 'agent.start',
@@ -78,10 +78,9 @@ describe('统一通知：状态层', () => {
     state = appReducer(state, {
       type: 'push-notice', tone: 'warning', text: '功能暂不可用。', source: 'agent.start',
     });
-    expect(state.notices.map((n) => n.source)).toEqual([
-      'connection.adapter.add',
-      'agent.start',
-    ]);
+    expect(state.notices.map((n) => n.source)).toEqual(['agent.start']);
+    state = appReducer(state, { type: 'push-notice', tone: 'error', text: '功能暂不可用。' });
+    expect(state.notices.map((n) => n.tone)).toEqual(['warning', 'error']);
   });
 
   it('旧 set-notice 镜像不携带来源', () => {

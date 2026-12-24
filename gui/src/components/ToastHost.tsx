@@ -12,20 +12,20 @@
  * whatever its tone or `autoDismiss`: a 「刷新」 that disappears before it can be used is an action dropped. The
  * action's `onSelect` is the caller's function, kept in the queue as it was handed over.
  * Decision record (#2881, 2026-12-25): a toast that stays until it is closed is docked in the page instead of floating
- * over it, where it hid the chat composer. One rule, `leavesOnItsOwn`, decides both the timer and the place. The dock
- * publishes how far it reaches up from the bottom of the window as `--ui-notice-dock`; dialogs, phone panels and the
- * floating toasts end above that line, so a toast raised from a dialog is seen without covering the dialog. The dialog's
- * backdrop still covers the whole window, or the page beside the dock would stay usable behind a modal.
+ * over it, where it hid the chat composer. One rule, `leavesOnItsOwn`, decides both the timer and the place. In a chat
+ * the dock sits directly above the composer, which keeps its place at the bottom; elsewhere it is the last row of the
+ * page. Dialogs, phone panels and the floating toasts end above the dock (`--ui-notice-dock`), so a toast raised from a
+ * dialog is seen without covering the dialog. The dialog's backdrop still covers the whole window.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { useCallback, useEffect } from 'react';
 import type { Dispatch } from 'react';
 import type { AppAction, NoticeItem } from '../state/types';
 import { MotionItem } from './motion';
+import { useRootLength } from './notifications';
 import { Button } from './primitives';
 import { Icon, type IconName } from './primitives/Icon';
 
 const AUTO_DISMISS_MS = 4000;
-const DOCK_VARIABLE = '--ui-notice-dock';
 
 const TONE_ICONS: Readonly<Record<NoticeItem['tone'], IconName>> = {
   info: 'info',
@@ -43,28 +43,6 @@ const TONE_LABELS: Readonly<Record<NoticeItem['tone'], string>> = {
 
 function leavesOnItsOwn(notice: NoticeItem): boolean {
   return !notice.action && (notice.autoDismiss ?? (notice.tone === 'info' || notice.tone === 'success'));
-}
-
-function useDockHeight(docked: boolean) {
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const dock = ref.current;
-    if (!docked || !dock) return undefined;
-    const root = document.documentElement;
-    const publish = () => {
-      root.style.setProperty(DOCK_VARIABLE, `${Math.max(0, window.innerHeight - dock.getBoundingClientRect().top)}px`);
-    };
-    publish();
-    const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(publish);
-    sizes?.observe(dock);
-    window.addEventListener('resize', publish);
-    return () => {
-      sizes?.disconnect();
-      window.removeEventListener('resize', publish);
-      root.style.removeProperty(DOCK_VARIABLE);
-    };
-  }, [docked]);
-  return ref;
 }
 
 function Toast({
@@ -118,7 +96,7 @@ export function ToastHost({
 }) {
   const floating = notices.filter(leavesOnItsOwn);
   const staying = notices.filter((notice) => !leavesOnItsOwn(notice));
-  const dock = useDockHeight(staying.length > 0);
+  const dock = useRootLength<HTMLDivElement>('--ui-notice-height', staying.length > 0, (element) => element.offsetHeight);
   if (notices.length === 0) {
     return null;
   }

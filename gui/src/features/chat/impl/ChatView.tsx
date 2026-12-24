@@ -16,11 +16,14 @@
  *   更多 menu, whose one item opens the service-group application above the stream.
  * - (main-agent S3a, 2026-12-20) In the main Agent's conversation the controller supplies `mainAgent`; its harness
  *   setup guidance replaces the composer until first start (#1304). Reading history is independent of setup.
+ * - (#2881, 2026-12-25) The page publishes how much room its composer takes at the bottom (`--ui-composer-height`), so
+ *   notices that stay sit directly above it. The assistant dialog's composer does not.
  */
 import './chat.css';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Avatar } from '../../../components/avatar';
 import { Button, Chip, Dialog, EmptyState, ErrorState, Field, IconButton, LoadingState, Tabs, TruncatedText } from '../../../components/primitives';
+import { useRootLength } from '../../../components/notifications';
 import { ShellBackButton } from '../../../components/shell';
 import { ApplyForGroup } from './admission/Admission';
 import { PeerMore } from './admission/PeerMore';
@@ -235,6 +238,9 @@ export function ChatView({ model, actions, mainAgent, application }: ChatViewPro
   const closed = model.membership !== null && model.membership !== 'member';
   const root = useRef<HTMLElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
+  const composerShown = !mainAgent?.settingUp && model.subject !== null && model.composer.capability === 'ready';
+  const composerForm = useRootLength<HTMLFormElement>('--ui-composer-height', composerShown,
+    (form) => (form.parentElement ?? form).getBoundingClientRect().bottom - form.getBoundingClientRect().top);
   const headingId = useId();
   function abandon() {
     actions.onAbandonUnknown?.();
@@ -284,8 +290,8 @@ export function ChatView({ model, actions, mainAgent, application }: ChatViewPro
       )}
       {model.subject?.address && <PeerAddress key={model.subject.address} address={model.subject.address} />}
       {mainAgent && <MainAgentAssist assist={mainAgent} status={model.status} />}
-      {!mainAgent?.settingUp && model.subject && model.composer.capability === 'ready' && (
-        <Composer model={model.composer} inputRef={composerInput} onDraftChange={actions.onDraftChange} onSend={actions.onSend}
+      {composerShown && (
+        <Composer model={model.composer} inputRef={composerInput} formRef={composerForm} onDraftChange={actions.onDraftChange} onSend={actions.onSend}
           onRecapDraftChange={actions.onRecapDraftChange}
           onMentionsNeeded={actions.onMentionsNeeded} onMention={actions.onMention} onCancelQuote={actions.onCancelQuote} />
       )}

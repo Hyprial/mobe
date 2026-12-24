@@ -547,7 +547,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case 'set-notice': {
       const id = nextNoticeId();
       const deduped = state.notices.filter(
-        (item) => !(item.text === action.text && item.source === undefined),
+        (item) => !(item.text === action.text && item.tone === 'info'),
       );
       return {
         ...state,
@@ -558,9 +558,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
 
     case 'push-notice': {
       const id = nextNoticeId();
-      const sameNotice = (item: { readonly text: string; readonly source?: string }) =>
-        item.text === action.text && item.source === action.source;
-      const deduped = state.notices.filter((item) => !sameNotice(item));
+      const deduped = state.notices.filter((item) => !(item.text === action.text && item.tone === action.tone));
       return {
         ...state,
         notices: [

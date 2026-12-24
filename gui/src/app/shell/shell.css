@@ -14,7 +14,9 @@
      draws its own (`ShellPage`) takes over and the shell's bar is hidden for that page.
    - Notices that stay until they are closed take a second row under the main area, so they never cover the page
      (#2881). The sidebar and the desktop panel keep their full height; on a phone the row is as wide as the screen.
-     Layers fixed to the viewport end above that row, at `--ui-notice-dock` (components/ToastHost.tsx). */
+     In a chat the notices lie over the main area instead, directly above the composer, and the chat leaves room for
+     them, so the composer never moves. Layers fixed to the viewport end above the notices, at `--ui-notice-dock`
+     (components/notification.css). */
 
 .app-frame {
   display: grid;
@@ -52,6 +54,16 @@
 
 .app-frame > .toast-host {
   grid-area: 2 / 2;
+}
+
+.app-frame:has(.chat-composer-float) > .toast-host {
+  grid-row: 1;
+  align-self: end;
+  margin-bottom: var(--ui-notice-lift);
+}
+
+.app-frame:has(.chat-composer-float) .toast-dock {
+  padding-bottom: var(--ui-space-2);
 }
 
 .app-main {

@@ -7,8 +7,9 @@
  * open dialog; a missing provider fails loudly.
  * Decision record (GUI rework F, 2026-12-09): the local notification centre is deleted, so the
  * two cases that read the entry and its source from its list are replaced by one that checks the
- * toast text alone. A notice keeps its `source` as data for de-duplication only: no surface shows it,
+ * toast text alone. A notice keeps its `source` as data: no surface shows it,
  * and P5's notifications do not read the local notices (coordinator decision B, 2026-12-09).
+ * (#2881, 2026-12-25) Toasts that stay are docked in the page and those that leave float; one live region holds both.
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -122,6 +123,26 @@ describe('useNotifyUnavailable', () => {
     });
 
     expect(document.querySelectorAll('.toast.toast-warning')).toHaveLength(1);
+  });
+
+  it('docks the toasts that stay, floats the ones that leave, and publishes the height only while one is docked', () => {
+    const dispatch = vi.fn();
+    const notices = [
+      { id: 1, tone: 'warning' as const, text: '写入被拒绝。' },
+      { ...unavailableNotice('试聊'), id: 2 },
+      { id: 3, tone: 'success' as const, text: '已保存', action: { label: '刷新', onSelect: vi.fn() } },
+      { id: 4, tone: 'info' as const, text: '已复制' },
+    ];
+    const height = () => document.documentElement.style.getPropertyValue('--ui-notice-height');
+    const texts = (group: string) => [...document.querySelectorAll(`${group} .toast-text`)].map((node) => node.textContent);
+    const view = render(<ToastHost notices={notices} dispatch={dispatch} />);
+    expect(texts('.toast-dock')).toEqual(['写入被拒绝。', '已保存']);
+    expect(texts('.toast-float')).toEqual(['试聊暂不可用。', '已复制']);
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    expect(height()).toBe('0px');
+    view.rerender(<ToastHost notices={[notices[3]!]} dispatch={dispatch} />);
+    expect(document.querySelector('.toast-dock')).toBeNull();
+    expect(height()).toBe('');
   });
 
   it('deduplicates repeated operations of the same function', async () => {
