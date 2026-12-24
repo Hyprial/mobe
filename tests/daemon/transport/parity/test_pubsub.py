@@ -17,6 +17,9 @@ Decision record (file header; no inline comments by repository rule):
 from __future__ import annotations
 
 import threading
+import time
+
+import pytest
 
 from mobe.core.runtime.ports import KeySpace
 
@@ -244,3 +247,35 @@ def test_concurrent_puts_from_several_threads_all_arrive(pair) -> None:
 
     assert seen.wait_for(threads * per_thread), f"received {len(seen.items)} of {threads * per_thread}"
     assert len({s.key for s in seen.items}) == threads * per_thread
+
+
+def test_a_put_with_enough_time_arrives(pair) -> None:
+    owner, peer = pair
+    keys = KeySpace()
+    actor = unique_actor("bounded")
+    seen = Collector()
+    peer.subscribe(keys.inbox_all(actor), seen)
+    reach(owner, seen, keys, actor)
+
+    owner.put(keys.inbox(actor, "m1"), b"in time", timeout=5.0)
+
+    assert seen.wait()
+    assert seen.payloads() == [b"in time"]
+
+
+def test_the_native_put_refuses_an_expired_end_time(pair) -> None:
+    """Called below the authority, whose own check would hide a missing native one."""
+
+    owner, peer = pair
+    keys = KeySpace()
+    actor = unique_actor("expired")
+    seen = Collector()
+    peer.subscribe(keys.inbox_all(actor), seen)
+    reach(owner, seen, keys, actor)
+
+    with pytest.raises(TimeoutError):
+        owner._native.put(keys.inbox(actor, "late"), b"late", deadline=time.monotonic())
+    owner._native.put(keys.inbox(actor, "m1"), b"next", deadline=time.monotonic() + 5.0)
+
+    assert seen.wait()
+    assert seen.payloads() == [b"next"]
