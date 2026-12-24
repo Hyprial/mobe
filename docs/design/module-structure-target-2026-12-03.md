@@ -69,6 +69,7 @@ src/mobe/
 cli, gui ──> kernel + Daemon Request 契约
 core/edge/api ──> core/domain ──> core/runtime/ports <── core/edge/adapters
 core/domain ──> core/engine ──> kernel
+core/engine/teleport ──> core/runtime/ports
 core/app ──> 全部（唯一选择具体实现的地方）
 ```
 
@@ -166,7 +167,7 @@ CLI 和 GUI host 目前用到 kernel 的本机 IPC、`ProcessFileLock`、`Method
 | `transport`（zenoh、presence）、`network`（路由、可达性、tailcat） | `edge/adapters/transport`；Port 定义在 `runtime/ports` | 中 |
 | `service_grants` | `domain/cells`（能力） | 高 |
 | `service_connect`、`services`、`forwarding` | `edge/services` | 中 |
-| `teleport`、`transfer` | 迁移语义归 `core/engine`，打包与传输归 `edge/adapters` | 中 |
+| `teleport`、`transfer` | 迁移语义归 `core/engine/teleport`，打包与传输归 `edge/adapters/teleport`，harness 数据的导出和落地归各 `edge/adapters/harness`，Cell 的归 `domain/cells`；`transfer` 删除。见[架构边界 3.1](architecture-boundaries-2026-12-03.md) | 高 |
 | `request_catalog`、`ipc`、`facade`、`mcp`、`path_authz` | `edge/api` | 中 |
 | `agent_templates`、`user_agent` | `domain/cells`（类型声明与数据） | 中 |
 | `application`、`composition`、`bootstrap`、`configuration`、`lifecycle`、`lifecycle_manager`、`processes`、`operations`、`upgrade`、`autoupdate`、`updates`、`status`、`actor_custody`、`hooks`、`state_persistence`、`route_registration`、`runtime`、`correlation`、`identity`、`user_key` | 以 `core/app` 为主，逐项确认后拆到所属圈 | 中 |
