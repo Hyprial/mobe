@@ -40,7 +40,13 @@ change or delete them. There is no list of admitted Codex files.
 mobe writes only the projected files, only in the daemon's first preparation of
 a launch; a later preparation of the same launch writes nothing. The body is the
 projected one, except that `config.toml` for a custom model provider sets
-`cli_auth_credentials_store = "ephemeral"`.
+`cli_auth_credentials_store = "ephemeral"`; the file name is matched in any case.
+
+A login file name is refused in any case for every harness (`Auth.json` is
+`auth.json` on macOS and Windows). For Codex, two items whose targets differ only
+in case are refused and both are named. A name that the platform would read as
+another path (a backslash, drive or `:` on Windows, or a part ending in a dot or
+space there) refuses the start before anything changes.
 
 - A projected file replaces what is there as a whole, also when the user or
   Codex changed it, or created it first. It is written to a temporary file with
@@ -51,9 +57,16 @@ projected one, except that `config.toml` for a custom model provider sets
 - mobe records the path and SHA-256 of what it wrote in
   `<agent home>/state/config/<entity token>/codex-written-files.json`, outside
   `CODEX_HOME`.
+- The order is delete, write, record. A file is recorded after it was written or
+  found identical, so after a successful start an identical file counts as
+  mobe's. A failed start records only earlier entries that still apply and the
+  files it actually wrote.
 - A file that left the source is deleted only when the record names it and its
   bytes are still the recorded ones. A changed one stays and the start reports
-  the notice `CODEX_CONFIG_FILE_KEPT`. Folders are never removed.
+  the notice `CODEX_CONFIG_FILE_KEPT`; either way it leaves the record. A path
+  that is now the same file as a projected one (renamed in case only) is not
+  touched. A record with an unusable path counts as unreadable. Folders are never
+  removed.
 - Without a readable private record, including an Agent from before the record
   existed, nothing is deleted and no notice is given.
 - With no `config.toml` in the source and none written before, mobe leaves the

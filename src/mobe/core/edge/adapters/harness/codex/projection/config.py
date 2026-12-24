@@ -1,4 +1,8 @@
-"""The ``config.toml`` body mobe writes and the resume model it declares."""
+"""The ``config.toml`` body mobe writes and the resume model it declares.
+
+On macOS and Windows a source file ``Config.toml`` is ``config.toml``, so the body
+rules apply to the name in any case.
+"""
 
 from __future__ import annotations
 
@@ -19,7 +23,7 @@ def codex_projection_body_for_model_vendor(
 ) -> bytes:
     """Return the native bytes required by one model-vendor auth policy."""
 
-    if native_path != "config.toml" or model_provider in {None, "openai"}:
+    if native_path.casefold() != "config.toml" or model_provider in {None, "openai"}:
         return projected
     try:
         parsed = tomllib.loads(projected.decode("utf-8"))
