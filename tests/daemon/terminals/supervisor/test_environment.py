@@ -1,4 +1,5 @@
 import math
+import sys
 from pathlib import Path
 import tomllib
 
@@ -38,7 +39,10 @@ def test_private_environment_is_secret_free_and_home_scoped(
     assert private["PATH"] == "/usr/bin"
     assert private["LANG"] == "C.UTF-8"
     assert private["LC_CTYPE"] == "zh_CN.UTF-8"
-    assert private["XDG_RUNTIME_DIR"] == "/run/user/1000"
+    if sys.platform.startswith("linux"):
+        assert private["XDG_RUNTIME_DIR"] == "/run/user/1000"
+    else:
+        assert "XDG_RUNTIME_DIR" not in private
     assert private["HC_SESSION"] == hc_session_name(home)
     assert private["HC_SOCKET"] == str(hc_core_socket_path(home))
     core_root = home / "state" / "hc" / "core"
