@@ -1,3 +1,8 @@
+# Decision record (replaced mailboxes, 2026-12-24):
+# - The public target is the mailbox this device recorded as its own. When the
+#   directory names another one, ours was replaced by another device: it is
+#   still polled, marked ``replaced``, until ``release_replaced`` lets it go.
+#   Both facts come from saved records, so a restart changes nothing.
 """Keep public application and private invitation mailboxes separate, including their cursors."""
 
 from dataclasses import dataclass
@@ -16,6 +21,7 @@ class PollTarget:
     mailbox_id: str
     cursor: str | None
     invitation_only: bool
+    replaced: bool = False
 
     def active(self, home: Path, space_id: str, now_ms: int) -> bool:
         if releasing(home, self.mailbox_id):
@@ -79,7 +85,8 @@ def poll_targets(home: Path, fs: Any, space_id: str, now_ms: int) -> list[PollTa
             targets = []
             public = read_private_mailbox(home, space_id)
             if public_ref and public:
-                targets.append(PollTarget(*public_ref, public.get("cursor"), False))
+                ours = public["issuer"], public["mailboxId"]
+                targets.append(PollTarget(*ours, public.get("cursor"), False, replaced=ours != public_ref))
             box = invitation_box(home, space_id)
             if invited and box:
                 targets.append(PollTarget(box.address.issuer, box.address.mailbox_id, box.cursor, True))

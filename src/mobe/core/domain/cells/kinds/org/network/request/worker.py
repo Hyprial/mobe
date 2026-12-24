@@ -55,12 +55,8 @@ from .address import validate_issuer, validate_mailbox_id
 from .invitations import resolve_proof
 from .invitations.polling import PollTarget, has_active_invitations, poll_targets
 from .invitations.upkeep import (
-    credential_is_refused,
-    forget_closed_mailbox,
-    mailbox_backfill,
-    mailbox_is_gone,
-    mailbox_upkeep,
-    maintain_public_address,
+    credential_is_refused, forget_closed_mailbox, mailbox_backfill, mailbox_is_gone, mailbox_upkeep,
+    maintain_public_address, release_replaced,
 )
 from .invitations.delivery import DEFER, delivery_refusal, expires_too_soon, renewed_attempt
 from .policy import read_accept_requests
@@ -556,7 +552,8 @@ def process_org_mailbox_once(
     """Run one non-actor poll pass.
 
     ``closed_mailbox`` names a public mailbox to replace: the issuer closed it or
-    refuses its credential. ``now_ms`` fixes the clock for the whole pass.
+    refuses its credential. ``emptied_mailbox`` names a replaced one this pass
+    found nothing left to do in. ``now_ms`` fixes the clock for the whole pass.
     """
 
     log = logger or (lambda *_a, **_k: None)
@@ -577,6 +574,8 @@ def process_org_mailbox_once(
             continue
         if target.issuer != expected_issuer or _is_cancelled(cancel_event, expected_gen, gen_reader):
             continue
+        if target.replaced and not ports.mailbox.holds_mailbox(target.mailbox_id):
+            continue
         try:
             def read(target=target):
                 return ports.mailbox.list_requests(target.mailbox_id, cursor=target.cursor)
@@ -590,14 +589,14 @@ def process_org_mailbox_once(
                 except Exception:  # noqa: BLE001
                     pass
             elif not target.invitation_only and (mailbox_is_gone(error) or credential_is_refused(error)):
-                counts["closed_mailbox"] = target.mailbox_id
+                counts["emptied_mailbox" if target.replaced else "closed_mailbox"] = target.mailbox_id
             if polls is None:
                 log("warn", "org", "org.request.list_failed")
             counts["list_failed"] = 1
             continue
         if polls is not None:
             polls.note_requests(item.created_at_ms for item in page.items if item.status == "pending")
-        deferred = False
+        deferred, emptied = False, target.replaced and target.cursor is None and page.next_cursor is None
         for item in page.items:
             if _is_cancelled(cancel_event, expected_gen, gen_reader):
                 break
@@ -608,6 +607,9 @@ def process_org_mailbox_once(
             )
             counts[outcome] += 1
             deferred |= outcome == "deferred"
+            emptied &= outcome == "skipped"
+        if emptied and not _is_cancelled(cancel_event, expected_gen, gen_reader):
+            counts["emptied_mailbox"] = target.mailbox_id
         if page.next_cursor != target.cursor and not deferred and not _is_cancelled(cancel_event, expected_gen, gen_reader):
             try:
                 target.advance(home, org, space_id, page.next_cursor, ts_ms)
@@ -866,6 +868,8 @@ def _poll_space_for_app(
     )
     if tailnet_id == space_id and not (cancel_event and cancel_event.is_set()):
         offer_to_new_device(app, space_id, fs, polls=polls)
+    if emptied := counts.get("emptied_mailbox"):
+        release_replaced(app, org, space_id, emptied)
     closed = counts.get("closed_mailbox")
     if (closed or not counts.get("list_failed")) and not (cancel_event and cancel_event.is_set()):
         maintain_public_address(app, org, closed)

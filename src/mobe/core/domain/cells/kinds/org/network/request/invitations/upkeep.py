@@ -23,14 +23,21 @@
 #   only authority. Whatever cannot be read is unknown and waits for a later scan.
 # - The scan hands over the mailbox it saw published. When the directory names
 #   another one by then, nothing is opened and the next scan decides again.
+# - A mailbox another device replaced may still hold requests, and the registry
+#   may still send applicants to it. The worker keeps polling it, and it is
+#   released only after a poll left nothing to do in it, when the registry does
+#   not name it, and when a fresh read under the policy lock still finds another
+#   mailbox published. The registry is read only once the first holds, and at
+#   most every five minutes. The caller polls only as a live authority.
 # - Only the issuer's exact answer that a credential is invalid makes it
 #   unusable. A public mailbox is then replaced like a closed one, and its
 #   credential is dropped here, since this device can never close it. Invitation
 #   mailboxes keep their retries.
 # - Backfill retries an organization refused for a full account every six to
 #   seven hours.
-# - The policy lock is taken here only by a backfill scan, without waiting, so
-#   a mailbox about to be published is never released. No other function here
+# - The policy lock is taken here only by a backfill scan and by the release of
+#   a replaced mailbox, without waiting, so a mailbox about to be published is
+#   never released. No other function here
 #   takes one: a caller may hold the policy lock of another organization.
 """Close mailboxes nobody uses, and replace public ones the issuer has closed."""
 
@@ -48,6 +55,7 @@ from mobe.core.domain.cells.kinds.user.interface import (
 )
 from mobe.identity import MailboxClosedError, MailboxError, MailboxNotFound, org_from_space_name
 from mobe.kernel import FileLockBusy, ipc_errors
+from ..address import decode_address_v2
 from ..ports import LocalMailbox, RequestMailboxPorts, ScannedMailbox, mailbox_failure_cause
 from ..store import (
     MailboxStoreError, _digest, _read_json, _root, _write_json, mailbox_space_lock, read_private_mailbox,
@@ -75,6 +83,7 @@ _BACKFILL_JITTER_MIN = 5.0
 _BACKFILL_JITTER_MAX = 30.0
 _BACKFILL_CAPPED_MIN = 6 * 3600.0
 _BACKFILL_CAPPED_MAX = 7 * 3600.0
+_REPLACED_RETRY_SECONDS = 300.0
 _CLOSED = "org.mailbox.released"
 _DROPPED = "org.mailbox.credential_dropped"
 _unmatched_warning_due = 0.0
@@ -201,6 +210,46 @@ def retire_leftovers(home: Path, ports: RequestMailboxPorts, space_id: str, publ
         for mailbox_id in leftovers:
             if not releasing(home, mailbox_id):
                 _mark(home, space_id, mailbox_id)
+
+
+def registered_address(app: Any, space_id: str) -> str | None:
+    """The address the organization registry gives to applicants; raise when it cannot be read."""
+
+    registry = app.org_request_admission.org_registry_claim()
+    if registry is None:
+        raise RuntimeError("the organization registry is not configured")
+    return registry.get_join_address(space_id, timeout=_REMOTE_SECONDS)
+
+
+def release_replaced(
+    app: Any, org: str, space_id: str, mailbox_id: str, *, clock: Callable[[], float] = time.monotonic,
+) -> None:
+    """Release our mailbox that another device replaced, after a poll left nothing to do in it.
+
+    It stays while the registry names it, when the directory names it again, and
+    when either cannot be read.
+    """
+
+    from ..policy import policy_operation_lock, published_mailbox
+
+    due = getattr(app, "_replaced_due", None)
+    if due is None:
+        due = app._replaced_due = {}
+    now = clock()
+    if now < due.get(mailbox_id, now):
+        return
+    due[mailbox_id] = now + _REPLACED_RETRY_SECONDS
+    home = Path(app.mobe_home)
+    try:
+        registered = registered_address(app, space_id)
+        if registered is not None and decode_address_v2(registered).mailbox_id == mailbox_id:
+            return
+        with policy_operation_lock(home, org, timeout=0.0):
+            published = published_mailbox(app._orgfs_runtime.facade, space_id)
+            if published is not None and published[1] != mailbox_id:
+                retire_leftovers(home, app._request_mailbox_ports, space_id, published[1])
+    except Exception as error:  # noqa: BLE001
+        _release_failed(app._log, error)
 
 
 def _idle_since(home: Path, space_id: str, row: Any) -> int:
