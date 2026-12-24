@@ -93,7 +93,7 @@ def test_settings_above_the_git_root_do_not_count(tmp_path):
 
 def test_only_member_terminals_accept_the_policy_inputs(root):
     spec = HarnessLaunchSpec("codex", "alice", False)
-    for options in ({"trusted_workspace": root}, {"approve_mobe_tools": True}):
+    for options in ({"trusted_workspace": root}, {"approve_mobe_tools": ("harness_read",)}):
         with pytest.raises(ValueError, match="member terminal"):
             build_codex_launch_inputs(spec, {}, **options)
 

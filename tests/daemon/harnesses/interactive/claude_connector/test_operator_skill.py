@@ -70,4 +70,4 @@ def test_codex_member_launch_gives_the_operator_skill_only_to_the_main_agent(cod
     skills = Path(member.launch['env']['HOME']) / '.agents' / 'skills'
     assert [path.name for path in skills.glob('*')] == ([OPERATOR_SKILL_NAME] if is_main else [])
     argv = member.argv
-    assert ('danger-full-access' in argv) is is_main and ('--approve-for-me' in argv) is not is_main
+    assert ('danger-full-access' in argv) is is_main and ('workspace-write' in argv) is not is_main

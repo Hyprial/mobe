@@ -10,6 +10,7 @@ import pytest
 
 from mobe.core.edge.adapters.harness.codex.interface import new_codex_sessions, prepare_codex_terminal
 from mobe.core.runtime.ports import ModelExecution
+from mobe.core.runtime.ports.interface import MOBE_MESSAGE_TOOLS
 from mobe.kernel import HarnessLaunchSpec
 
 
@@ -46,9 +47,23 @@ def test_the_inbox_tools_and_the_shell_share_one_reference_file(tmp_path):
     server = settings(command)['mcp_servers']['mobe']
     reference = str(tmp_path.resolve() / 'session-ref')
     assert server['args'][-2:] == ['--session-ref-file', reference]
-    assert server['default_tools_approval_mode'] == 'approve'
     assert command.env['MOBE_WORKER_SESSION_REF_FILE'] == reference
     assert 'MOBE_WORKER_SESSION_REF' not in {**command.env, **server['env']}
+
+
+def test_exactly_the_message_tools_run_without_a_question(tmp_path):
+    given = settings(prepare(tmp_path))['mcp_servers']
+    assert set(given) == {'mobe'} and 'default_tools_approval_mode' not in given['mobe']
+    assert given['mobe']['tools'] == {name: {'approval_mode': 'approve'} for name in MOBE_MESSAGE_TOOLS}
+    assert not {'harness_delegate', 'harness_admit_member'} & set(given['mobe']['tools'])
+
+
+def test_a_tool_the_user_switched_off_is_not_switched_on(tmp_path):
+    native = tmp_path / 'native'
+    native.mkdir(mode=0o700)
+    (native / 'config.toml').write_text('[mcp_servers.mobe]\ndisabled_tools = ["harness_send"]\n')
+    given = settings(prepare(tmp_path))['mcp_servers']['mobe']
+    assert not {'disabled_tools', 'enabled_tools'} & set(given)
 
 
 def test_the_terminal_identity_is_left_to_hc(tmp_path):
@@ -79,7 +94,7 @@ def test_instructions_with_any_text_stay_valid_toml(tmp_path):
 def test_an_own_config_that_cannot_be_read_is_left_to_codex(tmp_path):
     (tmp_path / 'native').mkdir(mode=0o700)
     (tmp_path / 'native' / 'config.toml').write_text('not toml [')
-    assert '--approve-for-me' in prepare(tmp_path).argv
+    assert 'workspace-write' in prepare(tmp_path).argv
 
 
 def test_a_magpie_model_is_given_whole_and_in_its_own_home(tmp_path, monkeypatch):

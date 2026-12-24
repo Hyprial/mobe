@@ -5,10 +5,11 @@ Decision record (hc-only, #2465, 2026-12-25):
   the project's ``.codex/config.toml``, which wins over the agent's own
   ``config.toml``; so what the own file says is repeated as arguments, except
   tables, which may hold keys. The Magpie file is mobe's own and holds none.
-- Approval is Codex's own automatic review. ``--approve-for-me`` brings the
-  ``workspace-write`` sandbox and refuses ``--sandbox``, so another sandbox gets
-  the same reviewer by its config key. An approval the user typed is kept.
-- mobe's own MCP tools need no approval: an unattended Codex must reach its inbox.
+- Approval is Codex's own automatic review, written as the three settings that
+  ``--approve-for-me`` stands for. Codex 0.144.4 has the settings but not the flag,
+  and the flag refuses ``--sandbox``. An approval the user typed is kept.
+- mobe's message tools, by name, need no approval: an unattended Codex must reach
+  its inbox. A tool in the user's ``disabled_tools`` stays off.
 - mobe trusts only the workspace it made for the agent, and only without a
   ``.codex``. Elsewhere Codex asks, and hc has no state until a person answers.
 - hc sets the terminal identity by which Codex decides to report its state, so
@@ -27,7 +28,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from mobe.core.runtime.ports.interface import AgentRuntimeContext, require_agent_workspace
+from mobe.core.runtime.ports.interface import MOBE_MESSAGE_TOOLS, AgentRuntimeContext, require_agent_workspace
 from mobe.kernel import (
     HarnessLaunchSpec, interactive_codex_runtime_args, validate_codex_member_plugins, validate_harness_launch_args,
 )
@@ -73,8 +74,6 @@ def _permission_args(args: tuple[str, ...], own_sandbox: object, full_access: bo
     sandbox = (typed[0] if typed else chosen.get('sandbox')
                or ('danger-full-access' if full_access else own_sandbox or 'workspace-write'))
     approval = chosen.get('approvalPolicy')
-    if approval is None and sandbox == 'workspace-write':
-        return ('--approve-for-me',)
     reviewer = 'auto_review' if approval is None else 'user'
     return ('--ask-for-approval', str(approval or 'on-request'), '--sandbox', str(sandbox),
             *_config_argv({'approvals_reviewer': reviewer}))
@@ -100,7 +99,7 @@ def prepare_codex_terminal(
     cwd = Path(cwd).resolve(strict=True)
     inputs = build_codex_launch_inputs(
         spec, environment, tool_profile=True, member_terminal=True, interactive_channel=interactive_channel,
-        allow_legacy_home_fallback=False, approve_mobe_tools=True,
+        allow_legacy_home_fallback=False, approve_mobe_tools=MOBE_MESSAGE_TOOLS,
         trusted_workspace=cwd if _trusted(cwd, context.roots.workspace_root) else None)
     if gateway_launch is None:
         root = Path(context.roots.native_root)

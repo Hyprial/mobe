@@ -24,14 +24,15 @@ from tests.support.actor_hosts import module_actor_host_registry
 
 AUTO_REVIEW = ("-c", 'approvals_reviewer="auto_review"')
 BY_USER = ("-c", 'approvals_reviewer="user"')
+AUTOMATIC = ("--ask-for-approval", "on-request", "--sandbox", "workspace-write", *AUTO_REVIEW)
 
 
 @pytest.mark.parametrize("resume", [None, "thread-1"], ids=["start", "resume"])
 @pytest.mark.parametrize("args, full_access, expected", [
-    ((), False, ("--approve-for-me",)),
-    (("--approve-for-me",), False, ("--approve-for-me",)),
-    (("--approve-for-me",), True, ("--approve-for-me",)),
-    (("--sandbox=workspace-write",), True, ("--approve-for-me",)),
+    ((), False, AUTOMATIC),
+    (("--approve-for-me",), False, AUTOMATIC),
+    (("--approve-for-me",), True, AUTOMATIC),
+    (("--sandbox=workspace-write",), True, AUTOMATIC),
     ((), True, ("--ask-for-approval", "on-request", "--sandbox", "danger-full-access", *AUTO_REVIEW)),
     (("-s", "read-only"), True, ("--ask-for-approval", "on-request", "--sandbox", "read-only", *AUTO_REVIEW)),
     (("--approve-for-me", "-s", "read-only"), False,

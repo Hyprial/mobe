@@ -2,8 +2,11 @@
 
 Decision record (hc-only step 2, #2463, 2026-12-24):
 - ``trusted_workspace`` trusts one folder through the launch's own ``-c`` value,
-  so no config file is written.  ``approve_mobe_tools`` approves the tools of
-  mobe's own server only.  Both default to off and belong to member terminals.
+  so no config file is written.  ``approve_mobe_tools`` names the tools of
+  mobe's own server that run without a question (#2465); its other tools and all
+  other servers follow the member's approval mode.  Both default to off and belong
+  to member terminals.  Codex drops a tool in the server's ``disabled_tools``
+  before it asks for approval, so what the user switched off stays off.
 - Trust turns on the project's ``.codex`` (config, hooks, command rules).  Under
   ``ask`` the folder is trusted ahead of time only when mobe made it and Codex
   would load no ``.codex`` for it, judged at every launch (t1rd, 2026-12-24).
@@ -96,9 +99,8 @@ def _config_argv(flags: Mapping[str, object]) -> tuple[str, ...]:
             prefix = f"mcp_servers.{_toml_key(str(server_name))}"
             for field in ("command", "args", "env"):
                 pairs.append(f"{prefix}.{field}={_toml_value(raw_server[field])}")
-            if "default_tools_approval_mode" in raw_server:
-                mode = raw_server["default_tools_approval_mode"]
-                pairs.append(f"{prefix}.default_tools_approval_mode={_toml_value(mode)}")
+            if "tools" in raw_server:
+                pairs.append(f"{prefix}.tools={_toml_value(raw_server['tools'])}")
     return tuple(part for pair in pairs for part in ("-c", pair))
 
 
@@ -235,7 +237,7 @@ def build_codex_launch_inputs(
     interactive_channel: Mapping[str, object] | None = None,
     allow_legacy_home_fallback: bool = True,
     trusted_workspace: Path | None = None,
-    approve_mobe_tools: bool = False,
+    approve_mobe_tools: tuple[str, ...] = (),
 ) -> CodexLaunchInputs:
     """Build process ``-c`` args and the exact config/read layer they imply.
 
@@ -299,7 +301,8 @@ def build_codex_launch_inputs(
             )
         }
         if approve_mobe_tools:
-            flags["mcp_servers"][MOBE_MCP_SERVER_NAME]["default_tools_approval_mode"] = "approve"
+            flags["mcp_servers"][MOBE_MCP_SERVER_NAME]["tools"] = {
+                name: {"approval_mode": "approve"} for name in approve_mobe_tools}
     if trusted_workspace is not None:
         flags.update(workspace_trust(trusted_workspace))
     if tool_profile:
