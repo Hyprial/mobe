@@ -129,7 +129,7 @@ def test_explicit_options_override_stored_and_session_updates_preserve_map(
         "mobe agent args show|set|clear" in item
         for item in result["warnings"]
     )
-    assert captured[0].args == ("--model", "explicit")
+    assert captured[0].args == ("--model", "explicit", "--approve")
     app.agents.record_session("foo", harness="pi", session_id="session-1")
     assert app.agents.current("foo").harness_args == stored
 

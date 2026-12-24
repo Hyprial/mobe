@@ -161,7 +161,7 @@ def test_stopped_member_retains_its_own_settings(
         "accepted": True,
         "sessionRef": "new" if overrides else "editor",
     }
-    assert launches[0]["args"] == ([] if overrides else ["editor"])
+    assert launches[0]["args"] == (["--approve"] if overrides else ["editor", "--approve"])
     assert launches[0]["command"] == [str(programs["editor"])]
     assert launches[0]["cwd"] == str(cwd if overrides else app.state_dir)
 

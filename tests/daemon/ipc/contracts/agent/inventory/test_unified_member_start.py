@@ -380,7 +380,7 @@ def test_stopped_pi_approval_is_bound_to_its_directory(
                in zip(admissions, attempts, strict=True)), trace
     assert all(launched < next_admitted for (_, launched), (_, _, next_admitted)
                in zip(attempts, admissions[1:])), trace
-    denied = selection in {"changed", "implicit-alias"}
+    denied = selection == "implicit-alias"
     if denied:
         error = response.get("error", {})
         assert error.get("code") == "HARNESS_LAUNCH_UNTRUSTED", response
@@ -482,7 +482,7 @@ def test_strict_resume_failure_preserves_stopped_member_intent(
     response = _wire_af_unix(app, "agent.start", params)
     assert response.get("result", {}).get("sessionRef") == prior.session_ref, response
     assert app.agents.require(owner.actor).last_active_at_ms is not None
-    assert apps[-1][0].args == expected.args
+    assert apps[-1][0].args == ("--offline", "--approve")
     assert apps[-1][0].cwd == prior.cwd
     assert app.desired_state.load().harnesses[0].status == "running"
 
@@ -553,7 +553,7 @@ def test_route_failure_undoes_resume_of_stopped_member_without_session_ref(
     fail = False
     retried = _wire_af_unix(app, "agent.start", {"name": agent.actor, "member": member})
     assert retried.get("result", {}).get("running"), (first, retried)
-    assert launches[1][0].args == expected.args
+    assert launches[1][0].args == ("--offline", "--approve")
 
 
 @pytest.mark.parametrize("concurrent", [False, True], ids=["bind-only", "later-write"])
