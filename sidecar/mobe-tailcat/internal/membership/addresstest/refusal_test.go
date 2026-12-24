@@ -195,6 +195,7 @@ func TestAnOldNoticeCannotComeBack(t *testing.T) {
 	refused("the same number for another address", same)
 	copied.number = number + 2
 	refused("recorded answer with a higher number", copied)
+	n.set(func() { n.route = nil })
 	if event, _ := n.tell(b, claim{device: "a", address: a.at(3), number: number + 1, as: a, keys: a}); event != "address-saved" || n.bytes(b, ".addresses") != before {
 		t.Fatal("a repeated notice is not confirmed as it is")
 	}

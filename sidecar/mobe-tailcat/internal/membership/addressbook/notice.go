@@ -9,7 +9,8 @@
 // has: the proof shows that the connection belongs to the device it names, with the keys of
 // its active row here; the address names the server key of that row; the number is higher
 // than the one it has; and the device answers at the new address. It checks the row again
-// just before it writes. It always sends a challenge first and refuses in one way, so
+// just before it writes. A notice that says what it already has is confirmed after the
+// proof alone. It always sends a challenge first and refuses in one way, so
 // that a stranger does not learn which devices are members. The connection may be older
 // than the lease: a member that was away long is exactly the one that needs the address.
 //
@@ -161,8 +162,8 @@ func (b *Book) accept(conn net.Conn, r request, peer string, deadline time.Time)
 		return "", errRefused
 	}
 	said := stated{n.Address, n.Number}
-	if err := b.check(member.ServerPublic, said); err != nil {
-		return "", err
+	if known, err := b.check(member.ServerPublic, said); known || err != nil {
+		return member.ServerPublic, err
 	}
 	if !b.answers(org, member, n.Address, deadline) {
 		return "", errRefused
@@ -173,13 +174,14 @@ func (b *Book) accept(conn net.Conn, r request, peer string, deadline time.Time)
 	return member.ServerPublic, b.learn(member.ServerPublic, said)
 }
 
-func (b *Book) check(server string, said stated) error {
+func (b *Book) check(server string, said stated) (bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if known := b.saved.Learned[server]; said.Number <= 0 || said.Number < known.Number || said.Number == known.Number && said != known {
-		return errOutdated
+	known := b.saved.Learned[server]
+	if said.Number <= 0 || said.Number < known.Number || said.Number == known.Number && said != known {
+		return false, errOutdated
 	}
-	return nil
+	return said == known, nil
 }
 
 func (b *Book) member(n notice) (rosterexchange.Org, rosterexchange.Member, error) {
@@ -215,7 +217,7 @@ func (b *Book) Step(ctx context.Context, start func(func())) {
 		return
 	}
 	b.mu.Lock()
-	quiet := len(b.saved.Pending) == 0
+	quiet := !b.stored && b.write(b.saved) != nil || len(b.saved.Pending) == 0
 	b.mu.Unlock()
 	if quiet {
 		return

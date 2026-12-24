@@ -3,6 +3,8 @@ package addresstest
 
 import (
 	"bytes"
+	"encoding/json"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -229,5 +231,60 @@ func TestAManagingDeviceThatMovedMayRecordItsEarlierAddress(t *testing.T) {
 	}
 	if n.recorded(b) != earlier || n.recorded(c) != b.address {
 		t.Fatal("a recorded address was taken from the answer")
+	}
+	n.must(c, "authority-set", membership.AuthoritySetParams{TailnetID: org, DeviceIDs: []string{"b"}})
+	if err := n.fetch(c); err != nil {
+		t.Fatalf("only one managing device: %v", err)
+	}
+	if n.recorded(b) != earlier || n.recorded(c) != b.address {
+		t.Fatal("a recorded address was taken from the answer of the only managing device")
+	}
+}
+
+func TestNobodyIsToldBeforeTheChangeIsStored(t *testing.T) {
+	t.Parallel()
+	n, d := network(t, "a", "b")
+	a, b := d[0], d[1]
+	n.eventually("all confirmed", n.settled(a))
+	n.down(a)
+	n.forgetFile(a)
+	if err := os.Mkdir(a.path+".addresses", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	n.set(func() { a.address = a.at(2) })
+	since := n.mark()
+	n.up(a)
+	time.Sleep(4 * time.Second)
+	if slices.ContainsFunc(n.attempts(a, since), func(x attempt) bool { return x.op == "address-notice" }) || n.knows(b, a)() {
+		t.Fatal("told before it was stored")
+	}
+	n.forgetFile(a)
+	n.eventually("b learns", n.knows(b, a))
+	if n.file(a).Own.Address != a.address {
+		t.Fatal("the change is not stored")
+	}
+}
+
+func TestAnEntryThatNamesAnotherKeyIsDropped(t *testing.T) {
+	t.Parallel()
+	n, d := network(t, "a", "b", "c")
+	a, b, c := d[0], d[1], d[2]
+	n.move(a, 2)
+	n.eventually("b learns", n.knows(b, a))
+	n.eventually("b is settled", n.settled(b))
+	n.down(b)
+	f := n.file(b)
+	good := f.Learned[a.serverPublic()]
+	f.Learned[c.serverPublic()] = entry{a.address, good.Number}
+	data, err := json.Marshal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(b.path+".addresses", data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n.up(b)
+	if n.learned(b, a) != good || n.learned(b, c) != (entry{}) {
+		t.Fatalf("after the start: %+v", n.file(b).Learned)
 	}
 }

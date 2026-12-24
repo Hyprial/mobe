@@ -12,11 +12,12 @@
 // themselves, each under its server key. The address file of the engine cannot serve for
 // the first part: it is written before the store is open, so a stop in between would lose
 // the change. A change is any difference from the last start, also a return to the
-// address in the membership store.
+// address in the membership store. So nobody is told about a change before the file has it:
+// if it cannot be written at the start, Step tries again every second and tells nobody.
 //
 // Without the file, the address in the membership store tells which organizations missed a
 // change. A file that cannot be read counts as a change for everybody. Entries of devices
-// that are no longer active go away at the next start.
+// that are no longer active, or whose address names another key, go away at the next start.
 //
 // Try dials the learned address and the recorded one, the one that worked last first. They
 // share the time of the caller. Both name the same server key, which the tunnel checks, so
@@ -29,6 +30,8 @@
 //
 // A device numbers its own notices. The number grows with every change and starts from the
 // clock, so that it also grows after the file was lost. An older number changes nothing.
+// Known limit: if the file is lost and the clock was set back, the others keep the earlier
+// address until the clock has passed the number they have.
 package addressbook
 
 import (
@@ -84,6 +87,7 @@ type Book struct {
 
 	mu      sync.Mutex
 	saved   contents
+	stored  bool
 	worked  map[string]string
 	due     map[string]time.Time
 	running int
@@ -103,7 +107,7 @@ func Open(path string, host Host, own string, names func(address, serverPublic s
 	read, exists := load(path)
 	next := contents{SchemaVersion: 1, Own: read.Own, Pending: []string{}, Learned: map[string]stated{}}
 	for server, s := range read.Learned {
-		if active[server] {
+		if active[server] && names(s.Address, server) {
 			next.Learned[server] = s
 		}
 	}
@@ -141,7 +145,7 @@ func (b *Book) write(next contents) error {
 		err = privatefs.Write(b.path, data)
 	}
 	if err == nil {
-		b.saved = next
+		b.saved, b.stored = next, true
 	}
 	return err
 }
