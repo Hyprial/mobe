@@ -244,16 +244,15 @@ def _has_ended(row):
     if not pid:
         return False
     try:
-        if probe_process_group_or_pid(pid).state is not ProcessLivenessState.DEAD:
-            running = process_birth_identity(pid)
-            return bool(marker and running and process_identities_comparable(marker, running)
-                        and not process_identities_match(marker, running))
-        probe_process(pid)
+        if probe_process_group_or_pid(pid).state is ProcessLivenessState.DEAD:
+            probe_process(pid)
+        running = process_birth_identity(pid)
     except ProcessLookupError:
         return True
     except (OSError, ProcessLivenessProbeError):
         return False
-    return False
+    return bool(marker and running and process_identities_comparable(marker, running)
+                and not process_identities_match(marker, running))
 
 
 def pin(app, spec):
