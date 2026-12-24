@@ -384,6 +384,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
             "default_conversation": default_conversation,
             "reply_to": reply_to, "topic": params.get("topic"), "block": block,
         }
+        keyed = recorded_message_id is not None or DirectSendKey.given_by_caller(operation_key)
         replays: list[JsonObject | None] = []
         for target, legacy_message_id in zip(requested_targets, legacy_message_ids, strict=True):
             replay_id = None
@@ -393,7 +394,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
                 replay_id = legacy_message_id
             replays.append(
                 None if replay_id is None
-                else self._replay_delivery(replay_id, target=target, content=content)
+                else self._replay_delivery(replay_id, target=target, content=content, keyed=keyed)
             )
         conversations = tuple(
             (replay or {}).get("conversationId")

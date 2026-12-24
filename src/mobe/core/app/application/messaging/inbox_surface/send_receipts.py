@@ -24,9 +24,12 @@ Decision notes (CM-PLAN.md「T1b 摘掉调用」, owner rulings 2026-11-19 and
   stored copy whether the content differs and refuses with the code the
   direct user path uses.  An honest repeat and a send with nothing left to
   compare answer the first result, under the conversation it was stored in.
-- A comparison that cannot read the database is ``DAEMON_UNAVAILABLE``: the
-  first result would claim a success nobody checked.  Repeating the call with
-  the same key is safe, since the key still names one message.
+- A database that cannot be read is ``DAEMON_UNAVAILABLE``, for the comparison
+  and, when the caller gave the key or the message id, for the receipt: going
+  on would claim a success nobody checked.  Repeating the call with the same
+  key is safe, since the key still names one message.  A send without a
+  caller's key, also one keyed by its request id, still goes on when its
+  receipt cannot be read: the same request id means the same request.
 """
 
 from __future__ import annotations
@@ -91,22 +94,26 @@ class _SendReceiptsMixin:
         try:
             return self._inbox.compare_send(message_id, **content)
         except sqlite3.Error as error:
-            self._log("warn", "daemon", "send.replay_compare_failed",
-                      messageId=message_id, error=type(error).__name__)
-            raise ipc_errors.DaemonUnavailableError(
-                "this idempotencyKey already has a send, but the stored message could not be "
-                "read, so it is unknown whether this content was sent before; "
-                "repeat the same call with the same idempotencyKey",
-            ) from error
+            raise self._unread_send(message_id, error) from error
+
+    def _unread_send(self, message_id: str, error: sqlite3.Error) -> ipc_errors.DaemonUnavailableError:
+        self._log("warn", "daemon", "send.replay_read_failed",
+                  messageId=message_id, error=type(error).__name__)
+        return ipc_errors.DaemonUnavailableError(
+            "the record of earlier sends could not be read, so it is unknown whether this "
+            "content was sent before; repeat the same call with the same idempotencyKey",
+        )
 
     def _replay_delivery(
-        self, message_id: str, *, target: str, content: JsonObject
+        self, message_id: str, *, target: str, content: JsonObject, keyed: bool
     ) -> dict[str, Any] | None:
         """The durable receipt of an earlier identical send, or None (B6).
 
         The message id is derived from the operation id, so a replayed send
         reaches the same id.  A receipt short-circuits the whole boundary: no
-        second delivery attempt.  Other *content* under that id is refused.
+        second delivery attempt.  Other *content* under that id is refused.  An
+        unreadable receipt never blocks a send without a caller's key; a *keyed*
+        one is refused as retryable before anything is submitted.
         """
 
         reader = getattr(self._inbox, "submission_result_for_message", None)
@@ -114,8 +121,12 @@ class _SendReceiptsMixin:
             return None
         try:
             receipt = reader(message_id)
-        except Exception:  # noqa: BLE001 - a replay read never blocks a send
-            return None
+        except Exception as error:  # noqa: BLE001 - a replay read never blocks a send without a key
+            if not keyed:
+                return None
+            if isinstance(error, sqlite3.Error):
+                raise self._unread_send(message_id, error) from error
+            raise
         if receipt is None:
             return None
         differs, stored_in = self._compare_send(message_id, content)
