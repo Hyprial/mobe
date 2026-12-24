@@ -516,9 +516,10 @@ class _ForwardingOpsMixin(ForwardingRedialMixin):
 
         from .reconciliation import reconcile_invitations
         from .reconciliation.signing_keys import handover_for
-        from mobe.core.app.composition.tailnet import replay_owed_receipts
+        from mobe.core.app.composition.tailnet import replay_owed_receipts, retry_owed_discovery
 
         replay_owed_receipts(self)
+        retry_owed_discovery(self)
         handover_for(self).run()
         try:
             reconcile_invitations(self)

@@ -17,6 +17,7 @@ from collections.abc import Callable, Iterator
 from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -217,6 +218,99 @@ def test_a_home_that_never_signed_in_is_ready_and_waits_for_nothing(offline) -> 
     assert daemon.forwarding()["state"] == "off"
     assert "detail" not in daemon.forwarding()
     assert "network" not in daemon.app.handle("daemon.status", {})
+
+
+class _InterruptedFirstLogin:
+    """A first login cut off before its default organization was found.
+
+    The account record, the receipts, their recovery, the threads and the sidecar
+    process are real. The registry answers only while the network switch is on, and
+    ``search`` stands for what the lifecycle does with the answer.
+    """
+
+    def __init__(self, daemon: _Offline, monkeypatch: pytest.MonkeyPatch) -> None:
+        from mobe.core.app.daemon_wiring.onboarding.org_registry import OrgRegistryLifecycle
+        from mobe.core.app.onboarding.operations import OperationService
+        from mobe.identity import OrgRegistryUnavailable
+        from mobe.kernel import atomic_json_write
+        from tests.daemon.onboarding.application.test_serving_recovery import ISSUER, _bootstrap
+
+        app, owner = daemon.app, "tester"
+        settings = app.mobe_home / "settings.json"
+        current = json.loads(settings.read_text(encoding="utf-8")) if settings.exists() else {}
+        atomic_json_write(settings, {
+            **current, "owner": owner, "identityMode": "oidc", "identityIssuer": ISSUER, "userId": "test-sub",
+        })
+        journal = OperationService.open(app.state_dir / "onboarding")
+        control = _bootstrap(owner)
+        login = journal.begin_auth(control, "login", "first-login-test", "op-first-login")
+        journal.mark_authenticated(control, login.operation_id, owner)
+        receipt = journal.accept_initialize(
+            control, "first-login-initialize-" + "a" * 32, "op-initialize", "receipt-initialize",
+            promotion=lambda _record: None,
+        )
+        journal.mark_initialize(control, receipt.operation_id, "unknown")
+        monkeypatch.setattr(OperationService, "open", lambda _root: journal)
+        app.user_issuer = ISSUER
+        self.asked = self.found = 0
+        principal = SimpleNamespace(owner=owner, generation=1)
+        admission = SimpleNamespace(app=app, principal=lambda: principal)
+        self.lifecycle = admission.registry_lifecycle = OrgRegistryLifecycle(admission)
+
+        def claim() -> object:
+            self.asked += 1
+            if daemon.offline.exists():
+                raise OrgRegistryUnavailable("network-unreachable")
+            return object()
+
+        def search(_registry: object, **_kwargs: Any) -> None:
+            self.found += 1
+
+        admission.org_registry_claim = claim
+        self.lifecycle._discover = search
+        app.org_request_admission = admission
+
+
+def test_an_interrupted_first_login_finds_its_organization_when_the_network_returns(offline, monkeypatch) -> None:
+    daemon = offline("signed-in")
+    login = _InterruptedFirstLogin(daemon, monkeypatch)
+    daemon.start()
+    _until("the first search failed", lambda: daemon.count("org.discovery.failed") == 1)
+    assert daemon.forwarding()["state"] == "waiting-network"
+    time.sleep(2.5)
+    assert (login.asked, login.found) == (1, 0)
+
+    daemon.offline.unlink()
+    _until("the organization is found", lambda: daemon.count("org.discovery.recovered") == 1)
+    assert daemon.count("zenoh.forwarding.network_back") == 1
+    time.sleep(2.5)
+    assert (login.asked, login.found) == (2, 1)
+    assert daemon.count("daemon.ready") == 1
+    assert daemon.failure is None
+
+
+def test_stopping_during_the_search_ends_it(offline, monkeypatch) -> None:
+    daemon = offline("signed-in")
+    login = _InterruptedFirstLogin(daemon, monkeypatch)
+    searching = threading.Event()
+
+    def search(_registry: object, *, bound_principal: object, **_kwargs: Any) -> None:
+        searching.set()
+        assert daemon.app.stop_event.wait(30.0)
+        login.lifecycle.require_current(bound_principal)
+        login.found += 1
+
+    login.lifecycle._discover = search
+    daemon.start()
+    _until("the first search failed", lambda: daemon.count("org.discovery.failed") == 1)
+    daemon.offline.unlink()
+    assert searching.wait(30.0)
+    _until("the search belongs to the daemon", lambda: daemon.app._restore_thread.name == "org-discovery-retry")
+    worker = daemon.app._restore_thread
+    daemon.stop()
+    assert not worker.is_alive()
+    assert (login.asked, login.found) == (2, 0)
+    assert daemon.failure is None
 
 
 def test_two_local_agents_exchange_messages_while_offline(offline, monkeypatch, root) -> None:

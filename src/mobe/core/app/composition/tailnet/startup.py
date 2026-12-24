@@ -14,11 +14,18 @@
 # - The debt belongs to one start of one home. A home keeps its account for good, so
 #   a new start only has to drop what an earlier one left.
 #   At startup the same failure ends the daemon; a serving daemon keeps running.
+# - An interrupted first login searches for its default organization once per start
+#   (#2784). When that search fails on a start without a network, it is owed too and
+#   retried here, on the same pass and interval. It asks the registry and may wait
+#   for an approval, so it runs on a thread, one at a time. That thread takes the
+#   place of the finished restore thread, so a stop gives it the same bounded join.
 """Prepare the existing directory import before launching the local sidecar."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+import threading
 import time
 from typing import Any
 
@@ -46,6 +53,15 @@ class OwedReplay:
     tailnet_ids: frozenset[str]
     due_at: float = 0.0
     failed_code: str | None = None
+
+
+@dataclass
+class OwedDiscovery:
+    """An organization search that failed offline; ``search`` answers whether it is over."""
+
+    search: Callable[[], bool]
+    due_at: float = 0.0
+    worker: threading.Thread | None = None
 
 
 def build_tailnet_service(app: Any) -> TailnetService:
@@ -151,3 +167,24 @@ def replay_owed_receipts(app: Any) -> None:
         return
     app._owed_startup_replay = None
     app._log("info", "zenoh", "membership.startup_replay.completed")
+
+
+def retry_owed_discovery(app: Any) -> None:
+    """Search again for the default organization once a sidecar runs; never waits."""
+
+    owed = getattr(app, "_owed_discovery", None)
+    supervisor = getattr(app, "_forwarding_supervisor", None)
+    if owed is None or supervisor is None or app.stop_event.is_set() or time.monotonic() < owed.due_at:
+        return
+    if (owed.worker is not None and owed.worker.is_alive()) or supervisor.endpoints() is None:
+        return
+
+    def search() -> None:
+        if owed.search():
+            app._owed_discovery = None
+        else:
+            owed.due_at = time.monotonic() + _REPLAY_AGAIN_SECONDS
+
+    worker = threading.Thread(target=search, name="org-discovery-retry", daemon=True)
+    worker.start()
+    owed.worker = app._restore_thread = worker
