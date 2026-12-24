@@ -19,9 +19,10 @@
 #   another organization.
 """Close mailboxes nobody uses, and replace public ones the issuer has closed."""
 
-from collections.abc import Callable, Iterator, Set
+from collections.abc import Callable, Iterator, Mapping, Set
 from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
+import random
 from threading import Lock
 import time
 from typing import Any
@@ -30,7 +31,7 @@ from mobe.core.domain.cells.kinds.user.interface import (
     MailboxCapabilityMissing,
     MailboxUnauthorized,
 )
-from mobe.identity import MailboxClosedError, MailboxError, MailboxNotFound
+from mobe.identity import MailboxClosedError, MailboxError, MailboxNotFound, org_from_space_name
 from mobe.kernel import FileLockBusy, ipc_errors
 from ..ports import LocalMailbox, RequestMailboxPorts, mailbox_failure_cause
 from ..store import (
@@ -49,6 +50,14 @@ _REMOTE_SECONDS = 5.0
 _LOCK_SECONDS = 5.0
 _LOCK_RETRY_SECONDS = 0.25
 _RELEASE_RETRY_SECONDS = 5.0
+_BACKFILL_FIRST_MIN = 60.0
+_BACKFILL_FIRST_MAX = 600.0
+_BACKFILL_GAP_MIN = 3600.0
+_BACKFILL_GAP_MAX = 7200.0
+_BACKFILL_RESCAN_MIN = 300.0
+_BACKFILL_RESCAN_MAX = 600.0
+_BACKFILL_JITTER_MIN = 5.0
+_BACKFILL_JITTER_MAX = 30.0
 _unmatched_warning_due = 0.0
 _unmatched_warning_lock = Lock()
 
@@ -446,3 +455,137 @@ def maintain_public_address(
         if not published:
             app._log("warn", "org", "org.mailbox.renew_failed", errorClass=type(error).__name__)
     states[org] = (closed_mailbox or replacing, clock(), published)
+
+
+def _owner_matches(app: Any, space_owner: object) -> bool:
+    if not isinstance(space_owner, str) or not space_owner:
+        return False
+    bare = space_owner.removeprefix("user:")
+    candidates: set[str] = set()
+    owner = getattr(app, "owner", None)
+    if isinstance(owner, str) and owner:
+        candidates.add(owner.removeprefix("user:"))
+    user_id = getattr(app, "user_id", None)
+    if isinstance(user_id, str) and user_id:
+        candidates.add(user_id if user_id.startswith("u.") else f"u.{user_id}")
+    return bare in candidates
+
+
+def _backfill_candidates(
+    app: Any,
+    capped: set[str],
+    is_live_authority: Callable[[str], bool] | None,
+) -> list[tuple[str, str]]:
+    from ...authorities.login import waiting
+    from ...create.sub_org import effective_tailnet_id
+    from ..policy import read_request_mailbox_ref
+    from .polling import accepts_invitations
+
+    runtime = getattr(app, "_orgfs_runtime", None)
+    fs = getattr(runtime, "facade", None) if runtime is not None else None
+    home = getattr(app, "mobe_home", None)
+    if fs is None or not home:
+        return []
+    home_path = Path(home)
+    waiting_ids = set(waiting(app))
+    found: list[tuple[str, str]] = []
+    try:
+        spaces = sorted(fs.spaces(), key=lambda item: item.space_id)
+    except Exception:  # noqa: BLE001
+        return []
+    for space in spaces:
+        space_id = space.space_id
+        if space_id in capped or space_id in waiting_ids:
+            continue
+        org = org_from_space_name(space.name, space_id=space_id)
+        if org is None or not _owner_matches(app, getattr(space, "owner", None)):
+            continue
+        if not accepts_invitations(fs, space_id):
+            continue
+        ref = read_request_mailbox_ref(fs, space_id)
+        if ref is not None:
+            if releasing(home_path, ref[1]):
+                continue
+            try:
+                private = read_private_mailbox(home_path, space_id)
+            except MailboxStoreError:
+                continue
+            if private is None or private["mailboxId"] != ref[1] or private["state"] == "active":
+                continue
+        if is_live_authority is not None:
+            tailnet_id = effective_tailnet_id(fs, home_path, org, space_id=space_id)
+            if not is_live_authority(tailnet_id):
+                continue
+        found.append((space_id, org))
+    return found
+
+
+def mailbox_backfill(
+    app: Any,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+    rng: Any = random,
+    running: Callable[[], bool] = lambda: True,
+    is_live_authority: Callable[[str], bool] | None = None,
+) -> Callable[[], float | None]:
+    """Open missing request mailboxes for existing owned organizations one at a time."""
+
+    account_due = clock() + rng.uniform(_BACKFILL_FIRST_MIN, _BACKFILL_FIRST_MAX)
+    per_org_retry: dict[str, tuple[float, float]] = {}
+    capped: set[str] = set()
+
+    def step() -> float | None:
+        nonlocal account_due
+        if not running() or getattr(app, "network_isolated", False):
+            return None
+        admission = getattr(app, "org_request_admission", None)
+        if admission is None:
+            return None
+        now = clock()
+        if now < account_due:
+            return max(0.0, account_due - now)
+        candidates = _backfill_candidates(app, capped, is_live_authority)
+        candidate_ids = {space_id for space_id, _ in candidates}
+        for space_id in per_org_retry.keys() - candidate_ids:
+            del per_org_retry[space_id]
+        ready = next(
+            ((space_id, org) for space_id, org in candidates if per_org_retry.get(space_id, (0.0, 0.0))[0] <= now),
+            None,
+        )
+        if ready is None:
+            rescan_due = now + rng.uniform(_BACKFILL_RESCAN_MIN, _BACKFILL_RESCAN_MAX)
+            if candidates:
+                next_org = min(per_org_retry[sid][0] for sid, _ in candidates)
+                account_due = min(next_org, rescan_due)
+            else:
+                account_due = rescan_due
+            return max(0.0, account_due - now)
+        space_id, org = ready
+        try:
+            admission.open_mailbox(org)
+            per_org_retry.pop(space_id, None)
+            account_due = clock() + rng.uniform(_BACKFILL_GAP_MIN, _BACKFILL_GAP_MAX)
+        except Exception as error:  # noqa: BLE001
+            code = getattr(error, "code", None)
+            if code == ipc_errors.ORG_MAILBOX_LIMIT_REACHED:
+                capped.add(space_id)
+                per_org_retry.pop(space_id, None)
+                account_due = clock() + rng.uniform(_BACKFILL_GAP_MIN, _BACKFILL_GAP_MAX)
+            elif code == ipc_errors.RATE_LIMITED:
+                data = getattr(error, "data", None)
+                retry_ms = data.get("retryAfterMs") if isinstance(data, Mapping) else None
+                wait_s = (
+                    retry_ms / 1000.0
+                    if type(retry_ms) is int and retry_ms > 0
+                    else _BACKFILL_RESCAN_MIN
+                )
+                account_due = clock() + wait_s + rng.uniform(_BACKFILL_JITTER_MIN, _BACKFILL_JITTER_MAX)
+            else:
+                _, previous = per_org_retry.get(space_id, (0.0, 0.0))
+                delay = _backoff(previous)
+                per_org_retry[space_id] = (clock() + delay, delay)
+                account_due = clock() + rng.uniform(_BACKFILL_RESCAN_MIN, _BACKFILL_RESCAN_MAX)
+                app._log("warn", "org", "org.mailbox.backfill_failed", errorClass=type(error).__name__)
+        return max(0.0, account_due - clock())
+
+    return step

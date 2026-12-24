@@ -51,7 +51,13 @@ from ..lifecycle.registry import registry_lifecycle
 from .address import validate_issuer, validate_mailbox_id
 from .invitations import resolve_proof
 from .invitations.polling import PollTarget, has_active_invitations, poll_targets
-from .invitations.upkeep import forget_closed_mailbox, maintain_public_address, mailbox_is_gone, mailbox_upkeep
+from .invitations.upkeep import (
+    forget_closed_mailbox,
+    mailbox_backfill,
+    mailbox_is_gone,
+    mailbox_upkeep,
+    maintain_public_address,
+)
 from .policy import read_accept_requests
 from .scheduling import DEFAULT_GAP_SECONDS, MailboxKey, MailboxWork
 from .scheduling.loop import run_worker, same_account_relogin
@@ -881,12 +887,20 @@ def _start_worker(app: Any, poll_interval_seconds: float, invitation: tuple[str,
         Path(app.mobe_home), ports, app._log,
         running=lambda: not worker.stop_event.is_set() and not worker._generation_changed(),
     )
+    backfill = mailbox_backfill(
+        app,
+        running=lambda: not worker.stop_event.is_set() and not worker._generation_changed(),
+        is_live_authority=lambda tid: _is_live_tailnet_authority(app, tid),
+    )
 
     registry_due = 0.0
 
     def upkeep() -> float | None:
         nonlocal registry_due
         delay = sweep()
+        backfill_delay = backfill()
+        if backfill_delay is not None:
+            delay = backfill_delay if delay is None else min(delay, backfill_delay)
         swept_at = time.monotonic()
         if swept_at < registry_due:
             return min(registry_due - swept_at, delay if delay is not None else float("inf"))
