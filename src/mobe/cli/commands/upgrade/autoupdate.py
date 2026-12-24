@@ -18,14 +18,15 @@ from mobe.cli.commands.common.groups import group
 from mobe.cli.commands.upgrade.auto_restart import apply_pending_restart_when_idle
 from mobe.cli.commands.common.pending_restart import (
     _clear_pending_restart,
-    _installed_version_from_receipt,
-    _pending_is_superseded,
-    _pending_restart_verdict,
+    _installed_build,
+    _probe_restart_state,
     _read_pending_restart,
     _restart_daemon_onto_install,
+    _restart_state,
+    _settle_pending_restart,
 )
 from mobe.cli.commands.daemon.restart import _record_autoupdate_restart_confirmation, _record_autoupdate_restart_not_required
-from mobe.cli.commands.common.support import JsonObject, _probe_reports_running, _utc_now
+from mobe.cli.commands.common.support import JsonObject, _utc_now
 from mobe.cli.commands.upgrade.commands import _developer_install_skip, upgrade_app
 autoupdate_app = group(
     help="Inspect daemon-owned automatic upgrades."
@@ -87,16 +88,10 @@ def autoupdate_status(
         from mobe.cli.commands.common.support import request_upgrade_steps as request_steps
 
         pending = _read_pending_restart()
-        receipt_version = _installed_version_from_receipt()
-        superseded = isinstance(pending, dict) and _pending_is_superseded(pending, receipt_version)
-        restart_state = _pending_restart_state(pending, installed_version=receipt_version)
+        state, _ = _probe_restart_state(pending, _installed_build())
+        settled = state == "stopped" or (state == "applied" and pending is None)
+        restart_state = None if settled else state
         restart_required = restart_state in ("waiting", "unverified")
-        if not restart_required:
-            restart_hint = None
-        elif superseded and restart_state == "unverified":
-            restart_hint = "mobe daemon status"
-        else:
-            restart_hint = "mobe daemon restart"
         return {
             "ok": True,
             "trigger": "daemon",
@@ -113,9 +108,8 @@ def autoupdate_status(
             "lastRun": read_last_run(services._state_dir()),
             "pendingRestart": pending,
             "pendingRestartState": restart_state,
-            **({"pendingRestartSuperseded": True} if superseded else {}),
             "restartRequired": restart_required,
-            "restartHint": restart_hint,
+            "restartHint": "mobe daemon restart" if restart_required else None,
             "scheduler": scheduler,
             "upgradeSteps": request_steps(services),
         }
@@ -156,34 +150,6 @@ def _channel_status(home: Path) -> JsonObject:
     status["availableWheel"] = wheel.name
     status["availableDecision"] = updates.channel_decision(installation, receipt, wheel)
     return status
-
-
-def _pending_restart_state(
-    pending: JsonObject | None, *, installed_version: str | None = None
-) -> str | None:
-    """Is the recorded pending restart still owed?  The verdict ``mobe daemon
-    upgrade apply`` uses (``_pending_restart_verdict``), so status and apply
-    cannot disagree; ``unverified`` also covers no daemon answering in time.
-
-    Only probes when a record exists, with a short budget: status must stay
-    cheap, and ``ping`` answers mid-restore without an actor snapshot.
-    """
-    services = get_services()
-
-    if pending is None:
-        return None
-    try:
-        probe = services._daemon_probe(timeout=1.0)
-    except (
-        ipc_errors.DaemonUnavailableError,
-        ipc_errors.DaemonDisconnectedError,
-        ipc_errors.IpcTimeoutError,
-        services.CliError,
-    ):
-        return "unverified"
-    if not _probe_reports_running(probe):
-        return "unverified"
-    return _pending_restart_verdict(pending, probe, installed_version=installed_version)
 
 
 def _local_minute(value: object) -> str:
@@ -284,28 +250,23 @@ def _render_autoupdate_status(
     # The pending-restart file, not lastRun.restart, is the authority: a
     # restart by any other route leaves lastRun saying "awaiting".
     pending = status.get("pendingRestart")
-    if isinstance(pending, dict):
-        superseded = status.get("pendingRestartSuperseded") is True
-        installed = str(
-            (status.get("currentVersion") if superseded else None)
-            or pending.get("version")
-            or "a new version"
-        )
-        state = status.get("pendingRestartState")
+    state = status.get("pendingRestartState")
+    if isinstance(pending, dict) or state:
+        target = pending.get("version") if isinstance(pending, dict) else None
+        installed = str(status.get("currentVersion") or target or "a new version")
         if state == "applied":
             lines.append(f"  restart      done: the running daemon already has {installed}")
-        elif state == "waiting":
-            lines.append(f"  restart      waiting: {installed} installed; the daemon runs the old code")
-            lines.append("               manual restart: mobe daemon restart")
-            if not superseded:
-                lines.append("               apply it now with: mobe daemon upgrade apply")
+        elif state is None:
+            lines.append(f"  restart      not needed now: no daemon; next start uses {installed}")
         else:
-            lines.append(f"  restart      {installed} was installed; could not check the daemon")
-            if superseded:
-                lines.append("               check with: mobe daemon status")
+            if state == "waiting":
+                lines.append(f"  restart      waiting: {installed} installed; the daemon runs the old code")
             else:
-                lines.append("               manual restart: mobe daemon restart")
-                lines.append("               check and apply with: mobe daemon upgrade apply")
+                lines.append(f"  restart      {installed} was installed; could not check the daemon")
+            lines.append("               manual restart: mobe daemon restart")
+            if target == installed:
+                verb = "apply it now" if state == "waiting" else "check and apply"
+                lines.append(f"               {verb} with: mobe daemon upgrade apply")
 
     return "\n".join(lines)
 
@@ -325,7 +286,6 @@ def autoupdate_restart(
     def operation() -> JsonObject:
         services = get_services()
 
-        from mobe.daemon import updates
         from mobe.cli.commands.upgrade.commands import _run_upgrade_steps
 
         def with_steps(payload: JsonObject) -> JsonObject:
@@ -333,24 +293,35 @@ def autoupdate_restart(
             return payload
 
         pending = _read_pending_restart()
+        installed_version = _installed_build()
         if pending is None:
-            return with_steps(
-                {"ok": True, "restarted": False, "reason": "no pending restart"}
-            )
+            state, _ = _probe_restart_state(None, installed_version)
+            payload: JsonObject = {"ok": True, "restarted": False, "reason": "no pending restart"}
+            if state in ("waiting", "unverified"):
+                problem = (
+                    "the daemon does not run the installed version"
+                    if state == "waiting"
+                    else "the daemon version could not be confirmed"
+                )
+                payload.update(
+                    reason=f"no pending restart record, but {problem}; run: mobe daemon restart",
+                    restartRequired=True,
+                    restartHint="mobe daemon restart",
+                )
+            return with_steps(payload)
         recorded = pending.get("before")
-        receipt_version = _installed_version_from_receipt()
-        superseded = _pending_is_superseded(pending, receipt_version)
         before = services._running_daemon_before_upgrade(
             str(recorded.get("version") if isinstance(recorded, dict) else "unknown")
         )
+        state = _restart_state(pending, before, installed_version)
         if before is None:
-            if superseded:
+            if state != "stopped":
                 return with_steps({
                     "ok": True,
                     "restarted": False,
                     "restartRequired": True,
-                    "restartHint": "mobe daemon status",
-                    "reason": "background service did not respond; check with: mobe daemon status",
+                    "restartHint": "mobe daemon restart",
+                    "reason": "background service did not respond; restart with: mobe daemon restart",
                     "pendingRestart": pending,
                 })
             # No daemon: the next start runs the installed code anyway.
@@ -366,8 +337,8 @@ def autoupdate_restart(
                 "reason": reason,
                 "pendingRestart": pending,
             })
-        if _pending_restart_verdict(pending, before, installed_version=receipt_version) == "applied":
-            cleared = _clear_pending_restart(pending)
+        if state == "applied":
+            cleared = _settle_pending_restart(pending)
             if cleared:
                 _record_autoupdate_restart_confirmation(
                     via="mobe daemon upgrade apply",
@@ -384,7 +355,6 @@ def autoupdate_restart(
                 "before": before,
                 "pendingRestart": pending,
             })
-        installed_version = updates.read_installation().version
         if not installed_version or pending.get("version") != installed_version:
             raise services.CliError(
                 "UPGRADE_VERSION_MISMATCH", "installed version does not match the pending restart target",

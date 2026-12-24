@@ -1,1 +1,1 @@
-- 修复定时更新装好新版但延迟重启后，手动执行 `mobe daemon upgrade` 仍误报 `restartRequired: false` 的问题；现在会如实说明已安装版本与当前运行中的旧 daemon 版本、未重启原因并提示运行 `mobe daemon upgrade apply`，同时区分 daemon 已是新版、未运行和读不到版本三种状态（#PR）
+- 修复装好新版但后台服务仍跑旧版时，`mobe daemon upgrade`（含 `--force` 与拒绝降级）、`upgrade status`、`upgrade apply` 可能说不用重启的问题。现在统一按磁盘上已装版本与后台服务运行版本判断：不同则提示 `mobe daemon restart`（待重启记录就是已装版本时，`upgrade` 提示 `mobe daemon upgrade apply`）；没有进程在监听时不要求重启；有监听但无应答或读不到版本时按“无法确认，建议重启”处理并保留待重启记录（#2543）

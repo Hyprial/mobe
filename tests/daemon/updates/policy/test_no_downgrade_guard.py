@@ -124,6 +124,11 @@ def test_the_cli_declines_a_rolled_back_track_and_says_so(
     """A declined downgrade is its own outcome, never "already current"."""
 
     channel = fake_script_channel(monkeypatch, before="0.4.2", after="0.4.2", offered="0.4.1")
+    monkeypatch.setattr(
+        _cli_get_services(),
+        "_daemon_probe",
+        lambda timeout=1.0: {"running": True, "pid": 1, "epoch": "ep", "version": "0.4.2"},
+    )
 
     result = _cli_get_services()._perform_upgrade(force=False, restart=False)
 

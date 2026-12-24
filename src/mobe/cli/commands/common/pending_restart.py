@@ -10,7 +10,7 @@ import subprocess
 import sys
 from typing import Any
 
-from mobe.kernel import DaemonLaunchResult, file_modes_are_significant, ipc_errors
+from mobe.kernel import DaemonLaunchResult, daemon_socket_absent, file_modes_are_significant, ipc_errors
 
 from mobe.cli.commands.common.daemon_stop import (
     _observe_restart_process,
@@ -20,6 +20,7 @@ from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.common.support import (
     DAEMON_START_HARD_CAP_SECONDS,
     JsonObject,
+    _probe_reports_running,
 )
 
 def _updates():
@@ -53,107 +54,92 @@ def _clear_pending_restart(expected: JsonObject) -> bool:
     return _updates().pending.clear_pending_restart(get_services()._state_dir(), expected)
 
 
-def _running_target_matches(pending: JsonObject, running: JsonObject) -> bool:
-    return _updates().pending.running_target_matches(pending, running)
+def _settle_pending_restart(expected: JsonObject) -> bool:
+    """True when ``expected`` no longer waits: cleared here, or already gone.
+
+    A new daemon clears the record itself; another record is left alone.
+    """
+
+    return _clear_pending_restart(expected) or _read_pending_restart() is None
 
 
 def _text(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _installed_version_from_receipt() -> str | None:
+def _installed_build() -> str | None:
+    """The version on disk now, which may differ from what this process imported."""
+
     try:
-        receipt = _updates().read_install_receipt()
+        return _text(_updates().read_installation().version)
     except OSError:
         return None
-    version = getattr(receipt, "installed_version", None) if receipt is not None else None
-    return _text(version)
 
 
-def _utc_time(value: object) -> datetime | None:
-    try:
-        parsed = datetime.fromisoformat(_text(value) or "")
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo is not None else None
-
-
-def _receipt_installed_at() -> datetime | None:
-    try:
-        receipt = _updates().read_install_receipt()
-    except OSError:
-        return None
-    install = receipt.record.get("install") if receipt is not None else None
-    return _utc_time(install.get("installed_at")) if isinstance(install, dict) else None
-
-
-def _pending_is_superseded(pending: JsonObject, installed_version: str | None) -> bool:
-    """True only when the receipt names another version and was written later.
-
-    An older receipt, or a time missing on either side, proves nothing: the
-    pending record then stands, so a restart that is still owed is never hidden.
-    """
-
-    target = _text(pending.get("version"))
-    if not target or not installed_version or target == installed_version:
-        return False
-    recorded = _utc_time(pending.get("installedAt"))
-    installed = _receipt_installed_at()
-    return recorded is not None and installed is not None and installed > recorded
-
-
-def _pending_restart_verdict(
-    pending: JsonObject,
-    probe: JsonObject,
-    *,
-    installed_version: str | None = None,
+def _restart_state(
+    pending: JsonObject | None, daemon: JsonObject | None, installed: str | None
 ) -> str:
-    """Judge one daemon answer against the pending record; shared by status, apply, upgrade, and restart.
+    """Is a restart owed?  The one rule for status, apply, upgrade and restart.
 
-    When a later install receipt records a version that differs from
-    ``pending["version"]``, the pending record has been superseded:
-    * ``applied``: daemon reports the installed version (no restart owed);
-    * ``waiting``: daemon reports a different version (restart still owed);
-    * ``unverified``: daemon version cannot be read.
+    ``daemon`` is a running daemon's answer, or None when there was none.
 
-    Otherwise (same version, an older receipt, or no readable version or time)
-    the original rules apply unchanged:
-    * ``applied``: the shared running-target rule daemon startup also uses --
-      the daemon reports the target version from a generation other than the
-      recorded one (a new epoch; a new pid only for a record without epoch);
-    * ``waiting``: the recorded generation still answers (same pid or epoch),
-      or a daemon reports a version other than the target;
-    * ``unverified``: anything else -- a missing version, epoch or target.
-      A new pid alone is never enough.
+    * ``stopped``: no answer and nothing listens; the next start is current;
+    * ``waiting``: it runs another build than the one on disk, or it is still
+      the generation recorded as running when a restart became owed (the same
+      version may have new contents);
+    * ``applied``: it runs the installed build (with a pending record, from a
+      provably new generation);
+    * ``unverified``: cannot tell; a restart is recommended.
+
+    The pending record never says which build is installed.
     """
 
-    daemon = probe.get("daemon") if isinstance(probe.get("daemon"), dict) else probe
-    effective_installed = (
-        _text(installed_version)
-        if installed_version is not None
-        else _installed_version_from_receipt()
-    )
-    if _pending_is_superseded(pending, effective_installed):
-        version = _text(daemon.get("version"))
-        if version is None:
-            return "unverified"
-        return "applied" if version == effective_installed else "waiting"
-    if _running_target_matches(pending, daemon):
-        return "applied"
-    recorded = pending.get("before") if isinstance(pending.get("before"), dict) else {}
-    recorded_epoch = _text(recorded.get("epoch"))
-    target = _text(pending.get("version"))
-    pid = daemon.get("pid")
-    epoch = _text(daemon.get("epoch"))
+    if daemon is None:
+        absent = daemon_socket_absent(get_services()._socket_path())
+        return "stopped" if absent else "unverified"
     version = _text(daemon.get("version"))
-    if target is None:
-        return "unverified"
-    same_pid = isinstance(pid, int) and not isinstance(pid, bool) and pid == recorded.get("pid")
-    if same_pid or (epoch is not None and epoch == recorded_epoch):
+    comparable = version is not None and installed is not None
+    if comparable and version != installed:
         return "waiting"
-    if version is not None and version != target:
-        return "waiting"
-    return "unverified"
+    if pending is None:
+        return "applied" if comparable else "unverified"
+    if comparable and _updates().pending.running_target_matches(
+        {**pending, "version": installed}, daemon
+    ):
+        return "applied"
+    before = pending.get("before") if isinstance(pending.get("before"), dict) else {}
+    epoch, pid = _text(daemon.get("epoch")), daemon.get("pid")
+    same_generation = (epoch is not None and epoch == before.get("epoch")) or (
+        type(pid) is int and pid == before.get("pid")
+    )
+    return "waiting" if same_generation else "unverified"
+
+
+def _probe_restart_state(
+    pending: JsonObject | None, installed: str | None
+) -> tuple[str, JsonObject | None]:
+    """Ask the daemon once, briefly; return the state and its answer.
+
+    The answer is None when no daemon answered as running, and empty when
+    something answered or held the connection but could not be read.
+    """
+
+    services = get_services()
+    try:
+        probe = services._daemon_probe(timeout=1.0)
+    except ipc_errors.DaemonUnavailableError:
+        probe = {}
+    except (
+        ipc_errors.DaemonDisconnectedError,
+        ipc_errors.IpcTimeoutError,
+        services.CliError,
+    ):
+        return "unverified", {}
+    nested = probe.get("daemon")
+    daemon = None
+    if _probe_reports_running(probe):
+        daemon = nested if isinstance(nested, dict) else probe
+    return _restart_state(pending, daemon, installed), daemon
 
 
 def _install_channel_wheel(

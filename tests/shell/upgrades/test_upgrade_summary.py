@@ -170,10 +170,7 @@ def _setup_current_channel(
     version: str = "0.5.6.3",
     pending: dict[str, object] | None = None,
     last_run: dict[str, object] | None = None,
-    receipt_time: str | None = "2026-12-24T00:00:00Z",
 ) -> None:
-    import dataclasses
-
     import mobe.core.app.updates as updates
     from mobe.cli.commands.common.services import get_services
     from mobe.core.app.autoupdate import LAST_RUN_FILENAME
@@ -191,8 +188,6 @@ def _setup_current_channel(
     )
     fake_script_channel(monkeypatch, before=version, after=version)
     installed = script_receipt(version)
-    install = {**installed.record["install"], **({"installed_at": receipt_time} if receipt_time else {})}
-    installed = dataclasses.replace(installed, record={**installed.record, "install": install})
     monkeypatch.setattr(updates, "read_install_receipt", lambda environ=None: installed)
     monkeypatch.setattr(
         updates,
@@ -359,7 +354,7 @@ def test_current_wheel_with_daemon_explicitly_not_running(
 
 
 @pytest.mark.parametrize("has_pending", [True, False])
-def test_current_wheel_with_daemon_unavailable_does_not_claim_not_running(
+def test_current_wheel_with_silent_daemon_does_not_claim_it_is_current(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, has_pending: bool
 ) -> None:
     from mobe.cli.commands.common.services import get_services
@@ -381,17 +376,19 @@ def test_current_wheel_with_daemon_unavailable_does_not_claim_not_running(
         lambda timeout=1.0: (_ for _ in ()).throw(ipc_errors.DaemonUnavailableError("connect failed")),
     )
 
+    monkeypatch.setattr("mobe.cli.commands.common.pending_restart.daemon_socket_absent", lambda _path: False)
+
     result = get_services()._perform_upgrade(force=False)
     text = render_upgrade_summary(result)
 
     assert result["upgraded"] is False
     assert "daemonRunning" not in result
     assert result["daemonUnreachable"] is True
-    assert result["restartRequired"] is has_pending
-    assert result["restartHint"] == "mobe daemon status"
-    assert "did not respond and may be stopped" in text
-    assert "next start will use the installed version" in text
-    assert "mobe daemon status" in text
+    assert result["restartRequired"] is True
+    assert result["restartHint"] == "mobe daemon restart"
+    assert "did not respond" in text
+    assert "a restart is recommended" in text
+    assert "mobe daemon restart" in text
 
 
 @pytest.mark.parametrize("has_pending", [True, False])
@@ -418,10 +415,10 @@ def test_current_wheel_with_unreadable_daemon_version(
 
     assert result["upgraded"] is False
     assert result["daemonVersionUnreadable"] is True
-    assert result["restartRequired"] is has_pending
+    assert result["restartRequired"] is True
     assert "could not be read" in text
     assert "already up to date" not in text
-    expected_cmd = "mobe daemon upgrade apply" if has_pending else "mobe daemon status"
+    expected_cmd = "mobe daemon restart"
     assert expected_cmd in text
 
 
@@ -447,9 +444,9 @@ def test_current_wheel_with_running_daemon_missing_version_field_reports_unreada
     text = render_upgrade_summary(result)
 
     assert result["daemonVersionUnreadable"] is True
-    assert result["restartRequired"] is has_pending
+    assert result["restartRequired"] is True
     assert "could not be read" in text
-    expected_cmd = "mobe daemon upgrade apply" if has_pending else "mobe daemon status"
+    expected_cmd = "mobe daemon restart"
     assert expected_cmd in text
 
 
@@ -565,7 +562,7 @@ def test_current_wheel_with_mismatched_pending_restart_recommends_daemon_restart
     text = render_upgrade_summary(result)
 
     assert result["restartRequired"] is True
-    expected_hint = "mobe daemon status" if unreadable else "mobe daemon restart"
+    expected_hint = "mobe daemon restart"
     assert result["restartHint"] == expected_hint
     assert expected_hint in text
     assert "mobe daemon upgrade apply" not in text
@@ -623,9 +620,9 @@ def test_current_wheel_pending_verdict_unverified_is_not_reported_as_up_to_date(
 
     assert result["daemonVersionUnreadable"] is True
     assert result["restartRequired"] is True
-    assert result["restartHint"] == "mobe daemon upgrade apply"
+    assert result["restartHint"] == "mobe daemon restart"
     assert "already up to date" not in text
-    assert "mobe daemon upgrade apply" in text
+    assert "mobe daemon restart" in text
 
 
 def test_scheduled_second_run_preserves_restart_required_defers_while_busy_then_applies_and_reconciles(
@@ -835,25 +832,6 @@ def test_superseded_pending_five_step_recovery_via_restart_and_via_apply(
     assert not (state_dir / PENDING_RESTART_FILE).exists()
 
 
-@pytest.mark.parametrize("receipt_time", ["2026-12-22T00:00:00Z", "2026-12-23T00:00:00Z", "not a time", None])
-def test_receipt_that_is_not_newer_never_hides_an_owed_restart(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, receipt_time: str | None
-) -> None:
-    from mobe.cli.commands.common.pending_restart import _pending_restart_verdict
-
-    pending = {
-        "version": "0.5.6.3",
-        "installedAt": "2026-12-23T00:00:00+00:00",
-        "before": {"pid": 100, "epoch": "old-ep", "version": "0.5.6.2"},
-    }
-    _setup_current_channel(monkeypatch, tmp_path, version="0.5.6.2", pending=pending, receipt_time=receipt_time)
-    old_daemon = {"running": True, "pid": 100, "epoch": "old-ep", "version": "0.5.6.2"}
-    new_daemon = {"running": True, "pid": 200, "epoch": "new-ep", "version": "0.5.6.3"}
-
-    assert _pending_restart_verdict(pending, old_daemon) == "waiting"
-    assert _pending_restart_verdict(pending, new_daemon) == "applied"
-
-
 def test_superseded_pending_not_cleared_when_replaced_before_clear(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -914,6 +892,8 @@ def test_scheduled_second_run_keeps_restart_required_true_when_daemon_unavailabl
         "mobe.cli.commands.common.support._daemon_request",
         lambda method, *args, **kwargs: (_ for _ in ()).throw(ipc_errors.DaemonUnavailableError("connect failed")),
     )
+
+    monkeypatch.setattr("mobe.cli.commands.common.pending_restart.daemon_socket_absent", lambda _path: False)
 
     run2 = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "run", "--json"])
     assert run2.exit_code == 0, run2.output
