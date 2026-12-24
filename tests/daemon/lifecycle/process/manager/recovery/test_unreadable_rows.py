@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -210,6 +211,32 @@ def test_an_unexpected_error_while_reading_a_good_row_is_tried_again(
     assert coordinator.result("odd").state is LifecycleState.COMPENSATED
 
 
+@pytest.mark.parametrize("error", [RuntimeError(SECRET), MemoryError()], ids=lambda error: type(error).__name__)
+def test_an_unexpected_error_while_planning_holds_back_only_that_row(
+    tmp_path: Path, open_coordinator, monkeypatch: pytest.MonkeyPatch, error: Exception,
+) -> None:
+    _write(tmp_path / "saga.sqlite3", ("before", json.dumps(_request("before", "one"))),
+           ("odd", json.dumps(_request("odd", "two"))), ("after", json.dumps(_request("after", "three"))))
+    plan, failing = lifecycle_coordinator._plan, [True]
+
+    def odd(operation):  # type: ignore[no-untyped-def]
+        if operation.operation_id == "odd" and failing:
+            raise error
+        return plan(operation)
+
+    monkeypatch.setattr(lifecycle_coordinator, "_plan", odd)
+    events: list = []
+    coordinator = open_coordinator(events)
+    _settled(coordinator, "before", "after")
+    assert {coordinator.result(item).state for item in ("before", "after")} == {LifecycleState.COMPENSATED}
+    assert _settles(lambda: coordinator.stats()["errors"] >= 3)
+    assert coordinator.result("odd").state in UNFINISHED and coordinator.result("odd").error_code is None
+    assert len(events) == 1 and SECRET not in f"{events} {coordinator.last_error}"
+    failing.clear()
+    _settled(coordinator, "odd")
+    assert coordinator.result("odd").state is LifecycleState.COMPENSATED
+
+
 @pytest.mark.parametrize("error", [sqlite3.OperationalError("database is locked"), RuntimeError(SECRET)],
                          ids=lambda error: type(error).__name__)
 def test_a_row_that_cannot_be_marked_does_not_hold_back_the_others(
@@ -267,20 +294,29 @@ def _held_reader(monkeypatch: pytest.MonkeyPatch) -> tuple[threading.Event, thre
     return started, release, reads
 
 
-def test_closing_ends_a_long_pass(tmp_path: Path, open_coordinator, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_closing_ends_a_long_pass_and_marks_nothing(
+    tmp_path: Path, open_coordinator, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _write(tmp_path / "saga.sqlite3", *((f"broken-{index}", _damaged("not-json", "x")) for index in range(50)))
     started, release, reads = _held_reader(monkeypatch)
-    coordinator = open_coordinator([])
+    events: list = []
+    coordinator = open_coordinator(events)
     assert started.wait(5.0)
     drained: list[bool] = []
-    closing = threading.Thread(target=lambda: drained.append(coordinator.drain(5.0)))
-    closing.start()
+    closer = threading.Thread(target=lambda: drained.append(coordinator.drain(5.0)))
+    closer.start()
     try:
         assert _settles(lambda: coordinator._closed)
     finally:
         release.set()
-        closing.join(10.0)
+        closer.join(10.0)
     assert drained == [True] and len(reads) == 1
+    with closing(sqlite3.connect(tmp_path / "saga.sqlite3")) as db:
+        assert db.execute("SELECT DISTINCT state FROM lifecycle_operations").fetchall() == [("running",)]
+    assert not events
+    again = open_coordinator(events)
+    _settled(again, "broken-0")
+    assert again.result("broken-0").state is LifecycleState.FAILED
 
 
 def test_a_waiting_caller_hears_of_the_failed_row(
@@ -293,8 +329,10 @@ def test_a_waiting_caller_hears_of_the_failed_row(
     assert started.wait(5.0)
     release_soon = threading.Timer(0.2, release.set)
     release_soon.start()
+    asked = time.monotonic()
     try:
-        assert coordinator.wait("broken", 5.0).state is LifecycleState.FAILED
+        assert coordinator.wait("broken", 30.0).state is LifecycleState.FAILED
+        assert time.monotonic() - asked < 3.0
     finally:
         release.set()
         release_soon.join()
