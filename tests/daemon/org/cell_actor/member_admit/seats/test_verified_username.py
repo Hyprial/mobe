@@ -107,7 +107,7 @@ def test_issuer_records_the_account_and_keeps_the_seat(unbound):
         return sidecar.membership_request(op, params, timeout=deadline)
 
     app._tailnet_service._rpc.request = request
-    app._sidecar_mailbox = SimpleNamespace(mailbox_seal=lambda **_: {"ciphertext": "sealed"})
+    app._sidecar_mailbox = SimpleNamespace(mailbox_seal=lambda **_: {"ciphertext": "sealed" * 4})
     issue = OrgRequestAdmission(app, lambda *args: None, None).authority_ports.issuer.issue_and_encrypt
 
     def fields(name, subject):
@@ -136,10 +136,10 @@ def test_dm_roster_lists_the_verified_device(unbound):
     _grant(app, query, root, root, second, existing_acl=acl)
     reply = _ForwardingOpsMixin._serve_dm_roster(app, root, root, "bob-dev-2", query)
     seat = _seat(app, root, acl)
-    assert reply["seats"][-1] == {
+    assert [row for row in reply["seats"] if row["deviceId"] == "bob-dev-2"] == [{
         "deviceId": "bob-dev-2", "uid": BOB_UID,
         "addedAt": seat["dirAddedAt"], "aclAddedAt": seat["aclAddedAt"],
-    }
+    }]
 
 
 @pytest.mark.parametrize("change", ["missing", "unreadable", "pending", "withdrawn"])
