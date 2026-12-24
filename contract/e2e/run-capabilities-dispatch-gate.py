@@ -155,7 +155,6 @@ def main() -> int:
                 flush=True,
             )
 
-            # Acceptance 3: a role=execute taskbook to a terminal agent creates a run.
             workflow = root / "execute-to-terminal.yaml"
             workflow.write_text(
                 yaml.safe_dump(

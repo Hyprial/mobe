@@ -2,7 +2,8 @@
 
 One honest entry per harness describing what the runtime can actually do
 tonight.  Jev is a worker inside the daemon; every other harness runs in a
-terminal (#2464), so the harness alone names the row.  Consumers query this table instead of scattering
+terminal (#2464), so the harness alone names the row.  A row holds only the
+capabilities that apply to it.  Consumers query this table instead of scattering
 ``if harness == "claude"`` predicates; unlocking a capability in a later
 phase means changing this table and its tests in the same PR, so capability
 changes are explicit and reviewable.
@@ -38,7 +39,7 @@ source counts carrier deliveries only.
 @dataclass(frozen=True, slots=True)
 class CapabilitySupport:
     level: SupportLevel
-    mechanism: str | None = None  # channel | extension | app_server
+    mechanism: str | None = None
     note: str | None = None  # required for DEGRADED: state what is lost
     plugin_kinds: frozenset[str] = frozenset()
 
@@ -85,8 +86,6 @@ def _unsupported(note: str | None = None) -> CapabilitySupport:
     return CapabilitySupport(SupportLevel.UNSUPPORTED, None, note)
 
 
-# Keys present per row only where they apply ("-" in the design table
-# means the key is omitted).  Values are tonight's honest baseline.
 _DECLARATIONS: dict[str, dict[Capability, CapabilitySupport]] = {
     "claude": {
         Capability.INTERACTIVE_ATTACH: _native("channel"),

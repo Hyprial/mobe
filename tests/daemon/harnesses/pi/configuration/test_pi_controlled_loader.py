@@ -2,6 +2,11 @@
 
 The test uses P20's native-format fixtures and Pi's real ``DefaultResourceLoader``.
 It never invokes ``pi --help`` or a TUI, and every HOME/native root is temporary.
+
+Node canonicalizes a symlinked main-module path in ``import.meta.url``. The
+loader's entry guard must canonicalize argv too; otherwise it returns rc=0
+without doing anything, so a /tmp -> /private/tmp launch never reached ready on
+macOS. The tests therefore start the loader through a symlink.
 """
 
 from __future__ import annotations
@@ -404,10 +409,6 @@ def test_t13_real_sdk_rpc_uses_explicit_session_root_and_cold_resume(
         "PI_TELEMETRY": "0",
     })
 
-    # Node canonicalizes a symlinked main-module path in ``import.meta.url``.
-    # The loader's entry guard must canonicalize argv too; otherwise it returns
-    # rc=0 without doing anything, so a /tmp -> /private/tmp launch never
-    # reached ready on macOS.
     loader_alias = tmp_path / "pi-controlled-loader.mjs"
     loader_alias.symlink_to(PI_CONTROLLED_LOADER)
     probed = subprocess.run(

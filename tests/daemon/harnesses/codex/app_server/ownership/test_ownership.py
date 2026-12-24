@@ -369,7 +369,10 @@ def test_repeated_process_stop_finishes_an_incomplete_forced_cleanup(releases: b
 
 
 def test_owned_group_force_close_reaps_a_session_leader() -> None:
-    """A session of its own is drained whole by PID group even when it never cooperates."""
+    """A session of its own is drained whole by PID group even when it never cooperates.
+
+    The killed leader is reaped first, so no zombie is left in the group.
+    """
     group = _OwnedProcessGroup()
     worker = subprocess.Popen(
         [sys.executable, "-c", "import time\nwhile True:\n    time.sleep(0.05)\n"],
@@ -379,8 +382,6 @@ def test_owned_group_force_close_reaps_a_session_leader() -> None:
         group.register(worker.pid)
         assert group.exists(worker.pid)
         group.force_close()
-        # Reap the killed leader so the group holds no zombie remnant before
-        # asserting it is drained.
         worker.wait(timeout=2.0)
         assert group.stopped()
     finally:
