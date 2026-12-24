@@ -608,3 +608,100 @@ fn idle_reconnect_prepares_business_params_from_the_new_catalog() {
         }
     }
 }
+
+#[test]
+fn negotiated_metadata_allows_business_identity_field_names() {
+    let methods = vec![
+        method("message.query", false),
+        method("agent.secret.grant", true),
+    ];
+    let hello_methods = methods.clone();
+    let transport = FakeTransport::new();
+    let (stream, transcript) = FakeStream::from_responders(vec![
+        Box::new(move |request| {
+            let mut raw = hello_ok_json(
+                request["requestId"].as_str().unwrap(),
+                "u:owner-a",
+                1,
+                hello_methods.clone(),
+            );
+            raw["capabilities"] = json!([CAPABILITY_METHOD_METADATA]);
+            json_frame(raw)
+        }),
+        on_ok("message.query", json!({"messages": []})),
+        on_ok("agent.secret.grant", json!({"granted": true})),
+    ]);
+    transport.push(stream);
+    let mut session = MobileSession::new(
+        transport,
+        intro_a(),
+        [0x11; 32],
+        bearer(),
+        SessionTimeouts::default(),
+    );
+    let read_params = json!({"actor": "u:business", "sessionRef": "session-1"});
+    assert_eq!(
+        session
+            .call_read("message.query", read_params.clone())
+            .unwrap(),
+        json!({"messages": []})
+    );
+    let write_params = json!({"from": "u:business", "owner": "u:owner-a"});
+    let mut ledger = WriteLedger::open(InMemoryStore::new()).unwrap();
+    assert!(matches!(
+        session.call_write_with_catalog_key(
+            &mut ledger,
+            "agent.secret.grant",
+            "agent-1",
+            write_params.clone(),
+            100,
+        ),
+        Ok(WriteOutcome::Settled { .. })
+    ));
+    let frames = decode_frames(&transcript.lock().unwrap().written);
+    assert_eq!(frames.len(), 3);
+    assert_eq!(frames[1]["params"], read_params);
+    assert_eq!(frames[2]["params"], write_params);
+}
+
+#[test]
+fn legacy_session_keeps_rejecting_identity_field_names() {
+    let methods = vec![
+        method("message.query", false),
+        method("agent.secret.grant", true),
+    ];
+    let hello_methods = methods.clone();
+    let transport = FakeTransport::new();
+    let (stream, transcript) = FakeStream::from_responders(vec![Box::new(move |request| {
+        json_frame(hello_ok_json(
+            request["requestId"].as_str().unwrap(),
+            "u:owner-a",
+            1,
+            hello_methods.clone(),
+        ))
+    })]);
+    transport.push(stream);
+    let mut session = MobileSession::new(
+        transport,
+        intro_a(),
+        [0x11; 32],
+        bearer(),
+        SessionTimeouts::default(),
+    );
+    assert!(matches!(
+        session.call_read("message.query", json!({"actor": "u:business"})),
+        Err(ClientError::ForbiddenIdentityField(_))
+    ));
+    let mut ledger = WriteLedger::open(InMemoryStore::new()).unwrap();
+    assert!(matches!(
+        session.call_write_with_catalog_key(
+            &mut ledger,
+            "agent.secret.grant",
+            "agent-1",
+            json!({"from": "u:business"}),
+            100,
+        ),
+        Err(ClientError::ForbiddenIdentityField(_))
+    ));
+    assert_eq!(decode_frames(&transcript.lock().unwrap().written).len(), 1);
+}

@@ -20,7 +20,9 @@ use crate::store::{
 use crate::transport::{OpenParams, TransportError, TunnelClient, TunnelStream, TunnelTransport};
 use crate::wire::descriptor::{HelloOk, MethodDescriptor, ValidatedDescriptor};
 use crate::wire::frame::FramedStream;
-use crate::wire::rpc::{build_read_request, build_write_request, parse_rpc_response};
+use crate::wire::rpc::{
+    build_read_request_with_metadata, build_write_request_with_metadata, parse_rpc_response,
+};
 use crate::wire::{
     parse_wire_error_object, DispatchState, WireError, CAPABILITY_METHOD_METADATA,
     CAPABILITY_OWNER_NAME,
@@ -259,19 +261,25 @@ impl<T: TunnelTransport> MobileSession<T> {
     /// Execute a read-only RPC method over the active session (connecting on demand).
     pub fn call_read(&mut self, method: &str, params: Value) -> Result<Value, ClientError> {
         self.ensure_connected()?;
-        let desc = {
+        let (desc, metadata_negotiated) = {
             let descriptor = &self.active.as_ref().unwrap().descriptor;
             if descriptor.is_method_disabled(method) {
                 return Err(ClientError::MethodDisabled(method.into()));
             }
-            descriptor
+            let desc = descriptor
                 .method(method)
                 .cloned()
                 .filter(|m| !m.mutates && m.is_unary() && m.callable)
-                .ok_or_else(|| ClientError::MethodNotFound(method.into()))?
+                .ok_or_else(|| ClientError::MethodNotFound(method.into()))?;
+            (desc, descriptor.capabilities().contains(CAPABILITY_METHOD_METADATA))
         };
         let request_ms = request_timeout_ms(&desc, self.timeouts.request_ms);
-        let req = build_read_request(generate_request_id('r')?, &desc, params)?;
+        let req = build_read_request_with_metadata(
+            generate_request_id('r')?,
+            &desc,
+            params,
+            metadata_negotiated,
+        )?;
         let raw = self.send_and_recv(&req, request_ms)?;
         match parse_rpc_response(&raw, &req.request_id, method) {
             Ok(val) => Ok(val),
@@ -326,7 +334,7 @@ impl<T: TunnelTransport> MobileSession<T> {
         now_ms: i64,
     ) -> Result<WriteOutcome, ClientError> {
         self.ensure_connected()?;
-        let (owner, generation, desc, writable) = {
+        let (owner, generation, desc, writable, metadata_negotiated) = {
             let d = &self.active.as_ref().unwrap().descriptor;
             let m = d
                 .method(method)
@@ -337,6 +345,7 @@ impl<T: TunnelTransport> MobileSession<T> {
                 d.generation(),
                 m,
                 d.is_writable(method),
+                d.capabilities().contains(CAPABILITY_METHOD_METADATA),
             )
         };
         if !desc.mutates {
@@ -356,11 +365,12 @@ impl<T: TunnelTransport> MobileSession<T> {
         }
         let operation_key = prepare_write_operation_key(&desc, &mut params, operation_key)?;
         let request_ms = request_timeout_ms(&desc, self.timeouts.request_ms);
-        let req = build_write_request(
+        let req = build_write_request_with_metadata(
             generate_request_id('r')?,
             &desc,
             params.clone(),
             operation_key.clone(),
+            metadata_negotiated,
         )?;
         let digest = format!("sha256:{}", sha256_hex(canonical_json(&params)?.as_bytes()));
         let key = LedgerKey {

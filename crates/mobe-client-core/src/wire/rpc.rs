@@ -2,8 +2,9 @@
 //!
 //! Read requests omit `operationKey`; write requests require `revision` and an
 //! envelope `operationKey`. A business `idempotencyKey` is matched only when
-//! declared by the method schema. Self-declared identity fields are rejected
-//! locally; params are capped at 1 MiB and results at 8 MiB.
+//! declared by the method schema. Without negotiated method metadata,
+//! self-declared identity fields are rejected locally; params are capped at
+//! 1 MiB and results at 8 MiB.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -14,7 +15,7 @@ use crate::wire::frame::{MAX_REQUEST_PARAMS_BYTES, MAX_RESPONSE_RESULT_BYTES};
 use crate::wire::{parse_wire_error_object, DispatchState, WIRE_VERSION};
 use crate::ClientError;
 
-/// Identity fields forbidden in mobile RPC request params per spec section 4.2.
+/// Legacy identity fields forbidden in unary mobile RPC request params.
 pub const FORBIDDEN_IDENTITY_FIELDS: &[&str] = &[
     "actor",
     "from",
@@ -46,10 +47,19 @@ pub fn build_read_request(
     method: &MethodDescriptor,
     params: Value,
 ) -> Result<RpcRequest, ClientError> {
+    build_read_request_with_metadata(request_id, method, params, false)
+}
+
+pub(crate) fn build_read_request_with_metadata(
+    request_id: String,
+    method: &MethodDescriptor,
+    params: Value,
+    metadata_negotiated: bool,
+) -> Result<RpcRequest, ClientError> {
     if method.mutates || !method.is_unary() {
         return Err(ClientError::InvalidRequest("expected unary read method".into()));
     }
-    validate_req(&request_id, &params)?;
+    validate_req(&request_id, &params, !metadata_negotiated)?;
     Ok(RpcRequest {
         wire: WIRE_VERSION.into(),
         kind: "request".into(),
@@ -68,10 +78,20 @@ pub fn build_write_request(
     params: Value,
     operation_key: String,
 ) -> Result<RpcRequest, ClientError> {
+    build_write_request_with_metadata(request_id, method, params, operation_key, false)
+}
+
+pub(crate) fn build_write_request_with_metadata(
+    request_id: String,
+    method: &MethodDescriptor,
+    params: Value,
+    operation_key: String,
+    metadata_negotiated: bool,
+) -> Result<RpcRequest, ClientError> {
     if !method.mutates || !method.is_unary() {
         return Err(ClientError::InvalidRequest("expected write method".into()));
     }
-    validate_req(&request_id, &params)?;
+    validate_req(&request_id, &params, !metadata_negotiated)?;
     let business_key_matches = !method.declares_idempotency_key()
         || params
             .as_object()
@@ -153,7 +173,11 @@ pub fn parse_rpc_response(
     Ok(result)
 }
 
-fn validate_req(request_id: &str, params: &Value) -> Result<(), ClientError> {
+fn validate_req(
+    request_id: &str,
+    params: &Value,
+    enforce_identity_fields: bool,
+) -> Result<(), ClientError> {
     if !request_id
         .strip_prefix("r_")
         .is_some_and(|s| is_valid_base64url_token(s, 22, 22))
@@ -163,9 +187,11 @@ fn validate_req(request_id: &str, params: &Value) -> Result<(), ClientError> {
     let obj = params
         .as_object()
         .ok_or_else(|| ClientError::InvalidRequest("params must be object".into()))?;
-    for &field in FORBIDDEN_IDENTITY_FIELDS {
-        if obj.contains_key(field) {
-            return Err(ClientError::ForbiddenIdentityField(field.into()));
+    if enforce_identity_fields {
+        for &field in FORBIDDEN_IDENTITY_FIELDS {
+            if obj.contains_key(field) {
+                return Err(ClientError::ForbiddenIdentityField(field.into()));
+            }
         }
     }
     let len = serde_json::to_vec(params)
