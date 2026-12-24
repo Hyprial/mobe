@@ -749,6 +749,8 @@ class CodexInteractiveAppServer:
         )
 
     def stop(self) -> None:
+        """End the program, and forget it only then: a failed stop can be repeated."""
+
         with self._rpc_lock:
             self._stopped = True
             socket_client = self._socket
@@ -756,12 +758,11 @@ class CodexInteractiveAppServer:
             if socket_client is not None:
                 socket_client.close()
         process = self._process
-        self._process = None
         if process is not None:
             if self._group is not None:
                 if self._group.exists(process.pid):
                     self._group.force_close()
-            else:
+            elif process.poll() is None:
                 terminate_process_tree(
                     process,
                     process.pid,
@@ -776,6 +777,9 @@ class CodexInteractiveAppServer:
                     process.wait(timeout=PROCESS_GROUP_KILL_SECONDS)
             if self._group is not None:
                 self._group.release_if_gone(process.pid)
+                if not self._group.stopped():
+                    raise RuntimeError("Codex app-server still has running programs after its stop")
+            self._process = None
         self.socket_path.unlink(missing_ok=True)
 
 def _thread_payload(result: dict[str, object]) -> dict[str, object]:
