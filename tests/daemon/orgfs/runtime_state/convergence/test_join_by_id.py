@@ -3,6 +3,11 @@
 #   sub-organization uses the network of the root, as its document says.
 # - The order in which holders are asked is fixed, so the device under test is
 #   always asked first unless the check leaves it out.
+# - A holder that is refused does not end the join: the next one is asked, and
+#   the last check then decides about every device that answered.
+# - A finished join schedules one more pull from the same holder by the resident
+#   sync.  ``asked`` lists every pull, ``by_join`` only those of the join, so an
+#   exact order is compared with ``by_join``.
 # - Control: the same join asks that device while the roster lists it active.
 """Joining a space of an organization checks devices against the roster of that organization."""
 
@@ -28,7 +33,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import SyncInterrupted
 
 from ..support import Peers, eventually
-from ..removal.test_roster_device_check import A1, ALICE, B1, B2, BOB, Rig, _require
+from ..removal.test_roster_device_check import A1, ALICE, B1, B2, BOB, Rig, _require, _tailnet
 
 JOINER = "node-c1"
 
@@ -36,6 +41,7 @@ JOINER = "node-c1"
 class SubOrg:
     def __init__(self, peers: Peers, monkeypatch: pytest.MonkeyPatch) -> None:
         self.rig, self.peers, self.asked = Rig(peers), peers, []
+        self.by_join: list[str] = []
         a1, b2 = self.rig.a1, self.rig.b2
         self.directory = str(uuid4())
         Rig.found(a1, self.directory)
@@ -55,6 +61,8 @@ class SubOrg:
         def sync_from(sync, supplier, **limits):
             if sync.node_id == JOINER:
                 self.asked.append(supplier)
+                if not sync._asks_by_itself:  # noqa: SLF001 - the temporary sync of a join
+                    self.by_join.append(supplier)
             return pull(sync, supplier, **limits)
 
         monkeypatch.setattr(state_sync, "HolderRounds", lambda _holders, *rest: rounds([B2, A1], *rest))
@@ -124,9 +132,12 @@ def test_a_directory_joined_by_its_id_alone_is_checked_against_every_known_roste
         peer.fs.join(sub.directory)
 
     assert (refused.value.code, refused.value.details["reason"]) == ("invalid-argument", "org-join-required")
-    assert sub.asked == [B2] and sub.spaces(peer) == set()
+    assert sub.asked == [B2, A1] and sub.spaces(peer) == set()
+    sub.asked.clear()
+    sub.by_join.clear()
     peer.fs.join(sub.directory, tailnet_id=sub.rig.space)
-    assert sub.asked == [B2, A1] and sub.spaces(peer) == {sub.directory}
+    assert sub.by_join == [A1] and set(sub.asked) == {A1}
+    assert sub.spaces(peer) == {sub.directory}
 
 
 def test_a_device_removed_while_the_join_runs_ends_it(sub: SubOrg) -> None:
@@ -234,6 +245,7 @@ def test_the_last_check_looks_the_organization_up_again() -> None:
 
 @pytest.mark.parametrize("error, listed", [
     (SyncError("busy", "busy"), True), (SyncError("unknown-space", "not held"), True),
+    (SyncError("unavailable", "not ready"), True),
     (SyncError("not-a-member", "refused"), True), (SyncInterrupted("cut"), False),
 ])
 def test_only_a_device_that_may_have_sent_content_counts(sub: SubOrg, monkeypatch, error, listed) -> None:
@@ -257,16 +269,40 @@ def test_only_a_device_that_may_have_sent_content_counts(sub: SubOrg, monkeypatc
     assert sub.spaces(peer) == set()
 
 
+def test_a_removal_between_two_rounds_leaves_the_device_out_of_the_next(sub: SubOrg, monkeypatch) -> None:
+    peer, pull, waiting = sub.joiner(), state_sync.StateSpaceSync.sync_from, [B2, A1]
+
+    def not_ready_once(sync, supplier, **limits):
+        if sync.node_id != JOINER or supplier not in waiting:
+            return pull(sync, supplier, **limits)
+        sub.by_join.append(supplier)
+        waiting.remove(supplier)
+        if supplier == B2:
+            for member in sub.rig.rosters[JOINER][0]["members"]:
+                if member["deviceId"] == B2:
+                    member["state"] = "tombstone"
+        raise SyncError("unavailable", "not ready")
+
+    monkeypatch.setattr(state_sync.StateSpaceSync, "sync_from", not_ready_once)
+
+    peer.fs.join(sub.directory, tailnet_id=sub.rig.space)
+
+    assert sub.by_join == [B2, A1, A1] and set(sub.asked) == {A1}
+    assert sub.spaces(peer) == {sub.directory}
+
+
 def test_an_ordinary_space_is_joined_by_its_id_as_before(sub: SubOrg) -> None:
     sub.rig.mark("tombstone", A1, B1)
     peer = sub.joiner()
+    sub.rig.rosters[JOINER].append(_tailnet(sub.rig.other, B1, B2))
     space = sub.rig.b2.fs.create_space("notes").space_id
     sub.rig.b2.fs.invite(space, ALICE, "rw")
     sub.rig.b2.sync(space)
 
     peer.fs.join(space)
 
-    assert sub.asked == [B2] and sub.spaces(peer) == {space}
+    assert sub.by_join == [B2] and set(sub.asked) == {B2}
+    assert sub.spaces(peer) == {space}
 
 
 def test_the_named_network_counts_until_the_directory_tells_it() -> None:

@@ -59,8 +59,11 @@ class Org:
         for path in paths:
             (path / "join.pending").write_text("{}")
         self.member.open()
+        roster = {"tailnetId": self.directory, "memberReady": True, "members": [
+            {"deviceId": peer.node_id, "owner": peer.author, "state": "active"} for peer in (self.owner, self.member)
+        ]}
         self.member.runtime.bind_device_owner_hint(TailnetDeviceOwners(
-            lambda: {"tailnets": []}, ttl=0.0, tailnet_of=lambda space: space_tailnet(self.member.fs, space),
+            lambda: {"tailnets": [roster]}, ttl=0.0, tailnet_of=lambda space: space_tailnet(self.member.fs, space),
         ))
         self.owner.open()
 
