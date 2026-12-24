@@ -17,8 +17,9 @@
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable, Mapping
+from dataclasses import replace
+import time
 from typing import Any
 
 from mobe.core.domain.cells.kinds.org.interface import (
@@ -365,7 +366,22 @@ class OrgRegistryLifecycle:
                 if replica is not None and replica.seat == "active":
                     registry.upsert_self(record.org_id)
                 if replica is None or not replica.attached:
-                    self._request(record, principal, before_join=before_join, pending=pending)
+                    target = record
+                    if (
+                        record.org_type == "personal"
+                        and record.creator is None
+                        and record.join_address is None
+                    ):
+                        try:
+                            locator = registry.get_join_address(record.org_id)
+                        except OrgRegistryError as error:
+                            if error.code in {"PRINCIPAL_MISMATCH", "NOT_LOGGED_IN"}:
+                                raise
+                            locator = None
+                        if locator is None:
+                            continue
+                        target = replace(record, join_address=locator)
+                    self._request(target, principal, before_join=before_join, pending=pending)
 
         for org_id, replica in local.items():
             if org_id not in known and replica.seat == "active" and org_id not in left:
@@ -465,20 +481,15 @@ class OrgRegistryLifecycle:
         if fresh:
             self.admission.set_policy(org, True, bound_principal=principal, registry_claim=registry)
         else:
-            try:
-                locator = self.admission.address(org)["address"]
-            except DaemonRequestError as error:
-                if error.code != ipc_errors.ORG_REQUESTS_CLOSED:
-                    raise
-            else:
-                if locator != record.join_address:
-                    self.require_current(principal)
-                    registry.set_join_address(record.org_id, locator)
+            locator = self.admission.locator(org)
+            if locator is not None and locator != record.join_address:
+                self.require_current(principal)
+                registry.set_join_address(record.org_id, locator)
         self.require_current(principal)
         registry.upsert_self(record.org_id)
 
     def policy_committed(
-        self, org: str, accept: bool, space_id: str | None, *, bound_principal: Any = None, registry_claim: Any = None,
+        self, org: str, space_id: str | None, *, bound_principal: Any = None, registry_claim: Any = None,
     ) -> None:
         if space_id is None or not self.enabled:
             return
@@ -498,10 +509,10 @@ class OrgRegistryLifecycle:
             if record.creator is not None:
                 if registry_directory_id(self.app, org) != space_id:
                     raise OrgRegistryUnavailable("response-mismatch")
-                locator = self.admission.address(org)["address"] if accept else None
+                locator = self.admission.locator(org)
                 if bound_principal is not None:
                     self.require_current(bound_principal)
-                if locator != record.join_address:
+                if locator is not None and locator != record.join_address:
                     registry.set_join_address(space_id, locator)
         except OrgRegistryError as error:
             raise _registry_failure(error) from None

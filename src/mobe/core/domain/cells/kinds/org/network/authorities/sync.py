@@ -94,7 +94,7 @@ def _finish(app, service, pending, target):
     service._tailnet_port().set_authorities(target, updated.authorities)
     service._publish_into(org)
     commit_request_policy_set(
-        service, org, True, issuer=pending.address.issuer, mailbox_id=pending.address.mailbox_id,
+        service, org, None, issuer=pending.address.issuer, mailbox_id=pending.address.mailbox_id,
     )
     waiting(app).pop(root, None)
     app._request_forwarding_reconcile("org-replica")

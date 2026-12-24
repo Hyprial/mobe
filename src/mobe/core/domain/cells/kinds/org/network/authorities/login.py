@@ -17,7 +17,6 @@ from ..request.policy import (
     commit_request_policy_set,
     execute_mailbox_create,
     notify_request_policy_enabled,
-    read_accept_requests,
 )
 
 
@@ -75,9 +74,7 @@ def activate_authority(admission, registry, record, principal, replica) -> bool:
         else:
             update_policy(service._fs, acl.space_id, add=service._node_id)
             service.reconcile_authorities(org)
-            if not read_accept_requests(service._fs, root):
-                return True
-        plan = RequestPolicyPlan(org, root, root, "active", True, None, None, "create")
+        plan = RequestPolicyPlan(org, root, root, "active", None, None, None, "ensure")
         issuer, mailbox = execute_mailbox_create(service, plan)
         address = OrgAddressV2(root, issuer, mailbox, authority_server_public(service, root))
         if admission.principal() != principal:
@@ -88,7 +85,7 @@ def activate_authority(admission, registry, record, principal, replica) -> bool:
                 pending = WaitingAuthority(org, address, principal, started_at_ms=int(time.time() * 1000))
             app._org_waiting_authorities = {**waiting(app), root: pending}
         else:
-            commit_request_policy_set(service, org, True, issuer=issuer, mailbox_id=mailbox)
+            commit_request_policy_set(service, org, None, issuer=issuer, mailbox_id=mailbox)
         notify_request_policy_enabled(service, org, root)
         locator = encode_address_v2(address)
         if locator != record.join_address:

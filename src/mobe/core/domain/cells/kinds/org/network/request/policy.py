@@ -15,9 +15,9 @@
 # - ``create_mailbox(org_id)`` passes only ``space_id`` (never org name or
 #   authorityServerPublic).  Uncommitted remote creations are recovered via
 #   ``lookup_mailbox_for_org(space_id)`` so retries reuse the existing mailbox.
-# - ``execute_mailbox_close`` pauses polling and atomically flips local state
-#   to ``closing`` under ``mailbox_space_lock`` before invoking
-#   ``close_mailbox(mailbox_id)``, preventing close-vs-issue races.
+# - Closing ``acceptRequests`` writes only ``acceptRequests: False`` and keeps
+#   ``requestMailbox`` open so existing members' new devices can still join.
+#   Only organization deletion closes the mailbox.
 # - A saved mailbox is reused only after the issuer confirms it is open
 #   (2026-12-21); issuer and local failures carry ``{phase, reason}``.
 """Org-cell join-request policy, public address read, and actor-safe transitions."""
@@ -67,7 +67,6 @@ from .ports import (
     mailbox_failure_cause,
 )
 from .store import (
-    MailboxStoreError,
     mailbox_space_lock,
     read_private_mailbox,
     write_private_mailbox,
@@ -140,7 +139,7 @@ class RequestPolicyPlan:
     space_id: str
     tailnet_id: str
     org_state: str
-    accept: bool
+    accept: bool | None
     issuer: str | None
     mailbox_id: str | None
     action: str
@@ -231,9 +230,7 @@ def org_accept_requests(fs: Any, org: str) -> bool:
     return read_accept_requests(fs, directory_space.space_id)
 
 
-def org_address(service: Any, org: str) -> dict[str, Any]:
-    """Read-only public address of ``org`` (member/admin/owner allowed)."""
-
+def _org_address_payload(service: Any, org: str, *, require_accept: bool) -> dict[str, Any] | None:
     from ..binding import OrgFsError
     from ..create.sub_org import effective_tailnet_id
     from ..service import OrgNetworkError, read_left_orgs
@@ -254,11 +251,14 @@ def org_address(service: Any, org: str) -> dict[str, Any]:
         raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", f"org {org!r} is {state}")
     service._require_allows(org=org, action=ACTION_READ, resource=RESOURCE_DIRECTORY_ALL)
     mailbox_ref = read_request_mailbox_ref(service._fs, space.space_id)
-    if mailbox_ref is None or not read_accept_requests(service._fs, space.space_id):
-        raise OrgNetworkError(
-            ipc_errors.ORG_REQUESTS_CLOSED,
-            f"org {org!r} is not accepting join requests",
-        )
+    if require_accept:
+        if mailbox_ref is None or not read_accept_requests(service._fs, space.space_id):
+            raise OrgNetworkError(
+                ipc_errors.ORG_REQUESTS_CLOSED,
+                f"org {org!r} is not accepting join requests",
+            )
+    elif mailbox_ref is None:
+        return None
     issuer, mailbox_id = mailbox_ref
     try:
         org_id = validate_org_id(space.space_id)
@@ -275,6 +275,20 @@ def org_address(service: Any, org: str) -> dict[str, Any]:
         "authorityServerPublic": server_public,
         "address": encode_address_v2(OrgAddressV2(org_id, issuer, mailbox_id, server_public)),
     }
+
+
+def org_mailbox_locator(service: Any, org: str) -> dict[str, Any] | None:
+    """Build the organization's mailbox locator without checking ``acceptRequests``."""
+
+    return _org_address_payload(service, org, require_accept=False)
+
+
+def org_address(service: Any, org: str) -> dict[str, Any]:
+    """Read-only public address of ``org`` (member/admin/owner allowed)."""
+
+    payload = _org_address_payload(service, org, require_accept=True)
+    assert payload is not None
+    return payload
 
 
 def _resolve_deployed_issuer(service: Any, ports: RequestMailboxPorts | None) -> str:
@@ -367,7 +381,7 @@ def _live_authority_key(service: Any, plan: RequestPolicyPlan) -> str:
     return _authority_key(table, plan.tailnet_id)
 
 
-def prepare_request_policy_set(service: Any, org: str, accept: bool) -> RequestPolicyPlan:
+def prepare_request_policy_set(service: Any, org: str, accept: bool | None) -> RequestPolicyPlan:
     """Validate local ACL/lifecycle inside an actor turn with zero sidecar or store I/O."""
 
     from ..create.sub_org import effective_tailnet_id
@@ -375,8 +389,8 @@ def prepare_request_policy_set(service: Any, org: str, accept: bool) -> RequestP
     from ..service import OrgNetworkError
 
     validate_org_name(org)
-    if type(accept) is not bool:
-        raise ValueError("accept must be a boolean")
+    if accept is not None and type(accept) is not bool:
+        raise ValueError("accept must be a boolean or None")
     service._require_allows(org=org, action=ACTION_INVITE, resource=RESOURCE_ORG_MEMBERS)
     space = service._require_space(org)
     service._require_acl_space(org)
@@ -386,17 +400,17 @@ def prepare_request_policy_set(service: Any, org: str, accept: bool) -> RequestP
         raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", f"org {org!r} is {state}")
     tailnet_id = effective_tailnet_id(service._fs, service._home, org, space_id=space.space_id)
     public_ref = read_request_mailbox_ref(service._fs, space.space_id)
-    if accept:
+    if accept is not False:
         _require_ports(service)
         return RequestPolicyPlan(
             org=org,
             space_id=space.space_id,
             tailnet_id=tailnet_id,
             org_state=state,
-            accept=True,
+            accept=accept,
             issuer=public_ref[0] if public_ref is not None else None,
             mailbox_id=public_ref[1] if public_ref is not None else None,
-            action="enable",
+            action="enable" if accept is True else "ensure",
         )
     return RequestPolicyPlan(
         org=org,
@@ -497,8 +511,7 @@ def create_request_mailbox(service: Any, ports: RequestMailboxPorts, local_id: s
         raise OrgNetworkError(
             ipc_errors.ORG_MAILBOX_LIMIT_REACHED,
             "Account limit reached for open invitation and request mailboxes. "
-            "If an organization no longer needs applications and none are pending, its authority device can run "
-            "'mobe org request-policy set <org> --closed'. This stops applications without revoking invite links.",
+            "Delete unused organizations or wait for idle invitation mailboxes to expire before retrying.",
         ) from None
     except MailboxCreationThrottled as error:
         raise _creation_throttled(error.retry_after_ms) from None
@@ -509,7 +522,7 @@ def execute_mailbox_create(service: Any, plan: RequestPolicyPlan) -> tuple[str, 
 
     from ..service import OrgNetworkError
 
-    if not plan.accept:
+    if plan.accept is False:
         raise OrgNetworkError("AUTHORITY_UNREACHABLE", "unexpected mailbox create transition")
     ports = _require_ports(service)
     _require_live_mailbox_authority(service, plan.org, plan.tailnet_id)
@@ -560,67 +573,10 @@ def execute_mailbox_create(service: Any, plan: RequestPolicyPlan) -> tuple[str, 
         raise mailbox_failure(service._log, "open-requests", error) from None
 
 
-def execute_mailbox_close(service: Any, plan: RequestPolicyPlan) -> None:
-    """Check authority, pause polling, flip state to closing, and close mailbox outside actor turns."""
-
-    from ..service import OrgNetworkError
-
-    _require_authority_device(service, plan.org, plan.space_id)
-    notify = getattr(service, "_on_request_policy_changed", None)
-    if callable(notify):
-        notify(plan.org, plan.space_id, False)
-    try:
-        with mailbox_space_lock(service._home, plan.space_id):
-            private = read_private_mailbox(service._home, plan.space_id)
-    except MailboxStoreError as error:
-        raise mailbox_failure(service._log, "close-requests", error) from None
-
-    mailbox_id = (
-        private["mailboxId"]
-        if private is not None and private["state"] in {"active", "closing"}
-        else None
-    )
-    issuer = private["issuer"] if private is not None else (plan.issuer or "")
-    if mailbox_id is None and plan.mailbox_id is not None:
-        if getattr(service, "_request_mailbox_ports", None) is not None:
-            mailbox_id = plan.mailbox_id
-            issuer = plan.issuer or ""
-    if mailbox_id is None:
-        return
-    ports = _require_ports(service)
-    now_ms = int(time.time() * 1000)
-    try:
-        with mailbox_space_lock(service._home, plan.space_id):
-            write_private_mailbox(
-                service._home,
-                org=plan.org,
-                space_id=plan.space_id,
-                issuer=issuer,
-                mailbox_id=mailbox_id,
-                state="closing",
-                now_ms=now_ms,
-            )
-        ports.mailbox.close_mailbox(mailbox_id)
-        with mailbox_space_lock(service._home, plan.space_id):
-            write_private_mailbox(
-                service._home,
-                org=plan.org,
-                space_id=plan.space_id,
-                issuer=issuer,
-                mailbox_id=mailbox_id,
-                state="closed",
-                now_ms=now_ms,
-            )
-    except OrgNetworkError:
-        raise
-    except Exception as error:  # noqa: BLE001
-        raise mailbox_failure(service._log, "close-requests", error) from None
-
-
 def commit_request_policy_set(
     service: Any,
     org: str,
-    accept: bool,
+    accept: bool | None,
     *,
     issuer: str | None = None,
     mailbox_id: str | None = None,
@@ -631,8 +587,8 @@ def commit_request_policy_set(
     from ..service import OrgNetworkError
 
     validate_org_name(org)
-    if type(accept) is not bool:
-        raise ValueError("accept must be a boolean")
+    if accept is not None and type(accept) is not bool:
+        raise ValueError("accept must be a boolean or None")
     service._require_allows(org=org, action=ACTION_INVITE, resource=RESOURCE_ORG_MEMBERS)
     space = service._require_space(org)
     service._require_acl_space(org)
@@ -640,21 +596,22 @@ def commit_request_policy_set(
     state = service._org_state(org)
     if state in {"creating", "partial"}:
         raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", f"org {org!r} is {state}")
-    patch: dict[str, Any] = {"acceptRequests": accept}
-    if accept:
+    patch: dict[str, Any] = {}
+    if accept is not None:
+        patch["acceptRequests"] = accept
+    if accept is not False:
         if issuer is None or mailbox_id is None:
             raise OrgNetworkError("AUTHORITY_UNREACHABLE", "missing mailbox metadata for enabled policy")
         patch["requestMailbox"] = {
             "issuer": validate_issuer(issuer),
             "mailboxId": validate_mailbox_id(mailbox_id),
         }
-    else:
-        patch["requestMailbox"] = None
     if state == "legacy-active":
         patch["state"] = "active"
     service._store.put_org_meta(org, patch)
-    service._log("info", "org", "org.request_policy.set", org=org, spaceId=space.space_id, accept=accept)
-    return {"org": org, "accept": accept}
+    effective_accept = read_accept_requests(service._fs, space.space_id) if accept is None else accept
+    service._log("info", "org", "org.request_policy.set", org=org, spaceId=space.space_id, accept=effective_accept)
+    return {"org": org, "accept": effective_accept}
 
 
 def notify_request_policy_enabled(service: Any, org: str, space_id: str) -> None:
@@ -678,7 +635,7 @@ def set_request_policy(service: Any, org: str, accept: bool) -> dict[str, Any]:
             result = commit_request_policy_set(service, org, True, issuer=issuer, mailbox_id=mailbox_id)
             notify_request_policy_enabled(service, org, plan.space_id)
             return result
-        execute_mailbox_close(service, plan)
+        _require_authority_device(service, plan.org, plan.space_id)
         return commit_request_policy_set(service, org, False)
 
 
@@ -686,11 +643,11 @@ __all__ = [
     "RequestPolicyPlan",
     "authority_server_public",
     "commit_request_policy_set",
-    "execute_mailbox_close",
     "execute_mailbox_create",
     "notify_request_policy_enabled",
     "org_accept_requests",
     "org_address",
+    "org_mailbox_locator",
     "policy_operation_lock",
     "prepare_request_policy_set",
     "read_accept_requests",

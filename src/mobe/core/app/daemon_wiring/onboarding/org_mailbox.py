@@ -37,6 +37,8 @@ from mobe.core.domain.cells.kinds.org.network.request.operations import (
     authority_service_for_app,
     claim_and_create_default_org,
     ipc_org_address,
+    ipc_org_mailbox_ensure,
+    ipc_org_mailbox_locator,
     ipc_org_request_policy_set,
     join_approved_request,
     org_credential_issuer_for_app,
@@ -104,6 +106,7 @@ class OrgRequestAdmission:
             mailbox=_AuthorityMailbox(mailbox_factory(app.mobe_home, self.principal)),
             verifier=verifier, issuer=org_credential_issuer_for_app(app, seat_version=self.seat_version), precheck=self,
             deployed_issuer=lambda: app.user_issuer,
+            seat_version=self.seat_version,
         )
 
     def authority_service(self):
@@ -143,13 +146,34 @@ class OrgRequestAdmission:
     def address(self, org):
         return ipc_org_address(self.app, {"org": org})
 
+    def locator(self, org):
+        payload = ipc_org_mailbox_locator(self.app, org)
+        return None if payload is None else payload["address"]
+
+    def open_mailbox(self, org, *, bound_principal=None, registry_claim=None, replacing=None):
+        if self.app.network_isolated:
+            raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "network access is disabled")
+        from mobe.core.domain.cells.kinds.org.network.request.operations import registry_directory_id
+
+        with self._registry_policy_lock:
+            lifecycle = self.registry_lifecycle
+            space_id = registry_directory_id(self.app, org) if lifecycle and lifecycle.enabled else None
+            if lifecycle is not None and bound_principal is not None:
+                lifecycle.require_current(bound_principal)
+            result = ipc_org_mailbox_ensure(self.app, org, replacing=replacing)
+            if lifecycle is not None and result is not None:
+                lifecycle.policy_committed(
+                    org, space_id, bound_principal=bound_principal, registry_claim=registry_claim,
+                )
+            return result
+
     def renew(self, org, mailbox_id):
         """Replace a public mailbox the issuer closed, and publish the new address."""
 
-        return self.set_policy(org, True, replacing=mailbox_id)
+        return self.open_mailbox(org, replacing=mailbox_id)
 
     def publish_address(self, org):
-        """Write the current address of an accepting organization to the registry when it differs."""
+        """Write the current address of an organization with a mailbox to the registry when it differs."""
 
         from mobe.core.domain.cells.kinds.org.network.request.operations import registry_directory_id
 
@@ -157,7 +181,7 @@ class OrgRequestAdmission:
         if lifecycle is None or not lifecycle.enabled:
             return
         with self._registry_policy_lock:
-            lifecycle.policy_committed(org, True, registry_directory_id(self.app, org))
+            lifecycle.policy_committed(org, registry_directory_id(self.app, org))
 
     def set_policy(self, org, accept, *, bound_principal=None, registry_claim=None, replacing=None):
         if self.app.network_isolated and accept:
@@ -173,7 +197,7 @@ class OrgRequestAdmission:
             result = ipc_org_request_policy_set(self.app, {"org": org, "accept": accept}, **options)
             if lifecycle is not None and result is not None:
                 lifecycle.policy_committed(
-                    org, accept, space_id, bound_principal=bound_principal, registry_claim=registry_claim,
+                    org, space_id, bound_principal=bound_principal, registry_claim=registry_claim,
                 )
             return result
 

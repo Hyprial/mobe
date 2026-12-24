@@ -20,8 +20,8 @@ from ..address import validate_org_name
 from ..issuer import build_org_credential_issuer
 from ..store import matches_invitation_issuance
 from ..policy import (
-    execute_mailbox_close, execute_mailbox_create, notify_request_policy_enabled, org_address,
-    policy_operation_lock,
+    _require_authority_device, execute_mailbox_create, notify_request_policy_enabled, org_address,
+    org_mailbox_locator, policy_operation_lock,
 )
 
 
@@ -97,6 +97,54 @@ def ipc_org_address(app: Any, params: Any) -> dict[str, Any]:
         raise ipc._translate(error) from error
 
 
+def ipc_org_mailbox_locator(app: Any, org: str) -> dict[str, Any] | None:
+    """Build the ungated mailbox locator for ``org``, or None when no mailbox exists."""
+    from ... import ipc
+
+    try:
+        for pending in waiting(app).values():
+            if pending.org == org:
+                from ..address import encode_address_v2
+
+                address = pending.address
+                return {
+                    "org": org, "issuer": address.issuer, "mailboxId": address.mailbox_id,
+                    "authorityServerPublic": address.authority_server_public, "address": encode_address_v2(address),
+                }
+        return org_mailbox_locator(ipc._request_service(app), org)
+    except (ipc.OrgFsError, ipc.InviteError, ipc.OrgNetworkError, ipc.ForwardingSidecarError, ValueError) as error:
+        raise ipc._translate(error) from error
+
+
+def ipc_org_mailbox_ensure(app: Any, org: str, *, replacing: str | None = None) -> dict[str, Any] | None:
+    """Ensure ``org`` has an open request mailbox without changing ``acceptRequests``."""
+    from ... import ipc
+
+    actors = ipc._org_actors(app)
+    try:
+        validate_org_name(org)
+        service = ipc._request_service(app)
+        lock_home = Path(getattr(app, "mobe_home", None) or service._home)
+        with policy_operation_lock(lock_home, org):
+            with actors.use_org(org) as actor:
+                plan = actor.org_request_policy_prepare(None)
+            if replacing is not None and plan.mailbox_id != replacing:
+                return None
+            issuer, mailbox_id = execute_mailbox_create(service, plan)
+            with actors.use_org(org) as actor:
+                result = actor.org_request_policy_commit(
+                    None, issuer=issuer, mailbox_id=mailbox_id
+                )
+            notify_request_policy_enabled(service, plan.org, plan.space_id)
+            return result
+    except (ipc.OrgFsError, ipc.InviteError, ipc.OrgNetworkError, ipc.ForwardingSidecarError, ValueError) as error:
+        raise ipc._translate(error) from error
+    except Exception as error:  # noqa: BLE001
+        raise ipc._translate(error) from error
+    finally:
+        actors.prune_if_unowned(org)
+
+
 def ipc_org_request_policy_set(app: Any, params: Any, *, replacing: str | None = None) -> dict[str, Any] | None:
     """``org.request_policy.set``: serialized toggle with sidecar and port I/O outside actor turns.
 
@@ -126,7 +174,7 @@ def ipc_org_request_policy_set(app: Any, params: Any, *, replacing: str | None =
                     )
                 notify_request_policy_enabled(service, plan.org, plan.space_id)
                 return result
-            execute_mailbox_close(service, plan)
+            _require_authority_device(service, plan.org, plan.space_id)
             with actors.use_org(org) as actor:
                 return actor.org_request_policy_commit(False)
     except (ipc.OrgFsError, ipc.InviteError, ipc.OrgNetworkError, ipc.ForwardingSidecarError, ValueError) as error:
@@ -276,6 +324,8 @@ __all__ = [
     "ipc_org_invite",
     "ipc_org_join",
     "ipc_org_leave",
+    "ipc_org_mailbox_ensure",
+    "ipc_org_mailbox_locator",
     "ipc_org_network",
     "ipc_org_remove",
     "ipc_org_rename",

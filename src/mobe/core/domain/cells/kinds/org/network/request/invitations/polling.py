@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..policy import read_accept_requests, read_request_mailbox_ref
+from ..policy import read_request_mailbox_ref
 from ..store import MailboxStoreError, mailbox_space_lock, read_private_mailbox, write_private_mailbox
 from .ledger import invitation_box
 from .upkeep import releasing
@@ -70,7 +70,7 @@ def accepts_invitations(fs: Any, space_id: str) -> bool:
 
 
 def poll_targets(home: Path, fs: Any, space_id: str, now_ms: int) -> list[PollTarget]:
-    public_ref = read_request_mailbox_ref(fs, space_id) if read_accept_requests(fs, space_id) else None
+    public_ref = read_request_mailbox_ref(fs, space_id)
     invited = has_active_invitations(home, space_id, now_ms) and accepts_invitations(fs, space_id)
     if not public_ref and not invited:
         return []

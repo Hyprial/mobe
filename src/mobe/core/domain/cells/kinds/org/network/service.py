@@ -428,14 +428,14 @@ class OrgNetworkService(TailnetLifecycle):
 
         return org_address(self, org)
 
-    def prepare_request_policy_set(self, org: str, accept: bool) -> Any:
+    def prepare_request_policy_set(self, org: str, accept: bool | None) -> Any:
         """Local pre-check for ``org.request_policy.set`` (safe inside an actor turn)."""
         from .request import prepare_request_policy_set
 
         return prepare_request_policy_set(self, org, accept)
 
     def commit_request_policy_set(
-        self, org: str, accept: bool, *, issuer: str | None = None, mailbox_id: str | None = None
+        self, org: str, accept: bool | None, *, issuer: str | None = None, mailbox_id: str | None = None
     ) -> dict[str, Any]:
         """Local OrgFS commit for ``org.request_policy.set`` (safe inside an actor turn)."""
         from .request import commit_request_policy_set
