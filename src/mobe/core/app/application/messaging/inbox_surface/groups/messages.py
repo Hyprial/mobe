@@ -60,7 +60,6 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from dataclasses import replace
 from typing import Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
@@ -77,6 +76,7 @@ from mobe.core.domain.messaging.interface import (
     BlockOverlays,
     DeliveryLifecycle,
     FeedReplyUnavailable,
+    GroupRead,
     InboxContentInvalid,
     InboxMessage,
     validate_message_content,
@@ -155,11 +155,6 @@ def _local_entry_line(entry: GroupEntry) -> str:
     return line
 
 
-def _bind_joins(entry: GroupEntry, state: GroupState) -> GroupEntry:
-    joins = dict(state.join_ids)
-    return replace(entry, sender_join=joins[entry.sender], mention_joins=tuple(joins[mid] for mid in entry.mentions))
-
-
 def append_message(
     app: Any, log: GroupLog, entry: GroupEntry, *, feed_block_id: str | None = None,
     validate_local: bool = False,
@@ -189,12 +184,12 @@ def append_message(
     return written
 
 
-def _message(app: Any, entries: tuple[GroupEntry, ...], *, created: int, group_id: str, entry_id: str,
-             overlays: BlockOverlays,
+def _message(app: Any, read: GroupRead, *, group_id: str, entry_id: str,
              author: str, sender: str, text: str, summary: str,
              reply_to: GroupEntry | None, mentions: tuple[str, ...],
              kind: str = "message", tags: tuple[str, ...] = ()) -> GroupEntry:
     body = _encode_utf8(text)
+    joins = dict(read.state.join_ids)
     return GroupEntry(
         entry_id=entry_id,
         kind=kind,
@@ -202,7 +197,8 @@ def _message(app: Any, entries: tuple[GroupEntry, ...], *, created: int, group_i
         conversation_id=group_id,
         message_class=CLASS_INTERACTION,
         sender=author,
-        created_at_ms=max(created + 1, _stamp(entries)),
+        sender_join=joins[author],
+        created_at_ms=max(read.state.created_at_ms + 1, _stamp(read.timeline)),
         recorded_at_ms=time.time_ns() // 1_000_000,
         writer=_writer(app),
         from_address=sender,
@@ -211,8 +207,9 @@ def _message(app: Any, entries: tuple[GroupEntry, ...], *, created: int, group_i
         body=body,
         payload_sha256=hashlib.sha256(body).hexdigest(),
         reply_to=None if reply_to is None else ReplyTo(
-            reply_to.entry_id, reply_to.sender, _excerpt(reply_to, overlays)),
+            reply_to.entry_id, reply_to.sender, _excerpt(reply_to, read.overlays)),
         mentions=mentions,
+        mention_joins=tuple(joins[mid] for mid in mentions),
     )
 
 
@@ -275,12 +272,10 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
         reply_to = _replied(entries, str(params["replyTo"]))
         if reply_to is None:
             raise _invalid("replyTo must name a message of this group")
-    entry = _message(app, read.timeline, created=state.created_at_ms, group_id=group_id,
-                     entry_id=entry_id, author=author,
-                     overlays=read.overlays,
+    entry = _message(app, read, group_id=group_id, entry_id=entry_id, author=author,
                      sender=sender, text=text, summary=summary, reply_to=reply_to,
                      mentions=mentions, kind=block.get("kind", "message"), tags=tuple(block.get("tags", ())))
-    append_message(app, log, _bind_joins(entry, state), feed_block_id=feed_block_id, validate_local=True)
+    append_message(app, log, entry, feed_block_id=feed_block_id, validate_local=True)
     return _send_answer(sender, operation_id, group_id, entry_id, duplicate=False)
 
 
@@ -356,12 +351,10 @@ def reply_in_group(
     resolved_mentions = _reply_mentions(
         replied, state, author=author, mentions=mentions, no_mention=no_mention
     )
-    entry = _message(app, read.timeline, created=state.created_at_ms, group_id=group_id,
-                     entry_id=entry_id, author=author,
-                     overlays=read.overlays,
+    entry = _message(app, read, group_id=group_id, entry_id=entry_id, author=author,
                      sender=sender, text=text, summary=summary, reply_to=replied,
                      mentions=resolved_mentions)
-    return append_message(app, log, _bind_joins(entry, state), validate_local=True)
+    return append_message(app, log, entry, validate_local=True)
 
 
 def group_reply_answer(row_id: str, entry: GroupEntry, acknowledged: Any) -> dict[str, Any]:

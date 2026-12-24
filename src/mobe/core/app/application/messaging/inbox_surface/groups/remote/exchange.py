@@ -323,11 +323,10 @@ class GroupExchange:
             if not reply or reply.created_at_ms < author.joined_at_ms:
                 return False
         confirmed = _message(
-            self.app, read.timeline, created=read.state.created_at_ms, group_id=cid, entry_id=entry.entry_id,
-            overlays=read.overlays, author=entry.sender, sender=author.address or author.member_id,
+            self.app, read, group_id=cid, entry_id=entry.entry_id,
+            author=entry.sender, sender=author.address or author.member_id,
             text=entry.body.decode(), summary=entry.summary, reply_to=reply, mentions=mentions,
         )
-        confirmed = replace(confirmed, sender_join=allowed[entry.sender], mention_joins=tuple(data["mentions"]))
         written = append_message(self.app, log, confirmed)
         self.changed.set()
         return (written.sender == entry.sender and written.body == entry.body
