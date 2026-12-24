@@ -57,7 +57,7 @@ class BatchRestore:
 
 @contextmanager
 def empty_terminal_host() -> Iterator[None]:
-    host = SimpleNamespace(member_snapshot=lambda _key: ())
+    host = SimpleNamespace(member_snapshot=lambda _key: (), member_roles_snapshot=lambda _keys: ())
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr("mobe.core.app.terminals.members.member_supervisor", lambda _app: host)
         yield

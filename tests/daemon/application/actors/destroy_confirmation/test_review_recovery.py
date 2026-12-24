@@ -32,6 +32,7 @@ from tests.identity.agents.registry.entity.support import (
 )
 from tests.identity.agents.registry.entity.test_recovery import _commit_test_destroy_plan
 from tests.support.agent_destroy import destroy_agent
+from tests.support.restore_round import empty_terminal_host
 
 from .test_protocol import app as app, call
 from .test_protocol import _isolated_environment as _isolated_environment
@@ -80,9 +81,10 @@ def test_startup_skips_binding_planned_agents_and_continues_deletion(tmp_path, m
     assert not app._seeded_member_routes
     assert all(agent.uri not in app._routes.registered() for agent in agents)
     assert all(app._agent_liveness.binding(agent.uri) is None for agent in agents)
-    app._open_gate_then_restore(
-        lambda restore, phase: restore() if phase is DaemonStartupPhase.RESTORE_HARNESSES else None
-    )
+    with empty_terminal_host():
+        app._open_gate_then_restore(
+            lambda restore, phase: restore() if phase is DaemonStartupPhase.RESTORE_HARNESSES else None
+        )
     assert app._restore_done.is_set()
     assert app.agents.find_destroy_plan(agents[-1].agent_id) is None
     assert app.agents.get("worker") is None
