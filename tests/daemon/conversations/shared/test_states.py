@@ -381,14 +381,43 @@ def test_a_notice_stays_when_the_agent_replies_after_all(devices) -> None:
         State("interrupted", "mobe-restarted", WORKER)]
 
 
-def test_a_notice_that_was_started_does_not_come_again(devices) -> None:
+def test_a_started_notice_comes_again_after_a_restart_until_it_is_done(devices) -> None:
     mac, pc = devices
     name = interrupted(mac, pc)
     mac.pull(pc, name)
-    step(mac, HELPER, "working")
-    for again in (lambda: None, mac.restart, mac.lose_index):
+    first = mac.talk.updates(HELPER)[0]
+    assert first.message.id == mac.talk.find(HELPER, "ask").message.id != first.id
+    for again in (mac.restart, mac.restart, mac.lose_index):
+        step(mac, HELPER, "working")
+        assert [each.started for each in mac.talk.updates(HELPER)] == [True]
+        again()
+        assert [(each.id, each.message.id, each.started) for each in mac.talk.updates(HELPER)] == [
+            (first.id, first.message.id, False)]
+    step(mac, HELPER, "handled")
+    for again in (mac.restart, mac.lose_index):
         again()
         assert mac.talk.updates(HELPER) == ()
+
+
+@pytest.mark.parametrize("end", [("handled", None), ("interrupted", "agent-stopped")])
+def test_a_started_notice_is_listed_as_started_until_it_is_settled(devices, end) -> None:
+    mac, pc = devices
+    name = interrupted(mac, pc)
+    mac.pull(pc, name)
+    with pytest.raises(InvalidContent):
+        step(mac, HELPER, "interrupted", "agent-stopped")
+    told: list[str] = []
+    mac.talk.watch(told.append)
+    position = step(mac, HELPER, "working", operation="start")
+    mac.talk.done(HELPER, position, operation="start again", state="working")
+    assert told == [name]
+    assert [each.started for each in mac.talk.updates(HELPER)] == [True]
+    assert mac.talk.updates(HELPER, started=False) == ()
+    step(mac, HELPER, *end)
+    assert mac.talk.updates(HELPER) == ()
+    mac.lose_index()
+    assert mac.talk.updates(HELPER) == ()
+    assert [entry["interrupted"] for entry in progress(mac, name) if entry["by"] == HELPER] == [{}]
 
 
 def test_each_interrupted_agent_has_a_notice_of_its_own(devices) -> None:
@@ -406,7 +435,7 @@ def test_each_interrupted_agent_has_a_notice_of_its_own(devices) -> None:
     mac.lose_index()
     assert {each.id for each in mac.talk.updates(HELPER)} == {first.id, second.id}
     place = next(each.position for each in mac.talk.updates(HELPER) if each.id == second.id)
-    mac.talk.done(HELPER, place, operation="only this", state="working")
+    mac.talk.done(HELPER, place, operation="only this")
     assert [each.id for each in mac.talk.updates(HELPER)] == [first.id]
 
 
@@ -559,34 +588,18 @@ def test_what_was_started_does_not_use_up_the_limit(devices) -> None:
         mac.talk.updates(BOB, id=waiting[0].id)
 
 
-def test_a_notice_whose_start_failed_is_given_again(devices, monkeypatch) -> None:
+def test_a_notice_whose_start_failed_is_not_started(devices, monkeypatch) -> None:
     mac, pc = devices
     name = interrupted(mac, pc)
     mac.pull(pc, name)
-    notice = mac.talk.updates(HELPER)[0]
-    with monkeypatch.context() as broken:
-        broken.setattr(ArrivalIndex, "keep", fail_index)
-        with pytest.raises(Unavailable):
-            mac.talk.done(HELPER, notice.position, operation="start", state="working")
-    mac.restart()
-    assert [each.id for each in mac.talk.updates(HELPER)] == [notice.id]
-
-
-def test_a_repeated_start_of_a_notice_saves_what_is_missing(devices, monkeypatch) -> None:
-    mac, pc = devices
-    name = interrupted(mac, pc)
-    mac.pull(pc, name)
-    notice = mac.talk.updates(HELPER)[0]
-    with monkeypatch.context() as broken:
-        broken.setattr(mac.node.fs, "put_entry", fail_store)
-        with pytest.raises(Unavailable):
-            mac.talk.done(HELPER, notice.position, operation="start", state="working")
-    assert [each.id for each in mac.talk.updates(HELPER)] == [notice.id]
-    mac.talk.done(HELPER, notice.position, operation="start", state="working")
-    assert mac.talk.updates(HELPER) == ()
-    before = progress(mac, name)
-    mac.talk.done(HELPER, notice.position, operation="start", state="working")
-    assert progress(mac, name) == before
+    for started in (False, True):
+        with monkeypatch.context() as broken:
+            broken.setattr(ArrivalIndex, "keep", fail_index)
+            with pytest.raises(Unavailable):
+                step(mac, HELPER, "working", operation="fails")
+        assert [each.started for each in mac.talk.updates(HELPER)] == [started]
+        step(mac, HELPER, "working", operation="start")
+        assert [each.started for each in mac.talk.updates(HELPER)] == [True]
 
 
 def meanwhile(monkeypatch, owner: type, method: str, act, *, before: bool) -> None:
@@ -777,11 +790,12 @@ def test_states_are_the_same_after_the_index_is_lost(devices, lost) -> None:
 
 
 class View:
-    """One reader on one device, and what must be true for it."""
+    """One reader on one device, and what must be true for it; a notice counts as ``<message>!``."""
 
     def __init__(self, device: Device, reader: str) -> None:
         self.device, self.reader, self.agent = device, reader, reader != BOB
         self.held: dict[str, str] = {}
+        self.notices: dict[str, str] = {}
         self.done: set[str] = set()
         self.started: set[str] = set()
         self.stopped: set[str] = set()
@@ -789,6 +803,15 @@ class View:
 
     def updates(self, limit: int = 500, started: bool = True) -> tuple:
         return self.device.talk.updates(self.reader, GROUP, limit=limit, started=started)
+
+    def key(self, update) -> str:
+        if not update.interrupted:
+            return update.id
+        assert self.notices.setdefault(update.message.id, update.id) == update.id
+        return f"{update.message.id}!"
+
+    def forget(self) -> None:
+        self.started = {key for key in self.started if not key.endswith("!")}
 
 
 class AnyOrder:
@@ -816,6 +839,10 @@ class AnyOrder:
         to = [agent for agent in (HELPER, WORKER) if self.random.random() < 0.8]
         self.mentions[device.talk.send(ANN, GROUP, "x", operation=self.name(), mentions=to).id] = to
 
+    def ask(self) -> None:
+        sent = self.devices[0].talk.send(HELPER, GROUP, "x", operation=self.name(), mentions=[WORKER])
+        self.mentions[sent.id] = [WORKER]
+
     def late(self) -> None:
         if self.far:
             n, both = self.far.pop(), [HELPER, WORKER]
@@ -825,7 +852,7 @@ class AnyOrder:
 
     def recall(self) -> None:
         mac = self.devices[0]
-        message = self.random.choice(list(self.shown(mac).values()))
+        message = self.random.choice([each for each in self.shown(mac).values() if each.sender == ANN])
         mac.talk.recall(ANN, message.id, operation=self.name(), recalled=not message.recalled)
 
     def pull(self) -> None:
@@ -835,16 +862,24 @@ class AnyOrder:
     def look(self) -> None:
         view = self.random.choice(self.views)
         found = view.updates(self.random.randint(1, 4), self.random.random() < 0.5)
-        view.held.update({each.id: each.position for each in found})
+        view.held.update({view.key(each): each.position for each in found})
 
     def start(self) -> None:
         view = self.random.choice(self.views[::2])
         if found := view.updates(self.random.randint(1, 3), False):
             each = self.random.choice(found)
-            assert each.id not in view.started
-            view.device.talk.done(view.reader, each.position, operation=self.name(), state="working")
-            view.started.add(each.id)
-            view.held[each.id] = each.position
+            key, broken = view.key(each), self.random.random() < 0.2
+            assert key not in view.started
+            with self.patch.context() as patch:
+                if broken:
+                    patch.setattr(ArrivalIndex, "keep", fail_index)
+                try:
+                    view.device.talk.done(view.reader, each.position, operation=self.name(), state="working")
+                except Unavailable:
+                    assert broken
+            if not (broken and each.interrupted):
+                view.started.add(key)
+            view.held[key] = each.position
 
     def stop(self) -> None:
         view = self.random.choice(self.views[::2])
@@ -852,7 +887,7 @@ class AnyOrder:
             each = self.random.choice(found)
             view.device.talk.done(
                 view.reader, each.position, operation=self.name(), state="interrupted", reason="agent-stopped")
-            view.stopped.add(each.id)
+            view.stopped.add(view.key(each))
 
     def finish(self) -> None:
         view = self.random.choice(self.views)
@@ -888,7 +923,11 @@ class AnyOrder:
             helper.device.talk.done(HELPER, [*helper.held.values(), wrong[0]], operation=self.name())
 
     def restart(self) -> None:
-        self.random.choice(self.devices).restart()
+        device = self.random.choice(self.devices)
+        device.restart()
+        for view in self.views:
+            if view.device is device:
+                view.forget()
 
     def lose(self) -> None:
         device = self.random.choice(self.devices)
@@ -899,12 +938,17 @@ class AnyOrder:
                     with pytest.raises(NotFound):
                         device.talk.done(view.reader, position, operation=self.name())
                 view.held, view.failed = {}, []
+                view.forget()
 
     def check(self, views: list[View]) -> None:
         for view in views:
             shown, ended = self.shown(view.device), view.done | view.stopped
-            waiting = {each.id: each.started for each in view.updates()}
-            assert set(waiting) == {
+            waiting = {view.key(each): each.started for each in view.updates()}
+            notices = {
+                f"{id}!" for id, message in shown.items() if message.sender == view.reader
+                and any(state.state == "interrupted" for state in message.states)
+            }
+            assert set(waiting) == (notices - ended) | {
                 id for id, message in shown.items()
                 if id not in ended and (not view.agent or view.reader in self.mentions[id])
                 and (id in view.started or not message.recalled)
@@ -917,8 +961,8 @@ class AnyOrder:
             assert handled <= view.done
 
     def play(self, steps: int) -> None:
-        actions = (self.send, self.late, self.recall, self.recall, self.pull, self.look, self.look, self.start,
-                   self.stop, self.finish, self.finish, self.repeat, self.refuse, self.restart, self.lose)
+        actions = (self.send, self.ask, self.late, self.recall, self.recall, self.pull, self.look, self.look,
+                   self.start, self.stop, self.finish, self.finish, self.repeat, self.refuse, self.restart, self.lose)
         for _ in range(steps):
             action = self.random.choice(actions)
             self.log.append(action.__name__)

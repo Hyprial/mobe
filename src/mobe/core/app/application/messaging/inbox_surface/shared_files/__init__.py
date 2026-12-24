@@ -17,7 +17,9 @@
 # - What an Agent is told about its own interrupted message is a pending row from
 #   the Agent that was interrupted, and the summary says so and why.  Its
 #   ``messageId`` is the ID of the notice, which begins with ``interruption.``;
-#   reading it gives the original text, and an ack settles only that notice.
+#   reading it gives the original text, and an ack settles only that notice.  The
+#   ID of the original message is ``origin.interruptedMessageId``.  Both stay the
+#   same when a notice comes again after a restart, so it can be shown once.
 # - A message the Agent has started is not listed as pending, so that it is not
 #   handed over twice.  It can still be read and acknowledged.
 # - An ack settles the one message or notice it names, in any order.  An ID that
@@ -270,7 +272,8 @@ def _notice_row(update: Update, reader: str) -> JsonObject:
     row = _consumer_row(update.message, reader)
     stopped = update.interrupted
     return {**row, "messageId": update.id, "from": stopped.agent,
-            "summary": f"Interrupted ({stopped.reason}): {row['summary']}"}
+            "summary": f"Interrupted ({stopped.reason}): {row['summary']}",
+            "origin": {"interruptedMessageId": update.message.id}}
 
 
 def _consumer_row(message: Message, reader: str) -> JsonObject:

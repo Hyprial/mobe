@@ -193,6 +193,7 @@ def test_an_agent_settles_each_interruption_by_its_own_id(booted) -> None:
     assert len({first, second, asked}) == 3 and [row["deliveryId"] for row in rows] == [first, second]
     body = handle(booted, "message.read_body", "alpha", messageId=second)
     assert (body["message"], body["messageId"], body["pending"]) == ("do this", second, True)
+    assert [row["origin"] for row in (*rows, body)] == [{"interruptedMessageId": asked}] * 3
     assert handle(booted, "message.ack", "alpha", messageId=second)["acknowledged"]
     assert handle(booted, "message.ack", "alpha", messageId=second)["code"] == "MESSAGE_ALREADY_SETTLED"
     assert [row["messageId"] for row in pending(booted, "alpha")] == [first]

@@ -12,8 +12,7 @@
 #   count cannot say: a number before them is missing, or theirs was used twice.
 #   ``working`` lists the messages an Agent started;
 #   ``interrupted`` gives the reason for each one it started and did not finish;
-#   ``told`` lists the interruptions of its own messages it started on or is done
-#   with.
+#   ``told`` lists the interruptions of its own messages it is done with.
 #   ``at`` is always 0: no time is stored, and none is used for a state.
 # - This format was in no release and never on dev before ``skipped`` and
 #   ``apart``, so an entry without them is not read.
@@ -36,7 +35,9 @@
 #   of a message that is handled, replied to or interrupted changes nothing.
 # - The sender is told of an interruption because it is recorded, whatever the
 #   message shows by then.  ``notice_id`` names it: the same after a restart, one
-#   for each Agent, and no ID of a message.
+#   for each Agent, and no ID of a message.  It is given until the sender is done
+#   with it, so it may come twice after a restart, with the same ID: a second
+#   notice does no harm, a lost one does.
 # - Working is shown only with a basis that the Agent's device is running: this
 #   device wrote the entry, or ``Delivery`` says it is online.  Otherwise the
 #   state is the one before, delivered.

@@ -648,6 +648,11 @@ and `reactions` when there are any. A state without a basis stays at the one
 before: `saved` means no more than saved on this device. Entries of other
 conversations have neither field.
 
+When an Agent was interrupted in a message, the Agent that sent it gets a row in
+`message.pending.list` with an ID of its own. `origin.interruptedMessageId` is
+the ID of the original message, there and in `message.read_body`. The row can
+come again after a restart, with both IDs unchanged; show it once.
+
 The daemon checks the current page against local sender copies and terminal
 records in one read, up to 200 entries. It matches the original send
 conversation, endpoints, message, operation key and payload. Pending, missing,

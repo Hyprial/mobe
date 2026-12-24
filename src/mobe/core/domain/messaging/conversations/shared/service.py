@@ -15,9 +15,10 @@
 #   latest ones in the file too (``entries``).
 # - ``done`` saves the reader's progress in the file first (``progress``) and
 #   moves the position in the index second; a crash between them repeats the
-#   same step.  What an Agent started or was interrupted in, and what it was told
-#   of, is read from the file only, so it holds after the index is lost.  What the
-#   file says is handled is not given again when only the position is missing.
+#   same step.  What an Agent started or was interrupted in, and which notices it
+#   is done with, is read from the file only, so it holds after the index is lost.
+#   What the file says is handled is not given again when only the position is
+#   missing.
 # - ``done`` settles the positions it names and nothing else.  Which messages a
 #   reader got cannot be told from a place in the order: one before it may have
 #   been recalled, left out by a limit or still in work.  All of those stay.
@@ -30,14 +31,17 @@
 #   cannot be guessed, and no other answer, error or log may contain one.  So a
 #   known position was given out here, and ``done`` checks that it is one of this
 #   reader's.  It does not prove that the reader has seen the text.
-# - A notice is given once, so its start is saved last: the operation first, then
-#   ``told``.  When either fails the notice still waits, and a repeat of a known
-#   operation saves ``told`` if it is missing.  A message is saved before its
-#   operation: when that fails it is given again as started, so it is not lost.
+# - The start of a notice is kept in memory only (``_begun``), so one that was
+#   started and not finished comes again after a restart: if the start were
+#   saved, a restart before the Agent had the notice would lose it.  When the
+#   operation cannot be recorded the start is taken back.  A repeat of a known
+#   operation after a restart starts it again.  A message is different: its start
+#   is saved, as work must not be done twice.
 # - ``updates`` holds no lock, as watchers call it during a write, and others may
 #   settle a message meanwhile.  So ``_offers`` decides on one read of the
 #   progress whether a message is started, settled or neither, and reads the
-#   replies after it, as a reply is a write of its own.
+#   replies after it, as a reply is a write of its own.  ``_begun`` is read before
+#   it: a notice leaves that set only when the progress says it is settled.
 # - ``_update_of`` may say "settled" only when that is so.  ``_waiting`` misses a
 #   message that is passed over between its two reads.  A second look finds it in
 #   ``skipped``, which it leaves only when it is settled.
@@ -149,7 +153,9 @@ class Update:
     """One message a reader is not done with; pass ``position`` to ``done``.
 
     ``started``: the Agent began it before.  Do not give it to the Agent again;
-    after a restart either its work goes on or it is ended as interrupted.
+    after a restart either its work goes on or it is ended as interrupted.  A
+    notice is started only until a restart; then it comes again with the same
+    ``id`` and ``message.id``.
     With ``interrupted`` it is a message of the reader itself that an Agent
     started and did not finish: which Agent, and why.  ``id`` is then the lasting
     ID of this notice, else that of the message.
@@ -200,6 +206,7 @@ class Conversations:
         self._compared_all = False
         self._unproven: set[str] = set()
         self._untold: set[str] = set()
+        self._begun: set[tuple[str, str, str]] = set()
         self._ends: dict[str, frozenset[str]] = {}
         self._links: set[tuple[str, str, str]] = set()
         self._watches: dict[Watch, Callable[[str], None]] = {}
@@ -322,7 +329,8 @@ class Conversations:
         Agent.  That holds for one recalled meanwhile, too.  ``started=False``
         leaves these out before counting to ``limit``.  One it was interrupted
         in is not returned.  An Agent also gets each interruption of a message
-        it sent, until it starts on that notice or is done with it.
+        it sent, until it is done with that notice; one it started is returned
+        with ``started`` until the next restart and without it after that.
         ``id`` asks for the one with this ID, in any conversation, and no other
         argument then counts: nothing is returned once the reader is done with
         it.  NotFound: no message or notice for this reader, or one recalled
@@ -381,11 +389,12 @@ class Conversations:
         One the reader is done with already is no error and changes nothing.
 
         With ``state="working"`` an Agent starts the one message at this
-        position; call it before the Agent gets the message.  A notice of an
-        interruption is not given again once it is started.  With
+        position; call it before the Agent gets the message.  The start of a
+        notice is forgotten at a restart.  With
         ``state="interrupted"`` it did not finish that message: ``reason`` is
         agent-stopped, agent-failed or mobe-restarted, and the message is not
-        given to it again.  Both change nothing when the message is settled.
+        given to it again.  A started notice is then simply settled: nobody is
+        told of it.  Both change nothing when the message is settled.
         The answer names the message that arrived last.
         """
 
@@ -406,9 +415,7 @@ class Conversations:
             last = max(items, key=lambda item: item.seq)
             id = self._operation_id(reader, operation)
             if last.notice and state == progress.WORKING:
-                if not known:
-                    self._index.keep(id, said)
-                self._step(reader, last.file, last, state, reason)
+                self._begin(reader, last, None if known else (id, said))
             elif not known:
                 if state == progress.HANDLED:
                     self._settle(reader, last.file, items, last.seq)
@@ -449,6 +456,8 @@ class Conversations:
         """
 
         key = progress.progress_key(reader, self._device)
+        with self._lock:
+            begun = set(self._begun)
         entries = self._progress(name, key)
         mine = progress.by_reader(entries).get(stored.reader_key(reader), [])
         own = next((each.fields for each in mine if each.key == key), None)
@@ -465,7 +474,8 @@ class Conversations:
                 if any(item.notice in each.fields["told"] for each in mine):
                     continue
                 if message and item.notice in notices:
-                    offer = Update(item.notice, message, item.position, interrupted=notices[item.notice])
+                    offer = Update(item.notice, message, item.position, _begun_key(reader, item) in begun,
+                                   notices[item.notice])
             else:
                 if item.key in replied or any(item.key in each.fields["interrupted"] for each in mine):
                     continue
@@ -489,21 +499,50 @@ class Conversations:
             "skipped": [each for each in dict.fromkeys([*before["skipped"], *passed]) if each not in named],
             "apart": self._index.uncounted(name, dict.fromkeys([*before["apart"], *named]), handled),
         })
+        with self._lock:
+            self._begun.difference_update(_begun_key(reader, item) for item in items)
+
+    def _begin(self, reader: str, item: Arrived, record: tuple[str, str] | None) -> None:
+        """Remember until a restart that an Agent started a notice; ``record`` is a new operation."""
+
+        key = _begun_key(reader, item)
+        with self._lock:
+            new = key not in self._begun
+        new = new and item in self._waiting(reader, item.file)
+        if new:
+            with self._lock:
+                self._begun.add(key)
+        try:
+            if record:
+                self._index.keep(*record)
+        except BaseException:
+            if new:
+                with self._lock:
+                    self._begun.discard(key)
+            raise
+        if new:
+            self._tell(item.file)
 
     def _step(self, reader: str, name: str, item: Arrived, state: str, reason: str | None) -> None:
-        """Save in the file that an Agent started a message or a notice, or was interrupted in a message."""
+        """Save in the file that an Agent started a message, or was interrupted in a message or notice."""
 
+        if item.notice:
+            with self._lock:
+                started = _begun_key(reader, item) in self._begun
+            if started:
+                self._settle(reader, name, [item], item.seq)
+            elif item in self._waiting(reader, name):
+                raise InvalidContent("only a notice that was started can be interrupted")
+            return
         mine = progress.by_reader(self._progress(name)).get(stored.reader_key(reader), [])
-        stopped = any(item.key in each.fields["interrupted"] for each in mine if not item.notice)
+        stopped = any(item.key in each.fields["interrupted"] for each in mine)
         if stopped or item not in self._waiting(reader, name):
             return
-        started = any(item.key in each.fields["working"] for each in mine if not item.notice)
+        started = any(item.key in each.fields["working"] for each in mine)
         if state == progress.INTERRUPTED and not started:
             raise InvalidContent("only a message that was started can be interrupted")
         key, before = self._own_progress(reader, name)
-        if item.notice:
-            self._save_progress(name, key, before, {**before, "told": [*before["told"], item.notice]})
-        elif state == progress.INTERRUPTED or not started:
+        if state == progress.INTERRUPTED or not started:
             self._save_progress(name, key, before, progress.after_step(before, item.key, state, reason))
 
     def _own_progress(self, reader: str, name: str) -> tuple[str, dict[str, Any]]:
@@ -879,6 +918,10 @@ def _is_pair(name: str, first: str, second: str) -> bool:
 
 def _is_address(value: str) -> bool:
     return parse_agent_uri(value) is not None or parse_user_uri(value) is not None
+
+
+def _begun_key(reader: str, item: Arrived) -> tuple[str, str, str]:
+    return stored.reader_key(reader), item.file, item.notice or ""
 
 
 def _nonempty(value: object, what: str) -> str:
