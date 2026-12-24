@@ -231,7 +231,7 @@ def start(
             attach = declare(harness_kind, headless=False).get(Capability.INTERACTIVE_ATTACH)
             if attach is not None and attach.level is SupportLevel.NATIVE:
                 attach_mechanism = attach.mechanism
-        daemon_interactive = attach_mechanism in {"channel", "extension", "app_server"}
+        daemon_interactive = attach_mechanism in {"channel", "extension", "app_server", "launch_args"}
         plugin_warnings = []
         if attach_mechanism == "channel":
             from mobe.cli.commands.agent.runtime.claude import (

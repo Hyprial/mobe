@@ -67,7 +67,7 @@ InteractiveConnector = Callable[
 ]
 LaunchMode = Literal["headless", "interactive"]
 
-_INTERACTIVE_HARNESSES = ("claude", "pi", "codex")
+_INTERACTIVE_HARNESSES = ("claude", "pi", "codex", "agy")
 _CREDENTIAL_SUFFIXES = ("API_KEY", "APIKEY", "_TOKEN", "SECRET_KEY", "_PASSWORD")
 
 

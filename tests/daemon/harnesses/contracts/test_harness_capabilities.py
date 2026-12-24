@@ -68,6 +68,7 @@ MECHANISM_IMPLEMENTATIONS = {
     "acp": [("mobe.core.edge.adapters.harness.agy", "AgyAcpProcess")],
     "launch_args": [
         ("mobe.core.edge.adapters.harness.claude.terminal", "prepare_claude_terminal"),
+        ("mobe.core.edge.adapters.harness.agy.interface", "prepare_agy_terminal"),
     ],
 }
 
@@ -244,6 +245,13 @@ def test_golden_codex_interactive_attach_is_app_server() -> None:
     assert entry is not None
     assert entry.level is SupportLevel.NATIVE
     assert entry.mechanism == "app_server"
+
+
+def test_agy_attaches_through_its_launch_and_says_when_a_conversation_is_lost() -> None:
+    attach = support("agy", headless=False, capability=Capability.INTERACTIVE_ATTACH)
+    session = support("agy", headless=False, capability=Capability.SESSION_LIFECYCLE)
+    assert attach is not None and (attach.level, attach.mechanism) == (SupportLevel.NATIVE, "launch_args")
+    assert session is not None and session.level is SupportLevel.DEGRADED
 
 
 def test_golden_codex_interactive_wake_push_is_app_server() -> None:

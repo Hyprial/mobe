@@ -724,7 +724,7 @@ class _WiringTransportMixin:
             HarnessLauncher(
                 last_session_id_reader=lambda spec: self.agents.require(spec.name).last_session_id,
                 worker_channel_factory=worker_channel,
-                interactive_connectors={"claude": connector, "pi": connector, "codex": connector},
+                interactive_connectors={"claude": connector, "pi": connector, "codex": connector, "agy": connector},
                 daemon_epoch=self.epoch,
                 child_environment_factory=child_environment,
                 runtime_launch_custody=self._agent_runtime_launch_custody,

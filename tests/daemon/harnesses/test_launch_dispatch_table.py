@@ -184,7 +184,7 @@ def test_interactive_dispatch_passes_gateway_environment(harness, with_resolutio
     ("harness", "code"),
     [
         ("claude", "TERMINAL_HOST_UNAVAILABLE"), ("pi", "TERMINAL_HOST_UNAVAILABLE"),
-        ("codex", "TERMINAL_HOST_UNAVAILABLE"), ("agy", "UNSUPPORTED"), ("jev", "UNSUPPORTED"),
+        ("codex", "TERMINAL_HOST_UNAVAILABLE"), ("agy", "TERMINAL_HOST_UNAVAILABLE"), ("jev", "UNSUPPORTED"),
     ],
 )
 def test_unavailable_interactive_dispatch_reports_typed_failure(harness, code):
