@@ -26,7 +26,7 @@ from ..config import (
     HTTP_POLL_INTERVAL_SECONDS,
     GuiLaunchPlan,
 )
-from ..handoff import open_browser
+from ..handoff import new_launch_page, open_browser
 from .. import source as _source
 
 
@@ -302,12 +302,13 @@ def _start_source_session(
             mark("assets_ready")
             frontend_argv = (*frontend_argv, "--live-upstream", live_origin)
         grant = _source.generate_launch_grant()
-        handoff_path = None if active_plan.open_browser else lease.handoff_path
+        if active_plan.open_browser:
+            lease.launch_page = new_launch_page()
         host_env = _source.host_environment(
             plan,
             authority,
             grant,
-            handoff_path=handoff_path,
+            handoff_path=lease.launch_page or lease.handoff_path,
             publication_path=lease.publication_path,
         )
         frontend = _process._spawn_captured(
@@ -365,8 +366,8 @@ def _start_source_session(
         )
         session._terminate = terminate_child
         session.on_host_exit = on_host_exit
-        if active_plan.open_browser:
-            open_browser(browser_url, opener)
+        if lease.launch_page is not None:
+            open_browser(browser_url, lease.launch_page, opener)
         if on_started is not None:
             on_started(session)
         return session
@@ -382,11 +383,11 @@ def _start_source_session(
             },
             stages=stages,
         )
+        _source.remove_handoff(lease)
         terminate_child(frontend)
         if assets is not None:
             terminate_child(assets)
         if backend is not None:
             terminate_child(backend)
-        _source.remove_handoff(lease)
         _process._cleanup_runtime_files(lease)
         raise

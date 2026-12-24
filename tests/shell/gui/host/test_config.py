@@ -116,9 +116,13 @@ def test_launch_file_paths_are_absolute_and_named_by_the_launcher_contract() -> 
     )
     assert parsed.handoff_path == "/private/runtime/launch.url"
     assert parsed.publication_path == "/private/runtime/launch.ready"
+    page = "/home/user/mobe-open-abc_1.html"
+    assert read_config(env(MOBE_GUI_HANDOFF_PATH=page)).handoff_path == page
     for name, value in (
         ("MOBE_GUI_HANDOFF_PATH", "relative/launch.url"),
         ("MOBE_GUI_HANDOFF_PATH", "/private/runtime/other.url"),
+        ("MOBE_GUI_HANDOFF_PATH", "/home/user/index.html"),
+        ("MOBE_GUI_HANDOFF_PATH", "mobe-open-abc.html"),
         ("MOBE_GUI_PUBLICATION_PATH", "relative/launch.ready"),
     ):
         with pytest.raises(ConfigError, match=name):
