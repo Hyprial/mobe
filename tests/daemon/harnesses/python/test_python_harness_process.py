@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -709,3 +710,25 @@ def test_python_harness_process_requires_delivery_gate() -> None:
     spec = HarnessLaunchSpec("jev", "route-chooser", True, cwd=str(Path.cwd()))
     with pytest.raises(TypeError, match="delivery_gate"):
         PythonHarnessProcess(spec)  # type: ignore[call-arg]
+
+
+def test_a_second_stop_is_not_a_success_while_the_worker_still_runs(tmp_path: Path, monkeypatch) -> None:
+    worker = _process(tmp_path)
+    child = worker._process
+    assert child is not None
+    worker._stop_timeout_seconds = 0.2
+    try:
+        with monkeypatch.context() as unstoppable:
+            unstoppable.setattr(worker, "_write_frame", lambda line: None)
+            unstoppable.setattr(child, "terminate", lambda: None)
+            unstoppable.setattr(child, "kill", lambda: None)
+            for _ in range(2):
+                with pytest.raises(subprocess.TimeoutExpired):
+                    worker.stop()
+                assert child.poll() is None
+        worker.stop()
+        assert child.poll() is not None
+        worker.stop()
+    finally:
+        child.kill()
+        child.wait(timeout=5)

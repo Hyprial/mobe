@@ -362,8 +362,6 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
         return False
 
     def stop(self) -> None:
-        if self._stopping.is_set():
-            return
         self._stopping.set()
         process = self._process
         if process is None:
