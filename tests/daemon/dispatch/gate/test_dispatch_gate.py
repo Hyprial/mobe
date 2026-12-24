@@ -29,6 +29,13 @@ from tests.daemon.dispatch.without.test_dispatch_without_pac import harness as h
 from tests.support.pac import TIER_LAUNCHES, load_authored_workflow
 
 
+@pytest.fixture(autouse=True)
+def terminal_agents(monkeypatch):
+    """These cases start or save terminal Agents, which Windows refuses first (#2772)."""
+
+    monkeypatch.setattr("mobe.core.app.application.model_binding.admission.terminal_agents_supported", lambda: True)
+
+
 @pytest.fixture
 def interactive_address(harness, monkeypatch, tmp_path):
     """Start the interactive Pi member through the daemon and expose its official address."""

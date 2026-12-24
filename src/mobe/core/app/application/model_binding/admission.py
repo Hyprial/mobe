@@ -2,13 +2,24 @@
 
 Local binding revisions are distinct from grant revisions. Cell intent includes
 only the selected member's identity, harness and model, not unrelated members.
+
+Terminal mode is refused where the platform has no terminal Agents (Windows,
+#2772). ``select`` is the one check every start, resume, relaunch and automatic
+restore passes; ``agent.start`` and ``agent.model.configure`` also ask first.
+The refusal uses the declared ``admission/mode`` pair, so the GUI recognises it
+by the first words of ``TERMINAL_UNSUPPORTED_TEXT``.
 """
 
 from dataclasses import replace
 from mobe.core.runtime.agent.interface import LogicalConfiguration, intent_digest as intent_digest
 
 from mobe.error import codes
-from mobe.kernel import DaemonRequestError
+from mobe.kernel import DaemonRequestError, terminal_agents_supported
+
+TERMINAL_UNSUPPORTED_TEXT = (
+    "Windows does not support terminal Agents yet. Use background (headless) mode; "
+    "if terminal mode is saved for this Agent, save it as headless first."
+)
 
 
 class ModelLaunchAdmissionError(DaemonRequestError):
@@ -20,6 +31,14 @@ def refuse(code, phase, reason):
     raise ModelLaunchAdmissionError(
         code, f"{code}: {phase}/{reason}", data={"phase": phase, "reason": reason}
     )
+
+
+def require_terminal_support(mode):
+    if mode == "interactive" and not terminal_agents_supported():
+        raise ModelLaunchAdmissionError(
+            codes.MODEL_COMBINATION_UNSUPPORTED, TERMINAL_UNSUPPORTED_TEXT,
+            data={"phase": "admission", "reason": "mode"},
+        )
 
 
 def status(app, agent, member):
@@ -82,6 +101,7 @@ def validate_cell(app, agent, member, binding):
 def select(app, spec, *, allow_unpinned=False):
     from mobe.core.app.composition.cells.reconcile import launch_member_name
 
+    require_terminal_support("headless" if spec.headless else "interactive")
     agent = app.agents.get(spec.name)
     if agent is None:
         if spec.model_binding is not None:
@@ -101,6 +121,7 @@ def select(app, spec, *, allow_unpinned=False):
     if isinstance(config, LogicalConfiguration):
         if config.harness == "agy":
             refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "runtime-option")
+        require_terminal_support(config.mode)
         if config.mode != ("headless" if spec.headless else "interactive"):
             refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "mode")
         if config.harness != spec.harness or spec.model_provider is not None:
