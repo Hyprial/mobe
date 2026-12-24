@@ -584,7 +584,54 @@ def test_continued_preview_warns_about_unverified_files_after_revocation(app, mo
     assert not probe.exists()
 
 
-def test_cli_confirmation_warns_that_unverified_files_may_be_deleted(app, monkeypatch):
+@pytest.mark.parametrize("category", ["unsafe-path", "wrong-owner", "unsafe-mode", "receipt-mismatch"])
+def test_preview_says_when_a_live_folder_cannot_be_counted(app, monkeypatch, category):
+    from mobe.identity import AgentHomeError
+
+    workspace = Path(app.agents.resolve_workspace_path("worker"))
+    (workspace / "still-here.txt").touch()
+
+    def refuse(self, receipt):
+        raise AgentHomeError(category, receipt.actor, "validate-agent-root")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(AgentHomeProvisioner, "workspace_summary", refuse)
+        preview = call(app, "agent.destroy.preview", {"name": "worker"})
+        assert preview["workspace"] == {
+            "path": str(workspace), "exists": True, "files": 0, "bytes": 0, "unreadableEntries": 1,
+        }
+        result = call(app, "agent.destroy", {"operationId": preview["operationId"]})
+    assert result["workspace"] == {**preview["workspace"], "deleted": True}
+    assert not workspace.exists()
+
+
+@pytest.mark.parametrize("revoked", [False, True], ids=["live", "revoked"])
+def test_preview_counts_no_files_only_for_an_absent_folder(app, monkeypatch, revoked):
+    import shutil
+
+    workspace = Path(app.agents.resolve_workspace_path("worker"))
+    if revoked:
+        _revoke_then_interrupt_cleanup(app, monkeypatch, "worker")
+        workspace.parent.parent.chmod(0o600)
+        try:
+            hidden = call(app, "agent.destroy.preview", {"name": "worker"})
+        finally:
+            workspace.parent.parent.chmod(0o700)
+        assert hidden["workspace"]["exists"] is True and hidden["workspace"]["unreadableEntries"] == 1
+    shutil.rmtree(workspace.parent)
+    preview = call(app, "agent.destroy.preview", {"name": "worker"})
+    assert preview["workspace"] == {
+        "path": str(workspace), "exists": False, "files": 0, "bytes": 0, "unreadableEntries": 0,
+    }
+    assert "may still be deleted" not in preview["summary"]
+    result = call(app, "agent.destroy", {"operationId": preview["operationId"]})
+    assert result["workspace"] == {**preview["workspace"], "deleted": True, "absent": True}
+
+
+@pytest.mark.parametrize("folder", ["revoked", "unsafe-mode", "absent"])
+def test_cli_confirmation_warns_that_unverified_files_may_be_deleted(app, monkeypatch, folder):
+    import shutil
+
     from typer.testing import CliRunner
 
     from mobe.cli.commands.common import support
@@ -595,10 +642,16 @@ def test_cli_confirmation_warns_that_unverified_files_may_be_deleted(app, monkey
     workspace = Path(app.agents.resolve_workspace_path("worker"))
     sentinel = workspace / "still-here.txt"
     sentinel.write_text("files", encoding="utf-8")
-    _revoke_then_interrupt_cleanup(app, monkeypatch, "worker")
+    if folder == "revoked":
+        _revoke_then_interrupt_cleanup(app, monkeypatch, "worker")
+    elif folder == "unsafe-mode":
+        workspace.parent.chmod(0o755)
+    else:
+        shutil.rmtree(workspace.parent)
     preview = call(app, "agent.destroy.preview", {"name": "worker"})
-    assert preview["workspace"]["files"] == 0 and preview["workspace"]["unreadableEntries"] == 1
-    assert sentinel.is_file()
+    assert preview["workspace"]["files"] == 0
+    assert preview["workspace"]["unreadableEntries"] == (folder != "absent")
+    assert sentinel.is_file() is (folder != "absent")
 
     def request(method, params):
         if method == "agent.destroy.preview":
@@ -613,9 +666,10 @@ def test_cli_confirmation_warns_that_unverified_files_may_be_deleted(app, monkey
     monkeypatch.setattr(support, "_daemon_request", request)
     answer = CliRunner().invoke(cli, ["agent", "destroy", "worker"], input="y\n")
     assert answer.exit_code == 0, answer.output
-    assert not sentinel.exists()
-    assert "文件数量未知" in answer.output and "仍可能删除文件" in answer.output
-    assert "0 个文件、0 字节" not in answer.output
+    assert sentinel.exists() is (folder == "unsafe-mode")
+    unknown = "文件数量未知，仍可能删除文件" in answer.output
+    assert unknown is (folder != "absent")
+    assert ("0 个文件、0 字节" in answer.output) is not unknown
 
 
 @pytest.mark.parametrize("revoked", [False, True], ids=["live", "revoked"])

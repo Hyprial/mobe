@@ -121,8 +121,13 @@ class _AgentDestroyMixin:
         workspace = self._read_workspace_summary_for_destroy(actor) if live else None
         if workspace is not None:
             return workspace.to_json()
-        return {"path": str(Path(self.mobe_home) / "agents" / actor / "workspace"), "exists": not live,
-                "files": 0, "bytes": 0, "unreadableEntries": int(not live)}
+        home = Path(self.mobe_home) / "agents" / actor
+        try:
+            exists = os.lstat(home) is not None
+        except OSError as error:
+            exists = not isinstance(error, FileNotFoundError)
+        return {"path": str(home / "workspace"), "exists": exists,
+                "files": 0, "bytes": 0, "unreadableEntries": int(exists)}
 
     def agent_destroy_preview(self, spec: MethodSpec, name: str, *, caller: str, session: str) -> JsonObject:
         planned = self.agents.find_destroy_plan(name)
