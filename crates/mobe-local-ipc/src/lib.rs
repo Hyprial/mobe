@@ -45,9 +45,9 @@ pub enum ErrorKind {
     /// The peer belongs to another user; the connection was refused.
     NotSameUser,
     /// The Windows pipe belongs to the Administrators group; the connection was
-    /// refused. This is usually an older daemon started as administrator, so
-    /// callers should tell the user to update the command line tool and restart
-    /// the daemon.
+    /// refused. This is usually an older daemon started as administrator.
+    /// Callers should tell the user to update the command line tool first, then
+    /// restart the daemon as a normal user, not as administrator.
     OwnedByAdministrators,
     /// The peer closed the connection.
     Closed,

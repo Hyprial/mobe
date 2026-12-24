@@ -2,7 +2,8 @@
 //! pipe, and the pipe is opened with anonymous impersonation so that the server
 //! cannot act as this user. The peer is judged by the owner SID of the connected
 //! pipe object, which must be the current user; the Administrators group is
-//! refused under its own error. Every overlapped operation is settled before its buffers go away.
+//! refused under its own error. Every overlapped operation is settled before its
+//! buffers go away.
 
 use crate::{Error, ErrorKind, Result, RETRY_INTERVAL};
 use std::fs::{File, OpenOptions};
