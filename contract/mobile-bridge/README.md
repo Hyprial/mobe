@@ -14,6 +14,15 @@ The native mobile bridge serializes `BridgeError` for the bundled WebView. An er
 
 The GUI returns the original error code to the caller and issues the invocation once. The local transport recovery rule matches `HOST_BRIDGE_TRANSPORT_ERROR` with `not-dispatched`. An unrecognized code follows the normal error path for its dispatch state. A missing or unrecognized `dispatch` normalizes to `not-dispatched`. The `unknown` dispatch state independently triggers recovery so the caller can reconcile the result.
 
+## Account name (`ownerName`)
+
+`hello-ok.ownerScope` is an opaque account id. Clients use it as a key and never show it.
+
+- A client that lists `"owner-name"` in the `hello` `capabilities` receives an optional `ownerName` string in `hello-ok`: the username the PC account page shows. The daemon omits it when it knows no username or only the account id.
+- `owner-name` adds no method. It is not echoed in `hello-ok.capabilities` and does not change `revision` or `catalogDigest`.
+- Apps that do not list it receive the same `hello-ok` as before. This matters because installed apps reject a `hello-ok` that carries an unknown field.
+- A daemon that negotiates capabilities but does not know `owner-name` ignores it. An older daemon, such as 0.5.6.2, rejects any `hello` that carries `capabilities`; the app then repeats the `hello` without them. In both cases the app connects and shows 「我」.
+
 ## Server-stream subscriptions (`daemon.subscribe`)
 
 Foreground mobile clients may negotiate the optional `"server-stream"` capability in the `hello` handshake.

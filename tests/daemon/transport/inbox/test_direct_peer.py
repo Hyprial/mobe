@@ -88,7 +88,7 @@ def pair(tmp_path, monkeypatch):
         app.dm.bind_receiver(app._inbox.receive)
         app.dm.start()
         apps.append(app)
-    monkeypatch.setattr(peer, "routes_for", lambda app, *, space_id=None: app.routes)
+    monkeypatch.setattr(peer, "routes_for", lambda app, **_: app.routes)
     try:
         yield *apps, session
     finally:
@@ -139,7 +139,7 @@ def test_receiver_only_rechecks_the_addressed_space(pair, monkeypatch):
         app._require_orgfs_runtime = lambda: SimpleNamespace(facade=fs)
         app._dm_roster = lambda network, space: None
 
-    def roster(app, facade, space, *, report_outage):
+    def roster(app, facade, space, *, report_outage, errors=None):
         reads.append((app.node_id, space))
         if space == "space":
             return app.routes[0].view
@@ -201,7 +201,7 @@ def people(golden_daemon, monkeypatch, request):
         app._direct_messages.start()
         app._local_delivery._direct_user = app._direct_messages.deliver
         apps.append(app)
-    monkeypatch.setattr(peer, "routes_for", lambda app, *, space_id=None: app._test_routes)
+    monkeypatch.setattr(peer, "routes_for", lambda app, **_: app._test_routes)
     yield apps
     for app in apps:
         app._direct_messages.close()
