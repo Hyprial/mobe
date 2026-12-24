@@ -77,6 +77,11 @@ class MovingCell:
                 return str(Path(new, Path(saved).relative_to(old)))
         return None
 
+    def new_argument(self, saved: str) -> str:
+        """A launch argument or a plain path as it reads now; ``--name=path`` is one argument."""
+        flag, equals, path = saved.partition("=") if saved.startswith("-") else ("", "", saved)
+        return f"{flag}{equals}{self.new_path(path) or path}"
+
 
 @dataclass(frozen=True, slots=True)
 class Problem:

@@ -139,12 +139,8 @@ class ModelMovePart:
 
     @staticmethod
     def _corrected(cell: MovingCell, addresses: dict[str, str], item: dict, made: dict[str, dict]) -> HarnessLaunchSpec:
-        def new(value: str) -> str:
-            flag, equals, path = value.partition("=") if value.startswith("-") else ("", "", value)
-            return f"{flag}{equals}{cell.new_path(path) or path}"
-
         spec = HarnessLaunchSpec.from_json(item["row"], "arrived row")
         return replace(
-            spec, member=addresses.get(spec.member, spec.member), args=tuple(new(value) for value in spec.args),
-            cwd=None if spec.cwd is None else new(spec.cwd),
+            spec, member=addresses.get(spec.member, spec.member), args=tuple(cell.new_argument(value) for value in spec.args),
+            cwd=None if spec.cwd is None else cell.new_argument(spec.cwd),
             model_binding=None if item["binding"] is None else made[item["binding"]])

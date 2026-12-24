@@ -53,7 +53,9 @@ from .network.join.proof import (
     verify_minted_org_join_proof,
     verify_org_join_proof,
 )
-from .network.member_agents.exclusions import OrgAgentExclusionStore
+from .network.member_agents.exclusions import (
+    TRANSFER_EXCLUSIONS_RELPATH, OrgAgentExclusionStore, export_agent_exclusions_bytes,
+)
 from .network.preview import matches_projection
 from .network.request import (
     ADDRESS_V2_SCHEME,
@@ -104,6 +106,8 @@ from .network.request.requester import (
 
 
 __all__ = [
+    "TRANSFER_EXCLUSIONS_RELPATH",
+    "export_agent_exclusions_bytes",
     "agent_org_listing",
     "OrgAgentExclusionStore",
     "OrgFsDirectoryStore",
