@@ -10,9 +10,16 @@ from dataclasses import replace
 
 import pytest
 
-from mobe.kernel import ipc_errors
+from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand
+from mobe.core.runtime.ports import LifecycleMutationFailed
+from mobe.kernel import HarnessLaunchProjection, LifecycleMutationRequest, ipc_errors
 from tests.daemon.application.restore.test_daemon_restore_settlement import (
     _StubDesiredState,
+)
+from tests.daemon.harnesses.actors.replacement.test_failed_replacement import (
+    _close_test_applications as _close_test_applications,
+    real_rig as real_rig,
+    rig as rig,
 )
 from tests.daemon.harnesses.actors.test_registered_restore import (
     _eventually,
@@ -119,7 +126,7 @@ def test_a_replacement_refused_while_stopping_keeps_the_running_process(fleet) -
     assert held.runtime.halt_starts()
 
     with pytest.raises(RuntimeError) as refused:
-        held.facade.start(replace(_spec("a"), cwd="/elsewhere"))
+        held.facade.start(replace(_spec("a"), model="other"))
 
     assert refused.value.code == ipc_errors.HARNESS_RUNTIME_CLOSING
     assert held.facade._actor._records["pi:a"].spec == running
@@ -144,3 +151,54 @@ def test_a_restart_that_succeeds_while_stopping_is_stopped_with_the_rest(fleet) 
 
     assert held.runtime.drain_complete
     assert (launcher.calls["a"], launcher.live("a")) == (2, 0)
+
+
+def test_a_refused_start_is_answered_again_when_it_is_sent_again(rig) -> None:
+    rig.begin(managed=True)
+    rig.settled()
+    answers: list[object] = []
+    rig.harness._event_sinks.append(answers.append)
+    assert rig.harness.halt_starts()
+    request = LifecycleMutationRequest(
+        "again", "attempt", "operation", None,
+        EnsureHarnessCommand("again:ensure", HarnessLaunchProjection("pi", "other", True)),
+    )
+
+    for count in (1, 2):
+        rig.harness._admit(request)
+        _eventually(
+            lambda: sum(isinstance(item, LifecycleMutationFailed) for item in answers) == count,
+            f"answer {count}",
+        )
+
+    codes = {item.code for item in answers if isinstance(item, LifecycleMutationFailed)}
+    assert codes == {ipc_errors.HARNESS_RUNTIME_CLOSING}
+
+
+@pytest.mark.parametrize("told", [False, True], ids=["before-the-command", "after-the-command"])
+def test_a_start_refused_while_it_is_being_saved_leaves_the_saved_agent(rig, monkeypatch, told) -> None:
+    rig.begin(managed=True)
+    rig.settled()
+    state, actor = rig.app.desired_state, rig.harness
+    rows, apply = state.load().harnesses, state.apply_harness_lifecycle
+
+    def apply_after_the_halt(*args, **kwargs):
+        if told:
+            assert actor.halt_starts()
+            _eventually(
+                lambda: any(entry[1] for entry in tuple(actor._starts_being_applied.values())), "the end"
+            )
+        else:
+            actor._starts_halted = True
+        return apply(*args, **kwargs)
+
+    monkeypatch.setattr(state, "apply_harness_lifecycle", apply_after_the_halt)
+    rig.refuse(rig.new, "stopping|stopped before it finished")
+    monkeypatch.setattr(state, "apply_harness_lifecycle", apply)
+
+    rig.owns_old()
+    assert state.load().harnesses == rows
+    assert not state.load().lifecycle_receipts or all(
+        receipt.completed for receipt in state.load().lifecycle_receipts
+    )
+    assert not rig.client.drain_failed_events()

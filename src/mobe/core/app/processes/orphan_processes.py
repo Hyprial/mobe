@@ -672,7 +672,6 @@ class OrphanProcessAuthority:
         self._capacity = capacity
         self._timeout = timeout
         self._closed = False
-        self._final = False
         self._pending: dict[str, _CustodyWaiter] = {}
         self._processes: dict[str, ManagedHarnessProcess] = {}
         self._errors: dict[str, BaseException] = {}
@@ -723,8 +722,6 @@ class OrphanProcessAuthority:
         return self._call("collect").retired
 
     def final_cleanup(self, timeout: float) -> bool:
-        with self._guard:
-            self._final = True
         deadline = time.monotonic() + max(0.0, timeout)
         empty_since: float | None = None
         while time.monotonic() < deadline:
@@ -779,9 +776,6 @@ class OrphanProcessAuthority:
             operation_id, self._generation, kind, harness_id, pid, marker, timeout
         )
         with self._guard:
-            if self._final and kind == "start":
-                self._rejected += 1
-                raise ProcessCustodyOverloaded("the daemon is stopping and takes no new process")
             if self._closed or len(self._pending) >= self._capacity:
                 self._rejected += 1
                 raise ProcessCustodyOverloaded("process custody authority unavailable")
