@@ -9,19 +9,19 @@ from ..address import OrgAddressV2, validate_issuer, validate_mailbox_id, valida
 from ..invitations import AccountInvitation, MAX_AGE_MS, register_invitation
 from ..invitations.ledger import InvitationLedgerFull
 from ..invitations.polling import accepts_invitations
-from ..invitations.upkeep import INVITE_PREFIX, still_usable
+from ..invitations.upkeep import INVITE_PREFIX, owner_matches, still_usable
 from ..policy import (
     RequestPolicyPlan, _live_authority_key, _require_ports, _resolve_deployed_issuer, mailbox_failure,
     notify_request_policy_enabled, obtain_mailbox, policy_operation_lock, replace_mailbox,
 )
 from ..store import MailboxStoreError, mailbox_space_lock
-from ..worker import _app_account_generation, _is_authenticated_generation, _local_owner_matches
+from ..worker import _app_account_generation, _is_authenticated_generation
 
 
 def _require_answering_owner(app: Any, service: Any, org: str) -> None:
     """Only the owner's daemon answers these requests; an appointed member's link would never be answered."""
 
-    if not _local_owner_matches(app, service._require_space(org).owner):
+    if not owner_matches(app, service._require_space(org).owner):
         raise DaemonRequestError(
             "ORG_ACTION_NOT_AUTHORIZED", "Only the organization's owner can create invitations. Ask the owner for one.",
         )

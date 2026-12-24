@@ -171,13 +171,15 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.holders
     JoinNotAwaited,
     join_error_code,
     join_error_rank,
+    join_interrupted,
     supplier_refused,
+    transport_holder_candidates,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import JOIN_MARKER, KEPT_JOIN_PREFIX, join_has_local_writes
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import LIFECYCLE_CLOSING, _SpaceResourceHandle
 from mobe.core.edge.adapters.storage.replicated_spaces.state import has_document_payload, is_space_directory_name, space_directory_kind
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
-from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError, SyncStopped, covers
+from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError, SyncInterrupted, SyncStopped, covers
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import CATALOG_DOC_IDS, SupplierGate
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import StateSpaceSync
 from mobe.core.runtime.ports.interface import KeySpace
@@ -307,27 +309,12 @@ class StateLifecycle:
         return resolve
 
     def _transport_holder_candidates(self) -> tuple[str, ...]:
-        """Recover host candidates from live transport tokens after a missed announce."""
+        return self._query_holder_candidates()[0]
 
+    def _query_holder_candidates(self) -> tuple[tuple[str, ...], bool]:
         with self._resource_lock:
             session = self._session
-        if session is None:
-            return ()
-        try:
-            samples = session.get_liveliness(
-                f"{KeySpace().prefix}/liveliness/actor/*", timeout=1.0
-            )
-        except Exception:
-            return ()
-        prefix = f"{KeySpace().prefix}/liveliness/actor/"
-        candidates: set[str] = set()
-        for sample in samples:
-            if not sample.key.startswith(prefix):
-                continue
-            node = KeySpace().announced_identity(sample.key[len(prefix):])
-            if node is not None and node != self.node_id and self._is_host_peer(node):
-                candidates.add(node)
-        return tuple(sorted(candidates))
+        return transport_holder_candidates(session, self.node_id, self._is_host_peer)
 
     def _directory_spaces(self, space_id: str) -> tuple[str, ...]:
         directories = [
@@ -678,13 +665,16 @@ class StateLifecycle:
             listed = space_id in {info.space_id for info in self.facade.spaces()}
             if listed and existing.info.owner:
                 return self._finish_join(space_id, existing.info, None)
+        found, interrupted = self._query_holder_candidates()
         holders = sorted(
             {
                 *(node for node in self._holder_snapshot(space_id) if node != self.node_id),
                 *(node for node in self._holder_candidates() if node != self.node_id),
-                *(node for node in self._transport_holder_candidates() if node != self.node_id),
+                *(node for node in found if node != self.node_id),
             }
         )
+        if not holders and interrupted:
+            raise join_interrupted(space_id, "the search for holders was interrupted; join again")
         if not holders:
             raise OrgFsError("no-holder-online", {"spaceId": space_id})
         created = begun = False
@@ -946,6 +936,9 @@ class StateLifecycle:
                     raise OrgFsError("unavailable", {"spaceId": space_id, "message": LIFECYCLE_CLOSING}) from None
                 except SyncError as exc:
                     keep(self._join_error(space_id, holder, exc.code, exc.details, str(exc)))
+                    continue
+                except SyncInterrupted as exc:
+                    keep(join_interrupted(space_id, str(exc), supplier=holder))
                     continue
                 if not self._supplier_online(holder):
                     keep(self._supplier_offline_error(space_id, holder, "supplier went offline"))

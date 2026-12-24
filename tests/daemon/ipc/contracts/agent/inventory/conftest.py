@@ -20,6 +20,14 @@ from pathlib import Path
 from .enumeration import _application
 
 
+@pytest.fixture(autouse=True)
+def terminal_agents(monkeypatch):
+    """These cases start or save terminal Agents, which Windows refuses first (#2772)."""
+
+    monkeypatch.setattr("mobe.core.app.application.model_binding.admission.terminal_agents_supported", lambda: True)
+    monkeypatch.setattr("mobe.core.app.terminals.members.terminal_agents_supported", lambda: True)
+
+
 @pytest.fixture
 def app():
     import tempfile
