@@ -9,6 +9,7 @@ from mobe.core.edge.adapters.platform.spec import is_adapter_provider
 from collections import defaultdict
 from collections.abc import Iterator
 from mobe.core.runtime.harness.capabilities import worker_spec
+from mobe.core.runtime.ports.interface import sdk_not_downloaded_reason
 from mobe.core.app.application.model_binding.facts import StartupModels
 from mobe.core.app.lifecycle.primitives import session_ref_for
 from typing import TYPE_CHECKING
@@ -114,7 +115,7 @@ class _WorkerSnapshotMixin:
                 or target.harness.model_provider != agent.provider
         ):
             return {}
-        message = "Harness did not become ready; check its configuration."
+        message = sdk_not_downloaded_reason(error) or "Harness did not become ready; check its configuration."
         if "configured Pi model is unavailable" in error:
             message = "configured Pi model is unavailable; check the selected model configuration"
         return {"startupFailure": {"operationId": operation.operation_id,

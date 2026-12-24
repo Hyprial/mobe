@@ -311,6 +311,14 @@ it('shows a definite model refusal without echoing raw diagnostics', () => {
     text: '启动失败：未找到所选模型，请修改模型配置后重新启动。' });
 });
 
+it('shows the daemon text for an SDK that is not downloaded', () => {
+  const text = "Claude SDK 没下完，请先运行：\n'/a b/uv' run --version";
+  expect(startFailureMessage(new AgentRequestError('HARNESS_START_FAILED', text, 'dispatched')).text)
+    .toBe(`启动失败：${text}`);
+  expect(startFailureMessage(new AgentRequestError('HARNESS_START_FAILED', `worker said: ${text}`, 'dispatched')).text)
+    .toBe('启动失败：运行程序未就绪，请检查配置后重新启动。');
+});
+
 const P2_METHOD_TABLES = [
   ['agent.cell.get', declaredCodes('agent.cell.get'), CELL_GET_DECLARED_ERROR_TEXT],
   ['agent.cell.update', declaredCodes('agent.cell.update'), CELL_UPDATE_DECLARED_ERROR_TEXT],

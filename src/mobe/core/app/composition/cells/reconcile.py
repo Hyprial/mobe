@@ -123,6 +123,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from mobe.core.runtime.ports.interface import sdk_not_downloaded_reason
 from mobe.core.domain.cells.reconcile import (
     CUSTODY_DAEMON,
     CUSTODY_EXTERNAL,
@@ -458,7 +459,7 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
                 action=intent.action,
                 succeeded=False,
                 error_code=error_code,
-                error_detail=str(error)[:300],
+                error_detail=sdk_not_downloaded_reason(str(error)) or str(error)[:300],
             )
 
         if store is not None:

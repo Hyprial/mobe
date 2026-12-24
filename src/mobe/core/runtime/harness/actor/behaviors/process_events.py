@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 import threading
+import time
 import uuid
 from mobe.kernel import AdmissionResult
 from mobe.kernel import capped_exponential
@@ -25,9 +26,12 @@ from mobe.core.runtime.harness.runtime.ports  import (
 )
 from mobe.kernel import ipc_errors
 from mobe.kernel import PortCommandRejected
-from mobe.kernel import ReadinessReport
+from mobe.kernel import START_TIMEOUT_SECONDS_DEFAULT, ReadinessReport
 
 from ..contracts import ProcessIdentity, _EnsureFailureFence, _LIFECYCLE_SETTLED_CAPACITY, _PendingCall, _Record
+
+_DOWNLOAD_VERDICT_SECONDS = 4.5
+
 
 def _failure_target(record: _Record) -> tuple[str, ...]:
     spec = record.spec
@@ -122,20 +126,30 @@ class _ProcessEventsBehavior:
         if allow_lifecycle:
             self._mark_lifecycle_native_admitted(correlation_id)
         if self._start_timeout_seconds > 0:
-            timer = threading.Timer(
-                self._start_timeout_seconds,
-                lambda: self._emit_completion(
-                    HarnessStartTimerElapsedCommand(
-                        correlation_id,
-                        generation,
-                        scheduled_version,
-                        key,
-                    )
-                ),
-            )
+            def elapsed() -> None:
+                self._await_download_verdict(key, generation, correlation_id)
+                self._emit_completion(
+                    HarnessStartTimerElapsedCommand(correlation_id, generation, scheduled_version, key)
+                )
+
+            timer = threading.Timer(self._start_timeout_seconds, elapsed)
             timer.daemon = True
             self._timers[(key, generation)] = timer
             timer.start()
+
+
+    def _await_download_verdict(self, key: str, generation: int, correlation_id: str) -> None:
+        """Let the launcher first stop a running SDK download and check the cache (#2237).
+
+        Runs on the timer thread, never on the actor. It ends before the 65 s
+        that the lifecycle edge waits. Other starts time out at once.
+        """
+        assert self._io is not None
+        if self._start_timeout_seconds < START_TIMEOUT_SECONDS_DEFAULT or not self._io.downloads_sdk(correlation_id):
+            return
+        ends = time.monotonic() + _DOWNLOAD_VERDICT_SECONDS
+        while (key, generation) in self._timers and time.monotonic() < ends:
+            time.sleep(0.05)
 
 
     def _is_failed(self, record: _Record) -> bool:
@@ -324,6 +338,7 @@ class _ProcessEventsBehavior:
                         )
                     ),
                     str(failure),
+                    final=bool(getattr(failure, "final_start_failure", False)),
                 )
         record.restore_batch = None
         if batch_id is None:
@@ -568,7 +583,7 @@ class _ProcessEventsBehavior:
         )
 
 
-    def _reject_correlation(self, correlation_id: str, code: str, detail: str) -> None:
+    def _reject_correlation(self, correlation_id: str, code: str, detail: str, *, final: bool = False) -> None:
         self._emit_event(
             PortCommandRejected(
                 correlation_id=correlation_id,
@@ -577,6 +592,7 @@ class _ProcessEventsBehavior:
                 version=self._version,
                 code=code,
                 detail=detail,
+                final=final,
             )
         )
 

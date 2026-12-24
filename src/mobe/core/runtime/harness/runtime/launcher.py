@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Callable, Collection, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import replace
@@ -32,7 +33,7 @@ from mobe.core.edge.adapters.harness.codex.client  import (
     CodexAppServerProcess,
     )
 from mobe.core.runtime.harness.protocol.common  import HarnessStartError
-from mobe.core.runtime.ports.interface import DeliveryEnqueueGate, PI_CONNECTION_KEY_ENV
+from mobe.core.runtime.ports.interface import DeliveryEnqueueGate, PI_CONNECTION_KEY_ENV, SdkNotDownloadedError
 from mobe.core.edge.adapters.harness.pi.rpc_process import (
     PI_RPC_STARTUP_TIMEOUT_SECONDS_DEFAULT,
     PiRpcProcess,
@@ -474,6 +475,7 @@ class HarnessLauncher:
         else:
             process = self._agent_sdk_factory(spec)
             self._notify_created(process, on_created)
+        limit = time.monotonic() + START_TIMEOUT_SECONDS_DEFAULT
         wait_ready = getattr(process, "wait_ready", None)
         if not callable(wait_ready) or not wait_ready(timeout=START_TIMEOUT_SECONDS_DEFAULT):
             failure = process.creation_observer_error if isinstance(process, ClaudeAgentSdkProcess) else None
@@ -484,7 +486,14 @@ class HarnessLauncher:
                     failure.add_note(f"Could not stop the SDK wrapper: {stop_error}")
                 raise failure from None
             detail = getattr(process, "last_error", None)
+            client = getattr(process, "sdk_client", None)
+            timed_out = time.monotonic() >= limit
             process.stop()
+            if timed_out and client is not None and client.downloads_sdk:
+                reason = client.missing_sdk()
+                if reason is not None:
+                    raise SdkNotDownloadedError(reason)
+                raise TimeoutError(f"harness start did not complete within {START_TIMEOUT_SECONDS_DEFAULT:g}s")
             raise HarnessStartError(
                 "claude", spec.command, str(detail or "Claude SDK worker did not become ready")
             )

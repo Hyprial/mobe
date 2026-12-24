@@ -62,7 +62,7 @@ from mobe.core.runtime.harness.streaming.process  import (
     StreamingTurnProcess,
     )
 from .readiness import observe_readiness
-from .sdk_cache import choose_sdk_cache
+from .sdk_cache import choose_sdk_cache, sdk_is_missing, sdk_not_downloaded_text
 
 # The turn-client seam predates the shared pump under these names; retain
 # them so existing composition and tests keep one import path.
@@ -460,6 +460,7 @@ class IsolatedAgentSdkClient:
             ),
         }
         self._startup_timeout_seconds = startup_timeout_seconds
+        self.downloads_sdk = False
         self._logger = logger
         self.last_ready: dict[str, object] | None = None
         self._process: asyncio.subprocess.Process | None = None
@@ -491,6 +492,12 @@ class IsolatedAgentSdkClient:
             f": {detail}" if detail else ""
         )
 
+    def missing_sdk(self) -> str | None:
+        """What to tell the user if this start is confirmed to lack the SDK; ask after it was stopped."""
+        if not self.downloads_sdk or not sdk_is_missing(self.command, self._env):
+            return None
+        return sdk_not_downloaded_text(self.command, windows=self._job_owned)
+
     async def _spawn(
         self, command: tuple[str, ...], **options: Any
     ) -> asyncio.subprocess.Process:
@@ -508,6 +515,7 @@ class IsolatedAgentSdkClient:
             env=self._env,
             logger=self._logger,
         )
+        self.downloads_sdk = "--cache-dir" in self.command and "--offline" not in self.command
         options = dict(
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
@@ -845,6 +853,7 @@ class ClaudeAgentSdkProcess(StreamingTurnProcess):
         self._complete_launch = complete_launch
         self._runtime_launch_custody = runtime_launch_custody
         self._on_created = on_created
+        self.sdk_client: IsolatedAgentSdkClient | None = None
         _validated_claude_launch_environment(
             spec,
             env=env,
@@ -928,7 +937,7 @@ class ClaudeAgentSdkProcess(StreamingTurnProcess):
                 raise _SdkCreationObserverError(error) from error
 
     def _build_client(self) -> AgentSdkClient:
-        return create_claude_sdk_client(
+        self.sdk_client = create_claude_sdk_client(
             self.spec,
             env=self._env,
             worker_channel=self.worker_channel,
@@ -941,3 +950,4 @@ class ClaudeAgentSdkProcess(StreamingTurnProcess):
             complete_launch=self._complete_launch,
             runtime_launch_custody=self._runtime_launch_custody,
         )
+        return self.sdk_client

@@ -575,6 +575,7 @@ class _DesiredBehavior:
         retry_budget = self._failure_budget or 3
         if (
             event.code not in _PERMANENT_LIFECYCLE_CODES
+            and not event.final
             and result < retry_budget
             and not self._closing
         ):

@@ -10,15 +10,20 @@ cache if it is complete, else the shared one, else it downloads as before.
 from __future__ import annotations
 
 import asyncio
+import re
+import shlex
 import signal
+import subprocess
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 
-from mobe.kernel import Logger, OwnedProcessGroup
+from mobe.core.runtime.ports.interface import SdkNotDownloadedError
+from mobe.kernel import Logger, OwnedProcessGroup, hidden_subprocess_kwargs
 
 OFFLINE_CHECK_SECONDS = 20.0
 _REAP_SECONDS = 1.0
+MISSING_CHECK_SECONDS = 2.0
 
 
 def offline_commands(command: tuple[str, ...]) -> tuple[tuple[str, tuple[str, ...]], ...]:
@@ -118,3 +123,44 @@ async def _starts_offline(
             deadline = time.monotonic() + _REAP_SECONDS
             while not group.stopped() and time.monotonic() < deadline:
                 await asyncio.sleep(0.01)
+
+
+def sdk_is_missing(command: tuple[str, ...], env: Mapping[str, str]) -> bool:
+    """Whether the shared cache is confirmed not to hold the SDK that ``command`` downloads.
+
+    Call it after the download has ended: a check waits for uv's lock on it.
+    The first run leaves the SDK out; only if that works does a failure of the
+    second mean a missing SDK. A timeout or an error confirms nothing.
+    """
+
+    offline = (*dict(offline_commands(command))["shared"][:-1], "--version")
+    at = offline.index("--with")
+    ends = time.monotonic() + MISSING_CHECK_SECONDS
+
+    def code(argv: tuple[str, ...]) -> int:
+        return subprocess.run(
+            argv, env=dict(env), stdin=subprocess.DEVNULL, capture_output=True,
+            timeout=max(0.01, ends - time.monotonic()), **hidden_subprocess_kwargs(),
+        ).returncode
+
+    try:
+        return code((*offline[:at], *offline[at + 2 :])) == 0 and code(offline) > 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def sdk_not_downloaded_text(command: tuple[str, ...], *, windows: bool) -> str:
+    """What failed and what to do, with ``--version`` in place of the worker of the real command.
+
+    PowerShell runs a quoted program only after ``&``; typographic quotes also
+    end its single-quoted strings.
+    """
+
+    argv = (*command[:-1], "--version")
+    line = shlex.join(argv)
+    if windows:
+        line = "& " + " ".join("'" + re.sub("(['‘’‚‛])", r"\1\1", item) + "'" for item in argv)
+    return (
+        f"{SdkNotDownloadedError.MARK}，所以这个 Agent 没有启动。请先在{'PowerShell' if windows else '终端'}"
+        f"运行下面的命令（需要联网），命令完成后再启动这个 Agent：\n{line}"
+    )

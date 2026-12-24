@@ -74,6 +74,7 @@ from mobe.core.app.lifecycle_manager  import (
     LifecycleState,
 )
 from mobe.core.app.lifecycle.primitives import session_ref_for
+from mobe.core.runtime.ports.interface import sdk_not_downloaded_reason
 from mobe.core.app.lifecycle.lifecycle_coordinator  import (
     LifecycleCoordinator,
     LifecycleReservationOutcomeUnknown,
@@ -396,7 +397,8 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             )
             raise DaemonRequestError(
                 result.error_code or ipc_errors.DAEMON_START_FAILED,
-                result.error
+                sdk_not_downloaded_reason(result.error or "")
+                or result.error
                 or f"lifecycle operation ended in {result.state.value}",
             )
         self._log_lifecycle_operation(

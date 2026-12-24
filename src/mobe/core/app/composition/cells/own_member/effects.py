@@ -97,6 +97,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any
 
+from mobe.core.runtime.ports.interface import sdk_not_downloaded_reason
 from mobe.core.domain.cells.reconcile import (
     DesiredMemberSpec,
     MemberEffectAction,
@@ -426,7 +427,7 @@ class OwnMemberEffects:
                 policies.publish(own.key, spec.policy, version=intent.fence.revision)
             started = self._own_start(own, own.running_spec if restore else own.spec)
         except Exception as error:  # noqa: BLE001 - a raise after the stop still takes the rollback branch
-            return _error_code(error), str(error)[:300]
+            return _error_code(error), sdk_not_downloaded_reason(str(error)) or str(error)[:300]
         code, detail = self._own_started(harnesses, own, started)
         if code is not None:
             return code, detail

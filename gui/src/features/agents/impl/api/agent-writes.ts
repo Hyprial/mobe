@@ -531,6 +531,14 @@ function asNonEmptyString(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null;
 }
 
+/** HARNESS_START_FAILED 的句子：daemon 写的「Claude SDK 没下完」原样显示，其他原文可能含程序输出，换成固定句子。 */
+export function startFailureText(message: unknown, detail?: unknown): string {
+  if (typeof message === 'string' && message.startsWith('Claude SDK 没下完')) return `启动失败：${message}`;
+  return [message, detail].some(value => typeof value === 'string' && value.includes('configured Pi model'))
+    ? '启动失败：未找到所选模型，请修改模型配置后重新启动。'
+    : '启动失败：运行程序未就绪，请检查配置后重新启动。';
+}
+
 /**
  * agent.start 的失败文案：声明码专属映射 + AGENT_ALREADY_RUNNING 的运行
  * 绑定结构化透出；dispatch=unknown 一律「结果未知」，绝不自动重试。
@@ -544,10 +552,7 @@ export function startFailureMessage(error: unknown): AgentStartFailureMessage {
   }
   if (error.code === 'HARNESS_START_FAILED') {
     const detail = (error.data as { lastError?: unknown } | null)?.lastError;
-    const modelUnavailable = [error.message, detail].some(value => typeof value === 'string' && value.includes('configured Pi model'));
-    return { tone: 'error', text: modelUnavailable
-      ? '启动失败：未找到所选模型，请修改模型配置后重新启动。'
-      : '启动失败：运行程序未就绪，请检查配置后重新启动。', dispatch: error.dispatch, runningBinding: null };
+    return { tone: 'error', text: startFailureText(error.message, detail), dispatch: error.dispatch, runningBinding: null };
   }
   const specific =
     declaredErrorText(error, START_DECLARED_ERROR_TEXT, '启动') ??
