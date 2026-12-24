@@ -14,7 +14,8 @@ from .alarm import (
     is_default_conversation_id,
 )
 from .conversations.groups import (
-    EVENT_CREATED, EVENT_MEMBER_ADDED, GroupEntry, GroupLog, GroupRead, MEMBER_AGENT, MEMBER_USER, SystemEvent, fold_group, ordered,
+    EVENT_CREATED, EVENT_MEMBER_ADDED, GroupEntry, GroupLog, GroupRead, MEMBER_AGENT, MEMBER_USER,
+    MemberCheck, SystemEvent, fold_group, ordered,
 )
 from .conversations import (
     BlockCoverage,
@@ -88,6 +89,7 @@ __all__ = [
     "GroupEntry",
     "GroupLog",
     "GroupRead",
+    "MemberCheck",
     "fold_group",
     "ordered",
     "MEMBER_AGENT",
