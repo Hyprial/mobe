@@ -49,14 +49,19 @@ fn label_thread(py: Python<'_>) {
     mobe_transport::name_current_thread(&labelled.0, labelled.1);
 }
 
-/// A rebuild hook runs on the Python thread that called ``reconfigure_connect``
-/// and was labelled there, or on a rebuild thread of the transport. Nothing
-/// joins the latter, so it enters Python only through the exit gate.
+/// Callbacks run on threads of the transport, which nothing joins before the
+/// interpreter ends, so they enter Python only through the exit gate. Only a
+/// rebuild hook can also run on a Python thread, the one that called
+/// ``reconfigure_connect`` and was labelled there.
+fn gate_transport_thread() {
+    if !LABELLED.with(std::cell::Cell::get) {
+        crate::gate::mark_engine_thread();
+    }
+}
+
 fn rebuild_hook(hook: Py<PyAny>) -> Arc<dyn Fn() + Send + Sync> {
     Arc::new(move || {
-        if !LABELLED.with(std::cell::Cell::get) {
-            crate::gate::mark_engine_thread();
-        }
+        gate_transport_thread();
         crate::gate::attach(|py| {
             let _ = hook.bind(py).call0();
         });
@@ -145,16 +150,19 @@ struct PySink {
 }
 
 impl Sink for PySink {
+    /// A sample that arrives after the exit gate has closed is dropped. That is
+    /// no callback failure and no overflow.
     fn send(&self, sample: TransportSample) {
         let kind = sample_kind(&sample);
-        let result: PyResult<()> = Python::attach(|py| {
+        gate_transport_thread();
+        let result: Option<PyResult<()>> = crate::gate::try_attach(|py| {
             let payload = PyBytes::new(py, &sample.payload);
             self.callback
                 .bind(py)
                 .call1((sample.key, payload, kind, sample.generation))
                 .map(|_| ())
         });
-        if result.is_err() {
+        if matches!(result, Some(Err(_))) {
             self.failed.store(true, Ordering::Release);
         }
     }
@@ -385,7 +393,8 @@ impl Transport {
         validate_callable(py, &handler)?;
         let log_key = key_expr.to_owned();
         let native_handler = Box::new(move |selector: &str| {
-            Python::attach(|py| {
+            gate_transport_thread();
+            crate::gate::try_attach(|py| {
                 let invoke = || -> PyResult<Option<Vec<u8>>> {
                     let result = handler.bind(py).call1((selector,))?;
                     if result.is_none() {
@@ -395,6 +404,7 @@ impl Transport {
                 };
                 invoke().map_err(|error| query_callback_error(py, &log_key, error))
             })
+            .unwrap_or(Ok(None))
         });
         let transport = Arc::clone(&self.inner);
         let key_expr = key_expr.to_owned();
@@ -418,7 +428,8 @@ impl Transport {
         let log_key = key_expr.to_owned();
         let native_handler = Box::new(
             move |selector: &str, payload: Option<&[u8]>, reply: &mut QueryReply<'_>| {
-                Python::attach(|py| {
+                gate_transport_thread();
+                crate::gate::try_attach(|py| {
                     let mut invoke = || -> PyResult<()> {
                         let request = payload.map(|value| PyBytes::new(py, value));
                         let result = handler.bind(py).call1((selector, request))?;
@@ -430,6 +441,7 @@ impl Transport {
                     };
                     invoke().map_err(|error| query_callback_error(py, &log_key, error))
                 })
+                .unwrap_or(Ok(()))
             },
         );
         let transport = Arc::clone(&self.inner);
@@ -643,7 +655,7 @@ fn binding_event_sink(
     phase: Arc<std::sync::atomic::AtomicU8>,
 ) -> EventSink {
     Arc::new(move |event| {
-        crate::gate::mark_engine_thread();
+        gate_transport_thread();
         phase.store(SINK_IDLE, Ordering::Release);
         let _ = crate::gate::attach(|py| -> PyResult<()> {
             let name = event_name(&event);
