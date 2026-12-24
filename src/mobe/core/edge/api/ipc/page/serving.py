@@ -6,6 +6,8 @@ one from the command line or an Agent; ``PageSessions`` counts them apart.
 
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -16,12 +18,17 @@ from .call import run_page_call
 from .serve import OPEN_METHOD, PAGE_VERSION, hold_window, open_window, page_failure, page_params, page_reply
 from .sessions import PageSessions
 
+RESTORE_STALL_SECONDS = 120.0
+
 
 class PageServingMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
     _page_sessions: PageSessions | None = None
     _page_methods: tuple[Any, Mapping[str, PageMethod]] | None = None
+    _restore_started_at: float | None = None
+    _restore_thread: threading.Thread | None
+    _restore_error: BaseException | None
 
     def _page_table(self) -> PageSessions:
         with self._ipc_clients_lock:
@@ -53,6 +60,7 @@ class PageServingMixin:
                     handler=lambda: page_reply(request, PAGE_VERSION, lambda: run_page_call(
                         name, params, session=session, sessions=sessions, methods=self._page_catalog(),
                         owner=self.owner or None, actor=None, phase="serving", epoch=self.epoch,
+                        problem=self._restore_problem(),
                         handle=lambda method, bound: self._page_handle(request, method, bound),
                     )),
                 )
@@ -67,6 +75,17 @@ class PageServingMixin:
                 return
             state.page = True
         self._ipc_client_slots.release()
+
+    def _restore_problem(self) -> str | None:
+        """Why the restore will not finish by itself; the limit is the one the CLI waits."""
+
+        if self.is_restore_complete():
+            return None
+        thread = self._restore_thread
+        if self._restore_error is not None or self.stop_event.is_set() or (thread is not None and not thread.is_alive()):
+            return "RESTORE_FAILED"
+        started = self._restore_started_at
+        return "RESTORE_STALLED" if started is not None and time.monotonic() - started > RESTORE_STALL_SECONDS else None
 
     def _page_catalog(self) -> Mapping[str, PageMethod]:
         """The page's methods now; projected again only when a method changed state."""

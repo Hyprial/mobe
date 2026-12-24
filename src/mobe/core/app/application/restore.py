@@ -810,6 +810,7 @@ class _RestoreMixin:
             daemon=True,
         )
         self._restore_thread = thread
+        self._restore_started_at = time.monotonic()
         thread.start()
 
     def _restore_then_open_gate(
