@@ -444,6 +444,7 @@ def test_missing_seat_requires_both_budget_and_opt_in(monkeypatch, with_budget, 
 
 @pytest.mark.parametrize("code,details", [
     ("not-a-member", {"reason": "supplier-not-online"}), ("no-holder-online", {}),
+    ("unavailable", {"reason": "holder-not-ready"}),
 ])
 @pytest.mark.parametrize("staged", [False, True])
 def test_transient_join_errors_remain_retryable(monkeypatch, code, details, staged):

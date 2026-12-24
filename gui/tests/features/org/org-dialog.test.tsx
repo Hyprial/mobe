@@ -922,6 +922,21 @@ describe('the organisation dialog: join', () => {
     expect(alert).toHaveTextContent('MOBE_HOME=');
   });
 
+  it.each([
+    { reason: 'holder-not-ready', shown: ['对方设备还没准备好', '请稍等一会儿再试'], absent: '组织服务暂时不可用。' },
+    { reason: 'orgfs-closing', shown: ['组织服务暂时不可用。'], absent: '对方设备还没准备好' },
+  ])('explains unavailable/$reason after a join', async ({ reason, shown, absent }) => {
+    const double = port(() => {
+      const { diagnostics } = domainError('unavailable', 'org.join', 'dispatched');
+      throw new DomainError('unavailable', 'unavailable', { spaceId: 'sp-1', reason }, diagnostics);
+    });
+    const dialog = await openDialog(double);
+    fireEvent.submit(verifiedInput(dialog));
+    const alert = await within(dialog).findByRole('alert');
+    for (const text of shown) expect(alert).toHaveTextContent(text);
+    expect(alert).not.toHaveTextContent(absent);
+  });
+
   it('preserves existing not-a-member copy for other reasons', async () => {
     const otherDouble = port(() => {
       const { diagnostics } = domainError('not-a-member', 'org.join', 'dispatched');

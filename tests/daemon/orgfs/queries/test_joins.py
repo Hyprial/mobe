@@ -1,4 +1,4 @@
-"""A join while its holder is busy, and what other devices answer meanwhile (#1833, O2a)."""
+"""A join while its holder is busy or not ready, and what other devices answer (#1833, O2a; #2588)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,9 @@ from typing import Any
 
 import pytest
 
+from mobe.core.domain.cells.kinds.org.network import service as org_network
 from mobe.core.domain.cells.kinds.org.network.ipc import _translate
+from mobe.core.domain.cells.kinds.org.network.tailnet.budget import JoinBudget
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import holders
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.frames import (
@@ -245,7 +247,7 @@ def test_a_refusal_for_good_ends_the_join_although_another_holder_is_busy(joinin
         assert len(node.asked) == 2
 
 
-@pytest.mark.parametrize("other", [silent, refuse("no-holder-online"), refuse("unavailable")])
+@pytest.mark.parametrize("other", [silent, refuse("no-holder-online")])
 def test_only_the_busy_holder_is_asked_again(joining: Any, short: float, other: Any) -> None:
     node = joining({"node-b": other, "node-c": refuse("busy")})
     error = node.refused()
@@ -254,13 +256,52 @@ def test_only_the_busy_holder_is_asked_again(joining: Any, short: float, other: 
     assert names.count("node-b") == 1 and names.count("node-c") > 1
 
 
-@pytest.mark.parametrize("code", ["no-holder-online", "unavailable"])
-def test_a_device_that_cannot_serve_the_space_counts_as_no_holder(joining: Any, code: str) -> None:
+@pytest.mark.parametrize("answer", [refuse("no-holder-online"), silent])
+def test_a_device_that_does_not_hold_the_space_counts_as_no_holder(joining: Any, answer: Any) -> None:
     """The org join repeats ``no-holder-online``; such a device was silent before."""
 
-    node = joining({"node-b": refuse(code)})
+    node = joining({"node-b": answer})
     assert node.refused().code == "no-holder-online"
     assert len(node.asked) == 1
+
+
+def test_a_holder_that_stays_not_ready_ends_in_an_error_within_the_limit(joining: Any, short: float) -> None:
+    node = joining({"node-b": refuse("unavailable")})
+    started = time.monotonic()
+    error = node.refused()
+    elapsed = time.monotonic() - started
+    assert (error.code, error.details["reason"], error.details["supplier"]) == ("unavailable", "holder-not-ready", "node-b")
+    assert str(error).endswith("cannot serve the space yet; try again shortly")
+    assert len(node.asked) > 1
+    assert node.asked[-1][1] - started <= short
+    assert elapsed < short + SLACK_SECONDS
+
+
+@pytest.mark.parametrize("order", [("busy", "unavailable"), ("unavailable", "busy")])
+def test_a_busy_and_a_not_ready_holder_share_one_limit_and_busy_is_reported(
+    joining: Any, short: float, order: tuple[str, str],
+) -> None:
+    node = joining({"node-b": refuse(order[0]), "node-c": refuse(order[1])})
+    started = time.monotonic()
+    error = node.refused()
+    assert (error.code, error.details["reason"]) == ("unavailable", "busy")
+    names = [holder for holder, _at in node.asked]
+    assert names.count("node-b") > 1 and names.count("node-c") > 1
+    assert node.asked[-1][1] - started <= short
+
+
+@pytest.mark.parametrize("code", ["not-a-member", "invalid-argument"])
+def test_a_refusal_for_good_ends_the_join_although_another_holder_is_not_ready(joining: Any, code: str) -> None:
+    for order in (("unavailable", code), (code, "unavailable")):
+        node = joining({"node-b": refuse(order[0]), "node-c": refuse(order[1])})
+        assert node.refused().code == code
+        assert len(node.asked) == 2
+
+
+def test_org_join_passes_on_that_the_holder_was_not_ready(joining: Any, short: float) -> None:
+    error = joining({"node-b": refuse("unavailable")}).refused()
+    sent = _translate(error, declared_errors=ORG_JOIN_SPEC.errors)
+    assert (sent.code, sent.data["reason"]) == ("unavailable", "holder-not-ready")
 
 
 def test_closing_ends_the_wait_of_a_join(joining: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -537,6 +578,67 @@ def test_a_late_caller_whose_time_is_over_causes_no_query(tmp_path: Path, monkey
     assert asked == ["node-c"] and kept == []
 
 
+def test_a_cut_at_the_first_callers_deadline_asks_again_for_the_later_one(
+    tmp_path: Path, joining: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dispatcher = Serving(tmp_path / "dispatcher").bind()
+    try:
+        space = dispatcher.space("task", BOB, text="the task")
+        serve = _serve_as(dispatcher, "node-c")
+        held, go = threading.Event(), threading.Event()
+
+        node = joining({"node-b": refuse("not-a-member"), "node-c": serve})
+        runtime = node.serving.runtime
+        query = runtime._session.query  # noqa: SLF001
+
+        def cut_once(key: str, payload: bytes, **options: Any) -> Any:
+            if go.is_set() or not key.endswith("/node-c"):
+                return query(key, payload, **options)
+            held.set()
+            assert go.wait(WAIT_SECONDS)
+            raise TimeoutError
+
+        monkeypatch.setattr(runtime._session, "query", cut_once, raising=False)  # noqa: SLF001
+        try:
+            with background(lambda: _joined(runtime, space, 0.45)) as first:
+                assert held.wait(WAIT_SECONDS)
+                second = threading.Thread(target=lambda: first.append(_joined(runtime, space, 3.0)))
+                second.start()
+                _until(lambda: _aliases(runtime) == 1)
+            go.set()
+            second.join(WAIT_SECONDS)
+        finally:
+            go.set()
+    finally:
+        dispatcher.close()
+    assert first[0][2] == "join-orgfs", first
+    assert first[1] == space, first
+
+
+def test_a_holder_found_while_the_search_is_cut_is_still_asked(
+    tmp_path: Path, joining: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dispatcher = Serving(tmp_path / "dispatcher").bind()
+    try:
+        space = dispatcher.space("task", BOB, text="the task")
+        nodes: list[Joining] = []
+
+        def cut(_key: str, *, timeout: float) -> list[Any]:
+            raise TimeoutError
+
+        def first_not_ready(key: str, payload: bytes) -> list[bytes]:
+            nodes[0].answers["node-b"] = refuse("not-a-member")
+            nodes[0].answers["node-c"] = _serve_as(dispatcher, "node-c")
+            monkeypatch.setattr(nodes[0].serving.runtime._session, "get_liveliness", cut, raising=False)  # noqa: SLF001
+            return refuse("unavailable")(key, payload)
+
+        nodes.append(joining({"node-b": first_not_ready}))
+        assert nodes[0].join(space).space_id == space
+        assert [name for name, _at in nodes[0].asked][:3] == ["node-b", "node-b", "node-c"]
+    finally:
+        dispatcher.close()
+
+
 def test_a_question_cut_short_by_the_first_caller_is_asked_again_for_the_next(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -706,3 +808,122 @@ def test_a_released_requester_reads_a_busy_holder_as_a_generic_error() -> None:
     with pytest.raises(DaemonRequestError) as sent:
         MethodRegistry._check_declared_error(BoundMethod(released, lambda *_args: None), passed_on)  # noqa: SLF001
     assert sent.value.code == "DAEMON_ERROR"
+
+
+@pytest.fixture
+def holder(tmp_path: Path) -> Iterator[SimpleNamespace]:
+    """A real holder of one space, which answers under whatever name it is asked by."""
+
+    dispatcher = Serving(tmp_path / "dispatcher").bind()
+    try:
+        space = dispatcher.space("task", BOB, text="the task")
+
+        def answer(key: str, payload: bytes) -> list[bytes]:
+            name = key.rsplit("/", 1)[-1]
+            frames = dispatcher.wire.ask(f"{key.rsplit('/', 1)[0]}/node-a", payload)
+            return [frame.replace(b'"supplier":"node-a"', f'"supplier":"{name}"'.encode()) for frame in frames]
+
+        yield SimpleNamespace(space=space, answer=answer)
+    finally:
+        dispatcher.close()
+
+
+def not_ready_then(nodes: list[Joining], answers: dict[str, Callable[[str, bytes], list[bytes]]]) -> Callable[[str, bytes], list[bytes]]:
+    """A not-ready answer after which the joining node knows ``answers``."""
+
+    def answer(key: str, payload: bytes) -> list[bytes]:
+        nodes[0].answers.update(answers)
+        return refuse("unavailable")(key, payload)
+
+    return answer
+
+
+def test_silent_devices_after_a_not_ready_one_do_not_hide_the_holder(joining: Any, short: float, holder: Any) -> None:
+    def slow(_key: str, _payload: bytes) -> list[bytes]:
+        time.sleep(0.7 * short)
+        return []
+
+    node = joining({"node-b": refuse("unavailable"), "node-c": slow, "node-d": slow, "node-e": holder.answer})
+    assert node.join(holder.space).space_id == holder.space
+    assert [name for name, _at in node.asked][:4] == ["node-b", "node-c", "node-d", "node-e"]
+
+
+@pytest.mark.parametrize("known", [False, True])
+def test_a_holder_found_after_the_first_round_is_joined(
+    joining: Any, monkeypatch: pytest.MonkeyPatch, holder: Any, known: bool,
+) -> None:
+    monkeypatch.setattr(holders, "JOIN_ROUND_TIMEOUT_SECONDS", 3.0)
+    nodes: list[Joining] = []
+
+    def away_once(_key: str, _payload: bytes) -> list[bytes]:
+        nodes[0].answers["node-c"] = holder.answer
+        return []
+
+    later = {} if known else {"node-c": holder.answer}
+    answers = {"node-b": not_ready_then(nodes, later)}
+    if known:
+        answers["node-c"] = away_once
+    nodes.append(joining(answers))
+    started = time.monotonic()
+    assert nodes[0].join(holder.space).space_id == holder.space
+    assert time.monotonic() - started < 2.0
+
+
+def test_an_org_join_finds_a_new_holder_with_less_than_a_round_left(joining: Any, holder: Any) -> None:
+    nodes: list[Joining] = []
+    nodes.append(joining({"node-b": not_ready_then(nodes, {"node-c": holder.answer})}))
+    budget = JoinBudget()
+    budget.deadline = budget.clock() + 4.0
+    service = object.__new__(org_network.OrgNetworkService)
+    service._fs = SimpleNamespace(join=lambda space, *, timeout=None: nodes[0].serving.runtime.join(space, timeout=timeout))
+    service._sleep = time.sleep
+    service._join_budget = budget
+    service._join_timeout_seconds = 30.0
+
+    service._join_with_retry(holder.space, await_reconciliation=True)
+
+    assert holder.space in {info.space_id for info in nodes[0].serving.runtime.facade.spaces()}
+
+
+def test_a_holder_found_later_that_refuses_for_good_ends_the_join(joining: Any, short: float) -> None:
+    nodes: list[Joining] = []
+    nodes.append(joining({"node-b": not_ready_then(nodes, {"node-c": refuse("not-a-member")})}))
+    assert nodes[0].refused().code == "not-a-member"
+    assert [name for name, _at in nodes[0].asked] == ["node-b", "node-b", "node-c"]
+
+
+def test_the_read_of_the_candidates_is_limited_by_the_time_left(joining: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    node = joining({"node-b": refuse("busy")})
+    runtime = node.serving.runtime
+    limits: list[float] = []
+
+    def get_liveliness(_key: str, *, timeout: float) -> list[Any]:
+        limits.append(timeout)
+        return []
+
+    monkeypatch.setattr(runtime._session, "get_liveliness", get_liveliness, raising=False)  # noqa: SLF001
+    runtime._join_candidates(ABSENT, 0.2)  # noqa: SLF001
+    runtime._join_candidates(ABSENT, 5.0)  # noqa: SLF001
+    assert limits == [0.2, 1.0]
+
+
+def test_a_not_ready_holder_that_the_next_list_misses_is_still_joined(joining: Any, holder: Any) -> None:
+    nodes: list[Joining] = []
+
+    def first_not_ready(key: str, payload: bytes) -> list[bytes]:
+        nodes[0].answers["node-b"] = holder.answer
+        nodes[0].serving.runtime._holder_candidates = lambda: ("node-c",)  # noqa: SLF001
+        return refuse("unavailable")(key, payload)
+
+    nodes.append(joining({"node-b": first_not_ready}))
+    nodes[0].answers["node-c"] = silent
+    nodes[0].serving.runtime._holder_candidates = lambda: ("node-b",)  # noqa: SLF001
+    assert nodes[0].join(holder.space).space_id == holder.space
+
+
+def test_a_refusal_for_good_does_not_take_the_rest_of_the_round(joining: Any, holder: Any) -> None:
+    nodes: list[Joining] = []
+    later = {"node-c": refuse("not-a-member"), "node-d": holder.answer}
+    nodes.append(joining({"node-b": not_ready_then(nodes, later)}))
+    assert nodes[0].join(holder.space).space_id == holder.space
+    assert [name for name, _at in nodes[0].asked][:4] == ["node-b", "node-b", "node-c", "node-d"]

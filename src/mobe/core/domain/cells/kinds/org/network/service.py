@@ -739,7 +739,7 @@ class OrgNetworkService(TailnetLifecycle):
         deadline = time.monotonic() + self._join_timeout_seconds
         leg = "join-orgfs"
         budget = self._join_budget
-        roster_error: OrgFsError | None = None
+        unready_error: OrgFsError | None = None
         seat_error: OrgFsError | None = None
 
         def remaining(maximum: float | None = None) -> float:
@@ -747,13 +747,13 @@ class OrgNetworkService(TailnetLifecycle):
             try:
                 return budget.remaining(leg, maximum)
             except OrgNetworkError:
-                if kept := budget.kept_refusal(roster_error, seat_error):
+                if kept := budget.kept_refusal(unready_error, seat_error):
                     raise kept from None
                 raise
 
         while True:
             timeout = remaining() if budget is not None else None
-            kept_error = roster_error or seat_error
+            kept_error = unready_error or seat_error
             if self._join_timeout_seconds > 0 and (timeout is not None or kept_error is not None):
                 space_remaining = max(0.0, deadline - time.monotonic())
                 space_remaining = budget.seat_wait(seat_error, space_remaining) if budget else space_remaining
@@ -771,15 +771,15 @@ class OrgNetworkService(TailnetLifecycle):
                     and error.details.get("leg") == leg and error.details.get("budgetSeconds") == timeout
                 ):
                     raise kept_error from error
-                error = budget.refusal_to_report(seat_error, error) if budget is not None else error
+                error = JoinBudget.refusal_to_report(seat_error or unready_error, error)
                 reason = error.details.get("reason")
-                roster_error = error if error.code == "not-a-member" and reason == "roster-unavailable" else None
+                unready_error = error if reason == "holder-not-ready" or (error.code == "not-a-member" and reason == "roster-unavailable") else None
                 awaiting_seat = (
                     await_reconciliation and budget is not None
                     and error.code == "not-a-member" and reason in (None, "not-a-member", "not-invited")
                 )
                 seat_error = error if awaiting_seat else None
-                retryable = roster_error is not None or awaiting_seat or error.code == "no-holder-online" or (
+                retryable = unready_error is not None or awaiting_seat or error.code == "no-holder-online" or (
                     (error.code, reason) in (("not-a-member", "supplier-not-online"), ("unavailable", "sync-interrupted"))
                 )
                 if budget is not None:
