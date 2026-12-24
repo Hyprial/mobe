@@ -18,6 +18,7 @@ from uuid import uuid4
 import pytest
 
 from mobe.core.app.application import restore
+from mobe.kernel import DaemonRequestError
 
 from .restart_world import SETTLE_SECONDS, World, stand_in_for_the_codex_pair
 
@@ -146,7 +147,11 @@ def test_a_start_by_hand_resumes_an_agent_whose_program_had_ended(make_world) ->
 
 @pytest.mark.parametrize("ending", ["fails", "takes-long"])
 def test_a_start_by_hand_tells_a_failure_it_can_see(make_world, ending) -> None:
-    """The start is accepted at once; what the program does shows a moment later, or much later."""
+    """The start is accepted at once; what the program does shows a moment later, or much later.
+
+    The reason is one that mobe words itself; every other error reads as an unavailable terminal host, as in an
+    ordinary start.
+    """
     world = _not_restored(make_world())
     supervisor = world.app._member_terminal_supervisor
     run = supervisor.ensure_running_and_run_terminal
@@ -154,7 +159,7 @@ def test_a_start_by_hand_tells_a_failure_it_can_see(make_world, ending) -> None:
     def run_terminal(*args, **options):
         time.sleep(FAILS_AFTER_SECONDS if ending == "fails" else LONG_START_SECONDS)
         if ending == "fails":
-            raise RuntimeError("the program cannot be executed")
+            raise DaemonRequestError("HARNESS_START_FAILED", "the program cannot be executed")
         return run(*args, **options)
 
     supervisor.ensure_running_and_run_terminal = run_terminal
