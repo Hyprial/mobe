@@ -76374,6 +76374,9 @@
                           "available": true
                         }
                       },
+                      "requestMailboxOpen": {
+                        "group-12345678-1234-4234-8234-123456789abc": true
+                      },
                       "self": {
                         "addressPresent": true,
                         "deviceId": "node-1",
@@ -76535,6 +76538,11 @@
                           "available": true
                         }
                       },
+                      "requestMailboxOpen": {
+                        "group-12345678-1234-4234-8234-123456789abc": true,
+                        "group-33345678-1234-4234-8234-123456789abc": true,
+                        "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": true
+                      },
                       "self": {
                         "addressPresent": true,
                         "deviceId": "node-1",
@@ -76595,6 +76603,7 @@
                           "available": true
                         }
                       },
+                      "requestMailboxOpen": {},
                       "self": {
                         "addressPresent": true,
                         "deviceId": "node-1",
@@ -77020,6 +77029,12 @@
                         "mappedPeers",
                         "sidecar"
                       ],
+                      "type": "object"
+                    },
+                    "requestMailboxOpen": {
+                      "additionalProperties": {
+                        "type": "boolean"
+                      },
                       "type": "object"
                     },
                     "self": {
@@ -77637,6 +77652,9 @@
                   "available": true
                 }
               },
+              "requestMailboxOpen": {
+                "group-12345678-1234-4234-8234-123456789abc": true
+              },
               "self": {
                 "addressPresent": true,
                 "deviceId": "node-1",
@@ -77806,6 +77824,11 @@
                   "available": true
                 }
               },
+              "requestMailboxOpen": {
+                "group-12345678-1234-4234-8234-123456789abc": true,
+                "group-33345678-1234-4234-8234-123456789abc": true,
+                "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": true
+              },
               "self": {
                 "addressPresent": true,
                 "deviceId": "node-1",
@@ -77873,6 +77896,7 @@
                   "available": true
                 }
               },
+              "requestMailboxOpen": {},
               "self": {
                 "addressPresent": true,
                 "deviceId": "node-1",
@@ -182831,6 +182855,12 @@
             ],
             "type": "object"
           },
+          "requestMailboxOpen": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object"
+          },
           "self": {
             "additionalProperties": false,
             "properties": {
@@ -183142,6 +183172,9 @@
                 "available": true
               }
             },
+            "requestMailboxOpen": {
+              "group-12345678-1234-4234-8234-123456789abc": true
+            },
             "self": {
               "addressPresent": true,
               "deviceId": "node-1",
@@ -183311,6 +183344,11 @@
                 "available": true
               }
             },
+            "requestMailboxOpen": {
+              "group-12345678-1234-4234-8234-123456789abc": true,
+              "group-33345678-1234-4234-8234-123456789abc": true,
+              "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": true
+            },
             "self": {
               "addressPresent": true,
               "deviceId": "node-1",
@@ -183378,6 +183416,7 @@
                 "available": true
               }
             },
+            "requestMailboxOpen": {},
             "self": {
               "addressPresent": true,
               "deviceId": "node-1",
