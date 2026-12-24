@@ -54,9 +54,9 @@ def test_internal_destroy_refuses(app):
     assert app.agents.get("mobe") is not None
 
 
-def test_teleport_refuses_as_not_movable(app):
-    assert refused(app, "teleport.run", {"agent": "mobe", "to": "node-2"}) == "MAIN_AGENT_NOT_MOVABLE"
-    assert refused(app, "teleport.run", {"agent": "mobe", "to": "node-2", "dryRun": True}) == "MAIN_AGENT_NOT_MOVABLE"
+def test_teleport_refuses_while_it_is_rebuilt(app):
+    assert refused(app, "teleport.run", {"agent": "mobe", "to": "node-2"}) == "TELEPORT_RUNTIME_UNSUPPORTED"
+    assert refused(app, "teleport.run", {"agent": "mobe", "to": "node-2", "dryRun": True}) == "TELEPORT_RUNTIME_UNSUPPORTED"
 
 
 def test_teleport_of_an_ordinary_agent_is_not_refused_as_main(app):

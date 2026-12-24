@@ -22,10 +22,6 @@
 from __future__ import annotations
 
 import uuid
-from typing import cast
-from mobe.kernel  import (
-    ManagedHarnessProcess,
-)
 from mobe.core.runtime.ports import OwnedHarnessProcess
 from mobe.core.runtime.agent.interface import (
     DesiredStateOperation,
@@ -82,6 +78,8 @@ class _ReconcileBehavior:
                 )
             )
             return
+        if not observation:
+            self._repeat_failed_stops()
         now = self._clock()
         restarted = 0
         for key, record in self._records.items():
@@ -148,16 +146,7 @@ class _ReconcileBehavior:
                         "failed" if self._is_failed(record) else "retrying",
                     )
                 else:
-                    assert completed.process is not None
-                    record.process = cast(ManagedHarnessProcess, completed.process)
-                    record.identity = ProcessIdentity(
-                        completed.pid, completed.identity_marker
-                    )
-                    record.last_error = None
-                    record.failures = 0
-                    record.started_at = now
-                    record.restart_after = None
-                    record.restore_failed_terminal = False
+                    self._own_restarted_process(record, completed)
                     self._report_readiness(key, "ready")
                     restarted += 1
                 self._finish_start(completed.correlation_id)
@@ -171,7 +160,7 @@ class _ReconcileBehavior:
                 # and the alarm raised on entering failed ("explicit start
                 # is required") now literally means it.
                 continue
-            if record.starting:
+            if record.starting or record.restore_batch is not None or self._start_unfinished(key):
                 continue
             process = record.process
             if process is not None and process.running:
@@ -339,8 +328,8 @@ class _ReconcileBehavior:
         captured = tuple(
             (
                 key, record.incarnation, record.generation,
-                getattr(record.process, "process_token", None),
-                record.spec.harness, record.spec.name, record.spec.member or record.spec.name, record.process,
+                getattr(record.usable_process, "process_token", None),
+                record.spec.harness, record.spec.name, record.spec.member or record.spec.name, record.usable_process,
             )
             for key, record in sorted(self._records.items())
         )
@@ -626,7 +615,7 @@ class _ReconcileBehavior:
             )
             if matched is not None:
                 harness_id, record = matched
-        process = record.process if record else None
+        process = record.usable_process if record else None
         if process is None:
             self._emit_event(
                 HarnessReadyObserved(

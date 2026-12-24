@@ -76,6 +76,18 @@ class _DesiredBehavior:
 
 
     def _on_desired_completed(self, completion: DesiredStateIoCompleted) -> None:
+        """Handle one finished save; however it ended, nobody keeps waiting for it."""
+
+        try:
+            self._settle_desired(completion)
+        finally:
+            context = completion.request.context
+            if isinstance(context, tuple) and context[:1] == ("lifecycle_finalize",):
+                self._start_saved(context[1])
+            elif isinstance(context, tuple) and context[:1] == ("lifecycle_apply",):
+                self._start_applied(context[1])
+
+    def _settle_desired(self, completion: DesiredStateIoCompleted) -> None:
         request = completion.request
         context = request.context
         if not isinstance(context, tuple) or len(context) < 2:
@@ -572,6 +584,9 @@ class _DesiredBehavior:
         if not isinstance(result, int):
             raise TypeError("Harness lifecycle failure count must be an integer")
         correlation_id = event.correlation_id
+        if self._start_withdrawn(request):
+            self._pop_lifecycle_pending(correlation_id)
+            return
         retry_budget = self._failure_budget or 3
         if (
             event.code not in _PERMANENT_LIFECYCLE_CODES
@@ -705,7 +720,9 @@ class _DesiredBehavior:
             else:
                 operation = DesiredStateOperation.COMPLETE_HARNESS_LIFECYCLE
                 args = (request.attempt_token, provenance.resource_token)
-            self._persist_desired(
+            if operation is DesiredStateOperation.CONFIRM_HARNESS_LIFECYCLE:
+                self._starts_being_saved.setdefault(request.attempt_token, [])
+            accepted = self._persist_desired(
                 operation,
                 request,
                 args,
@@ -720,6 +737,8 @@ class _DesiredBehavior:
                     event,
                 ),
             )
+            if not accepted:
+                self._start_saved(request)
             return
         self._publish_event(event)
 
