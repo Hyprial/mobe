@@ -48,6 +48,7 @@ from mobe.identity import (
     AuthProfile,
     HttpTransport,
     IdentityCredentialPort,
+    IdentityCredentialService,
     IdentityError,
     IdentityRecordError,
     IdentitySnapshot,
@@ -55,7 +56,6 @@ from mobe.identity import (
     LogoutError,
     LogoutPartialRemoval,
     OnboardingSubject,
-    login_expired,
     read_device_record,
     read_identity_snapshot,
     read_onboarding_identity,
@@ -533,7 +533,8 @@ class ServingOnboardingGateway:
             receipts = self._operations.status(effective)
         projected = status_snapshot(
             effective, (), account=account,
-            first_run=self._first_run_for(trusted), login_expired=login_expired(self._home),
+            first_run=self._first_run_for(trusted),
+            login_expired=IdentityCredentialService.login_expired(self._home),
         )
         from mobe.core.app.onboarding.lifecycle.user_cell import login_cell_status
 

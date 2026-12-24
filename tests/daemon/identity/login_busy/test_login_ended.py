@@ -15,12 +15,13 @@ from mobe.core.app.onboarding.operations import OperationService
 from mobe.core.domain.cells.kinds.user.onboarding.credentials.mailbox import auth
 from mobe.core.domain.cells.kinds.user.onboarding.credentials.oidc import OidcClient
 from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
-from mobe.identity import login_expired
+from mobe.identity import IdentityCredentialService
 
 from ..org_registry.support import make_registry_claim_port
 from .support import Issuer, busy, intent, mailbox_port, ORG
 from .test_busy_answer import fail
 
+login_expired = IdentityCredentialService.login_expired
 SERVING = CallContext(
     surface=Surface("home-binding", "host-control", "view", "serving-1"), phase="serving", caller="local-gui", owner=None,
 )
