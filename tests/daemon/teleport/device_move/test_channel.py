@@ -7,7 +7,7 @@ import pytest
 from mobe.core.edge.adapters.teleport import channel
 from mobe.core.runtime.ports.interface import MAX_MOVE_BLOCK_BYTES, MoveBlock, MoveChannelBroken
 
-from .support import KeyBox, connected
+from .support import DESKTOP, LAPTOP, OPERATION, KeyBox, connected, device, talking
 
 HEADER = 35
 
@@ -24,7 +24,7 @@ def assert_unusable(end) -> None:
 
 
 def test_blocks_travel_both_ways_and_hide_the_content() -> None:
-    source, target = connected()
+    source, target = talking()
     wires = [source.seal("file", b"first", last=False), source.seal("file", b"second", last=True)]
     assert [target.open(wire) for wire in wires] == [
         MoveBlock("file", b"first", False), MoveBlock("file", b"second", True),
@@ -37,7 +37,7 @@ def test_blocks_travel_both_ways_and_hide_the_content() -> None:
 
 
 def test_a_missing_block_breaks_the_move() -> None:
-    source, target = connected()
+    source, target = talking()
     source.seal("file", b"one", last=False)
     second = source.seal("file", b"two", last=True)
     broken(lambda: target.open(second))
@@ -45,7 +45,7 @@ def test_a_missing_block_breaks_the_move() -> None:
 
 
 def test_a_missing_block_in_the_middle_breaks_the_move() -> None:
-    source, target = connected()
+    source, target = talking()
     wires = [source.seal("file", data, last=data == b"3") for data in (b"1", b"2", b"3")]
     target.open(wires[0])
     broken(lambda: target.open(wires[2]))
@@ -61,7 +61,7 @@ def test_a_repeated_block_breaks_the_move() -> None:
 
 
 def test_swapped_blocks_break_the_move() -> None:
-    source, target = connected()
+    source, target = talking()
     first, second = (source.seal("file", data, last=False) for data in (b"one", b"two"))
     broken(lambda: target.open(second))
     broken(lambda: target.open(first))
@@ -76,7 +76,7 @@ def test_a_changed_byte_breaks_the_move(position) -> None:
 
 
 def test_a_changed_salt_after_the_first_block_breaks_the_move() -> None:
-    source, target = connected()
+    source, target = talking()
     target.open(source.seal("file", b"one", last=False))
     wire = bytearray(source.seal("file", b"two", last=True))
     wire[1] ^= 1
@@ -91,7 +91,7 @@ def test_a_truncated_block_breaks_the_move(length) -> None:
 
 
 def test_a_missing_last_block_breaks_the_move() -> None:
-    source, target = connected()
+    source, target = talking()
     target.open(source.seal("file", b"one", last=False))
     broken(target.finish)
     broken(lambda: target.open(source.seal("file", b"two", last=True)))
@@ -147,7 +147,7 @@ def test_only_foreign_replies_break_the_move() -> None:
 
 
 def test_a_kind_cannot_change_inside_a_message() -> None:
-    source, _target = connected()
+    source, _target = talking()
     source.seal("file", b"one", last=False)
     broken(lambda: source.seal("commit", b"", last=True))
 
@@ -159,13 +159,13 @@ def test_invalid_kinds_are_not_sent(kind) -> None:
 
 
 def test_block_size_and_count_are_limited(monkeypatch) -> None:
-    source, target = connected()
+    source, target = talking()
     assert len(target.open(source.seal("file", bytes(MAX_MOVE_BLOCK_BYTES), last=False)).data) == MAX_MOVE_BLOCK_BYTES
     broken(lambda: source.seal("file", bytes(MAX_MOVE_BLOCK_BYTES + 1), last=False))
     broken(lambda: target.open(bytes(MAX_MOVE_BLOCK_BYTES + 200)))
-    source, target = connected()
+    source, target = talking()
     wires = [source.seal("file", b"", last=False) for _ in range(3)]
-    monkeypatch.setattr(channel, "MAX_MOVE_BLOCKS", 2)
+    monkeypatch.setattr(channel, "MAX_MOVE_BLOCKS", 3)
     target.open(wires[0])
     target.open(wires[1])
     broken(lambda: target.open(wires[2]))
@@ -179,5 +179,56 @@ def test_two_ends_with_the_same_key_never_encrypt_alike() -> None:
     first, second = (end.seal("file", b"same", last=True) for end in ends)
     assert first[1:33] != second[1:33]
     assert first[HEADER + 4:] != second[HEADER + 4:]
-    end = channel.EncryptedMoveChannel(key, "operation-1", source.peer, source=True)
+    end = channel.EncryptedMoveChannel(key, "operation-1", source.peer, source=False)
     assert end.seal("file", b"same", last=True)[HEADER:] != end.seal("file", b"same", last=True)[HEADER:]
+
+
+def test_the_source_sends_one_block_before_the_target_answers() -> None:
+    source, target = connected()
+    first = source.seal("prepare", b"", last=True)
+    broken(lambda: source.seal("file", b"content", last=True))
+    assert_unusable(source)
+    assert target.open(first).kind == "prepare"
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+@pytest.mark.parametrize("answered", [False, True])
+def test_a_recorded_move_fails_at_its_second_block(restarted, answered) -> None:
+    box = KeyBox()
+    offer, source = device(LAPTOP, box).offer(OPERATION, DESKTOP)
+    moves = device(DESKTOP, box)
+    target = moves.accept(OPERATION, offer)
+    recorded = [source.seal("prepare", b"", last=True)]
+    target.open(recorded[0])
+    source.open(target.seal("ready", b"", last=True))
+    recorded += [source.seal("file", b"content", last=True), source.seal("commit", b"", last=True)]
+    assert [target.open(wire).kind for wire in recorded[1:]] == ["file", "commit"]
+    if not restarted:
+        broken(lambda: moves.accept(OPERATION, offer))
+        return
+    again = device(DESKTOP, box).accept(OPERATION, offer)
+    assert again.open(recorded[0]).kind == "prepare"
+    if answered:
+        again.seal("ready", b"", last=True)
+    broken(lambda: again.open(recorded[1]))
+    broken(lambda: again.open(recorded[2]))
+    assert_unusable(again)
+
+
+def test_a_reply_to_another_run_does_not_start_the_content() -> None:
+    source, target = connected()
+    twin = channel.EncryptedMoveChannel(target._secret, OPERATION, target.peer, source=False)
+    first = source.seal("prepare", b"", last=True)
+    target.open(first)
+    twin.open(first)
+    source.open(target.seal("ready", b"", last=True))
+    wire = source.seal("file", b"content", last=True)
+    broken(lambda: twin.open(wire))
+    assert target.open(wire).data == b"content"
+
+
+@pytest.mark.parametrize(("kind", "data"), [(b"file", b""), (None, b""), ("file", "text"), ("file", None), ("file", bytearray(3))])
+def test_other_types_are_not_sent(kind, data) -> None:
+    source, _target = connected()
+    broken(lambda: source.seal(kind, data, last=True))
+    assert_unusable(source)

@@ -6,7 +6,7 @@ import base64
 from dataclasses import replace
 import logging
 from threading import Event, Thread
-from types import SimpleNamespace
+from types import FunctionType, MethodType, SimpleNamespace
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 import pytest
@@ -15,7 +15,7 @@ from mobe.core.edge.adapters.teleport import DeviceMoves, channel, devices
 from mobe.core.runtime.ports import TailnetError
 from mobe.core.runtime.ports.interface import DeviceRosters, MoveChannelBroken, MoveRefused
 
-from .support import ALICE, BOB, BOBS, DESKTOP, LAPTOP, OPERATION, PHONE, KeyBox, connected, device, roster, row
+from .support import ALICE, BOB, BOBS, DESKTOP, LAPTOP, OPERATION, PHONE, KeyBox, connected, device, roster, row, talking
 
 KEY = bytes(range(100, 132))
 PAYLOAD = base64.urlsafe_b64encode(KEY).decode().rstrip("=")
@@ -27,12 +27,17 @@ def fixed_key(monkeypatch) -> None:
     monkeypatch.setattr(devices, "secrets", SimpleNamespace(token_bytes=lambda size: KEY[:size]))
 
 
+def slots(item) -> list:
+    names = [name for kind in type(item).__mro__ for name in getattr(kind, "__slots__", ())]
+    return [getattr(item, name) for name in names if hasattr(item, name)]
+
+
 def held_keys(*roots) -> list:
     """Every key or cipher that ``roots`` can reach, without looking into the test's own key port."""
     found, seen, queue = [], set(), list(roots)
     while queue:
         item = queue.pop()
-        if id(item) in seen or isinstance(item, (KeyBox, type)) or callable(item):
+        if id(item) in seen or isinstance(item, (KeyBox, type)):
             continue
         seen.add(id(item))
         if isinstance(item, AESGCM) or (isinstance(item, (bytes, str)) and item and (item == KEY or PAYLOAD in str(item))):
@@ -41,8 +46,12 @@ def held_keys(*roots) -> list:
             queue.extend(item.values())
         elif isinstance(item, (list, tuple, set)):
             queue.extend(item)
-        elif hasattr(item, "__dict__"):
-            queue.extend(vars(item).values())
+        elif isinstance(item, FunctionType):
+            queue.extend(cell.cell_contents for cell in item.__closure__ or ())
+        elif isinstance(item, MethodType):
+            queue.append(item.__self__)
+        else:
+            queue.extend([*slots(item), *getattr(item, "__dict__", {}).values(), *getattr(item, "args", ())])
     return found
 
 
@@ -215,11 +224,13 @@ def test_cancel_does_not_wait_for_a_reply() -> None:
     source, target = connected()
     target.open(source.seal("prepare", b"", last=True))
     reply = target.seal("ready", b"", last=True)
-    waiting, release, results = Event(), Event(), []
+    waiting, release, results, asked = Event(), Event(), [], []
 
     def replies():
         waiting.set()
         release.wait(5)
+        yield reply
+        asked.append("another reply")
         yield reply
 
     def read() -> None:
@@ -234,4 +245,18 @@ def test_cancel_does_not_wait_for_a_reply() -> None:
     source.close()
     release.set()
     reader.join(5)
-    assert [type(result) for result in results] == [MoveChannelBroken]
+    assert [type(result) for result in results] == [MoveChannelBroken] and asked == []
+
+
+def test_replies_that_fail_drop_the_key(fixed_key) -> None:
+    source, _target = talking()
+    parts = [source._sending, source._receiving]
+
+    def replies():
+        yield b"noise"
+        raise ConnectionError("the network is gone")
+
+    with pytest.raises(ConnectionError, match="the network is gone"):
+        source.open_reply(replies())
+    assert held_keys(source, *parts) == []
+    assert_closed(source)

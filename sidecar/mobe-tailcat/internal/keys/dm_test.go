@@ -18,6 +18,7 @@ import (
 
 const bodyVector = "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUGBgYGBgYGBgYGBgbEWKSDDasWHqK6nYkiCjJzSmy1UdG4T0tR63foBxhdCsVV713ASQyhOmFhA3S8PiplmJZBUIAZKC9YjRYg9Wj5eRotU8ut1F4CdYMPJb3NJ5JsSfsrEs7TA8Ykqg7vX1yafA8RWZerp0G06hbnpjjia6kqgI5MdcOF"
 const receiptVector = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcICAgICAgICAgICAi7OqajpApe8idzkGdARrdsbtzRezuJwp5MN1YDDqoqxPRUNBxLFTxmE6ZxGO7ZWcsaxs1pxy9Y2DuR77CK3WL9CMTgOFP-C7cuLa3wYNhzRffFiHVNfrJORO1boQykFPwbK66lGSSLzciQTyHVxn5dZCmY4Oa2"
+const deviceMoveVector = "CgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoLCwsLCwsLCwsLCwsNSKQkzojl8xJfjY4QEz75t1M-6xPPvqIoEoNg8fsW403KsoD0zsbpXz-BNYDrs899kwiBjNW7sq_iL37pE8VJ_DV5RfAjA4-X-Q6mhmLlJObUHeOBLGoj5Nu5NWOu-UEEaDdjKr6k_VYsZHNRoaP9bmX5_QXroMHLPKhBlkOTAh8kcrPMY0FcWNoz71mvMF2-o8yUEAHwvQ5JY4x-e2fP_SHJKcoTqetmag"
 
 func dmKeys(n byte) Material {
 	node := func(b byte) key.NodePrivate { return key.NodePrivateFromRaw32(mem.B(bytes.Repeat([]byte{b}, 32))) }
@@ -331,9 +332,10 @@ func TestDMDeviceMoveRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := b.OpenDM("b", in, box)
-	if err != nil || got != want {
-		t.Fatal("key message changed", err)
+	for _, sealed := range []string{box, deviceMoveVector} {
+		if got, err := b.OpenDM("b", in, sealed); err != nil || got != want {
+			t.Fatal("key message changed", err)
+		}
 	}
 	reject := func(name string, self Material, device string, c DMContext) {
 		t.Helper()

@@ -63,3 +63,11 @@ def connected(operation: str = OPERATION, box: KeyBox | None = None):
     box = box or KeyBox()
     offer, source = device(LAPTOP, box).offer(operation, DESKTOP)
     return source, device(DESKTOP, box).accept(operation, offer)
+
+
+def talking():
+    """Both ends after the first request and its reply, when the source may send content."""
+    source, target = connected()
+    target.open(source.seal("prepare", b"", last=True))
+    source.open(target.seal("ready", b"", last=True))
+    return source, target

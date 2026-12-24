@@ -123,6 +123,15 @@ def test_an_opened_key_with_another_binding_is_refused(field) -> None:
         device(DESKTOP, box).accept(OPERATION, offer)
 
 
+def test_the_source_is_looked_up_only_in_the_organisation_of_the_offer() -> None:
+    box = KeyBox()
+    offer, _source = device(LAPTOP, box).offer(OPERATION, DESKTOP)
+    both = (roster("other"), roster())
+    assert device(DESKTOP, box, views=both).accept(OPERATION, offer).peer.space_id == "space"
+    with pytest.raises(MoveRefused):
+        device(DESKTOP, box, views=both[:1]).accept("operation-2", offer)
+
+
 def test_malformed_offers_are_refused() -> None:
     box = KeyBox()
     offer, _source = device(LAPTOP, box).offer(OPERATION, DESKTOP)
