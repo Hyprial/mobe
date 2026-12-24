@@ -88,14 +88,15 @@ def test_an_image_is_listed_even_when_its_diff_counts_as_empty(run, monkeypatch,
     assert content['changes'] == [review.checked_patch(PRODUCT)]
 
 
-def test_a_removed_image_has_no_size_and_needs_no_lookup(run):
+def test_a_removed_image_has_no_size_and_needs_no_lookup(run, capsys):
     _report, [(content, _prompt)], paths = run([PRODUCT, image(status='removed')])
     assert content['docs_images'] == [{'path': IMAGE, 'status': 'removed', 'size': None}]
     assert not any(path.startswith('git/trees') for path in paths)
+    assert f'Image not read: {IMAGE} (removed)' in capsys.readouterr().out
 
 
 @pytest.mark.parametrize('file', [
-    image('gui/logo.png'), image('src/mobe/docs/logo.png'), image('docsx/logo.png'),
+    image('gui/logo.png'), image('src/mobe/docs/logo.png'), image('docsx/logo.png'), image('Docs/logo.png'), image('DOCS/a/logo.PNG'),
     image('docs/a.pdf'), image('docs/a.md'), image('docs/a.svg'), image('docs/png'),
     image('gui/logo.png', patch=''), image('docs/a.pdf', patch=''), image('gui/logo.png', status='modified', patch=''),
     image(additions=1), image(status='renamed', previous_filename='gui/logo.png'),
