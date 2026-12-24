@@ -38,36 +38,66 @@ def test_legacy_unmarked_previous_scripts_python_exe_is_pruned(tmp_path: Path) -
     python_exe.parent.mkdir(parents=True)
     python_exe.write_bytes(b"MZ-stub")
 
-    updates.staging.prune_staging(tools)
-
+    assert updates.staging.prune_staging(tools) == 0
     assert not leftover.exists()
 
 
-def test_legacy_unmarked_busy_file_survives_then_prunes_after_release(
+def test_legacy_unmarked_partial_delete_remains_recognizable_across_retries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tools = tmp_path / "tools"
-    leftover = tools / ".mobe-upgrade-legacy02"
-    python_exe = leftover / "previous" / "Scripts" / "python.exe"
-    python_exe.parent.mkdir(parents=True)
-    python_exe.write_bytes(b"MZ-busy")
+    leftover_exe = tools / ".mobe-upgrade-partial-exe"
+    (leftover_exe / "previous" / "Scripts").mkdir(parents=True)
+    (leftover_exe / "previous" / "Lib" / "site-packages" / "mobe").mkdir(parents=True)
+    busy_exe = leftover_exe / "previous" / "Scripts" / "python.exe"
+    busy_exe.write_bytes(b"MZ-busy")
+    (leftover_exe / "previous" / "Scripts" / "mobe.exe").write_bytes(b"MZ-free")
+    (leftover_exe / "previous" / "Lib" / "site-packages" / "mobe" / "__init__.py").write_text("", encoding="utf-8")
+    (leftover_exe / "previous" / "pyvenv.cfg").write_text("home = x\n", encoding="utf-8")
+
+    leftover_pyd = tools / ".mobe-upgrade-partial-pyd"
+    (leftover_pyd / "previous" / "Scripts").mkdir(parents=True)
+    (leftover_pyd / "previous" / "Lib" / "site-packages" / "mobe").mkdir(parents=True)
+    (leftover_pyd / "previous" / "Scripts" / "mobe.exe").write_bytes(b"MZ-free")
+    busy_pyd = leftover_pyd / "previous" / "Lib" / "site-packages" / "mobe" / "_core.pyd"
+    busy_pyd.write_bytes(b"MZ-pyd")
+
+    leftover_empty_prev = tools / ".mobe-upgrade-partial-rmdir"
+    empty_prev = leftover_empty_prev / "previous"
+    (empty_prev / "Scripts").mkdir(parents=True)
+    (empty_prev / "Scripts" / "mobe.exe").write_bytes(b"MZ-free")
 
     locked = True
     real_unlink = os.unlink
+    real_rmdir = os.rmdir
 
     def guarded_unlink(path: os.PathLike[str] | str, *args: object, **kwargs: object) -> None:
-        if locked and Path(path) == python_exe:
+        if locked and Path(path) in {busy_exe, busy_pyd}:
             raise PermissionError("file in use by old process")
         real_unlink(path, *args, **kwargs)
 
-    monkeypatch.setattr(os, "unlink", guarded_unlink)
+    def guarded_rmdir(path: os.PathLike[str] | str, *args: object, **kwargs: object) -> None:
+        if locked and Path(path) == empty_prev:
+            raise PermissionError("directory handle busy")
+        real_rmdir(path, *args, **kwargs)
 
-    updates.staging.prune_staging(tools)
-    assert python_exe.is_file()
+    monkeypatch.setattr(os, "unlink", guarded_unlink)
+    monkeypatch.setattr(os, "rmdir", guarded_rmdir)
+
+    assert updates.staging.prune_staging(tools) == 3
+    assert busy_exe.is_file()
+    assert not (leftover_exe / "previous" / "Lib").exists()
+    assert not (leftover_exe / "previous" / "pyvenv.cfg").exists()
+    assert busy_pyd.is_file()
+    assert not (leftover_pyd / "previous" / "Scripts").exists()
+    assert empty_prev.is_dir()
+    assert list(empty_prev.iterdir()) == []
 
     locked = False
-    updates.staging.prune_staging(tools)
-    assert not leftover.exists()
+    assert updates.staging.prune_staging(tools) == 0
+    assert not leftover_exe.exists()
+    assert not leftover_pyd.exists()
+    assert not leftover_empty_prev.exists()
 
 
 def test_busy_owned_stage_keeps_markers_then_prunes_after_release(
@@ -141,7 +171,7 @@ def test_legacy_unmarked_unrecognized_and_protected_dirs_stay_untouched(tmp_path
     (installing / "previous" / "Scripts" / "python.exe").write_bytes(b"exe")
     (installing / ".mobe-stage-installing").touch()
 
-    updates.staging.prune_staging(tools)
+    assert updates.staging.prune_staging(tools) == 0
 
     assert empty_dir.is_dir()
     assert (random_top / "notes.txt").is_file()
@@ -151,9 +181,29 @@ def test_legacy_unmarked_unrecognized_and_protected_dirs_stay_untouched(tmp_path
     assert (installing / "previous" / "Scripts" / "python.exe").is_file()
 
 
-def test_cleanup_never_follows_symlinks_or_reparse_points(
+def test_cleanup_never_follows_reparse_points(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    reparse_dir = tools / ".mobe-upgrade-reparse"
+    reparse_leaf = reparse_dir / "previous" / "Scripts" / "junction"
+    reparse_leaf.mkdir(parents=True)
+    (reparse_leaf / "python.exe").write_bytes(b"exe")
+    reparse_ino = reparse_leaf.lstat().st_ino
+    real_is_reparse = updates.staging.path_is_reparse
+
+    monkeypatch.setattr(
+        updates.staging,
+        "path_is_reparse",
+        lambda info: info.st_ino == reparse_ino or real_is_reparse(info),
+    )
+
+    assert updates.staging.prune_staging(tools) == 0
+    assert (reparse_leaf / "python.exe").is_file()
+
+
+def test_cleanup_never_follows_symlinks(tmp_path: Path) -> None:
     tools = tmp_path / "tools"
     tools.mkdir()
     outside = tmp_path / "outside"
@@ -172,25 +222,10 @@ def test_cleanup_never_follows_symlinks_or_reparse_points(
     (link_inner / "previous" / "Scripts").mkdir(parents=True)
     (link_inner / "previous" / "Scripts" / "escape").symlink_to(outside, target_is_directory=True)
 
-    reparse_dir = tools / ".mobe-upgrade-reparse"
-    reparse_leaf = reparse_dir / "previous" / "Scripts" / "junction"
-    reparse_leaf.mkdir(parents=True)
-    (reparse_leaf / "python.exe").write_bytes(b"exe")
-    reparse_ino = reparse_leaf.lstat().st_ino
-    real_is_reparse = updates.staging.path_is_reparse
-
-    monkeypatch.setattr(
-        updates.staging,
-        "path_is_reparse",
-        lambda info: info.st_ino == reparse_ino or real_is_reparse(info),
-    )
-
-    updates.staging.prune_staging(tools)
-
+    assert updates.staging.prune_staging(tools) == 0
     assert secret.is_file()
     assert (link_prev / "previous").is_symlink()
     assert (link_inner / "previous" / "Scripts" / "escape").is_symlink()
-    assert (reparse_leaf / "python.exe").is_file()
 
     with updates.staging.staging_directory(tools) as owned_stage:
         (owned_stage / "escape").symlink_to(outside, target_is_directory=True)
@@ -209,7 +244,8 @@ def test_real_uv_tool_list_exits_zero_with_active_or_leftover_stage(
     env = _uv_env(root, tools)
 
     with staging.staging_directory(tools) as stage:
-        assert stage.parent != tools
+        assert stage.parent == root
+        assert len(stage.name) <= 18
         assert list(tools.iterdir()) == []
         listed = subprocess.run(["uv", "tool", "list"], env=env, text=True, capture_output=True, timeout=15)
         assert listed.returncode == 0
@@ -220,7 +256,7 @@ def test_real_uv_tool_list_exits_zero_with_active_or_leftover_stage(
         assert stage.is_dir()
 
     tools.mkdir(exist_ok=True)
-    monkeypatch.setattr(staging, "_can_use_sibling_container", lambda _root: False)
+    monkeypatch.setattr(staging, "_can_use_sibling_parent", lambda _root: False)
     with staging.staging_directory(tools) as fallback_stage:
         assert fallback_stage.parent == tools
         listed_fb = subprocess.run(["uv", "tool", "list"], env=env, text=True, capture_output=True, timeout=15)
@@ -239,5 +275,5 @@ def test_prune_current_installation_staging_uses_mobe_prefix(
     (leftover / "previous" / "Scripts" / "python.exe").write_bytes(b"exe")
 
     monkeypatch.setattr(sys, "prefix", str(prefix))
-    updates.staging.prune_current_installation_staging()
+    assert updates.staging.prune_current_installation_staging() == 0
     assert not leftover.exists()

@@ -428,8 +428,8 @@ def test_stalled_download_preserves_live_tool_and_retry_can_complete(tools, tmp_
         return io.BytesIO(wheel.read_bytes()) if recovers and attempts == 2 else StalledResponse()
 
     def download_in_stage(target, directory):
-        assert directory.parent == updates.staging._staging_container(tools)
-        assert directory.parent != tools and directory.name.startswith(".mobe-upgrade-")
+        assert directory.parent == tools.parent
+        assert directory.name.startswith(updates.staging._sibling_stage_prefix(tools))
         return download(target, directory, opener=opener)
 
     monkeypatch.setattr(updates, "download_wheel", download_in_stage)

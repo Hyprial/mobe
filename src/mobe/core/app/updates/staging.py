@@ -2,13 +2,15 @@
 # - Option (a), keeping a valid-named folder inside UV_TOOL_DIR, lets
 #   `uv tool list` exit 0 with a warning, but makes `uv tool upgrade --all`
 #   exit 1 and lets `uv tool uninstall --all` delete active/preserved stages.
-# - Option (b), placing stages in a scoped sibling container under
-#   `tool_dir.parent` on the same volume (`st_dev` checked for atomic rename /
-#   directory exchange), keeps UV_TOOL_DIR completely clean for every uv
-#   command. When `tool_dir.parent` is the same path, a different volume, a
-#   link, or unwritable (for example a custom UV_TOOL_DIR under a read-only
-#   parent), creation falls back to a PEP-508-valid name (`mobe-upgrade-*0`)
-#   inside `tool_dir` so `uv tool list` still exits 0.
+# - Option (b), placing stages directly in `tool_dir.parent` on the same
+#   volume (`st_dev` checked for atomic rename / directory exchange) with a
+#   short scoped prefix `.ms-<4hex>-<8rand>` (17 chars, 11 chars shorter than
+#   the old `tools/.mobe-upgrade-<8rand>` path so Windows stays under the
+#   260-char MAX_PATH limit even for long wheel license paths), keeps
+#   UV_TOOL_DIR completely clean for every uv command. When `tool_dir.parent`
+#   is the same path, a different volume, a link, or unwritable, creation
+#   falls back to a PEP-508-valid name (`mobe-stage-*0`) inside `tool_dir` so
+#   `uv tool list` still exits 0.
 # - Deletion removes payload entries first without following links/reparse
 #   points, and unlinks the lock and ownership markers last so a partial
 #   Windows cleanup (busy python.exe) stays recognizable on retry.
@@ -42,8 +44,8 @@ from mobe.kernel import (
 
 
 _STAGE_PREFIX = ".mobe-upgrade-"
-_FALLBACK_STAGE_PREFIX = "mobe-upgrade-"
-_CONTAINER_PREFIX = ".mobe-stage-"
+_SIBLING_PREFIX = ".ms-"
+_FALLBACK_STAGE_PREFIX = "mobe-stage-"
 _OWNER = ".mobe-stage-owned"
 _LOCK = ".mobe-stage.lock"
 _PRESERVE = ".preserve"
@@ -114,16 +116,16 @@ def _eligible(stage: Path) -> bool:
     )
 
 
-def _staging_container(root: Path) -> Path:
+def _sibling_stage_prefix(root: Path) -> str:
     try:
         normalized = os.path.normcase(str(root.resolve()))
     except OSError:
         normalized = os.path.normcase(str(root.absolute()))
-    tag = hashlib.sha256(os.fsencode(normalized)).hexdigest()[:8]
-    return root.parent / f"{_CONTAINER_PREFIX}{tag}"
+    tag = hashlib.sha256(os.fsencode(normalized)).hexdigest()[:4]
+    return f"{_SIBLING_PREFIX}{tag}-"
 
 
-def _can_use_sibling_container(root: Path) -> bool:
+def _can_use_sibling_parent(root: Path) -> bool:
     parent = root.parent
     if parent == root or is_directory_link(parent):
         return False
@@ -132,37 +134,16 @@ def _can_use_sibling_container(root: Path) -> bool:
         parent_stat = parent.stat()
     except OSError:
         return False
-    if root_stat.st_dev != parent_stat.st_dev:
-        return False
-    container = _staging_container(root)
-    try:
-        info = container.lstat()
-    except FileNotFoundError:
-        return True
-    except OSError:
-        return False
-    return stat.S_ISDIR(info.st_mode) and not _is_link_or_reparse(info)
+    return root_stat.st_dev == parent_stat.st_dev
 
 
 def _create_stage_dir(root: Path) -> Path:
-    if _can_use_sibling_container(root):
-        container = _staging_container(root)
+    if _can_use_sibling_parent(root):
         try:
-            container.mkdir(mode=0o700, exist_ok=True)
-            if _is_real_dir(container):
-                return Path(tempfile.mkdtemp(prefix=_STAGE_PREFIX, dir=container))
+            return Path(tempfile.mkdtemp(prefix=_sibling_stage_prefix(root), dir=root.parent))
         except OSError:
             pass
     return Path(tempfile.mkdtemp(prefix=_FALLBACK_STAGE_PREFIX, suffix="0", dir=root))
-
-
-def _try_remove_empty_container(container: Path) -> None:
-    if not container.name.startswith(_CONTAINER_PREFIX) or not _is_real_dir(container):
-        return
-    try:
-        os.rmdir(container)
-    except OSError:
-        pass
 
 
 def _remove_entry_no_follow(path: Path) -> bool:
@@ -261,7 +242,6 @@ def _remove_stage(stage: Path) -> bool:
         pass
     except OSError:
         return False
-    _try_remove_empty_container(stage.parent)
     return True
 
 
@@ -283,8 +263,6 @@ def _is_legacy_unmarked_leftover(stage: Path) -> bool:
         with os.scandir(previous) as iterator:
             prev_children = list(iterator)
     except OSError:
-        return False
-    if not prev_children:
         return False
     if any(entry.name.lower() not in _KNOWN_PREVIOUS_CHILDREN for entry in prev_children):
         return False
@@ -334,13 +312,11 @@ def prune_staging(root: Path) -> int:
     Returns the number of eligible stages that could not be fully removed yet.
     """
     remaining = 0
-    if root.parent != root:
-        container = _staging_container(root)
-        if _is_real_dir(container):
-            for stage in container.glob(f"{_STAGE_PREFIX}*"):
-                if not _prune_owned_stage(stage):
-                    remaining += 1
-            _try_remove_empty_container(container)
+    if root.parent != root and _is_real_dir(root.parent):
+        prefix = _sibling_stage_prefix(root)
+        for stage in root.parent.glob(f"{prefix}*"):
+            if not _prune_owned_stage(stage):
+                remaining += 1
     if not _is_real_dir(root):
         return remaining
     for stage in root.glob(f"{_FALLBACK_STAGE_PREFIX}*"):
@@ -470,7 +446,7 @@ def _original_still_live(live: Path, backup: Path, original: os.stat_result) -> 
         try:
             backup.lstat()
         except FileNotFoundError:
-            return os.stat(live).st_ino == original.st_ino and os.path.samestat(original, live.lstat())
+            return os.path.samestat(original, live.lstat())
     except OSError:
         pass
     return False
