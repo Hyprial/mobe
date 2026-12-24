@@ -114,6 +114,8 @@ from .inbox_watch import (
 from .model_projection import (
     adopted_directory, binding_directory, execution_directory, older_directory, takeover_pending, write_settings,
 )
+from .move import Fate, FileKind, HarnessHome, MoveError, MoveFile, MovePart, MovingCell, Owned, Problem
+from .move.files import entries, inner_folders, made_entry, read_entry, remove_entries, renamed, write_entries
 from .member_terminal import MemberTerminalKey, ObservedTerminal, TerminalEvidence
 from .observation import (
     AgentDirectoryNotice,
@@ -543,6 +545,8 @@ __all__ = [
     "execution_directory",
     "older_directory",
     "takeover_pending",
+    "Fate", "FileKind", "HarnessHome", "MoveError", "MoveFile", "MovePart", "MovingCell", "Owned", "Problem", "entries",
+    "inner_folders", "made_entry", "read_entry", "remove_entries", "renamed", "write_entries",
     "write_settings",
     "ModelProviderError",
     "ModelProviderPort",

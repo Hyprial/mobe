@@ -778,4 +778,6 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/harness/codex/home/conversations.py": ("resident", ("relocated from core/engine/transfer/archive/session_files.py: where Codex keeps its conversations (#2719)",)),
     "core/edge/adapters/harness/pi/home/__init__.py": ("resident", ("new-module: what mobe knows about the files Pi keeps (#2719)",)),
     "core/edge/adapters/harness/pi/home/conversations.py": ("resident", ("relocated from core/engine/transfer/archive/session_files.py: where Pi keeps its conversations (#2719)",)),
+    "core/runtime/ports/move/__init__.py": ("resident", ("new-module: port of the parts of moving a Cell (#2719)",)),
+    "core/runtime/ports/move/files.py": ("resident", ("new-module: read and write agent home files during a move (#2719)",)),
 }
