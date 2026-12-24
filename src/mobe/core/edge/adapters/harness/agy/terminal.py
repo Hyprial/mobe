@@ -40,9 +40,14 @@
 #   stored in this home that were not there before the launch. A candidate whose
 #   workspace is unknown or contradictory is ambiguous, because "none yet" would
 #   let a caller start over and lose it.
-# - The caller must start members of one home one after the other, each until its
-#   conversation is found. Whether sub-agent conversations can be told apart is a
-#   step 0 question; until then more than one candidate stays ambiguous.
+# - One home holds at most one member. With two, a conversation one member opens
+#   later (/new) could be taken for the other's first one. Whether sub-agent
+#   conversations can be told apart is a step 0 question; until then more than one
+#   candidate stays ambiguous.
+# - A folder that cannot be read, or that loops, is never taken as "another
+#   folder": the launch is refused, and discovery answers ambiguous.
+# - agy or the user may save mcp_config.json as 0644, so that mode is read too and
+#   the file is written back as 0600. The sign-in token stays 0600 only.
 # - Resuming a conversation created by `agy acp` is UNKNOWN (design step 0), so
 #   only a conversation known to be terminal-made is resumed.
 # - agy reports "not signed in" for a moment while starting; that is left to the
@@ -53,6 +58,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -124,6 +130,8 @@ def _same_directory(first: Path, second: Path) -> bool:
         return os.path.samefile(first, second)
     except (FileNotFoundError, NotADirectoryError):
         return False
+    except OSError as error:
+        raise ValueError(f"agy cannot compare a folder, so it refuses: {error}") from error
 
 
 def _require_private(what: str, check: Callable[[Path], object], path: Path) -> None:
@@ -133,6 +141,8 @@ def _require_private(what: str, check: Callable[[Path], object], path: Path) -> 
         return
     except PrivateAccessUnsupported as error:
         raise ValueError(f"agy {what} is not private: {error}") from error
+    except OSError as error:
+        raise ValueError(f"agy {what} cannot be checked: {error}") from error
 
 
 def _refuse_user_folders(*folders: Path) -> None:
@@ -219,22 +229,28 @@ def _resume_arguments(
 
 
 def _tool_server(mcp_server: Mapping[str, object]) -> dict[str, object]:
-    command, args, env = mcp_server.get("command"), mcp_server.get("args"), mcp_server.get("env")
+    command = mcp_server.get("command")
+    args, env = mcp_server.get("args", []), mcp_server.get("env", {})
     if (
         set(mcp_server) - _MCP_SERVER_KEYS
         or mcp_server.get("type", "stdio") != "stdio"
         or not isinstance(command, str) or not command
-        or not (args is None or isinstance(args, (list, tuple)) and all(isinstance(item, str) for item in args))
-        or not (env is None or isinstance(env, Mapping)
-                and all(isinstance(item, str) for pair in env.items() for item in pair))
+        or not (isinstance(args, (list, tuple)) and all(isinstance(item, str) for item in args))
+        or not (isinstance(env, Mapping) and all(isinstance(item, str) for pair in env.items() for item in pair))
     ):
         raise ValueError("agy MCP config needs a stdio server with a command, text args and text env")
-    return {key: mcp_server[key] for key in ("command", "args", "env") if key in mcp_server}
+    server: dict[str, object] = {"command": command}
+    if "args" in mcp_server:
+        server["args"] = list(args)
+    if "env" in mcp_server:
+        server["env"] = dict(env)
+    return server
 
 
 def _tool_config(path: Path, server: dict[str, object]) -> bytes:
     try:
-        document = json.loads(read_private_file(path)[0])
+        mode = 0o644 if stat.S_IMODE(path.lstat().st_mode) == 0o644 else 0o600
+        document = json.loads(read_private_file(path, mode=mode)[0])
     except FileNotFoundError:
         document = {}
     except PrivateAccessUnsupported as error:
@@ -248,35 +264,68 @@ def _tool_config(path: Path, server: dict[str, object]) -> bytes:
     return json.dumps(document).encode()
 
 
+def _folder_stat(path: Path) -> os.stat_result | None:
+    """None when the folder does not exist; an OSError when nobody can tell."""
+    try:
+        return os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
 def list_agy_conversations(home: Path) -> frozenset[str]:
     """Ids of the conversations stored under this agent's own agy directory."""
     home = _absolute(home)
     store = home / _GEMINI_DIRNAME / AGY_CLI_STATE_DIRNAME / "conversations"
-    if not store.is_dir() or store.resolve() != home.resolve() / store.relative_to(home):
-        return frozenset()
     found = set()
-    for entry in store.iterdir():
-        ref = _conversation_id(entry.name.partition(".")[0])
-        if ref is not None and not entry.is_symlink():
-            found.add(ref)
+    try:
+        metadata = _folder_stat(store)
+        if (
+            metadata is None or not stat.S_ISDIR(metadata.st_mode)
+            or store.resolve() != home.resolve() / store.relative_to(home)
+        ):
+            return frozenset()
+        for entry in store.iterdir():
+            ref = _conversation_id(entry.name.partition(".")[0])
+            if ref is not None and not entry.is_symlink():
+                found.add(ref)
+    except (OSError, RuntimeError) as error:
+        raise ValueError(f"agy conversation store cannot be read: {error}") from error
     return frozenset(found)
 
 
-def _same_folder(first: Path, second: Path) -> bool:
-    return _same_directory(first, second) or first.resolve() == second.resolve()
+def _same_folder(first: Path, second: Path) -> bool | None:
+    """Whether two folders are one after links are followed; None when unknown."""
+    if not first.is_absolute() or not second.is_absolute():
+        return None
+    try:
+        one, other = _folder_stat(first), _folder_stat(second)
+        if one is not None and other is not None:
+            return os.path.samestat(one, other)
+        return first.resolve() == second.resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
 
 
 def find_agy_conversation(
     conversations: Iterable[AgyConversation], *, home: Path, before: frozenset[str], workspace: Path,
 ) -> AgyDiscovery:
     """Pick the one conversation opened since the launch in this workspace, or none."""
+    workspace = _absolute(workspace)
     records = tuple(conversations)
-    matches, unknown = [], False
-    for ref in sorted(list_agy_conversations(home) - {item.lower() for item in before}):
+    try:
+        new = sorted(list_agy_conversations(home) - {item.lower() for item in before})
+    except ValueError:
+        return AgyDiscovery("ambiguous")
+    matches, unknown = [], _same_folder(workspace, workspace) is None
+    for ref in new:
         folders = [item.workspace for item in records if item.session_ref.lower() == ref]
-        if not folders or None in folders or not all(_same_folder(folders[0], item) for item in folders[1:]):
+        if not folders or None in folders or not all(_same_folder(folders[0], item) for item in folders):
             unknown = True
-        elif _same_folder(folders[0], workspace):
+            continue
+        same = _same_folder(folders[0], workspace)
+        if same is None:
+            unknown = True
+        elif same:
             matches.append(ref)
     if not matches and not unknown:
         return AgyDiscovery("none")
@@ -310,7 +359,11 @@ def prepare_agy_terminal(
     options = _options(spec)
     server = _tool_server(mcp_server)
     executable, cwd, home, native_root = map(_absolute, (executable, cwd, home, native_root))
-    if not home.is_dir():
+    try:
+        present = home.is_dir()
+    except OSError as error:
+        raise ValueError(f"agy member home cannot be checked: {error}") from error
+    if not present:
         raise ValueError("agy member home must already exist")
     _refuse_user_folders(home, native_root)
     _require_private("member home", secure_private_directory, home)
@@ -321,6 +374,7 @@ def prepare_agy_terminal(
     _make_private("tool config folder", config.parent)
     _make_private("token folder", gemini / AGY_CLI_STATE_DIRNAME)
     _check_sign_in(home, native_root)
+    conversations_before = list_agy_conversations(home)
     write_private_file_atomic(config, _tool_config(config, server))
     _check_sign_in(home, native_root)
     sync_agy_oauth_token(native_root=native_root, session_root=gemini)
@@ -329,5 +383,5 @@ def prepare_agy_terminal(
         "MOBE_MANAGED_WORKER": "1", "MOBE_WORKER_ACTOR": actor,
     }
     return PreparedAgyTerminal(
-        agent_id, (str(executable), *options, *resume), cwd, environment, list_agy_conversations(home),
+        agent_id, (str(executable), *options, *resume), cwd, environment, conversations_before,
     )

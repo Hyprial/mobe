@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 
@@ -24,6 +25,24 @@ OTHER = "9d1c2b3a-0000-4000-8000-000000000001"
 THIRD = "9d1c2b3a-0000-4000-8000-000000000002"
 TOKEN = "antigravity-oauth-token"
 _POSIX_ONLY = pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
+_NEEDS_DENIAL = pytest.mark.skipif(
+    os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0, reason="needs a mode that denies this account"
+)
+
+
+@pytest.fixture
+def denied(tmp_path: Path):
+    folder = tmp_path / "denied"
+    (folder / "inside").mkdir(parents=True)
+    folder.chmod(0)
+    yield folder / "inside"
+    folder.chmod(0o700)
+
+
+def _loop(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.symlink_to(path)
+    return path
 
 
 def _private_file(path: Path, data: bytes) -> Path:
@@ -401,9 +420,9 @@ def test_the_user_folders_are_never_the_sign_in_source(tmp_path: Path, _user_hom
     assert not (tmp_path / "home" / ".gemini").exists()
 
 
-def _spoil(token: Path, spoiled: str, elsewhere: Path) -> None:
+def _spoil(token: Path, spoiled: str, elsewhere: Path, wide: int = 0o644) -> None:
     if spoiled == "wide":
-        token.chmod(0o644)
+        token.chmod(wide)
     elif spoiled == "hardlink":
         os.link(token, elsewhere)
     else:
@@ -485,7 +504,7 @@ def test_the_tool_file_is_written_before_the_token(tmp_path: Path, monkeypatch: 
 def test_a_tool_file_that_is_not_private_is_not_read(tmp_path: Path, spoiled: str) -> None:
     _inputs(tmp_path)
     config = _private_file(_config(tmp_path), b"{}")
-    _spoil(config, spoiled, tmp_path / "elsewhere")
+    _spoil(config, spoiled, tmp_path / "elsewhere", wide=0o666)
     _private_file(tmp_path / "native" / TOKEN, b"synthetic-token")
 
     with pytest.raises(ValueError, match="not private"):
@@ -505,11 +524,96 @@ def test_a_tool_file_that_is_not_private_is_not_read(tmp_path: Path, spoiled: st
         {"command": "python", "args": [1]},
         {"command": "python", "env": []},
         {"command": "python", "env": {"A": 1}},
+        {"command": "python", "args": None},
+        {"command": "python", "env": None},
     ],
 )
 def test_a_tool_server_of_an_unknown_shape_is_refused(tmp_path: Path, server: dict[str, object]) -> None:
     with pytest.raises(ValueError, match="MCP config"):
         _prepare(tmp_path, mcp_server=server)
+
+    assert not (tmp_path / "home" / ".gemini").exists()
+
+
+@_POSIX_ONLY
+def test_a_tool_file_saved_as_0644_is_read_and_written_back_private(tmp_path: Path) -> None:
+    _inputs(tmp_path)
+    config = _private_file(_config(tmp_path), json.dumps({"mcpServers": {"mine": {"command": "x"}}}).encode())
+    config.chmod(0o644)
+
+    _prepare(tmp_path)
+
+    assert json.loads(config.read_text())["mcpServers"]["mine"] == {"command": "x"}
+    assert config.stat().st_mode & 0o777 == 0o600
+
+
+def test_the_tool_server_is_written_as_plain_lists_and_dicts(tmp_path: Path) -> None:
+    server = {"command": "python", "args": ("-m", "entry"), "env": MappingProxyType({"MOBE_HOME": "x"})}
+
+    _prepare(tmp_path, mcp_server=server)
+
+    assert json.loads(_config(tmp_path).read_text())["mcpServers"]["mobe"] == {
+        "command": "python", "args": ["-m", "entry"], "env": {"MOBE_HOME": "x"},
+    }
+
+
+def test_discovery_needs_an_absolute_workspace(tmp_path: Path) -> None:
+    home = _store(tmp_path / "home", CONVERSATION)
+
+    with pytest.raises(ValueError, match="absolute"):
+        find_agy_conversation([], home=home, before=frozenset(), workspace=Path("work"))
+
+
+@pytest.mark.parametrize("looping", ["workspace", "conversation", "both", "nothing new"])
+def test_a_looping_folder_makes_discovery_ambiguous(tmp_path: Path, looping: str) -> None:
+    loop = _loop(tmp_path / "loop")
+    refs = () if looping == "nothing new" else (CONVERSATION,)
+    home = _store(tmp_path / "home", *refs)
+    workspace = tmp_path / "work" if looping == "conversation" else loop
+    folder = tmp_path / "work" if looping == "workspace" else loop
+    conversations = [AgyConversation(ref, folder) for ref in refs]
+
+    result = find_agy_conversation(conversations, home=home, before=frozenset(), workspace=workspace)
+
+    assert result.status == "ambiguous"
+
+
+@_NEEDS_DENIAL
+def test_an_unreadable_folder_makes_discovery_ambiguous(tmp_path: Path, denied: Path) -> None:
+    home = _store(tmp_path / "home", CONVERSATION, THIRD)
+    conversations = [AgyConversation(CONVERSATION, tmp_path / "work"), AgyConversation(THIRD, denied)]
+
+    result = find_agy_conversation(conversations, home=home, before=frozenset(), workspace=tmp_path / "work")
+
+    assert result.status == "ambiguous"
+
+
+def test_a_conversation_store_that_cannot_be_read_is_not_an_empty_one(tmp_path: Path) -> None:
+    _inputs(tmp_path)
+    _loop(tmp_path / "home" / ".gemini" / "antigravity-cli" / "conversations")
+
+    result = find_agy_conversation([], home=tmp_path / "home", before=frozenset(), workspace=tmp_path / "work")
+    with pytest.raises(ValueError, match="conversation store"):
+        _prepare(tmp_path)
+
+    assert result.status == "ambiguous"
+    assert not _config(tmp_path).exists()
+
+
+def test_a_user_folder_that_loops_refuses_the_launch(tmp_path: Path, _user_home: Path) -> None:
+    _loop(_user_home / ".gemini")
+
+    with pytest.raises(ValueError, match="cannot"):
+        _prepare(tmp_path)
+
+    assert not (tmp_path / "home" / ".gemini").exists()
+
+
+@_NEEDS_DENIAL
+@pytest.mark.parametrize("option", ["home", "native_root"])
+def test_an_unreadable_folder_refuses_the_launch(tmp_path: Path, denied: Path, option: str) -> None:
+    with pytest.raises(ValueError, match="cannot"):
+        _prepare(tmp_path, **{option: denied})
 
     assert not (tmp_path / "home" / ".gemini").exists()
 
