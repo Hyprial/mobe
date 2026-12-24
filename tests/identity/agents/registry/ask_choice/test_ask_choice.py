@@ -40,7 +40,10 @@ def test_the_choice_belongs_to_one_member_and_survives_a_restart(store, tmp_path
     assert choices.asks("alpha", "editor") is True
 
 
-@pytest.mark.parametrize("origin", ["worker", "member-relay", "remote", "mobile", "daemon", None, ""])
+@pytest.mark.parametrize("origin", [
+    pytest.param("worker", id="agent-tools"), pytest.param("member-relay", id="member-relay"),
+    pytest.param("daemon", id="daemon"), pytest.param(None, id="phone-or-in-process"), "unknown",
+])
 @pytest.mark.parametrize("ask", [True, False])
 def test_only_the_local_socket_may_change_it(store, origin, ask):
     _, choices, lines = store

@@ -223,19 +223,33 @@ def test_an_unreadable_config_is_left_alone(tmp_path, member, content):
     assert not list((tmp_path / "state").iterdir())
 
 
+@pytest.mark.parametrize("content", ["[]", '{"projects":[]}', "not json"])
+def test_an_unreadable_config_does_not_stop_a_member_that_asks(tmp_path, own, content):
+    path = own["config_dir"] / ".claude.json"
+    path.write_text(content)
+    launch = prepare(tmp_path, permissions="ask", **own)
+    assert launch.argv == expected_argv(launch, tmp_path)
+    assert launch.trust_question_expected is None
+    assert [item.name for item in own["config_dir"].iterdir()] == [".claude.json"]
+    assert path.read_text() == content
+
+
 def test_an_unknown_policy_is_refused(tmp_path, member):
     with pytest.raises(ValueError, match="unknown"):
         prepare(tmp_path, permissions="bypassPermissions", **member)
 
 
 def test_no_caller_passes_a_permission_policy_yet():
+    inputs = ("permissions", "mobe_workspace", "trusted_workspace", "approve_mobe_tools")
+    wrapper = SOURCE / "core/edge/adapters/harness/codex/interface/__init__.py"
     calls = []
     for path in SOURCE.rglob("*.py"):
         text = path.read_text(encoding="utf-8")
-        if not any(name in text for name in BUILDERS):
+        if not any(name in text for name in (*BUILDERS, "build_codex_launch_inputs")):
             continue
         for node in ast.walk(ast.parse(text)):
-            if isinstance(node, ast.Call) and getattr(node.func, "id", None) in BUILDERS:
-                calls.append(node.func.id)
-                assert "permissions" not in ast.unparse(node), path
-    assert set(calls) == BUILDERS
+            name = getattr(node.func, "id", None) if isinstance(node, ast.Call) else None
+            if name in BUILDERS or name == "build_codex_launch_inputs" and path != wrapper:
+                calls.append(name)
+                assert not [item for item in inputs if item in ast.unparse(node)], path
+    assert BUILDERS <= set(calls)

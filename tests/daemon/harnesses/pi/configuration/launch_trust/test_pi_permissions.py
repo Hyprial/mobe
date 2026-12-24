@@ -26,6 +26,10 @@ def test_a_typed_approval_trusts_the_folder_as_today(launch_inputs):
     assert payload["cwd"] == str(kwargs["cwd"].resolve())
 
 
+def without_approval(spec):
+    return replace(spec, args=tuple(arg for arg in spec.args if arg != "--approve"))
+
+
 @pytest.fixture
 def workspace(launch_inputs, monkeypatch):
     monkeypatch.setattr(Path, "home", staticmethod(lambda: launch_inputs[1]["cwd"].parent / "someone"))
@@ -36,7 +40,7 @@ def workspace(launch_inputs, monkeypatch):
 def test_a_policy_gives_the_same_launch_as_a_typed_approval(workspace, permissions):
     spec, kwargs = workspace
     typed = prepare_pi_terminal(spec, **kwargs)
-    untyped = replace(spec, args=tuple(arg for arg in spec.args if arg != "--approve"))
+    untyped = without_approval(spec)
     launch = prepare_pi_terminal(untyped, permissions=permissions, mobe_workspace=True, **kwargs)
     assert (launch.argv, launch.environment) == (typed.argv, typed.environment)
     assert "--approve" not in untyped.args
@@ -44,7 +48,7 @@ def test_a_policy_gives_the_same_launch_as_a_typed_approval(workspace, permissio
 
 def test_a_policy_never_trusts_more_than_the_workspace(workspace, monkeypatch):
     spec, kwargs = workspace
-    spec = replace(spec, args=())
+    spec = without_approval(spec)
     inner = kwargs["cwd"] / "inner"
     inner.mkdir()
     with pytest.raises(ValueError, match="limited to the member's workspace"):
@@ -63,7 +67,7 @@ def test_a_narrowing_policy_is_refused(workspace):
 def test_asking_in_a_folder_the_user_named_is_refused_as_today(workspace):
     spec, kwargs = workspace
     with pytest.raises(ValueError, match="requires explicit --approve trust"):
-        prepare_pi_terminal(replace(spec, args=()), permissions="ask", **kwargs)
+        prepare_pi_terminal(without_approval(spec), permissions="ask", **kwargs)
     typed = prepare_pi_terminal(spec, permissions="ask", **kwargs)
     assert typed.argv == prepare_pi_terminal(spec, **kwargs).argv
 
@@ -71,7 +75,7 @@ def test_asking_in_a_folder_the_user_named_is_refused_as_today(workspace):
 @pytest.mark.parametrize("name", [".pi/settings.json", ".pi/extensions", ".agents/skills"])
 def test_a_workspace_that_gains_project_files_loses_trust_at_the_next_launch(workspace, name):
     spec, kwargs = workspace
-    spec = replace(spec, args=())
+    spec = without_approval(spec)
     (kwargs["cwd"] / ".pi").mkdir()
     assert prepare_pi_terminal(spec, permissions="ask", mobe_workspace=True, **kwargs)
     (kwargs["cwd"] / name).mkdir(parents=True)

@@ -22,6 +22,8 @@ Decision record (hc-only step 2, #2463, 2026-12-24):
 - Only the workspace itself is written.  Claude looks trust up by the Git root
   (for a worktree, the main checkout), so its question may still appear there;
   ``trust_question_expected`` says so.
+- A config file that cannot be read stops a no-ask launch.  Under ``ask`` the
+  launch goes on as today, nothing is written and the answer is None.
 - Trust also covers folders below the workspace, so a folder that contains the
   user's home or the agent's home is refused.
 """
@@ -153,14 +155,20 @@ def _trust_root(workspace: Path) -> Path:
     return root
 
 
-def _settle_trust(config: Path, workspace: Path, *, ahead: bool) -> bool:
-    """Give or take back mobe's own trust; return whether Claude is expected to ask."""
+def _settle_trust(config: Path, workspace: Path, *, ahead: bool, required: bool) -> bool | None:
+    """Give or take back mobe's own trust; return whether Claude is expected to ask, None if unknown."""
 
     path, notes_path, key = config / ".claude.json", config / _TRUST_NOTES, workspace.as_posix()
-    state, notes = _json_object(path), _json_object(notes_path)
-    projects = state.setdefault("projects", {})
-    if not isinstance(projects, dict) or not all(isinstance(item, dict) for item in projects.values()):
-        raise ValueError("Claude config file has an unexpected shape")
+    try:
+        state = _json_object(path)
+        projects = state.setdefault("projects", {})
+        if not isinstance(projects, dict) or not all(isinstance(item, dict) for item in projects.values()):
+            raise ValueError("Claude config file has an unexpected shape")
+    except ValueError:
+        if required:
+            raise
+        return None
+    notes = _json_object(notes_path)
 
     def save(target: Path, value: dict) -> None:
         write_private_file_atomic(target, json.dumps(value, ensure_ascii=False, indent=2).encode())
@@ -295,7 +303,7 @@ def prepare_claude_terminal(
         }
         question = None
         if trust is not None:
-            question = _settle_trust(trust[0], cwd.resolve(strict=True), ahead=trust[1])
+            question = _settle_trust(trust[0], cwd.resolve(strict=True), ahead=trust[1], required=permissions != "ask")
         return PreparedClaudeTerminal(
             agent_id, member, session_ref, config_digest, argv, cwd, environment, directory,
             project_settings_read="--setting-sources" not in options, trust_question_expected=question,
