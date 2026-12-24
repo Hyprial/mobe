@@ -204,7 +204,9 @@ func (h rosterHost) Org(id string) (rosterexchange.Org, bool) {
 		return rosterexchange.Member{Owner: s.Owner, Device: s.DeviceID, MasterPublic: s.MasterPublic, ServerPublic: s.ServerPublic, Address: s.Address}
 	}
 	out := rosterexchange.Org{ID: id, Port: tn.Authority.ControlPort, Self: member(m.self),
-		Master: m.proofKeys.master, Server: m.proofKeys.server, Keys: map[string]string{}}
+		Master: m.proofKeys.master, Server: m.proofKeys.server, Keys: map[string]string{},
+		Manager: member(Sender{tn.Authority.Owner, tn.Authority.DeviceID, tn.Authority.MasterPublic, tn.Authority.ServerPublic, tn.Authority.Address}),
+		Sole:    len(tn.pins()) == 1}
 	for _, row := range tn.Members {
 		if row.State == "active" && row.DeviceID != m.self.DeviceID {
 			out.Members = append(out.Members, member(Sender{row.Owner, row.DeviceID, row.MasterPublic, row.ServerPublic, row.Address}))
@@ -650,7 +652,7 @@ func ValidateResult(op string, data []byte) error {
 	case dmRosterOp:
 		_, err := decodeDMRoster(data)
 		return err
-	case rosterexchange.PutOp, rosterexchange.GetOp:
+	case "signed-roster-put", "signed-roster-get":
 		if !rosterexchange.ValidResult(op, data) {
 			return fail("BAD_REQUEST")
 		}
@@ -726,7 +728,7 @@ func ValidateResult(op string, data []byte) error {
 }
 func IsOp(op string) bool {
 	switch op {
-	case "replica-offer", "replica-allow", "authority-set", "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", "invite-withdraw", "invite-decisions", projectOp, invalidateOp, previewOp, confirmOp, dmRosterOp, signingKeySetOp, memberSigningKeyOp, rosterexchange.PutOp, rosterexchange.GetOp:
+	case "replica-offer", "replica-allow", "authority-set", "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", "invite-withdraw", "invite-decisions", projectOp, invalidateOp, previewOp, confirmOp, dmRosterOp, signingKeySetOp, memberSigningKeyOp, "signed-roster-put", "signed-roster-get":
 		return true
 	}
 	return false
@@ -826,9 +828,9 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 		p = &signingkeys.Key{}
 	case memberSigningKeyOp:
 		p = &SigningKeyParams{}
-	case rosterexchange.PutOp:
+	case "signed-roster-put":
 		p = &rosterexchange.PutParams{}
-	case rosterexchange.GetOp:
+	case "signed-roster-get":
 		p = &rosterexchange.GetParams{}
 	}
 	if err := decodeFields(r.Params, p, exact); err != nil {

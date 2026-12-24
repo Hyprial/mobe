@@ -12,7 +12,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rosterexchange"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/privatefs"
 	"tailscale.com/types/key"
 )
@@ -69,7 +68,7 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		return m.dmRoster(ctx, r)
 	case signingKeySetOp:
 		return m.setSigningKey(r)
-	case rosterexchange.PutOp, rosterexchange.GetOp:
+	case "signed-roster-put", "signed-roster-get":
 		return m.signedRoster(r)
 	case "invite-create":
 		var p CreateParams
@@ -129,6 +128,9 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 	}
 	if r.Op == "membership-init" || r.Op == "authority-repin" || r.Op == "tailnet-forget" || (tn != nil && isAuthority(tn.Authority, m.self)) {
 		data, err := m.localLocked(r, m.self, "", false)
+		if err == nil && r.Op == "authority-repin" && m.roster.Repinned(id) != nil {
+			data, err = nil, fail("MEMBERSHIP_STORE_INVALID")
+		}
 		hook := m.changed
 		rev := uint64(0)
 		if t := m.store.Tailnets[id]; t != nil {

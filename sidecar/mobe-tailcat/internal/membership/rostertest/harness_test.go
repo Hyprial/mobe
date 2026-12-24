@@ -5,8 +5,10 @@
 // admitted was recognized by its proof. An old device answers like the version before
 // this exchange. A device in taps is replaced by a function of the test. talk speaks to
 // a real store as a hostile or broken peer would; peer is the key that the transport
-// would have authenticated. answerNaming computes an answer
-// for a connection key that the test chooses.
+// would have authenticated. The first device is the managing device. put is what the
+// daemon of a device does; give puts rows into the list of a member, by writing its file
+// before it has a signing key and over a control connection later. answerNaming computes
+// an answer for a connection key that the test chooses.
 package rostertest
 
 import (
@@ -20,8 +22,10 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -228,6 +232,7 @@ func (n *mesh) open(d *device) {
 		n.t.Fatalf("open %s: %v", d.id, err)
 	}
 	m.SetRedemptionKeys(d.master, d.server)
+	m.SetHooks(func(string, uint64, string) {}, func() bool { return true })
 	m.SetDisconnect(func(public []string) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
@@ -291,15 +296,45 @@ func (n *mesh) network(devices ...*device) {
 
 func (n *mesh) put(d *device, rows ...row) rosterexchange.PutResult {
 	n.t.Helper()
-	if rows == nil {
-		rows = []row{}
+	p := rosterexchange.PutParams{TailnetID: org, Rows: append([]row{}, rows...)}
+	if d.id == n.order[0] {
+		p.Signer = owner.public()
 	}
 	var out rosterexchange.PutResult
-	data := n.must(d, rosterexchange.PutOp, rosterexchange.PutParams{TailnetID: org, Trusted: []string{owner.public()}, Rows: rows})
+	data := n.must(d, "signed-roster-put", p)
 	if err := json.Unmarshal(data, &out); err != nil {
 		n.t.Fatal(err)
 	}
 	return out
+}
+
+func (n *mesh) give(d *device, rows ...row) {
+	n.t.Helper()
+	manager := n.devices[n.order[0]]
+	if d == manager {
+		n.put(d, rows...)
+		return
+	}
+	if n.list(d).Signer != nil {
+		c, line := n.prove(manager, d, nil)
+		if !strings.Contains(line, "roster-digest") {
+			n.t.Fatalf("give %s: %s", d.id, line)
+		}
+		c.send("roster-push", map[string]any{"rows": rows, "addresses": map[string]string{}, "next": "", "changes": []row{}})
+		if got := c.read(); got.Event != "roster-accepted" {
+			n.t.Fatalf("give %s: %+v", d.id, got)
+		}
+		c.conn.Close()
+		return
+	}
+	data, _ := json.Marshal(map[string]any{"schemaVersion": 1, "tailnets": map[string]any{org: map[string]any{
+		"signer": owner.public(), "older": []string{}, "changes": []row{}, "offered": nil, "rows": append([]row{}, rows...), "proven": []row{}}}})
+	d.stop()
+	if err := os.WriteFile(d.path+".signed-roster", data, 0600); err != nil {
+		n.t.Fatal(err)
+	}
+	n.open(d)
+	n.must(d, "roster-fetch", membership.FetchParams{TailnetID: org})
 }
 
 func (n *mesh) list(d *device) rosterexchange.GetResult {
@@ -307,7 +342,7 @@ func (n *mesh) list(d *device) rosterexchange.GetResult {
 	var all rosterexchange.GetResult
 	for after := ""; ; after = all.Next {
 		var part rosterexchange.GetResult
-		if err := json.Unmarshal(n.must(d, rosterexchange.GetOp, rosterexchange.GetParams{TailnetID: org, After: after}), &part); err != nil {
+		if err := json.Unmarshal(n.must(d, "signed-roster-get", rosterexchange.GetParams{TailnetID: org, After: after}), &part); err != nil {
 			n.t.Fatal(err)
 		}
 		part.Rows = append(all.Rows, part.Rows...)
