@@ -36,6 +36,7 @@ from _model_gateway_fixture import (  # noqa: E402
     SyntheticUpstream,
     add_local_provider,
     admin_token,
+    check_provider_shape,
     files_containing,
     gateway_states,
     guard_role,
@@ -216,12 +217,7 @@ class ModelBranch:
         self.token = admin_token(self.s.b.root)
         self.s.protected.add(self.token)
         provider = bob.providers(self.token).get(self.ident) or {}
-        checks = {
-            "nameIsId": provider.get("name") == self.ident,
-            "chatIsMapping": provider.get("chat") == f"http://127.0.0.1:{self.mapping_port}/v1",
-            "noKey": not provider.get("keyList"),
-            "noPreset": provider.get("preset") == "",
-        }
+        checks = check_provider_shape(bob, provider, self.ident, self.mapping_port)
         states = gateway_states(self.s.b, ORG, grantor, self.grant_id)
         ledger = self.s.b.root / LEDGER
         recorded = [ORG, grantor, self.grant_id] in json.loads(ledger.read_text(encoding="utf-8")).get("owned", [])
@@ -343,6 +339,7 @@ class ModelBranch:
         revoked = self.s.a.command("org", "service", "revoke", self.grant_id, "--org", ORG, "--json")
         if revoked.get("revoked") is not True:
             raise ScenarioFailure("model grant revoke returned false")
+        bob.allow_absent(self.ident)
         timings: dict[str, Any] = {}
         errors = []
         checks = (
@@ -417,6 +414,7 @@ class ModelBranch:
             timeout=max(remaining, 0) + WAIT_SECONDS,
         )
         withdrawn_after = round(time.time() - expires / 1000, 3)
+        bob.allow_absent(ident)
         refused = bob.chat(model, "after-expiry", timeout=15)[0]
         states = gateway_states(self.s.b, ORG, grantor, grant_id)
         self._require_no_other_host()

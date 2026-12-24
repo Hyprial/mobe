@@ -102,9 +102,12 @@ which is the daemon's home. It has a pinned loopback `MAGPIE_ADDR`, and
 statistics, account discovery and handover are off before its first start.
 The upstream's provider name must not be in `magpie presets`. Before each prompt
 the runner sends, it reads the sending Magpie's stored providers, and for Bob
-also Alice's: only the expected ids, once each, no preset, no redirect field, and
-loopback addresses on this run's ports. After one refusal that gateway sends
-nothing more. The fixture's header lists what this check does not cover.
+also Alice's: every expected id once and no other, no preset, no redirect field,
+and loopback addresses on this run's ports. Only Bob's provider may be missing,
+and only after its grant was revoked or has expired. A provider whose management
+listing differs from the grant in name, address, key or preset also counts as a
+refusal. After one refusal that gateway sends nothing more. The fixture's header
+lists what this check does not cover.
 The runner's Magpie processes also get a refusing loopback proxy, and a send is
 refused once it has noted a host other than `models.dev` or `usemagpie.ai`. The
 proxy is an extra that covers only those processes.

@@ -41,6 +41,7 @@ from _model_gateway_fixture import (  # noqa: E402
     SyntheticUpstream,
     add_local_provider,
     admin_token,
+    check_provider_shape,
     close_all,
     files_containing,
     guard_role,
@@ -174,12 +175,7 @@ def smoke(root: Path, binary: str, checks: dict[str, Any], protected: set[str]) 
         token = admin_token(root / "b")
         protected.add(token)
         provider = bob.providers(token).get(ident) or {}
-        checks["providerShape"] = {
-            "nameIsId": provider.get("name") == ident,
-            "chatIsMapping": provider.get("chat") == f"http://127.0.0.1:{forwarder.port}/v1",
-            "noKey": not provider.get("keyList"),
-            "noPreset": provider.get("preset") == "",
-        }
+        checks["providerShape"] = check_provider_shape(bob, provider, ident, forwarder.port)
         model = f"{ident}/{UPSTREAM}/{MODEL}"
         checks["bobListsGrantedModel"] = model in bob.models()
         nonce = token_hex(8)
@@ -204,6 +200,7 @@ def smoke(root: Path, binary: str, checks: dict[str, Any], protected: set[str]) 
         held = StreamWatch(bob, model, f"slow:{token_hex(4)}")
         withdrawn = reconcile(envs["b"], root / "b", grant_id, None)
         checks["withdrawStates"] = [row[3] for row in withdrawn["states"]]
+        bob.allow_absent(ident)
         checks["providerGone"] = ident not in bob.providers(token)
         checks["modelUnlisted"] = model not in bob.models()
         checks["freshTurnAfterWithdrawStatus"] = bob.chat(model, "after-withdraw", timeout=15)[0]

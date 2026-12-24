@@ -14,13 +14,16 @@
 #   once. The name is looked up in `magpie presets` of the Magpie under test
 #   before the add; the list counts as read only with several known names in it.
 # - IsolatedMagpie.chat and StreamWatch are the only two ways this fixture sends
-#   a prompt. Before each send they read providers.json: only the expected ids,
-#   no id twice, no preset, no redirect field, loopback addresses on the port the
-#   scenario said it expects, and no other host noted by the proxy; Bob's send
-#   checks Alice's too. After one refusal that instance never sends again. The
-#   other requests (GET /, /v1/models, the management list, the PROXY v2 probe)
-#   carry no prompt. The expected ports never come from the file being checked.
-#   The file reads the same in 0.1.5692, 0.1.6098 and 0.1.7042.
+#   a prompt. Before each send they read providers.json: every expected id and no
+#   other, no id twice, no preset, no redirect field, loopback addresses on the
+#   port the scenario said it expects, and no other host noted by the proxy; Bob's
+#   send checks Alice's too. An expected provider may be missing only after the
+#   scenario said its grant was withdrawn or expired, so never on Alice's side.
+#   A managed provider whose management listing differs from the grant in name,
+#   address, key or preset ends the sends too. After one refusal that instance
+#   never sends again. The other requests (GET /, /v1/models, the management list,
+#   the PROXY v2 probe) carry no prompt. The expected ports never come from the
+#   file being checked. The file reads the same in 0.1.5692, 0.1.6098 and 0.1.7042.
 # - Not covered: the groups and searches sections of providers.json; the website,
 #   keysUrl and iconUrl links; an address written without a scheme in a field
 #   the check does not name; a change between the check and Magpie's own read;
@@ -109,13 +112,13 @@ def _reaches_only(url: Any, port: int | None, hosts: Collection[str]) -> bool:
 
 def require_local_providers(
     config_home: Path | str, presets: Collection[str], ports: Mapping[str, int | None], *,
-    allowed_hosts: Mapping[str, Collection[str]] | None = None, exact: bool = True,
+    allowed_hosts: Mapping[str, Collection[str]] | None = None, absent: Collection[str] = (),
 ) -> None:
     """Stop unless every provider Magpie stores is expected and reaches only what is expected.
 
     ``ports`` maps a provider id to the loopback port it may reach, or None for no
-    loopback address; ``allowed_hosts`` adds other hosts per id. With ``exact``
-    every expected id must be stored, otherwise some may be absent.
+    loopback address; ``allowed_hosts`` adds other hosts per id. Every expected
+    id must be stored unless ``absent`` names it.
     """
 
     try:
@@ -129,7 +132,7 @@ def require_local_providers(
         raise UnsafeProvider("the stored provider configuration could not be read") from None
     if len(named) != len(rows):
         raise UnsafeProvider("a provider id is stored twice")
-    if not set(named) <= set(ports) or (exact and set(named) != set(ports)):
+    if not set(named) <= set(ports) or not set(ports) - set(named) <= set(absent):
         raise UnsafeProvider("the stored providers are not the expected ones")
     for name, row in named.items():
         hosts = (allowed_hosts or {}).get(name, ())
@@ -144,6 +147,20 @@ def require_local_providers(
         ]
         if not addresses or not all(_reaches_only(url, ports[name], hosts) for url in addresses + links):
             raise UnsafeProvider(f"provider {name} has an address that is not expected")
+
+
+def check_provider_shape(magpie: "IsolatedMagpie", provider: Mapping[str, Any], ident: str, port: int) -> dict[str, bool]:
+    """Compare the managed provider Magpie lists with the grant; a mismatch ends this instance's sends."""
+
+    checks = {
+        "nameIsId": provider.get("name") == ident,
+        "chatIsMapping": provider.get("chat") == f"http://127.0.0.1:{port}/v1",
+        "noKey": not provider.get("keyList"),
+        "noPreset": provider.get("preset") == "",
+    }
+    if not all(checks.values()):
+        magpie.refuse("the managed provider does not match the grant")
+    return checks
 
 
 def add_local_provider(magpie: "IsolatedMagpie", url: str, key: str) -> None:
@@ -420,6 +437,7 @@ class IsolatedMagpie:
         self.pid: int | None = None
         self.presets: frozenset[str] | None = None
         self.ports: dict[str, int | None] = {}
+        self.absent: set[str] = set()
         self.behind: IsolatedMagpie | None = None
         self.refusal: str | None = None
 
@@ -427,6 +445,17 @@ class IsolatedMagpie:
         """Say which loopback port ``name`` may reach, from the scenario's own facts."""
 
         self.ports[name] = port
+
+    def allow_absent(self, name: str) -> None:
+        """Say that ``name`` may now be missing: its grant was withdrawn or has expired."""
+
+        self.absent.add(name)
+
+    def refuse(self, reason: str) -> None:
+        """Never send a prompt from this instance again; the first reason is kept."""
+
+        if self.refusal is None:
+            self.refusal = reason
 
     def require_safe(self) -> None:
         """Raise unless a prompt sent now stays local; one refusal is final."""
@@ -437,16 +466,16 @@ class IsolatedMagpie:
                     raise UnsafeProvider("no provider is expected yet")
                 if self.presets is None:
                     self.presets = preset_ids(self.cli("presets"))
-                require_local_providers(self.env["XDG_CONFIG_HOME"], self.presets, self.ports, exact=False)
+                require_local_providers(self.env["XDG_CONFIG_HOME"], self.presets, self.ports, absent=self.absent)
                 asked = self.unexpected_hosts()
                 if asked:
                     raise UnsafeProvider("Magpie asked for another host: " + ", ".join(asked))
                 if self.behind is not None:
                     self.behind.require_safe()
             except UnsafeProvider as error:
-                self.refusal = str(error)
+                self.refuse(str(error))
             except Exception:
-                self.refusal = "the provider check could not run"
+                self.refuse("the provider check could not run")
         if self.refusal is not None:
             raise UnsafeProvider(self.refusal)
 
