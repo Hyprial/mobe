@@ -234,13 +234,16 @@ def test_the_user_can_start_it_again(update: Any, old: Old) -> None:
     assert home.saved() == {"worker": "running"}
 
 
-def test_a_first_start_that_never_finished_leaves_a_stopped_agent(update: Any) -> None:
+def test_a_first_start_that_never_finished_waits_for_the_user(update: Any) -> None:
     home = update({"worker": Old("create", "running", 3, False)})
     home.settle("worker")
     row = home.listed("worker")
     assert "startupFailure" not in row and row["runState"]["state"] == "stopped" and home.saved() == {}
+    home.message("worker", "after")
+    assert not home.supervisor.launches and home.waiting("worker") == {"before-worker", "after"}
     started = home.app.handle("agent.start", {"name": "worker", "harness": "claude", "cwd": str(home.work)})
     assert started["ok"] is True and len(home.supervisor.launches) == 1
+    assert home.waiting("worker") == {"before-worker", "after"}
 
 
 @pytest.mark.parametrize("old", [*STARTS, *STOPS])
