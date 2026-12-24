@@ -28,6 +28,7 @@ from mobe.core.domain.cells.reconcile import (
     MemberEffectAction,
     MemberEffectCompletion,
     MemberEffectIntent,
+    MemberTurnSet,
     ReconcileMemberPhase,
 )
 from mobe.core.domain.cells.reconcile.policy import MemberLaunchPolicies
@@ -162,6 +163,9 @@ class _World:
             _cell_reconcile_barrier=barrier,
             _cell_member_policies=self.policies,
             launch_digests=self.launcher.digests,
+            _member_terminal_connector=SimpleNamespace(
+                open_turns=lambda *_args: MemberTurnSet(complete=True)
+            ),
         )
         self.runtime = cell_runtime(self.app)
         assert self.runtime is not None

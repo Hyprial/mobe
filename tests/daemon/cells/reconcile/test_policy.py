@@ -57,13 +57,13 @@ from mobe.core.domain.cells.kinds.agent import Agent
 from tests.daemon.cells.runtime.cell_runtime_support import authority_for
 from mobe.kernel import (
     DECLARED_HARNESSES,
-    WORKER_HARNESS,
     Capability,
     HarnessLaunchSpec,
     SupportLevel,
     subject_cell_id,
 )
 from tests.daemon.cells.actor.actor_support import wait_until
+from tests.support.identity.cell_runtime import AgentDirectoryReads
 from tests.support.members.launch_digests import LaunchDigests, launch_digests as launch_digests
 
 REFUSE_RULE = "Bash(never-ready:*)"
@@ -128,6 +128,14 @@ class _MemberLauncher:
         return process
 
 
+class _AgentDirectory(AgentDirectoryReads):
+    def __init__(self, *agents: Agent) -> None:
+        self._agents = agents
+
+    def list(self) -> tuple[Agent, ...]:
+        return self._agents
+
+
 def _rig(tmp_path: Path) -> tuple[CellReconcileCoordinator, _MemberLauncher, str, Any]:
     workdir = tmp_path / "work"
     workdir.mkdir()
@@ -148,7 +156,7 @@ def _rig(tmp_path: Path) -> tuple[CellReconcileCoordinator, _MemberLauncher, str
         entity_token=uuid.uuid4().hex,
     )
     app = SimpleNamespace(
-        agents=SimpleNamespace(list=lambda: (worker,)),
+        agents=_AgentDirectory(worker),
         state_db=None,
         _harnesses=harnesses,
         _cell_member_policies=policies,
@@ -428,9 +436,8 @@ def test_policy_harnesses_are_the_supported_permission_set_rows() -> None:
     supported = {
         harness
         for harness in DECLARED_HARNESSES
-        if support(
-            harness, headless=harness == WORKER_HARNESS, capability=Capability.PERMISSION_SET
-        ).level is not SupportLevel.UNSUPPORTED
+        if support(harness, capability=Capability.PERMISSION_SET).level
+        is not SupportLevel.UNSUPPORTED
     }
     assert supported == set(POLICY_HARNESSES) == {"claude"}
     for harness in DECLARED_HARNESSES:
