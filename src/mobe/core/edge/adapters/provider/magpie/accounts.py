@@ -35,7 +35,7 @@ _PROTOCOLS = frozenset({"chat", "responses", "anthropic", "gemini", "decide"})
 _CATEGORIES = frozenset({"vendor", "relay", "local", "remote", "partner"})
 _FLOW_ID = _IDENTIFIER
 _GRANT_PREFIX = "mobe-grant-"
-_SUPPORTED_SWITCH_VERSIONS = frozenset({"0.1.6098"})
+_SUPPORTED_SWITCH_VERSIONS = frozenset({"0.1.6098", "0.1.7042"})
 _TERMINAL = frozenset({"done", "failed", "canceled"})
 _WAIT_SLICE_SECONDS = 1.0
 
