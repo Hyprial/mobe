@@ -167,7 +167,7 @@ def test_resident_code_never_passes_the_facade_around(module: str, use: str) -> 
     assert offenders({module: control}) == {}
     assert offenders({module: "from mobe import identity\n" + use})[module][0] == 2
     dotted = "import mobe.identity\nalias = mobe.identity\nread = alias.read_login_credential\n"
-    assert offenders({module: dotted})[module] == [2]
+    assert offenders({module: dotted})[module] == [2, 3]
 
 
 def test_the_runtime_route_wins_over_a_type_checking_import() -> None:
@@ -186,6 +186,26 @@ def test_a_name_from_the_kernel_needs_no_entry_but_never_hides_a_credential_func
     kernel = {"kernel/__init__.py": f"from {STORE} import read_login_credential as IdentityTransactionLock\n"}
     names = resident_names()
     assert USER in Fence(SRC, {**face, **kernel}, names).offenders()
+
+
+@pytest.mark.parametrize(
+    "use",
+    [
+        "from mobe.kernel import read_login_credential\n",
+        "from mobe.kernel import read_login_credential as load\ncredential = load()\n",
+        "from mobe.kernel import harmless as load\n",
+        "from mobe import kernel; load = kernel.read_login_credential\n",
+        "from mobe.core.relay import harmless\n",
+    ],
+)
+def test_an_ordinary_resident_module_gets_no_credential_function_through_another_module(use: str) -> None:
+    module = "core/app/onboarding/new_probe.py"
+    others = {
+        "kernel/__init__.py": "def read_login_credential(): ...\nharmless = read_login_credential\nclean = 1\n",
+        "core/relay.py": "from mobe.kernel import harmless\n",
+    }
+    assert module not in offenders({**others, module: "from mobe.kernel import clean\n"})
+    assert offenders({**others, module: use})[module] == [1]
 
 
 def _resident_trees() -> dict[str, ast.Module]:

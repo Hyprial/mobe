@@ -13,13 +13,16 @@ Decision (t1rd, 2026-12-24, for #1338):
   import and an import that cannot be traced to a definition are refused.
 - ``mobe.kernel`` is already open to resident code. A name reached through it
   needs no entry in the list, but still may not end at a credential function.
+  The same holds for an import from any other ``mobe`` module, and for reading
+  an attribute that carries one of the five names from any object.
 - A listed name is bound exactly once in the module that defines it, in any
   branch or through ``global``, so the definition read here is the one that runs.
   A listed class holds no credential function as a class attribute.
 - Resident code uses the facade only as ``identity.<name>``. Assigning it,
   passing it on or calling ``getattr`` on it is refused.
 
-Not covered: method calls on objects and imports by computed name. The runtime
+Not covered: method calls on objects, imports by computed name, and a renamed
+function read as an attribute of a module other than the facade. The runtime
 test in this folder watches the credential file itself.
 """
 
@@ -279,7 +282,12 @@ class Fence:
             return not self._listed(name, provider, name, name) or local in CREDENTIAL_FUNCTIONS
         if provider in OWNER_FACES:
             return not self._listed(name, provider, name, name)
-        return descends_from_identity_impl(provider) or descends_from_identity_impl(f"{provider}.{name}")
+        if descends_from_identity_impl(provider) or descends_from_identity_impl(f"{provider}.{name}"):
+            return True
+        if provider.partition(".")[0] != "mobe":
+            return False
+        definition = self._definitions.trace(provider, name)[0] or ""
+        return not CREDENTIAL_FUNCTIONS.isdisjoint({name, public, definition.rpartition(":")[2]})
 
     def _resident_lines(self, tree: ast.Module, package: str) -> set[int]:
         from tests.integration.native_harnesses.resident_scan import _literal
@@ -304,6 +312,8 @@ class Fence:
                 name = getattr(function, "id", None) or getattr(function, "attr", None)
                 if name in CREDENTIAL_FUNCTIONS:
                     lines.add(node.lineno)
+            elif isinstance(node, ast.Attribute) and node.attr in CREDENTIAL_FUNCTIONS:
+                lines.add(node.lineno)
             elif isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Dict):
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                 if not any(isinstance(target, ast.Name) and target.id in _TABLES for target in targets):
