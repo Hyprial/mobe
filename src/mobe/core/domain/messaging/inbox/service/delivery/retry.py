@@ -75,7 +75,16 @@ class InboxServiceRetryMixin:
     def ack(self, recipient: str, message_id: str) -> AckResult:
         now = self._now_ms()
         with self._db:
-            row = self._open_row_locked(recipient, message_id)
+            row = self._db.execute(
+                """SELECT * FROM inbox
+                    WHERE recipient = ? AND message_id = ? AND consumed = 0
+                      AND NOT EXISTS (
+                          SELECT 1 FROM harness_failure_settlements
+                           WHERE harness_failure_settlements.message_id = inbox.message_id
+                             AND harness_failure_settlements.terminal = 1
+                      )""",
+                (recipient, message_id),
+            ).fetchone()
             if row is None:
                 # That SELECT misses three states whose correct handling is
                 # opposite, and returning one code for all of them makes a
@@ -107,39 +116,19 @@ class InboxServiceRetryMixin:
                 if notice_ack is not None:
                     return notice_ack
                 return AckResult(message_id, False, ipc_errors.MESSAGE_ACK_UNAVAILABLE)
-            consumed = self._consume_row_locked(recipient, message_id, now)
-        if not consumed:
+            cursor = self._db.execute(
+                """UPDATE inbox
+                      SET consumed = 1,
+                          acknowledged_at_ms = ?,
+                          fetched_at_ms = COALESCE(fetched_at_ms, ?)
+                   WHERE recipient = ? AND message_id = ? AND consumed = 0""",
+                (now, now, recipient, message_id),
+            )
+        if cursor.rowcount != 1:
             return AckResult(message_id, False, ipc_errors.MESSAGE_ACK_UNAVAILABLE)
         message = self._row_message(row)
         self.retire_outbox_receipt(message.sender, message_id, now_ms=now)
         return AckResult(message_id, True)
-
-    def _open_row_locked(self, recipient: str, message_id: str) -> sqlite3.Row | None:
-        """The row an acknowledgement may close: not consumed, not finally failed."""
-
-        return self._db.execute(
-            """SELECT * FROM inbox
-                WHERE recipient = ? AND message_id = ? AND consumed = 0
-                  AND NOT EXISTS (
-                      SELECT 1 FROM harness_failure_settlements
-                       WHERE harness_failure_settlements.message_id = inbox.message_id
-                         AND harness_failure_settlements.terminal = 1
-                  )""",
-            (recipient, message_id),
-        ).fetchone()
-
-    def _consume_row_locked(self, recipient: str, message_id: str, now: int) -> bool:
-        """Close one open row in the caller's transaction."""
-
-        return self._db.execute(
-            """UPDATE inbox
-                  SET consumed = 1,
-                      acknowledged_at_ms = ?,
-                      fetched_at_ms = COALESCE(fetched_at_ms, ?)
-               WHERE recipient = ? AND message_id = ? AND consumed = 0""",
-            (now, now, recipient, message_id),
-        ).rowcount == 1
-
     @_synchronized
     def refresh_hold(self, message_id: str, *, now_ms: int | None = None) -> bool:
         """Refresh an ordinary hold without replacing a producer deadline.

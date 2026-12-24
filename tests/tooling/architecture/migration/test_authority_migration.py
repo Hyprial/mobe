@@ -6,8 +6,6 @@
 #   has_inflight_start, is a scanner false positive: a read-only query of the harness
 #   actor's existing _start_inflight entries, asked by Agent deletion before it clears
 #   the folder. It adds no supervision, so the number of real entries has not grown.
-# - 2026-12-24 (#2467): the inbox manifest grows from 64 to 65 for the one caller of
-#   ``hand_on``, which the gate now covers.
 """Finite migration identities cannot become permissive authority exemptions."""
 from __future__ import annotations
 
@@ -103,7 +101,7 @@ def test_all_132_records_keep_exact_nonpath_bytes_types_and_metadata() -> None:
         # #2088 (release 0.5.5.2) inventories two existing typed fetch_pending
         # calls in runtime/reconcile.py through DeliveryCustodyFacade, each with
         # its own reason; no raw InboxService use is added. 68 + 2 = 70.
-        'inbox_authority_exemptions.json': (65, '8ab71b98ee7cd74752f19de9326d0c7143703bc8375c316e1097a800599bd7d3'),
+        'inbox_authority_exemptions.json': (64, '8f1a04c2c709253d872db0c5c6bae325e8dfbf69abf2a2e11e181c99fd27ff21'),
     }
     for name, (count, digest) in expected.items():
         data = (Path(__file__).resolve().parents[4] / 'tests' / name).read_bytes()
