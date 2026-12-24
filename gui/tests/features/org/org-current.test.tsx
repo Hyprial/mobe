@@ -123,22 +123,23 @@ describe('current organisation invitation shortcut', () => {
     },
   );
 
-  it('drops a pending invite dialog if the currently viewed owner organisation changes', async () => {
+  it('drops the original invite card if the currently viewed owner organisation changes', async () => {
     const { port } = listing([{ org: 'group-acme', role: 'owner', current: true }, { org: 'group-beta', role: 'owner' }]);
     await renderOrgShell(port);
     await pill();
     const shell = harnessShell();
     fireEvent.click(trigger()!);
     fireEvent.click(screen.getByRole('menuitem', { name: /邀请成员.*acme/ }));
-    fireEvent.click(await screen.findByRole('button', { name: '生成邀请链接' }));
-    await screen.findByRole('dialog', { name: /邀请成员加入 acme/ });
+    await screen.findByRole('region', { name: /邀请成员加入 acme/ });
     act(() => shell.setCurrentOrgId('group-beta'));
     await waitFor(() => expect(harnessViewedOrg()).toBe('group-beta'));
     await screen.findByRole('tab', { name: '邀请', selected: true });
-    expect(screen.queryByRole('dialog', { name: /邀请成员加入/ })).toBeNull();
+    expect(screen.queryByRole('region', { name: /邀请成员加入 acme/ })).toBeNull();
+    expect(await screen.findByRole('region', { name: /邀请成员加入 beta/ })).toBeVisible();
     act(() => shell.setCurrentOrgId(null));
     await waitFor(() => expect(harnessViewedOrg()).toBeNull());
-    expect(screen.queryByRole('dialog', { name: /邀请成员加入/ })).toBeNull();
+    expect(await screen.findByRole('region', { name: /邀请成员加入 acme/ })).toBeVisible();
+    expect(screen.queryByRole('button', { name: '复制链接' })).toBeNull();
     expect(port.calls.filter(call => call.method === 'org.invite')).toHaveLength(0);
   });
 });
