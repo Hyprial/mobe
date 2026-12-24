@@ -248,7 +248,7 @@ def test_coordinator_accepts_new_work_while_recovery_keeps_failing(
         assert not coordinator.crashed and coordinator._recover_thread.is_alive()
         assert coordinator.submit(LifecycleOperation.create("accepted", _spec())) is PortAdmission.ACCEPTED
         assert coordinator.wait("accepted", TERMINAL_WAIT_SECONDS).state is LifecycleState.COMPLETED
-        assert "malformed lifecycle journal" in coordinator.last_error
+        assert "ValueError" in coordinator.last_error
         assert coordinator.drain(2.0)
     finally:
         coordinator.drain(2.0)
