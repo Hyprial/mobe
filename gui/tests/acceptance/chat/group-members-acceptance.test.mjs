@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { afterEach, test, vi } from 'vitest';
-import { aliases, inOrder, maskPage, parseInput, run } from '../../../scripts/group-members-acceptance.mjs';
+import { aliases, inOrder, maskPage, openingCard, parseInput, run } from '../../../scripts/group-members-acceptance.mjs';
 
 const script = fileURLToPath(new URL('../../../scripts/group-members-acceptance.mjs', import.meta.url));
 const input = {
@@ -13,6 +13,7 @@ const input = {
   emailA: 'first-private@mail.example.test', emailB: 'second-private@mail.example.test', host: 'runner-private', orgId: 'group-private', groupId: 'g.example00',
   groupTitle: '示例服务群', agentId: 'a.example00', agentName: 'Code', firstItem: '茶杯', secondItem: '雨伞',
   protected: ['first-private', 'second-private', 'issuer.example.test'], video: null, answers: true,
+  commit: '0123456789abcdef0123456789abcdef01234567', signInStandIn: true,
 };
 
 afterEach(() => vi.unstubAllGlobals());
@@ -54,7 +55,7 @@ test('input needs two local hosts, two accounts, two items and something to prot
   assert.equal(parseInput(JSON.stringify(input) + '\n').nameA, input.nameA);
   for (const patch of [{ urlB: input.urlA }, { urlA: input.urlA.replace('localhost', 'example.invalid') },
     { nameB: input.nameA }, { secondItem: input.firstItem }, { protected: [] }, { protected: ['ab'] },
-    { video: 'relative' }, { answers: 'yes' }, { groupId: 'group' }, { agentId: 'Code' }]) {
+    { video: 'relative' }, { answers: 'yes' }, { signInStandIn: 'yes' }, { commit: '0123456' }, { groupId: 'group' }, { agentId: 'Code' }]) {
     assert.throws(() => parseInput(JSON.stringify({ ...input, ...patch })));
   }
 });
@@ -107,4 +108,15 @@ test('the answer must name both items in the order asked', () => {
   assert.equal(inOrder('1. 茶杯\n2. 雨伞', '茶杯', '雨伞'), true);
   assert.equal(inOrder('1. 雨伞\n2. 茶杯', '茶杯', '雨伞'), false);
   assert.equal(inOrder('1. 茶杯', '茶杯', '雨伞'), false);
+});
+
+test('the opening card names the commit and never calls a stand-in the real sign-in service', () => {
+  const real = openingCard({ ...input, signInStandIn: false }, 'B');
+  const standIn = openingCard(input, 'A');
+  for (const card of [real, standIn]) {
+    assert.ok(card.includes(input.commit));
+    assert.doesNotMatch(card, /private/);
+  }
+  assert.match(standIn, /登录为替身/);
+  assert.doesNotMatch(real, /替身/);
 });

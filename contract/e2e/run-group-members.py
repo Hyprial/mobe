@@ -13,6 +13,8 @@ Decisions:
 * Whether a first private message shows in the recent list by itself, and whether the removed member is told so, are
   recorded and do not decide the verdict.
 * A failure's traceback goes to standard error only with ``--plain-video``, so a hosted log never holds it.
+* ``MOBE_E2E_SIGNIN_STAND_IN=1`` says that the sign-in service is a stand-in. The report and the opening card of each
+  video repeat it, together with the tested commit.
 * The report names steps, counts and video seconds. It never holds a name, an address, a message or a model answer.
 """
 
@@ -61,6 +63,7 @@ from _tailcat_isolation import require_tailcat_forwarding_isolation
 
 SCRIPT = REPO_ROOT / "gui/scripts/group-members-acceptance.mjs"
 RECIPIENT_ENV = "MOBE_E2E_RECORDING_CERTIFICATE"
+STAND_IN_ENV = "MOBE_E2E_SIGNIN_STAND_IN"
 RECORDING = "recording.cms"
 AGENT = "Code"
 TITLE = "示例服务群"
@@ -224,7 +227,8 @@ def exercise(root: Path, daemons: Any, identities: Any, accounts: Any, protected
     verdict, facts = run_browsers(root, daemons, {
         "nameA": names[0], "nameB": names[1], "emailA": emails[0], "emailB": emails[1], "host": device,
         "orgId": org, "groupId": group, "groupTitle": TITLE, "agentId": agent, "agentName": AGENT,
-        "firstItem": first, "secondItem": second, "protected": hidden,
+        "firstItem": first, "secondItem": second, "commit": evidence["sha"], "protected": hidden,
+        "signInStandIn": evidence["signInStandIn"],
         "video": str(videos) if certificate or plain else None,
     }, protected, answers=bool(key))
     evidence["groupMembers"] = {name: facts[name] for name in (
@@ -299,6 +303,7 @@ def main(argv: Any = ()) -> int:
             raise PrerequisiteUnavailable("plain video on a hosted runner", item="PLAIN_VIDEO_REFUSED")
         key, certificate = check_settings(key, encoded)
         evidence["answers"] = bool(key)
+        evidence["signInStandIn"] = os.environ.get(STAND_IN_ENV) == "1"
         run(load_verified_invite_accounts(os.environ, count=2), evidence, key, certificate, plain, output)
         evidence.update(status="PASS", step="complete")
     except PrerequisiteUnavailable as error:

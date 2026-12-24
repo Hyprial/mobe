@@ -12,6 +12,7 @@
  * - A message counts as sent when the daemon accepted it, not when the page drew it.
  * - `firstMessageListed` records whether B's first private message appeared in A's recent list by itself. A then opens
  *   the chat from the contacts, so the answer does not decide the verdict.
+ * - Each video opens with a card that names the tested commit and says what is real and what stands in.
  * - Two videos cover the whole session, one per account. Sign-in and joining happen before the pages open.
  * - Without `answers` no Agent runs, so the two question items stay NOT_RUN and the rest decides the verdict.
  * - `removedNotice` records whether B's open page says that B was removed. It does not decide the verdict while the
@@ -27,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 const LIMIT = 65536;
 const SIZE = { width: 1366, height: 900 };
 const FIELDS = ['urlA', 'urlB', 'nameA', 'nameB', 'emailA', 'emailB', 'host', 'orgId', 'groupId', 'groupTitle', 'agentId', 'agentName',
-  'firstItem', 'secondItem', 'protected', 'video', 'answers'];
+  'firstItem', 'secondItem', 'commit', 'protected', 'video', 'answers', 'signInStandIn'];
 export const ALIASES = { A: 'zhou', B: 'alice' };
 export const ITEMS = ['04', '05', '06', '07', '09', '10', '10B', 'T5', 'R1', 'R2', 'REMOVE'];
 
@@ -50,8 +51,8 @@ export function parseInput(text) {
   requireFact(Array.isArray(value.protected) && value.protected.length > 0
     && value.protected.every(item => typeof item === 'string' && item.length >= 3));
   requireFact(value.video === null || isAbsolute(value.video));
-  requireFact(typeof value.answers === 'boolean');
-  for (const key of FIELDS.slice(0, 14)) requireFact(typeof value[key] === 'string' && value[key].trim() === value[key] && value[key]);
+  requireFact(typeof value.answers === 'boolean' && typeof value.signInStandIn === 'boolean' && /^[0-9a-f]{40}$/.test(value.commit));
+  for (const key of FIELDS.slice(0, 15)) requireFact(typeof value[key] === 'string' && value[key].trim() === value[key] && value[key]);
   requireFact(handoff(value.urlA).port !== handoff(value.urlB).port);
   requireFact(value.nameA !== value.nameB && value.emailA !== value.emailB && value.firstItem !== value.secondItem);
   requireFact(/^g\.[a-z0-9]{8,64}$/.test(value.groupId) && /^a\.[a-z0-9]{8,64}$/.test(value.agentId));
@@ -68,6 +69,16 @@ export function inOrder(text, first, second) {
 export function aliases(input) {
   return [[input.emailA, `${ALIASES.A}@example.com`], [input.emailB, `${ALIASES.B}@example.com`],
     [input.nameA, ALIASES.A], [input.nameB, ALIASES.B], [input.host, 'laptop']];
+}
+
+/** The first seconds of each video: the commit under test, and what is real or stands in. */
+export function openingCard(input, side) {
+  const signIn = input.signInStandIn
+    ? '登录为替身：登录服务由测试程序代替，不是真实登录服务'
+    : '登录服务：在测试机上运行的真实登录服务程序';
+  const lines = [`群成员管理录屏 · 账号 ${ALIASES[side]}`, `被测提交 ${input.commit}`, signIn,
+    '账号名、邮箱和设备名已替换成虚构名', 'daemon、网页、群聊和 Agent 均为真实程序'];
+  return `<!doctype html><meta charset="utf-8"><title>录屏说明</title><body style="margin:0;display:grid;place-content:center;height:100vh;font:24px/2 sans-serif;color:#222;background:#fff"><main>${lines.map(line => `<p style="margin:0">${line}</p>`).join('')}</main></body>`;
 }
 
 /** Runs in the page before any product script. */
@@ -174,6 +185,10 @@ async function open(browser, input, side, facts) {
     if (request.url().endsWith('/daemon/request/conversations.members.add')) facts.addRequests += 1;
     if (request.url().endsWith('/daemon/request/conversations.members.remove')) facts.removeRequests += 1;
   });
+  if (input.video) {
+    await page.setContent(openingCard(input, side));
+    await delay(5000);
+  }
   await page.goto(raw, { waitUntil: 'domcontentloaded' });
   await page.locator('.app-frame').waitFor();
   const view = { side, page, context, calls, clock: () => Number(((performance.now() - started) / 1000).toFixed(1)) };
