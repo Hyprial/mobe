@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+import threading
 from typing import Any
 
 import pytest
 
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceQuarantine
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import holders
 from tests.support.org_keys.service import make_org_network_service
 
 from .support import LIVELINESS, SYNC, wait_until
@@ -64,6 +66,32 @@ def test_a_cut_search_for_holders_is_not_the_answer_that_there_is_none(holder: A
     with pytest.raises(OrgFsError) as refused:
         node.runtime.join(space)
     assert refused.value.code == "no-holder-online"
+
+
+def test_a_search_that_uses_its_whole_time_finds_no_holder(
+    holder: Any, asker: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No reconfigure here: the native query goes on until its caller has given up."""
+
+    monkeypatch.setattr(holders, "CANDIDATE_QUERY_SECONDS", 1.0, raising=False)
+    space = holder.space("task", "user:bob")
+    node = asker()
+    given_up = threading.Event()
+    asked: list[float] = []
+
+    def silent(_key: str, *, timeout: float) -> list[Any]:
+        asked.append(timeout)
+        assert given_up.wait(10.0)
+        return []
+
+    monkeypatch.setattr(node.wire, "get_liveliness", silent)
+    try:
+        with pytest.raises(OrgFsError) as refused:
+            node.runtime.join(space)
+    finally:
+        given_up.set()
+    assert len(asked) == 1
+    assert _shape(refused.value) == ("no-holder-online", None)
 
 
 def test_a_cut_search_does_not_matter_when_a_holder_is_known(holder: Any, asker: Any) -> None:

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import holders
 from mobe.core.edge.adapters.storage.replicated_spaces.sync import pull
 from mobe.core.edge.adapters.transport.transport import session_recovery
 
@@ -16,8 +17,11 @@ from .support import Asker
 
 @pytest.fixture(autouse=True)
 def short_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The authority cuts at once, long before a search for holders ends by its own limit."""
+
     monkeypatch.setattr(session_recovery, "SETTLE_SECONDS", 0.05)
     monkeypatch.setattr(session_recovery, "SEAL_SECONDS", 0.05)
+    monkeypatch.setattr(holders, "CANDIDATE_QUERY_SECONDS", 30.0, raising=False)
 
 
 @pytest.fixture
