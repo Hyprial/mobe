@@ -17,7 +17,7 @@ from ...lifecycle.registry import (
 )
 from ...rename import ipc_org_rename
 from ..address import validate_org_name
-from ..invitations.upkeep import still_named as still_named
+from ..invitations.upkeep import still_named
 from ..issuer import build_org_credential_issuer
 from ..ports import ScannedMailbox
 from ..store import matches_invitation_issuance
@@ -352,6 +352,7 @@ __all__ = [
     "org_credential_issuer_for_app",
     "registry_directory_id",
     "run_membership_migration",
+    "still_named",
     "validate_registry_locator",
     "mark_account_default",
     "owned_organizations",
