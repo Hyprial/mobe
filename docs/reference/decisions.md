@@ -81,6 +81,7 @@
 | <a id="d-profile"></a>state/users.json 与专用 owner 档案 | 2026-11-24 | [参考记录](p4-squire.md) | 已退役 | 旧档案、channel: 端点 | 移除术语表里的临时读取说明 |
 | <a id="d-identity"></a>平台身份绑定解析和覆盖写入 | 2026-11-21 合入 | [设计记录](../design/user-im-binding-removal-tier2-2026-11-18.md) | 已退役 | identity.resolve、GUI 身份表 | R3，旧技能仍指向查询入口 |
 | <a id="d-lark-proof"></a>登录和加入组织依赖 Lark 绑定证明 | 2026-11-18 | [设计记录](../design/login-without-adapter-binding-2026-11-18.md) | 已退役 | 登录进度、平台授权 | 保留独立平台接入 |
+| <a id="d-platform-messaging"></a>各平台共用一套收发接口，做不到的操作返回「不支持」；本机 agent 与命令行用 `mobe message send --route` 给预先配置的地址发文字和文件；顺序为文字、按地址名发送、回复与告警、收件附件与后台下载，然后接 QQ | 2026-12-23 | 负责人 2026-12-24（t1rd 转述）：「可以，除了远程桌面的问题，全部同意」，批准范围是飞书接入第 1、2 步；其余顺序由 t1rd 裁定；[设计](../design/im-common-interface-2026-12-23.md)（#2306） | 第 1、2 步已批准，未实现（#2308）；其余步骤未开工 | 平台接入、`adapter.routes.send`、`mobe message send` | `route:` 收件地址仍为已退役，不恢复；能力显示与旧代码清理以后再说 |
 
 ## 生命周期、登录和模型
 
