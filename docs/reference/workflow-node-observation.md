@@ -43,7 +43,9 @@ the local human identity. A node ID is not an actor alias.
 An upstream reset invalidates outstanding downstream requests, including through
 intermediate approvals. Old completion flags remain historical facts; their
 owners must reset and review changed inputs. A stale request cannot complete a
-new round. Explicit back edges notify the target owner to perform that rework.
+new round. A back edge that fires tells the target owner why the work came back,
+clears that node and every finished node downstream of it, and each gets a new
+request when its inputs are ready. Nobody resets by hand for that rework.
 A graph with back edges requires an explicit end node.
 
 A relative timeout starts when the node is first requested, so dependency

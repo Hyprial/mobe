@@ -260,53 +260,62 @@ def test_transitive_stale_approval_cannot_authorize_downstream_completion(servic
         store.close()
 
 
-def test_back_edge_delivers_explicit_rework_without_resetting_other_owners(service):
+def _node(svc, graph, name):
+    return next(n for n in svc.status(run_id=graph)["nodes"] if n["nodeId"] == name)
+
+
+def test_back_edge_asks_again_for_the_work_and_all_that_followed_from_it(service):
     svc, sender, _ = service
     graph = start(
         svc,
         [
-            {"id": "build", "task": "build", "owner": AGENT},
-            {
-                "id": "review",
-                "task": "review",
-                "owner": USER,
-                "kind": "approval",
-                "after": ["build"],
-            },
-            {
-                "id": "reject",
-                "task": "request rework",
-                "owner": USER,
-                "kind": "approval",
-                "after": ["review"],
-            },
-            {
-                "id": "accept",
-                "task": "accept",
-                "owner": USER,
-                "kind": "end",
-                "after": ["review"],
-            },
+            {"id": "plan", "task": "plan", "owner": AGENT},
+            {"id": "build", "task": "build", "owner": AGENT, "after": ["plan"]},
+            {"id": "notes", "task": "notes", "owner": AGENT, "after": ["build"]},
+            {"id": "review", "task": "review", "owner": USER, "kind": "approval", "after": ["build"]},
+            {"id": "reject", "task": "request rework", "owner": USER, "kind": "approval", "after": ["review"]},
+            {"id": "accept", "task": "accept", "owner": USER, "kind": "end", "after": ["review", "notes"]},
         ],
         edges=[{"from": "reject", "to": "build", "kind": "back"}],
     )
     svc._tick()
-    complete(svc, graph, "build")
-    complete(svc, graph, "review")
-    complete(svc, graph, "reject")
+    complete(svc, graph, "plan")
+    old = _node(svc, graph, "build")["requestId"]
+    for name in ("build", "notes", "review"):
+        complete(svc, graph, name)
+    planned = _node(svc, graph, "plan")
+    svc.complete(graph_id=graph, node_id="reject", actor=USER,
+                 request_id=_node(svc, graph, "reject")["requestId"],
+                 reason_ref="output:reject", output_text="the title is wrong")
+    svc._tick()
+
     [rework] = [m["text"] for m in sender.messages.values()
                 if "Explicit rework" in m["text"] and m["recipient"] == AGENT]
-    assert f"mobe workflow reset {graph} " in rework
+    assert "Sent back by reject: the title is wrong" in rework
+    assert "mobe workflow reset" not in rework
     assert 0 < rework.index("workflow_complete tool") < rework.index("mobe workflow inspect")
-    store = PacGraphStore(svc.database)
-    try:
-        assert store.node(graph, "build").flag is True
-        assert store.graph(graph)["closed_at"] is None
-    finally:
-        store.close()
+    build = _node(svc, graph, "build")
+    assert build["state"] == "requested" and build["requestId"] != old
+    assert [_node(svc, graph, name)["state"] for name in ("notes", "review", "reject")] == ["pending"] * 3
+    assert _node(svc, graph, "plan") == planned
+
+    with pytest.raises(PacError) as late:
+        svc.complete(graph_id=graph, node_id="build", actor=AGENT, request_id=old,
+                     reason_ref="late")
+    assert late.value.code == "WORKFLOW_REQUEST_STALE"
+    assert _node(svc, graph, "build") == build
     count = len(sender.messages)
     svc._tick()
     assert len(sender.messages) == count
+
+    for name in ("build", "notes", "review", "accept"):
+        complete(svc, graph, name)
+    assert svc.status(run_id=graph)["state"] == "completed"
+    store = PacGraphStore(svc.database)
+    try:
+        assert [store.set_event_count(graph, name) for name in ("plan", "build", "notes", "review")] == [1, 2, 2, 2]
+    finally:
+        store.close()
 
 
 def test_native_completed_turn_is_not_completion_and_failed_turn_does_not_retry(

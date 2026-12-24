@@ -117,10 +117,9 @@ class _GraphWorkflowServiceOps:
                     "workflow-request:"
                 ):
                     text += (
-                        "\nExplicit rework: reset your old completion flag first: "
-                        f"mobe workflow reset {graph_id} <node>. A new request with its own requestId then arrives; "
-                        "do the work again and hand it in with the workflow_complete tool and that requestId. "
-                        "Do not reuse an old request ID. "
+                        "\nExplicit rework: your earlier result is already cleared, there is nothing to reset. "
+                        "A new request with its own requestId follows; do the work again and hand it in with "
+                        "the workflow_complete tool and that requestId. Do not reuse an old request ID. "
                         f"Only when you need the current state: mobe workflow inspect {graph_id} --json"
                     )
                 message = self.sender.send(
