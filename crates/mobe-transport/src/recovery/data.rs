@@ -183,6 +183,20 @@ impl SessionOwner {
         self.with_session(DEFAULT_LOCK_WAIT, |session, _, _| session.put(key, payload))
     }
 
+    /// Put with an end time. The last check stands directly before the native
+    /// send, so nothing starts after `end`. `Timeout` leaves the outcome open:
+    /// a send that had already started may still go out.
+    pub fn put_before(&self, key: &str, payload: &[u8], end: Instant) -> TransportResult<()> {
+        let wait = end
+            .saturating_duration_since(Instant::now())
+            .min(DEFAULT_LOCK_WAIT);
+        self.with_session(wait, |session, _, _| {
+            remaining(end)?;
+            session.put(key, payload)
+        })?;
+        remaining(end).map(drop)
+    }
+
     pub fn get(
         &self,
         key: &str,

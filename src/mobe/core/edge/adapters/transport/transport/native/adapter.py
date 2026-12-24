@@ -107,8 +107,9 @@ class RustTransport:
 
         return deliver
 
-    def put(self, key, payload):
-        return self._call(self._native.put, str(key), bytes(payload))
+    def put(self, key, payload, *, deadline=None):
+        options = {} if deadline is None else {"deadline": float(deadline)}
+        return self._call(self._native.put, str(key), bytes(payload), **options)
 
     def get(self, key_expr, *, timeout=3.0, errors=None, all_replies=False):
         samples, error_replies = self._call(

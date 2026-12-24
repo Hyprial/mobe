@@ -137,7 +137,9 @@ class NativeTransport(Protocol):
 
     def link_diagnostic_counters(self) -> dict[str, int]: ...
 
-    def put(self, key: str, payload: bytes) -> None: ...
+    def put(self, key: str, payload: bytes, *, deadline: float | None = None) -> None:
+        """Publish bytes; nothing is sent after ``deadline`` on ``time.monotonic``."""
+        ...
 
     def get_liveliness(
         self, key_expr: str, *, timeout: float = 1.0

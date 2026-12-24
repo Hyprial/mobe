@@ -1,7 +1,7 @@
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub mod config;
 pub mod diagnostics;
@@ -210,6 +210,13 @@ impl Transport {
         keys::validate_key(key_expr, keys::Operation::Put)?;
         self.ensure_open()?;
         self.owner.put(key_expr, payload)
+    }
+
+    /// Put that is never sent after `end`; see [`recovery::SessionOwner::put_before`].
+    pub fn put_before(&self, key_expr: &str, payload: &[u8], end: Instant) -> TransportResult<()> {
+        keys::validate_key(key_expr, keys::Operation::Put)?;
+        self.ensure_open()?;
+        self.owner.put_before(key_expr, payload, end)
     }
 
     pub fn get(
