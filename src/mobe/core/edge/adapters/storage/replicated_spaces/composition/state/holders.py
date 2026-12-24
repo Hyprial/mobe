@@ -38,6 +38,11 @@
 # - An unreadable device roster (#1940) says nothing about the holder, so it is
 #   the error a caller sees first but no refusal for good: busy holders are
 #   still asked again, and the org join repeats until its own limit.
+# - #2144: a question that this node's own session replacement cut says
+#   nothing about the holder.  The join goes on with the next one, and
+#   ``sync-interrupted`` ranks like an offline holder: above "no holder", never
+#   a refusal for good, and the org join repeats it.  A candidate query cut the
+#   same way matters only when no other source names a holder.
 """Which holders a join asks, in which order, and when again."""
 
 from __future__ import annotations
@@ -74,13 +79,21 @@ def join_error_rank(error: OrgFsError) -> int:
     reason = error.details.get("reason") if isinstance(error.details, dict) else None
     if error.code == "no-holder-online":
         return 0
-    if reason == "supplier-not-online":
+    if reason in ("supplier-not-online", SYNC_INTERRUPTED):
         return 1
     if reason == "busy":
         return 2
     if error.code == "not-a-member":
         return _ROSTER_RANK if reason == "roster-unavailable" else 4
     return 3
+
+
+def join_interrupted(space_id: str, message: str, **details: str) -> OrgFsError:
+    """The retryable error of a join whose question this node's session replacement cut."""
+
+    return OrgFsError(
+        "unavailable", {"spaceId": space_id, **details, "reason": SYNC_INTERRUPTED, "message": message}
+    )
 
 
 def supplier_refused(space_id: str, holder: str, reason: str) -> OrgFsError:
@@ -105,17 +118,23 @@ def join_error_code(code: str) -> str:
 
 def transport_holder_candidates(
     session: TransportSession | None, node_id: str, is_host_peer: Callable[[str], bool],
-) -> tuple[str, ...]:
-    """Recover host candidates from live transport tokens after a missed announce."""
+) -> tuple[tuple[str, ...], bool]:
+    """Recover host candidates from live transport tokens after a missed announce.
+
+    The second value says that the query ran into its time or was cut, so that
+    an empty result does not mean that no host is online.
+    """
 
     if session is None:
-        return ()
+        return (), False
     try:
         samples = session.get_liveliness(
             f"{KeySpace().prefix}/liveliness/actor/*", timeout=1.0
         )
+    except TimeoutError:
+        return (), True
     except Exception:
-        return ()
+        return (), False
     prefix = f"{KeySpace().prefix}/liveliness/actor/"
     candidates: set[str] = set()
     for sample in samples:
@@ -124,7 +143,7 @@ def transport_holder_candidates(
         node = KeySpace().announced_identity(sample.key[len(prefix):])
         if node is not None and node != node_id and is_host_peer(node):
             candidates.add(node)
-    return tuple(sorted(candidates))
+    return tuple(sorted(candidates)), False
 
 
 class HolderRounds:
@@ -233,6 +252,7 @@ __all__ = [
     "SYNC_INTERRUPTED",
     "join_error_code",
     "join_error_rank",
+    "join_interrupted",
     "supplier_refused",
     "transport_holder_candidates",
 ]
