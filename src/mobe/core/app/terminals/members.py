@@ -226,11 +226,20 @@ def _start_command(row):
     return f"mobe agent start {row.harness} --name {quote(row.name)}{member}"
 
 
+def _not_restored_text(app, row, reason):
+    """Only the member that reads its Agent's mail is started by a message; one to another member is refused."""
+    agent = app.agents.get(row.name)
+    entry = app._harness_entry_member(agent) if agent is not None else None
+    reads = entry is None or message_reader(app, agent.uri) == app._canonical_harness_uri(row.name, row)
+    by_hand = f"o start it by hand, run `{_start_command(row)}`."
+    return (f"This Agent was not started again after the daemon restart: the terminal host {reason}. "
+            + (f"The next message to it tries again; t{by_hand}" if reads else f"T{by_hand}"))
+
+
 def _remember_not_restored(app, row, token, reason):
     if app.stop_event.is_set() or launch_resource_token(app.desired_state.load(), row) != token:
         return
-    message = (f"This Agent was not started again after the daemon restart: the terminal host {reason}. "
-               f"The next message to it tries again; to start it by hand, run `{_start_command(row)}`.")
+    message = _not_restored_text(app, row, reason)
     app._log("error", "daemon", "member.terminal.not_restored", member=row.member or row.name, detail=message)
     app.__dict__.setdefault("_not_restored", {})[app._canonical_harness_uri(row.name, row)] = (row.name, token, {
         "operationId": f"restore:{uuid4().hex}", "code": ipc_errors.HARNESS_START_FAILED,
@@ -247,12 +256,13 @@ def _row_of_launch(state, token):
 def not_restored_failure(app, name, state, running):
     """Why a member of *name* did not come back; *running* tells by address which members run."""
     tries = app.__dict__.get("_restoring_on_message", {})
-    for address, (owner, token, failure, _reason) in tuple(app.__dict__.get("_not_restored", {}).items()):
+    for address, (owner, token, failure, reason) in tuple(app.__dict__.get("_not_restored", {}).items()):
         under_way = tries.get(address)
         if under_way is not None and under_way.starting:
             continue
-        if owner == name and not running.get(address) and _row_of_launch(state, token) is not None:
-            return failure
+        row = _row_of_launch(state, token) if owner == name and not running.get(address) else None
+        if row is not None:
+            return {**failure, "message": _not_restored_text(app, row, reason)}
     return None
 
 
