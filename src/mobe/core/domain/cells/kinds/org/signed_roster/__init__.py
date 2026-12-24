@@ -3,7 +3,7 @@
 Pure functions over bytes that the caller passes in; no file, clock or key store
 is read, and nothing calls them yet.  The format is in
 ``contract/org-network/signed-roster.md`` and the Go side is
-``sidecar/mobe-tailcat/internal/signedroster``, which also merges lists and
+the sidecar's Go package ``signedroster``, which also merges lists and
 chooses ``join`` and ``n``.  Both sides read ``contract/fixtures/signed-roster/rows.json``.
 
 The raw bytes of a row are what is signed, stored and passed on.  Encode a row
