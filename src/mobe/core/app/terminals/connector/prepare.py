@@ -1,4 +1,8 @@
-"""Prepare a harness program and its private files for one member launch."""
+"""Prepare a harness program and its private files for one member launch.
+
+Claude gets the member's own rules plus mobe's message tools by name. A deny rule goes to Claude unchanged, and Claude
+lets it win over an allow rule. Without rules of its own a member gets the message tools only.
+"""
 
 import json
 import shutil
@@ -8,6 +12,7 @@ from pathlib import Path
 from mobe.core.app.plugins import claude_plan, load_manifest, materialize_claude_skill_plugin, pi_plan
 from mobe.core.edge.adapters.harness.claude.interface import prepare_claude_terminal
 from mobe.core.edge.adapters.harness.pi.interface import prepare_pi_terminal
+from mobe.core.runtime.ports.interface import MOBE_MESSAGE_TOOLS
 from mobe.kernel import secure_private_directory, write_private_file_atomic
 
 
@@ -61,6 +66,8 @@ def prepare_launch(spec, *, key, channel, context, environment, cwd, session_ref
         from mobe.core.edge.adapters.harness.claude.interface import gateway_environment as project_gateway
         base, model_env = project_gateway(spec, gateway_launch, environment)
         gateway_environment = {**base, **model_env}
+    declared = () if channel.authority is None else channel.allowed_tools
+    allowed = tuple(dict.fromkeys((*declared, *(f'mcp__mobe__{name}' for name in MOBE_MESSAGE_TOOLS))))
     config_dir = {**environment, **gateway_environment}.get('CLAUDE_CONFIG_DIR')
     agent_home = environment.get('MOBE_AGENT_DIR') if context is None else context.roots.agent_home
     prepared = prepare_claude_terminal(
@@ -68,7 +75,7 @@ def prepare_launch(spec, *, key, channel, context, environment, cwd, session_ref
         session_ref=session_ref, mode=mode, config_digest=digest,
         executable=Path(executable), cwd=cwd, mcp_module='mobe.core.edge.api.mcp.entry',
         mobe_home=channel.mobe_home, state_dir=channel.state_dir,
-        launch_id=launch_id, allowed_tools=channel.allowed_tools, disallowed_tools=channel.disallowed_tools,
+        launch_id=launch_id, allowed_tools=allowed, disallowed_tools=channel.disallowed_tools,
         plugin_dirs=plugins, plugin_mcp_configs=configs, permissions='auto', start_text=start_text,
         config_dir=Path(config_dir) if config_dir else None, agent_home=Path(agent_home) if agent_home else None,
     )

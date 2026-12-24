@@ -105,7 +105,7 @@ def rig(tmp_path_factory, authority):
     desired = DesiredStateStore(tmp_path / 'state' / 'desired.json')
     app = SimpleNamespace(
         agents=SimpleNamespace(require=lambda _: SimpleNamespace(agent_id='durable-id', is_main=False),
-                               find_destroy_plan=lambda _: None),
+                               get=lambda _: None, find_destroy_plan=lambda _: None),
         _agent_address=lambda name, owner=None: name,
         desired_state=desired, state_dir=tmp_path / 'state', mobe_home=tmp_path, epoch='epoch',
         _member_terminal_bindings={}, _agent_liveness=SimpleNamespace(binding=lambda _: None),
@@ -330,6 +330,32 @@ def test_resume_host_loss_and_stale_exit(rig):
     rig.host.rows = (replace(second, evidence=TerminalEvidence.PROGRAM_ENDED),)
     assert not replacement.running
     assert rig.desired.load().harnesses == (spec,)
+
+
+MESSAGE_RULES = [f'mcp__mobe__{name}' for name in (
+    'harness_read', 'harness_read_body', 'harness_reply', 'harness_ack', 'harness_send', 'harness_whoami',
+    'harness_targets', 'harness_progress', 'workflow_complete', 'workflow_fail')]
+
+
+@pytest.mark.parametrize('options,allow,deny', [
+    (None, [], []),
+    ({'allowedTools': ['Read'], 'disallowedTools': ['mcp__mobe__harness_send', 'Bash(rm:*)']},
+     ['Read'], ['mcp__mobe__harness_send', 'Bash(rm:*)']),
+    ({'allowedTools': ['Bash(mobe:*)', 'mcp__mobe__harness_delegate']}, ['Bash(mobe:*)', 'mcp__mobe__harness_delegate'], []),
+])
+def test_every_claude_start_adds_exactly_mobes_message_tools(rig, options, allow, deny):
+    from mobe.core.runtime.harness.worker_channel import WorkerAuthorityPolicy
+
+    connector, _ = rig.boot()
+    authority = None if options is None else WorkerAuthorityPolicy(options, 1, 'policy')
+    channel = build_worker_channel(actor='agent:owner:node:worker', session_ref=str(uuid4()),
+                                   mobe_home=connector.app.mobe_home, state_dir=connector.app.state_dir, authority=authority)
+    connector(rig.spec, channel, None, {})
+    argv, _ = rig.host.launches[0]
+    settings = json.loads(Path(argv[argv.index('--settings') + 1]).read_text())
+    assert sorted(settings['permissions']['allow']) == sorted([*allow, *MESSAGE_RULES])
+    assert settings['permissions']['deny'] == deny
+    assert argv[argv.index('--permission-mode') + 1] == 'auto'
 
 
 def test_own_member_digest_uses_cell_name_env_and_launched_policy(rig, monkeypatch):
