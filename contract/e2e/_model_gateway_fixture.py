@@ -9,6 +9,17 @@
 # - The upstream is synthetic: an OpenAI-compatible loopback server whose key is
 #   random per run and protected in the evidence. It records whether each call
 #   carried that key, never the key itself.
+# - The upstream's provider name must be no Magpie preset: adding a preset keeps
+#   the vendor's other addresses (only url= is replaced) and asks the vendor at
+#   once. The name is looked up in `magpie presets` of the Magpie under test
+#   before the add, and the stored providers.json is checked after it. The file
+#   and that list read the same in 0.1.5692, 0.1.6098 and 0.1.7042 and need no
+#   management key. Anything unread or unknown stops the run.
+# - Only the OpenAI address is set, because the stand-in speaks only that. Magpie
+#   translates other request forms for a custom provider with no address for them.
+# - Magpie processes of this fixture get a loopback proxy that refuses every host
+#   and notes it. models.dev and usemagpie.ai are Magpie's own background reads;
+#   any other host fails the run. The daemon's environment is not changed.
 # - The model-gateway exposure uses --proxy-protocol none: Magpie answers 400 to a
 #   connection that starts with a PROXY v2 header (KP-223), and the probe here
 #   records that answer instead of assuming it.
@@ -20,6 +31,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import shlex
 import signal
 import socket
@@ -30,11 +42,17 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from secrets import token_urlsafe
-from typing import Any
+from typing import Any, Collection, Mapping
+from urllib.parse import urlsplit
 
 MAGPIE_ENV = "MOBE_E2E_MAGPIE"
 MODEL = "e2e-model"
-UPSTREAM = "synthetic"
+UPSTREAM = "mobe-e2e-local"
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+BACKGROUND_HOSTS = frozenset({"models.dev", "usemagpie.ai"})
+_ADDRESS_FIELDS = ("chat", "responses", "anthropic", "gemini", "decide")
+_REDIRECT_FIELDS = ("proxy", "resolve", "addresses", "socket")
+_LINK_FIELDS = frozenset({"website", "keysUrl", "iconUrl"})
 GUARD_EXIT = 97
 SLOW_CHUNKS = 40
 SLOW_INTERVAL = 0.5
@@ -43,6 +61,107 @@ _PROXY_V2_SIGNATURE = b"\r\n\r\n\x00\r\nQUIT\n"
 
 class ModelPrerequisite(RuntimeError):
     """An authored prerequisite message safe to include in evidence."""
+
+
+class UnsafeProvider(AssertionError):
+    """A model provider that might send outside this host; raised before it is used."""
+
+
+def preset_ids(listed: subprocess.CompletedProcess[str]) -> frozenset[str]:
+    """The ids `magpie presets` offers to add; an output without them is unreadable."""
+
+    ids = frozenset(re.findall(r"magpie provider add ([a-z0-9][a-z0-9._-]*)", listed.stdout))
+    if listed.returncode != 0 or "deepseek" not in ids:
+        raise UnsafeProvider("the Magpie under test did not list its presets")
+    return ids
+
+
+def _strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    items = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    return [text for item in items for text in _strings(item)]
+
+
+def _reaches_only(url: Any, hosts: Collection[str]) -> bool:
+    if not isinstance(url, str) or any(char.isspace() or char in "@\\" for char in url):
+        return False
+    try:
+        parts = urlsplit(url)
+        _ = parts.port
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and parts.hostname in hosts
+
+
+def require_local_providers(
+    config_home: Path | str, presets: Collection[str], expected: Mapping[str, Collection[str]],
+) -> None:
+    """Stop unless Magpie stores exactly ``expected``, none a preset, every address allowed.
+
+    ``expected`` maps a provider id to the hosts it may reach besides loopback.
+    """
+
+    try:
+        stored = Path(config_home) / "magpie" / "providers.json"
+        rows = {row["id"]: row for row in json.loads(stored.read_text(encoding="utf-8"))["providers"]}
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        raise UnsafeProvider("the stored provider configuration could not be read") from None
+    if set(rows) != set(expected):
+        raise UnsafeProvider("the stored providers are not the expected ones")
+    for name, row in rows.items():
+        hosts = LOOPBACK_HOSTS | set(expected[name])
+        if name in presets or row.get("preset"):
+            raise UnsafeProvider(f"provider {name} is a Magpie preset")
+        if any(row.get(field) for field in _REDIRECT_FIELDS):
+            raise UnsafeProvider(f"provider {name} redirects its connections")
+        addresses = [row[field] for field in _ADDRESS_FIELDS if row.get(field)]
+        links = [
+            text for key, value in row.items() if key not in _LINK_FIELDS
+            for text in _strings(value) if "://" in text
+        ]
+        if not addresses or not all(_reaches_only(url, hosts) for url in addresses + links):
+            raise UnsafeProvider(f"provider {name} has an address that is not allowed")
+
+
+def add_local_provider(magpie: "IsolatedMagpie", url: str, key: str) -> None:
+    """Add the synthetic upstream, checked before the add and again after it."""
+
+    presets = preset_ids(magpie.cli("presets"))
+    if UPSTREAM in presets:
+        raise UnsafeProvider(f"provider {UPSTREAM} is a Magpie preset")
+    added = magpie.cli("provider", "add", UPSTREAM, f"url={url}", f"key={key}", f"models={MODEL}")
+    if added.returncode != 0:
+        raise UnsafeProvider("the Magpie under test did not add the synthetic upstream")
+    require_local_providers(magpie.env["XDG_CONFIG_HOME"], presets, {UPSTREAM: ()})
+
+
+class RefusingProxy:
+    """A loopback proxy that notes every host asked for and refuses it."""
+
+    def __init__(self) -> None:
+        self.hosts: set[str] = set()
+        hosts = self.hosts
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_args: Any) -> None:
+                return None
+
+            def _refuse(self) -> None:
+                target = f"//{self.path}" if self.command == "CONNECT" else self.path
+                hosts.add(urlsplit(target).hostname or "unreadable")
+                self.send_error(403)
+
+            do_CONNECT = do_GET = do_HEAD = do_POST = do_PUT = _refuse
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server.daemon_threads = True
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self._server.server_address[1]}"
+
+    def close(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
 
 
 def magpie_binary() -> str:
@@ -248,13 +367,23 @@ class StreamWatch:
 class IsolatedMagpie:
     """One `magpie serve` under a role's own HOME, reached only at its pinned address."""
 
-    def __init__(self, binary: str, env: dict[str, str], log: Path) -> None:
+    def __init__(self, binary: str, env: dict[str, str], log: Path, *, proxy: bool = True) -> None:
         self.binary = binary
         self.env = dict(env)
+        self.proxy = RefusingProxy() if proxy else None
+        if self.proxy is not None:
+            for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+                self.env[name] = self.env[name.lower()] = self.proxy.url
+            self.env["NO_PROXY"] = self.env["no_proxy"] = "127.0.0.1,localhost,::1"
         self.port = int(self.env["MAGPIE_ADDR"].rsplit(":", 1)[1])
         self.log = log
         self.process: subprocess.Popen[bytes] | None = None
         self.pid: int | None = None
+
+    def unexpected_hosts(self) -> list[str]:
+        """Hosts asked of the proxy beyond Magpie's own background reads."""
+
+        return [] if self.proxy is None else sorted(set(self.proxy.hosts) - BACKGROUND_HOSTS)
 
     def start(self, timeout: float = 30) -> dict[str, Any]:
         with self.log.open("ab") as output:
@@ -319,6 +448,7 @@ class IsolatedMagpie:
     def stop(self, timeout: float = 15) -> bool:
         process = self.process
         if process is None:
+            self._close_proxy()
             return True
         if process.poll() is None:
             try:
@@ -330,7 +460,12 @@ class IsolatedMagpie:
             except ProcessLookupError:
                 process.wait(timeout=timeout)
         self.process = None
+        self._close_proxy()
         return True
+
+    def _close_proxy(self) -> None:
+        if self.proxy is not None:
+            self.proxy.close()
 
 
 def proxy_v2_answer(port: int) -> str:

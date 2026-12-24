@@ -39,6 +39,7 @@ from _model_gateway_fixture import (  # noqa: E402
     ModelPrerequisite,
     StreamWatch,
     SyntheticUpstream,
+    add_local_provider,
     admin_token,
     files_containing,
     guard_role,
@@ -158,9 +159,9 @@ def smoke(root: Path, binary: str, checks: dict[str, Any], protected: set[str]) 
             magpies[role] = IsolatedMagpie(binary, envs[role], root / role / "magpie-serve.log")
             checks[f"gateway-{role}"] = magpies[role].start()
         alice, bob = magpies["a"], magpies["b"]
-        added = alice.cli("provider", "add", UPSTREAM, f"url={upstream.url}", f"key={upstream.key}", f"models={MODEL}")
+        add_local_provider(alice, upstream.url, upstream.key)
         nonce = token_hex(8)
-        checks["aliceLocalTurn"] = added.returncode == 0 and alice.chat(f"{UPSTREAM}/{MODEL}", nonce) == (200, f"e2e-033:{nonce}")
+        checks["aliceLocalTurn"] = alice.chat(f"{UPSTREAM}/{MODEL}", nonce) == (200, f"e2e-033:{nonce}")
         checks["proxyV2AnswerFromAliceMagpie"] = proxy_v2_answer(alice.port)
         forwarder = Forwarder(alice.port)
         grant_id = "sg." + "a" * 26
@@ -206,6 +207,7 @@ def smoke(root: Path, binary: str, checks: dict[str, Any], protected: set[str]) 
         checks["ledgerReleased"] = json.loads(ledger.read_text(encoding="utf-8"))["owned"] == []
         held.join(40)
         checks["heldStreamAfterWithdraw"] = {"outcome": held.outcome, "chunks": held.chunks, "judgement": "recorded only"}
+        checks["unexpectedHosts"] = sorted({host for item in magpies.values() for host in item.unexpected_hosts()})
         checks["adapterModule"] = "this checkout"
     finally:
         for magpie in magpies.values():
@@ -232,6 +234,7 @@ def verdict(checks: dict[str, Any]) -> str:
         and checks.get("modelUnlisted") is True
         and checks.get("freshTurnAfterWithdrawStatus") != 200
         and checks.get("ledgerReleased") is True
+        and checks.get("unexpectedHosts") == []
     )
     return "PASS" if passed else "FAIL"
 

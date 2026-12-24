@@ -100,6 +100,10 @@ key is protected in the evidence.
 Each role's Magpie runs under that role's own `HOME` and `XDG_CONFIG_HOME`,
 which is the daemon's home. It has a pinned loopback `MAGPIE_ADDR`, and
 statistics, account discovery and handover are off before its first start.
+The upstream's provider name must not be in `magpie presets`, and every stored
+address must be loopback; otherwise step 11 fails before any prompt is sent.
+The runner's Magpie processes get a refusing loopback proxy, and a host other
+than `models.dev` or `usemagpie.ai` fails the run.
 Before any daemon starts, a guard named `magpie` is placed first on every role's
 `PATH`. It passes only `gateway-key` and refuses everything else with exit 97,
 so a recipient daemon that finds its gateway offline cannot install or start a
@@ -114,7 +118,7 @@ service in the host's user service manager. Only Alice and Bob run a Magpie.
 13. Require Bob's received row to be effective with `keyStored=false`, no
     `entryId` and `service.kind=model-gateway`. Carol has no row. Connect
     `model-bob`. Require Bob's Magpie to list
-    `<providerId>/synthetic/e2e-model`. `providerId` is derived independently
+    `<providerId>/mobe-e2e-local/e2e-model`. `providerId` is derived independently
     from (org, grantor, grantId). Read the provider with Bob's daemon-owned
     management key: its name is its id, `chat` is the mapping's loopback `/v1`,
     and it has no key and no preset. Require a `ready` gateway state event and

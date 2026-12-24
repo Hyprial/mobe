@@ -34,6 +34,7 @@ from _model_gateway_fixture import (  # noqa: E402
     IsolatedMagpie,
     StreamWatch,
     SyntheticUpstream,
+    add_local_provider,
     admin_token,
     files_containing,
     gateway_states,
@@ -126,9 +127,7 @@ class ModelBranch:
             magpie = self.magpies[role] = IsolatedMagpie(self.binary, daemon.env, daemon.root / "magpie-serve.log")
             started[role] = magpie.start()
         alice = self.magpies["a"]
-        added = alice.cli("provider", "add", UPSTREAM, f"url={upstream.url}", f"key={upstream.key}", f"models={MODEL}")
-        if added.returncode != 0:
-            raise ScenarioFailure("Alice's Magpie did not add the synthetic upstream")
+        add_local_provider(alice, upstream.url, upstream.key)
         local = f"{UPSTREAM}/{MODEL}"
         if local not in alice.models():
             raise ScenarioFailure("Alice's Magpie does not list the synthetic model")
@@ -136,6 +135,7 @@ class ModelBranch:
         status, content = alice.chat(local, nonce)
         if status != 200 or content != f"e2e-033:{nonce}" or not self.last_upstream_call().get("authorized"):
             raise ScenarioFailure("Alice's local model turn did not reach the synthetic upstream")
+        self._require_no_other_host()
         self.gateways_ready = True
         self.evidence.update(magpieVersion=version)
         return {
@@ -145,6 +145,11 @@ class ModelBranch:
             "aliceLocalTurn": True,
             "proxyV2AnswerFromAliceMagpie": proxy_v2_answer(alice.port),
         }
+
+    def _require_no_other_host(self) -> None:
+        asked = sorted({host for magpie in self.magpies.values() for host in magpie.unexpected_hosts()})
+        if asked:
+            raise ScenarioFailure("a Magpie asked for another host: " + ", ".join(asked))
 
     def phase_grant(self) -> dict[str, Any]:
         """Expose Alice's Magpie as a model gateway and grant it to Bob's exact device."""
@@ -246,6 +251,7 @@ class ModelBranch:
         after = token_hex(8)
         renewed_status, renewed_content = bob.chat(self.model, after)
         providers = [ident for ident in bob.providers(self.token) if ident.startswith("mobe-grant-")]
+        self._require_no_other_host()
         exposed = {role: self.s.daemons[role].root for role in ("a", "b", "c")}
         leaks = {
             role: files_containing(root / "home", self.upstream.key) + files_containing(root / "state", self.upstream.key)
