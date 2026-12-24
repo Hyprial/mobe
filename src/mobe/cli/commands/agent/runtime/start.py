@@ -4,7 +4,11 @@ The command names no run mode: there is one. A real terminal enters the member's
 screen after the start; `--detach` and `--json` do not. Whether a harness has a
 screen at all comes from its declared capability, and whether it can be started is
 the daemon's answer. `--headless` and `--replace-interactive` are unknown options;
-they are refused here because unknown options otherwise reach the harness.
+they are refused here because unknown options otherwise reach the harness, or
+fill the optional harness argument, so this is checked before anything else.
+
+Once the daemon has accepted a start, a failure to open the screen is a warning:
+whatever it is, the answer must say the Agent has started, or it gets started twice.
 """
 
 from __future__ import annotations
@@ -119,7 +123,8 @@ def start(
         from mobe.kernel import TIERS
 
         runtime_args = tuple(ctx.args)
-        gone = {arg.split("=", 1)[0] for arg in runtime_args} & {"--replace-interactive", "--headless"}
+        given_args = (harness_kind or "", *runtime_args)
+        gone = {arg.split("=", 1)[0] for arg in given_args} & {"--replace-interactive", "--headless"}
         if gone:
             raise services.CliError(
                 codes.INVALID_ARGUMENT,
@@ -314,7 +319,12 @@ def start(
                 from mobe.cli.commands.agent.runtime.interactive import _with_plugin_warnings
 
                 started = _with_plugin_warnings(dict(started), plugin_warnings)
-            return member_terminal(name, member, json_output=json_output, started=started, detach=detach)
+            try:
+                return member_terminal(name, member, json_output=json_output, started=started, detach=detach)
+            except Exception as error:
+                warn(f"The Agent has started, but its screen could not be opened: {error} "
+                     "Do not start it again; open it with the attach command in this answer.", json_output=json_output)
+                return member_terminal(name, member, json_output=json_output, started=started, detach=True)
         return started
 
     services.runtime.execute(operation, json_output=json_output)

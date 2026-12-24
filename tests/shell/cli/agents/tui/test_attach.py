@@ -97,14 +97,33 @@ def test_harness_without_a_screen_is_left_to_the_daemon(requests, harness):
     assert 'attachCommand' not in json.loads(result.stdout)
 
 
-@pytest.mark.parametrize('argv', [['--headless'], ['--', '--headless']])
-def test_removed_headless_option_is_unknown_and_says_what_to_do(requests, argv):
+@pytest.mark.parametrize('option', ['--headless', '--replace-interactive'])
+@pytest.mark.parametrize('argv', [['codex', '{gone}'], ['codex', '--', '{gone}'], ['--tier', 'fast', '{gone}'], ['{gone}']])
+def test_removed_option_is_unknown_and_says_what_to_do(requests, argv, option):
     calls = requests([])
-    result = CliRunner().invoke(app, ['agent', 'start', 'codex', '--name', 'worker', '--json', *argv])
+    given = [option if item == '{gone}' else item for item in argv]
+    result = CliRunner().invoke(app, ['agent', 'start', '--name', 'worker', '--json', *given])
     body = json.loads(result.stdout)
     assert result.exit_code == 1 and body['code'] == 'INVALID_ARGUMENT'
-    assert 'Unknown option --headless' in result.stdout and '--detach' in result.stdout
+    assert f'Unknown option {option}' in result.stdout and '--detach' in result.stdout
     assert not calls
+
+
+def test_a_screen_that_cannot_open_still_says_the_agent_started(requests, monkeypatch):
+    from mobe.cli.commands.agent import tui
+
+    calls = requests([{'launchId': 'x'}])
+    monkeypatch.setattr(tui, 'operator_tty', lambda quiet: nullcontext(None if quiet else 7))
+
+    def broken(*args, **kwargs):
+        raise OSError('viewer refused.')
+
+    monkeypatch.setattr(tui, 'follow_terminal', broken)
+    result = CliRunner().invoke(app, ['agent', 'start', 'codex', '--name', 'worker'])
+    assert result.exit_code == 0, result.output
+    assert [method for method, _, _ in calls] == ['agent.start']
+    assert 'The Agent has started' in result.stderr and 'viewer refused.' in result.stderr
+    assert 'mobe agent tui attach worker' in result.stdout
 
 
 @pytest.mark.parametrize("args", [["--effort", "high"], ["--permission-mode", "plan"]])
