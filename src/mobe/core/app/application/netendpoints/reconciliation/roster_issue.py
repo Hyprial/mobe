@@ -202,7 +202,7 @@ class SignedRosters:
 
     def _keep(self, table: Any) -> None:
         service, root = self._app._tailnet_service, table.tailnet_id
-        target = service.bind(Scope(local_scope_id=root, tailnet_id=root, owns_network=table.role == "authority"))
+        target = service.bind(Scope(local_scope_id=root, tailnet_id=root, owns_network=True))
         trusted, raws = service.read_signed_roster(target, _REQUEST_SECONDS)
         if table.role != "authority":
             if trusted is None and not raws:
