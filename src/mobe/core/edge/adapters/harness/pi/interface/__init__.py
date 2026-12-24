@@ -6,7 +6,8 @@ folder is trusted ahead of time only when mobe made it and holds none of them,
 judged at every launch; that mobe made it is proven, not taken on the caller's
 word.  mobe's Pi launcher runs trusted folders only and Pi's
 own question is never shown, so any other folder is refused as today until the
-user types ``--approve``.
+user types ``--approve``.  Under a policy the folder is resolved once and
+``PiSdkLaunch.cwd`` names it, so the caller starts the program there.
 """
 
 from __future__ import annotations
@@ -58,14 +59,22 @@ def prepare_pi_terminal(
     if len(command) != 1:
         raise ValueError('Pi terminal requires one SDK executable')
     args = validate_harness_launch_args('pi', spec.args, permissions=permissions)
-    trust = None
-    if permissions is not None and mobe_workspace:
-        require_agent_workspace(cwd, context.roots.agent_home)
-    if _trust_ahead(cwd, permissions, mobe_workspace) and '--approve' not in args:
-        trust = resolve_approved_pi_project(cwd=str(cwd), runtime_args=(*args, '--approve'),
-                                            own_workspace=context.roots.workspace_root, command_name=spec.name)
-        if trust.repository_root != trust.cwd or Path.home().resolve().is_relative_to(trust.cwd):
-            raise ValueError("Pi folder trust is limited to the member's workspace")
+    trust = folder = None
+    if permissions is not None:
+        folder, typed = Path(cwd).resolve(strict=True), '--approve' in args
+        if mobe_workspace:
+            require_agent_workspace(folder, context.roots.agent_home)
+        if typed or _trust_ahead(folder, permissions, mobe_workspace):
+            trust = resolve_approved_pi_project(
+                cwd=str(cwd), runtime_args=args if typed else (*args, '--approve'),
+                own_workspace=context.roots.workspace_root, command_name=spec.name, command_headless=False,
+                command_model_provider=spec.model_provider, command_model=spec.model,
+                command_session_ref=session_ref if mode == 'resume' else None,
+            )
+            if trust.cwd != folder:
+                raise ValueError('The folder of this Pi member changed while it was being started. Start it again.')
+            if not typed and (trust.repository_root != folder or Path.home().resolve().is_relative_to(folder)):
+                raise ValueError("Pi folder trust is limited to the member's workspace")
     resume = mode == 'resume'
     launch = pi_sdk_launch_from_spec(
         context, replace(spec, cwd=str(cwd), args=args, session_ref=session_ref if resume else None),
@@ -74,6 +83,8 @@ def prepare_pi_terminal(
         additional_skill_paths=skill_dirs, append_system_prompt=(_CHANNEL_PROMPT,), session_name=spec.nickname or spec.name,
         trust=trust,
     )
+    if folder is not None:
+        launch = replace(launch, cwd=folder)
     if '--offline' in args:
         return replace(launch, environment={**launch.environment, 'PI_OFFLINE': '1'})
     return launch

@@ -24,6 +24,10 @@ Decision record (hc-only step 2, #2463, 2026-12-24):
 - Trust outlives a launch, so a trust given here is noted beside the config file
   and taken back when a later launch may not give it.  A trust without a note is
   the user's own and is never removed.
+- Under a policy the folder is resolved once, and ``PreparedClaudeTerminal.cwd`` is
+  the resolved path.  The caller starts the program there, so a link that changes
+  afterwards cannot move it out of the folder that was judged.  Without a policy
+  the folder stays as the caller spelled it.
 - Only the workspace itself is written.  Claude looks trust up by the Git root
   (for a worktree, the main checkout), so its question may still appear there;
   ``trust_question_expected`` says so.
@@ -339,6 +343,7 @@ def prepare_claude_terminal(
     options = (*validate_harness_launch_args("claude", (), permissions=permissions), *_options(spec))
     trust = None
     if permissions is not None:
+        cwd = cwd.resolve(strict=True)
         trust = _own_config_directory(config_dir, agent_home), _trust_ahead(
             cwd, agent_home, permissions=permissions, mobe_workspace=mobe_workspace)
         if permissions == "no-ask-listed":
@@ -390,7 +395,7 @@ def prepare_claude_terminal(
         }
         question = None
         if trust is not None:
-            question = _settle_trust(trust[0], cwd.resolve(strict=True), ahead=trust[1], required=permissions != "ask")
+            question = _settle_trust(trust[0], cwd, ahead=trust[1], required=permissions != "ask")
         return PreparedClaudeTerminal(
             agent_id, member, session_ref, config_digest, argv, cwd, environment, directory,
             project_settings_read="--setting-sources" not in options, trust_question_expected=question,

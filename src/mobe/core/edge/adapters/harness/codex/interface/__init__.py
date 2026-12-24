@@ -37,6 +37,7 @@ class CodexTerminalPair:
     environment: dict[str, str] = field(repr=False)
     client: CodexMemberClient = field(repr=False)
     trust_question_expected: bool | None = None
+    cwd: Path | None = None
 
 
 def prepare_codex_terminals(
@@ -63,8 +64,10 @@ def prepare_codex_terminals(
     if full_access:
         args = full_access_args(args)
     trust_args: tuple[str, ...] = ()
-    if permissions is not None and mobe_workspace:
-        require_agent_workspace(cwd, context.roots.agent_home)
+    if permissions is not None:
+        cwd = Path(cwd).resolve(strict=True)
+        if mobe_workspace:
+            require_agent_workspace(cwd, context.roots.agent_home)
     ahead = trust_ahead(cwd, permissions=permissions, mobe_workspace=mobe_workspace)
     if ahead:
         trust_args = _config_argv(workspace_trust(cwd))
@@ -117,4 +120,5 @@ def prepare_codex_terminals(
     return CodexTerminalPair((*command, '--no-daemon', 'app-server', *server_config, '--listen', endpoint),
                              (*command, *tui_args, *trust_args, '--no-alt-screen', '-c', 'check_for_update_on_startup=false',
                               '--remote', endpoint), env, client,
-                             None if permissions is None else not ahead and trust_question_expected(cwd, root))
+                             None if permissions is None else not ahead and trust_question_expected(cwd, root),
+                             None if permissions is None else cwd)

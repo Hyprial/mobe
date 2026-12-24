@@ -60,6 +60,30 @@ def test_a_policy_never_trusts_more_than_the_workspace(workspace, monkeypatch):
         prepare_pi_terminal(spec, permissions="no-ask-any", **kwargs)
 
 
+@pytest.mark.parametrize("permissions", [None, "ask", "no-ask-any"])
+def test_a_link_is_followed_once_and_named_only_under_a_policy(workspace, permissions):
+    spec, kwargs = workspace
+    link = kwargs["cwd"].parent / "link"
+    link.symlink_to(kwargs["cwd"])
+    launch = prepare_pi_terminal(spec, permissions=permissions, **(kwargs | {"cwd": link}))
+    assert launch.cwd == (None if permissions is None else kwargs["cwd"].resolve())
+    assert launch.argv == prepare_pi_terminal(spec, **kwargs).argv
+
+
+@pytest.mark.parametrize("permissions", ["ask", "no-ask-any"])
+def test_a_workspace_outside_git_starts_as_with_a_typed_approval(workspace, permissions):
+    spec, kwargs = workspace
+    roots = kwargs["context"].roots
+    roots.agent_home = roots.agent_home / "home"
+    own = roots.workspace_root = roots.agent_home / "workspace"
+    own.mkdir(mode=0o700)
+    kwargs = kwargs | {"cwd": own}
+    typed = prepare_pi_terminal(spec, **kwargs)
+    for asked in (spec, without_approval(spec)):
+        launch = prepare_pi_terminal(asked, permissions=permissions, mobe_workspace=True, **kwargs)
+        assert (launch.argv, launch.cwd) == (typed.argv, own.resolve())
+
+
 @pytest.mark.parametrize("permissions", ["ask", "no-ask-any"])
 def test_a_folder_outside_the_agents_home_is_not_mobes_workspace(workspace, permissions):
     spec, kwargs = workspace

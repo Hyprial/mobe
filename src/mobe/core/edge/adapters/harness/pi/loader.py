@@ -467,6 +467,7 @@ class PiSdkLaunch:
     native_root: Path
     session_root: Path
     receipt_path: Path
+    cwd: Path | None = None
 
 
 def _runtime_root(value: object, label: str) -> Path:

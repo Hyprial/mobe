@@ -13,6 +13,8 @@ Decision record (hc-only step 2, #2463, 2026-12-24):
   could run more than the member may (t1rd, 2026-12-24).
   Codex looks from the Git root down to the folder, and for a worktree also in
   the main checkout.  A ``.git`` folder without ``HEAD`` is no Git root to it.
+- Under a policy ``prepare_codex_terminals`` resolves the folder once, and its
+  pair names the resolved path in ``cwd``, where the caller starts both programs.
 - When mobe cannot tell whether such a ``.codex`` exists, it counts as found.
 - ``trust_question_expected`` only forecasts Codex's question, so a config file
   that cannot be read gives None, "unknown", and never stops a launch.  Paths are

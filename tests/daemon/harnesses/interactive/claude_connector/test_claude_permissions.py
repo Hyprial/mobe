@@ -236,6 +236,17 @@ def test_a_git_file_without_a_main_checkout_leaves_the_folder_itself(tmp_path, m
     assert launch.trust_question_expected is False
 
 
+@pytest.mark.parametrize("permissions", [None, "ask", "no-ask-listed", "no-ask-any"])
+def test_a_link_is_followed_once_and_only_under_a_policy(tmp_path, member, permissions):
+    link = tmp_path / "link"
+    link.symlink_to(member["cwd"])
+    launch = prepare(tmp_path, permissions=permissions, **(member | {"cwd": link}))
+    folder = link if permissions is None else member["cwd"].resolve()
+    assert launch.cwd == folder
+    server = json.loads((launch.directory / "mcp.json").read_bytes())["mcpServers"]["mobe"]["args"]
+    assert server[server.index("--cwd") + 1] == str(folder)
+
+
 def test_a_folder_outside_the_agents_home_is_not_mobes_workspace(tmp_path, member):
     with pytest.raises(ValueError, match="not made by mobe"):
         prepare(tmp_path, permissions="ask", mobe_workspace=True, **member)

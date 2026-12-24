@@ -130,6 +130,15 @@ def test_a_workspace_that_gains_project_settings_loses_trust_at_the_next_launch(
     assert second.trust_question_expected is True
 
 
+@pytest.mark.parametrize("permissions", [None, "ask", "no-ask-any"])
+def test_a_link_is_followed_once_and_only_under_a_policy(root, permissions):
+    link = root / "link"
+    link.symlink_to(root)
+    pair = member(root, cwd=link, permissions=permissions)
+    assert pair.cwd == (None if permissions is None else root.resolve())
+    assert pair.client.cwd == (link if permissions is None else root.resolve())
+
+
 @pytest.mark.parametrize("place", ["root", "main"])
 def test_a_workspace_below_a_project_with_settings_is_not_trusted_ahead(tmp_path, monkeypatch, place):
     monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path.parent / "someone"))
