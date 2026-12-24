@@ -117,6 +117,14 @@ from .inbox_watch import (
     backoff_ms,
 )
 from .model_projection import binding_directory, execution_directory, write_settings
+from .agent_terminal import (
+    AgentActivity,
+    AgentBlocked,
+    AgentCommand,
+    AgentTerminalError,
+    AgentTerminalState,
+    AgentTerminals,
+)
 from .member_terminal import MemberTerminalKey, ObservedTerminal, TerminalEvidence
 from .observation import (
     AgentDirectoryNotice,
@@ -537,6 +545,12 @@ __all__ = [
     "is_adapter_platform",
     "is_adapter_provider",
     "split_legacy_launch_rows",
+    "AgentActivity",
+    "AgentBlocked",
+    "AgentCommand",
+    "AgentTerminalError",
+    "AgentTerminalState",
+    "AgentTerminals",
     "MemberTerminalKey",
     "ObservedTerminal",
     "TurnRoute",

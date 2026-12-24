@@ -71,6 +71,7 @@ class InboxServiceCoreMixin:
         human_wake_gate: HumanWakeGate | None = None,
         recipient_claimed: Callable[[str], bool | None] | None = None,
         on_history_commit: Callable[[InboxMessage], None] | None = None,
+        on_received: Callable[[str], None] | None = None,
         _serialized_by_actor: bool = False,
     ) -> None:
         database.parent.mkdir(parents=True, exist_ok=True)
@@ -89,9 +90,7 @@ class InboxServiceCoreMixin:
         self.max_custody_bytes = max_custody_bytes
         self.node_id = node_id
         self.hold_policy = hold_policy or HoldPolicy()
-        self._interactive_recipient = interactive_recipient or (
-            lambda _recipient: False
-        )
+        self._interactive_recipient = interactive_recipient or (lambda _recipient: False)
         self._pending_link_notices: deque[_ExpiredSenderNotice] = deque()
         # Per-instance so a daemon or agent can be configured independently
         # without mutating the class default other instances read.
@@ -110,6 +109,7 @@ class InboxServiceCoreMixin:
         )
         self._recipient_claimed = recipient_claimed
         self._on_history_commit = on_history_commit
+        self._on_received = on_received
         self._initialize_system_notices()
         self._alarm = AlarmEmitter(
             self._logger,

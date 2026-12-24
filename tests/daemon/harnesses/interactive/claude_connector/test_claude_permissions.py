@@ -2,7 +2,6 @@
 
 import ast
 import json
-import sys
 from pathlib import Path
 
 import pytest
@@ -27,24 +26,13 @@ def expected_argv(launch, tmp_path, *policy):
         str(tmp_path / "claude"), *policy, "--model", "demo", "--session-id", launch.session_ref,
         "--name", "Editor", "--strict-mcp-config", "--mcp-config", str(launch.directory / "mcp.json"),
         "--settings", str(launch.directory / "settings.json"),
-        "--dangerously-load-development-channels", "server:mobe", "--append-system-prompt", PROMPT,
+        "--append-system-prompt", PROMPT,
     )
 
 
 def expected_settings(launch, **extra):
-    def hook(module, *args, **options):
-        return [{"type": "command", "command": sys.executable, "args": ["-m", module, *args], **options}]
-
-    recover = hook("fixture.channel", "claude-channel-recover", "--signal-path", str(launch.directory / "recover"))
-    turns = launch.directory / "turns"
     return json.dumps({
         "permissions": {"allow": ["mcp__mobe__harness_read"], "deny": ["Bash"]},
-        "hooks": {
-            "SessionStart": [{"matcher": "startup|resume|clear|compact", "hooks": recover}],
-            "UserPromptSubmit": [{"hooks": hook("fixture.pulse", "--signal-dir", str(turns / "start"), timeout=5)}],
-            "Stop": [{"hooks": hook("fixture.pulse", "--signal-dir", str(turns), timeout=5)}],
-            "StopFailure": [{"hooks": recover}],
-        },
         **extra,
     }).encode()
 

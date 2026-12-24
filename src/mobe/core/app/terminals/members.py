@@ -111,6 +111,33 @@ def restore_member(app, state, row):
     return decision.action in ("relaunch", "adopt")
 
 
+def _ended_row(app, address):
+    """The row of a member whose program ended by itself; a stop by the user removes the row."""
+    rows = [row for row in app.desired_state.load().harnesses if app._canonical_harness_uri(row.name, row) == address]
+    return rows[0] if len(rows) == 1 and rows[0].status == "stopped" else None
+
+
+def start_ended_member(app, address):
+    try:
+        row = _ended_row(app, address)
+        if row is not None:
+            app.start_agent({"name": row.name, "member": row.member or row.name, "harness": row.harness,
+                             "mode": "interactive"})
+    except Exception as error:  # noqa: BLE001 - the message stays in the inbox and the next one tries again
+        app._log("warn", "daemon", "member.terminal.message_start_failed", actor=address,
+                 errorType=type(error).__name__, error=str(error)[:300])
+
+
+def wake_ended_members(app):
+    """At daemon start, unread messages of an ended member count as one arrival."""
+    connector = getattr(app, "_member_terminal_connector", None)
+    if connector is None:
+        return
+    for address in {app._canonical_harness_uri(row.name, row) for row in app.desired_state.load().harnesses}:
+        if _ended_row(app, address) is not None and app._inbox.has_pending_work(address):
+            connector.message_arrived(address)
+
+
 def live_terminal_digest(app, agent_id, member, *, paired=False):
     key = MemberTerminalKey(agent_id, member, "tui")
     if paired:

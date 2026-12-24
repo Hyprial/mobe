@@ -1,10 +1,8 @@
 # Decision record (test_hc_socket_paths, 2026-12-24):
 # - Pins byte-for-byte POSIX behavior for hc_core_socket_path,
-#   validate_hc_socket_paths, preflight.check_member, and
-#   MemberTerminalConnector member relay endpoint paths.
+#   validate_hc_socket_paths and preflight.check_member.
 # - Covers Windows per-home named-pipe selection in hc_core_socket_path via
-#   hc_session_name, hc holder pipe length budget (<= 256), and keeping the
-#   member carrier relay file under hc_core_root on all platforms.
+#   hc_session_name and the hc holder pipe length budget (<= 256).
 # - Covers the preflight on a named pipe: no Path.exists(), no liveness probe,
 #   and "no member" only when neither the core nor a holder has a pipe. Each
 #   refusal names its case; on POSIX the text stays the general one.
@@ -12,8 +10,6 @@
 #   follow MOBE_HOME. The test sets both, so a change of that source shows.
 # - Literal POSIX paths go through _in_host_form: unchanged on POSIX, and with
 #   the separator of Path on Windows, where this file runs too.
-# - _RecordedProcess stands in for MemberProcess. Like it, it compares and
-#   hashes by identity, because the connector keeps its processes in a set.
 """POSIX parity and Windows named-pipe tests for private ``hc`` endpoints."""
 
 from __future__ import annotations
@@ -24,14 +20,11 @@ import shutil
 import socket
 import tempfile
 from types import SimpleNamespace
-from uuid import UUID
 
 import pytest
 
 from mobe.core.app.application.actors.agent_start import preflight
 from mobe.core.app.terminals import HcTransportError
-from mobe.core.app.terminals import connector as connector_module
-from mobe.core.app.terminals.connector import MemberTerminalConnector
 from mobe.core.app.terminals.supervisor import environment as environment_module
 from mobe.core.app.terminals.supervisor.environment import (
     HcSocketPathTooLongError,
@@ -39,12 +32,10 @@ from mobe.core.app.terminals.supervisor.environment import (
     validate_hc_socket_paths,
 )
 from mobe.core.app.terminals.supervisor.naming import member_terminal_labels
-from mobe.core.runtime.ports import MemberTerminalKey, ObservedTerminal, TerminalEvidence
 from mobe.kernel import (
     DaemonRequestError,
     ForeignLocalIpcOwnerError,
     HarnessLaunchSpec,
-    hc_core_root,
     hc_core_socket_path,
     hc_holder_pipe_present,
     hc_session_name,
@@ -57,57 +48,6 @@ from tests.support.runtime._tmp import mobe_test_tmp_root
 class _ForbidExistsPipePath(type(Path())):
     def exists(self, *, follow_symlinks: bool = True) -> bool:
         raise AssertionError("Path.exists() must not be called on a Windows named pipe")
-
-
-class _FakeSupervisor:
-    def __init__(self) -> None:
-        self.rows: tuple[ObservedTerminal, ...] = ()
-        self.launches: list[tuple[tuple[str, ...], dict[str, object]]] = []
-
-    def ensure_running(self) -> _FakeSupervisor:
-        return self
-
-    def member_snapshot(self, key: MemberTerminalKey) -> tuple[ObservedTerminal, ...]:
-        return tuple(row for row in self.rows if row.key == key)
-
-    def ensure_running_and_run_terminal(
-        self, argv: tuple[str, ...], **kwargs: object
-    ) -> SimpleNamespace:
-        self.launches.append((argv, kwargs))
-        key = MemberTerminalKey(
-            str(kwargs["agent_id"]), str(kwargs["member"]), str(kwargs["role"])
-        )
-        launch_id = kwargs["launch_id"]
-        assert isinstance(launch_id, UUID)
-        row = ObservedTerminal(
-            key,
-            str(len(self.launches)),
-            TerminalEvidence.LIVE,
-            str(kwargs["spec_digest"]),
-            "core-1",
-            launch_id.hex,
-            process_pid=os.getpid(),
-        )
-        self.rows = (*self.rows, row)
-        return SimpleNamespace(address=row.ref)
-
-    def stop_member_terminal(
-        self, row: ObservedTerminal, *, ended_only: bool = False
-    ) -> None:
-        self.rows = tuple(item for item in self.rows if item != row)
-
-
-class _RecordedProcess:
-    def __init__(self, endpoint: Path) -> None:
-        self.endpoint = endpoint
-        self.launch_binding: object | None = None
-        self.bind_calls = 0
-
-    def bind_if_confirmed(self) -> None:
-        self.bind_calls += 1
-
-    def detach(self) -> None:
-        raise AssertionError("a launch that succeeds must not detach its process")
 
 
 def _in_host_form(posix_text: str) -> str:
@@ -139,79 +79,6 @@ def _preflight_app(
             load=lambda: SimpleNamespace(harnesses=desired_rows)
         ),
     )
-
-
-def _capture_connector_relay_endpoint(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> tuple[Path, Path]:
-    fixed_launch_id = UUID("0123456789abcdef0123456789abcdef")
-    captured: dict[str, Path] = {}
-    app = SimpleNamespace(
-        mobe_home=home,
-        state_dir=home / "state",
-        epoch="epoch-1",
-        agents=SimpleNamespace(
-            require=lambda _name: SimpleNamespace(agent_id="agent-1", is_main=False)
-        ),
-        desired_state=SimpleNamespace(
-            load=lambda: SimpleNamespace(
-                harnesses=(),
-                lifecycle_resources=(
-                    SimpleNamespace(
-                        domain="harness",
-                        active=True,
-                        resource_key="harness:claude:editor",
-                        resource_token="tok-1",
-                    ),
-                ),
-                lifecycle_receipts=(),
-            )
-        ),
-    )
-    supervisor = _FakeSupervisor()
-    connector = MemberTerminalConnector(
-        app,
-        inbox=None,
-        drain_member_turns=lambda: None,
-        supervisor_for=lambda _app: supervisor,
-    )
-    spec = HarnessLaunchSpec(
-        "claude",
-        "worker",
-        False,
-        member="editor",
-        cwd=str(home),
-        command=(str(home / "claude"),),
-    )
-    channel = SimpleNamespace(session_ref="sess-1", runtime_context=None)
-
-    def fake_prepare_launch(*_args: object, **kwargs: object) -> SimpleNamespace:
-        endpoint = kwargs["endpoint"]
-        assert isinstance(endpoint, Path)
-        captured["prepare"] = endpoint
-        return SimpleNamespace(
-            argv=("claude",),
-            environment={},
-            cleanup=lambda: None,
-        )
-
-    def fake_member_process(*args: object) -> _RecordedProcess:
-        endpoint = args[7]
-        assert isinstance(endpoint, Path)
-        captured["process"] = endpoint
-        return _RecordedProcess(endpoint)
-
-    monkeypatch.setattr(connector_module, "uuid4", lambda: fixed_launch_id)
-    monkeypatch.setattr(
-        connector_module, "_launch_digest", lambda *_args, **_kwargs: "digest-1"
-    )
-    monkeypatch.setattr(connector_module, "prepare_launch", fake_prepare_launch)
-    monkeypatch.setattr(connector_module, "MemberProcess", fake_member_process)
-    process = connector(spec, channel, None, {})
-    assert isinstance(process, _RecordedProcess)
-    assert process.endpoint == captured["process"]
-    assert process.bind_calls == 1
-    return captured["prepare"], captured["process"]
 
 
 @pytest.mark.parametrize("platform_name", ["linux", "darwin"])
@@ -303,22 +170,6 @@ def test_posix_preflight_check_member_uses_filesystem_socket_existence(
         preflight.check_member(app, agent, spec, ())
     assert finishing.value.code == ipc_errors.TERMINAL_STILL_FINISHING
     assert calls == [endpoint]
-
-
-def test_posix_member_connector_relay_endpoint_bytes_are_unchanged(
-    short_home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(process_ports.sys, "platform", "linux")
-    prepare_ep, process_ep = _capture_connector_relay_endpoint(
-        short_home, monkeypatch
-    )
-    expected = short_home.resolve() / "state" / "hc" / "core" / "m-0123456789abcdef0123"
-    assert prepare_ep == expected
-    assert process_ep == expected
-    assert os.fsencode(prepare_ep) == os.fsencode(
-        str(short_home.resolve())
-        + _in_host_form("/state/hc/core/m-0123456789abcdef0123")
-    )
 
 
 def test_windows_hc_core_socket_path_is_unique_per_home_and_within_holder_limit(
@@ -595,18 +446,3 @@ def test_posix_stale_socket_file_keeps_its_two_answers(
             preflight.check_member(app, _AGENT, spec, previous)
         assert refused.value.code == ipc_errors.TERMINAL_HOST_UNAVAILABLE
         assert str(refused.value) == "The private terminal host is unavailable."
-
-
-def test_windows_member_connector_relay_endpoint_stays_under_core_root(
-    short_home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(process_ports.sys, "platform", "win32")
-    assert str(hc_core_socket_path(short_home)).startswith("\\\\.\\pipe\\")
-    prepare_ep, process_ep = _capture_connector_relay_endpoint(
-        short_home, monkeypatch
-    )
-    expected = hc_core_root(short_home) / "m-0123456789abcdef0123"
-    assert prepare_ep == expected
-    assert process_ep == expected
-    assert prepare_ep.parent == hc_core_root(short_home)
-    assert not str(prepare_ep).lower().startswith("\\\\.\\pipe")

@@ -208,6 +208,7 @@ def test_extension_registers_the_harness_toolset(rig) -> None:  # type: ignore[n
 
 @pytest.mark.parametrize("env", [
     {"TEST_PI_ATTACHED": "1"},
+    {"MOBE_PI_TERMINAL": "1"},
     {"MOBE_WORKER_ACTOR": "", "MOBE_WORKER_SESSION_REF": ""},
 ])
 def test_route_is_absent_outside_managed_headless_pi(rig, env):

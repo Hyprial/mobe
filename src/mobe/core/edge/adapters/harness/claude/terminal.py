@@ -57,10 +57,8 @@ Decision record (hc-only step 2, #2463, 2026-12-24):
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import os
-import secrets
 import shutil
 import sys
 import tempfile
@@ -91,10 +89,10 @@ _TRUST_KEY = "hasTrustDialogAccepted"
 _TRUST_NOTES = "mobe-folder-trust.json"
 _FILE_ERRORS = (OSError, RuntimeError, ValueError)
 _CHANNEL_PROMPT = (
-    "Harness Network is connected through the mobe MCP server. When a Harness channel "
-    "notification arrives, call harness_read and handle pending messages in FIFO order. "
-    "Use harness_reply for requests and harness_ack when no reply is required. "
-    "Read the message body from harness_read."
+    "Harness Network is connected through the mobe MCP server. A line that says a Harness "
+    "Network message has arrived is only a notice: call harness_read and handle all pending "
+    "messages in FIFO order. Use harness_reply for requests and harness_ack for every message "
+    "that needs no reply. A message stays unread until you do one of the two."
 )
 
 
@@ -316,30 +314,6 @@ def _settle_trust(config: Path, workspace: Path, *, ahead: bool, required: bool)
     return not any(holds(folder.as_posix()) for folder in (root, *root.parents))
 
 
-def _settings(
-    recovery: Path, turns: Path, allow: Sequence[str], deny: Sequence[str],
-    *, mcp_module: str, turn_pulse_module: str,
-) -> dict:
-    recover = {"type": "command", "command": sys.executable, "args": [
-        "-m", mcp_module, "claude-channel-recover", "--signal-path", str(recovery),
-    ]}
-
-    def pulse(path: Path) -> dict:
-        return {"type": "command", "command": sys.executable, "args": [
-            "-m", turn_pulse_module, "--signal-dir", str(path),
-        ], "timeout": 5}
-
-    return {
-        "permissions": {"allow": list(allow), "deny": list(deny)},
-        "hooks": {
-            "SessionStart": [{"matcher": "startup|resume|clear|compact", "hooks": [recover]}],
-            "UserPromptSubmit": [{"hooks": [pulse(turns / "start")]}],
-            "Stop": [{"hooks": [pulse(turns)]}],
-            "StopFailure": [{"hooks": [recover]}],
-        },
-    }
-
-
 def prepare_claude_terminal(
     spec: HarnessLaunchSpec,
     *,
@@ -348,13 +322,11 @@ def prepare_claude_terminal(
     session_ref: str,
     mode: Literal["fresh", "resume"],
     config_digest: str,
-    carrier_endpoint: Path,
     executable: Path,
     cwd: Path,
     mobe_home: Path,
     state_dir: Path,
     mcp_module: str,
-    turn_pulse_module: str,
     allowed_tools: Sequence[str],
     disallowed_tools: Sequence[str],
     plugin_dirs: Sequence[Path] = (),
@@ -367,7 +339,7 @@ def prepare_claude_terminal(
     mobe_workspace: bool = False,
     workspace_root: Path | None = None,
 ) -> PreparedClaudeTerminal:
-    """Prepare a launch. The caller owns relay lifetime and retains live generations on adoption.
+    """Prepare a launch. The caller retains live generations on adoption.
 
     *mobe_workspace* says that mobe made *cwd* for this agent; leave it False
     when the user named the folder or when that is unknown.  It needs
@@ -380,7 +352,7 @@ def prepare_claude_terminal(
         raise ValueError("Claude launch mode or retained session reference is inconsistent")
     if str(UUID(session_ref)) != session_ref:
         raise ValueError("Claude session reference must be a canonical UUID")
-    executable, cwd, relay = map(_absolute, (executable, cwd, carrier_endpoint))
+    executable, cwd = map(_absolute, (executable, cwd))
     mobe_home, state_dir = map(_absolute, (mobe_home, state_dir))
     options = (*validate_harness_launch_args("claude", (), permissions=permissions), *_options(spec))
     trust = None
@@ -403,24 +375,13 @@ def prepare_claude_terminal(
     try:
         secure_private_directory(directory, create=True)
         config, settings = directory / "mcp.json", directory / "settings.json"
-        recovery, turns = directory / "recover", directory / "turns"
         ref = directory / "session-ref"
         args = [
-            "-m", mcp_module, "claude-channel", "--actor", actor or agent_id, "--member", member,
-            "--member-relay", str(relay), "--session-ref", session_ref, "--cwd", str(cwd),
-            "--command", str(executable), "--recovery-signal", str(recovery),
-            "--turn-signal-dir", str(turns),
+            "-m", mcp_module, "agent-channel", "--actor", actor or agent_id, "--session-ref", session_ref,
         ]
-        token = secrets.token_hex(32)
-        verifier = hashlib.sha256(token.encode("ascii")).digest()
-        write_private_file_atomic(directory / "member-report.sha256", verifier, exclusive=True)
-        server = {"type": "stdio", "command": sys.executable, "args": args,
-                  "env": {**state_env, "MOBE_MEMBER_REPORT_TOKEN": token}}
+        server = {"type": "stdio", "command": sys.executable, "args": args, "env": state_env}
         write_private_file_atomic(config, json.dumps({"mcpServers": {"mobe": server}}).encode(), exclusive=True)
-        policy = _settings(
-            recovery, turns, allowed_tools, disallowed_tools,
-            mcp_module=mcp_module, turn_pulse_module=turn_pulse_module,
-        )
+        policy = {"permissions": {"allow": list(allowed_tools), "deny": list(disallowed_tools)}}
         if permissions == "no-ask-any":
             policy["skipDangerousModePermissionPrompt"] = True
         write_private_file_atomic(settings, json.dumps(policy).encode(), exclusive=True)
@@ -428,8 +389,7 @@ def prepare_claude_terminal(
         argv = (
             str(executable), *options, "--resume" if mode == "resume" else "--session-id", session_ref,
             "--name", spec.nickname or member, "--strict-mcp-config", "--mcp-config", *configs,
-            str(config), *plugins, "--settings", str(settings), "--dangerously-load-development-channels",
-            "server:mobe", "--append-system-prompt", _CHANNEL_PROMPT,
+            str(config), *plugins, "--settings", str(settings), "--append-system-prompt", _CHANNEL_PROMPT,
         )
         environment = {
             **state_env, "MOBE_MANAGED_WORKER": "1", "MOBE_WORKER_ACTOR": actor or agent_id,

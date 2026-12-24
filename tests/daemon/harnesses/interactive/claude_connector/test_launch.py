@@ -17,9 +17,9 @@ def prepare(tmp_path, *, member="editor", resume=None, args=(), **options):
     inputs = dict(
         agent_id="agent-a", member=member, session_ref=resume or str(uuid4()),
         mode="resume" if resume else "fresh", config_digest="config-a",
-        carrier_endpoint=tmp_path / f"{uuid4()}.sock", executable=tmp_path / "claude",
+        executable=tmp_path / "claude",
         cwd=tmp_path, mobe_home=tmp_path, state_dir=tmp_path / "state",
-        mcp_module="fixture.channel", turn_pulse_module="fixture.pulse",
+        mcp_module="fixture.channel",
         allowed_tools=("mcp__mobe__harness_read",), disallowed_tools=("Bash",),
     )
     if overrides := options.pop("spec_changes", None):
@@ -34,9 +34,7 @@ def channel(launch):
 
 def test_fresh_launch_pins_member_channel_and_authored_policy(tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "ambient-test-value")
-    relay = tmp_path / "editor.sock"
-    launch = prepare(tmp_path, args=("--effort", "high"), plugin_dirs=(tmp_path / "plugin",),
-                     carrier_endpoint=relay)
+    launch = prepare(tmp_path, args=("--effort", "high"), plugin_dirs=(tmp_path / "plugin",))
     argv = launch.argv
     assert argv[0] == str(tmp_path / "claude")
     assert argv[argv.index("--session-id") + 1] == launch.session_ref
@@ -54,31 +52,17 @@ def test_fresh_launch_pins_member_channel_and_authored_policy(tmp_path, monkeypa
     assert ref_file.read_text().strip() == launch.session_ref
     mcp = channel(launch)
     args = mcp["args"]
-    assert args[args.index("--actor") + 1] == launch.agent_id
-    assert args[args.index("--member") + 1] == "editor"
-    assert args[args.index("--member-relay") + 1] == str(relay)
-    assert args[args.index("--session-ref") + 1] == launch.session_ref
+    assert args == ["-m", "fixture.channel", "agent-channel", "--actor", launch.agent_id,
+                    "--session-ref", launch.session_ref]
+    assert not any("dangerously" in item for item in argv)
+    prompt = argv[argv.index("--append-system-prompt") + 1]
+    assert all(tool in prompt for tool in ("harness_read", "harness_reply", "harness_ack"))
     assert mcp["env"]["MOBE_HOME"] == str(tmp_path)
-    import hashlib
-
-    credential = mcp["env"]["MOBE_MEMBER_REPORT_TOKEN"]
-    assert len(credential) == 64
-    assert (launch.directory / "member-report.sha256").read_bytes() == hashlib.sha256(credential.encode()).digest()
-    assert credential not in repr((launch, argv, launch.environment, args))
-    assert "--owner-pid" not in args and "--owner-identity" not in args
     settings_file = Path(argv[argv.index("--settings") + 1])
     settings = json.loads(settings_file.read_bytes())
     assert settings["permissions"] == {"allow": ["mcp__mobe__harness_read"], "deny": ["Bash"]}
-    assert args[:3] == ["-m", "fixture.channel", "claude-channel"]
-    expected_hooks = {
-        "SessionStart": "fixture.channel", "StopFailure": "fixture.channel",
-        "UserPromptSubmit": "fixture.pulse", "Stop": "fixture.pulse",
-    }
-    assert {event: groups[0]["hooks"][0]["args"][:2] for event, groups in settings["hooks"].items()} == {
-        event: ["-m", module] for event, module in expected_hooks.items()
-    }
+    assert "hooks" not in settings
     assert "ambient-test-value" not in repr((argv, launch.environment, mcp, settings))
-    assert str(relay) not in repr((argv, launch.environment, launch))
     assert launch.directory == Path(argv[argv.index("--mcp-config") + 1]).parent
     assert launch.directory == settings_file.parent == ref_file.parent
     if file_modes_are_significant():
@@ -87,19 +71,15 @@ def test_fresh_launch_pins_member_channel_and_authored_policy(tmp_path, monkeypa
 
 
 def test_resume_keeps_ref_and_cleans_only_its_generation(tmp_path):
-    relay = tmp_path / "owned-by-daemon.sock"
-    relay.touch()
-    first = prepare(tmp_path, carrier_endpoint=relay)
+    first = prepare(tmp_path)
     replacement = prepare(tmp_path, resume=first.session_ref)
     sibling = prepare(tmp_path, member="author")
     assert len({first.directory, replacement.directory, sibling.directory}) == 3
-    assert str(relay) not in channel(replacement)["args"]
     assert replacement.argv[replacement.argv.index("--resume") + 1] == first.session_ref
     assert "--session-id" not in replacement.argv
     first.cleanup()
     first.cleanup()
     assert not first.directory.exists()
-    assert relay.exists()
     assert all(launch.directory.exists() for launch in (replacement, sibling))
 
 
@@ -114,7 +94,7 @@ def test_launch_args_cannot_replace_managed_inputs(tmp_path, args):
 
 @pytest.mark.parametrize("overrides", [
     {"plugin_mcp_configs": (Path('{"env":{"TOKEN":"example"}}'),)},
-    {"carrier_endpoint": Path("relative.sock")}, {"executable": Path("claude")},
+    {"executable": Path("claude")},
     {"spec_changes": {"member": "sibling"}}, {"spec_changes": {"session_ref": str(uuid4())}},
     {"session_ref": "wrong"}, {"mode": "adopt"},
 ])

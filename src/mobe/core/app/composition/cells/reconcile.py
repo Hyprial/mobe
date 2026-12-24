@@ -318,8 +318,6 @@ class AppLocalMemberFacts(LocalMemberFactsPort):
         connector = getattr(self._app, '_member_terminal_connector', None)
         if connector is None:
             return MemberTurnSet()
-        if (row or spec).harness == 'codex':
-            return connector.open_turns(spec.key.agent_id, spec.launch_member_name, paired=True)
         return connector.open_turns(spec.key.agent_id, spec.launch_member_name)
 
     def facts_for(self, agent_id: str, member: str) -> LocalMemberLaunchFacts | None:

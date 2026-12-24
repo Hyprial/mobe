@@ -484,9 +484,13 @@ class FakeHcServer:
             self._require_terminal(str(params.get("terminal")))
             return {"text": "", "lines": []}, None
         if method == "terminal.send":
-            self._require_terminal(str(params.get("terminal")))
+            record = self._require_terminal(str(params.get("terminal")))
             if not isinstance(params.get("text"), str):
                 raise _FakeError("invalid_params", "text must be a string")
+            if record.state != "live":
+                raise _FakeError("finished", f"{record.address} has finished")
+            if (record.status or {}).get("state") == "blocked" and params.get("force") is not True:
+                raise _FakeError("blocked", f"{record.address} is blocked")
             return dict(self._terminal_send_result), None
         if method == "terminal.keys":
             self._require_terminal(str(params.get("terminal")))

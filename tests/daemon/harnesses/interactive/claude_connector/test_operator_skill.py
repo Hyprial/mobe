@@ -57,7 +57,7 @@ def test_pi_member_launch_passes_operator_skill_dir(tmp_path, monkeypatch, opera
     with pytest.raises(_Captured):
         prepare.prepare_launch(
             spec, key=None, channel=SimpleNamespace(mobe_home=tmp_path), context=None, environment={},
-            cwd=tmp_path, session_ref='s', mode='fresh', digest='d', endpoint=tmp_path / 'e', launch_id=None,
+            cwd=tmp_path, session_ref='s', mode='fresh', digest='d', launch_id=None,
             directory=tmp_path / 'generation', operator_skill=operator_skill,
         )
     assert (operator_skill_dir() in seen['skill_dirs']) is operator_skill
