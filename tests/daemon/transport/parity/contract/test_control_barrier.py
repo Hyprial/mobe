@@ -3,7 +3,7 @@
 Decision record (file header; no inline comments by repository rule):
 - ``test_query_control.py`` proves the three native methods without the
   authority, and tests/daemon/transport/session proves the authority on a
-  scripted native. These four tests hold what only the pair can show.
+  scripted native. These tests hold what only the pair can show.
 - That a reconfigure is waiting for local handlers is seen from outside: a
   query for a key of the same session is then answered or times out, and is
   never reported as empty.
@@ -115,6 +115,22 @@ def test_a_handler_can_send_and_answer_while_its_session_waits_for_it(linked) ->
     assert [sample.payload for sample in draining.asked.value] == [b"late"]
     assert subscription.received(b"effect")
     answered(draining.dialer, draining.local, b"local")
+
+
+@pytest.mark.parametrize("all_replies", [False, True])
+def test_a_query_for_a_local_key_during_the_drain_times_out(linked, all_replies: bool) -> None:
+    draining = Draining(linked)
+    try:
+        draining.start()
+        with pytest.raises(TimeoutError, match="being replaced during the query"):
+            draining.dialer.query(draining.local, b"", timeout=1.0, all_replies=all_replies)
+        assert not draining.rebuild.done
+    finally:
+        draining.finish()
+
+    draining.rebuild.wait()
+    draining.asked.wait()
+    assert [sample.payload for sample in draining.asked.value] == [b"late"]
 
 
 def test_a_query_that_outlasts_the_waits_times_out_and_is_never_empty(linked, monkeypatch) -> None:
