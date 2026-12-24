@@ -64,7 +64,7 @@ def test_the_creation_can_be_continued_later(busy_home, resumed: bool):
     with pytest.raises(CreateClaimFailed) as caught:
         execute_create_claim(port.claim_org, plan)
     assert caught.value.clear_intent is False
-    assert (caught.value.error.code, caught.value.error.data) == ("unavailable", {"leg": "login-busy"})
+    assert (caught.value.error.code, caught.value.error.details) == ("unavailable", {"leg": "login-busy"})
 
 
 def test_a_mailbox_step_says_the_service_is_busy(busy_home):
