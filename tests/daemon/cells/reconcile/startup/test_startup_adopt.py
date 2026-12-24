@@ -283,8 +283,12 @@ def test_a_named_member_that_waits_for_the_sdk_says_so_and_becomes_ready(
         assert world.member().last_error == str(SdkDownloadPending(download))
 
         download.running = False
-        world.harnesses.reconcile()
-        wait_until(lambda: world.harnesses.reconcile() or world.member_phase(ReconcileMemberPhase.READY), timeout=15.0)
+
+        def ready() -> bool:
+            world.harnesses.reconcile()
+            return world.member_phase(ReconcileMemberPhase.READY)
+
+        wait_until(ready, timeout=15.0)
         assert len(world.launcher.started) == 1
     finally:
         world.close()
