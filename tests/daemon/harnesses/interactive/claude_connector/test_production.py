@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import pytest
 
+from mobe.core.edge.api.mcp.channel import ownership
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness import HarnessLauncher
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
@@ -29,6 +30,16 @@ class Supervisor:
         self.launches = []
         self.removed = []
         self.status = {}
+        self.ended = set()
+
+    def simulate_processes(self, monkeypatch):
+        """Programs here are this test process or its parent: answer "gone" for those this host ended."""
+        probe = ownership._owner_process_status
+
+        def status(pid, *args, **kwargs):
+            return ownership._OwnerProcessStatus.PID_MISSING if pid in self.ended else probe(pid, *args, **kwargs)
+
+        monkeypatch.setattr(ownership, "_owner_process_status", status)
 
     def member_status(self, observed):
         return self.status.get(observed.launch_id)
@@ -53,6 +64,7 @@ class Supervisor:
         row = ObservedTerminal(key, str(len(self.launches)), TerminalEvidence.LIVE,
                                kwargs['spec_digest'], 'core', kwargs['launch_id'].hex, process_pid=os.getpid())
         self.rows = (*self.rows, row)
+        self.ended.discard(row.process_pid)
         return SimpleNamespace(address=row.ref)
 
     def core_absent(self):
@@ -63,11 +75,12 @@ class Supervisor:
         if ended_only:
             assert current.evidence is TerminalEvidence.PROGRAM_ENDED
         self.removed.append(current)
+        self.ended.add(current.process_pid)
         self.rows = tuple(r for r in self.rows if r != current)
 
 
 @pytest.fixture
-def rig(tmp_path_factory, authority):
+def rig(tmp_path_factory, authority, monkeypatch):
     from mobe.core.app.terminals.connector import MemberTerminalConnector
 
     tmp_path = tmp_path_factory.mktemp('hc')
@@ -82,6 +95,7 @@ def rig(tmp_path_factory, authority):
         _agent_session_domains=SimpleNamespace(agent=SimpleNamespace(resolve_workspace_path=lambda _: tmp_path)),
     )
     supervisor = Supervisor()
+    supervisor.simulate_processes(monkeypatch)
     spec = HarnessLaunchSpec('claude', 'worker', False, member='editor', cwd=str(tmp_path),
                              command=(str(tmp_path / 'claude'),))
     desired.upsert_harness(spec)
@@ -263,6 +277,7 @@ def test_completion_scope_follows_adopted_launch_and_changes_on_relaunch(rig):
 
     live, = rig.host.rows
     rig.host.rows = (replace(live, evidence=TerminalEvidence.HOST_LOST),)
+    rig.host.ended.add(live.process_pid)
     assert not adopted.running
     replacement = resumed.start(spec)
     assert replacement.session_ref == first.session_ref
@@ -281,6 +296,7 @@ def test_resume_host_loss_and_stale_exit(rig):
     rig.host.rows = None
     assert process.running and process.liveness().state == 'unknown'
     rig.host.rows = (replace(live, evidence=TerminalEvidence.HOST_LOST),)
+    rig.host.ended.add(live.process_pid)
     assert not process.running and connector.automatic_restore_allowed(spec)
     connector.app.agents.find_destroy_plan = lambda key: object() if key == spec.name else None
     assert not connector.automatic_restore_allowed(spec)
@@ -290,6 +306,7 @@ def test_resume_host_loss_and_stale_exit(rig):
     rig.desired.remove_harness('claude', 'worker', 'editor')
     rig.desired.upsert_harness(spec)
     rig.host.rows = (replace(second, evidence=TerminalEvidence.PROGRAM_ENDED),)
+    rig.host.ended.add(second.process_pid)
     assert not replacement.running
     assert rig.desired.load().harnesses == (spec,)
 
@@ -369,12 +386,12 @@ def test_actor_confirmed_session_stays_stopped_across_ticks(rig, tmp_path, harne
         assert actor.close_runtime(3)
 
 
-def test_explicit_stop_only_addresses_its_own_live_generation(rig, monkeypatch):
-    monkeypatch.setattr("mobe.core.app.terminals.connector.process.unlisted_program_alive", lambda *_: None)
+def test_explicit_stop_only_addresses_its_own_live_generation(rig):
     _, launcher = rig.boot()
     process = launcher.start(rig.spec)
     live = rig.host.rows[0]
     rig.host.rows = (replace(live, launch_id=uuid4().hex),)
+    rig.host.ended.add(live.process_pid)
     process.stop()
     assert not rig.host.removed
 

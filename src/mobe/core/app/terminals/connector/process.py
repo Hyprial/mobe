@@ -4,13 +4,16 @@ from dataclasses import replace
 from functools import partial
 from shutil import rmtree
 from threading import RLock
+from time import monotonic, sleep
 
 from mobe.core.app.application.messaging.subscription import notify_agent_directory
 from mobe.core.runtime.ports import TerminalEvidence
 from mobe.kernel import ProcessLiveness, ProcessLivenessState, process_birth_identity, read_private_file
 
 from ..carrier import MemberCarrierBinding, MemberCarrierRelay
-from ..members import STOP_WAY_OUT, launch_resource_token, shelve_member_launch, unlisted_program_alive
+from ..members import STOP_WAY_OUT, launch_resource_token, shelve_member_launch, unended_program
+
+_EXIT_WAIT_SECONDS = 2.0
 
 
 class MemberProcess:
@@ -50,25 +53,12 @@ class MemberProcess:
 
     def _stop_observed(self, *, ended_only=False):
         self.supervisor.stop_member_terminal(self.observed, ended_only=ended_only)
-
-    def own_terminals(self):
-        return (self.observed,)
+        return True
 
     def _observed(self):
-        key = self.observed.key
-        rows = self.supervisor.member_roles_snapshot((key, replace(key, role="app-server")))
-        evidence = self._listed_evidence(rows)
-        if evidence in (TerminalEvidence.ABSENT, TerminalEvidence.HOST_LOST):
-            mine = {(row.ref, row.core_id, row.launch_id) for row in self.own_terminals()}
-            listed = {row.process_pid for row in rows or () if (row.ref, row.core_id, row.launch_id) in mine}
-            if unlisted_program_alive(listed, self.identities()):
-                return TerminalEvidence.UNKNOWN
-        return evidence
-
-    def _listed_evidence(self, rows):
+        rows = self.supervisor.member_snapshot(self.observed.key)
         if rows is None:
             return TerminalEvidence.UNKNOWN
-        rows = tuple(row for row in rows if row.key == self.observed.key)
         for row in rows:
             if (row.ref, row.core_id, row.launch_id) == (
                 self.observed.ref, self.observed.core_id, self.observed.launch_id,
@@ -125,8 +115,8 @@ class MemberProcess:
                     state = ProcessLivenessState.UNKNOWN
                 elif evidence is TerminalEvidence.PROGRAM_ENDED and not self._settle_end():
                     state = ProcessLivenessState.UNKNOWN
-                else:
-                    self._release(cleanup=True)
+                elif not self._release(cleanup=True):
+                    state = ProcessLivenessState.UNKNOWN
             return ProcessLiveness(state, state is not ProcessLivenessState.UNKNOWN, self.pid,
                                    self.binding.process_identity)
 
@@ -151,9 +141,13 @@ class MemberProcess:
             evidence = self._observed()
             if evidence is TerminalEvidence.UNKNOWN:
                 raise RuntimeError(f"Cannot verify member terminal before stop. {STOP_WAY_OUT}")
-            if evidence is not TerminalEvidence.ABSENT:
-                self._stop_observed(ended_only=evidence is TerminalEvidence.PROGRAM_ENDED)
-            self._release(cleanup=True)
+            ended_only = evidence is TerminalEvidence.PROGRAM_ENDED
+            if evidence is not TerminalEvidence.ABSENT and self._stop_observed(ended_only=ended_only):
+                deadline = monotonic() + _EXIT_WAIT_SECONDS
+                while unended_program(self.identities()) and monotonic() < deadline:
+                    sleep(0.02)
+            if not self._release(cleanup=True):
+                raise RuntimeError(f"Cannot verify member terminal before stop. {STOP_WAY_OUT}")
 
     def detach(self):
         with self._lock:
@@ -161,9 +155,12 @@ class MemberProcess:
 
     def _release(self, *, cleanup):
         if self._closed:
-            return
+            return True
+        if cleanup and unended_program(self.identities()):
+            return False
         self._closed = True
         self.relay.close()
         self.connector.forget(self)
         if cleanup and self.directory.exists():
             rmtree(self.directory)
+        return True
