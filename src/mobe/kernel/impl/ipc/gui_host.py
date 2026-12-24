@@ -21,8 +21,8 @@ authenticated bootstrap before initialization: the daemon runs it and the
 transport is rotated before another login (C1b), so it is advertised whenever
 the bootstrap gateway can act on it.
 
-Decision: L1 (owner 2026-11-21).  ``ACCOUNT_METHODS`` is only the catalog
-projection: those names are callable while an owner resolves and
+Decision: L1 (owner 2026-11-21).  ``ACCOUNT_METHODS`` (``page_access.phase``) is only the
+catalog projection: those names are callable while an owner resolves and
 ``ACCOUNT_REQUIRED`` otherwise.  ``auth.logout`` is in it and is never executed
 here: the daemon owns the whole logout transaction and the host forwards the
 call (``mobe logout`` sends the same one request).
@@ -122,6 +122,12 @@ from mobe.kernel.impl.contracts.daemon.ipc_errors import (
     DaemonRequestError,
     OnboardingGatewayError,
 )
+from mobe.kernel.impl.contracts.daemon.page_access.phase import (
+    DISABLED_METHODS,
+    bootstrap_state,
+    serving_state,
+    with_state,
+)
 from mobe.kernel.impl.contracts.ports import RequestPortError
 from mobe.kernel.impl.ipc.client import _default_request_timeout, daemon_request_once
 
@@ -135,17 +141,6 @@ METHODS = frozenset(
     }
 )
 SERVING_ONLY_METHODS = frozenset({"auth.logout", "auth.relogin"})
-DISABLED_METHODS = frozenset({"onboarding.device.ensure", "onboarding.initialize"})
-ACCOUNT_METHODS = frozenset(
-    {
-        "onboarding.status",
-        "auth.login.begin",
-        "auth.operation.get",
-        "auth.operation.cancel",
-        "auth.relogin",
-        "auth.logout",
-    }
-)
 
 DAEMON_WATCH_SECONDS = 0.5
 PROBE_TIMEOUT_SECONDS = 2
@@ -540,29 +535,9 @@ class GuiRuntimeHost:
             raise ipc_errors.DaemonUnavailableError(
                 "the bootstrap daemon returned no method catalog"
             )
-        methods: list[dict[str, Any]] = []
-        for raw in entries:
-            entry = dict(raw)
-            if entry.get("state") == "unsupported":
-                state, usable, reason = "unsupported", False, entry.get("reason")
-            elif entry.get("callable") is True:
-                state, usable, reason = "available", True, None
-            elif entry.get("httpExposed") is True:
-                state, usable, reason = "not-ready", False, "ACCOUNT_REQUIRED"
-            else:
-                state, usable, reason = "disabled", False, None
-            methods.append(
-                {
-                    **entry,
-                    "declared": True,
-                    "state": state,
-                    "callable": usable,
-                    "reason": reason,
-                }
-            )
         projection = dict(daemon)
         projection.pop("principal", None)
-        projection["methods"] = methods
+        projection["methods"] = [with_state(entry, bootstrap_state(entry)) for entry in entries]
         return projection
 
     def _catalog(self) -> dict[str, Any]:
@@ -580,35 +555,10 @@ class GuiRuntimeHost:
             raise ipc_errors.DaemonUnavailableError(
                 "the daemon returned no method catalog"
             )
-        methods: list[dict[str, Any]] = []
-        for raw in entries:
-            entry = dict(raw)
-            name = entry["name"]
-            if name in DISABLED_METHODS:
-                state, callable_, reason = "not-ready", False, "BOOTSTRAP_ONLY"
-            elif name in ACCOUNT_METHODS and owner is not None:
-                state, callable_, reason = "available", True, None
-            elif name in ACCOUNT_METHODS:
-                state, callable_, reason = (
-                    "not-ready",
-                    False,
-                    "ACCOUNT_REQUIRED",
-                )
-            else:
-                state = entry.get("state", "disabled")
-                callable_ = bool(entry.get("callable"))
-                reason = entry.get("reason")
-            methods.append(
-                {
-                    **entry,
-                    "declared": True,
-                    "state": state,
-                    "callable": callable_,
-                    "reason": reason,
-                }
-            )
         projection: dict[str, Any] = dict(daemon)
-        projection["methods"] = methods
+        projection["methods"] = [
+            with_state(entry, serving_state(entry, has_owner=owner is not None)) for entry in entries
+        ]
         projection["principal"] = {
             "kind": "local-gui",
             "owner": owner,
