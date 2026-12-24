@@ -177,7 +177,10 @@ def _install_channel_wheel(
                 path = updates.download_wheel(wheel, stage)
             except updates.UpdateProbeError as error:
                 raise services.CliError("UPGRADE_CHECK_FAILED", str(error), resolved) from error
-            completed = _run_uv_install(uv, path, stage, root, suffix, resolved)
+            completed = _run_uv_install(
+                uv, path, stage, suffix, resolved,
+                source_is_users=updates.staging.records_index(root / "mobe" / "uv-receipt.toml"),
+            )
             with updates.installation_lock():
                 if receipt is not None and updates.read_install_receipt() != receipt:
                     raise OSError("installation or track changed while preparing the upgrade")
@@ -199,7 +202,7 @@ def _install_channel_wheel(
 
 
 def _run_uv_install(
-    uv: str, path: Path, stage: Path, root: Path, suffix: str, resolved: JsonObject,
+    uv: str, path: Path, stage: Path, suffix: str, resolved: JsonObject, *, source_is_users: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Install from the package source that is fast now, and once more from another if uv fails.
 
@@ -217,7 +220,7 @@ def _run_uv_install(
         with updates.staging.install_guard(stage) as spawn_kwargs:
             command = [uv, "tool", "install", "--force", "--compile-bytecode", "--python",
                        sys.executable, str(path)]
-            if updates.staging.records_index(root / "mobe" / "uv-receipt.toml"):
+            if source_is_users:
                 choice = package_source.PackageSourceChoice(
                     package_source.OFFICIAL_SOURCE, "set by the user", chosen=False
                 )

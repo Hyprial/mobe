@@ -339,12 +339,12 @@ def terminate_process_tree(
     """
 
     _stop_tree(process, group, stop_timeout=stop_timeout, kill_timeout=kill_timeout)
+    if sys.platform != "win32" and group is not None:
+        return not _group_alive(group)
     try:
-        if process.poll() is None:
-            return False
+        return process.poll() is not None
     except (AttributeError, OSError):
         return False
-    return sys.platform == "win32" or group is None or not _group_alive(group)
 
 
 def _stop_tree(
