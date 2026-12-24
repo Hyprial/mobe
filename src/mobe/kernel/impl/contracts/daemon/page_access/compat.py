@@ -1,7 +1,8 @@
-"""The one number a desktop page and a daemon compare before they work together.
+"""The number a desktop page and a daemon compare before they can talk at all.
 
-Raise it only for a change that breaks an older page: a method removed, a parameter that
-became required, a result field removed.  An addition does not count.
+It covers only the handshake and the envelope of a call.  Raise it when an older page could
+no longer open a window or send a call.  A changed method never raises it: that method has
+its own number, and only that method is switched off.
 """
 
 PAGE_COMPAT = 1
