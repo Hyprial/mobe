@@ -157,7 +157,7 @@ def require_resumable_session(
             )
         if not located.is_file():
             raise SessionFileNotFound(f"not a regular session file: {located}")
-    except SessionFileError as error:
+    except (SessionFileError, OSError) as error:
         raise DaemonRequestError(
             ipc_errors.RESUME_SESSION_NOT_FOUND,
             f"cannot resume {harness} session {session_ref!r} for "

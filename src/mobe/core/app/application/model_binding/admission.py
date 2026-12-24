@@ -145,30 +145,53 @@ def saved_session_model(rows, spec):
 
 
 def saved_session_folder(spec, session_ref, agent_home):
-    """The folder that holds the conversation: the one in use, or else the one an older version left behind."""
+    """The folder that holds the conversation: the one in use, or else the one an older version left behind.
+
+    Only a folder that was read counts as not holding it; one that cannot be read refuses.
+    """
     from mobe.core.runtime.ports.interface import binding_directory, older_directory
 
-    root, older = binding_directory(spec, agent_home), older_directory(spec, agent_home)
+    try:
+        root, older = binding_directory(spec, agent_home), older_directory(spec, agent_home)
+        absent = _absence(spec, session_ref, root)
+        if absent is None:
+            return root
+        if older is not None and _absence(spec, session_ref, older) is None:
+            return older
+    except OSError as error:
+        raise _unreadable(spec, session_ref, error) from error
+    raise absent
+
+
+def _absence(spec, session_ref, root):
+    """None if the folder holds the conversation, the refusal if it certainly does not; else raises."""
     try:
         _require_session(spec, session_ref, root)
-    except DaemonRequestError:
-        if older is None:
+    except DaemonRequestError as error:
+        if not _is_absence(error):
             raise
-        try:
-            _require_session(spec, session_ref, older)
-        except DaemonRequestError:
-            older = None
-        if older is None:
-            raise
-        return older
-    return root
+        return error
+    return None
+
+
+def _is_absence(error):
+    return error.code == codes.RESUME_SESSION_NOT_FOUND and (error.data or {}).get('reason') == 'not-found'
+
+
+def _unreadable(spec, session_ref, error):
+    message = f'Cannot check the harness data of {spec.name}: {error}; nothing was started'
+    if session_ref is None:
+        return RuntimeError(message)
+    return DaemonRequestError(codes.RESUME_SESSION_NOT_FOUND, message, {
+        'harness': spec.harness, 'name': spec.name, 'sessionRef': session_ref, 'reason': 'unusable'})
 
 
 def _require_session(spec, session_ref, root):
     from mobe.core.app.lifecycle.primitives import require_resumable_session
 
     if not root.is_dir():
-        raise DaemonRequestError(codes.RESUME_SESSION_NOT_FOUND, 'Private model session is missing.')
+        raise DaemonRequestError(codes.RESUME_SESSION_NOT_FOUND, 'Private model session is missing.', {
+            'harness': spec.harness, 'name': spec.name, 'sessionRef': session_ref, 'reason': 'not-found'})
     if spec.harness in {'claude', 'codex', 'pi'}:
         require_resumable_session(
             harness=spec.harness, name=spec.name, headless=spec.headless,
@@ -178,17 +201,27 @@ def _require_session(spec, session_ref, root):
 
 
 def must_keep_folder(app, spec, agent_home):
-    """Whether this launch has to run in the folder an older version used."""
+    """Whether this launch has to run in the folder an older version used.
+
+    A session that is in neither folder starts in the new one, like a member with a
+    single folder. A folder that cannot be read refuses the start: Pi would otherwise
+    open an empty session under the same id.
+    """
     from mobe.core.runtime.ports.interface import older_directory
 
-    if earlier_worker_may_run(app, spec, agent_home):
-        return True
-    older = older_directory(spec, agent_home) if spec.session_ref else None
+    try:
+        if earlier_worker_may_run(app, spec, agent_home):
+            return True
+        older = older_directory(spec, agent_home) if spec.session_ref else None
+    except OSError as error:
+        raise _unreadable(spec, spec.session_ref, error) from error
     if older is None:
         return False
     try:
         return saved_session_folder(spec, spec.session_ref, agent_home) == older
-    except DaemonRequestError:
+    except DaemonRequestError as error:
+        if not _is_absence(error):
+            raise
         return False
 
 

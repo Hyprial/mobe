@@ -23,11 +23,15 @@ Verified facts the rules rest on:
 - **codex**: rollouts live under ``$CODEX_HOME/sessions/YYYY/MM/DD/``; the
   date path is preserved verbatim on the target so the app-server's rollout
   scan finds the thread unchanged.
+
+``glob`` skips a directory it cannot read, so an empty result proves nothing by
+itself: "not found" is raised only after every directory searched was read.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -66,6 +70,17 @@ def _real_cwd(cwd: str) -> str:
     return str(Path(cwd).expanduser().resolve())
 
 
+def _require_readable(searched: Path) -> None:
+    """Raise unless every directory below *searched* can be listed; a missing one holds nothing."""
+
+    def stop(error: OSError) -> None:
+        if not isinstance(error, FileNotFoundError):
+            raise SessionFileError(f"cannot read {error.filename}: {error.strerror}") from error
+
+    for _ in os.walk(searched, onerror=stop):
+        pass
+
+
 def claude_session_file(config_home: Path, cwd: str, session_id: str) -> Path:
     """Locate a claude session transcript, encoded dir first, then global.
 
@@ -90,6 +105,7 @@ def claude_session_file_in_session_root(
         return direct
     matches = sorted(projects.glob(f"*/{session_id}.jsonl")) if projects.is_dir() else []
     if not matches:
+        _require_readable(projects)
         raise SessionFileNotFound(
             f"no claude session file for {session_id} under {projects}"
         )
@@ -170,6 +186,7 @@ def pi_session_file_in_dir(session_dir: Path, session_ref: str) -> Path:
         else []
     )
     if not matches:
+        _require_readable(session_dir)
         raise SessionFileNotFound(
             f"no pi session file for {session_ref!r} (pi id {sanitized!r}) "
             f"under {session_dir}"
@@ -278,6 +295,7 @@ def codex_rollout_file_in_session_root(
         sorted(sessions.rglob(f"*{thread_id}.jsonl")) if sessions.is_dir() else []
     )
     if not matches:
+        _require_readable(sessions)
         raise SessionFileNotFound(
             f"no codex rollout for thread {thread_id} under {sessions}"
         )

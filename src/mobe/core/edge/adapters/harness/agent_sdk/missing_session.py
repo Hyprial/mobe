@@ -24,7 +24,6 @@ import json
 import os
 from collections.abc import Mapping
 from datetime import UTC, datetime
-from glob import escape
 from pathlib import Path
 from uuid import uuid4
 
@@ -46,8 +45,28 @@ def transcript_is_absent(environment: Mapping[str, str], session_id: str) -> boo
     if names is None or f"{session_id}.jsonl" in names:
         return False
     home = environment.get("MOBE_AGENT_DIR")
-    older = Path(home, "model-launch").glob(f"*/claude/projects/*/{escape(session_id)}.jsonl") if home else ()
-    return not any(older)
+    return not home or _absent_from_older_folders(os.path.join(home, "model-launch"), f"{session_id}.jsonl")
+
+
+def _absent_from_older_folders(older: str, transcript: str) -> bool:
+    try:
+        folders = os.listdir(older)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    for folder in folders:
+        config = os.path.join(older, folder, "claude")
+        try:
+            os.stat(os.path.join(config, "projects"))
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            return False
+        names = _transcript_names({"CLAUDE_CONFIG_DIR": config})
+        if names is None or transcript in names:
+            return False
+    return True
 
 
 def _transcript_names(environment: Mapping[str, str]) -> set[str] | None:
