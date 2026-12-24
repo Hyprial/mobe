@@ -358,10 +358,10 @@ def _current_wheel_result(
         _running_target_matches,
     )
     from mobe.cli.commands.common.support import _probe_reports_running
-    from mobe.daemon import read_last_run
+    from mobe.cli.commands.upgrade.autoupdate import read_last_upgrade_run
 
     pending = _read_pending_restart()
-    last_run = read_last_run(services._state_dir())
+    last_run = read_last_upgrade_run(services._state_dir())
     try:
         probe = services._daemon_probe(timeout=1.0)
     except ipc_errors.DaemonUnavailableError:

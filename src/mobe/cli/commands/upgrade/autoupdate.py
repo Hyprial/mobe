@@ -25,6 +25,17 @@ autoupdate_app = group(
 )
 
 
+def _autoupdate_module_helpers():
+    from mobe.daemon import SCHEDULE, read_last_run
+
+    return SCHEDULE, read_last_run
+
+
+def read_last_upgrade_run(state_dir: Path) -> JsonObject | None:
+    _, read_last_run = _autoupdate_module_helpers()
+    return read_last_run(state_dir)
+
+
 @upgrade_app.command("status")
 @autoupdate_app.command("status")
 def autoupdate_status(
@@ -35,10 +46,7 @@ def autoupdate_status(
 
     def collect() -> JsonObject:
         services = get_services()
-        from mobe.daemon import (
-            SCHEDULE,
-            read_last_run,
-        )
+        SCHEDULE, read_last_run = _autoupdate_module_helpers()
 
         scheduler: JsonObject
         try:
