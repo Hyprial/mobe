@@ -295,7 +295,7 @@ def _backfill_app(tmp_path: Path, orgs: dict[str, dict[str, Any]]) -> tuple[Any,
     opened: list[str] = []
     logs: list[tuple[str, str]] = []
     spaces = [
-        SimpleNamespace(space_id=sid, name=f"org:{org}", owner=f"user:{ALICE_OWNER}")
+        SimpleNamespace(space_id=sid, name=org, owner=f"user:{ALICE_OWNER}")
         for sid, info in orgs.items()
         for org in [info["org"]]
     ]

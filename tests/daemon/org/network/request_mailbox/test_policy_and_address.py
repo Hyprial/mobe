@@ -550,6 +550,7 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         from mobe.core.domain.cells.kinds.org.network.request.invitations import open_invitation
         from mobe.core.domain.cells.kinds.org.network.request.operations.account_invite import issue_for_account
         from mobe.core.domain.cells.kinds.user.interface import MailboxConflict, MailboxRateLimited
+        from mobe.identity import MailboxClosedError
 
         with pytest.raises(DaemonRequestError) as unauthenticated:
             issue_for_account(owner_app, ORG)
@@ -576,6 +577,8 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
                 assert denied.value.code == code
                 assert denied.value.data == details
                 assert refuse.call_count == 1
+                closed = MailboxClosedError(remote_error="mailbox_closed")
+                patch.setattr(mailbox_port, "list_requests", Mock(side_effect=closed))
                 with pytest.raises(DaemonRequestError) as blocked:
                     ipc_org_request_policy_set(owner_app, {"org": ORG, "accept": True})
                 assert blocked.value.code == code

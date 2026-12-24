@@ -101,14 +101,16 @@ def test_invite_when_public_requests_are_closed_or_expired(exchange):
     exchange.post("replay", pub=CAROL_PUB)
     assert not read_accept_requests(exchange.fs, exchange.space)
     counts = exchange.poll()
-    assert counts["approved"] == 1 and counts["rejected"] == 2
-    assert [a["errorCode"] for a in exchange.mailbox.replies] == ["invite_invalid", None, "invite_consumed"]
+    assert counts["approved"] == 1 and counts["rejected"] == 3
+    assert [a["errorCode"] for a in exchange.mailbox.replies] == [
+        "org_requests_closed", "invite_invalid", None, "invite_consumed",
+    ]
     assert [s["request_id"] for s in exchange.signed] == ["legit"]
     assert exchange.signed[0]["invitation"].expires_at_ms == NOW_MS + 45_000
-    assert exchange.listed == ["private-invite"]
+    assert exchange.listed == ["mbx-1", "private-invite"]
     assert not read_accept_requests(exchange.fs, exchange.space)
     exchange.poll(when=NOW_MS + 45_000)
-    assert exchange.listed == ["private-invite"]
+    assert exchange.listed == ["mbx-1", "private-invite", "mbx-1"]
 
 
 @pytest.mark.parametrize("exchange", [True], indirect=True)
@@ -181,7 +183,7 @@ def test_approval_delivery_and_remaining_quota(exchange, monkeypatch, superseded
     assert [grant["request_id"] for grant in exchange.signed] == (["first", "second"] if can_approve else ["first"])
 
     assert exchange.poll(when=NOW_MS + 2)["skipped"] == 2
-    assert exchange.listed == [address.mailbox_id] * 3
+    assert exchange.listed == ["mbx-1", address.mailbox_id] * 3
     assert len(attempts) == 2
 
 

@@ -667,7 +667,7 @@ def test_a_missing_row_is_registered_before_its_address_is_published(home, monke
     team = home.ordinary()
     home.registry.lose_everything()
     admission = home.app.org_request_admission
-    monkeypatch.setattr(admission, "address", lambda _: {"address": "current"})
+    monkeypatch.setattr(admission, "locator", lambda _: "current")
     admission.publish_address(f"group-{team}")
     assert home.registry.orgs[team]["joinAddress"] == "current"
 

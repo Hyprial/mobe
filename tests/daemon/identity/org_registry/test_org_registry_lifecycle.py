@@ -831,7 +831,7 @@ def test_recovered_discovery_keeps_the_registry_and_session_of_the_first_login(
         return params
 
     admission.registry_lifecycle = lifecycle
-    admission.address = lambda _: {"address": "verified-address"}
+    admission.locator = lambda _: "verified-address"
     registry.get_org = lambda _: change("locator") or record(default=True)
     monkeypatch.setattr(org_mailbox, "ipc_org_request_policy_set", publish)
     monkeypatch.setattr(operations, "registry_directory_id", lambda *_: ORG_ID)
