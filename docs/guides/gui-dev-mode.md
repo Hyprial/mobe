@@ -30,6 +30,11 @@ second HTTP server between the host and the daemon. The explicit `contract-mock`
 driver serves the synthetic Contract Mock instead, as a separate Node child, and
 needs no daemon.
 
+The page and the session host must come from the same commit. A released package
+always ships them together; during development, a page built from one commit and a
+host running another is not supported. After switching commits, rebuild the page
+and restart `mobe gui`.
+
 For UI design, component usage, state/credential rules and handoff expectations,
 start with the [GUI design and development standard](../../gui/docs/ui-development-standard.zh-CN.md),
 the [component catalog](../../gui/docs/component-catalog.zh-CN.md) and the
@@ -467,7 +472,6 @@ User-provided source-entry inputs are limited to:
 | `MOBE_GUI_CONTRACT_MOCK_SCENARIO` | Contract Mock only: `success`, `empty`, `unconfigured` or `error`; default `success`. |
 | `MOBE_GUI_PRINCIPAL` | Optional; if present it must exactly equal the verified canonical `user:<owner>`. It is never accepted from a browser request. The Python session host also receives the verified `MOBE_NODE_ID`. |
 | `MOBE_GUI_LAUNCH_TTL_MS` | Optional one-time grant/handoff lifetime, 1000–86400000 ms; default 60000. |
-| `MOBE_GUI_MAX_SESSIONS` | Optional live session capacity, 1–1024; default 32. |
 
 Any `MOBE_OWNER` value is forbidden, including one equal to the committed
 settings owner. `MOBE_BACKEND_ENDPOINT`, `MOBE_GUI_UPSTREAM_TOKEN`,
@@ -599,10 +603,7 @@ bearer in memory. After start a runtime directory holds `host.log`,
 record has `backend_pid: null` and an empty `backend_endpoint` for this driver
 (`record_version` stays 1). With the `contract-mock` driver the launcher still
 starts the Contract Mock as a separate Node child, records its pid and endpoint,
-and the host relays to it. `python -m mobe.gui.request.request_http serve`
-still exists as a standalone entry for `local-operator` configurations only; given
-a `local-gui` configuration it exits 2 with `CONFIG_INVALID`, because the GUI host
-serves that principal in its own process. `mobe gui` does not use it.
+and the host relays to it.
 
 The supervisor records the process groups it created. It stops the host first,
 then the Vite server, then the Contract Mock if there is one. The Vite server
@@ -646,13 +647,13 @@ daemon) and `true` for the contract-mock driver, which launches its own child.
 
 ### Session and request behavior
 
-- `POST /daemon/session` with exactly `{"grant":"..."}` consumes the one-time
-  grant and issues HttpOnly control/business cookies. A refresh sends `{}` with
-  the control cookie and `x-mobe-view`; it rotates the business session,
-  CSRF and transport generation while retaining the same view.
-- Every business request carries the business cookie, `x-mobe-view` and the
-  current `x-mobe-generation`. Mutating catalog methods additionally require
-  `x-mobe-csrf`.
+- `POST /daemon/session` with `x-mobe-session-contract: 2` and exactly
+  `{"grant":"..."}` consumes the one-time grant and issues a view credential
+  and the first session. A tab refreshes by posting `{}` with its stored
+  `x-mobe-view`. It receives a new generation and CSRF while earlier sessions
+  stay live. The ninth session evicts the least recently used session.
+- Requests carry `x-mobe-view` and `x-mobe-generation`. Mutating catalog
+  methods additionally require `x-mobe-csrf`.
 - The host admits only a method present and `callable: true` in the pinned
   catalog; otherwise it returns `404 METHOD_NOT_FOUND` or `409
   METHOD_NOT_CALLABLE` with `dispatch: "not-dispatched"`.
@@ -725,7 +726,7 @@ the principal is installed in place. The GUI process, its listener
 and its port keep running, so the browser origin does not change. The new
 principal has a new bearer and a new transport generation, and the previous
 bearer is refused. The host revokes the business sessions and keeps the original
-launcher control and view proof. The open window re-reads its session and
+view credential. The open window re-reads its session and
 catalog, clears prior account data and stays on the selected page. It does not
 open another tab, and `--no-open` produces a private `launch.url` only for the
 initial launch. In-flight writes are never replayed; a response that crosses
@@ -763,12 +764,13 @@ Recheck only reloads and reads current state; it never repeats login,
 initialization or logout. A connection timeout says nothing about the outcome
 of a previously submitted business operation.
 
-The host's `POST /daemon/session/status {}` uses the HttpOnly control cookie,
-view proof and current generation to report whether the business session is
-current. It exposes no backend token, endpoint or identity override, and it is
-not a daemon business method. A change retires the old client before a normal
-`POST /daemon/session {}` handshake. The route is specified in
-[`contract/gui-session/README.md`](../../contract/gui-session/README.md).
+The host's `POST /daemon/session/status {}` checks the view credential and
+its generation. When status reports `reason: "evicted"`, the tab waits for a
+return to the foreground or a trusted action after eviction is known before
+trying a single refresh. When the binding and both catalog digests match, the
+tab renews its request credentials and subscription in place. Other stale
+sessions recover automatically, including in background tabs.
+See the [GUI session contract](../../contract/gui-session/README.md).
 
 To try a real first login by hand, use an empty isolated home, the daemon
 driver and a Tailcat executable available to that home
@@ -811,7 +813,8 @@ uv run mobe gui --with-dev-tools --port 4181
 - 带上后，页面右下角出现“开发”浮动球，展开为模块索引。`mobe gui dev` 自带该开关。
   源码 checkout 与发布 wheel 都接受这个参数，产物相同。
 - 后端驱动是 daemon 且构建带有 Swagger UI 文件时，面板里多一个“API 文档”链接。它在新标签页打开
-  会话 host 自己的 `/docs` 页面，沿用当前页面的会话；页面里没有也不需要填写 bearer。
+  会话 host 自己的 `/docs` 页面，沿用原页面的视图凭证，但通过常规刷新取得自己的会话。
+  两页使用同一份方法清单和身份，分别提交各自的 CSRF。
   直接在地址栏打开 `/docs`（没有来源标签页）会回到 `/`。Contract Mock 下没有 API 文档。
 - `mobe gui dev`（live source + 工具层）的 API 文档文件取自所选 `gui/node_modules/swagger-ui-dist`
   （wheel 的受管工作树取自内置 `_gui/dev-tools/docs`）；目录里两个文件不全时照常启动，只是没有文档链接

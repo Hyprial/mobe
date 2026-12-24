@@ -96,7 +96,7 @@ from mobe.identity import (
 )
 
 from mobe.core.runtime.ports import (
-    InviteGrant, MembershipSnapshot, Op, Scope, TailnetError, TailnetPort,
+    InviteGrant, MembershipSnapshot, Op, RemovalJournalPort, Scope, TailnetError, TailnetPort,
 )
 from .tailnet import TailnetLifecycle
 from .tailnet.budget import JoinBudget
@@ -148,6 +148,8 @@ class OrgNetworkService(TailnetLifecycle):
         home: Path,
         node_id: str,
         owner: str,
+        attach: Callable[..., Any],
+        removals: RemovalJournalPort | None,
         store: OrgFsDirectoryStore | None = None,
         invalid_devices: InvalidDeviceQuarantine | None = None,
         policy: OrgPolicy | None = None,
@@ -206,6 +208,8 @@ class OrgNetworkService(TailnetLifecycle):
                 ),
             )
         )
+        self._attach = attach
+        self._removals = removals
         self._map_peer = map_peer
         self._unmap_peer = unmap_peer
         self._derive_client_key = derive_client_key
@@ -596,10 +600,14 @@ class OrgNetworkService(TailnetLifecycle):
                     if owner not in handled_users:
                         candidates.append((owner, None))
             for user, requested_at in candidates:
+                leave_id = None
+                if is_sub:
+                    seat = requests[user].get("memberAddedAt")
+                    if not isinstance(seat, str) or not seat:
+                        continue
+                    leave_id = uuid.uuid5(uuid.NAMESPACE_OID, f"{space.space_id}/{user}/{seat}").hex
                 try:
-                    operation = self._removal(
-                        org, user, confirmed=not is_sub, process_leave=True
-                    )
+                    operation = self._removal(org, user, confirmed=not is_sub, process_leave=True, operation_id=leave_id)
                     if operation['phase'] != 'complete':
                         skipped.append(org)
                         continue

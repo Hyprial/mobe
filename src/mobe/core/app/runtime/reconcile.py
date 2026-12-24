@@ -258,16 +258,18 @@ class _BridgeReconcileMixin:
     def _injection_message_text(self, message: InboxMessage) -> str:
         """What a model carrier injects (WP5-A §3.5).
 
-        Hook exchanges and python_worker frames keep the raw event/body; every
-        model context gets the summary-only block, so a forged hook marker on
-        an ordinary request cannot smuggle the body in.
+        Python-worker frames carry the readable body, mechanism hooks carry
+        their event, and the scalar model context carries the summary block.
         """
 
         harness = self._recipient_harness_kind(message.recipient)
-        if harness is not None and (
-            is_mechanism_hook_request(message) or mechanism_of(harness) == "python_worker"
-        ):
-            return self._message_text(message)
+        if harness is not None:
+            if mechanism_of(harness) == "python_worker":
+                from mobe.core.domain.messaging.interface import readable_text
+
+                return readable_text(self._message_text(message))
+            if is_mechanism_hook_request(message):
+                return self._message_text(message)
         return render_scalar_summary(
             message_id=message.message_id,
             sender=message.sender,

@@ -7,6 +7,9 @@ import time
 
 from mobe.kernel import path_is_reparse
 
+from mobe.core.edge.adapters.storage.replicated_spaces.state import is_space_directory_name
+from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import DISCARD_PREFIX, REFUSED_PURGE_GUARD_PREFIX
+
 
 _RECLAIM_BATCH = 32
 _RECLAIM_WINDOW = 0.010
@@ -61,8 +64,6 @@ class RuntimeBlobReclaims:
             raise _ReclaimDeferred("facade-busy")
         try:
             self._require_settled_blob_projections()
-            if facade._refused_spaces:
-                self._check_blob_space_directories()
         finally:
             facade._lock.release()
 
@@ -111,6 +112,8 @@ class RuntimeBlobReclaims:
 
     def _require_settled_blob_projections(self) -> None:
         facade = self.facade
+        if facade._refused_spaces:
+            raise _ReclaimDeferred("space-refused")
         if facade._beginning_joins or facade._joining or facade._pending_abandons:
             raise _ReclaimDeferred("join-in-progress")
         if facade._detached_spaces.intersection(facade._spaces):
@@ -125,20 +128,18 @@ class RuntimeBlobReclaims:
             raise _ReclaimDeferred("spaces-missing") from None
         if not stat.S_ISDIR(metadata.st_mode) or path_is_reparse(metadata):
             raise _ReclaimDeferred("space-unreadable")
-        paths = tuple(root.iterdir())
-        present = {path.name for path in paths}
-        for space_id in facade._refused_spaces.keys() - present:
-            if space_id not in facade._spaces:
-                facade._refused_spaces.pop(space_id)
-        if facade._refused_spaces:
-            raise _ReclaimDeferred("space-refused")
         directories = set()
-        for path in paths:
+        for path in root.iterdir():
             metadata = path.lstat()
             if stat.S_ISLNK(metadata.st_mode) or path_is_reparse(metadata):
                 raise _ReclaimDeferred("space-unreadable")
-            if stat.S_ISDIR(metadata.st_mode):
+            if stat.S_ISDIR(metadata.st_mode) and not any(
+                path.name.startswith(prefix) and is_space_directory_name(path.name.removeprefix(prefix))
+                for prefix in (DISCARD_PREFIX, REFUSED_PURGE_GUARD_PREFIX)
+            ):
                 directories.add(path.name)
+            elif is_space_directory_name(path.name):
+                raise _ReclaimDeferred("space-unreadable")
         if facade._spaces.keys() != directories:
             raise _ReclaimDeferred("space-unloaded")
 

@@ -16,6 +16,7 @@ import pytest
 import yaml
 
 import tests.support.ci_download.github_gate_policy as policy
+from tests.support.ci.ci_workflow_policy import is_local_workflow
 
 PINNED = "actions/checkout@" + "a" * 40
 GATE_TEXT = policy.gate_path().read_text(encoding="utf-8")
@@ -242,7 +243,9 @@ def test_every_action_in_the_tree_is_pinned_to_a_full_sha():
         used += policy.all_uses(document)
         assert policy.unpinned_action_offenders(document, name.name) == []
     assert used, "no action is used at all; the pin check proved nothing"
-    assert all(len(item.rpartition("@")[2]) == 40 for item in used)
+    external = [item for item in used if not is_local_workflow(item)]
+    assert external, "no external action is used; the pin check proved nothing"
+    assert all(len(item.rpartition("@")[2]) == 40 for item in external)
 
 
 @pytest.mark.parametrize(

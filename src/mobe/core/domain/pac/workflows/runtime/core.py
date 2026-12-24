@@ -22,7 +22,7 @@ from uuid import uuid4
 
 from mobe.kernel import HookEventPublisher, ipc_errors
 
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.core.domain.pac.storage.agent_uris import AgentReader
 from mobe.core.domain.pac.graphs.reactor  import (
     NotificationSender,

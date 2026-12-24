@@ -48,7 +48,7 @@ The wait has no bound; a persistent ``EPOCH_INCONSISTENT`` means a daemon whose
 ping and catalog never agree, which the launcher's own readiness checks and the
 daemon's logs surface better than a silent host exit.
 
-Decision: embedded-request-http-listen-false-20261119 (2822, B2).  The watcher is
+Decision: embedded request HTTP lifecycle (2822, B2).  The watcher is
 ``watch_principal(server, config, live, stop)``, usable on any started server.  It
 never closes the live host: ``live`` (a ``LiveHost``) always holds it, and
 the embedding host closes it after the server has drained (R4 on
@@ -58,19 +58,15 @@ binding is the server's ``on_rebound`` hook, not a watcher argument.
 Decision: host-serves-daemon-in-process-20261119 (2822, B3).  ``local_gui_config``
 and ``open_gui_host`` are the public builders an embedding host uses instead of
 importing the daemon: the first is the in-memory ``local-gui`` config (loopback
-names only, no runtime directory: it points at the null device so any accidental
-use of it fails instead of writing, no transport binding), the second opens the
+names only, no runtime directory or transport binding), the second opens the
 admitted ``GuiRuntimeHost`` and returns it with the config completed by the
 principal that host read from durable state and the daemon ping (R6), and maps
 the two startup refusals to exit code 3 (``BACKEND_UNAVAILABLE``,
-``DAEMON_OWNERSHIP_BUSY``, and the gateway's own code).  The standalone ``serve``
-entry builds no GUI host: it refuses a ``local-gui`` config with
-``CONFIG_INVALID``, exit 2.
+``DAEMON_OWNERSHIP_BUSY``, and the gateway's own code).
 """
 
 from dataclasses import replace
 import json
-import os
 from pathlib import Path
 import sys
 import time
@@ -97,13 +93,8 @@ def local_gui_config(*, home, state_dir, socket_path):
         socket_path=Path(socket_path),
         owner=None,
         actor=None,
-        host="127.0.0.1",
-        port=0,
-        allowed_origins=(),
         allowed_hosts=("127.0.0.1", "localhost"),
         budgets=_budgets(DEFAULT_BUDGETS),
-        runtime_dir=Path(os.devnull),
-        source=Path(home),
         principal_kind="local-gui",
         home=Path(home),
         state_dir=Path(state_dir),
@@ -132,7 +123,6 @@ def new_host(config, **extra):
     return GuiRuntimeHost(
         config.home,
         state_dir=config.state_dir,
-        runtime_dir=config.runtime_dir,
         actor=config.actor,
         **extra,
     )

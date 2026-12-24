@@ -34,10 +34,10 @@ from mobe.identity import (
     IdentityError,
     IdentitySnapshot,
     MailboxHttpRequest,
-    MailboxNotLoggedIn,
     MailboxPrincipal,
     MailboxUnavailable,
 )
+from mobe.core.domain.cells.kinds.user.interface import MailboxNotLoggedIn
 
 from .support import (
     LOOPBACK_V4,

@@ -101,7 +101,7 @@ def _finish(app, service, pending, target):
     app._log("info", "org", "org.authority.synced", orgId=root)
 
 
-def poll_waiting(app, pending, cancel):
+def poll_waiting(app, pending, cancel, *, polls=None):
     address = pending.address
     root, box = address.org_id, address.mailbox_id
     if app.org_request_admission.principal() != pending.principal:
@@ -115,11 +115,17 @@ def poll_waiting(app, pending, cancel):
     if row.replica_peer is not None or has_replica(app, root):
         _finish(app, service, pending, target)
         return True
+    if cancel is not None and cancel.is_set():
+        return False
     ports = app._request_mailbox_ports
     now = int(time.time() * 1000)
-    items = ports.mailbox.list_requests(box).items
+
+    def read():
+        return ports.mailbox.list_requests(box)
+
+    page = read() if polls is None else polls.mailbox_query("device-sync", read)
     proof, candidate = None, None
-    for item in items:
+    for item in page.items:
         if item.status != "pending" or not item.request_jwt:
             continue
         try:

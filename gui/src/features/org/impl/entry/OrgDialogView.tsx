@@ -47,7 +47,7 @@ function joinSteps(progress: OrgDialogController['progress']): readonly StepDefi
 export function OrgDialogView({ controller, deviceLabel }: { readonly controller: OrgDialogController; readonly deviceLabel: string | null }) {
   const { modes, mode, draft, fieldError, busy, progress, outcome, pending, requestUnknown, cooldown, joined,
     onMode, onDraft, onSubmit, onRecheck, onClose, preview, onConfirm, checking, checkUnavailable,
-    verifiedInvite, inviteWaiting, onStopWaiting, confirmAccount, onConfirmAccount, accountName, held } = controller;
+    verifiedInvite, inviteWaiting, inviteWaitText, onStopWaiting, confirmAccount, onConfirmAccount, accountName, held } = controller;
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (preview) title.current?.focus();
@@ -160,7 +160,7 @@ export function OrgDialogView({ controller, deviceLabel }: { readonly controller
           <Button type="button" variant="secondary" onClick={onClose}>取消</Button>
         ) : null}
       </form>
-      {inviteWaiting ? <Notice role="status">{ORG_COPY.inviteWait}</Notice> : null}
+      {inviteWaiting ? <Notice role="status">{inviteWaitText}</Notice> : null}
       {request && busy ? <Notice>{ORG_COPY.requestJoining}</Notice> : null}
       {!create && progress ? (
         <Stepper steps={joinSteps(progress)} currentId={current} ariaLabel="加入进度" />

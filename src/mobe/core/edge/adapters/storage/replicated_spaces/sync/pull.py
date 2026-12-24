@@ -102,7 +102,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.sync.vectors import Frame
 
 if TYPE_CHECKING:
     from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import SyncHost
-    from mobe.core.edge.adapters.transport.transport import KeySpace, TransportSession
+    from mobe.core.runtime.ports.interface import KeySpace, TransportSession
 
 
 def _b64_length(size: int) -> int:
@@ -221,12 +221,7 @@ class SyncPullMixin:
     ) -> tuple[int, bool, dict[str, int]]:
         if self._closed:
             return 0, False, {}
-        if not self.host.supplier_allowed(supplier):
-            raise SyncError(
-                "not-a-member",
-                "supplier's device owner is not a current member",
-                reason="supplier-not-member",
-            )
+        self._require_member_supplier(supplier)
         generation = self.host.local_generation()
         member = self._local_member()
         content = self._content_targets() if member else []

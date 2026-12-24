@@ -25,7 +25,7 @@ def entry(tmp_path, monkeypatch):
     ping = daemon._ping
     monkeypatch.setattr(daemon, "_ping", lambda: {**ping(), "catalogReadiness": dict(readiness)})
     host = new_host(tmp_path)
-    server = RequestHttpServer(gui_config(tmp_path, owner=OWNER), request_once=host, listen=False)
+    server = RequestHttpServer(gui_config(tmp_path, owner=OWNER), request_once=host)
     server.start()
     try:
         yield daemon, server
@@ -59,7 +59,7 @@ def test_a_daemon_without_readiness_is_looked_up_in_full_per_request(tmp_path, m
     daemon.reports_readiness = False
     daemon.handlers["conversations.list"] = list_result
     host = new_host(tmp_path)
-    server = RequestHttpServer(gui_config(tmp_path, owner=OWNER), request_once=host, listen=False)
+    server = RequestHttpServer(gui_config(tmp_path, owner=OWNER), request_once=host)
     server.start()
     try:
         assert catalog_calls(daemon) == 1

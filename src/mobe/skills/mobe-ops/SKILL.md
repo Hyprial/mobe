@@ -110,8 +110,10 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
 - `mobe log --name <worker> / --actor / --since / --conversation / --correlation-id`
   — daemon 结构化日志查询;原始日志 `~/.mobe/state/logs/daemon.jsonl`
 - `mobe daemon upgrade` — 只升级脚本安装（install.sh / install.ps1，`installKind=script`）：
-  读安装轨道（安装回执 `~/.config/mobe/install.json`）的 `dl.hyprial.com/wheel/<track>/SHA256SUMS`，
-  选本平台 wheel。摘要相同或完整版本相同默认跳过，显式 `--force` 可重装。
+  读安装轨道（安装回执 `~/.config/mobe/install.json`）的清单：macOS/Linux 读
+  `dl.hyprial.com/wheel/<track>/SHA256SUMS`，Windows 读
+  `dl.hyprial.com/wheel/<track>/SHA256SUMS.v2`（404 时回退到 `SHA256SUMS`，若回退到的
+  Windows 条目旧于当前版本则按降级拒绝，不安装也不破坏现状），选本平台 wheel。摘要相同或完整版本相同默认跳过，显式 `--force` 可重装。
   核对 SHA-256 后用 uv 在隔离目录安装，自检通过才切换，切换后复查并重写回执，再
   平滑重启 daemon（操作员显式动作，不受 autoUpgrade 开关约束）。包索引、git、本地/可编辑安装是开发者
   安装，返回 `skipped:true` 与 `skipReason` 提示自行升级（退出码 0）。清单 wheel 比已装版本旧时返回
@@ -170,9 +172,10 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   成员表只由边车维护；Directory 是发布副本，不是准入来源。一次性离线迁移遇到
   `MIGRATION_AUTHORITY_MISSING` 时补齐明确的 owner 设备 pin，禁止任意选择设备（0.5.5.1.1）：
   先 `mobe org migration-status --json` 看每个 org space 的 pin/回执/accepted-rejected-dropped/
-  lastError 与 skipReason；再 `mobe org pin-authority <spaceId> --device <deviceId> --yes`
-  （离线可用，daemon 停或不停都行；只写 settings.json 的 pin；边车成员表已存在时拒绝
-  `MEMBERSHIP_ALREADY_INITIALIZED`，此时用 `org repin`）；然后重启 daemon，authority 设备先起。
+  lastError、skipReason 与检查失败的 `skippedSpaces`；查询在 daemon 运行或停止时均为只读。
+  停止 daemon 后再运行 `mobe org pin-authority <spaceId> --device <deviceId> --yes`，
+  确认期间持有 daemon 状态锁，`daemon.lock` 缺失时由锁机制创建。确认后写入 settings.json 的 pin。
+  边车成员表已存在时拒绝 `MEMBERSHIP_ALREADY_INITIALIZED`，此时用 `org repin`。设置完成后启动 daemon，authority 设备先起。
   成员节点同样要先 pin（authority 是本机事实，远端 owner 行哪怕只有一行也不自动选用）。
   0.5.5.1 留下的 `pending` 回执每次启动都按当前本地文件重算并改写（旧请求在
   `diagnostics.supersededParams`），该跳过的空间回执改为 `skipped`；只有 `complete` 回执是权威的。

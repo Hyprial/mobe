@@ -6,12 +6,8 @@ import json
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
-from mobe.identity import (
-    PAC_EXPANSION_ALREADY_BOUND,
-    PAC_EXPANSION_INVALID,
-    PacError,
-    parse_principal,
-)
+from mobe.error.pac import PAC_EXPANSION_ALREADY_BOUND, PAC_EXPANSION_INVALID, PacError
+from mobe.core.domain.pac.principal import parse_principal
 from mobe.kernel import is_user_id_segment, parse_agent_uri, parse_user_uri
 from mobe.core.domain.pac.storage.agent_uris import AgentReader, node_owner_matches
 from mobe.core.domain.pac.graphs.flags import write_flag_in_transaction

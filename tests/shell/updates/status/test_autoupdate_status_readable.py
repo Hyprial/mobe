@@ -373,3 +373,200 @@ def test_human_status_on_the_platform_path_is_the_summary_not_a_dict(
     assert result.output.startswith("mobe daemon upgrade   automatic upgrade:")
     assert "'installed'" not in result.output
     assert "done: the running daemon already has 0.4.6" in result.output
+
+
+def test_uv_not_found_failure_is_clearly_reported_in_upgrade_status(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import mobe.cli.commands.daemon.service as service_module
+
+    _platform_home(monkeypatch, tmp_path, daemon=_OLD_DAEMON)
+    fake_script_channel(monkeypatch, before="0.4.5", after="0.4.6", track="internal")
+    last_run = {
+        "ok": False,
+        "at": "2026-12-24T15:17:02+00:00",
+        "code": "UPGRADE_UV_NOT_FOUND",
+        "error": "uv was not found on PATH or in /home/u/.local/bin; the installer uses these two places, so mobe cannot upgrade itself without one of them",
+    }
+    (tmp_path / "state" / "autoupdate-last.json").write_text(
+        json.dumps(last_run), encoding="utf-8"
+    )
+    hint_line = "               uv was not found; run: mobe daemon service install --yes"
+
+    monkeypatch.setattr(service_module, "installed_supervisor", lambda: (object(), object()))
+    human_installed = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status"])
+    assert human_installed.exit_code == 0, human_installed.output
+    assert "failed: UPGRADE_UV_NOT_FOUND:" in human_installed.output
+    assert hint_line in human_installed.output.splitlines()
+    assert len(hint_line) <= 80
+
+    monkeypatch.setattr(service_module, "installed_supervisor", lambda: None)
+    human_unsupervised = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status"])
+    assert human_unsupervised.exit_code == 0, human_unsupervised.output
+    assert "failed: UPGRADE_UV_NOT_FOUND:" in human_unsupervised.output
+    assert "mobe daemon service install" not in human_unsupervised.output
+
+    as_json = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status", "--json"])
+    assert as_json.exit_code == 0, as_json.output
+    payload = json.loads(as_json.output)
+    assert payload["lastRun"]["ok"] is False
+    assert payload["lastRun"]["code"] == "UPGRADE_UV_NOT_FOUND"
+    assert "uv was not found" in payload["lastRun"]["error"]
+
+
+def test_upgrade_status_skips_service_check_when_last_run_is_not_uv_not_found(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import mobe.cli.commands.daemon.service as service_module
+
+    _platform_home(monkeypatch, tmp_path, daemon=_NEW_DAEMON)
+    fake_script_channel(monkeypatch, before="0.4.5", after="0.4.6", track="internal")
+
+    def must_not_query() -> None:
+        raise AssertionError("installed_supervisor must not run for ordinary status")
+
+    monkeypatch.setattr(service_module, "installed_supervisor", must_not_query)
+    result = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status"])
+    assert result.exit_code == 0, result.output
+    assert "mobe daemon service install" not in result.output
+
+
+def test_upgrade_status_on_unsupported_service_platform_succeeds_without_hint(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import mobe.cli.commands.daemon.service as service_module
+
+    _platform_home(monkeypatch, tmp_path, daemon=_OLD_DAEMON)
+    fake_script_channel(monkeypatch, before="0.4.5", after="0.4.6", track="internal")
+    last_run = {
+        "ok": False,
+        "at": "2026-12-24T15:17:02+00:00",
+        "code": "UPGRADE_UV_NOT_FOUND",
+        "error": "uv was not found on PATH or in C:\\Users\\u\\.local\\bin",
+    }
+    (tmp_path / "state" / "autoupdate-last.json").write_text(
+        json.dumps(last_run), encoding="utf-8"
+    )
+
+    def unsupported() -> str:
+        raise service_module.ServicePlatformUnsupported("win32")
+
+    monkeypatch.setattr(service_module, "_service_platform", unsupported)
+    result = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status"])
+    assert result.exit_code == 0, result.output
+    assert "failed: UPGRADE_UV_NOT_FOUND:" in result.output
+    assert "mobe daemon service install" not in result.output
+
+
+def test_scheduled_autoupdate_run_uses_recorded_uv_or_records_uv_not_found(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import subprocess
+    import mobe.cli.commands.upgrade.commands as upgrade_commands
+
+    state = tmp_path / "state"
+    state.mkdir()
+    monkeypatch.setattr(_cli_get_services(), "_mobe_home", lambda: tmp_path)
+    monkeypatch.setattr(_cli_get_services(), "_state_dir", lambda: state)
+    monkeypatch.setattr(_cli_get_services(), "require_initialized_mobe_home", lambda: None)
+    monkeypatch.setattr(_cli_get_services(), "_lark_auth_timer_check", lambda: None)
+    monkeypatch.setenv("MOBE_AUTOUPDATE_IN_PROCESS_CHILD", "1")
+    monkeypatch.setenv("MOBE_PROXY", "direct")
+    monkeypatch.setenv("MOBE_NETWORK_ISOLATED", "1")
+    monkeypatch.setenv("MOBE_SERVICE_AUTOINSTALL", "0")
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    empty_bin = tmp_path / "empty-bin"
+    empty_bin.mkdir()
+    monkeypatch.setenv("PATH", str(empty_bin))
+    monkeypatch.delenv("UV_INSTALL_DIR", raising=False)
+    fake_script_channel(monkeypatch, before="0.4.5", after="0.4.6", track="internal")
+    monkeypatch.setattr(updates, "locate_uv", updates.installation.locate_uv)
+
+    monkeypatch.setenv(updates.SERVICE_UV_PATH_ENV, str(tmp_path / "gone" / "uv"))
+    failed = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "run", "--json"])
+    assert failed.exit_code == 1
+    recorded = json.loads((state / "autoupdate-last.json").read_text(encoding="utf-8"))
+    assert recorded["ok"] is False
+    assert recorded["code"] == "UPGRADE_UV_NOT_FOUND"
+    assert "uv was not found" in recorded["error"]
+
+    recorded_uv = tmp_path / "custom-uv-dir" / "uv"
+    recorded_uv.parent.mkdir(parents=True)
+    recorded_uv.write_text("#!/bin/sh\n", encoding="utf-8")
+    recorded_uv.chmod(0o755)
+    monkeypatch.setenv(updates.SERVICE_UV_PATH_ENV, str(recorded_uv))
+    seen_uv: list[str] = []
+
+    def fake_install(**kw):  # type: ignore[no-untyped-def]
+        seen_uv.append(str(kw["uv"]))
+        return (
+            subprocess.CompletedProcess([kw["uv"]], 0, "installed", ""),
+            updates.Installation(version="0.4.6", url=None),
+        )
+
+    monkeypatch.setattr(
+        updates,
+        "uv_tool_dir_guard",
+        lambda **_kw: {"allowed": True, "toolDir": str(tmp_path / "tools"), "toolDirSource": "test", "sysPrefix": str(tmp_path / "tools" / "mobe")},
+    )
+    monkeypatch.setattr(upgrade_commands, "_install_channel_wheel", fake_install)
+    monkeypatch.setattr(_cli_get_services(), "_running_daemon_before_upgrade", lambda _v: None)
+    monkeypatch.setattr(upgrade_commands, "_run_upgrade_steps", lambda _s: {"steps": [], "pending": []})
+    monkeypatch.setattr(_cli_owner_1, "apply_pending_restart_when_idle", lambda _fn: {"scheduled": False})
+
+    succeeded = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "run", "--json"])
+    assert succeeded.exit_code == 0, succeeded.output
+    assert seen_uv == [str(recorded_uv)]
+    ok_record = json.loads((state / "autoupdate-last.json").read_text(encoding="utf-8"))
+    assert ok_record["ok"] is True
+
+
+def test_upgrade_status_uses_windows_v2_manifest_reader(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import io
+    import platform as _platform
+    import urllib.error
+
+    _platform_home(monkeypatch, tmp_path, daemon=_OLD_DAEMON)
+    fake_script_channel(monkeypatch, before="0.5.6.3", after="0.5.6.4", track="stable")
+    seen: list[str] = []
+    manifest_v2 = f"{'ab' * 32}  mobe-0.5.6.4-cp312-abi3-win_amd64.whl\n"
+    manifest_v1 = f"{'cd' * 32}  mobe-0.5.5.7-cp312-abi3-win_amd64.whl\n"
+
+    def opener_v2(url: str, timeout: float) -> io.BytesIO:
+        del timeout
+        seen.append(url)
+        return io.BytesIO(manifest_v2.encode("utf-8"))
+
+    monkeypatch.setattr(_platform, "system", lambda: "Windows")
+    monkeypatch.setattr(_platform, "machine", lambda: "AMD64")
+    monkeypatch.setattr(updates.channel, "_default_opener", opener_v2)
+    monkeypatch.setattr(updates, "resolve_channel_wheel", updates.channel.resolve_channel_wheel)
+
+    res_v2 = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status", "--json"])
+    assert res_v2.exit_code == 0, res_v2.output
+    p_v2 = json.loads(res_v2.output)
+    assert p_v2["availableVersion"] == "0.5.6.4"
+    assert p_v2["availableDecision"] == "upgrade"
+    assert seen == ["https://dl.hyprial.com/wheel/stable/SHA256SUMS.v2"]
+
+    seen.clear()
+
+    def opener_fallback(url: str, timeout: float) -> io.BytesIO:
+        del timeout
+        seen.append(url)
+        if url.endswith("/SHA256SUMS.v2"):
+            raise urllib.error.HTTPError(url, 404, "missing", {}, None)  # type: ignore[arg-type]
+        return io.BytesIO(manifest_v1.encode("utf-8"))
+
+    monkeypatch.setattr(updates.channel, "_default_opener", opener_fallback)
+    res_fb = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "status", "--json"])
+    assert res_fb.exit_code == 0, res_fb.output
+    p_fb = json.loads(res_fb.output)
+    assert p_fb["availableVersion"] == "0.5.5.7"
+    assert p_fb["availableDecision"] == "downgrade"
+    assert seen == [
+        "https://dl.hyprial.com/wheel/stable/SHA256SUMS.v2",
+        "https://dl.hyprial.com/wheel/stable/SHA256SUMS",
+    ]

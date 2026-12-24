@@ -466,6 +466,16 @@ describe('P2 method failure projection specifics', () => {
     expect(resetOutcome.text).toContain('op-reset-3');
   });
 
+  it('routine unavailability during destroy does not claim that nothing was deleted', () => {
+    const { text } = methodFailureMessage(
+      DESTROY_DECLARED_ERROR_TEXT,
+      new AgentRequestError('ROUTINE_UNAVAILABLE', 'sentinel', 'dispatched'),
+    );
+    expect(text).toBe('无法读取这个 Agent 的定时任务，删除没有完成。请恢复定时任务服务后重试。');
+    expect(text).not.toContain('删除未执行');
+    expect(text).not.toContain('sentinel');
+  });
+
   it('reset refused to a non-local caller says so and that nothing was reset', () => {
     const { text } = methodFailureMessage(
       RESET_DECLARED_ERROR_TEXT,

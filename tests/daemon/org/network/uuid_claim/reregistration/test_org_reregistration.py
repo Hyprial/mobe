@@ -1,6 +1,8 @@
 """Organizations missing from the registry are registered again from the local replicas."""
 
+from dataclasses import replace
 from functools import partial
+import shutil
 from threading import Event, RLock, Thread
 from types import SimpleNamespace
 
@@ -16,14 +18,18 @@ from mobe.core.domain.cells.kinds.org.network.ipc import claim_and_create_defaul
 from mobe.core.domain.cells.kinds.org.network.lifecycle.registry import org_registry_changed
 from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
 from mobe.identity import MailboxPrincipal, OrgRegistryRecord, OrgRegistryUnavailable
-from mobe.kernel import canonical_user_uri
+from mobe.kernel import DaemonRequestError, canonical_user_uri
+
+from ..test_org_create_identity import _restart_with_unreadable_space
 from tests.daemon.identity.org_registry.support import (
     FakeBetterAuthOrgRegistryServer,
     make_registry_claim_port,
     seed_bound_home,
 )
+from tests.daemon.orgfs.batch_commit.support import open_runtime
 
 from ..support import OTHER_UID, UID, FakeOrgRegistryBackend, IsolatedOrgApp, canonical_uuid4
+from tests.daemon.orgfs.runtime_state.support import pending_reclaims
 
 ISSUER = "https://issuer.example.invalid"
 BASE = "/api/auth/mobe/org-registry/orgs"
@@ -212,7 +218,7 @@ def finish_relogin(home, operation_id):
     driver = ServingReloginDriver(
         lock=RLock(),
         operations=SimpleNamespace(get=lambda *_: SimpleNamespace(state="authenticated")),
-        relogin=None,
+        relogin=SimpleNamespace(close_if_current=lambda _: None),
         recovery=SimpleNamespace(recover_relogin=lambda _: {"ready": True}),
         identity_reader=lambda: principal,
         set_credential=lambda _: None,
@@ -223,7 +229,8 @@ def finish_relogin(home, operation_id):
     run = FirstLoginRun(operation)
     driven = driver._driven[operation_id] = _Driven(run, 0)
     context = CallContext(Surface("home-binding", "host-control", "view", "serving-1"), "serving", "local-operator")
-    driver._step_recovery(operation_id, context, principal, identity_summary(principal.issuer), run, driven)
+    driver._step_poll = lambda *_: "recover"
+    driver._drive(operation_id, context, principal, identity_summary(principal.issuer), None, 0.0, 0.0, driven)
     return run.answer()["operation"]
 
 
@@ -334,6 +341,161 @@ def test_an_unreadable_organization_blocks_a_new_default_and_is_not_registered(h
     known, undecided = home.lifecycle.reregistration.recover(
         home.registry, home.app.org_request_admission.principal())
     assert undecided and set(known) == {team}
+
+
+@pytest.mark.parametrize("with_team", [False, True])
+def test_login_recovers_the_same_default_after_refused_directory_is_repaired(home, monkeypatch, with_team):
+    personal = home.default("Original")
+    team = home.ordinary() if with_team else None
+    home.policy(personal, "owner-grant")
+    app = home.app
+    root = app.state_dir / "orgfs" / "spaces"
+    before = set(root.iterdir())
+    home.registry.lose_everything()
+    monkeypatch.setattr(app.org_request_admission, "set_policy", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(app.org_request_admission, "address", lambda _: {"address": None})
+    _restart_with_unreadable_space(app, monkeypatch, personal)
+    app._orgfs_runtime = app._runtime
+
+    with pytest.raises(DaemonRequestError, match="repair the storage and restart") as error:
+        home.lifecycle.discover()
+    assert error.value.code == "ORG_STORAGE_UNAVAILABLE"
+    assert home.registry.types() == ({team: "group"} if team else {})
+    assert set(root.iterdir()) == before
+    completion = finish_relogin(home, "refused-login")["completion"]
+    assert completion["stage"] == "stopped"
+    assert "repair the storage and restart" in completion["failure"]["message"]
+    assert completion["failure"]["code"] == "ORG_STORAGE_UNAVAILABLE"
+
+    _restart_with_unreadable_space(app, monkeypatch, None)
+    app._orgfs_runtime = app._runtime
+    assert finish_relogin(home, "repaired-login")["completion"]["stage"] == "serving"
+    expected = {personal: "personal"}
+    if team:
+        expected[team] = "group"
+    assert home.registry.types() == expected
+    assert home.marker(personal) is True
+    assert set(root.iterdir()) == before
+
+
+@pytest.mark.parametrize("remove", ["space.json", "meta.delta"])
+def test_purging_a_foreign_catalog_leftover_unblocks_default_creation_and_blob_reclaim(home, monkeypatch, tmp_path, remove):
+    app = home.app
+    foreign_state = tmp_path / "foreign"
+    foreign = open_runtime(foreign_state, author=canonical_user_uri(OTHER_UID))
+    try:
+        sid = foreign.facade.create_space("foreign space").space_id
+    finally:
+        foreign.close()
+    cleanup = home.fs.create_space("cleanup").space_id
+    digest = home.fs.write_bytes(cleanup, "unused.bin", b"unused bytes").blob_hash
+    app._runtime.close()
+    catalog = app.state_dir / "orgfs" / "spaces" / sid
+    shutil.copytree(foreign_state / "orgfs" / "spaces" / sid, catalog)
+    (catalog / remove).unlink()
+    _restart_with_unreadable_space(app, monkeypatch, None)
+    runtime = app._orgfs_runtime = app._runtime
+    monkeypatch.setattr(app.org_request_admission, "set_policy", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(app.org_request_admission, "address", lambda _: {"address": None})
+
+    with pytest.raises(DaemonRequestError) as blocked:
+        home.lifecycle.discover()
+    assert blocked.value.code == "ORG_STORAGE_UNAVAILABLE"
+    assert home.registry.types() == {}
+    assert runtime.purge_space(cleanup)["purged"]
+    assert runtime.blobs.contains(digest)
+    assert runtime.blobs.reclaim_candidates() == (digest,)
+    assert runtime.purge_space(sid)["purged"]
+    assert not runtime.blobs.contains(digest)
+    assert runtime.blobs.reclaim_candidates() == ()
+
+    home.lifecycle.discover()
+    assert list(home.registry.types().values()) == ["personal"]
+    assert "mobe log --event orgfs.space" in str(blocked.value)
+    assert "mobe org fs purge run <uuid>" in str(blocked.value)
+
+
+def test_login_stays_blocked_when_a_refused_default_is_moved_during_reclamation(home, monkeypatch):
+    personal = home.default("Original")
+    app = home.app
+    root = app.state_dir / "orgfs" / "spaces"
+    target = home.fs.create_space("cleanup").space_id
+    digest = home.fs.write_bytes(target, "unused.bin", b"unused bytes").blob_hash
+    expected = set(root.iterdir()) - {root / personal, root / target}
+    home.registry.lose_everything()
+    monkeypatch.setattr(app.org_request_admission, "set_policy", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(app.org_request_admission, "address", lambda _: {"address": None})
+    _restart_with_unreadable_space(app, monkeypatch, personal)
+    runtime = app._orgfs_runtime = app._runtime
+    with pytest.raises(DaemonRequestError) as failure:
+        home.lifecycle.discover()
+    assert failure.value.code == "ORG_STORAGE_UNAVAILABLE"
+
+    away = root.with_name("repair")
+    (root / personal).rename(away)
+    assert runtime.purge_space(target)["purged"]
+    runtime._maintain_spaces(0)
+    completion = finish_relogin(home, "moved-default")["completion"]
+    assert completion["stage"] == "stopped"
+    assert completion["failure"]["code"] == "ORG_STORAGE_UNAVAILABLE"
+    assert home.registry.types() == {}
+    assert home.registry.calls == []
+    assert set(root.iterdir()) == expected
+    assert runtime.blobs.contains(digest)
+    assert pending_reclaims(runtime.blobs) == (digest,)
+
+
+@pytest.mark.parametrize("refuse", ["directory", "acl"])
+def test_login_does_not_take_over_or_request_its_refused_default(home, monkeypatch, refuse):
+    from mobe.core.domain.cells.kinds.org.network.authorities.login import waiting
+    from mobe.core.domain.cells.kinds.org.network.request.policy import commit_request_policy_set
+
+    personal = home.default("Original")
+    acl = home.fs.space_meta(personal)["aclSpaceId"]
+    registry = home.registry
+    registry.orgs[personal]["joinAddress"] = "old-locator"
+    read_record = registry._record
+    monkeypatch.setattr(registry, "_record", lambda row: replace(read_record(row), join_address=row["joinAddress"]))
+    app = home.app
+    root = app.state_dir / "orgfs" / "spaces"
+    before = set(root.iterdir())
+    calls = []
+    mailbox = SimpleNamespace(
+        lookup_mailbox_for_org=lambda _: None,
+        create_mailbox=lambda _: calls.append("mailbox") or SimpleNamespace(mailbox_id="new-mailbox", issuer=ISSUER),
+    )
+    admission = OrgRequestAdmission(app, lambda *_: mailbox, None, registry_claim_factory=lambda *_: registry)
+    admission.principal = lambda: MailboxPrincipal(ISSUER, UID, app.owner, 1)
+    app.org_request_admission = admission
+    home.lifecycle = admission.registry_lifecycle
+    app._request_mailbox_ports = admission.authority_ports
+    commit_request_policy_set(admission.authority_service(), f"group-{personal}", True, issuer=ISSUER, mailbox_id="old-mailbox")
+    monkeypatch.setattr(admission, "request", lambda *_args, **_kwargs: calls.append("request") or {"spaceId": personal})
+    refused = personal if refuse == "directory" else acl
+    _restart_with_unreadable_space(app, monkeypatch, refused)
+    app._orgfs_runtime = app._runtime
+
+    with pytest.raises(DaemonRequestError, match="repair the storage and restart") as error:
+        home.lifecycle.discover()
+    assert error.value.code == "ORG_STORAGE_UNAVAILABLE"
+    assert error.value.data["spaceId"] == refused
+    completion = finish_relogin(home, "refused-login")["completion"]
+    assert completion["stage"] == "stopped"
+    assert completion["failure"]["code"] == "ORG_STORAGE_UNAVAILABLE"
+    assert "repair the storage and restart" in completion["failure"]["message"]
+    assert calls == []
+    assert waiting(app) == {}
+    assert registry.orgs[personal]["joinAddress"] == "old-locator"
+    assert set(root.iterdir()) == before
+
+    _restart_with_unreadable_space(app, monkeypatch, None)
+    app._orgfs_runtime = app._runtime
+    assert finish_relogin(home, "repaired-login")["completion"]["stage"] == "serving"
+    assert calls == ["mailbox"]
+    assert waiting(app) == {}
+    assert registry.orgs[personal]["joinAddress"] != "old-locator"
+    assert registry.types() == {personal: "personal"}
+    assert set(root.iterdir()) == before
 
 
 def test_an_organization_deleted_on_another_device_does_not_block_a_new_default(home, monkeypatch):

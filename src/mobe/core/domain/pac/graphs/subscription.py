@@ -14,10 +14,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from mobe.identity import PAC_EVENTS_RESYNC, PAC_GRAPH_NOT_FOUND, PacError
+from mobe.error.pac import PAC_EVENTS_RESYNC, PAC_GRAPH_NOT_FOUND, PacError
 from mobe.core.domain.pac.storage.journal  import activation_id, envelope
 from mobe.core.domain.pac.storage.migrations  import SCHEMA_VERSION
-from mobe.identity import principal_kind
+from mobe.core.domain.pac.principal import principal_kind
 from mobe.core.domain.pac.storage.store  import connect
 
 

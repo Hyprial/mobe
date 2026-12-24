@@ -14,10 +14,20 @@ from `subject_cell_id("agent", agentId)` and check the filename.
 | `name`, `members`, `permissions`, `params` | Display name, member records including the harness when attached, permissions and shared parameters |
 | `revision`, `updatedAtMs`, `retired` | Revision, update time in milliseconds and retirement flag |
 
-Registration copies `machine` from the Agent registry record into
-`params["agent.device"]`. Older documents can omit it. When registering an
-existing cell, the holder fills a missing or mismatched value and preserves
-other owner settings. A machine rename leaves the subject ID unchanged.
+The daemon owns `params["agent.device"]`. Registration copies `machine` from
+the Agent registry record and repairs a missing or mismatched device in an
+existing cell while preserving owner settings. A machine rename leaves the
+subject ID unchanged.
+
+`agent.cell.update` leaves `params` unchanged when omitted. A supplied object
+replaces the whole map. If the record has a machine, callers may omit
+`agent.device`, supply the registered machine, or repeat the value stored
+at `expectedRevision`. The daemon uses the registered machine in all three
+cases, correcting any outdated value in the same write as the edit. If the
+stored map lacks the key, only omission or the registered machine is accepted.
+Any other value fails with `INVALID_ARGUMENT` before any write. This rule
+applies before the user Agent's adapter checks. Without a registered machine,
+the supplied map follows the usual cell rules.
 
 ## Writer and readers
 
@@ -37,8 +47,115 @@ copy alone leaves the holder free to create revision one. The correction
 then exceeds the observed retirement revision. For the legacy path
 `cells/agent/<cellId>.json`, the holder preserves existing local content,
 migrates a verified live first copy and removes the old document only after
-the current document is safely stored. An empty object `{}` is invalid cell
-data and cannot establish retirement.
+the current document is safely stored.
+
+## Organization exclusions and withdrawal
+
+A holder publishes to active organizations except those listed for the Agent
+in `OrgAgentExclusionStore`, keyed by directory space ID. Exclusion affects
+only that space. It preserves the local cell and is reversible. A device
+without the Agent reads verified copies without applying local exclusions.
+Local registration and messaging remain available when settings cannot be read
+or landing is incomplete. The runtime defers adoption, withdrawal, repair and
+publication while settings are unreadable or the carried exclusions file remains
+in place, even for an empty list. Changing an exclusion wakes the runtime.
+
+The holder withdraws verified copies in both layouts. It records the pending
+path, node and version locally before replacing the body with `{}` using that
+version. It saves the resulting version and uses it for ordinary `remove` by
+node ID. A version mismatch returns `stale-write` and requires verification
+again. Success or confirmed absence drops the copy record, then the pending
+withdrawal. Pending withdrawals survive restart and take priority over repair
+and recreation. Unreadable settings or a transient read error keep the record.
+
+On resumption the holder checks the recorded node at its original path and
+uses its current version. A moved node or a document with another author is
+left alone. For a sole-writer `{}`, the holder finishes conditional removal
+even after cancellation and recreates an active copy on a later pass. For a
+nonblank document, the holder withdraws only a verified copy that is still
+excluded. If the exclusion was cancelled before blanking, a peer restored a
+live document in an active space, or the document cannot be verified, the
+holder leaves the document intact. In each of these cases it drops the copy
+record before clearing the pending withdrawal and waits until the next pass
+to reconsider that Agent in that space.
+
+All devices of one owner share the document path, so the node may belong to
+another device once the Agent moves there. The membership read at the start
+of a pass does not authorize a full write, a repair or a withdrawal step.
+After it knows the version it will use, the device asks the registry again
+whether it still holds the Agent. A local retirement that is not yet written
+still counts as holding.
+
+For a full write the device asks immediately before the document write: an
+update and a conflict correction once the version they replace is known, a
+first write once the path is known to be empty. A first write also asks
+before it creates the writer's directory. Repair asks again before each
+blank, removal, move or directory change. A withdrawal asks before it
+records a pending withdrawal, before the blank, before the removal, before it
+drops the copy record, and once more after the last settings read, before it
+marks the cell for recreation or clears the pending withdrawal.
+
+If the Agent is no longer on this device, or the registry cannot be read,
+none of these steps writes, moves or removes a cell document. The device
+records no copy and no new withdrawal, keeps the cell dirty, and keeps an
+existing pending withdrawal and copy record unchanged. It continues on a pass
+in which the registry confirms it again. A device that lost the Agent and got
+it back within one pass is confirmed. Conditional writes and removals then
+protect the target version another device wrote in between.
+
+Repair removes a blank using the version returned by blanking and a legacy
+copy using the version it compared. If blanking a foreign document fails
+with `invalid-argument`, repair checks the holder again and may remove only
+that document's originally listed version. For duplicates it ranks content read
+with its version, rechecks the remaining versions before each removal and
+keeps the highest-ranked document. A change it detects stops that repair
+until a later pass. Storage checks the removal target atomically. It cannot
+check every sibling in the same operation. A failed document read, including
+a reread after a stale write, defers only that Agent in that space. A failed
+space listing defers the space for the pass.
+
+A holder or version check that stops repair before its first mutation lets
+it retry on the next pass. Once repair sends a write or removal, or encounters
+a storage or decoding error, it retains the growing retry delay even if the
+repair did not finish.
+
+A move of an owner directory requires confirmation for each Agent document
+it contains. Shared directory work requires a confirmed holder from the
+repair pass. Repair lists a spare directory to check that it is empty before
+conditional removal. A child arriving afterwards does not change the parent
+version. Storage enforces emptiness for shared directories, but an owner
+directory can still lose a child in this interval. Even an emptiness check
+inside the removal could not see a document created concurrently on another
+replica. The holder republishes a live Agent's lost document within one
+pass. A finished retirement record is not published again.
+
+A sole path writer's `{}` means withdrawn. Readers omit it without reporting
+a rejection or making the directory partial. It cannot establish retirement.
+If the journal is missing, the holder records the blank and finishes its
+conditional removal before recreating an active copy on a later pass.
+Mixed authors and other malformed content remain subject to verification.
+Excluded spaces retain unverified documents untouched. An excluded space
+requires no full write, regardless of the document there. A pending
+withdrawal or an unavailable space or Agent in that pass blocks completion
+for that space. The scan decides which verified copies to withdraw.
+
+A retired cell that is not written yet is the exception to the last rule. It
+holds the Agent only until it counts as written, and no later scan would
+withdraw for it. In an excluded space it counts as written only after a pass
+that lists both layouts together, reads each listed document at its listed
+node, path and version, finds the same listing again and needs no withdrawal.
+A failed read, a changed listing or a withdrawal leaves retirement pending
+for another pass, also across a restart. A document read in place that fails
+verification stays untouched and does not block completion. This check cannot
+cover a copy another device publishes after the last stable listing.
+
+A pass may skip work based on its settings snapshot. Adoption, conflict
+correction, repair and old-layout removal require a fresh check outside the
+runtime lock. The holder also checks immediately before and after a full write. If an
+exclusion arrives during the write, the holder starts withdrawal in the same
+pass without acknowledging the revision. After an interruption the next pass
+rediscovers the excluded copy. Other devices see the change after sync.
+Withdrawal cannot erase copies already saved by a reader.
 
 ## Conflicts and recovery
 

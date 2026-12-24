@@ -26,7 +26,11 @@ from threading import Lock
 import time
 from typing import Any
 
-from mobe.identity import MailboxCapabilityMissing, MailboxClosedError, MailboxError, MailboxNotFound, MailboxUnauthorized
+from mobe.core.domain.cells.kinds.user.interface import (
+    MailboxCapabilityMissing,
+    MailboxUnauthorized,
+)
+from mobe.identity import MailboxClosedError, MailboxError, MailboxNotFound
 from mobe.kernel import FileLockBusy, ipc_errors
 from ..ports import LocalMailbox, RequestMailboxPorts, mailbox_failure_cause
 from ..store import (
@@ -156,7 +160,12 @@ def _settle_records(home: Path, space_id: str, mailbox_id: str, now_ms: int) -> 
 
     box = invitation_box(home, space_id)
     if box and box.address.mailbox_id == mailbox_id:
-        _path(home, space_id).unlink(missing_ok=True)
+        if box.closed_removals:
+            box.grants.clear()
+            box.closed_for.clear()
+            box.save(home)
+        else:
+            _path(home, space_id).unlink(missing_ok=True)
     public = read_private_mailbox(home, space_id)
     if public and public["mailboxId"] == mailbox_id and public["state"] != "closed":
         write_private_mailbox(

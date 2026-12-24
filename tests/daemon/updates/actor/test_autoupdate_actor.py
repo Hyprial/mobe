@@ -360,7 +360,7 @@ def test_busy_retry_journal_recovers_after_release(tmp_path, private_home, actor
                 assert actor.settings.configure({"enabled": False})["autoUpgradeEnabled"] is False
                 assert actor.settings.configure({"enabled": True})["autoUpgradeEnabled"] is True
             else:
-                assert actor._auto_upgrade_enabled() is True
+                assert actor._auto_upgrade_enabled(timeout=5.0) is True
             assert actor.status()["retryAt"] is None
             assert not (state / "autoupdate-schedule.invalid").exists()
         calendar.fire()

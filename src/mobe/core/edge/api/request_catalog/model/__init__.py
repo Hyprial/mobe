@@ -1,8 +1,11 @@
 """One MethodSpec per operation; IPC and HTTP consume the same handler."""
 
+from collections.abc import Mapping
 from functools import partial
+from typing import Any
 
 from mobe.kernel import HttpBinding, IdentityBinding, IdempotencySpec, MethodSpec
+from ...ports import ModelConfigurationPort
 from .schemas import CANCEL_PARAMS, CONFIGURE_PARAMS, ERRORS, GATEWAY_ERROR, MISSING_MODEL, RESULT, STATUS_PARAMS
 
 CONFIGURE = MethodSpec(
@@ -28,15 +31,23 @@ CANCEL = MethodSpec(
 )
 
 
-def admit(app, params, *, trusted_message_origin=None):
+def admit(
+    app: ModelConfigurationPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> None:
     from mobe.core.edge.adapters.provider.provider_key_management.interface import preauthorize
 
     preauthorize(CONFIGURE.name, app, params, trusted_message_origin=trusted_message_origin)
 
 
-def handle(app, params, *, action, trusted_message_origin=None):
+def handle(
+    app: ModelConfigurationPort,
+    params: Mapping[str, Any],
+    *,
+    action: str,
+    trusted_message_origin: str | None = None,
+) -> Any:
     admit(app, params, trusted_message_origin=trusted_message_origin)
-    return app._ipc_agent_model_action(action, params)
+    return app.dispatch_model_action(action, params)
 
 
 BINDINGS = (

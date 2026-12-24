@@ -60,14 +60,9 @@ until the session rebinds it from the announced port (``source.bound_plan``).
 Port 0 is never probed with ``assert_port_free``: the probe would only reserve a
 number the host then binds itself.  In dev mode only the host's port is public;
 the Vite child already uses its own ephemeral port.
-Origin allowlists while the port is unbound: the daemon driver's request-http
-config gets ``allowedOrigins: []`` (only the host's origin is ever used by the
-browser).  The contract-mock driver is passed no ``--allow-origin`` at all, and
-``gui/contract-mock/serve.ts`` then falls back to its ``DEFAULT_ORIGINS``
-(localhost and 127.0.0.1 on ports 5173 and 4173); that is the mock's default, not
-an empty allowlist.  It is harmless (the bearer is still required and the data is
-synthetic).  Follow-up, not in this change: let ``serve.ts`` express an explicit
-empty allowlist.
+The GUI host admits browser requests for its own origin. The embedded HTTP app
+rejects any Origin header. The contract-mock child uses the default origins in
+``gui/contract-mock/serve.ts`` when the launcher omits ``--allow-origin``.
 
 Decision record (``backend_owned``, 2026-11-20, owner-approved): the plan owns a
 backend child only when it starts one.  The daemon driver starts none (the host

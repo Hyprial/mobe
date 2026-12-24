@@ -184,7 +184,9 @@ called method to `DAEMON_ERROR`, so each code the daemon can actually reach is
 declared on its method: `org.delete` declares `AUTHORITY_REQUIRED`,
 `REVISION_CONFLICT`, `MEMBERSHIP_BACKUP_FAILED`, `OPERATION_CONFLICT`,
 `MEMBERSHIP_LIMIT_EXCEEDED`, `BAD_REQUEST`, `AUTHORITY_UNREACHABLE` (no live
-sidecar), `FORWARD_PROTOCOL` (the sidecar exited) and
+sidecar), `FORWARD_PROTOCOL` (the sidecar was
+overloaded, exited, closed its pipe, sent an invalid reply or
+reported an unspecified failure) and
 `SIDECAR_PROTOCOL_MISMATCH`, all
 without error data (the daemon drops sidecar diagnostics from `org.delete`
 errors so a declared code is never rewritten); `org.leave` declares

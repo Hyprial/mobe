@@ -12,7 +12,7 @@
  *   closed; over the real backend the shell renders the module index only.
  * - Over the backend the panel shows the API docs entry (a plain link that
  *   opens the host's docs page in a new tab with the opener kept, so the new
- *   tab inherits the per-view proof) only when the context says the host
+ *   tab inherits the view credential) only when the context says the host
  *   serves it, then the module index. No other text is rendered.
  * - The layer reads control bounds to keep the toggle clear (#919, KP-439).
  *   It never renders the product App or changes product DOM.

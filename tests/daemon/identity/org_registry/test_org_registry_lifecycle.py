@@ -44,10 +44,12 @@ def harness(monkeypatch, *, rows=(), local=None, left=(), intent=False, uid=UID)
     def log(level, component, event, **fields):
         logs.append((level, component, event, fields))
 
+    runtime = SimpleNamespace(facade=SimpleNamespace(has_refused_space=lambda *_: False, space_meta=lambda _: {}))
     admission = SimpleNamespace(
         app=SimpleNamespace(
             mobe_home=None, owner=principal.owner, user_issuer=principal.issuer,
             network_isolated=False, _start_forwarding_supervisor=lambda: None,
+            _require_orgfs_runtime=lambda: runtime,
             stop_event=Event(),
             _log=log,
             logs=logs,

@@ -643,7 +643,7 @@ def _adopt_carried_org_exclusions(
     )
 
     spaces = read_carried_exclusion_spaces(dest)
-    if spaces is None or machine_home is None or not spaces:
+    if spaces is None or machine_home is None:
         return
     carried = dest / TRANSFER_EXCLUSIONS_RELPATH
     landed = registry.require(actor)

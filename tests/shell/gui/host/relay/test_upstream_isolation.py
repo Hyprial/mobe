@@ -50,7 +50,7 @@ def test_upstream_set_cookie_is_never_replayed_and_the_header_set_is_exact() -> 
             "/daemon/session",
             method="POST",
             body={},
-            headers={"cookie": opened.cookies, "x-mobe-view": str(opened.session["view"])},
+            headers={"x-mobe-view": str(opened.session["view"])},
         )
         assert refreshed.status == 200
 

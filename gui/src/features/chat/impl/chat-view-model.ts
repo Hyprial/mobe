@@ -36,6 +36,8 @@ export interface ChatSubjectModel {
   readonly kind: 'direct' | 'group';
   readonly id: string;
   readonly title: string;
+  /** The raw address, only when the conversation has no name; drawn under 「高级」 and nowhere else (#1487). */
+  readonly address?: string;
   readonly avatar: AvatarSubject;
   readonly panel: ObjectPanelSubject | null;
 }

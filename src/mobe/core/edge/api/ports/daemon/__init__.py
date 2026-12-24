@@ -7,7 +7,10 @@ the network reachability check can resolve call sites by short name.
 
 from __future__ import annotations
 
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+if TYPE_CHECKING:
+    from ...request_catalog.onboarding.state import CallContext
 
 
 class DaemonServiceReadinessPort(Protocol):
@@ -48,3 +51,20 @@ class DaemonProxyService(Protocol):
 class DaemonProxyPort(Protocol):
     @property
     def daemon_proxy(self) -> DaemonProxyService | None: ...
+
+
+@runtime_checkable
+class RequestFailureLogPort(Protocol):
+    """Record a request failure after the edge has prepared its fields."""
+
+    def record_request_failure(self, level: str, event: str, **fields: Any) -> None: ...
+
+
+@runtime_checkable
+class OnboardingApplicationPort(RequestFailureLogPort, Protocol):
+    """Acquire the onboarding service and the context admitted by the application."""
+
+    @property
+    def onboarding(self) -> Any: ...
+
+    def onboarding_context(self, *, trusted_message_origin: str | None) -> CallContext: ...

@@ -151,6 +151,21 @@ def test_decode_rejects_foreign_payloads() -> None:
     assert decode_progress_event(json.dumps(notice).encode()) is None
 
 
+@pytest.mark.parametrize("field", ["summary", "toolName", "detail"])
+def test_decode_requires_utf8_text(field: str) -> None:
+    record = {**event().to_payload_dict(), field: "更新 ✅"}
+    text = "a\ud83d"
+    if field == "summary":
+        record["message"] = record["summary"]
+    if field == "detail":
+        record["detail"] = {"note": "更新 ✅"}
+    assert decode_progress_event(json.dumps(record).encode()) is not None
+    record[field] = {"note": text} if field == "detail" else text
+    if field == "summary":
+        record["message"] = text
+    assert decode_progress_event(json.dumps(record).encode()) is None
+
+
 @pytest.mark.parametrize(
     "missing",
     [
@@ -224,3 +239,20 @@ def test_summary_bound_makes_payload_overflow_impossible_without_detail() -> Non
 
     assert len(payload) <= PAYLOAD_LIMIT
     assert decode_progress_event(payload) is not None
+
+
+@pytest.mark.parametrize("error", [ValueError, RecursionError])
+@pytest.mark.parametrize("operation", ["read", "render"])
+def test_progress_content_fallback(monkeypatch, error, operation):
+    from mobe.core.runtime.ports.process import progress
+    from tests.daemon.inbox.authority.full_writer.support import stop_parsing
+
+    payload = encode_progress_event(event())
+    if operation == "read":
+        stop_parsing(monkeypatch, payload, error)
+    else:
+        def refuse(value):
+            raise error("sample payload")
+
+        monkeypatch.setattr(progress, "_dumps", refuse)
+    assert decode_progress_event(payload) is None

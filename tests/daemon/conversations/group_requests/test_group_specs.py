@@ -62,7 +62,7 @@ def test_group_methods_and_their_errors() -> None:
             "DAEMON_UNAVAILABLE", "SUBMIT_OUTCOME_UNKNOWN",
         },
         "conversations.post": {
-            "SUMMARY_REQUIRED", "CONVERSATION_NOT_FOUND", "CONVERSATION_NOT_MEMBER", "BLOCK_NOT_FOUND",
+            "SUMMARY_REQUIRED", "INBOX_CONTENT_INVALID", "CONVERSATION_NOT_FOUND", "CONVERSATION_NOT_MEMBER", "BLOCK_NOT_FOUND",
             "DAEMON_UNAVAILABLE", "SUBMIT_OUTCOME_UNKNOWN",
         },
     }
@@ -107,9 +107,8 @@ def test_the_list_examples_keep_their_first_cases_and_add_one_with_groups() -> N
 def _server(calls: list[dict[str, Any]]) -> RequestHttpServer:
     config = RequestHttpConfig(
         socket_path=Path("/tmp/daemon.sock"), owner="h01-owner", actor="user:h01-owner",
-        host="127.0.0.1", port=0, allowed_origins=(), allowed_hosts=("127.0.0.1",),
-        budgets=Budgets(15.0, 5.0, 30.0, 262144, 8388608, 8, 5.0),
-        runtime_dir=Path("/tmp/request-http-runtime"), source=Path("/tmp/config.json"),
+        allowed_hosts=("127.0.0.1",),
+        budgets=Budgets(15.0, 5.0, 262144, 8388608, 8, 5.0),
     )
 
     def request_once(method: str, params: dict[str, Any], **_kwargs: Any) -> Any:

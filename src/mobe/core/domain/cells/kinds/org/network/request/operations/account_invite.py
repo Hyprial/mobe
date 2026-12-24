@@ -38,7 +38,7 @@ def _private_address(service: Any, plan: RequestPolicyPlan) -> OrgAddressV2:
     return OrgAddressV2(plan.space_id, issuer, mailbox_id, pin)
 
 
-def _mint(service: Any, plan: RequestPolicyPlan, address: OrgAddressV2) -> dict[str, str] | None:
+def _mint(app: Any, service: Any, plan: RequestPolicyPlan, address: OrgAddressV2) -> dict[str, str] | None:
     """Record and return an invitation, or None when the mailbox was released in the meantime."""
 
     if _live_authority_key(service, plan) != address.authority_server_public:
@@ -51,7 +51,11 @@ def _mint(service: Any, plan: RequestPolicyPlan, address: OrgAddressV2) -> dict[
         if not still_usable(service._home, _require_ports(service), address.mailbox_id):
             return None
         register_invitation(service._home, ticket, tailnet_id=plan.tailnet_id, now_ms=now)
-    notify_request_policy_enabled(service, plan.org, plan.space_id)
+    notify = getattr(app, "_on_org_invitation_issued", None)
+    if callable(notify):
+        notify(plan.org, plan.space_id, address.mailbox_id, now)
+    else:
+        notify_request_policy_enabled(service, plan.org, plan.space_id)
     return {
         "org": plan.org, "spaceId": plan.space_id, "aclSpaceId": acl_id,
         "link": ticket.link, "deepLink": ticket.link, "command": f"mobe org join '{ticket.link}'",
@@ -81,7 +85,7 @@ def issue_for_account(app: Any, org: str) -> dict[str, str]:
                 if current != plan or generation() != initial:
                     raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "Invitation context changed.")
                 _require_invitable_directory(service, plan)
-                minted = _mint(service, plan, address)
+                minted = _mint(app, service, plan, address)
                 if minted is not None:
                     return minted
             raise MailboxStoreError("invitation mailbox released twice")

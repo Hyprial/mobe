@@ -4,9 +4,17 @@
 
 ## 分支与触发
 
-新工作流合入默认分支 `dev` 后，Issue 变更和新增 Issue 评论会触发对账。每 15 分钟的定时对账读取 PR 状态与飞书变更，也可手动触发完整对账。合入前可运行离线测试及 PR 门禁。旧工作流仍可能转发事件，其中旧 PR 事件是否转发取决于 PR 合并引用是否仍含该工作流。
+Issue 变更、新增 Issue 评论和每 15 分钟的定时任务使用同一个全量对账入口，均受 `SYNC_ENABLED` 控制。每次对账都会读取当前 PR 状态。单独发生的 PR 变更由下一次 Issue 事件或定时对账反映。也可手动触发完整对账。
 
-新工作流只接受 `dev` 上的运行，并检出事件对应的 `dev` 提交 SHA，PR 的提交和工作流都不会被执行。只有作者关联为 `OWNER`、`MEMBER` 或 `COLLABORATOR` 的 PR 正文可以用 `Issue:` 声明影响开发状态。所有触发共用一个并发组，最多一个运行和一个排队。新触发替换排队的旧触发，正在写入的运行会完成。每次对账重新读取完整状态，因此不依赖单个事件的负载或顺序。GitHub 可能延迟 schedule，排队取消也会留下运行记录。`reconcile-feedback` 不列入必需检查。
+新工作流只接受 `dev` 上的运行，并检出事件对应的 `dev` 提交 SHA，PR 的提交和工作流都不会被执行。开发状态使用可信 PR 正文中独立的 `Issue:` 声明。作者关联为 `OWNER`、`MEMBER` 或 `COLLABORATOR`，或者 PR 来自本仓库且作者类型为 GitHub `User`，即可作为可信引用。所有触发共用一个并发组，最多一个运行和一个排队。新触发替换排队的旧触发，正在写入的运行会完成。每次对账重新读取完整状态，因此不依赖单个事件的负载或顺序。GitHub 可能延迟 schedule，排队取消也会留下运行记录。`reconcile-feedback` 不列入必需检查。
+
+## 开发状态
+
+- Issue 已关闭时为 `Done`。Issue 开放时，有可信的开放或已合并关联 PR 为 `In progress`，其余为 `Todo`。开放的草稿与设计 PR 同样计入，关闭未合并的 PR 不计入。Issue 重开后按开放状态计算。
+- Project 最新一次实际 Status 变更为人工设 `Done` 时保留该状态，无时间限制。若 Issue 在这次变更后重开，则按上述规则计算。历史或操作者无法确认时保留 `Done`，并记录 Issue 编号和固定原因码。
+- 对尚未设为 `Done` 的条目，仍沿用已有的人工保持名单和 24 小时内人工 Status 编辑保护。`mode=check` 单独列出开放 Issue 的机器人 `Done → In progress` 更正及人工或历史不明的 `Done` 保留。同步不会关闭 Issue。
+
+2026-12-23 负责人裁定「同意“只有 issue 关闭才算已完成，有 PR 但 issue 还开着就算进行中”，本来就应该是这个规则」。原话也记录在 #1252，取代原完成判据。
 
 ## 切换步骤
 
@@ -19,10 +27,16 @@
 
 人工发布经过审核的摘要时，可从受信本地环境使用 `scripts.feedback.approve`，并将 `GITHUB_REPOSITORY` 设为本仓库的 `组织/mobe`，保留组织名大小写。GitHub Actions 自动提供此变量，并用固定仓库 ID 校验运行目标。使用 `--approve` 前先暂停自动写入并等待其排空。人工审核数据保存在飞书内，公开运行日志和摘要输出计数或 Issue 编号。
 
+## 请求失败
+
+对账的 HTTP 错误只报告服务、请求阶段和数字状态码；网络断连没有 HTTP 状态码。飞书令牌请求标为 `phase=token`，GitHub App 令牌签发仍由独立的 Actions 步骤处理。
+
+只读请求遇 429、5xx 或断连时最多尝试三次。重试间隔为 1 秒、2 秒；若 `Retry-After` 要求更久则按其等待，超过 30 秒则结束本次请求，不提前重试。令牌签发和写请求不在此重试策略内，写入结果交给下次全量对账核验。
+
 ## 离线测试
 
 ```sh
-uv run --no-project --python 3.12 --with pytest python -B -m pytest --confcutdir=tests/tooling/feedback -q tests/tooling/feedback
+uv run --no-project --python 3.12 --with pytest --with pyyaml python -B -m pytest --confcutdir=tests/tooling/feedback -q tests/tooling/feedback
 ```
 
 `history.json` 是一次性迁移映射，当前链接由飞书的 Issue URL 和 ID 识别。审计 `baseline.json` 仅保留现有计数阈值。成员播种程序和静态身份表留在旧仓库。

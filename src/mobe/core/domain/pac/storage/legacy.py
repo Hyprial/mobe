@@ -13,7 +13,7 @@ import sqlite3
 from time import time_ns
 from typing import Any
 
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 
 TERMINAL_RUNS = {"completed", "cancelled", "failed"}
 TERMINAL_TARGETS = {

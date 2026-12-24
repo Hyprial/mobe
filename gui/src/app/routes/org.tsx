@@ -25,6 +25,7 @@
  * - `pages['org-manage']` is the manage page; it reads the route's `orgId` and tab and the same avatar ports.
  */
 import {
+  AgentOrgPanel,
   ObjectOrgPillScreen,
   OrgDialogScreen,
   OrgManageScreen,
@@ -49,6 +50,8 @@ interface OrgPorts {
 function ContactsRoute({ ctx }: { readonly ctx: RouteContext<OrgPorts> }) {
   const chat = usePageAvailable('chat');
   const agentCreate = usePageAvailable('agent-create');
+  const { account } = useAccountSettings(ctx.capabilities.account).snapshot;
+  const owner = account.status === 'authenticated' ? account.owner?.replace(/^user:/, '') : undefined;
   return (
     <ContactsScreen
       shell={ctx.shell}
@@ -57,6 +60,12 @@ function ContactsRoute({ ctx }: { readonly ctx: RouteContext<OrgPorts> }) {
       chatTargets={ctx.capabilities.chatTargets}
       users={ctx.ports?.users}
       avatarPorts={ctx.ports?.avatar}
+      renderRemoteAgentDetails={owner && ctx.capabilities.orgSource?.agentListing ? (agent) => (
+        agent.owner === owner ? (
+          <AgentOrgPanel key={agent.id} agentId={agent.id} agentName={agent.name}
+            dispatch={ctx.dispatch} onListingSaved={ctx.shell.toast} listingOnly />
+        ) : null
+      ) : undefined}
     />
   );
 }

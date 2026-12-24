@@ -144,6 +144,42 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) {
 	_ = json.NewEncoder(conn).Encode(response(r, data, err))
 }
 
+type OrgRead struct {
+	Scope   AdmissionFetchParams
+	Purpose string
+	Header  keys.RosterHeader
+	Opening bool
+	Value   string
+}
+
+func (m *Manager) WithRosterPeer(scope AdmissionFetchParams, peer, authority string, apply func(string, string) (string, error)) (string, error) {
+	before, err := m.RosterEvidence(scope, peer)
+	if err != nil {
+		return "", err
+	}
+	if authority != before.Authority.DeviceID {
+		return "", fail("BAD_REQUEST")
+	}
+	for _, row := range before.Members {
+		if row.DeviceID != peer {
+			continue
+		}
+		value, err := apply(row.MasterPublic, row.ServerPublic)
+		if err != nil {
+			return "", fail("BAD_REQUEST")
+		}
+		after, err := m.RosterEvidence(scope, peer)
+		if err != nil {
+			return "", err
+		}
+		if !before.SameSnapshot(after) {
+			return "", fail("MEMBER_CONFLICT")
+		}
+		return value, nil
+	}
+	return "", fail("MEMBER_UNKNOWN")
+}
+
 func (m *Manager) dmRosterAccessLocked(tn *Tailnet) error {
 	code := m.codes[tn.TailnetID]
 	if !tn.Closed && code == "" && m.valid(tn, time.Now()) {
@@ -684,14 +720,16 @@ func checkInviteAdmitPreconditions(store membershipStore[InvitationRecord], tn *
 		if _, exists := tn.Members[s.DeviceID]; exists {
 			return fail("MEMBER_CONFLICT")
 		}
-		hasOwner := tn.Authority.Owner == s.Owner
+		active, tombstoned := tn.Authority.Owner == s.Owner, false
 		for _, member := range tn.Members {
-			if member.Owner == s.Owner && (!invite.ExistingMember || member.State == "active") {
-				hasOwner = true
-				break
+			if member.Owner == s.Owner {
+				active = active || member.State == "active"
+				tombstoned = tombstoned || member.State == "tombstone"
 			}
 		}
-		if hasOwner != invite.ExistingMember {
+		bound := invite.BoundOwner != "" && invite.BoundSubject != "" && invite.BoundClientPublic != ""
+		if (active && !invite.ExistingMember) || (!active && tombstoned && !bound) ||
+			(!active && !tombstoned && invite.ExistingMember) {
 			return fail("MEMBER_CONFLICT")
 		}
 		incomingKeys := map[string]struct{}{

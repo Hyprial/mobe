@@ -75,7 +75,8 @@ it.each(['503', 'network', 'rotation'])('ends recovery after 30 seconds of %s wi
     expect(failed).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(failed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 'SESSION_RECOVERY_TIMEOUT' }));
-    expect(changing).toHaveBeenCalledOnce();
+    expect(changing).toHaveBeenCalledTimes(mode === 'rotation' ? 1 : 0);
+    expect(fetcher.mock.calls.filter(([url]) => new URL(String(url)).pathname === '/daemon/session')).toHaveLength(1);
     expect(connected).not.toHaveBeenCalled();
     const calls = fetcher.mock.calls.length;
     await vi.advanceTimersByTimeAsync(60_000);
@@ -149,7 +150,6 @@ function sessionResponse(
     view: VIEW,
     generation: 'generation-1',
     csrf: 'csrf-1',
-    expiresAt: Date.now() + 60_000,
     principal: { owner: 'owner', node: 'node', actor: 'user:owner' },
     catalog: {
       digest: DIGEST,
@@ -308,14 +308,13 @@ it('coalesces concurrent hints and ignores a late receipt from the retired conne
   let stop = () => {};
   try {
     let finishLate!: (response: Response) => void;
-    const expiresAt = Date.now() + 60_000;
     const fetcher = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(sessionResponse({ driver: 'daemon', expiresAt }, { backendPhase: 'serving' }))
+      .mockResolvedValueOnce(sessionResponse({ driver: 'daemon' }, { backendPhase: 'serving' }))
       .mockImplementationOnce(() => new Promise(resolve => { finishLate = resolve; }))
       .mockImplementationOnce(async () => catalogHint(dispatch('agent.list'), 'next', 'serving'))
       .mockImplementationOnce(async () => catalogHint(dispatch('agent.list'), 'next', 'serving'))
       .mockResolvedValueOnce(sessionResponse(
-        { driver: 'daemon', generation: 'next', csrf: 'csrf-next', expiresAt },
+        { driver: 'daemon', generation: 'next', csrf: 'csrf-next' },
         { backendEpoch: 'next', backendPhase: 'serving' },
       ))
       .mockResolvedValueOnce(dispatch('agent.create'))
@@ -331,7 +330,7 @@ it('coalesces concurrent hints and ignores a late receipt from the retired conne
     expect(changing).toHaveBeenCalledExactlyOnceWith('reconnect');
     expect(connected).toHaveBeenCalledOnce();
     const next = connected.mock.calls[0][0] as typeof initial;
-    expect(next.session).toMatchObject({ view: VIEW, expiresAt, generation: 'next', csrf: 'csrf-next' });
+    expect(next.session).toMatchObject({ view: VIEW, generation: 'next', csrf: 'csrf-next' });
     await expect(initial.connection.client.agent.list({})).rejects.toMatchObject({ code: 'BACKEND_CONNECTION_RETIRED' });
     finishLate(catalogHint(dispatch('agent.create', { id: 'late' }), 'stale', 'restoring'));
     await expect(late).resolves.toEqual({ id: 'late' });
@@ -435,7 +434,7 @@ describe('browser same-origin bootstrap', () => {
     expect(String(url)).toBe(`${ORIGIN}/daemon/session/status`);
     expect(init).toMatchObject({
       method: 'POST',
-      credentials: 'include',
+      credentials: 'omit',
       redirect: 'error',
       cache: 'no-store',
       headers: { 'content-type': 'application/json', 'x-mobe-view': 'view-1', 'x-mobe-generation': 'gen-1' },
@@ -462,7 +461,7 @@ describe('browser same-origin bootstrap', () => {
 
     const firstInit = fetcher.mock.calls[0][1];
     expect(String(fetcher.mock.calls[0][0])).toBe(`${ORIGIN}/daemon/session`);
-    expect(firstInit).toMatchObject({ method: 'POST', credentials: 'include', body: JSON.stringify({ grant: GRANT }) });
+    expect(firstInit).toMatchObject({ method: 'POST', credentials: 'omit', body: JSON.stringify({ grant: GRANT }) });
     const handshakeHeaders = new Headers(firstInit?.headers);
     expect(handshakeHeaders.get('x-mobe-view')).toBeNull();
     expect(handshakeHeaders.get('authorization')).toBeNull();
@@ -472,7 +471,7 @@ describe('browser same-origin bootstrap', () => {
 
     const readInit = fetcher.mock.calls[1][1];
     const readHeaders = new Headers(readInit?.headers);
-    expect(readInit).toMatchObject({ credentials: 'include' });
+    expect(readInit).toMatchObject({ credentials: 'omit' });
     expect(readHeaders.get('x-mobe-view')).toBe(VIEW);
     expect(readHeaders.get('x-mobe-generation')).toBe('generation-1');
     expect(readHeaders.get('x-mobe-catalog-digest')).toBe(DIGEST);
@@ -514,7 +513,7 @@ describe('browser same-origin bootstrap', () => {
       .mockResolvedValueOnce(sessionResponse({ sessionContract: { version: 1, min: 1, max: 1 } }));
     const bootstrap = await connectBrowserBackend(options({ hash, storage, fetch: fetcher }));
     expect(bootstrap.session.view).toBe(VIEW);
-    expect(new Headers(fetcher.mock.calls[0][1]?.headers).get('x-mobe-session-contract')).toBe('1');
+    expect(new Headers(fetcher.mock.calls[0][1]?.headers).get('x-mobe-session-contract')).toBe('2');
   });
 
   it('declares the version on the handshake only', async () => {
@@ -547,7 +546,7 @@ describe('browser same-origin bootstrap', () => {
     const configured = options({ storage, fetch: fetcher });
     const bootstrap = await connectBrowserBackend(configured);
     expect(configured.replaceState).not.toHaveBeenCalled();
-    expect(fetcher.mock.calls[0][1]).toMatchObject({ body: '{}', credentials: 'include' });
+    expect(fetcher.mock.calls[0][1]).toMatchObject({ body: '{}', credentials: 'omit' });
     expect(new Headers(fetcher.mock.calls[0][1]?.headers).get('x-mobe-view')).toBe(VIEW);
 
     await bootstrap.connection.client.agent.list({});

@@ -14,7 +14,7 @@ Decision notes (feed/recap #746 §4 & §5, 2026-12-13):
   remaining nine query and interaction methods (``list``, ``get``, ``like.set``,
   ``save.set``, ``read``, ``related.list``, ``status``, ``replies.list``,
   ``ref.resolve``) are bound to ``mobe.core.app.application.messaging.feed``
-  via ``app._ipc_feed_request``. The old post-based methods have been removed.
+  via ``FeedPort.dispatch_feed_request``. The old post-based methods have been removed.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from typing import Any
 
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
+from ....ports import FeedPort
 from ...conversations import _HTTP, _IDENTITY, CALLER_ERRORS
 from ...conversations.blocks import (
     BLOCK_NOT_FOUND_ERROR,
@@ -277,18 +278,18 @@ REF_RESOLVE_SPEC = _live_spec(
 
 
 def feed_blocks_publish(
-    app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+    app: FeedPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
 ) -> dict[str, Any]:
-    return app._ipc_feed_blocks_publish(
+    return app.publish_feed_block(
         dict(params), _trusted_message_origin=trusted_message_origin
     )
 
 
 def _feed_handler(method: str):
     def handle(
-        app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+        app: FeedPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
     ) -> dict[str, Any]:
-        return app._ipc_feed_request(
+        return app.dispatch_feed_request(
             method, dict(params), _trusted_message_origin=trusted_message_origin,
         )
 

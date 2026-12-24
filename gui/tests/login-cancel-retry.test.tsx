@@ -176,12 +176,12 @@ it('keeps the reason and next step for an expired invitation after changing tabs
   const attempt = await askOnce(OWNER, () => { throw domainError('INVITE_EXPIRED', 'org.join'); });
   fireEvent.click(screen.getByRole('button', { name: '加入组织' }));
   expect(await screen.findByText('邀请已过期（1 小时）')).toBeVisible();
-  expect(screen.getByText('请邀请人重新生成邀请链接')).toBeVisible();
+  expect(screen.getByText('如果刚换了新链接，请再粘贴一次。否则请邀请人重新生成邀请链接')).toBeVisible();
   expect(screen.queryByRole('button', { name: '核对组织' })).toBeNull();
   fireEvent.click(screen.getByRole('tab', { name: '创建' }));
   fireEvent.click(screen.getByRole('tab', { name: '用邀请链接加入' }));
   expect(screen.getByText('邀请已过期（1 小时）')).toBeVisible();
-  expect(screen.getByText('请邀请人重新生成邀请链接')).toBeVisible();
+  expect(screen.getByText('如果刚换了新链接，请再粘贴一次。否则请邀请人重新生成邀请链接')).toBeVisible();
   expect(screen.queryByRole('button', { name: '核对组织' })).toBeNull();
   expect(screen.queryByText(/正在用此账号加入组织。/)).toBeNull();
   expect(attempt.joins()).toEqual([JOIN]);

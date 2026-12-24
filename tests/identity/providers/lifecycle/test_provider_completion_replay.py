@@ -1,4 +1,8 @@
-"""Completion retries must not recreate released helper custody."""
+"""Completion retries must not recreate released helper custody.
+
+The other provider may hold round 2, round 3 or both when the replay is
+handled: a successor may start before the old completion is acknowledged.
+"""
 
 import json
 import os
@@ -28,16 +32,21 @@ def test_real_completion_replays_preserve_terminal_progress_and_close(tmp_path, 
     )
     assert result.returncode == 0, result.stdout + result.stderr
     records = json.loads(receipt.read_text())
-    assert not any(row["kind"] == "thread-error" for row in records)
+    assert not [row for row in records if row["kind"] in ("thread-error", "owner-error")]
     if mode == "replay":
         deliveries = [
             row for row in records if row["kind"] == "native-completion-enqueued"
         ]
         assert sum(row["copy"] == 2 for row in deliveries) == 2
+        assert {row["admission"] for row in deliveries} == {"accepted"}
         ack = next(row for row in records if row["kind"] == "replayed-decision-ack")
         assert not ack["reused_id_present"]
-        # The other third-round helper remains owned until its own receipt.
-        assert ack["helper_custody"] == 1
+        assert not ack["selected_held"]
+        assert ack["released"] == []
+        assert ack["unowned"] == []
+        assert ack["held"]
+        assert {provider for provider, _round in ack["held"]} == {"openai-codex"}
+        assert {round_no for _provider, round_no in ack["held"]} <= {2, 3}
 
 
 def test_missing_runner_receipt_drains_without_acknowledging_other_helper(

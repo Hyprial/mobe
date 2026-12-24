@@ -143,7 +143,7 @@ class RuntimeLifecycle:
             if isinstance(operation, _JoinSpace):
                 value = self._join_sync(operation.space_id)
             elif isinstance(operation, _CheckoutSpace):
-                value = self._checkout_sync(operation.space_id, operation.enabled)
+                value = self._checkout_sync(operation.space_id, operation.enabled, operation.ticket)
             elif isinstance(operation, _OpenSpaceMesh):
                 value = self._ensure_mesh_sync(operation.space_id)
             else:
@@ -364,7 +364,7 @@ class RuntimeLifecycle:
             if isinstance(operation, _JoinSpace):
                 return self._join_sync(operation.space_id)
             if isinstance(operation, _CheckoutSpace):
-                return self._checkout_sync(operation.space_id, operation.enabled)
+                return self._checkout_sync(operation.space_id, operation.enabled, operation.ticket)
             if isinstance(operation, _OpenSpaceMesh):
                 return self._ensure_mesh_sync(operation.space_id)
         authority = self._ensure_lifecycle_authority()

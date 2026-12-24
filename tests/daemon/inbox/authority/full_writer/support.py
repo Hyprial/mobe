@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import time
 import threading
@@ -215,6 +216,25 @@ def _message(message_id: str, *, intent: str = "message") -> InboxMessage:
         created_at_ms=10,
         idempotency_key=f"idem-{message_id}",
     )
+
+
+PARSED_PAYLOAD = json.dumps({"message": "hello", "items": [[]] * 1024}).encode()
+
+
+def stop_parsing(
+    monkeypatch: pytest.MonkeyPatch, payload: bytes, error: type[Exception] = RecursionError,
+) -> None:
+    """From now on ``json.loads`` raises *error* for *payload* and parses everything else."""
+
+    loads = json.loads
+
+    def parse(value, *args, **kwargs):
+        raw = value.encode("utf-8", "surrogatepass") if isinstance(value, str) else bytes(value)
+        if raw == payload:
+            raise error("sample payload")
+        return loads(value, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", parse)
 
 
 @pytest.fixture

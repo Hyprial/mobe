@@ -7,6 +7,8 @@
  * - Previews and unread counts come only from `ports.unread` (`conversations.unread.list`). When that port is
  *   absent (or when there are no listed conversations), nothing is called and rows carry no preview or badge.
  *   A failed unread read keeps the last good summary rather than failing the directory.
+ * - A person the directory does not name is looked up in the member list (`ports.people`), read only when needed
+ *   (#1487, 2026-12-24).
  * - Avatars resolve in one batch through `useAvatars` from `features/avatar`.
  */
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
@@ -15,6 +17,7 @@ import type { SessionTarget } from '../../../../state/gui-view-model';
 import { useAvatars } from '../../../avatar';
 import { useSharedConnectedChat } from '../controller/shared-connected-chat';
 import type { ConversationPorts } from '../ports';
+import { usePeopleNames } from '../new/use-conversation-people';
 import { unreadStore } from './unread-store';
 import {
   recentRows,
@@ -29,7 +32,7 @@ const noUnread = () => undefined;
 
 export interface ConversationDirectoryInput {
   readonly capabilities: GuiCapabilities;
-  readonly ports?: Pick<ConversationPorts, 'avatar' | 'unread'>;
+  readonly ports?: Pick<ConversationPorts, 'avatar' | 'unread' | 'people'>;
 }
 
 export interface ConversationDirectory {
@@ -63,9 +66,10 @@ export function useConversationDirectory({
   const store = useMemo(() => unreadPort ? unreadStore(unreadPort) : undefined, [unreadPort]);
   const effectiveUnread = useSyncExternalStore(store?.subscribe ?? noSubscription, store?.getSnapshot ?? noUnread);
   useEffect(() => { store?.setHeads(baseRows); }, [store, baseRows]);
+  const names = usePeopleNames(ports?.people, snapshot);
   const view = useMemo(
-    () => recentsViewModel(snapshot, null, 0, { unread: effectiveUnread, avatars }),
-    [snapshot, effectiveUnread, avatars],
+    () => recentsViewModel(snapshot, null, 0, { unread: effectiveUnread, avatars, names }),
+    [snapshot, effectiveUnread, avatars, names],
   );
 
   return {

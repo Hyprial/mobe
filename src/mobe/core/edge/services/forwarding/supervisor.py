@@ -413,7 +413,9 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
     def _exposure_control(self) -> ForwardingExposureControl:
         backend = self.endpoints()
         if backend is None or backend.exposure_control is None:
-            raise ForwardingSidecarError("forwarding sidecar is not running", cause="sidecar-exited")
+            raise ForwardingSidecarError(
+                "forwarding sidecar is not running", code="FORWARD_PROTOCOL", cause="sidecar-exited",
+            )
         return backend.exposure_control
 
     def expose(
@@ -466,7 +468,9 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
     def peer_key(self, address: str) -> dict[str, object]:
         backend = self.endpoints()
         if backend is None:
-            raise ForwardingSidecarError("forwarding sidecar is not running", cause="sidecar-exited")
+            raise ForwardingSidecarError(
+                "forwarding sidecar is not running", code="FORWARD_PROTOCOL", cause="sidecar-exited",
+            )
         return backend.controller.peer_key(address)
 
     def membership_request(
@@ -512,13 +516,17 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
         # plain attribute stays None on a perfectly healthy sidecar.
         backend = self.endpoints()
         if backend is None:
-            raise ForwardingSidecarError("forwarding sidecar is not running", cause="sidecar-exited")
+            raise ForwardingSidecarError(
+                "forwarding sidecar is not running", code="FORWARD_PROTOCOL", cause="sidecar-exited",
+            )
         return backend.controller.map_peer(peer, address, slot)
 
     def unmap_peer(self, peer: str) -> None:
         backend = self.endpoints()
         if backend is None:
-            raise ForwardingSidecarError("forwarding sidecar is not running", cause="sidecar-exited")
+            raise ForwardingSidecarError(
+                "forwarding sidecar is not running", code="FORWARD_PROTOCOL", cause="sidecar-exited",
+            )
         backend.controller.unmap_peer(peer)
 
     # -- write side --------------------------------------------------------
@@ -794,7 +802,7 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
         except Exception:
             pass
         raise ForwardingSidecarError(
-            "forwarding launch environment is unavailable", cause="invalid-request"
+            "forwarding launch environment is unavailable", code="FORWARD_PROTOCOL", cause="invalid-request"
         )
 
     def _report_slots(self, controller: Any) -> None:

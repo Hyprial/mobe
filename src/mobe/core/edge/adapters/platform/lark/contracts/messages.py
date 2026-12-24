@@ -724,7 +724,7 @@ def normalize_lark_message_content(
             if isinstance(raw_content, str)
             else raw_content
         )
-    except (json.JSONDecodeError, TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         content = None
     if not isinstance(content, Mapping):
         # Verified against ``im.v1.message.get``: a merge_forward shell's REST

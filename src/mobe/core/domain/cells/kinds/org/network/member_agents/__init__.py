@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, Any
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs, OrgFsError
 from mobe.core.domain.cells.kinds.org.membership.context import for_app
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
-from mobe.core.domain.cells.kinds.org.network.ipc import _invalid_device_diagnostics
 from mobe.core.domain.cells.kinds.org.network.member_agents.exclusions import (
     OrgAgentExclusion as OrgAgentExclusion,
     OrgAgentExclusionStore as OrgAgentExclusionStore,
@@ -220,6 +219,8 @@ def publish_for_app(app: Any, orgs: list[str]) -> dict[str, object]:
 
 
 def devices_for_app(app: Any, org: str):
+    from mobe.core.domain.cells.kinds.org.network.ipc import _invalid_device_diagnostics
+
     fs = app._require_orgfs_runtime().facade
     return OrgFsDirectoryStore(fs, invalid_devices=_invalid_device_diagnostics(app)).list_devices(org)
 
@@ -314,10 +315,28 @@ def chat_directory_for_app(app: Any) -> dict[str, object]:
         active = for_app(app, repair_current=False).active
     except (DaemonRequestError, OrgFsError, RuntimeError):
         return {"targets": [], "orgDirectoryStatus": {}}
+    return _project_chat_directory(app, owner_value, runtime, fs, active)
+
+
+def _chat_directory_for_listing(app: Any) -> dict[str, object]:
+    """Project remote Agent targets while preserving failures needed for a listing refusal."""
+    active = for_app(app, repair_current=False).active
+    if not active:
+        return {"targets": [], "orgDirectoryStatus": {}}
+    runtime = app._require_orgfs_runtime()
+    return _project_chat_directory(app, app.owner, runtime, runtime.facade, active, report_io_errors=True)
+
+
+def _project_chat_directory(
+    app: Any, owner_value: str, runtime: Any, fs: OrgFs, active: Iterable[str], *, report_io_errors: bool = False,
+) -> dict[str, object]:
     directory = MemberAgentDirectory(fs)
     cell_runtime = getattr(app, "current_cell_runtime", lambda: None)()
     read_cells = getattr(cell_runtime, "org_agents", lambda _space: None)
     owner = _bare(owner_value)
+    directory_errors = (OrgFsError, RuntimeError, ValueError)
+    if report_io_errors:
+        directory_errors += (OSError,)
     by_uri: dict[str, dict[str, object]] = {}
     status: dict[str, str] = {}
     for org in sorted(active):
@@ -335,7 +354,7 @@ def chat_directory_for_app(app: Any) -> dict[str, object]:
                 if (device_owner := _bare(device.owner)) in members
             }
             inventories, _ = directory._inventories(space, members)
-        except (OrgFsError, RuntimeError, ValueError):
+        except directory_errors:
             status[org] = "unavailable"
             continue
         if snapshot is None:

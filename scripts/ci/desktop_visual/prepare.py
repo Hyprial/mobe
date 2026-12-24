@@ -1,4 +1,8 @@
-"""Instrument only a disposable copy of the macOS shell, never the release crate."""
+"""Instrument only a disposable copy of the macOS shell, never the release crate.
+
+The app manifest states no version, so the build passes the one derived from
+VERSION, as the release packaging scripts do (#2326).
+"""
 
 from pathlib import Path
 import os
@@ -58,8 +62,11 @@ def build():
                     "stage", app / "offline-seed", source], cwd=ROOT, check=True, timeout=3000)
     subprocess.run(["cargo", "metadata", "--format-version", "1"], cwd=app, check=True,
                    stdout=subprocess.DEVNULL, timeout=600)
+    version = subprocess.check_output(
+        [sys.executable, "-B", ROOT / "scripts/build/client_packaging_manifest.py",
+         "desktop-version-config", "macos", ROOT / "VERSION"], text=True, cwd=ROOT).strip()
     subprocess.run(["cargo", "tauri", "build", "--bundles", "app", "--config",
-                    ROOT / "packaging/clients/tauri.macos.bundle.json", "--", "--locked"],
+                    ROOT / "packaging/clients/tauri.macos.bundle.json", "--config", version, "--", "--locked"],
                    cwd=app, check=True, timeout=2700)
     bundle = app / "target/release/bundle/macos/mobe.app"
     subprocess.run(["/usr/bin/codesign", "--verify", "--strict", "--deep", bundle], check=True, timeout=120)

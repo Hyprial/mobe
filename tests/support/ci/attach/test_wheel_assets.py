@@ -544,3 +544,150 @@ def test_a_dry_run_prints_the_name_it_would_set_and_calls_no_one(monkeypatch, tm
 def test_a_dry_run_names_no_stable_or_nightly_release(monkeypatch, tmp_path, capsys, track, version) -> None:
     assert _dry_run(monkeypatch, tmp_path, track=track, version=version) == 0
     assert "would name" not in capsys.readouterr().out
+
+
+UPLOAD_URL = "https://uploads.github.com/repos/owner/repo/releases/7/assets{?name,label}"
+WHEEL = b"wheel bytes"
+
+
+class _ReleaseServer:
+    """A release whose uploads answer from a script: status, and what is stored on the server."""
+
+    def __init__(self, *answers, lookups=(), digest=True, page=()):
+        self.answers, self.lookups, self.digest = list(answers), list(lookups), digest
+        self.assets, self.calls, self.waits = list(page), [], []
+
+    def store(self, body, state="uploaded"):
+        asset = {"id": 900 + len(self.assets), "name": "one.whl", "state": state, "size": len(body),
+                 "url": "https://api.github.com/asset", "body": body}
+        if self.digest:
+            asset["digest"] = f"sha256:{hashlib.sha256(body).hexdigest()}"
+        self.assets.append(asset)
+        return asset
+
+    def __call__(self, url, *, method="GET", data=None, headers=None):
+        self.calls.append(method if method != "GET" else "bytes" if url.endswith("/asset") else "list")
+        if method == "POST":
+            status, stored = self.answers.pop(0)
+            asset = None if stored is None else self.store(*stored)
+            return status, json.dumps(asset, default=str).encode(), {}
+        if method == "DELETE":
+            self.assets = [item for item in self.assets if not url.endswith(f"/{item['id']}")]
+            return 204, b"", {}
+        if url.endswith("/asset"):
+            return 200, self.assets[-1]["body"], {}
+        assert url.startswith("https://api.github.com/repos/owner/repo/releases/7/assets?per_page=100&page=")
+        status = self.lookups.pop(0) if self.lookups else 200
+        start = (int(url.rsplit("=", 1)[1]) - 1) * 100
+        return status, json.dumps(self.assets[start:start + 100], default=str).encode(), {}
+
+    def upload(self, monkeypatch):
+        module = _module()
+        monkeypatch.setattr(module, "_http", self)
+        return module._upload("owner/repo", 7, UPLOAD_URL, "token", WHEEL, "one.whl",
+                              dry_run=False, sleep=self.waits.append)
+
+
+@pytest.mark.parametrize("status", [0, 429, 500, 502, 503])
+def test_an_upload_without_a_usable_answer_is_looked_up_then_sent_again(monkeypatch, status) -> None:
+    server = _ReleaseServer((status, None), (201, (WHEEL,)))
+    assert server.upload(monkeypatch)["name"] == "one.whl"
+    assert server.calls == ["POST", "list", "POST"]
+    assert server.waits == [10.0]
+
+
+@pytest.mark.parametrize("digest", [True, False])
+def test_an_upload_that_arrived_without_its_answer_is_not_sent_again(monkeypatch, digest) -> None:
+    server = _ReleaseServer((0, (WHEEL,)), digest=digest)
+    assert server.upload(monkeypatch)["id"] == 900
+    assert server.calls.count("POST") == 1
+    assert ("bytes" in server.calls) is not digest
+
+
+def test_an_upload_found_only_on_the_second_page_is_not_sent_again(monkeypatch) -> None:
+    others = [{"id": number, "name": f"other-{number}"} for number in range(100)]
+    server = _ReleaseServer((0, (WHEEL,)), page=others)
+    assert server.upload(monkeypatch)["name"] == "one.whl"
+    assert server.calls == ["POST", "list", "list"]
+
+
+@pytest.mark.parametrize("other", [b"other bytes", b"short"])
+def test_an_uploaded_file_with_other_content_is_refused_and_left_alone(monkeypatch, capsys, other) -> None:
+    server = _ReleaseServer((0, (other,)))
+    assert server.upload(monkeypatch) is None
+    assert server.calls == ["POST", "list"] and len(server.assets) == 1
+    assert "unexpected bytes" in capsys.readouterr().err
+
+
+def test_the_unfinished_remains_of_an_upload_are_removed_before_the_next_try(monkeypatch) -> None:
+    server = _ReleaseServer((502, (b"", "starter")), (201, (WHEEL,)))
+    assert server.upload(monkeypatch)["state"] == "uploaded"
+    assert server.calls == ["POST", "list", "DELETE", "POST"]
+    assert len(server.assets) == 1
+
+
+def test_uploads_stop_after_three_tries_and_leave_nothing_unfinished(monkeypatch, capsys) -> None:
+    server = _ReleaseServer((0, None), (503, None), (502, (b"", "starter")))
+    assert server.upload(monkeypatch) is None
+    assert server.calls.count("POST") == 3 and server.calls[-2:] == ["list", "DELETE"]
+    assert server.waits == [10.0, 30.0] and server.assets == []
+    assert "uploading one.whl returned 502" in capsys.readouterr().err
+
+
+def test_the_last_try_counts_when_only_its_answer_was_lost(monkeypatch) -> None:
+    server = _ReleaseServer((0, None), (0, None), (0, (WHEEL,)))
+    assert server.upload(monkeypatch)["name"] == "one.whl"
+
+
+def test_nothing_is_sent_again_while_the_release_cannot_be_read(monkeypatch) -> None:
+    server = _ReleaseServer((0, (WHEEL,)), lookups=[0, 503])
+    assert server.upload(monkeypatch)["name"] == "one.whl"
+    assert server.calls == ["POST", "list", "list", "list"]
+
+    unreadable = _ReleaseServer((0, None), lookups=[0, 0, 0])
+    assert unreadable.upload(monkeypatch) is None
+    assert unreadable.calls.count("POST") == 1
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 422])
+def test_a_refused_upload_is_never_retried(monkeypatch, status) -> None:
+    server = _ReleaseServer((status, None))
+    assert server.upload(monkeypatch) is None
+    assert server.calls == ["POST"] and server.waits == []
+
+
+def test_a_repeat_refused_because_the_first_upload_finished_late_uses_that_upload(monkeypatch) -> None:
+    server = _ReleaseServer((0, None), (422, (WHEEL,)))
+    assert server.upload(monkeypatch)["name"] == "one.whl"
+    assert server.calls == ["POST", "list", "POST", "list"]
+
+
+@pytest.mark.parametrize("arrived", [False, True])
+def test_one_lost_connection_during_the_uploads_does_not_stop_the_publication(monkeypatch, tmp_path, arrived) -> None:
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    module = _module()
+    write_artifacts(tmp_path, "0.5.5.5")
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), *_args(tmp_path)])
+    monkeypatch.setenv("GH_TOKEN", "fixture")
+    monkeypatch.setattr(module, "require_current_track", lambda *args: None)
+    assets = [{"id": 99, "name": "SHA256SUMS", "body": b"previous", "url": "https://asset.invalid/99"}]
+    uploads, lost = [], []
+    answer = _asset_api(assets, uploads, [])
+
+    def http(url, *, method="GET", data=None, headers=None):
+        if "/assets?per_page=" in url:
+            listed = [dict({k: v for k, v in item.items() if k != "body"}, size=len(item["body"])) for item in assets]
+            return 200, json.dumps(listed).encode(), {}
+        if method == "POST" and len(uploads) == 3 and not lost:
+            lost.append(url)
+            if arrived:
+                answer(url, method=method, data=data, headers=headers)
+            return 0, b"no answer", {}
+        return answer(url, method=method, data=data, headers=headers)
+
+    monkeypatch.setattr(module, "_http", http)
+    assert module.main() == 0
+    assert len(lost) == 1 and len(uploads) == len(set(uploads)) == 6
+    assert {item["name"]: item["body"] for item in assets} == {
+        path.name: path.read_bytes() for path in tmp_path.iterdir()
+    }

@@ -3,8 +3,8 @@
 ## 合入 dev 前看哪三项
 
 - **`gate`** 汇总静态检查、Python 分片、GUI 和合入审计。看失败子作业的日志定位问题。只编辑 PR 标题或正文不会重跑它。
-- **`no-new-blocking-waits`** 检查 actor 处理一次任务时是否新增阻塞等待。架构评审在 PR 的 `gate` 完成后对当前头提交发布状态。出现「需 owner 确认」时，按 [合入流程](../guides/merge-procedure-pr-merge-guard.md) 处理。`actor-turn-audit` 是合入后核验等待账本增长的作业。旧 PR 缺少此状态时，推送新提交或对该 PR 重新运行架构评审。仅编辑正文不会补发此状态。
-  - 等待扫描由评审任务用 dev 上的可信代码扫描合并提交。本条和下面三条自 #1974 合入起生效。
+- **`no-new-blocking-waits`** 检查 actor 处理一次任务时是否新增阻塞等待。PR 的 `gate` 排队时触发架构评审。评审对当前头提交先发布 `pending`，等待检查结束后立即发布结论。模型继续运行时，等待检查可已有结论。出现「需 owner 确认」时，按 [合入流程](../guides/merge-procedure-pr-merge-guard.md) 处理。`actor-turn-audit` 是合入后核验等待账本增长的作业。旧 PR 缺少此状态时，推送新提交或对该 PR 重新运行架构评审。仅编辑正文不会补发此状态。
+  - 等待扫描由评审任务用 dev 上的可信代码扫描合并提交。运行时守卫和生成物复现由必需检查 `gate` 核验。
   - 改了 `gate.yml` 的 PR 按[结构比较](../design/gate-review-scope-2026-12-22.md)：只新增普通静态检查或独立任务时走正常路径。
   - 提示 `gate.yml is older than dev` 时，变基并重跑 gate。
   - 提示 `gate protected parts changed by this PR` 时，须由负责人合入。
@@ -21,8 +21,8 @@
 
 | 工作流 | 用途 | 触发条件 | 必需检查 | 按名称依赖它的工作流或脚本 |
 | --- | --- | --- | --- | --- |
-| [gate.yml](../../.github/workflows/gate.yml) | 检查代码和测试，汇总合入结果 | 目标为 dev、main 的 PR 新建、推送、重开，或推送至这两个分支 | dev、main 的 `gate` | `architecture-review.yml`、`internal-track.yml` 监听 `gate` 完成。另有 `architecture_review.py`、`architecture_review_actor.py`、`pytest_impact.py`、`nightly_auto.py`、`nightly_promote.py` |
-| [architecture-review.yml](../../.github/workflows/architecture-review.yml) | 对 PR 头提交发布阻塞等待判定和独立的架构评审结果 | PR 的 gate 完成，或在 dev 派发。PR 新评论中的 `/architecture-review accept` 仅处理可解释的架构意见 | dev 的阻塞等待状态，见上文。评审作业本身不在必需项中 | `gate.yml` 的 `actor-turn-audit` 经 `actor_turn_audit.py` 查验运行来源 |
+| [gate.yml](../../.github/workflows/gate.yml) | 检查代码和测试，汇总合入结果 | 目标为 dev、main 的 PR 新建、推送、重开，或推送至这两个分支 | dev、main 的 `gate` | `architecture-review.yml` 监听 `requested`，`internal-track.yml` 监听 `completed`。另有 `pytest_impact.py`、`nightly_auto.py`、`nightly_promote.py` |
+| [architecture-review.yml](../../.github/workflows/architecture-review.yml) | 对 PR 头提交发布阻塞等待判定和独立的架构评审结果 | PR 的 `gate` 排队，或在 dev 派发。PR 新评论中的 `/architecture-review accept` 仅处理可解释的架构意见 | dev 的阻塞等待状态，见上文。评审作业本身不在必需项中 | `gate.yml` 的 `actor-turn-audit` 经 `actor_turn_audit.py` 查验运行来源 |
 | [contributing-rules.yml](../../.github/workflows/contributing-rules.yml) | 核验 PR 标题、正文和引用 | 目标为 dev、main 的 PR 新建、推送、重开或编辑标题、正文 | dev 的 `contributing-rules` | 无 |
 | [sub-issue-merge.yml](../../.github/workflows/sub-issue-merge.yml) | 只读通知，不检出 PR 代码 | 目标 dev 的 PR 关闭，仅合入时执行 | 否 | `sub-issue-rollup.yml` 监听 `Sub-issue merge`，`sub_issue_rollup.py` 核对路径、PR 编号和合并提交 |
 | [sub-issue-rollup.yml](../../.github/workflows/sub-issue-rollup.yml) | 从 dev 核实最终交付，关闭目标并按所有直接子议题汇总父议题 | 合入通知完成，或 Issue 关闭、重开 | 否 | 无 |

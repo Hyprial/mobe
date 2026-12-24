@@ -3,9 +3,10 @@
 import argparse
 import os
 import sys
-from datetime import datetime, timezone
+from contextlib import nullcontext
 
 from . import check_consistency, phase3, priority_approval, sync
+from .github_requests import report_check_requests
 from .phase3_cloud import PhaseCloud
 from .sync import FailureCode
 
@@ -17,16 +18,17 @@ def run(mode, environ):
         environ.get("SYNC_ENABLED") != "true" or environ.get("GITHUB_REF") != "refs/heads/dev"
     ):
         raise sync.Failure(FailureCode.FEEDBACK_WRITES_DISABLED)
-    started_at = datetime.now(timezone.utc)
     cloud = sync.Cloud(check=mode != "sync")
     api = PhaseCloud(cloud)
     if mode == "review":
         priority_approval.write_candidate_review(api)
         return
     check = mode == "check"
-    sync.main(cloud, check=check, phase3=True)
-    phase3.reconcile(api, check=check, allow_creates=environ.get("PHASE3_PUBLIC_CREATES") == "true")
-    check_consistency.audit(cloud, api, gate=not check, started_at=started_at)
+    legacy = sync.main(cloud, check=check, phase3=True)
+    planned = []
+    phase3.reconcile(api, check=check, allow_creates=environ.get("PHASE3_PUBLIC_CREATES") == "true",
+                     capture=planned.append)
+    check_consistency.audit(cloud, api, gate=not check, legacy=legacy, planned=planned[0])
 
 
 def main(argv=None):
@@ -34,10 +36,12 @@ def main(argv=None):
     parser.add_argument("mode", choices=("check", "sync", "review"))
     mode = parser.parse_args(argv).mode
     try:
-        run(mode, os.environ)
+        with report_check_requests() if mode == 'check' else nullcontext():
+            run(mode, os.environ)
     except sync.Failure as error:
         code = error.public_code
-        print(code.name if isinstance(code, FailureCode) else "FEEDBACK_SYNC_ERROR", file=sys.stderr)
+        label = code.name if isinstance(code, FailureCode) else "FEEDBACK_SYNC_ERROR"
+        print(label + error.public_context, file=sys.stderr)
         return 1
     except Exception:
         print("FEEDBACK_INTERNAL_ERROR", file=sys.stderr)

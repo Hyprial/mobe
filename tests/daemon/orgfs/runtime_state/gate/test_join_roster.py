@@ -45,8 +45,9 @@ def _join_with_roster(peers: Peers, monkeypatch: pytest.MonkeyPatch, scenario: s
         ]}]}
 
     def join(space, *, timeout=None):
+        """Record the limit from the fake clock; the real join must not race it in real time."""
         attempts.append(timeout)
-        return member.fs.join(space, timeout=timeout)
+        return member.fs.join(space)
 
     def sleep(seconds):
         nonlocal clock

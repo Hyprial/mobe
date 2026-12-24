@@ -335,6 +335,47 @@ def test_conflicting_seat_withdraws_only_the_new_admission(authority):
     )
 
 
+def test_device_tombstone_preserves_completed_verified_seat_until_withdrawal(authority):
+    app, fs, root, acl, decision = authority
+    reconcile(app)
+    original = tuple(_row(fs, space, "user:bob") for space in (root, acl))
+    assert _active_modes(fs, root)["user:bob"] == "rw"
+    assert _active_modes(fs, acl)["user:bob"] == "ro"
+    app._forwarding_supervisor.tailnets[root]["members"]["bob-dev"].update(
+        state="tombstone", clientPublicByServer={}, address="",
+    )
+
+    reconcile(app)
+
+    assert tuple(_row(fs, space, "user:bob") for space in (root, acl)) == original
+    assert decision["state"] == "redeemed"
+    decision["state"] = "withdrawn"
+    reconcile(app)
+    assert all("user:bob" not in _active_modes(fs, space) for space in (root, acl))
+
+
+def test_device_tombstone_still_rolls_back_partial_admission(authority, monkeypatch):
+    app, fs, root, acl, _ = authority
+    invite = fs.invite_if_member_row
+
+    def fail_acl(space, principal, mode, *, expected, added_at):
+        if space == acl:
+            raise OrgFsError("store-failed")
+        return invite(space, principal, mode, expected=expected, added_at=added_at)
+
+    monkeypatch.setattr(fs, "invite_if_member_row", fail_acl)
+    reconcile(app)
+    assert "user:bob" in _active_modes(fs, root)
+    assert "user:bob" not in _active_modes(fs, acl)
+    app._forwarding_supervisor.tailnets[root]["members"]["bob-dev"].update(
+        state="tombstone", clientPublicByServer={}, address="",
+    )
+
+    reconcile(app)
+
+    assert all("user:bob" not in _active_modes(fs, space) for space in (root, acl))
+
+
 def test_parent_removal_does_not_prune_child_membership(authority):
     app, fs, root, _, decision = authority
     reconcile(app)

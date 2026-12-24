@@ -52,7 +52,10 @@ export interface AvatarDraftStore {
 
 export interface ShellApi {
   readonly route: GuiRoute;
+  /** Opening another conversation closes the object panel (#2241). */
   readonly navigate: (route: GuiRoute) => void;
+  /** The chat page moves within the conversation already open; the object panel stays. */
+  readonly moveChat: (route: ChatRoute) => void;
   readonly backToChat: () => void;
   readonly lastChat: ChatRoute | null;
   readonly openPanel: (subject: ObjectPanelSubject | null) => void;

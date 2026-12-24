@@ -50,7 +50,7 @@ class Wire:
     def close(self):
         self.closed.set()
         self.owner._controller._replies.fail(
-            ForwardingSidecarError("forwarding sidecar closed stdout with status 0")
+            ForwardingSidecarError("forwarding sidecar closed stdout with status 0", code="FORWARD_PROTOCOL")
         )
 
     def emit(self, **event):

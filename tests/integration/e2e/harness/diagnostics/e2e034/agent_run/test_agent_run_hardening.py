@@ -625,6 +625,39 @@ def test_detached_chromium_pid_handoff_crashing_node_birthless_refusal_and_unver
     assert v_to.status == "FAIL" and v_to.code == "REGISTRY_OUTCOME_UNKNOWN" and ev_to["browserTimeout"] is True
     assert to_tracker.fatal_triggered is True
 
+    clean_browser_root = tmp_path / "b-detached-clean"
+    birth_observed = clean_browser_root / "birth-observed"
+    bridge_module = sys.modules[agent_mod["invoke_browser_acceptance"].__module__]
+    original_birth_identity = bridge_module.process_birth_identity
+
+    def _mark_observed_birth(pid: int) -> Any:
+        """Tell the clean stand-in when the checker has read its child's birth.
+
+        #1975: the stand-in used to exit 0.1s after writing chromium.pid while
+        the checker polls every 10ms, so a slow machine could read the birth
+        identity only after the child was gone and be failed for an
+        unverifiable teardown.  The stand-in now waits for this marker instead
+        of for a duration.  Only the pid recorded in chromium.pid arms the
+        marker, so every other scene and every other process is untouched, and
+        the product rule that an unreadable birth fails the run stays as it is.
+        """
+
+        birth = original_birth_identity(pid)
+        if birth is not None:
+            try:
+                recorded = int(
+                    (clean_browser_root / "tmp" / "chromium.pid")
+                    .read_text(encoding="utf-8")
+                    .strip()
+                )
+            except (OSError, ValueError):
+                recorded = None
+            if recorded == pid:
+                birth_observed.write_text(str(pid), encoding="utf-8")
+        return birth
+
+    monkeypatch.setattr(bridge_module, "process_birth_identity", _mark_observed_birth)
+
     clean_node = tmp_path / "clean-node-detached-chromium.py"
     clean_node.write_text(
         "\n".join(
@@ -638,7 +671,10 @@ def test_detached_chromium_pid_handoff_crashing_node_birthless_refusal_and_unver
                 "staging.write_text(f'{child.pid}\\n', encoding='utf-8')",
                 "os.chmod(staging, 0o600)",
                 "os.replace(staging, tmp / 'chromium.pid')",
-                "time.sleep(0.1)",
+                f"marker = pathlib.Path({str(birth_observed)!r})",
+                "deadline = time.monotonic() + 30",
+                "while not marker.exists() and time.monotonic() < deadline:",
+                "    time.sleep(0.005)",
                 "child.terminate()",
                 "child.wait(timeout=5)",
                 "sys.stdout.write(json.dumps({'status': 'PASS', 'addressMatches': True, 'v1Rejected': True, 'joinedExpectedOrg': True}) + '\\n')",
@@ -653,7 +689,7 @@ def test_detached_chromium_pid_handoff_crashing_node_birthless_refusal_and_unver
         clean_node,
         segment="S8",
         stdin_payload=stdin_payload,
-        browser_root=tmp_path / "b-detached-clean",
+        browser_root=clean_browser_root,
         protected=set(),
         command_prefix=(sys.executable,),
         default_tracker=clean_tracker,

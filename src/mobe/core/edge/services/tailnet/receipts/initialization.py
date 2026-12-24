@@ -133,6 +133,7 @@ def initialize_once(
                 EXPIRED_REDEMPTION_TEXT,
                 code=error.code,
                 details=error.details,
+                cause=error.cause,
             ) from error
         raise
     receipt.pop("lastError", None)

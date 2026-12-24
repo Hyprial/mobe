@@ -10,7 +10,7 @@ import yaml
 from mobe.core.domain.messaging.dispatch.identity import dispatch_message_id
 from mobe.core.domain.messaging.inbox.contracts.summary import summary_from_text
 from mobe.core.domain.messaging.dispatch.remote import RemoteWorkflow
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.core.domain.pac.graphs.authority import PacGraphAuthority
 from mobe.core.domain.pac.graphs.reactor import NullSender, PacReactor
 from mobe.core.domain.pac.storage.store import PacGraphStore

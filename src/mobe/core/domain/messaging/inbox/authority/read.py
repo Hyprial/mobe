@@ -37,7 +37,7 @@ _T = TypeVar("_T")
 def _payload_reply_to(payload: object) -> str | None:
     try:
         body = json.loads(bytes(payload))  # type: ignore[arg-type]
-    except (json.JSONDecodeError, UnicodeDecodeError, ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return None
     if not isinstance(body, dict):
         return None

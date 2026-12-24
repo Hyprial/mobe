@@ -12,7 +12,7 @@ from mobe.core.edge.services.forwarding.membership import (
     attach,
 )
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
-from mobe.core.edge.services.tailnet import TailnetService, bind
+from mobe.core.edge.services.tailnet import RemovalJournal, TailnetService, bind
 from mobe.core.runtime.ports import (
     Binding,
     ConfirmedDevices,
@@ -448,7 +448,8 @@ def test_revoke_journal_routes_member_revoke_through_tailnet_port(
 
     service = TailnetService(home=tmp_path, rpc=rpc)
     target = service.bind(Scope(local_scope_id="space-root"))
-    preview = service.prepare_revoke(
+    log = RemovalJournal(service.home, service)
+    preview = log.prepare_revoke(
         target,
         RevokeRequest(owner="bob"),
         confirmed=False,
@@ -458,7 +459,7 @@ def test_revoke_journal_routes_member_revoke_through_tailnet_port(
         local_device="local",
         operator="local",
     )
-    prepared = service.prepare_revoke(
+    prepared = log.prepare_revoke(
         target,
         RevokeRequest(owner="bob"),
         confirmed=True,
@@ -470,7 +471,7 @@ def test_revoke_journal_routes_member_revoke_through_tailnet_port(
     )
     assert prepared.phase == "orgfs-pending"
     calls.append("orgfs")
-    result = service.commit_revoke(
+    result = log.commit_revoke(
         target,
         prepared,
         upper_receipt="committed",
@@ -521,7 +522,6 @@ def _freeze_invite_clock(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_org_join_routes_network_steps_through_attach_surface(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from mobe.core.domain.cells.kinds.org.network import tailnet as tailnet_module
     from tests.daemon.org.network.test_org_network_service import (
         FakeFs,
         Recorder,
@@ -548,14 +548,14 @@ def test_org_join_routes_network_steps_through_attach_surface(
     monkeypatch.setattr(service._tailnet, "join", spy_join)
 
     attach_calls: list[tuple[Binding, bool]] = []
-    real_attach = tailnet_module.attach
+    real_attach = service._attach
 
     def spy_attach(target: Binding, **kwargs: Any) -> AttachReceipt:
         receipt = real_attach(target, **kwargs)
         attach_calls.append((target, receipt.redialed))
         return receipt
 
-    monkeypatch.setattr(tailnet_module, "attach", spy_attach)
+    monkeypatch.setattr(service, "_attach", spy_attach)
 
     result = service.join(_invite_link())
     assert [step["kind"] for step in result["steps"]] == [
@@ -585,7 +585,6 @@ def test_org_request_approved_join_routes_through_attach_surface(
     from types import SimpleNamespace
     import time
 
-    from mobe.core.domain.cells.kinds.org.network import tailnet as tailnet_module
     from mobe.core.domain.cells.kinds.org.network.request.address import OrgAddressV2, encode_address_v2
     from mobe.core.domain.cells.kinds.org.network.request.requester import MailboxRequester
     from mobe.identity import decode_invite, encode_invite
@@ -640,13 +639,13 @@ def test_org_request_approved_join_routes_through_attach_surface(
     monkeypatch.setattr(service._tailnet, "join", spy_join)
 
     attach_targets: list[Binding] = []
-    real_attach = tailnet_module.attach
+    real_attach = service._attach
 
     def spy_attach(target: Binding, **kwargs: Any) -> AttachReceipt:
         attach_targets.append(target)
         return real_attach(target, **kwargs)
 
-    monkeypatch.setattr(tailnet_module, "attach", spy_attach)
+    monkeypatch.setattr(service, "_attach", spy_attach)
 
     mailbox = SimpleNamespace(
         post_request=lambda mailbox_id, **kwargs: SimpleNamespace(

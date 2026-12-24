@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from tests.shell.cli.org.test_cli_org import _org_ipc_env
@@ -111,6 +112,22 @@ def test_org_create_sends_display_name_and_explicit_space_id(
 
     assert result.exit_code == 0, result.stdout
     assert seen == [{"name": "foo", "spaceId": space_id}]
+
+
+@pytest.mark.parametrize("reason", ["refused-acl-space", "acl-recovery-unavailable"])
+def test_org_repair_prints_storage_repair_hint_only_in_text(monkeypatch, tmp_path, reason):
+    _org_ipc_env(monkeypatch, tmp_path)
+    space_id = "12345678-1234-4234-8234-123456789abc"
+    candidates = [{"org": f"group-{space_id}", "spaceId": space_id, "reason": reason, "repairable": False}]
+    monkeypatch.setattr(_cli_support, "_daemon_request", lambda *_args, **_kwargs: {
+        "apply": False, "candidates": candidates, "repaired": [],
+    })
+    output = CliRunner().invoke(_cli_root_app, ["org", "repair"])
+    assert output.exit_code == 0, output.output
+    assert "repair the storage and restart" in output.stdout.lower()
+    json_output = CliRunner().invoke(_cli_root_app, ["org", "repair", "--json"])
+    assert json_output.exit_code == 0, json_output.output
+    assert json.loads(json_output.stdout) == {"ok": True, "apply": False, "candidates": candidates, "repaired": []}
 
 
 def test_org_group_invite_aliases_org_invite() -> None:

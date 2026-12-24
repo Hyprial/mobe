@@ -139,8 +139,8 @@ def _complete_initialization(
     """Ensure the daemon after home creation, without command recursion.
 
     A home with no account gets the bootstrap daemon and the next step
-    ``mobe login``; init never signs in.  ``autoinstall`` is the launch
-    primitive's switch: ``mobe init`` leaves it on.
+    ``mobe login``; init never signs in. ``autoinstall`` controls registration
+    of a new supervisor unit. An installed unit still launches the daemon.
     """
     services = get_services()
 
@@ -272,6 +272,7 @@ def init(
             listen=listen,
             connect=connect,
             org_warning=org_warning,
+            autoinstall=service is not False,
         )
         # Autostart is the default, not an opt-in.  A daemon that is installed
         # but not supervised comes back only if a human starts it, which is
@@ -295,7 +296,7 @@ def init(
         elif requested:
             try:
                 result["service"] = _run_service(
-                    lambda manager: _install_status(manager, preserve_priority=True)
+                    lambda manager: _install_status(manager, preserve_existing=True)
                 )
             except services.CliError as error:
                 # The daemon is already serving (that part of init succeeded),

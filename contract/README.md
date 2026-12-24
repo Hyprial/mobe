@@ -16,7 +16,7 @@ observable behaviour of the retired TypeScript mobe; see
 | `wire/` | golden/（v1 信封 fixture + 声明式期望）、trajectory、消息发送者认证、daemon bootstrap 认证、本机 IPC 端点约定 | kernel 的 wire 词汇表、core 的消息面、本机 IPC 端点（POSIX socket / Windows pipe） |
 | `daemon-request/` | `openapi.json`（由 `MethodSpec` 生成的投影）、各方法族说明、Contract Mock 语料 | core `edge/api` 的 Daemon Request 面；GUI 与 CLI 的唯一请求契约 |
 | `http-request/` | `http-contract.v1.json`、`validate.py` | 本机 HTTP 请求入口（`src/mobe/gui/request/`）的状态与错误表 |
-| `gui-session/` | README（规范）、gui-session.v1.json（路由/头/cookie/限额/封闭错误表/会话体 schema/版本协商） | GUI 浏览器会话契约：JS 客户端与同源 Python 会话 host（`src/mobe/gui/host/`）之间的 `/daemon/*`；`gui/tests/daemon-request-host/` 经 `gui/tests/support/python-host.ts` 对到该语料，`tests/shell/gui/host/` 把 host 常量对到该语料，不进 `run-all.sh` |
+| `gui-session/` | README（规范）、gui-session.v2.json（路由/头/限额/封闭错误表/会话体 schema/版本协商） | GUI 浏览器会话契约：JS 客户端与同源 Python 会话 host（`src/mobe/gui/host/`）之间的 `/daemon/*`；`gui/tests/daemon-request-host/` 经 `gui/tests/support/python-host.ts` 对到该语料，`tests/shell/gui/host/` 把 host 常量对到该语料，不进 `run-all.sh` |
 | `gui-live/` | README | 已退役的本机 GUI host 传输，只作记录 |
 | `cli/` | README、surface.json（命令面快照）、gui-startup-record.v1.json（`mobe gui --json` 启动记录） | cli 命令面快照与 GUI 启动记录；由 `tests/shell/cli/surface/` 与 `tests/tooling/contracts/cli_startup/` 校验，不进 `run-all.sh` |
 | `cli-blackbox/` | 调用已安装的 `mobe`，断言 JSON/退出行为 | cli 对外契约（`mobe.cli:main`） |

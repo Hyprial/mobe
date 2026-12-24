@@ -514,7 +514,7 @@ def test_landing_without_machine_home_preserves_carried_exclusions_file(
         registry.close()
 
 
-def test_landing_empty_carried_exclusions_preserves_carried_file(
+def test_landing_empty_carried_exclusions_is_removed(
     tmp_path: Path,
 ) -> None:
     home = _source_home(tmp_path)
@@ -538,8 +538,7 @@ def test_landing_empty_carried_exclusions_preserves_carried_file(
 
         assert registry.exists(ACTOR) is True
         carried = landed.destination / TRANSFER_EXCLUSIONS_RELPATH
-        assert carried.exists() is True
-        assert carried.read_text(encoding="utf-8") == "[]"
+        assert not carried.exists()
         assert OrgAgentExclusionStore(target_home).list() == ()
     finally:
         registry.close()

@@ -71,6 +71,8 @@ export function invitationVersion(raw: string): 'v3' | 'v4' | null {
 }
 
 const INVITE_WAIT_MS = 120_000;
+const INVITE_EARLIER_WAIT_MAX_MS = 120_000;
+const INVITE_FOLLOW_UP_MS = 30_000;
 
 function waitForInvite(delay: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -228,6 +230,8 @@ export interface OrgDialogController {
   readonly deviceOnly: boolean;
   readonly verifiedInvite: boolean;
   readonly inviteWaiting: boolean;
+  /** What the dialog says while it waits; the default is the ordinary verification wait. */
+  readonly inviteWaitText: string;
   readonly onStopWaiting: () => void;
   /** The signed-in account to confirm before a held link is used; null when no question is pending. */
   readonly confirmAccount: string | null;
@@ -269,6 +273,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
   const [checking, setChecking] = useState(false);
   const [checkUnavailable, setCheckUnavailable] = useState(false);
   const [inviteWaiting, setInviteWaiting] = useState(false);
+  const [inviteWaitText, setInviteWaitText] = useState<string>(ORG_COPY.inviteWait);
   const inviteAttempt = useRef<AbortController | null>(null);
   const round = useRef(0);
   const pending = mode === 'request' && continuation?.kind === 'pending' ? continuation : null;
@@ -423,7 +428,9 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
     const controller = new AbortController();
     inviteAttempt.current = controller;
     const gateway = domain.labelled(ORG_COPY.joinOrg);
-    const deadline = Date.now() + INVITE_WAIT_MS;
+    let deadline = Date.now() + INVITE_WAIT_MS;
+    let awaitedEarlier = false;
+    let mayChangeId = false;
     setDraft('');
     void run('已加入组织', async (onStep) => {
       let requestId: string | undefined;
@@ -431,10 +438,23 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
         while (!controller.signal.aborted && Date.now() < deadline) {
           const result = await gateway.joinByLink(link, onStep);
           if (result.kind !== 'failed' || result.unknown || result.code !== 'REQUEST_PENDING') return result;
-          const delay = result.retryAfterMs;
+          const delay = result.earlierRequest && result.retryAfterMs
+            ? Math.min(result.retryAfterMs, INVITE_EARLIER_WAIT_MAX_MS) : result.retryAfterMs;
+          if (result.earlierRequest) {
+            if (awaitedEarlier || !delay) break;
+            awaitedEarlier = true;
+            deadline = Math.max(deadline, Date.now() + INVITE_FOLLOW_UP_MS) + delay;
+            mayChangeId = true;
+          }
           const remaining = deadline - Date.now();
           requestId ??= result.requestId;
-          if (!requestId || requestId !== result.requestId || !delay || remaining <= 0 || controller.signal.aborted) break;
+          const changed = requestId !== result.requestId;
+          if (!requestId || (changed && !mayChangeId) || !delay || remaining <= 0 || controller.signal.aborted) break;
+          if (changed) {
+            requestId = result.requestId;
+            mayChangeId = false;
+          }
+          setInviteWaitText(result.earlierRequest ? ORG_COPY.inviteEarlierRequest : ORG_COPY.inviteWait);
           setInviteWaiting(true);
           await waitForInvite(Math.min(delay, remaining), controller.signal);
           if (controller.signal.aborted || Date.now() >= deadline) break;
@@ -582,6 +602,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
     deviceOnly: preview !== null && invitationVersion(draft) === 'v3',
     verifiedInvite: mode === 'join' && invitationVersion(draft) === 'v4',
     inviteWaiting,
+    inviteWaitText: inviteWaiting ? inviteWaitText : ORG_COPY.inviteWait,
     onStopWaiting: () => inviteAttempt.current?.abort(),
     confirmAccount: heldAccount,
     held: held !== undefined,

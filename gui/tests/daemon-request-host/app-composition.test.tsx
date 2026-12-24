@@ -443,7 +443,7 @@ describe('chat sources follow the served catalog', () => {
     const user = userEvent.setup();
     render(<App backend={{ status: 'connected', connection }} capabilities={capabilities} />);
     const recents = await screen.findByRole('navigation', { name: '最近对话' });
-    await user.click(await within(recents).findByRole('button', { name: /worker/ }));
+    await user.click(await within(recents).findByRole('button', { name: /^未知 Agent/ }));
     const chat = screen.getByRole('main');
     expect(await within(chat).findByText('历史消息正在同步')).toBeInTheDocument();
     expect(within(chat).queryByRole('button', { name: '发送' })).not.toBeInTheDocument();

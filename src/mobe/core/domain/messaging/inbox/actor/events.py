@@ -69,6 +69,7 @@ class DispatchIoCompleted:
     outcomes: tuple[DispatchOutcome, ...]
     completed_at_ms: int
     receipt_token: str = ""
+    completion_kind: str = ""
 @dataclass(frozen=True, slots=True)
 class DispatchIoFailed:
     correlation_id: str
@@ -77,6 +78,7 @@ class DispatchIoFailed:
     code: str
     detail: str
     receipt_token: str = ""
+    completion_kind: str = ""
 @dataclass(frozen=True, slots=True)
 class ReassociateIoCompletion:
     correlation_id: str

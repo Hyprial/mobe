@@ -16,6 +16,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.node_queries 
 from mobe.core.edge.adapters.storage.replicated_spaces.sync import space as space_sync
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.frames import SyncFailure, SyncReply
 
+from ..runtime_state.support import eventually
 from .support import BOB, EVE, KEYS, Held, Serving, background
 
 ABSENT = "11111111-1111-4111-8111-111111111111"
@@ -75,6 +76,44 @@ def test_a_removed_member_gets_only_the_document_that_says_so(serving: Serving) 
     assert set(updates) == {"meta"}
     assert b"secret body" not in updates["meta"]
     assert serving.chunk(space, digest) == "not-a-member"
+
+
+@pytest.mark.parametrize(
+    ("author", "listed", "answer"),
+    [
+        (EVE, True, "not-a-member"),
+        (BOB, False, "unknown-blob"),
+        ("user:previous", True, "not-a-member"),
+        (OWNER, False, "unknown-blob"),
+        ("user:visitor", False, "not-a-member"),
+    ],
+    ids=["first", "second", "third", "fourth", "fifth"],
+)
+def test_a_block_answer_requires_the_named_space_reference(
+    serving: Serving, monkeypatch: pytest.MonkeyPatch, author: str, listed: bool, answer: str,
+) -> None:
+    space = serving.space("team", BOB, "user:previous")
+    serving.runtime.facade.remove_member(space, "user:previous")
+    inspected = []
+
+    def referenced(request: dict[str, Any]) -> None:
+        assert not listed
+        inspected.append(request["spaceId"])
+
+    def unexpected_read(_request: object) -> bytes:
+        pytest.fail("a block without a reference should not be read")
+
+    monkeypatch.setattr(serving.runtime.blobs, "get_referenced_chunk", referenced)
+    monkeypatch.setattr(serving.runtime.blobs, "get_chunk", unexpected_read)
+
+    def settled() -> object:
+        inspected.clear()
+        code = serving.chunk(space, "1" * 64, author)
+        assert code != "busy"
+        return code
+
+    assert eventually(settled) == answer
+    assert inspected == ([space, space] if answer == "unknown-blob" else [])
 
 
 def test_a_space_this_node_never_had_is_unknown(serving: Serving) -> None:
@@ -179,8 +218,9 @@ def test_a_third_request_of_a_busy_space_is_refused_and_other_spaces_are_served(
 ) -> None:
     busy, other = serving.space("busy", BOB), serving.space("other", BOB)
     digest = _block(serving, busy)
+    assert _block(serving, other) == digest
     held, owner = Held(), serving.runtime._meshes[busy].host  # noqa: SLF001 - the space that is slow
-    name = "read_vectors" if query == "sync" else "get_chunk"
+    name = "read_vectors" if query == "sync" else "get_referenced_chunk"
     target = owner if query == "sync" else serving.runtime.blobs
     ask = (lambda: serving.pull(busy)) if query == "sync" else (lambda: serving.chunk(busy, digest))
     with monkeypatch.context() as patched:
@@ -225,7 +265,7 @@ def test_a_space_replaced_while_it_answers_says_unavailable_and_does_not_hand_ov
     old = runtime._meshes[space]  # noqa: SLF001 - the object that has the request
     with monkeypatch.context() as patched:
         patched.setattr(old.host, "read_vectors", held.wrap(old.host.read_vectors))
-        patched.setattr(runtime.blobs, "get_chunk", held.wrap(runtime.blobs.get_chunk))
+        patched.setattr(runtime.blobs, "get_referenced_chunk", held.wrap(runtime.blobs.get_referenced_chunk))
         with background(lambda: serving.pull(space), lambda: serving.chunk(space, digest)) as results:
             held.wait_entered(2)
             patched.undo()
@@ -287,7 +327,7 @@ def test_a_failure_inside_an_answer_is_unavailable_and_says_nothing_about_this_d
 
     host = serving.runtime._meshes[space].host  # noqa: SLF001
     monkeypatch.setattr(host, "read_vectors", broken)
-    monkeypatch.setattr(serving.runtime.blobs, "get_chunk", broken)
+    monkeypatch.setattr(serving.runtime.blobs, "get_referenced_chunk", broken)
     pulled = serving.pull(space)
     assert isinstance(pulled, SyncFailure) and pulled.code == "unavailable"
     assert "/private" not in pulled.message

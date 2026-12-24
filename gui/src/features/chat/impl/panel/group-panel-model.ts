@@ -47,7 +47,13 @@ export interface GroupPanelModel {
     readonly visibleCandidates: readonly PanelMember[];
     readonly selected: readonly string[];
     readonly selectedItems: readonly { readonly id: string; readonly label: string }[];
-    readonly failed: { readonly id: string; readonly code?: string; readonly notice: string; readonly crossOwner: boolean } | null;
+    readonly failed: {
+      readonly id: string;
+      readonly code?: string;
+      readonly notice: string;
+      readonly crossOwner: boolean;
+      readonly targetNotice?: string;
+    } | null;
   };
 }
 

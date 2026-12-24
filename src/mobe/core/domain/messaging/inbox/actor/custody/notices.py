@@ -15,6 +15,7 @@ from mobe.core.domain.messaging.inbox.contracts.ports  import (
 )
 from mobe.core.domain.messaging.inbox.service.delivery.notices  import _ExpiredSenderNotice
 
+from ..internal import _NOTICE_LOG_EVENTS
 from ..events import (
     DispatchIoKind,
     DispatchIoRequested,
@@ -122,7 +123,7 @@ class DeliveryCustodyNoticesMixin:
         self._stage_expired_sender_notices(
             f"link-unknown:{self._version}",
             notices,
-            log_event="inbox.link_unknown_notice",
+            log_event=_NOTICE_LOG_EVENTS["link_unknown_notice"],
             completion_kind="link_unknown_notice",
         )
 

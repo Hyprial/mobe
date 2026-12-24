@@ -6,15 +6,13 @@
 #   a bounded credit counter (capacity 128) in front of a single-thread ingress
 #   executor, and a single-thread worker executor for rounds.  Overflow drops the broadcast and counts it; the next pull
 #   recovers it.  Swapping in the actor cell / effect lane is a phase D choice.
-# - SupplierSyncMixin (network/supplier_health.py) is inherited unchanged, so
-#   schedule_sync_from's coalescing, queue limit (32), shared/local holds and
-#   retry ladder are the journal mesh's.  The mixin reads ``self.store.
-#   space_id`` for its log fields; ``store`` is a read-only value carrying the
-#   space id, not a store.
-# - Node gate (§3.5) = presence callback AND SyncHost.supplier_allowed.  The
-#   presence half is what the mixin calls _supplier_allowed (an offline peer is
-#   a global failure); a host refusal is raised inside the round with reason
-#   "supplier-not-member", which the mixin treats as space-local, no retry.
+# - SupplierSyncMixin (network/supplier_health.py) owns coalescing, the queue
+#   limit (32), holds and retries. ``store`` carries the space id for logging.
+# - Node gate (§3.5) = presence callback AND supplier membership. A resident
+#   sync uses the same gate as its host and retains the refusal reason. A
+#   roster-unavailable refusal can retry inside the scheduled pull budget
+#   without affecting health. A supplier-not-member refusal is space-local
+#   and final for the scheduled pull.
 # - close(timeout) follows mesh.close: stop admitting, close registrations,
 #   drain admitted broadcasts and in-flight query handlers, then wait for
 #   accepted worker jobs, all against one deadline, raising TimeoutError when
@@ -121,13 +119,15 @@ from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import (
     PeerObservation,
     PresenceGate,
     QueryRefused,
+    SupplierGate,
+    SyncError,
     SyncHost,
     SyncLogger,
     outcome_kind,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.pull import SyncPullMixin
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.vectors import FrameError, covers
-from mobe.core.edge.adapters.transport.transport import KeySpace, Registration, TransportSample, TransportSession
+from mobe.core.runtime.ports.interface import KeySpace, Registration, TransportSample, TransportSession
 
 _KNOWN_PEER_LIMIT = 256
 ABSENCE = "unknown-space"
@@ -174,6 +174,7 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         retry_blob_reclaims: Callable[[], None] | None = None,
         asks_by_itself: bool = True,
         stop: Callable[[], bool] | None = None,
+        supplier_gate: SupplierGate | None = None,
     ) -> None:
         if not node_id:
             raise ValueError("node_id must not be empty")
@@ -186,6 +187,7 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         self.host = host
         self.blob_store = blob_store
         self._presence = presence
+        self._supplier_gate = supplier_gate
         self._logger = logger
         self._announcement_source = announcement_source
         self._holder_discovery = holder_discovery
@@ -309,9 +311,23 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         while len(self._known_peers) > _KNOWN_PEER_LIMIT:
             self._known_peers.pop(next(iter(self._known_peers)))
 
+    def _supplier_refusal(self, node: str) -> str | None:
+        if self._supplier_gate is not None:
+            return self._supplier_gate.refusal(node)
+        return None if self.host.supplier_allowed(node) else "supplier-not-member"
+
+    def _require_member_supplier(self, node: str) -> None:
+        reason = self._supplier_refusal(node)
+        if reason is not None:
+            message = (
+                "the device roster could not be read" if reason == "roster-unavailable"
+                else "supplier's device owner is not a current member"
+            )
+            raise SyncError("not-a-member", message, reason=reason)
+
     def _member_node(self, node: str) -> bool:
         try:
-            return bool(self.host.supplier_allowed(node))
+            return self._supplier_refusal(node) is None
         except Exception:  # noqa: BLE001 - an unresolvable owner fails closed
             return False
 
@@ -408,10 +424,11 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
         if not self._supplier_allowed(peer):
             self._log("warn", "orgfs.update.rejected", reason="supplier-offline", peer=peer)
             return
-        if not self.host.supplier_allowed(peer):
+        reason = self._supplier_refusal(peer)
+        if reason is not None:
             with self._ingress_guard:
                 self._rejected_updates += 1
-            self._log("warn", "orgfs.update.rejected", reason="supplier-not-member", peer=peer)
+            self._log("warn", "orgfs.update.rejected", reason=reason, peer=peer)
             return
         with self._worker_lock:
             self._remember_peer(peer)

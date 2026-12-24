@@ -14,6 +14,7 @@ import (
 )
 
 var ports = map[string]string{
+	"OrgRead": "<local-roster>", "RosterEvidence": "<local-roster>", "WithRosterPeer": "<local-roster>",
 	"dmRoster": "dm-roster", "publishDMRoster": "dm-roster", "dispatchRoster": "dm-roster",
 	"fetchAdmissionDescription": "org-admission-fetch", "serveAdmissionDescription": "org-admission-fetch",
 	"exchange": "<exchange>", "exchangeVersion": "<exchange>", "dial": "<dial>",
@@ -109,6 +110,10 @@ func main() {
 				if v, err := strconv.Unquote(x.Value); err == nil && (strings.HasSuffix(v, "-read") || strings.HasSuffix(v, "-description")) {
 					scope = strings.Split(scope, "/")[0]
 					add(v, "event", x)
+				}
+			case *ast.SelectorExpr:
+				if name := x.Sel.Name; name == "SealRoster" || name == "OpenRoster" {
+					add("<local-roster>", name, x)
 				}
 			case *ast.CallExpr:
 				parts := strings.Split(text(x.Fun), ".")

@@ -2,64 +2,33 @@
 
 Design: docs/design/design-send-links-2026-10-14.md §7.  A message is split
 into a required ``summary`` (at most ``SUMMARY_MAX_BYTES`` UTF-8 bytes) and a
-body (the payload, read on demand by message id).  This module holds the pure
-rules: validation at the send boundary, the deterministic derivation used by
-components that relay a person's words, and the one body-size reading shared
-by ``message.pending.list`` and ``message.read_body``.
+body (the payload, read on demand by message id). This module re-exports the
+shared summary rules and provides the body readers for ``message.pending.list``
+and ``message.read_body``.
 """
 
 from __future__ import annotations
 
 import json
-from typing import Any
 
-from mobe.kernel import DaemonRequestError, SUMMARY_MAX_BYTES, ipc_errors, summary_from_text
+from mobe.kernel import SUMMARY_MAX_BYTES as SUMMARY_MAX_BYTES
+from mobe.kernel import check_summary, summary_from_text
 
 from mobe.core.domain.messaging.inbox.contracts.api import InboxMessage
 
-__all__ = ["body_bytes", "body_text", "check_summary", "summary_from_text"]
-
-_MESSAGE = (
-    "summary is the only part of a message that enters the recipient's "
-    f"context and must be at most {SUMMARY_MAX_BYTES} bytes of UTF-8"
-)
+__all__ = ["body_bytes", "body_text", "check_summary", "readable_text", "summary_from_text"]
 
 
-def _refuse(reason: str, **extra: Any) -> DaemonRequestError:
-    return DaemonRequestError(
-        ipc_errors.SUMMARY_REQUIRED,
-        _MESSAGE,
-        {"field": "summary", "reason": reason, "maxBytes": SUMMARY_MAX_BYTES, **extra},
-    )
+def readable_text(text: str) -> str:
+    """Text that can always be written as UTF-8."""
 
-
-def check_summary(value: object, *, required: bool) -> str | None:
-    """Validate a caller-supplied summary, returning it unchanged.
-
-    ``required`` is False during WP3-A (the hard cut to required=True is
-    WP3-B).  Over budget is reported with exactly ``summaryBytes`` and
-    ``maxBytes``; the other refusals keep the diagnostic ``field``/``reason``.
-    """
-
-    if value is None:
-        if not required:
-            return None
-        raise _refuse("missing")
-    if not isinstance(value, str):
-        raise _refuse("not_string")
-    if value.strip() == "":
-        raise _refuse("empty")
     try:
-        encoded = value.encode("utf-8")
-    except UnicodeEncodeError as error:
-        raise _refuse("invalid_utf8") from error
-    if len(encoded) > SUMMARY_MAX_BYTES:
-        raise DaemonRequestError(
-            ipc_errors.SUMMARY_REQUIRED,
-            _MESSAGE,
-            {"summaryBytes": len(encoded), "maxBytes": SUMMARY_MAX_BYTES},
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return "".join(
+            "\ufffd" if 0xD800 <= ord(char) <= 0xDFFF else char for char in text
         )
-    return value
+    return text
 
 
 def body_text(message: InboxMessage) -> str:
@@ -67,12 +36,12 @@ def body_text(message: InboxMessage) -> str:
 
     try:
         body = json.loads(message.payload)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
         body = None
     if isinstance(body, dict):
         text = body.get("message")
         if isinstance(text, str):
-            return text
+            return readable_text(text)
     return message.payload.decode("utf-8", errors="replace")
 
 

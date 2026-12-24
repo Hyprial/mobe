@@ -137,11 +137,11 @@ def test_a_grant_used_before_the_publication_marker_exists_is_expired(tmp_path: 
     early, late = run_gateway(
         call, config=host_config(publication_path=str(marker), launch_ttl_ms=60_000), clock=FakeClock()
     )
-    assert (early.status, early.json["code"]) == (401, "LAUNCH_GRANT_EXPIRED")
+    assert (early.status, early.json["code"]) == (403, "LAUNCH_GRANT_INVALID")
     assert late.status == 200
 
 
-def test_the_grant_check_order_is_invalid_then_used_then_expired() -> None:
+def test_used_expired_and_wrong_grants_have_the_same_public_failure() -> None:
     clock = FakeClock()
 
     async def call(gateway):
@@ -153,11 +153,13 @@ def test_the_grant_check_order_is_invalid_then_used_then_expired() -> None:
 
     first, used, wrong = run_gateway(call, config=host_config(launch_ttl_ms=1_000), clock=clock)
     assert first.reply.status == 200
-    assert used.json["code"] == "LAUNCH_GRANT_USED"
+    assert used.status == wrong.status == 403
+    assert used.json["code"] == "LAUNCH_GRANT_INVALID"
+    assert used.json["message"] == wrong.json["message"]
     assert wrong.json["code"] == "LAUNCH_GRANT_INVALID"
 
 
-@pytest.mark.parametrize("value", ["", "abc", "1.0", "1, 1", " 1"])
+@pytest.mark.parametrize("value", ["", "abc", "2.0", "2, 2", " 2"])
 def test_a_malformed_or_repeated_contract_header_is_refused_with_409(value: str) -> None:
     async def call(gateway):
         return await gateway.call(
@@ -166,7 +168,7 @@ def test_a_malformed_or_repeated_contract_header_is_refused_with_409(value: str)
 
     reply = run_gateway(call)
     assert (reply.status, reply.json["code"]) == (409, "SESSION_CONTRACT_UNSUPPORTED")
-    assert reply.json["data"] == {"min": 1, "max": 1}
+    assert reply.json["data"] == {"min": 2, "max": 2}
 
 
 def test_the_contract_check_follows_the_method_body_and_shape_checks_and_precedes_the_grant() -> None:
@@ -267,14 +269,13 @@ def test_logout_accepts_any_json_object_but_still_needs_csrf() -> None:
     assert accepted.status == 200 and accepted.json["revoked"] is True
 
 
-def test_status_does_not_probe_and_is_false_without_the_session_cookie() -> None:
+def test_status_does_not_probe_and_is_false_without_the_generation() -> None:
     upstream = FakeUpstream()
 
     async def call(gateway):
         opened = await gateway.open()
         before = len(upstream.captured)
-        control = next(p for p in opened.cookies.split("; ") if p.startswith("mobe_gui_control="))
-        headers = {"cookie": control, "x-mobe-view": str(opened.session["view"])}
+        headers = {"x-mobe-view": str(opened.session["view"])}
         reply = await gateway.call("/daemon/session/status", method="POST", body={}, headers=headers)
         return reply, len(upstream.captured) - before
 
@@ -306,17 +307,17 @@ def test_the_contract_mock_driver_requires_a_principal() -> None:
         b"/daemon/request/../session",
     ],
 )
-def test_target_dot_segments_are_normalised_like_a_url_parser_not_rejected(raw: bytes) -> None:
+def test_target_dot_segments_and_backslashes_are_rejected(raw: bytes) -> None:
     async def call(gateway):
         return await gateway.raw(
             raw,
             method="POST",
-            headers={"content-type": "application/json"},
+            headers={"content-type": "application/json", "x-mobe-session-contract": "2"},
             body=json.dumps({"grant": "x" * 64}).encode(),
         )
 
     status, _, body = run_gateway(call)
-    assert (status, json.loads(body)["code"]) == (403, "LAUNCH_GRANT_INVALID")
+    assert (status, json.loads(body)["code"]) == (404, "NOT_FOUND")
 
 
 def test_a_port_80_host_is_always_refused_because_a_url_parser_drops_the_port() -> None:
@@ -334,35 +335,34 @@ def test_a_port_80_host_is_always_refused_because_a_url_parser_drops_the_port() 
     ) == "http://127.0.0.1:4173"
 
 
-def test_a_url_fragment_on_the_target_is_not_part_of_the_path() -> None:
+def test_a_fragment_inside_the_asgi_path_does_not_match_the_session_route() -> None:
     async def call(gateway):
         return await gateway.raw(
             b"/daemon/session#fragment",
             method="POST",
-            headers={"content-type": "application/json"},
+            headers={"content-type": "application/json", "x-mobe-session-contract": "2"},
             body=json.dumps({"grant": "x" * 64}).encode(),
         )
 
     status, _, body = run_gateway(call)
-    assert (status, json.loads(body)["code"]) == (403, "LAUNCH_GRANT_INVALID")
+    assert (status, json.loads(body)["code"]) == (404, "METHOD_NOT_FOUND")
 
 
 def test_the_refresh_shape_is_checked_before_the_version_and_the_response_names_the_applied_version() -> None:
     async def call(gateway):
-        opened = await gateway.open(headers={"x-mobe-session-contract": "1"})
+        opened = await gateway.open(headers={"x-mobe-session-contract": "2"})
         shape = await gateway.call(
             "/daemon/session", method="POST", body={"x": 1}, headers={"x-mobe-session-contract": "9"}
         )
-        control = next(p for p in opened.cookies.split("; ") if p.startswith("mobe_gui_control="))
         version = await gateway.call(
             "/daemon/session",
             method="POST",
             body={},
-            headers={"cookie": control, "x-mobe-view": str(opened.session["view"]), "x-mobe-session-contract": "9"},
+            headers={"x-mobe-view": str(opened.session["view"]), "x-mobe-session-contract": "9"},
         )
         return opened, shape, version
 
     opened, shape, version = run_gateway(call)
-    assert opened.session["sessionContract"] == {"version": 1, "min": 1, "max": 1}
+    assert opened.session["sessionContract"] == {"version": 2, "min": 2, "max": 2}
     assert shape.json["code"] == "INVALID_REQUEST"
     assert version.json["code"] == "SESSION_CONTRACT_UNSUPPORTED"

@@ -171,7 +171,9 @@ def test_service_response_validation_is_closed_correlated_and_secret_safe(
         mutate(event)
         if event["requestId"] != writes[-1]["requestId"]:
             controller._replies.deliver(event)
-            raise ForwardingSidecarError("forwarding sidecar response timed out", cause="response-timeout")
+            raise ForwardingSidecarError(
+                "forwarding sidecar response timed out", code="FORWARD_PROTOCOL", cause="response-timeout",
+            )
         return event
 
     controller._next = answer  # type: ignore[method-assign]
@@ -242,7 +244,9 @@ def test_timed_out_service_request_isolated_from_mesh_and_late_reply() -> None:
         del deadline
         calls += 1
         if calls == 1:
-            raise ForwardingSidecarError("forwarding sidecar response timed out", cause="response-timeout")
+            raise ForwardingSidecarError(
+                "forwarding sidecar response timed out", code="FORWARD_PROTOCOL", cause="response-timeout",
+            )
         return {"v": 5, "event": "peer-mapped", "peer": "peer-a", "slot": "/s/slot-00"}
 
     controller._next = answer  # type: ignore[method-assign]
@@ -411,7 +415,7 @@ def test_broken_shared_stream_still_terminates_the_sidecar_once() -> None:
 
     def broken(_waiter, *, deadline: float) -> dict[str, object]:
         del deadline
-        raise ForwardingSidecarError("forwarding sidecar stream is not valid JSON")
+        raise ForwardingSidecarError("forwarding sidecar stream is not valid JSON", code="FORWARD_PROTOCOL")
 
     controller._next = broken  # type: ignore[method-assign]
     with pytest.raises(ServiceControlError) as raised:

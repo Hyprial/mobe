@@ -143,6 +143,7 @@ _ERRORS = (
     MethodError(ipc_errors.INVALID_ARGUMENT),
     MethodError(ipc_errors.CALLER_NOT_AUTHORIZED),
     MethodError(ipc_errors.INBOX_BATCH_SPILL_UNAVAILABLE),
+    MethodError(ipc_errors.INBOX_CONTENT_INVALID),
     MethodError(ipc_errors.INVALID_AGENT_NAME),
     MethodError(ipc_errors.SENDER_UNRESOLVED, _SENDER),
     AGENT_ADDRESS_RETIRED_ERROR,

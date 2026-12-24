@@ -35,7 +35,7 @@ def payload_sha256(payload: bytes) -> str:
 def _json_object(payload: object) -> dict[str, Any] | None:
     try:
         body = json.loads(payload)  # type: ignore[arg-type]
-    except (TypeError, ValueError, UnicodeDecodeError):
+    except (TypeError, ValueError, RecursionError):
         return None
     return body if isinstance(body, dict) else None
 

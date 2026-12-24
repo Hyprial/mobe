@@ -158,6 +158,40 @@ async def test_daemon_error_code_stays_visible_over_mcp() -> None:
     )
 
 
+async def test_settle_owed_reports_terminal_content_refusal_once() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock, call
+
+    from mobe.core.edge.api.mcp.channel.adapter import ClaudeChannelAdapter
+
+    async def request(method, params, *, mutation):
+        if method == "message.settle_hint":
+            return {"hint": "ack"}
+        assert method == "message.ack" and mutation
+        code = {
+            "content": ipc_errors.INBOX_CONTENT_INVALID,
+            "unavailable": ipc_errors.MESSAGE_ACK_UNAVAILABLE,
+            "unrelated": ipc_errors.CALLER_NOT_AUTHORIZED,
+        }[params["messageId"]]
+        raise DaemonRequestRejected(code, "ack refused")
+
+    channel = SimpleNamespace(
+        owed_settle={"content", "unavailable", "unrelated"},
+        _call=AsyncMock(side_effect=request),
+        watch=Mock(),
+    )
+    await ClaudeChannelAdapter.settle_owed(channel)
+    assert channel.owed_settle == {"unrelated"}
+    channel._call.reset_mock()
+    await ClaudeChannelAdapter.settle_owed(channel)
+    assert channel.owed_settle == {"unrelated"}
+    assert channel._call.await_args_list == [
+        call("message.settle_hint", {"messageId": "unrelated"}, mutation=False),
+        call("message.ack", {"messageId": "unrelated"}, mutation=True),
+    ]
+    channel.watch.observe_rejection.assert_called_once_with(ipc_errors.INBOX_CONTENT_INVALID)
+
+
 async def test_argument_error_and_tool_error_stay_visible_over_mcp() -> None:
     """Manual argument validation and explicit ToolError keep exact text."""
 

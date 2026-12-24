@@ -13,7 +13,7 @@ import pytest
 
 import mobe.core.domain.pac.graphs.flags as flags_module
 import mobe.core.domain.pac.graphs.reactor as reactor_module
-from mobe.identity import PAC_FLAG_ALREADY_SET, PAC_FLAG_NOT_OWNER, PacError
+from mobe.error.pac import PAC_FLAG_ALREADY_SET, PAC_FLAG_NOT_OWNER, PacError
 from mobe.core.domain.pac.graphs.edits import activate_graph, add_edge, add_node, create_graph
 from mobe.core.domain.pac.storage.journal import activation_id
 from mobe.core.domain.pac.graphs.reactor import NullSender, PacReactor

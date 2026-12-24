@@ -54,7 +54,7 @@ def test_openapi_examples_and_served_catalog_use_the_same_public_result():
     assert not Draft202012Validator(schema).is_valid(RAW)
 
 
-def test_listener_validates_ipc_before_filtering_and_keeps_the_source(tmp_path, monkeypatch):
+def test_http_app_validates_ipc_before_filtering_and_keeps_the_source(tmp_path, monkeypatch):
     rows = entries(declaration(result_schema=RESULT))
     snapshot, _ = _fake(rows)
     replies = [deepcopy(RAW), PUBLIC, {**RAW, "extra": "ipc-only"}]
@@ -71,12 +71,12 @@ def test_listener_validates_ipc_before_filtering_and_keeps_the_source(tmp_path, 
     try:
         assert _http(server, "POST", PATH, body={"key": "valid"})[0] == 401
         assert len(replies) == 3
-        status, _, body = _http(server, "POST", PATH, body={"key": "valid"}, token="test")
+        status, _, body = _http(server, "POST", PATH, body={"key": "valid"}, token=server.token)
         assert status == 200
         assert json.loads(body)["result"] == PUBLIC
         assert first == RAW
         for _ in range(2):
-            status, _, body = _http(server, "POST", PATH, body={"key": "valid"}, token="test")
+            status, _, body = _http(server, "POST", PATH, body={"key": "valid"}, token=server.token)
             assert status == 502
             assert json.loads(body)["dispatch"] == "unknown"
             assert b"ipc-only" not in body

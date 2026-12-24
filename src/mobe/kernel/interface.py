@@ -311,7 +311,6 @@ from mobe.kernel.impl.manysys.interface import (
     posix_runtime_bus_dir,
     posix_runtime_dir_environment,
     private_access_supported,
-    private_config_file_violation,
     file_metadata_matches_mode,
     private_metadata_violation,
     private_tree_violation,
@@ -675,9 +674,11 @@ __all__ = [
     "LogStamp",
     "ManagedHarnessProcess",
     "MAX_FRAME_BYTES",
+    "MAX_TIME_MS",
     "SUMMARY_MAX_BYTES",
     "SUMMARY_REQUIRED_DATA_KEYS",
     "SettleHint",
+    "check_summary",
     "summary_from_text",
     "MessageClass",
     "migrate_pre_trajectory_logs",
@@ -724,7 +725,6 @@ __all__ = [
     "open_private_file",
     "path_is_reparse",
     "private_access_supported",
-    "private_config_file_violation",
     "posix_metadata_enforced",
     "PrivateAccessUnsupported",
     "file_metadata_matches_mode",
@@ -830,9 +830,11 @@ from .impl.observation.contracts import (
 
 IPC_MESSAGE_READ_BODY = _worker_channel.IPC_MESSAGE_READ_BODY
 IPC_MESSAGE_SETTLE_HINT = _worker_channel.IPC_MESSAGE_SETTLE_HINT
+MAX_TIME_MS = _worker_channel.MAX_TIME_MS
 SUMMARY_MAX_BYTES = _worker_channel.SUMMARY_MAX_BYTES
 SUMMARY_REQUIRED_DATA_KEYS = _worker_channel.SUMMARY_REQUIRED_DATA_KEYS
 SettleHint = _worker_channel.SettleHint
+check_summary = _worker_channel.check_summary
 summary_from_text = _worker_channel.summary_from_text
 
 
@@ -891,7 +893,7 @@ if TYPE_CHECKING:
     from mobe.kernel.impl.hooks import ObserverHook as ObserverHook
     from mobe.kernel.impl.hooks import delivery_event_payload as delivery_event_payload
     from mobe.kernel.impl.hooks import graph_closed_event_payload as graph_closed_event_payload
-    from mobe.kernel.impl.hooks import redact_turn_excerpt as redact_turn_excerpt
+    from mobe.kernel.impl.log.excerpts import redact_turn_excerpt as redact_turn_excerpt
     from mobe.kernel.impl.hooks import safe_turn_identifier as safe_turn_identifier
     from mobe.kernel.impl.hooks import safe_turn_tool_names as safe_turn_tool_names
     from mobe.kernel.impl.hooks import turn_event_payload as turn_event_payload
@@ -959,7 +961,7 @@ _ENGINE_AND_HOOK_EXPORTS = {
     'ObserverHook': ('mobe.kernel.impl.hooks', 'ObserverHook'),
     'delivery_event_payload': ('mobe.kernel.impl.hooks', 'delivery_event_payload'),
     'graph_closed_event_payload': ('mobe.kernel.impl.hooks', 'graph_closed_event_payload'),
-    'redact_turn_excerpt': ('mobe.kernel.impl.hooks', 'redact_turn_excerpt'),
+    'redact_turn_excerpt': ('mobe.kernel.impl.log.excerpts', 'redact_turn_excerpt'),
     'safe_turn_identifier': ('mobe.kernel.impl.hooks', 'safe_turn_identifier'),
     'safe_turn_tool_names': ('mobe.kernel.impl.hooks', 'safe_turn_tool_names'),
     'turn_event_payload': ('mobe.kernel.impl.hooks', 'turn_event_payload'),

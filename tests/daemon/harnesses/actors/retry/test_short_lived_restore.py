@@ -31,6 +31,32 @@ class Process:
         )
 
 
+_DRAIN_LIMIT_SECONDS = 30.0
+
+
+def _stop_until_drained(runtime: ManagedHarnessRuntime) -> None:
+    """Repeat stop() until the runtime reports a complete drain (#1761, #1975).
+
+    A stop that meets a restart in flight reports an incomplete drain and keeps
+    its engine, so a single stop() is no promise that nothing is left running.
+    The first stop() is unconditional: the runtime reports a complete drain
+    before it has ever been asked to stop.  The limit is generous next to the
+    runtime's own bounded stop work, and a drain that never completes fails here
+    with the runtime's status instead of letting the test end with an engine
+    still alive.
+    """
+
+    runtime.stop()
+    deadline = time.monotonic() + _DRAIN_LIMIT_SECONDS
+    while not runtime.drain_complete and time.monotonic() < deadline:
+        time.sleep(0.01)
+        runtime.stop()
+    assert runtime.drain_complete, (
+        f"the harness runtime did not drain within {_DRAIN_LIMIT_SECONDS:g}s: "
+        f"{runtime.status()}"
+    )
+
+
 def test_short_lived_successes_stop_at_failure_budget(tmp_path):
     now = [0.0]
     processes = []
@@ -58,7 +84,7 @@ def test_short_lived_successes_stop_at_failure_budget(tmp_path):
         assert runtime.status()[0].get("state") == "failed"
         assert runtime.drain_failed_events() == ("pi:offline",)
     finally:
-        runtime.stop()
+        _stop_until_drained(runtime)
 
 
 def test_a_stable_run_does_not_count_its_exit_against_the_budget(tmp_path):
@@ -99,7 +125,7 @@ def test_a_stable_run_does_not_count_its_exit_against_the_budget(tmp_path):
         assert runtime.status()[0].get("state") != "failed"
         assert runtime.drain_failed_events() == ()
     finally:
-        runtime.stop()
+        _stop_until_drained(runtime)
 
 
 def test_budget_zero_keeps_the_infinite_retry_opt_in(tmp_path):

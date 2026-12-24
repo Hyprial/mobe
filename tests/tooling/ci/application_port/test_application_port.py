@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from collections import Counter
 from pathlib import Path
 
@@ -20,22 +19,8 @@ def write(root: Path, relative: str, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def git(root: Path, *args: str) -> str:
-    return subprocess.run(
-        ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
-        check=True, capture_output=True, text=True,
-    ).stdout.strip()
-
-
-def commit(root: Path) -> str:
-    git(root, "add", "-A")
-    git(root, "commit", "-q", "--allow-empty", "-m", "c")
-    return git(root, "rev-parse", "HEAD")
-
-
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
-    git(tmp_path, "init", "-q")
     write(tmp_path, f"{API}/__init__.py", "")
     return tmp_path
 
@@ -96,79 +81,64 @@ def test_ports_package_itself_is_not_scanned(repo: Path) -> None:
     assert gate.scan(repo) == Counter()
 
 
-def ledger(root: Path, rows: Counter) -> None:
-    write(root, gate.BASELINE_RELATIVE_PATH, gate.render(rows))
+def test_gate_fails_when_no_files_are_scanned(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    write(tmp_path, f"{API}/ports/routine.py", "from typing import Protocol\n\nclass RoutinePort(Protocol):\n    pass\n")
+
+    assert gate.main(["--root", str(tmp_path)]) == 1
+    assert json.loads(capsys.readouterr().out) == {
+        "status": "FAIL", "scanned_files": 0, "occurrences": 0, "violations": [],
+        "errors": [f"No Python files scanned under {API} (excluding ports)"],
+    }
 
 
-def key(name: str, kind: str = "attribute") -> tuple[str, str, str]:
-    return f"{API}/handler.py", name, kind
+@pytest.mark.parametrize("ports_folder", [True, False], ids=["no-classes", "no-folder"])
+def test_gate_fails_when_no_port_classes_are_found(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], ports_folder: bool,
+) -> None:
+    write(tmp_path, f"{API}/handler.py", "")
+    if ports_folder:
+        write(tmp_path, f"{API}/ports/__init__.py", "")
+
+    assert gate.main(["--root", str(tmp_path)]) == 1
+    assert json.loads(capsys.readouterr().out) == {
+        "status": "FAIL", "scanned_files": 1, "occurrences": 0, "violations": [],
+        "errors": [f"No port classes found under {API}/ports"],
+    }
 
 
-def kinds(report: dict) -> list[str]:
-    return [violation["kind"] for violation in report["violations"]]
+@pytest.mark.parametrize(
+    ("body", "name", "kind", "count"),
+    [
+        ("app._private(); app._private()", "_private", "attribute", 2),
+        ("getattr(app, 'public')", "public", "string", 1),
+        ("getattr(app, name)", "getattr", "dynamic", 1),
+    ],
+)
+def test_gate_rejects_each_kind_with_the_workflow_option(
+    repo: Path, capsys: pytest.CaptureFixture[str], body: str, name: str, kind: str, count: int
+) -> None:
+    path = f"{API}/handler.py"
+    write(repo, path, f"def f(app, name):\n    {body}\n")
+    write(repo, f"{API}/ports/routine.py", "from typing import Protocol\n\nclass RoutinePort(Protocol):\n    pass\n")
+    write(repo, "scripts/ci/application-port-baseline.json", json.dumps({
+        "schema": 1, "entries": [{"path": path, "name": name, "kind": kind, "count": count}],
+    }))
+    output = repo / "report.json"
+
+    assert gate.main(["--root", str(repo), "--base-ref", "a" * 40, "--output", str(output)]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert json.loads(output.read_text(encoding="utf-8")) == report == {
+        "status": "FAIL", "scanned_files": 2, "occurrences": count,
+        "violations": [{"path": path, "name": name, "kind": kind, "count": count}],
+        "errors": [],
+    }
 
 
-def test_dynamic_access_fails_even_with_a_ledger_row(repo: Path) -> None:
-    write(repo, f"{API}/handler.py", "def f(app, n):\n    return getattr(app, n)\n")
-    ledger(repo, Counter())
-    report = gate.check(repo, repo / gate.BASELINE_RELATIVE_PATH, None)
-    assert kinds(report) == ["dynamic-access"]
-    with pytest.raises(ValueError):
-        gate._ledger({"schema": 1, "entries": [{"path": "p", "name": "getattr", "kind": "dynamic", "count": 1}]})
-
-
-def test_access_above_the_ledger_fails_and_a_shrunk_scan_is_stale(repo: Path) -> None:
-    write(repo, f"{API}/handler.py", "def f(app):\n    app._a()\n    app._a()\n")
-    ledger(repo, Counter({key("_a"): 1, key("_gone"): 1}))
-    report = gate.check(repo, repo / gate.BASELINE_RELATIVE_PATH, None)
-    assert kinds(report) == ["new-access", "stale-ledger-row"]
-
-
-def test_first_enablement_needs_the_exact_scan(repo: Path) -> None:
-    base = commit(repo)
-    write(repo, f"{API}/handler.py", "def f(app):\n    app._a()\n")
-    ledger(repo, Counter({key("_a"): 1}))
-    assert gate.check(repo, repo / gate.BASELINE_RELATIVE_PATH, base)["status"] == "PASS"
-    ledger(repo, Counter({key("_a"): 2}))
-    report = gate.check(repo, repo / gate.BASELINE_RELATIVE_PATH, base)
-    assert "first-ledger-mismatch" in kinds(report)
-
-
-def test_adding_a_violation_with_its_ledger_row_fails_against_the_base(repo: Path) -> None:
-    write(repo, f"{API}/handler.py", "def f(app):\n    app._a()\n")
-    ledger(repo, Counter({key("_a"): 1}))
-    base = commit(repo)
-    write(repo, f"{API}/handler.py", "def f(app):\n    app._a()\n    app._b()\n")
-    ledger(repo, Counter({key("_a"): 1, key("_b"): 1}))
-    report = gate.check(repo, repo / gate.BASELINE_RELATIVE_PATH, base)
-    assert kinds(report) == ["ledger-growth"]
-    assert report["violations"][0]["name"] == "_b"
-
-
-def test_prune_writes_the_minimum_and_refuses_growth(repo: Path) -> None:
-    write(repo, f"{API}/handler.py", "def f(app):\n    app._a()\n    app._b()\n")
-    ledger(repo, Counter({key("_a"): 1, key("_b"): 1}))
-    base = commit(repo)
-    write(repo, f"{API}/handler.py", "def f(app):\n    app._a()\n")
-    assert gate.write_pruned(repo, repo / gate.BASELINE_RELATIVE_PATH, base) == 0
-    assert gate.load_ledger(repo / gate.BASELINE_RELATIVE_PATH) == Counter({key("_a"): 1})
-    write(repo, f"{API}/handler.py", "def f(app):\n    app._a()\n    app._c()\n")
-    assert gate.write_pruned(repo, repo / gate.BASELINE_RELATIVE_PATH, base) == 1
-
-
-@pytest.mark.parametrize("ref", ["origin/dev", "HEAD", "abc123", "0" * 39])
-def test_base_ref_must_be_a_full_sha(repo: Path, ref: str) -> None:
-    with pytest.raises(ValueError):
-        gate.load_base_ledger(repo, ref)
-
-
-def test_committed_ledger_matches_the_repository_scan() -> None:
-    root = Path(gate.__file__).resolve().parents[2]
-    allowed = gate.load_ledger(root / gate.BASELINE_RELATIVE_PATH)
-    current = gate.scan(root)
-    assert not [k for k in current if k[2] == "dynamic"]
-    assert +allowed == +Counter({k: v for k, v in current.items() if k[2] != "dynamic"})
-    assert json.loads((root / gate.BASELINE_RELATIVE_PATH).read_text())["schema"] == 1
+def test_the_repository_passes_through_the_command_line(capsys: pytest.CaptureFixture[str]) -> None:
+    assert gate.main([]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report.pop("scanned_files") > 0
+    assert report == {"status": "PASS", "occurrences": 0, "violations": [], "errors": []}
 
 
 @pytest.mark.parametrize(

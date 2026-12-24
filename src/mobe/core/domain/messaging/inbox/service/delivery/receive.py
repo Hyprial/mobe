@@ -2,7 +2,7 @@ from __future__ import annotations
 import hashlib
 import json
 from uuid import NAMESPACE_URL, uuid5
-from mobe.kernel import ipc_errors, parse_user_uri
+from mobe.kernel import ipc_errors, parse_user_uri, summary_from_text
 from mobe.core.domain.messaging.inbox.correlation import matches_original_send
 from mobe.core.domain.messaging.inbox.contracts.api  import (
     DeliveryLifecycle,
@@ -48,7 +48,7 @@ class InboxServiceReceiveMixin:
             # sender's unreceipted retries continue until ACK or TTL,
             # and the notice states the reason.
             return self._reject_bare_sender(message, now)
-        unclaimed = self._recipient_unclaimed(message)
+        claim = self._recipient_claim(message)
         with self._db:
             self._db.execute("DELETE FROM dedup WHERE expires_at_ms <= ?", (now,))
             keys = [f"msgid:{message.message_id}"]
@@ -122,7 +122,9 @@ class InboxServiceReceiveMixin:
                     acknowledged=True,
                     duplicate=True,
                 )
-            if not unclaimed:
+            if claim is None or self._retry_discarded(message) is not None:
+                return ReceiveResult(message.message_id, False, False, code=ipc_errors.TARGET_UNRESOLVED)
+            if claim:
                 pending = self._db.execute(
                     """SELECT COUNT(*) FROM inbox
                        WHERE consumed = 0
@@ -200,7 +202,7 @@ class InboxServiceReceiveMixin:
                     reason=HoldReason.ACK_RECEIVED,
                     now_ms=now,
                 )
-        if unclaimed:
+        if not claim:
             return self._unclaimed_recipient_refusal(message, now)
         self._history_committed(message)
         wake = message.intent in {"request", "reply"}
@@ -214,19 +216,15 @@ class InboxServiceReceiveMixin:
             reply_owed=message.intent == "request",
         )
 
-    def _recipient_unclaimed(self, message: InboxMessage) -> bool:
-        """Whether the injected ``recipient_claimed`` rejects the recipient.
-
-        The daemon injects the predicate (UUID addressing §2.3); without it
-        every recipient is claimed and receive is unchanged.  receive asks
-        before its write transaction, so the predicate's registry, desired
-        state and presence reads never run under the inbox write lock, and
-        uses the answer only after its duplicate checks, so a message already
-        received keeps its duplicate ACK.
-        """
-
+    def _recipient_claim(self, message: InboxMessage) -> bool | None:
+        """Read admission outside the write transaction; None means deleting."""
         claimed = self._recipient_claimed
-        return claimed is not None and not claimed(message.recipient)
+        return claimed(message.recipient) if claimed is not None else True
+
+    def _deleting_refusal(self, message: InboxMessage) -> SubmissionResult | None:
+        if self._recipient_claim(message) is None:
+            return SubmissionResult(message.message_id, False, code=ipc_errors.TARGET_UNRESOLVED)
+        return None
 
     def _unclaimed_recipient_refusal(
         self, message: InboxMessage, now_ms: int
@@ -334,7 +332,7 @@ class InboxServiceReceiveMixin:
                     lifecycle=DeliveryLifecycle.ONLINE_ONLY,
                     idempotency_key=f"target-unresolved:{message.message_id}",
                     created_at_ms=now_ms,
-                    summary=text[:512],
+                    summary=summary_from_text(text),
                 ),
             )
         )

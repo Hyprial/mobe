@@ -26,6 +26,7 @@ from mobe.core.domain.messaging.inbox.links.io import (
 )
 from mobe.core.domain.messaging.inbox.memory import MemoryDeliveryTransport
 from mobe.core.domain.messaging.inbox.service import InboxService
+from tests.support.actor_hosts import new_actor_host
 
 
 class Recorder:
@@ -77,6 +78,19 @@ class BareNameDeliveryTests(unittest.TestCase):
         self.service.close()
         self._tmp.cleanup()
 
+    def _worker(self) -> DeliveryIoWorker:
+        host = new_actor_host()
+        self.addCleanup(host.shutdown)
+        worker = DeliveryIoWorker(
+            self.transport,
+            lambda *args: None,  # type: ignore[arg-type, return-value]
+            lambda *args: True,  # type: ignore[arg-type, return-value]
+            actor_host=host,
+            node_id="node-a",
+        )
+        self.addCleanup(worker.drain, 5.0)
+        return worker
+
     def test_bare_name_alarm_recipient_fails_loud_and_writes_no_notice(self) -> None:
         emitter = AlarmEmitter(
             self.recorder,  # type: ignore[arg-type]
@@ -110,12 +124,7 @@ class BareNameDeliveryTests(unittest.TestCase):
         assert "circuit breaker" in notices[0].payload.decode()
 
     def test_async_worker_bare_name_is_unroutable_and_carries_no_notice(self) -> None:
-        worker = DeliveryIoWorker(
-            self.transport,
-            lambda *args: None,  # type: ignore[arg-type, return-value]
-            lambda *args: True,  # type: ignore[arg-type, return-value]
-            node_id="node-a",
-        )
+        worker = self._worker()
         delivered, outcome, notice = worker._dispatch_alarm(_alarm("hq-adjutant"))
         assert delivered is False
         assert outcome is DispatchOutcomeKind.ALARM_UNROUTABLE
@@ -123,12 +132,7 @@ class BareNameDeliveryTests(unittest.TestCase):
         assert self.service.system_notices("hq-adjutant") == ()
 
     def test_async_worker_full_local_uri_still_delivers_locally(self) -> None:
-        worker = DeliveryIoWorker(
-            self.transport,
-            lambda *args: None,  # type: ignore[arg-type, return-value]
-            lambda *args: True,  # type: ignore[arg-type, return-value]
-            node_id="node-a",
-        )
+        worker = self._worker()
         delivered, outcome, notice = worker._dispatch_alarm(
             _alarm("agent:o:node-a:hq-adjutant")
         )

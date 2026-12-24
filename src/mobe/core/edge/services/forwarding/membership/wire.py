@@ -26,13 +26,20 @@ from typing import Any
 
 from mobe.kernel import ipc_errors
 
-from ..policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError, SidecarCapabilityMissing, membership_wait_seconds
+from ..policy import (
+    FORWARD_PROTOCOL_VERSION,
+    ForwardingSidecarError,
+    SidecarCapabilityMissing,
+    membership_wait_seconds,
+    remote_cause,
+)
 from ..replies import ReplyWaiter
 
 PREVIEW_OPERATIONS = frozenset({
     "invite-preview-v1", "invite-confirm-v1", "invite-project-v1", "invite-invalidate-v1",
 })
-OPERATIONS = PREVIEW_OPERATIONS | frozenset({
+LOCAL_ROSTER_OPS = frozenset({'org-roster-evidence', 'org-roster-seal', 'org-roster-open'})
+OPERATIONS = PREVIEW_OPERATIONS | LOCAL_ROSTER_OPS | frozenset({
     "membership-init", "roster-fetch", "member-announce", "member-revoke",
     "membership-status", "invite-create", "invite-redeem", "authority-repin", "authority-set", "replica-allow", "replica-offer",
     "tailnet-shutdown", "tailnet-forget", "invite-decisions", "invite-withdraw",
@@ -40,6 +47,27 @@ OPERATIONS = PREVIEW_OPERATIONS | frozenset({
 })
 CAPABILITIES = frozenset({"tailnet-membership-v1", "tailnet-control-v2", "unix-inbound-v1"})
 CONTROL_FRAME_MAX_BYTES = 1 << 20
+
+
+def _local_roster_result(op: str, data: dict[str, Any]) -> bool:
+    if op != 'org-roster-evidence':
+        field = 'box' if op == 'org-roster-seal' else 'plaintext'
+        return (set(data) == {field} and isinstance(data[field], str)
+                and re.fullmatch('[A-Za-z0-9_-]+', data[field]) is not None)
+    fields = {'tailnetId', 'spaceId', 'role', 'revision', 'leaseRemainingSeconds', 'authority', 'members'}
+    device = {'deviceId', 'owner', 'masterPublic', 'serverPublic'}
+    pin, members = data.get('authority'), data.get('members')
+    if (not isinstance(pin, dict) or set(pin) != device or not isinstance(members, list) or not members
+            or any(not isinstance(row, dict) or set(row) != device | {'state', 'revision'} for row in members)):
+        return False
+    lease = data.get('leaseRemainingSeconds')
+    if data.get('role') == 'member':
+        return set(data) == fields and type(lease) is int and 0 <= lease <= 300
+    query = data.get('query')
+    return (data.get('role') == 'authority' and set(data) == fields | {'query', 'signingKeys'}
+            and lease is None and isinstance(data['signingKeys'], list) and isinstance(query, dict)
+            and set(query) == {'authority', 'tailnetRevision', 'grants'} and query['authority'] == pin
+            and query['tailnetRevision'] == data['revision'] and isinstance(query['grants'], list))
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +150,10 @@ class MembershipWireMixin:
     @property
     def invite_preview_capable(self) -> bool:
         return getattr(self, "_invite_preview_capable", False) is True
+
+    @property
+    def org_read_local_capable(self) -> bool:
+        return getattr(self, '_org_read_local_capable', False) is True
 
     def _validate_running_membership(self, event):
         readiness = event.get('readiness')
@@ -233,12 +265,16 @@ class MembershipWireMixin:
             raise SidecarCapabilityMissing("Invitation check unavailable.", code=ipc_errors.SERVICE_UNAVAILABLE)
         if op == "signing-key-set" and getattr(self, "_signing_key_capable", False) is not True:
             raise SidecarCapabilityMissing("This sidecar has no signing keys.", code="PEER_UPGRADE_REQUIRED")
+        if op in LOCAL_ROSTER_OPS and not self.org_read_local_capable:
+            raise SidecarCapabilityMissing('Local roster operations unavailable.', code='PEER_UPGRADE_REQUIRED')
         if op not in OPERATIONS or not isinstance(params, Mapping):
             raise ForwardingSidecarError("Invalid membership command.", code="BAD_REQUEST")
         request_id = uuid.uuid4().hex
         request = {"v": FORWARD_PROTOCOL_VERSION, "op": op,
                    "requestId": request_id, "params": dict(params)}
-        if len(json.dumps(request).encode()) > CONTROL_FRAME_MAX_BYTES:
+        size = (len(json.dumps(request, separators=(',', ':')).encode()) + 1
+                if op in LOCAL_ROSTER_OPS else len(json.dumps(request).encode()))
+        if size > CONTROL_FRAME_MAX_BYTES:
             raise ForwardingSidecarError("Membership frame is too large.", code="MEMBERSHIP_LIMIT_EXCEEDED")
         wait = membership_wait_seconds(op, timeout)
         waiter = self._register_reply(request_id)
@@ -280,10 +316,11 @@ class MembershipWireMixin:
             details = data or {}
             if code == ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT:
                 details = details | {"operation": op, "leg": op, "budgetSeconds": wait}
-            raise ForwardingSidecarError(message, code=code, details=details)
+            raise ForwardingSidecarError(message, code=code, details=details, cause=remote_cause(code))
         if (event.get("event") != "membership-result"
                 or event.get("v") != FORWARD_PROTOCOL_VERSION or event.get("requestId") != request_id
                 or not isinstance(event.get("data"), dict)
+                or (op in LOCAL_ROSTER_OPS and not _local_roster_result(op, event['data']))
                 or set(event) != {"v", "event", "requestId", "op", "data"}):
             raise ForwardingSidecarError("Invalid membership response.", code="BAD_REQUEST")
         return event["data"]
