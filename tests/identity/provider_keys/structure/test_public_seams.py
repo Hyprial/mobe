@@ -362,3 +362,18 @@ def test_shared_binding_keeps_exact_target_and_environment_exclusivity(tmp_path)
     with pytest.raises(AgentRuntimeError) as raised:
         validate_shared_credential_binding(binding)
     assert raised.value.code == "SHARED_CREDENTIAL_DIVERGED"
+
+
+def test_a_shared_link_to_another_file_is_still_refused(tmp_path):
+    designated = tmp_path / "synthetic-auth"
+    other = tmp_path / "synthetic-other"
+    for path in (designated, other):
+        path.write_text("SYNTHETIC-NOT-A-PROVIDER-CREDENTIAL")
+        path.chmod(0o600)
+    native = tmp_path / "auth.json"
+    native.symlink_to(other)
+    with pytest.raises(AgentRuntimeError) as raised:
+        validate_shared_credential_binding(
+            SharedCredentialBinding("test-agent", "codex", native, designated, None)
+        )
+    assert raised.value.code == "SHARED_CREDENTIAL_DIVERGED"
