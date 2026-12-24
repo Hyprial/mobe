@@ -574,9 +574,10 @@ def process_org_mailbox_once(
             continue
         if target.issuer != expected_issuer or _is_cancelled(cancel_event, expected_gen, gen_reader):
             continue
-        if target.replaced and not ports.mailbox.holds_mailbox(target.mailbox_id):
-            continue
         try:
+            if target.replaced and not ports.mailbox.holds_mailbox(target.mailbox_id):
+                continue
+
             def read(target=target):
                 return ports.mailbox.list_requests(target.mailbox_id, cursor=target.cursor)
 
