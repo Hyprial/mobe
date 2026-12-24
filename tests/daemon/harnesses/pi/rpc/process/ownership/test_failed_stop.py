@@ -1,7 +1,9 @@
 """A Pi or Agy stop tells the truth about a child that a stop could not end (#2742).
 
 The child is real and ignores SIGTERM; ``Popen.kill`` does nothing here, because a test
-cannot make a child that survives SIGKILL.
+cannot make a child that survives SIGKILL.  The event loop ends with the failed stop and
+leaves its pidfd of the child open (Python closes it only when the loop sees the exit), so
+the fixture closes that one.
 """
 
 from __future__ import annotations
@@ -73,13 +75,28 @@ class _Stubborn:
             time.sleep(0.01)
 
 
+def _pidfds() -> set[int]:
+    found = set()
+    for link in Path("/proc/self/fd").glob("*"):
+        try:
+            if "[pidfd" in os.readlink(link):
+                found.add(int(link.name))
+        except OSError:
+            continue
+    return found
+
+
 @pytest.fixture(params=["pi", "agy"])
 def stubborn(request, tmp_path, monkeypatch):
+    before = _pidfds()
     monkeypatch.setattr(subprocess.Popen, "kill", lambda _self: None)
     child = _Stubborn(request.param, tmp_path)
     yield child
     if child.lives():
         child.end()
+    child.process.stop()
+    for descriptor in _pidfds() - before:
+        os.close(descriptor)
 
 
 def test_a_stop_fails_as_long_as_the_child_lives(stubborn) -> None:
