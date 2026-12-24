@@ -59,6 +59,7 @@ class _IncarnationBehavior:
         self._start_inflight: dict[str, tuple[str, str, str]] = {}
         self._late_processes: dict[str, HarnessProcessStarted] = {}
         self._start_stops: dict[str, str] = {}
+        self._stops_being_saved: dict[str, str] = {}
         self._starts_being_saved: dict[str, list[FailHarnessLifecycleCommand]] = {}
         self._starts_being_applied: dict[
             str, tuple[LifecycleMutationRequest, list[FailHarnessLifecycleCommand], int]
@@ -245,6 +246,54 @@ class _IncarnationBehavior:
     def _stop_completed(self, event) -> None:
         self._start_stops.pop(event.correlation_id, None)
         self._release_ended()
+
+    def _left_for_next_daemon(self, event) -> bool:
+        """Whether a terminal that arrives once the daemon stops is kept, not stopped.
+
+        The saved row decides, not how the terminal came about: the next daemon
+        takes over exactly the live terminal whose session a running row names.
+        Any other would have no owner, also one that names no session.  A start
+        still in its lifecycle effect is undone with its row.
+
+        An Agent somebody stopped must not run on.  While that request is being
+        saved, ``_stops_being_saved`` tells; then its effect owns the key, and in
+        the end the record is gone.  A later start of the same Agent has a new
+        record, and a stop that could not be saved changes nothing.
+        """
+
+        key = event.harness_id
+        record = self._records.get(key)
+        session = getattr(event.process, "session_ref", None)
+        if (
+            not session
+            or not self._starts_refused()
+            or self._desired_state is None
+            or record is None
+            or record.starting
+            or record.process is not None
+            or key in self._stops_being_saved.values()
+            or key in self._lifecycle_effect_resources
+        ):
+            return False
+        return any(
+            self._key(row) == key
+            and not row.headless
+            and row.status == "running"
+            and row.session_ref == session
+            for row in self._desired_state.load().harnesses
+        )
+
+    def _settle_late_process(self, event) -> None:
+        """Stop a process whose start is over, or keep it for the next daemon.
+
+        Until this actor is told to stop, somebody may still stop the Agent, so
+        a kept terminal belongs to its record like any other running program.
+        """
+
+        if not self._left_for_next_daemon(event):
+            self._stop_late_process(event)
+        elif not self._closing:
+            self._own_restarted_process(self._records[event.harness_id], event)
 
     def _stop_late_process(self, event) -> None:
         """Stop a process nobody waits for any more; a tick repeats a failed stop."""

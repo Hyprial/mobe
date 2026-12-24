@@ -479,7 +479,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
             or not record.starting
         ):
             if event.process is not None:
-                self._stop_late_process(event)
+                self._settle_late_process(event)
             return
         record.starting = False
         if record.attempt_kind == "automatic":

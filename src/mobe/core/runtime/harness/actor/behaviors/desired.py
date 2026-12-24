@@ -85,6 +85,7 @@ class _DesiredBehavior:
             if isinstance(context, tuple) and context[:1] == ("lifecycle_finalize",):
                 self._start_saved(context[1])
             elif isinstance(context, tuple) and context[:1] == ("lifecycle_apply",):
+                self._stops_being_saved.pop(context[1].attempt_token, None)
                 self._start_applied(context[1])
 
     def _settle_desired(self, completion: DesiredStateIoCompleted) -> None:

@@ -88,6 +88,8 @@ class _LifecycleBehavior:
             return
         else:
             self._withdraw_restore(key)
+        if isinstance(payload, RemoveHarnessCommand):
+            self._stops_being_saved[request.attempt_token] = key
         accepted = self._persist_desired(
             DesiredStateOperation.APPLY_HARNESS_LIFECYCLE,
             request,
@@ -98,7 +100,9 @@ class _LifecycleBehavior:
             ),
             context=("lifecycle_apply", request),
         )
-        if accepted and isinstance(payload, EnsureHarnessCommand):
+        if not accepted:
+            self._stops_being_saved.pop(request.attempt_token, None)
+        elif isinstance(payload, EnsureHarnessCommand):
             self._start_applying(request)
 
 
