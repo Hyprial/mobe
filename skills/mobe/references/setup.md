@@ -58,7 +58,7 @@ mobe config get updateTrack
 mobe daemon upgrade status --json
 ```
 
-Script installs follow a track (stable, nightly or internal) and upgrade automatically by default. `mobe daemon upgrade` installs the newest version on the track and restarts the daemon; `mobe config set updateTrack TRACK` and `mobe config set autoUpgrade false` change the settings. Each of these changes state: run it only with the user's approval, and read the result back with the commands above. Moving to a lower track does not downgrade the installed version.
+Script installs follow a track (stable, nightly or internal) and upgrade automatically by default. `mobe daemon upgrade` installs the newest version on the track and restarts the daemon (when it installs nothing new it never restarts on its own: it reports `restartRequired: true` if the running daemon's version differs from the installed one or cannot be confirmed, with `mobe daemon restart`, or `mobe daemon upgrade apply` when the pending restart record is for the installed version; `restartRequired` is false when nothing is listening); `mobe config set updateTrack TRACK` and `mobe config set autoUpgrade false` change the settings. Each of these changes state: run it only with the user's approval, and read the result back with the commands above. Moving to a lower track does not downgrade the installed version.
 
 ## Pair a phone
 
