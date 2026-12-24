@@ -94,14 +94,14 @@ def test_a_policy_adds_only_its_own_flags_and_keeps_deny_rules(tmp_path, member,
     assert (launch.directory / "settings.json").read_bytes() == expected_settings(launch, **extra)
 
 
-@pytest.mark.parametrize("allowed", [(), ("Read",), (*BRIDGE, "Bash(mobe:*)")])
-def test_tool_rules_are_never_widened_to_every_tool(tmp_path, member, allowed):
-    with pytest.raises(ValueError, match="widened"):
-        prepare(tmp_path, permissions="no-ask-any", allowed_tools=allowed, **member)
-    assert not (tmp_path / "state").exists()
-    listed = prepare(tmp_path, permissions="no-ask-listed", allowed_tools=allowed, **member)
-    assert "--dangerously-skip-permissions" not in listed.argv
-    settings = json.loads((listed.directory / "settings.json").read_bytes())
+@pytest.mark.parametrize("allowed", [(), BRIDGE, (*BRIDGE, "Bash(mobe:*)"), ("Read",)])
+@pytest.mark.parametrize("permissions,flag", [
+    ("no-ask-any", "--dangerously-skip-permissions"), ("no-ask-listed", "dontAsk"),
+])
+def test_the_caller_decides_and_deny_rules_hold_either_way(tmp_path, member, permissions, flag, allowed):
+    launch = prepare(tmp_path, permissions=permissions, allowed_tools=allowed, **member)
+    assert {"--dangerously-skip-permissions", "dontAsk"} & {*launch.argv} == {flag}
+    settings = json.loads((launch.directory / "settings.json").read_bytes())
     assert settings["permissions"] == {"allow": list(allowed), "deny": ["Bash"]}
 
 

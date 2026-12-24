@@ -3,10 +3,11 @@
 Decision record (hc-only step 2, #2463, 2026-12-24):
 - ``permissions`` (values in ``launch_spec/args.py``) is off by default and no
   caller passes it.  Off, the argv, files and environment are unchanged.
-- ``--dangerously-skip-permissions`` makes Claude ignore allow rules, so
-  ``no-ask-any`` is refused unless the allow list is exactly mobe's own tools.
-  An empty list is refused too: it may be a declared "nothing".  Deny rules
-  reach the settings file in every mode.
+- ``--dangerously-skip-permissions`` makes Claude ignore allow rules.  Whether
+  the user limited the tools is the caller's answer (t1rd, 2026-12-24): it
+  passes ``no-ask-listed`` when the user changed the allow list or when that is
+  unknown, and ``no-ask-any`` otherwise.  The list is not judged here.  Deny
+  rules reach the settings file in every mode.
 - The bypass warning is answered in this generation's own settings file.
 - Claude has no trust flag.  Trust is one key in ``.claude.json`` of the config
   directory, which has to lie inside this agent's home; without such a
@@ -93,15 +94,6 @@ def _options(spec: HarnessLaunchSpec) -> tuple[str, ...]:
     return merge_harness_launch_args(
         stored, validate_harness_launch_args("claude", tuple(explicit)), harness="claude"
     )
-
-
-def _permission_options(permissions: str | None, allowed_tools: Sequence[str]) -> tuple[str, ...]:
-    options = validate_harness_launch_args("claude", (), permissions=permissions)
-    if permissions == "no-ask-any" and (
-        not allowed_tools or any(not rule.startswith("mcp__mobe__") for rule in allowed_tools)
-    ):
-        raise ValueError("Claude tool rules would be widened by running every tool without asking")
-    return options
 
 
 def _own_config_directory(config_dir: Path | None, agent_home: Path | None) -> Path:
@@ -195,7 +187,7 @@ def prepare_claude_terminal(
         raise ValueError("Claude session reference must be a canonical UUID")
     executable, cwd, relay = map(_absolute, (executable, cwd, carrier_endpoint))
     mobe_home, state_dir = map(_absolute, (mobe_home, state_dir))
-    options = (*_permission_options(permissions, allowed_tools), *_options(spec))
+    options = (*validate_harness_launch_args("claude", (), permissions=permissions), *_options(spec))
     trust = None
     if permissions is not None:
         trust = _own_config_directory(config_dir, agent_home), _trusted_workspace(cwd, agent_home)
