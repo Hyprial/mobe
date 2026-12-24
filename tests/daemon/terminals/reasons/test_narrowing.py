@@ -15,7 +15,7 @@ from importlib.resources import files
 import pytest
 
 from mobe.core.app.terminals.reasons import classify_reason
-from mobe.core.app.terminals.reasons.classifier import MAX_TEXT, _match
+from mobe.core.app.terminals.reasons.classifier import MAX_TEXT, _REDACTIONS, _match
 from mobe.core.app.terminals.reasons.resume import parse_resume_time
 
 
@@ -526,3 +526,121 @@ def test_a_note_in_a_rule_does_not_disable_it() -> None:
     rules = ({"class": "x", "text": "a", "note": "b"},)
 
     assert _match(rules, {"text": "a"}) == ("x", None)
+
+
+AT = chr(64)
+BACKSLASH = chr(92)
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        "{local}%40{domain}",
+        "{local}%2540{domain}",
+        "j\u00f6{local}{at}{domain}",
+        "{local}{at}[{ip}]",
+        "{local}{at}\u4f8b\u3048.{domain}",
+        "{local}\uff20{domain}",
+        "{local}\ufe6b{domain}",
+        "{local}{bs}u0040{domain}",
+        '"{local}"{at}{domain}',
+        "<{local}{at}{domain}>",
+        '{{"email":"{local}{at}{domain}"}}',
+    ],
+)
+def test_every_address_form_is_hidden(form) -> None:
+    """Source: invented values in the forms the third review names, and close ones."""
+
+    local, domain = "perso" + "nq", "exam" + "ple.inva" + "lid"
+    ip = ".".join(["192", "0", "2", "1"])
+    address = form.format(local=local, domain=domain, ip=ip, at=AT, bs=BACKSLASH)
+
+    result = classify("claude", f"bad {address} rejected")
+
+    assert result.text == "bad [email redacted] rejected"
+
+
+@pytest.mark.parametrize("depth", [1, 2, 3, 7, 15])
+def test_escaped_credentials_are_hidden_at_any_depth(depth) -> None:
+    """Source: invented values; an error body escaped again inside another string."""
+
+    secret = "Zz9" + "Qq8" * 4
+    quote = BACKSLASH * depth + '"'
+    body = f"{quote}api_key{quote}: {quote}{secret}{quote}"
+
+    result = classify("claude", "401: {" + body + "} rejected")
+
+    assert secret not in result.text
+    assert "rejected" in result.text
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "a1b2c3d4" * 5,
+        "Ab3" * 14,
+        "Qx7/Lm2+" + "Tz9kPqR4vNw8Ys1Bd6HfGj3" + "==",
+    ],
+)
+def test_a_long_random_run_is_hidden_without_a_key_name(value) -> None:
+    """Source: invented values."""
+
+    result = classify("claude", f"got {value} back")
+
+    assert result.text == "got [redacted] back"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "model claude-sonnet-4-5-20250929 not found",
+        "model us.anthropic.claude-3-5-sonnet-20241022-v2:0 not found",
+        "model gpt-6.3-codex-max-2026-12-01 not found",
+        "read /srv/sessions/2026/12/24/rollout-2026-12-24T08-14-54-0199aaaa-bbbb-7ccc.jsonl",
+        "GET http://127.0.0.1:8080/v1/usage_report/messages?starting_at=2026-12-01T00:00:00Z",
+        "request id 123e4567-e89b-12d3-a456-426614174000 failed",
+        "see https://docs.claude.com/en/docs/claude-code/errors#oauth-token-revoked",
+        "API Error: Repeated 529 Overloaded errors",
+        "not asked again before 08:42 UTC+8",
+    ],
+)
+def test_ordinary_error_text_stays_readable(message) -> None:
+    """Source: invented ids and paths in the shapes of ordinary errors; a guard."""
+
+    assert classify("claude", message).text == message
+
+
+def test_hiding_does_not_change_the_class() -> None:
+    """Source: invented values around wording from the docs."""
+
+    hidden = "a1b2c3d4" * 5 + " perso" + AT + "host"
+
+    result = classify("claude", f"Prompt is too long {hidden}")
+
+    assert result.reason_class == "too_long"
+    assert result.text == "Prompt is too long [redacted] [email redacted]"
+
+
+def test_no_hiding_pattern_repeats_without_a_bound() -> None:
+    """Source: invented rule check; it reads the patterns and measures no time."""
+
+    unbounded = [
+        pattern.pattern
+        for pattern, _ in _REDACTIONS
+        if unbounded_repeats(re._parser.parse(pattern.pattern))
+    ]
+
+    assert unbounded == []
+
+
+@pytest.mark.parametrize("head", ["key=a'" * 266, "key=a'" * 265 + "x" * 21])
+def test_text_that_grows_while_hidden_is_not_split(head) -> None:
+    """Source: invented; the key rule lengthens the run past the input limit; a guard."""
+
+    local, domain = "perso" + "nq", "exam" + "ple.inva" + "lid"
+
+    result = classify("claude", head + local + AT + domain)
+
+    assert "pers" not in result.text
+    assert "exam" not in result.text
+    assert "lid" not in result.text

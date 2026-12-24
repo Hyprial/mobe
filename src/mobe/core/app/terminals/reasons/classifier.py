@@ -11,9 +11,21 @@ since it would hide the reset time in the text, nor is ``server_error``, which
 could hide "sign-in has expired" behind a 502. When any text that would be
 read is longer than ``MAX_TEXT``, the result is ``unrecognised`` whatever the
 code or kind says: nothing is read in part. An unusable quota resume time becomes ``quota_unknown``; no later rule is tried,
-since every time rule requires quota wording. All human-readable output is
-redacted: addresses, bearer and basic credentials, ``key=value`` and
-``key: value`` secrets, known key prefixes and the user part of a URL. The address pattern also hides ``package@version``.
+since every time rule requires quota wording.
+
+All human-readable output goes through hiding that covers classes and hides too
+much on purpose: any run of non-space characters holding an ``@`` or an encoded
+one is replaced whole (so ``package@version`` goes too), as are bearer and basic
+credentials, ``key=value`` and ``key: value`` secrets with up to 16 backslashes
+before a quote, known key prefixes, the user part of a URL, and any run of 32 or
+more token characters with a part of 16 or more that mixes letters and digits
+(long hashes go too). This is best effort, not a guarantee: a short or heavily
+separated random value, or a quoted address part containing a space, can remain.
+Replacements can lengthen the text, so the
+hiding repeats are bounded at 64000, well above what 4000 characters can grow
+to; a smaller bound would split a run and leave part of it. The shown text must
+not go to logs, other devices or other people without a new
+decision. Hiding never changes the class, which is decided on the unhidden text.
 """
 
 from __future__ import annotations
@@ -32,28 +44,43 @@ from .resume import parse_resume_time
 SUPPORTED_HARNESSES = frozenset({"agy", "claude", "codex", "pi"})
 MAX_TEXT = 4000
 _PREDICATES = ("hook", "kind", "text", "code")
-_LOCAL = r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]"
+_ADDRESS = re.compile(
+    r"(?i)[@\uff20\ufe6b]|%(?:25){0,4}40|\\{1,16}u(?:0040|ff20|fe6b)|&(?:commat|#0{0,4}64|#x0{0,4}40);"
+)
+_RUN = re.compile(r"\S{1,64000}")
+_NET = re.compile(r"[A-Za-z0-9_+/=.-]{32,64000}")
+
+
+def _hide_address(run: re.Match[str]) -> str:
+    return "[email redacted]" if _ADDRESS.search(run[0]) else run[0]
+
+
+def _hide_random(run: re.Match[str]) -> str:
+    for part in re.split(r"[_+/=.-]", run[0]):
+        if len(part) >= 16 and re.search("[A-Za-z]", part) and re.search("[0-9]", part):
+            return "[redacted]"
+    return run[0]
+
+
 _REDACTIONS = (
-    (re.compile(r"(://)[^/\s?#]*@"), r"\1[redacted]@"),
-    (re.compile(r"""(?i)\b((?:Bearer|Basic)\s+)[^\s"']+"""), r"\1[redacted]"),
+    (re.compile(r"(://)[^/\s?#]{0,64000}@"), r"\1[redacted] "),
+    (re.compile(r"""(?i)\b((?:Bearer|Basic)\s{1,64000})[^\s"']{1,64000}"""), r"\1[redacted]"),
     (
         re.compile(
-            r"""(?i)((?:key|token|secret|password)\\?["']?\s{0,4}[=:]\s{0,4}\\?["']?)"""
-            r"""[^\s"']+"""
+            r"""(?i)((?:key|token|secret|password)\\{0,16}["']?\s{0,4}[=:]\s{0,4}\\{0,16}["']?)"""
+            r"""[^\s"']{1,64000}"""
         ),
         r"\1[redacted]",
     ),
     (
         re.compile(
             r"(?<![A-Za-z0-9])(?:sk-|sk_|AIza|gh[pousr]_|github_pat_|xox[abprs]-|AKIA|eyJ)"
-            r"[A-Za-z0-9_.-]{8,}"
+            r"[A-Za-z0-9_.-]{8,64000}"
         ),
         "[redacted]",
     ),
-    (
-        re.compile(rf"(?<!{_LOCAL}){_LOCAL}+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*"),
-        "[email redacted]",
-    ),
+    (_RUN, _hide_address),
+    (_NET, _hide_random),
 )
 
 
