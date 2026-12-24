@@ -6,6 +6,10 @@
 # - The sequence number is not on the wire. The receiver uses the one it expects, so a missing, repeated or swapped
 #   block does not open. The sender cannot choose it either.
 # - The first block that opens fixes the peer's salt for the rest of the move.
+# - Every block of the source after its first one also authenticates the salt that the target drew for this run. The
+#   source learns that salt from the first reply and can send nothing more before it. A recorded move therefore fails
+#   at its second block, also at a target that restarted. The first block cannot be bound like this, so the target must
+#   not act on it. The salt goes into the associated data and not into the key, so the key and nonce rules stay as above.
 # - The user, the operation and both devices are part of the derivation, so another value of any of them gives another key.
 # - Every failure and close() drop the keys, and the cipher is cleared inside its holder too, because a raised error can
 #   still refer to that holder. Python cannot erase the bytes from memory.
@@ -35,6 +39,7 @@ _LABEL = "mobe-device-move/v1"
 _HEADER = struct.Struct(">B32sBB")
 _VERSION = 1
 _TAG_BYTES = 16
+_NOTHING = bytes(32)
 _KIND = re.compile(r"[a-z][a-z0-9-]{0,31}")
 
 
@@ -46,15 +51,21 @@ def _fields(*values: str) -> bytes:
 class _Direction:
     """The key, position and open message of one direction."""
 
-    def __init__(self, secret: bytes, salt: bytes, context: bytes) -> None:
+    def __init__(self, secret: bytes, salt: bytes, context: bytes, confirms: bytes | None = _NOTHING) -> None:
         self.salt = salt
+        self.confirms = confirms
         self._context = context
         self._aead: AESGCM | None = AESGCM(HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=context).derive(secret))
         self._next = 0
         self.open_kind: str | None = None
 
     def fits(self, kind: str) -> bool:
-        return self._next < MAX_MOVE_BLOCKS and self.open_kind in (None, kind)
+        answered = self._next == 0 or self.confirms is not None
+        return answered and self._next < MAX_MOVE_BLOCKS and self.open_kind in (None, kind)
+
+    def _bound(self, header: bytes) -> bytes:
+        confirmed = self.confirms if self._next and self.confirms is not None else _NOTHING
+        return self._context + confirmed + header
 
     def advance(self, kind: str, last: bool) -> None:
         self._next += 1
@@ -66,12 +77,12 @@ class _Direction:
     def encrypt(self, header: bytes, data: bytes) -> bytes:
         if self._aead is None:
             raise MoveChannelBroken
-        return self._aead.encrypt(self._next.to_bytes(12, "big"), data, self._context + header)
+        return self._aead.encrypt(self._next.to_bytes(12, "big"), data, self._bound(header))
 
     def decrypt(self, header: bytes, box: bytes) -> bytes:
         if self._aead is None:
             raise MoveChannelBroken
-        return self._aead.decrypt(self._next.to_bytes(12, "big"), box, self._context + header)
+        return self._aead.decrypt(self._next.to_bytes(12, "big"), box, self._bound(header))
 
 
 class EncryptedMoveChannel:
@@ -85,7 +96,10 @@ class EncryptedMoveChannel:
         self._lock = Lock()
         self._secret: bytes | None = secret
         self._incoming_context = incoming
-        self._sending: _Direction | None = _Direction(secret, secrets.token_bytes(32), outgoing)
+        salt = secrets.token_bytes(32)
+        self._source = source
+        self._sending: _Direction | None = _Direction(secret, salt, outgoing, None if source else _NOTHING)
+        self._expected = _NOTHING if source else salt
         self._receiving: _Direction | None = None
 
     @property
@@ -136,7 +150,7 @@ class EncryptedMoveChannel:
         if direction is None:
             if self._secret is None:
                 return None
-            direction = _Direction(self._secret, salt, self._incoming_context)
+            direction = _Direction(self._secret, salt, self._incoming_context, self._expected)
         elif salt != direction.salt:
             return None
         try:
@@ -158,6 +172,8 @@ class EncryptedMoveChannel:
                     raise self._break(direction)
                 direction.advance(block.kind, block.last)
                 self._receiving, self._secret = direction, None
+                if self._source and self._sending is not None:
+                    self._sending.confirms = direction.salt
                 return block
         with self._lock:
             raise self._break()

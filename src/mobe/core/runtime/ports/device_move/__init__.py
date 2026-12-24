@@ -5,6 +5,11 @@ sequence of blocks. Consecutive blocks of one kind form a message and ``last``
 ends it. A caller that hits ``MoveChannelBroken`` gives up the whole move; a new
 attempt needs a new operation ID. Both ends call ``close`` when the move ends,
 fails or is cancelled.
+
+The source sends one block and then waits for the first reply; content follows
+only after it. That first block can come from a recorded move, and a recording
+fails at the second block at the latest. Until the second block has opened, the
+target writes nothing, stops nothing and does not report the move as received.
 """
 
 from __future__ import annotations
@@ -145,7 +150,7 @@ class DeviceMovePort(Protocol):
     def accept(self, operation_id: str, offer: bytes) -> MoveChannel:
         """Check the source and return the target end, once per operation ID.
 
-        The caller stores the ID and refuses it after a restart.
+        The caller stores the ID, so that one move does not land twice after a restart.
         """
         ...
 

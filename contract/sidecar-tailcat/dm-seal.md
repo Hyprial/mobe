@@ -40,8 +40,8 @@ same user. Both UIDs are therefore equal, while `body` and `receipt` still
 require two different UIDs. `messageId` and `conversationId` both hold the
 operation ID of the move. The payload is exactly 32 bytes and `digest` covers
 it. The daemon takes the target from its own rows of a fresh roster and the
-target does the same for the source. The daemon refuses an operation ID that
-was used before.
+target does the same for the source. One move does not land twice: the daemon
+refuses an operation ID that was used before.
 
 A sidecar that knows this purpose lists `device-move-v1` in
 `hello.capabilities`. The daemon checks that before it writes the command and

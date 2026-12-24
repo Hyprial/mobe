@@ -5,7 +5,8 @@
 # - An unanswered roster is reported as unreachable, not as "not your device".
 # - Error text and causes from below are dropped, because the request holds the content key. The functions that hold the
 #   key return a refusal and their callers raise it, so the raised error does not refer to a frame that holds the key.
-# - One DeviceMoves accepts an operation once. The caller stores the operation to refuse it after a restart.
+# - One DeviceMoves accepts an operation once. The caller stores the operation, so that one move does not land twice
+#   after a restart. A recorded move already fails in the channel.
 """Confirm the user's own devices and hand over the content key of one move."""
 
 from __future__ import annotations
