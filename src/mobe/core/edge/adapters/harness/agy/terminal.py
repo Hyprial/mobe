@@ -41,10 +41,10 @@
 #   workspace is unknown or contradictory is ambiguous, because "none yet" would
 #   let a caller start over and lose it.
 # - One home holds at most one member. With two, a conversation one member opens
-#   later (/new) could be taken for the other's first one. The caller must start
-#   the members of one home one after the other, each until its conversation is
-#   found. Whether sub-agent conversations can be told apart is a step 0 question;
-#   until then more than one candidate stays ambiguous.
+#   later (/new) could be taken for the other's first one. This module cannot see
+#   a second member, so the caller must give each member its own home. Whether
+#   sub-agent conversations can be told apart is a step 0 question; until then
+#   more than one candidate stays ambiguous.
 # - A folder that cannot be read, or that loops, is never taken as "another
 #   folder": the launch is refused, and discovery answers ambiguous.
 # - agy or the user may save mcp_config.json as 0644, so that mode is read too and
