@@ -7,7 +7,6 @@ from __future__ import annotations
 from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 from tests.support.actor_hosts import module_actor_host_registry
 
-import importlib
 import json
 import os
 import subprocess
@@ -58,12 +57,6 @@ def _fake_windows_process_group(monkeypatch: pytest.MonkeyPatch) -> None:
     module = types.ModuleType("mobe.kernel.impl.manysys.process.windows_owned_process")
     module.WindowsOwnedProcessGroup = _FakeWindowsProcessGroup
     monkeypatch.setitem(sys.modules, module.__name__, module)
-    process_module = importlib.import_module("mobe.core.edge.adapters.harness.codex.process")
-    class _WindowsOs:
-        name = "nt"
-        def __getattr__(self, name: str):
-            return getattr(os, name)
-    monkeypatch.setattr(process_module, "os", _WindowsOs())
     monkeypatch.setattr("mobe.kernel.impl.manysys.process.ports.sys.platform", "win32")
 
 
