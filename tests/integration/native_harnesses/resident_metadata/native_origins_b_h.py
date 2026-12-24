@@ -72,6 +72,7 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/harnesses/agent_sdk/readiness.py": ("resident", ("new-module: claude default credential readiness diagnostics",)),
     "daemon/impl/harnesses/agent_sdk/sdk_cache.py": ("resident", ("new-module: choice of the uv cache a Claude Agent start reads the SDK from (#2237)",)),
     "daemon/impl/harnesses/agent_sdk/missing_session.py": ("resident", ("new-module: replace a Claude session that no longer exists (#2542)",)),
+    "daemon/impl/harnesses/agent_sdk/sdk_source/__init__.py": ("resident", ("new-module: choice of the package source a Claude SDK download uses (#2509)",)),
     "daemon/impl/bootstrap/__init__.py": ("binding", ("new explicit namespace/public binding",)),
     "daemon/impl/bootstrap/adapter_registration.py": ("other-original", ("src/mobe/adapter_registration.py",)),
     "daemon/impl/bootstrap/names.py": ("resident", ("new-module: shared agent/adapter name admission (harness-kind collision fix)",)),

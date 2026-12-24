@@ -73,6 +73,7 @@ from .launch_environment import _launch_runtime_context, _validate_runtime_conte
 from .missing_session import RECORD_NAME, claude_answered_missing, replace_session, transcript_is_absent
 from .readiness import observe_readiness, startup_stderr_tail
 from .sdk_cache import choose_sdk_cache, sdk_is_missing, sdk_not_downloaded_text, settled
+from .sdk_source import note_failed_download, other_source
 
 # The turn-client seam predates the shared pump under these names; retain
 # them so existing composition and tests keep one import path.
@@ -405,6 +406,7 @@ class IsolatedAgentSdkClient:
         }
         self._startup_timeout_seconds = startup_timeout_seconds
         self.downloads_sdk = False
+        self.missing_sdk_text: str | None = None
         self._logger = logger
         self.last_ready: dict[str, object] | None = None
         self._process: asyncio.subprocess.Process | None = None
@@ -439,9 +441,16 @@ class IsolatedAgentSdkClient:
 
     def missing_sdk(self) -> str | None:
         """What to tell the user if this start is confirmed to lack the SDK; ask after it was stopped."""
+        if self.missing_sdk_text is not None:
+            return self.missing_sdk_text
         if not self.downloads_sdk or not sdk_is_missing(self.command, self._env):
             return None
-        return sdk_not_downloaded_text(self.command, windows=self._job_owned)
+        note_failed_download(self.command, self._env)
+        other = other_source(self.command, self._env)
+        self.missing_sdk_text = sdk_not_downloaded_text(
+            other or self.command, windows=self._job_owned, switches=other is not None
+        )
+        return self.missing_sdk_text
 
     async def _spawn(
         self, command: tuple[str, ...], **options: Any
@@ -467,6 +476,7 @@ class IsolatedAgentSdkClient:
             logger=self._logger,
         )
         self.downloads_sdk = "--cache-dir" in self.command and "--offline" not in self.command
+        self.missing_sdk_text = None
         try:
             return await self._start_worker()
         except ConnectionError as refusal:
@@ -582,7 +592,13 @@ class IsolatedAgentSdkClient:
                     timeoutSeconds=self._startup_timeout_seconds,
                     stderrTail=startup_stderr_tail(bytes(self._stderr_tail)),
                 )
+            process = self._process
+            if isinstance(error, ConnectionError):
+                await asyncio.wait((self._exit_task,), timeout=1.0)
+            failed = (process.returncode or 0) > 0 and not self._process_group.stop_requested
             await self._close_process()
+            if self.downloads_sdk and failed and isinstance(error, Exception):
+                await asyncio.to_thread(self.missing_sdk)
             resume_ref = self.options.get("resume")
             if resume_ref is not None and isinstance(error, Exception):
                 raise ConnectionError(
@@ -941,6 +957,7 @@ class ClaudeAgentSdkProcess(StreamingTurnProcess):
         return option, session_id
 
     def _build_client(self) -> AgentSdkClient:
+        earlier = self.sdk_client
         self.sdk_client = create_claude_sdk_client(
             self.spec,
             env=self._env,
@@ -955,4 +972,7 @@ class ClaudeAgentSdkProcess(StreamingTurnProcess):
             complete_launch=self._complete_launch,
             runtime_launch_custody=self._runtime_launch_custody,
         )
+        if earlier is not None and earlier.missing_sdk_text is not None:
+            self.sdk_client.downloads_sdk = True
+            self.sdk_client.missing_sdk_text = earlier.missing_sdk_text
         return self.sdk_client
