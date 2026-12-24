@@ -17,6 +17,8 @@
 #   parent is aside nothing writes, so no write creates the directory again.
 #   Fixed cases of each, and a real join, purge and reopen, are in
 #   ``test_traces``.
+# - Results of member requests (``member-op:`` blocks, #2133) are an extra
+#   operation with seeds of its own, so the first 24 seeds stay the same runs.
 """Random operations: every wake hands the channel what the old share would have."""
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from typing import Any
 import pytest
 
 from mobe.core.app.application.messaging.inbox_surface.groups.remote import seats
+from mobe.core.domain.messaging.conversations.groups.membership import RESULT_PREFIX
 from mobe.core.domain.messaging.conversations.record.blocks import block_path, update_blocks
 from mobe.core.domain.messaging.conversations.record.kinds import EDIT_KEY_PREFIX, BlockEdit
 from mobe.core.domain.messaging.interface import EVENT_MEMBER_ADDED, SystemEvent
@@ -44,8 +47,8 @@ EVENT_MEMBER_REMOVED = "member-removed"
 
 
 class World:
-    def __init__(self, share: Share, seed: int) -> None:
-        self.share, self.random = share, Random(seed)
+    def __init__(self, share: Share, seed: int, extra: tuple[str, ...] = ()) -> None:
+        self.share, self.random, self.extra = share, Random(seed), extra
         self.fs, self.log = share.fs, share.log
         share.seat()
         share.fill(share.cid, 1)
@@ -166,6 +169,12 @@ class World:
         if keys:
             key = self.random.choice(keys)
             update_blocks(self.fs, self.share.space_id, cid, lambda values: values.pop(key, None) and None)
+
+    def member_result(self) -> None:
+        cid = self.group()
+        self.serial += 1
+        key, line = f"{RESULT_PREFIX}x-{self.serial:04}", json.dumps({"outcome": "unchanged", "target": str(self.serial)})
+        update_blocks(self.fs, self.share.space_id, cid, lambda values: values.update({key: line}))
 
     def edit(self) -> None:
         cid = self.group()
@@ -308,7 +317,7 @@ class World:
             "text", "rename", "parent", "conflict",
             "message", "message", "message", "seat", "seat", "leave", "join_without_a_seat", "delete_block", "edit",
             "child", "move", "remove", "metadata", "new_generation", "new_instance", "failed_read", "content",
-            "home", "copy", "copy", "route", "route", "answer", "wait", "wait", "new_group",
+            "home", "copy", "copy", "route", "route", "answer", "wait", "wait", "new_group", *self.extra,
         ])
         self.trail.append(name)
         getattr(self, name)()
@@ -322,9 +331,11 @@ class World:
         self.kinds.update(row[3] for row in self.new)
 
 
-@pytest.mark.parametrize("seed", range(24))
-def test_every_wake_sends_what_the_old_share_sent(share: Share, seed: int) -> None:
-    world = World(share, seed)
+@pytest.mark.parametrize(("seed", "extra"), [
+    *((seed, ()) for seed in range(24)), *((seed, ("member_result",) * 4) for seed in range(24, 32)),
+])
+def test_every_wake_sends_what_the_old_share_sent(share: Share, seed: int, extra: tuple[str, ...]) -> None:
+    world = World(share, seed, extra)
     for _ in range(STEPS):
         for _ in range(world.random.randint(0, 2)):
             world.step()

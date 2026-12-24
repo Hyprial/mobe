@@ -457,7 +457,7 @@ class GroupLog:
         entries = ordered(found)
         if not links:
             return GroupRead(entries, pending, overlays, state=fold_ordered(entries),
-                             member_results=tuple(results.items()))
+                             member_results=tuple(sorted(results.items())))
         if root_only or any(entry.system for entry in entries):
             raise RecordUnavailable("invalid-group-association")
         try:

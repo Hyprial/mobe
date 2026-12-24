@@ -27,6 +27,11 @@
 #   the merged entries still hold one: an earlier copy of the same entry
 #   without the seat wins the merge.  The parts stay parsed while any holds a
 #   seat, so such a group is not built again on every change.
+# - The results of manual member changes (``member-op:`` blocks) are kept for
+#   every group, with a seat or not: two homes that hold different results for
+#   one operation make the full read fail, and the index fails the same way.
+#   There are few and they are not projected.  Both reads sort them, because
+#   changed keys do not tell the order of the blocks in the document.
 # - A listing is the authority on which groups exist: ``retire`` forgets the
 #   record and the lock of every other group, under that group's lock, so a
 #   history no space holds any more is not kept for the life of the facade.
@@ -49,6 +54,7 @@ import threading
 from typing import Any
 
 from mobe.core.domain.messaging.conversations.groups.log import GroupLog, GroupRead
+from mobe.core.domain.messaging.conversations.groups.membership import RESULT_PREFIX
 from mobe.core.domain.messaging.conversations.groups.model import GroupEntry, fold_ordered, ordered
 from mobe.core.domain.messaging.conversations.record.blocks import ROOT, SUFFIX, block_path
 from mobe.core.domain.messaging.conversations.record.contracts import RecordUnavailable, record_failure
@@ -81,6 +87,7 @@ class _Part:
     pending: bool = False
     entries: Mapping[str, GroupEntry] | None = None
     overlays: BlockOverlays = EMPTY_OVERLAYS
+    results: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -403,9 +410,14 @@ def _applied(part: _Part, read: BlockRead | None, group_id: str, *, parse: bool)
     gone = read.removed | read.blocks.keys()
     found = {
         key: entry for key, line in read.blocks.items()
-        if (parse or _SEAT in line) and (entry := _entry(group_id, key, line)) is not None
+        if (parse or _SEAT in line or key.startswith(RESULT_PREFIX))
+        and (entry := _entry(group_id, key, line)) is not None
     }
     seats = frozenset(key for key, entry in found.items() if entry.system is not None and entry.system.seat)
+    results = {key: line for key, line in base.results.items() if key not in gone}
+    results.update(
+        (key, line) for key, line in read.blocks.items() if key.startswith(RESULT_PREFIX) and key not in found
+    )
     entries, overlays = None, EMPTY_OVERLAYS
     if parse:
         kept = base.entries or {}
@@ -414,7 +426,7 @@ def _applied(part: _Part, read: BlockRead | None, group_id: str, *, parse: bool)
     return _Part(
         cursor=read.cursor, present=True, seats=(base.seats - gone) | seats,
         linked=_LINK in read.blocks or (base.linked and _LINK not in read.removed),
-        entries=entries, overlays=overlays,
+        entries=entries, overlays=overlays, results=results,
     )
 
 
@@ -447,9 +459,10 @@ def _has_seat(parts: Sequence[_Part]) -> bool:
 def _merged(parts: Sequence[_Part], old: GroupRead | None) -> GroupRead | None:
     """The union of the spaces as ``GroupLog`` reads it, or None without a seat."""
 
+    arrived = [part for part in parts if not part.pending]
+    results = _results(arrived)
     if not _has_seat(parts):
         return None
-    arrived = [part for part in parts if not part.pending]
     entries = ordered(chain.from_iterable((part.entries or {}).values() for part in arrived))
     if not any(entry.system is not None and entry.system.seat for entry in entries):
         return None
@@ -459,8 +472,20 @@ def _merged(parts: Sequence[_Part], old: GroupRead | None) -> GroupRead | None:
     else:
         state = fold_ordered(system)
     return GroupRead(
-        entries, len(arrived) != len(parts), merge_overlays(part.overlays for part in arrived), state=state
+        entries, len(arrived) != len(parts), merge_overlays(part.overlays for part in arrived), state=state,
+        member_results=results,
     )
+
+
+def _results(arrived: Sequence[_Part]) -> tuple[tuple[str, str], ...]:
+    """The member results of all homes; raises like the full read when two differ."""
+
+    found: dict[str, str] = {}
+    for part in arrived:
+        for key, line in part.results.items():
+            if found.setdefault(key.removeprefix(RESULT_PREFIX), line) != line:
+                raise RecordUnavailable("conflicting-member-results")
+    return tuple(sorted(found.items()))
 
 
 __all__ = ["GroupIndex", "GroupRecord", "GroupView", "has_seat"]
