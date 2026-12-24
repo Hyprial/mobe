@@ -56,7 +56,7 @@ from uuid import uuid4
 from mobe.core.runtime.harness import reconcile_snapshot
 from mobe.core.runtime.ports import MemberTerminalKey
 from mobe.identity import AgentAlreadyRunning
-from mobe.kernel import DaemonRequestError, ipc_errors, terminal_agents_supported
+from mobe.kernel import START_TIMEOUT_SECONDS_DEFAULT, DaemonRequestError, ipc_errors, terminal_agents_supported
 
 from . import (
     HcGenerationIncompatibleError, HcTransportError, PrivateCoreSupervisor, load_bundled_hc_lock, terminal_errors,
@@ -72,7 +72,6 @@ _HOST_POLL_SECONDS = 0.5
 _RELAUNCH_RESERVE_SECONDS = 5.0
 _MESSAGE_TRY_SECONDS = 60.0
 _BY_HAND_SECONDS = 30.0
-_START_RESULT_SECONDS = 120.0
 END_IS_FINAL_SECONDS = 30.0
 
 
@@ -440,7 +439,7 @@ def _restore_once_more(app, address, begun):
     if started is None:
         return
     begun.starting = started
-    until = monotonic() + _START_RESULT_SECONDS
+    until = monotonic() + 2 * START_TIMEOUT_SECONDS_DEFAULT
     while (started and app._harnesses.restore_result(settlement_id) is None
            and monotonic() < until and not app.stop_event.wait(_HOST_POLL_SECONDS / 10)):
         continue
