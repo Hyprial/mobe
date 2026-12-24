@@ -5,6 +5,9 @@
 #   the earlier notices looked at a listing without the space.
 # - The notices of a join before its confirmation are taken first, so only the
 #   confirmation can satisfy the assertion.
+# - A join over kept local data holds the metadata it receives in memory and
+#   records no change for it.  The peer is closed before the confirmation, so
+#   the one notice after it can only come from the confirmation itself.
 """A space that appears in the listing, or leaves it, reports all."""
 
 from __future__ import annotations
@@ -18,7 +21,8 @@ import pytest
 from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from mobe.core.app.composition.cells import CellSpaces
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.runtime import OrgFsRuntime
-from tests.daemon.orgfs.coordinator.support import OWNER, Cluster, Node
+from tests.daemon.orgfs.coordinator.support import EMPTY, OWNER, Cluster, Node
+from tests.daemon.orgfs.create_retry.test_kept_join import joined as joined, lose_meta
 from tests.daemon.orgfs.space_reads.support import SpaceLockProbe
 
 from .support import Feed, create, group
@@ -57,6 +61,26 @@ def test_a_confirmed_join_reports_all_after_the_home_is_listed() -> None:
     finally:
         source.close()
         joiner.close()
+
+
+def test_a_join_over_kept_data_reports_nothing_while_hidden_and_all_once_confirmed(joined: Any) -> None:
+    source, joiner, space_id = joined
+    path = lose_meta(joiner, space_id)
+    (path.parent / f".join-kept-{space_id}").write_text("{}")
+    joiner.open()
+    fs = joiner.fs
+    fs.begin_join(space_id, open_kept_store=joiner.runtime._open_kept_join_store)
+    meta, vector = source.fs.sync_host(space_id).read_update("meta", EMPTY)
+    source.close()
+    feed = Feed(fs, probe=SpaceLockProbe(fs, space_id))
+    assert joiner.author not in fs._space(space_id).members
+    fs.sync_host(space_id).apply_remote("meta", meta, vector, source.node_id)
+    assert joiner.author in fs._space(space_id).members
+    assert fs._registry(space_id).kept_join_meta is not None
+    assert feed.take() == [] and fs.spaces() == ()
+    fs.complete_join(space_id)
+    assert feed.take() == [None] and feed.held == [True]
+    assert [info.space_id for info in fs.spaces()] == [space_id]
 
 
 @pytest.fixture
