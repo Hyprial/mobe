@@ -140,7 +140,7 @@ def test_many_previews_do_not_push_out_a_sign_in() -> None:
 @pytest.mark.parametrize("name", ["auth.operation.get", "auth.operation.cancel"])
 def test_a_sign_in_nobody_remembers_is_unknown_and_not_refused(name: str) -> None:
     window = Window(PageSessions(), "a", {})
-    assert window.refused(name, {"operationId": "from-before-the-restart"}) == "PAGE_OPERATION_UNKNOWN"
+    assert window.refused(name, {"operationId": "from-before-the-restart"}) == "SUBMIT_OUTCOME_UNKNOWN"
     assert window.sent == []
 
 

@@ -65,7 +65,7 @@ def run_page_call(
     if foreign is not None and not sessions.owns(session, bound.get("operationId")):
         if name in _SIGN_IN_READS and not sessions.remembered(bound.get("operationId")):
             raise DaemonRequestError(
-                ipc_errors.PAGE_OPERATION_UNKNOWN, "the outcome is unknown; look at who is signed in",
+                ipc_errors.SUBMIT_OUTCOME_UNKNOWN, "the outcome is unknown; look at who is signed in",
             )
         raise DaemonRequestError(foreign, "this window did not start that operation")
     target = method.user_target(bound)
