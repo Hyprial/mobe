@@ -75,6 +75,10 @@ class Mesh:
     def rebuild(self):
         return self.call(self.a.reconfigure_connect, (self.endpoint,))
 
+    def refusing(self) -> bool:
+        dispatcher = self.native._query_dispatcher
+        return dispatcher._held or dispatcher._paused
+
     def synced(self) -> None:
         for owner, other in ((self.a, self.b), (self.b, self.a)):
             key = f"barrier/synced/{uuid4().hex}"
@@ -215,7 +219,7 @@ def test_a_query_for_a_local_key_during_the_drain_is_complete_or_times_out(mesh:
     holding = mesh.call(mesh.b.query, "barrier/hold", b"question", timeout=9.0)
     assert entered.wait(WAIT)
     rebuild = mesh.rebuild()
-    assert _until(lambda: mesh.native._query_dispatcher._paused)
+    assert _until(mesh.refusing)
     asked = mesh.call(mesh.a.get, "barrier/local", timeout=1.0, all_replies=all_replies)
     time.sleep(0.3)
     release.set()
@@ -237,10 +241,10 @@ def test_a_session_that_reopens_between_drain_and_seal_stays_paused(mesh: Mesh, 
     def drain_then_reopen() -> None:
         drain()
         assert reopen_native_once(mesh.native, failed=mesh.native._session)
-        paused.append(mesh.native._query_dispatcher._paused)
+        paused.append(mesh.refusing())
 
     monkeypatch.setattr(mesh.native, "drain_queries", drain_then_reopen)
     mesh.rebuild().result(WAIT)
     assert paused == [True]
-    assert mesh.native._query_dispatcher._paused is False
+    assert not mesh.refusing()
     assert _until(lambda: bool(mesh.b.get("barrier/a", timeout=0.2)))
