@@ -10,6 +10,7 @@ use crate::{
 
 mod close;
 mod data;
+mod queries;
 mod replay;
 
 use close::lock_before;
@@ -120,6 +121,9 @@ struct Inner {
     recovery_attempts: u32,
     recovery_last_error: Option<String>,
     foreground_rebuild: Option<Arc<ForegroundRebuild>>,
+    draining_for_reconfigure: bool,
+    queries_held: bool,
+    unfinished_sessions: Vec<Arc<dyn Session>>,
     reopen_error: Option<TransportError>,
     active_queries: usize,
     declarations: Vec<Declaration>,
@@ -180,6 +184,9 @@ impl SessionOwner {
                     recovery_attempts: 0,
                     recovery_last_error: None,
                     foreground_rebuild: None,
+                    draining_for_reconfigure: false,
+                    queries_held: false,
+                    unfinished_sessions: Vec::new(),
                     reopen_error: None,
                     active_queries: 0,
                     declarations: Vec::new(),
@@ -472,18 +479,19 @@ impl SessionOwner {
 
     pub fn reconfigure(&self, config: TransportConfig) -> TransportResult<()> {
         let (factory, old_config, old_session, generation) = {
-            let mut inner = self.lock_open_session(Instant::now() + DEFAULT_LOCK_WAIT)?;
+            let mut inner = self.lock_drained_for_reconfigure()?;
             inner.begin_foreground_rebuild();
             (
                 Arc::clone(&inner.factory),
                 inner.config.clone(),
-                inner.session.take(),
+                inner.retire_session(),
                 inner.generation,
             )
         };
 
         if let Some(session) = old_session {
             let _ = factory.close(session, Some(Duration::from_secs(5)));
+            self.forget_finished_sessions();
         }
 
         let candidate_error = match factory.open(&config) {
@@ -539,17 +547,21 @@ impl SessionOwner {
             if background && inner.state != SessionState::Degraded {
                 return Ok(());
             }
+            if inner.draining_for_reconfigure {
+                return Err(unavailable());
+            }
             inner.state = SessionState::Rebuilding;
             (
                 Arc::clone(&inner.factory),
                 inner.config.clone(),
-                inner.session.take(),
+                inner.retire_session(),
                 inner.generation,
             )
         };
 
         if let Some(session) = old_session {
             let _ = factory.close(session, Some(Duration::from_secs(5)));
+            self.forget_finished_sessions();
         }
         let session = match factory.open(&config) {
             Ok(session) => session,

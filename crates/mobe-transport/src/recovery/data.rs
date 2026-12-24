@@ -105,6 +105,9 @@ impl SessionOwner {
         spawn: impl FnOnce(Self, Reopen) -> io::Result<()>,
     ) -> TransportResult<()> {
         let mut inner = lock_before(&self.shared.inner, end)?;
+        if inner.draining_for_reconfigure {
+            inner = self.wait_for_reconfigure_drain(inner, end)?;
+        }
         if matches!(inner.state, SessionState::Closing | SessionState::Closed) {
             return Err(TransportError::Closed);
         }
@@ -123,7 +126,7 @@ impl SessionOwner {
         let reopen = Reopen {
             factory: Arc::clone(&inner.factory),
             config: inner.config.clone(),
-            old_session: inner.session.take().ok_or(TransportError::Closed)?,
+            old_session: inner.retire_session().ok_or(TransportError::Closed)?,
             generation,
         };
         let rebuild = inner.begin_foreground_rebuild();
@@ -166,6 +169,7 @@ impl SessionOwner {
             generation,
         } = reopen;
         let _ = factory.close(old_session, Some(REOPEN_CLOSE_BUDGET));
+        self.forget_finished_sessions();
         if validate_rebuild(&lock_poison(&self.shared.inner), generation).is_err() {
             return;
         }

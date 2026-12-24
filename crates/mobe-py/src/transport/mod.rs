@@ -7,7 +7,9 @@ use mobe_transport::{
     TransportError, TransportEvent, TransportSample,
 };
 use pyo3::create_exception;
-use pyo3::exceptions::{PyAttributeError, PyRuntimeError, PyTimeoutError, PyTypeError, PyValueError};
+use pyo3::exceptions::{
+    PyAttributeError, PyRuntimeError, PyTimeoutError, PyTypeError, PyValueError,
+};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyString, PyTuple};
 
@@ -381,6 +383,23 @@ impl Transport {
             .map_err(to_py_err)
     }
 
+    fn validate_endpoints(&self, py: Python<'_>, endpoints: Vec<String>) -> PyResult<()> {
+        let transport = Arc::clone(&self.inner);
+        py.detach(move || transport.validate_endpoints(endpoints))
+            .map_err(to_py_err)
+    }
+
+    fn drain_queries(&self, py: Python<'_>) -> PyResult<()> {
+        let transport = Arc::clone(&self.inner);
+        py.detach(move || transport.drain_queries())
+            .map_err(to_py_err)
+    }
+
+    fn resume_queries(&self, py: Python<'_>) {
+        let transport = Arc::clone(&self.inner);
+        py.detach(move || transport.resume_queries());
+    }
+
     fn reconfigure_connect(&self, py: Python<'_>, endpoints: Vec<String>) -> PyResult<()> {
         let transport = Arc::clone(&self.inner);
         py.detach(move || transport.reconfigure_connect(endpoints))
@@ -553,7 +572,9 @@ fn event_name(event: &TransportEvent) -> &'static str {
 fn to_py_err(error: TransportError) -> PyErr {
     match error {
         TransportError::Closed => TransportClosed::new_err("session closed"),
-        TransportError::Timeout => TransportTimeout::new_err("transport timeout"),
+        TransportError::Timeout | TransportError::RebuildQueryDrainTimeout => {
+            TransportTimeout::new_err(error.to_string())
+        }
         TransportError::Overloaded => TransportOverloaded::new_err("transport overloaded"),
         TransportError::KeyRejected => TransportKeyRejected::new_err("transport key rejected"),
         TransportError::ConfigInvalid(message) => TransportConfigInvalid::new_err(message),

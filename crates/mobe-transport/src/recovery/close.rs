@@ -1,9 +1,15 @@
+// Reconfigure reserves the current session while draining it. The owner lock
+// remains available to data operations and to close, which cancels the drain.
+use std::mem;
 use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::SessionOwner;
+use super::data::DEFAULT_LOCK_WAIT;
+use super::{ensure_accepting, lock_poison, Inner, SessionOwner};
 use crate::{SessionState, TransportError, TransportEvent, TransportResult};
+
+pub(super) const REBUILD_QUERY_DRAIN_BUDGET: Duration = Duration::from_secs(5);
 
 impl SessionOwner {
     pub fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
@@ -15,6 +21,8 @@ impl SessionOwner {
                 return Ok(());
             }
             inner.state = SessionState::Closing;
+            inner.stop_query_admission();
+            self.shared.query_changed.notify_all();
             inner.finish_foreground_rebuild(Err(TransportError::Closed));
         }
         self.shared.recovery.cancel_and_join(end)?;
@@ -34,11 +42,56 @@ impl SessionOwner {
             session.close(Some(remaining(end)?))?;
         }
         remaining(end)?;
+        let _unfinished;
         let mut inner = lock_before(&self.shared.inner, end)?;
+        _unfinished = mem::take(&mut inner.unfinished_sessions);
         inner.session = None;
         inner.state = SessionState::Closed;
         inner.events.push(TransportEvent::SessionClosed);
         Ok(())
+    }
+
+    pub(super) fn wait_for_reconfigure_drain<'a>(
+        &self,
+        inner: MutexGuard<'a, Inner>,
+        deadline: Instant,
+    ) -> TransportResult<MutexGuard<'a, Inner>> {
+        let (inner, _) = self
+            .shared
+            .query_changed
+            .wait_timeout_while(inner, remaining(deadline)?, |inner| {
+                inner.draining_for_reconfigure && inner.state == SessionState::Open
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        remaining(deadline)?;
+        Ok(inner)
+    }
+
+    pub(super) fn lock_drained_for_reconfigure(&self) -> TransportResult<MutexGuard<'_, Inner>> {
+        let end = Instant::now() + DEFAULT_LOCK_WAIT;
+        let mut inner = self.lock_open_session(end)?;
+        while inner.draining_for_reconfigure {
+            drop(self.wait_for_reconfigure_drain(inner, end)?);
+            inner = self.lock_open_session(end)?;
+        }
+        let session = inner.session.clone().ok_or(TransportError::Closed)?;
+        if session.is_closed() {
+            return Ok(inner);
+        }
+        inner.draining_for_reconfigure = true;
+        session.pause_query_admission();
+        drop(inner);
+
+        let drained = session.wait_for_rebuild_queries(Instant::now() + REBUILD_QUERY_DRAIN_BUDGET);
+        let mut inner = lock_poison(&self.shared.inner);
+        inner.draining_for_reconfigure = false;
+        self.shared.query_changed.notify_all();
+        ensure_accepting(&inner)?;
+        if let Err(error) = drained {
+            inner.resume_query_admission();
+            return Err(error);
+        }
+        Ok(inner)
     }
 }
 

@@ -104,6 +104,7 @@ pub enum TransportEvent {
 pub enum TransportError {
     Closed,
     Timeout,
+    RebuildQueryDrainTimeout,
     Overloaded,
     KeyRejected,
     ConfigInvalid(String),
@@ -115,6 +116,9 @@ impl fmt::Display for TransportError {
         match self {
             Self::Closed => formatter.write_str("session closed"),
             Self::Timeout => formatter.write_str("transport timeout"),
+            Self::RebuildQueryDrainTimeout => {
+                formatter.write_str("native query effects did not drain before rebuild")
+            }
             Self::Overloaded => formatter.write_str("transport overloaded"),
             Self::KeyRejected => formatter.write_str("transport key rejected"),
             Self::ConfigInvalid(message) => {
@@ -325,6 +329,26 @@ impl Transport {
         self.ensure_open()?;
         self.owner
             .observe_liveliness_native(key_expr, sink, history, generation)
+    }
+
+    /// Check that this transport could open with `endpoints`; change nothing.
+    pub fn validate_endpoints(&self, endpoints: Vec<String>) -> TransportResult<()> {
+        let candidate = TransportConfig {
+            connect: endpoints,
+            ..self.config()
+        };
+        candidate.validate()
+    }
+
+    /// Refuse new queries and wait up to 5 seconds until the accepted ones are
+    /// finished. The refusal lasts until [`Self::resume_queries`], also across a
+    /// new session.
+    pub fn drain_queries(&self) -> TransportResult<()> {
+        self.owner.drain_queries()
+    }
+
+    pub fn resume_queries(&self) {
+        self.owner.resume_queries();
     }
 
     pub fn reconfigure_connect(&self, endpoints: Vec<String>) -> TransportResult<()> {

@@ -16,6 +16,9 @@ impl Inner {
         if !self.endpoint_peers.is_empty() {
             session.set_endpoint_peers(self.endpoint_peers.clone());
         }
+        if self.queries_held {
+            session.pause_query_admission();
+        }
         for declaration in &mut self.declarations {
             if let Some(mut registration) = declaration.registration.take() {
                 registration.disarm();

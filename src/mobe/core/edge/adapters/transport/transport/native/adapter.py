@@ -199,6 +199,15 @@ class RustTransport:
     def on_rebuild(self, hook):
         return _Registration(self._call(self._native.on_rebuild_complete, hook))
 
+    def validate_endpoints(self, endpoints):
+        return self._call(self._native.validate_endpoints, list(endpoints))
+
+    def drain_queries(self):
+        return self._call(self._native.drain_queries)
+
+    def resume_queries(self):
+        return self._call(self._native.resume_queries)
+
     def reconfigure_connect(self, endpoints):
         result = self._call(self._native.reconfigure_connect, list(endpoints))
         self._config = replace(self._config, connect=tuple(endpoints))
