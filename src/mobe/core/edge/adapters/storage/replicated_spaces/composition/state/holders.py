@@ -1,11 +1,17 @@
-# Decision record (#1833, O2a, lead ruling 2026-12-22):
+# Decision record (#1833, O2a, lead ruling 2026-12-22; #2588):
 # - A holder that answers ``busy`` is there and holds the space, so a join asks
 #   it again after a short wait.  Several devices that join one new space at
 #   the same moment, with one holder, are a normal case (PAC tasks).
-# - Only busy holders are asked again, and only while no holder refused for
-#   good.  The waits are random between zero and a limit that doubles, so that
-#   devices which were refused together do not come back together.
-# - Asking ends ``JOIN_ROUND_TIMEOUT_SECONDS`` after the first busy answer,
+# - A device that answers ``unavailable`` cannot serve the space yet: an owner
+#   opens the sync of a new space after create has returned.  The join reports
+#   ``unavailable`` with reason ``holder-not-ready`` and asks it again like a
+#   busy one.  The answer does not say that the device is the owner or has the
+#   space: a device that is itself joining answers the same.
+# - Only busy and not-ready holders are asked again, and only while no holder
+#   refused for good.  The waits are random between zero and a limit that
+#   doubles, so that devices which were refused together do not come back
+#   together.
+# - Asking ends ``JOIN_ROUND_TIMEOUT_SECONDS`` after the first such answer,
 #   for every holder after it, in the first round as well, so a slow holder
 #   asked before does not use up the time.  No holder is asked once no caller
 #   (the first or one that joined it) waits any more, or once the runtime
@@ -27,17 +33,19 @@
 #   no answer of the holder.  When a caller with a later deadline waits by
 #   then, the same holder is asked again before the next one; when nobody
 #   waits, the join gives up as above.  Each repeat needs a strictly later
-#   deadline, so it ends; the limit that starts with the first busy answer is
-#   never reset.
+#   deadline, so it ends; the limit that starts with the first busy or
+#   not-ready answer is never reset.
 # - Lead ruling r4 item 2: each decision reads the callers' deadline once and
 #   the clock once; an empty or passed deadline always records the flag, and
 #   the end of the round limit is a separate case.
-# - A device that does not hold the space, or cannot serve it now, answers
-#   since O2a; it was silent before.  For a join both still mean "no holder",
-#   which the org join repeats until its own limit.
+# - A device that does not hold the space answers since O2a; it was silent
+#   before.  For a join both mean "no holder": it is not asked again here, and
+#   the org join repeats it until its own limit, as it does a not-ready holder.
+# - Of a busy and a not-ready holder the join reports the busy one, whichever
+#   answered first: only a device that has the space answers busy.
 # - An unreadable device roster (#1940) says nothing about the holder, so it is
-#   the error a caller sees first but no refusal for good: busy holders are
-#   still asked again, and the org join repeats until its own limit.
+#   the error a caller sees first but no refusal for good: busy and not-ready
+#   holders are still asked again, and the org join repeats until its own limit.
 # - #2144: a question that this node's own session replacement cut says
 #   nothing about the holder.  The join goes on with the next one, and
 #   ``sync-interrupted`` ranks like an offline holder: above "no holder", never
@@ -61,9 +69,12 @@ BUSY_WAIT_LIMIT_SECONDS = 1.0
 CANDIDATE_QUERY_SECONDS = 1.0
 SYNC_INTERRUPTED = "sync-interrupted"
 
-_NO_HOLDER = frozenset({"no-holder-online", "unknown-space", "unavailable"})
-_BUSY_RANK = 2
-_ROSTER_RANK = 5
+NOT_READY_REASON = "holder-not-ready"
+_NOT_READY_MESSAGE = "a device answered but cannot serve the space yet; try again shortly"
+_NO_HOLDER = frozenset({"no-holder-online", "unknown-space"})
+_NOT_READY_RANK = 2
+_BUSY_RANK = 3
+_ROSTER_RANK = 6
 
 
 class JoinNotAwaited(OrgFsError):
@@ -82,11 +93,13 @@ def join_error_rank(error: OrgFsError) -> int:
         return 0
     if reason in ("supplier-not-online", SYNC_INTERRUPTED):
         return 1
+    if reason == NOT_READY_REASON:
+        return _NOT_READY_RANK
     if reason == "busy":
-        return 2
+        return _BUSY_RANK
     if error.code == "not-a-member":
-        return _ROSTER_RANK if reason == "roster-unavailable" else 4
-    return 3
+        return _ROSTER_RANK if reason == "roster-unavailable" else 5
+    return 4
 
 
 def join_interrupted(space_id: str, message: str, **details: str) -> OrgFsError:
@@ -115,6 +128,16 @@ def join_error_code(code: str) -> str:
     if code == "busy":
         return "unavailable"
     return "no-holder-online" if code in _NO_HOLDER else code
+
+
+def join_error_details(code: str, details: object, *, space_id: str, holder: str, message: str) -> dict[str, object]:
+    """The details of that error; ``unavailable`` from a holder means it is not ready."""
+
+    values: dict[str, object] = {str(key): value for key, value in dict(details or {}).items()}
+    values.update(spaceId=space_id, supplier=holder, message=message)
+    if code == "unavailable":
+        values.update(reason=NOT_READY_REASON, message=_NOT_READY_MESSAGE)
+    return values
 
 
 def transport_holder_candidates(
@@ -151,7 +174,7 @@ def transport_holder_candidates(
 
 
 class HolderRounds:
-    """Iterate over ``(holder, deadline)``; a holder noted as busy comes again.
+    """Iterate over ``(holder, deadline)``; a busy or not-ready holder comes again.
 
     ``pause`` waits and answers whether to stop; ``callers`` answers until when
     a caller waits, or None when none waits any more.
@@ -167,7 +190,7 @@ class HolderRounds:
         self._pause = pause
         self._callers = callers
         self._deadline: float | None = None
-        self._busy: list[str] = []
+        self._again: list[str] = []
         self._final = False
         self.unwaited = False
         self._asked: tuple[float, bool] | None = None
@@ -180,9 +203,9 @@ class HolderRounds:
         rank = join_error_rank(error)
         if self._asked is not None:
             until, from_callers = self._asked
-            self._cut = from_callers and rank < _BUSY_RANK and time.monotonic() >= until
-        if rank == _BUSY_RANK:
-            self._busy.append(holder)
+            self._cut = from_callers and rank < _NOT_READY_RANK and time.monotonic() >= until
+        if _NOT_READY_RANK <= rank <= _BUSY_RANK:
+            self._again.append(holder)
             if self._deadline is None:
                 self._deadline = time.monotonic() + JOIN_ROUND_TIMEOUT_SECONDS
         self._final = self._final or _BUSY_RANK < rank < _ROSTER_RANK
@@ -232,13 +255,13 @@ class HolderRounds:
             if self._stopped:
                 return
         limit = BUSY_WAIT_SECONDS
-        while self._busy and self._deadline is not None and not self._final:
+        while self._again and self._deadline is not None and not self._final:
             wait = random.uniform(0.0, limit)
             limit = min(2 * limit, BUSY_WAIT_LIMIT_SECONDS)
             if time.monotonic() + wait >= self._deadline or self._pause(wait):
                 self._left()
                 return
-            again, self._busy = self._busy, []
+            again, self._again = self._again, []
             for holder in again:
                 if self._final:
                     return
@@ -254,8 +277,10 @@ __all__ = [
     "HolderRounds",
     "JoinNotAwaited",
     "JOIN_ROUND_TIMEOUT_SECONDS",
+    "NOT_READY_REASON",
     "SYNC_INTERRUPTED",
     "join_error_code",
+    "join_error_details",
     "join_error_rank",
     "join_interrupted",
     "supplier_refused",

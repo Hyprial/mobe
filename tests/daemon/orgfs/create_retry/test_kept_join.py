@@ -42,6 +42,7 @@ def joined(tmp_path):
         sid = a.fs.create_space("team").space_id
         a.fs.invite(sid, "user:b", "rw")
         a.fs.write_text(sid, "from-a.md", "A")
+        assert a.runtime._mesh(sid) is not None  # noqa: SLF001 - the owner serves the space before the join
         b.fs.join(sid)
         b.fs.write_text(sid, "local.md", "B")
         eventually(lambda: assert_paths(a, sid, ["from-a.md", "local.md"]))

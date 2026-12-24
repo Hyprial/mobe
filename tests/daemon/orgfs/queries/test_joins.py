@@ -1,4 +1,4 @@
-"""A join while its holder is busy, and what other devices answer meanwhile (#1833, O2a)."""
+"""A join while its holder is busy or not ready, and what other devices answer (#1833, O2a; #2588)."""
 
 from __future__ import annotations
 
@@ -245,7 +245,7 @@ def test_a_refusal_for_good_ends_the_join_although_another_holder_is_busy(joinin
         assert len(node.asked) == 2
 
 
-@pytest.mark.parametrize("other", [silent, refuse("no-holder-online"), refuse("unavailable")])
+@pytest.mark.parametrize("other", [silent, refuse("no-holder-online")])
 def test_only_the_busy_holder_is_asked_again(joining: Any, short: float, other: Any) -> None:
     node = joining({"node-b": other, "node-c": refuse("busy")})
     error = node.refused()
@@ -254,13 +254,52 @@ def test_only_the_busy_holder_is_asked_again(joining: Any, short: float, other: 
     assert names.count("node-b") == 1 and names.count("node-c") > 1
 
 
-@pytest.mark.parametrize("code", ["no-holder-online", "unavailable"])
-def test_a_device_that_cannot_serve_the_space_counts_as_no_holder(joining: Any, code: str) -> None:
+@pytest.mark.parametrize("answer", [refuse("no-holder-online"), silent])
+def test_a_device_that_does_not_hold_the_space_counts_as_no_holder(joining: Any, answer: Any) -> None:
     """The org join repeats ``no-holder-online``; such a device was silent before."""
 
-    node = joining({"node-b": refuse(code)})
+    node = joining({"node-b": answer})
     assert node.refused().code == "no-holder-online"
     assert len(node.asked) == 1
+
+
+def test_a_holder_that_stays_not_ready_ends_in_an_error_within_the_limit(joining: Any, short: float) -> None:
+    node = joining({"node-b": refuse("unavailable")})
+    started = time.monotonic()
+    error = node.refused()
+    elapsed = time.monotonic() - started
+    assert (error.code, error.details["reason"], error.details["supplier"]) == ("unavailable", "holder-not-ready", "node-b")
+    assert str(error).endswith("cannot serve the space yet; try again shortly")
+    assert len(node.asked) > 1
+    assert node.asked[-1][1] - started <= short
+    assert elapsed < short + SLACK_SECONDS
+
+
+@pytest.mark.parametrize("order", [("busy", "unavailable"), ("unavailable", "busy")])
+def test_a_busy_and_a_not_ready_holder_share_one_limit_and_busy_is_reported(
+    joining: Any, short: float, order: tuple[str, str],
+) -> None:
+    node = joining({"node-b": refuse(order[0]), "node-c": refuse(order[1])})
+    started = time.monotonic()
+    error = node.refused()
+    assert (error.code, error.details["reason"]) == ("unavailable", "busy")
+    names = [holder for holder, _at in node.asked]
+    assert names.count("node-b") > 1 and names.count("node-c") > 1
+    assert node.asked[-1][1] - started <= short
+
+
+@pytest.mark.parametrize("code", ["not-a-member", "invalid-argument"])
+def test_a_refusal_for_good_ends_the_join_although_another_holder_is_not_ready(joining: Any, code: str) -> None:
+    for order in (("unavailable", code), (code, "unavailable")):
+        node = joining({"node-b": refuse(order[0]), "node-c": refuse(order[1])})
+        assert node.refused().code == code
+        assert len(node.asked) == 2
+
+
+def test_org_join_passes_on_that_the_holder_was_not_ready(joining: Any, short: float) -> None:
+    error = joining({"node-b": refuse("unavailable")}).refused()
+    sent = _translate(error, declared_errors=ORG_JOIN_SPEC.errors)
+    assert (sent.code, sent.data["reason"]) == ("unavailable", "holder-not-ready")
 
 
 def test_closing_ends_the_wait_of_a_join(joining: Any, monkeypatch: pytest.MonkeyPatch) -> None:

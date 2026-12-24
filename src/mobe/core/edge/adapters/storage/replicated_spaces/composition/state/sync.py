@@ -170,6 +170,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.holders
     HolderRounds,
     JoinNotAwaited,
     join_error_code,
+    join_error_details,
     join_error_rank,
     join_interrupted,
     supplier_refused,
@@ -969,8 +970,7 @@ class StateLifecycle:
     ) -> OrgFsError:
         if not self._supplier_online(holder):
             return self._supplier_offline_error(space_id, holder, message)
-        values = {str(key): value for key, value in dict(details or {}).items()}
-        return OrgFsError(join_error_code(code), {**values, "spaceId": space_id, "supplier": holder, "message": message})
+        return OrgFsError(join_error_code(code), join_error_details(code, details, space_id=space_id, holder=holder, message=message))
 
     @staticmethod
     def _supplier_offline_error(space_id: str, holder: str, message: str) -> OrgFsError:
