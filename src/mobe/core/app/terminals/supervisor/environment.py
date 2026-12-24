@@ -106,7 +106,7 @@ def write_private_hc_config(home: Path) -> Path:
     path = config_dir / "config.toml"
     write_private_file_atomic(
         path,
-        b"notes = false\n[notifications]\nenabled = false\n",
+        b"notes = false\ndraft_wait = 3153600000.0\n[notifications]\nenabled = false\n",
     )
     return path
 

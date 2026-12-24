@@ -1,4 +1,21 @@
-"""JSON-RPC client for a private local hc core."""
+"""JSON-RPC client for a private local hc core.
+
+A caller of ``terminal_send`` or ``terminal_keys`` may read "not sent" only when
+that is certain; every other failure is ``HcDeliveryUnknownError``. An error
+answer is a refusal only when its kind is one that hc 0.1.22 raises on this path
+and only before it types: ``_REFUSAL_KINDS``. Every other kind means "unknown",
+also one from a newer hc, a missing one, and one that is not text. The kind is
+read from the answer itself, because ``HcRpcError.kind`` fills a gap from the
+numeric code. Check the list again when the pinned hc version changes.
+
+Kinds left out on purpose:
+
+- ``unavailable``: also raised after typing, when saving the registry times out
+  or a call relayed to another machine is lost.
+- ``internal``: also raised after typing, when the result cannot become JSON.
+- ``cancelled``: a relayed send can end with it after the other machine typed.
+- ``config``: hc lists it for a send, but nothing on this path raises it.
+"""
 
 from __future__ import annotations
 
@@ -14,19 +31,33 @@ from mobe.kernel import connect_local_ipc
 
 from .protocol import (
     CoreStatus,
+    HcDeliveryUnknownError,
     HcRpcError,
     HcTransportError,
     HelloResult,
     SubscribeSnapshot,
     TerminalRecord,
+    TerminalSendResult,
     parse_core_status,
     parse_hello,
     parse_snapshot,
     parse_terminal,
     parse_terminal_list,
+    parse_terminal_send,
 )
 
 _NAME_PATTERN = re.compile(r"^[a-z0-9._-]{1,32}$")
+_DEFAULT_TIMEOUT = object()
+_REFUSAL_KINDS = frozenset(
+    {
+        "blocked",
+        "finished",
+        "invalid_params",
+        "machine_unknown",
+        "not_found",
+        "status_mismatch",
+    }
+)
 
 
 class HcClient:
@@ -37,6 +68,33 @@ class HcClient:
         self.timeout = timeout
         self._request_ids = itertools.count(1)
         self._request_lock = threading.Lock()
+        self._stream_lock = threading.Lock()
+        self._active_streams: set[Any] = set()
+        self._closed = False
+
+    def close(self) -> None:
+        """End this whole client: cancel active requests and refuse new ones.
+
+        This is the only way to end a waiting ``terminal_send``, and it ends every
+        other request on the same client for good. A send that may be cancelled
+        needs its own ``HcClient``, never one that is shared.
+
+        It does not interrupt a connect in progress or the subscription handshake,
+        which have a time limit, nor an open subscription, which has its own
+        ``close``.
+        """
+        with self._stream_lock:
+            self._closed = True
+            streams = tuple(self._active_streams)
+        for stream in streams:
+            try:
+                stream.shutdown(2)
+            except (OSError, ValueError):
+                pass
+            try:
+                stream.close()
+            except (OSError, ValueError):
+                pass
 
     def hello(self) -> HelloResult:
         value = self._request("hello", {"generation": 1, "framed": False})
@@ -118,11 +176,39 @@ class HcClient:
     def terminal_read(self, terminal: str, **params: Any) -> Mapping[str, Any]:
         return self._request("terminal.read", {"terminal": terminal, **params})
 
-    def terminal_send(self, terminal: str, text: str) -> Mapping[str, Any]:
-        return self._request("terminal.send", {"terminal": terminal, "text": text})
+    def terminal_send(self, terminal: str, text: str) -> TerminalSendResult:
+        """Type text and Enter; wait without a time limit while hc holds it back.
 
-    def terminal_keys(self, terminal: str, keys: str) -> Mapping[str, Any]:
-        return self._request("terminal.keys", {"terminal": terminal, "keys": keys})
+        ``HcDeliveryUnknownError`` means the text may have been typed: check the
+        terminal before sending again. An hc error of a kind that is not a known
+        refusal is reported this way too. ``HcRpcError`` and the plain
+        ``HcTransportError`` mean it was not typed. Text that cannot be encoded
+        raises ``ValueError`` before anything is sent. To be able to cancel the
+        wait, use an ``HcClient`` of its own and call ``close`` on it.
+        """
+        value = self._request(
+            "terminal.send",
+            {"terminal": terminal, "text": text},
+            timeout=None,
+            delivery_unknown=True,
+        )
+        return parse_terminal_send(value)
+
+    def terminal_keys(
+        self, terminal: str, keys: Sequence[str]
+    ) -> Mapping[str, Any]:
+        """Press named keys, within the client's time limit.
+
+        The errors mean the same as for ``terminal_send``. hc does not drop the
+        keys when the caller stops waiting, so passing the limit is "unknown".
+        """
+        if isinstance(keys, str) or any(not isinstance(item, str) for item in keys):
+            raise ValueError("keys must be a sequence of strings")
+        return self._request(
+            "terminal.keys",
+            {"terminal": terminal, "keys": list(keys)},
+            delivery_unknown=True,
+        )
 
     def subscribe(
         self,
@@ -142,37 +228,76 @@ class HcClient:
     ) -> Any:
         return self.subscribe(labels=labels, read_timeout=read_timeout)
 
-    def _request(self, method: str, params: Mapping[str, Any]) -> Any:
+    def _request(
+        self,
+        method: str,
+        params: Mapping[str, Any],
+        *,
+        timeout: Any = _DEFAULT_TIMEOUT,
+        delivery_unknown: bool = False,
+    ) -> Any:
         with self._request_lock:
             request_id = next(self._request_ids)
-        with self._connect() as stream:
-            self._send(stream, request_id, method, params)
-            response = _decode_line(_read_line(stream, self.timeout))
-        if response.get("id") != request_id:
-            raise HcTransportError("hc returned a response for another request")
-        if "error" in response:
-            raise HcRpcError.from_response(response)
-        if "result" not in response:
-            raise HcTransportError("hc response has neither result nor error")
-        result = response["result"]
-        if not isinstance(result, Mapping):
-            raise HcTransportError("hc response result is not an object")
-        return result
+        frame = _encode_frame(request_id, method, params)
+        read_timeout = self.timeout if timeout is _DEFAULT_TIMEOUT else timeout
+        stream = self._connect()
+        send_started = False
+        try:
+            self._register_stream(stream)
+            try:
+                send_started = True
+                self._send(stream, frame)
+                response = _decode_line(_read_line(stream, read_timeout))
+            finally:
+                with self._stream_lock:
+                    self._active_streams.discard(stream)
+            if response.get("id") != request_id:
+                raise HcTransportError("hc returned a response for another request")
+            if "error" in response:
+                raise _response_error(response)
+            if "result" not in response:
+                raise HcTransportError("hc response has neither result nor error")
+            result = response["result"]
+            if not isinstance(result, Mapping):
+                raise HcTransportError("hc response result is not an object")
+            return result
+        except HcTransportError as error:
+            if (
+                delivery_unknown
+                and send_started
+                and not _is_refusal(error)
+            ):
+                raise HcDeliveryUnknownError(
+                    f"hc terminal delivery is unknown: {error}"
+                ) from error
+            raise
+        finally:
+            stream.close()
+
+    def _register_stream(self, stream: Any) -> None:
+        with self._stream_lock:
+            if self._closed:
+                raise HcTransportError("hc client is closed")
+            self._active_streams.add(stream)
 
     def _open_subscription(
         self, params: Mapping[str, Any]
     ) -> tuple[Any, SubscribeSnapshot, bytearray]:
+        with self._stream_lock:
+            if self._closed:
+                raise HcTransportError("hc client is closed")
         with self._request_lock:
             request_id = next(self._request_ids)
+        frame = _encode_frame(request_id, "events.subscribe", params)
         stream = self._connect()
         pending = bytearray()
         try:
-            self._send(stream, request_id, "events.subscribe", params)
+            self._send(stream, frame)
             response = _decode_line(_read_line(stream, self.timeout, pending))
             if response.get("id") != request_id:
                 raise HcTransportError("hc returned a response for another request")
             if "error" in response:
-                raise HcRpcError.from_response(response)
+                raise _response_error(response)
             result = response.get("result")
             if not isinstance(result, Mapping):
                 raise HcTransportError("hc subscription snapshot is not an object")
@@ -190,15 +315,9 @@ class HcClient:
             raise HcTransportError(str(error)) from error
 
     @staticmethod
-    def _send(stream: Any, request_id: int, method: str, params: Mapping[str, Any]) -> None:
-        frame = {
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "method": method,
-            "params": dict(params),
-        }
+    def _send(stream: Any, frame: bytes) -> None:
         try:
-            stream.sendall(json.dumps(frame, separators=(",", ":"), ensure_ascii=False).encode() + b"\n")
+            stream.sendall(frame)
         except OSError as error:
             raise HcTransportError(str(error)) from error
 
@@ -215,10 +334,40 @@ def probe_socket_alive(socket_path: Path, timeout: float = 1.0) -> bool:
     return True
 
 
+def _encode_frame(request_id: int, method: str, params: Mapping[str, Any]) -> bytes:
+    frame = {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "method": method,
+        "params": dict(params),
+    }
+    text = json.dumps(frame, separators=(",", ":"), ensure_ascii=False)
+    try:
+        return text.encode() + b"\n"
+    except UnicodeEncodeError as error:
+        raise ValueError("hc request text cannot be encoded as UTF-8") from error
+
+
+def _response_error(response: Mapping[str, Any]) -> HcTransportError:
+    if not isinstance(response["error"], Mapping):
+        return HcTransportError("hc returned an error that is not an object")
+    return HcRpcError.from_response(response)
+
+
+def _is_refusal(error: HcTransportError) -> bool:
+    if not isinstance(error, HcRpcError):
+        return False
+    kind = error.data.get("kind")
+    return isinstance(kind, str) and kind in _REFUSAL_KINDS
+
+
 def _read_line(
-    stream: Any, timeout: float, buffer: bytearray | None = None
+    stream: Any, timeout: float | None, buffer: bytearray | None = None
 ) -> bytes:
-    stream.settimeout(timeout)
+    try:
+        stream.settimeout(timeout)
+    except OSError as error:
+        raise HcTransportError(str(error)) from error
     pending = buffer if buffer is not None else bytearray()
     while True:
         newline = pending.find(b"\n")
@@ -238,7 +387,7 @@ def _read_line(
 def _decode_line(line: bytes) -> Mapping[str, Any]:
     try:
         value = json.loads(line)
-    except json.JSONDecodeError as error:
+    except (ValueError, RecursionError) as error:
         raise HcTransportError("hc returned invalid JSON") from error
     if not isinstance(value, Mapping):
         raise HcTransportError("hc returned a non-object JSON frame")
