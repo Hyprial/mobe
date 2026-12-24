@@ -14,7 +14,7 @@ import pytest
 
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.runtime import OrgFsRuntime
-from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import UNFINISHED_JOIN_GUIDE
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import UNFINISHED_JOIN_GUIDE, join_has_local_writes
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.registry import DocRegistry
 from mobe.core.edge.adapters.storage.replicated_spaces.state import Batch, FileStateStore, has_document_payload
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import document_authors, row_author
@@ -404,6 +404,45 @@ def test_killed_join_of_a_marked_replica_can_be_repeated(tmp_path, joined, point
     assert b.fs.read_text(sid, "never-synced.md")[0] == "only copy"
     assert not (path / "join.pending").exists()
     assert not (path.parent / f".join-kept-{sid}").exists()
+
+
+@pytest.mark.parametrize("point", ["before-fill", "before-confirmation"])
+def test_killed_rejoin_of_a_listed_space_without_own_writes_can_be_repeated(tmp_path, point):
+    """A former member's space is still on the list of local spaces: its copy stays, hidden, until a join is complete."""
+    peers = Peers(tmp_path)
+    try:
+        a, b = peers.add("node-a", "user:a"), peers.add("node-b", "user:b")
+        sid = a.fs.create_space("team").space_id
+        a.fs.invite(sid, b.author, "rw")
+        a.fs.write_text(sid, "from-a.md", "A")
+        a.fs.write_text(sid, "remote.md", "remote only")
+        assert a.runtime._mesh(sid) is not None  # noqa: SLF001 - the owner serves the space before the join
+        b.fs.join(sid)
+        assert eventually(lambda: b.fs.read_text(sid, "remote.md")[0]) == "remote only"
+        a.close()
+        b.close()
+        path = space_path(b.state_dir, sid)
+        (path / "join.pending").write_text("{}")
+        seed_inventory(b.state_dir, sid, replace=True)
+        assert not join_has_local_writes(path, b.author)
+        exit_at_join_point(tmp_path, sid, point)
+        assert (path / "join.pending").is_file()
+        before = snapshot(path)
+        b.open()
+        assert snapshot(path) == before
+        assert sid not in {info.space_id for info in b.fs.spaces()}
+        for read in (lambda: b.fs.space_meta(sid), lambda: b.fs.read_text(sid, "remote.md")):
+            with pytest.raises(OrgFsError) as refused:
+                read()
+            assert (refused.value.code, refused.value.details["reason"]) == ("content-pending", "kept-join-incomplete")
+        a.open()
+        b.fs.join(sid)
+        assert eventually(lambda: b.fs.read_text(sid, "remote.md")[0]) == "remote only"
+        assert not (path / "join.pending").exists()
+        b.reopen()
+        assert b.fs.read_text(sid, "remote.md")[0] == "remote only"
+    finally:
+        peers.close()
 
 
 def test_failed_marker_write_leaves_a_marked_replica_for_the_next_join(joined, monkeypatch):
