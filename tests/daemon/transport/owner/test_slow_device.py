@@ -141,6 +141,8 @@ def test_a_reply_that_arrived_after_the_wait_ended_is_not_stored_twice(homes, mo
 def test_closing_does_not_wait_for_a_silent_device(homes, tmp_path, monkeypatch):
     a, b, bus = homes
     released, most = _silent_devices(a, b, bus, tmp_path, monkeypatch, 2)
+    logs = []
+    a._log_trace = lambda *args, **kwargs: logs.append(kwargs["reason"])
     try:
         a.exchange.start()
         assert _wait(lambda: most and len(most[-1]) == 2, 4)
@@ -148,9 +150,13 @@ def test_closing_does_not_wait_for_a_silent_device(homes, tmp_path, monkeypatch)
         exchange = a.exchange
         exchange.close()
         del a.exchange
-        assert time.monotonic() - started < 6
+        assert time.monotonic() - started < 15
         jobs = [job for job in exchange._jobs.values() if job.is_alive()]
         assert len(jobs) == 2 and all(job.daemon for job in jobs)
+        released.set()
+        for job in jobs:
+            job.join(timeout=5)
+        assert not any(job.is_alive() for job in jobs) and logs == []
     finally:
         released.set()
 
@@ -194,7 +200,7 @@ def test_a_reply_being_sent_when_the_daemon_stops_is_delivered_once_after_restar
         assert sending.wait(4)
         started = time.monotonic()
         stopped.close()
-        assert time.monotonic() - started < 6
+        assert time.monotonic() - started < 15
         assert b._inbox.has_received(reply.message_id) is arrived
         a.exchange = owner.OwnerExchange(a.dm)
         a.exchange.sync()

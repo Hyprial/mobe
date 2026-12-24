@@ -209,9 +209,11 @@ class OwnerExchange:
         self.endpoint.close()
         self.challenges.close()
         deadline = time.monotonic() + 5
-        for thread in (self.worker, *self._jobs.values()):
-            if thread.is_alive():
-                thread.join(timeout=max(0, deadline - time.monotonic()))
+        if self.worker.is_alive():
+            self.worker.join(timeout=max(0, deadline - time.monotonic()))
+        for job in list(self._jobs.values()):
+            if job.is_alive():
+                job.join(timeout=max(0, deadline - time.monotonic()))
 
     def _key(self, device):
         keys = self.direct.keys
@@ -481,6 +483,8 @@ class OwnerExchange:
 
     def _outcomes(self, routes, read):
         for route in routes:
+            if self.stop.is_set():
+                return
             waiting = failure = None
             try:
                 waiting = read(route)
@@ -489,7 +493,9 @@ class OwnerExchange:
             yield route.view["spaceId"], route.peer["deviceId"], waiting, failure
 
     def _return_all(self, routes):
-        self._trace_returns(list(self._outcomes(routes, self._returns)))
+        outcomes = list(self._outcomes(routes, self._returns))
+        if not self.stop.is_set():
+            self._trace_returns(outcomes)
 
     def _repair_history(self, routes):
         for route in routes:
