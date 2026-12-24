@@ -7,7 +7,8 @@ The text never names a stored path. The check and the start share one rule, ``pr
 is gone is replaced by the one on PATH only when it has the program's own name (an update moved it); a wrapper of the
 user's is refused with its own text. ``MOBE_CLAUDE_EXECUTABLE`` is used only when ``claude`` is not on PATH. The
 terminal gets the replaced path; a message start and a restore save nothing new, and a start by hand stores it, as
-before. Nothing retries after an install, so the next step says to start by hand.
+before. Nothing retries by itself after an install, so the next step says to start by hand; a later message is a new
+request for a member that messages start, and none starts a row a restart marked failed.
 
 A start in a terminal is also refused when keys would have to be passed to it or when the program cannot use the
 chosen model vendor. These refusals carry their own codes, and a message start and a restore record them like a
@@ -21,7 +22,8 @@ A start a message asked for is refused by `agent.start` before anything is writt
 Agent. `record_refused_start` writes a settled failed start, without running any step, for `startupFailure`; one is
 kept while it is what the Agent shows. A model vendor saved on the Agent only is written into that record, because a
 failure whose choice differs from the saved one counts as outdated and is not shown. At daemon start, `restorable` does the same and marks that one row failed,
-which a restart leaves for a person, and the other Agents are restored.
+which a restart leaves for a person, and the other Agents are restored. It asks about the settings before the
+program, in the order of a start by hand.
 
 Only a new launch needs the program: programs update themselves, and the old path goes while the old process keeps
 running. So a member that may be running is never refused (`running`), and the restore asks only when it would
@@ -204,13 +206,28 @@ def _settings_refusal(app, row) -> DaemonRequestError | None:
         return None
 
 
+def _as_launched(app, row):
+    """*row* with the start arguments saved on the Agent, as the restore launches it."""
+
+    try:
+        args, _agent, _stored = app._effective_harness_args(
+            row.name, row.harness, row.args, ignore_stored=False, reject_invalid=False,
+            **({"interactive_cwd": row.cwd} if row.harness == "pi" else {}),
+        )
+    except Exception as error:  # noqa: BLE001 - the restore merges them again and reports what is wrong there
+        app._log("warn", "daemon", "harness.restore.args_unread", actor=row.name, errorType=type(error).__name__)
+        return row
+    return replace(row, args=args)
+
+
 def restorable(app, row) -> bool:
     since = start_mark(app)
-    text = missing_program(row.harness, row.command, row)
-    refusal = (DaemonRequestError(ipc_errors.HARNESS_BINARY_MISSING, text) if text is not None
-               else _settings_refusal(app, row))
+    refusal = _settings_refusal(app, _as_launched(app, row))
     if refusal is None:
-        return True
+        text = missing_program(row.harness, row.command, row)
+        if text is None:
+            return True
+        refusal = DaemonRequestError(ipc_errors.HARNESS_BINARY_MISSING, text)
     app._log("warn", "daemon", "harness.restore.start_refused", actor=row.name, harness=row.harness,
              code=refusal.code)
     record_refused_start(app, row, refusal, since)
