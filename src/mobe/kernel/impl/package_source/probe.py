@@ -36,7 +36,7 @@ from mobe.kernel.impl.manysys import system_proxy_settings
 from mobe.kernel.impl.package_source.catalog import PackageSample, PackageSource
 from mobe.kernel.impl.primitives.outbound import user_agent, with_user_agent
 
-HEAD_START_SECONDS = 1.0
+OFFICIAL_ALONE_SECONDS = 1.0
 LIMIT_SECONDS = 3.0
 
 _INDEX_BYTES = 1 << 20
@@ -232,7 +232,7 @@ def measure(
     official: PackageSource | None,
     mirrors: Sequence[PackageSource],
     sample: PackageSample,
-    head_start: float = HEAD_START_SECONDS,
+    head_start: float = OFFICIAL_ALONE_SECONDS,
     limit: float = LIMIT_SECONDS,
 ) -> Measurement:
     """Return the first source to deliver ``sample``, within ``limit`` seconds.
