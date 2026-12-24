@@ -200,6 +200,12 @@ jobs:
         run: |
           uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_orgfs_layering.py \
             --base-ref "${MODULE_BOUNDARY_BASE_SHA}"
+      - name: Method compatibility numbers (apps already installed)
+        env:
+          MODULE_BOUNDARY_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_method_compat.py \
+            --base-ref "${MODULE_BOUNDARY_BASE_SHA}"
       - name: Application port (edge.api)
         env:
           APPLICATION_PORT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
