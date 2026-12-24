@@ -73,7 +73,7 @@ def _discard_and_exit(home, sid, point):
 def test_startup_finishes_discard_after_each_step(tmp_path, runtime, point):
     sid = str(uuid4())
     home = tmp_path / "home"
-    node = runtime(home)
+    node = runtime(home, author="user:remote")
     node.facade.create_space("first", space_id=sid)
     node.facade.write_text(sid, "body.md", "body")
     node.close()

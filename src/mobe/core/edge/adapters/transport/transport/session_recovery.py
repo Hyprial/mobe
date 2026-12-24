@@ -14,6 +14,10 @@ the defaults in ``transport_info``, ``set_endpoint_peers``,
 ``link_diagnostic_counters`` and ``session_health`` together after updating
 the minimal test doubles that need them. The capability check runs once at
 construction without requiring ``close``; teardown still requires it.
+
+Retire or close can fence the callback pool after the first generation check.
+A late native invocation refused in that window never transferred custody and
+needs no replay.
 """
 
 from __future__ import annotations
@@ -22,8 +26,10 @@ import inspect
 import logging
 import threading
 import time
-from collections.abc import Callable
-from typing import TYPE_CHECKING
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 import zenoh
 
@@ -80,7 +86,7 @@ def rebuild_failure(
     return error
 
 
-def reopen_native_once(native, *, failed=None) -> bool:
+def reopen_native_once(native, *, failed=None, deadline: float | None = None) -> bool:
     """Reopen the native session at its current connect set, once.
 
     ``failed`` is the session object that raised ``session closed``.  Under
@@ -98,6 +104,8 @@ def reopen_native_once(native, *, failed=None) -> bool:
             return True
         config = getattr(native, "config", None)
         connect = tuple(getattr(config, "connect", ()) or ())
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError("transport put expired before native reopen; outcome unknown")
         try:
             native.reconfigure_connect(connect)
         except BaseException:  # noqa: BLE001 - the caller owns the retry policy
@@ -132,6 +140,12 @@ def installed_session_closed(session) -> bool:
         return bool(probe())
     except Exception:  # noqa: BLE001 - a status read must stay answerable
         return False
+
+
+@dataclass(frozen=True, slots=True)
+class CallbackObserved:
+    generation: int
+    sample: TransportSample
 
 
 class SessionRecoveryMixin:
@@ -406,8 +420,6 @@ class SessionRecoveryMixin:
         return native.close()
 
     def _declare_native(self, payload, generation):
-        from mobe.core.edge.adapters.transport.transport.session_actor import CallbackObserved
-
         token, key = payload.token, payload.key
         if payload.kind in {"subscribe", "liveliness"}:
             def observed(sample):
@@ -513,6 +525,63 @@ class TransportRecoveryMixin:
 
     _DEGRADED_RECOVERY_INITIAL_SECONDS = 1.0
     _DEGRADED_RECOVERY_MAX_SECONDS = 30.0
+
+    @contextmanager
+    def _settled(self, what: str, key: str, deadline: float | None = None) -> Iterator[None]:
+        """Hold the lock with no rebuild in flight, or fail within the budget."""
+
+        started = time.monotonic()
+        budget = self._lock_wait if deadline is None else min(self._lock_wait, deadline - started)
+
+        def wait_failed():
+            if deadline is not None and time.monotonic() >= deadline:
+                return TimeoutError("transport put expired waiting for the native session")
+            return self._wait_failed(what, key, started)
+
+        if (deadline is not None and deadline <= started) or not self._lock.acquire(timeout=budget):
+            raise wait_failed()
+        try:
+            while self._rebuilding is not None:
+                remaining = budget - (time.monotonic() - started)
+                if remaining <= 0:
+                    raise wait_failed()
+                self._rebuilt.wait(remaining)
+            if deadline is not None and time.monotonic() >= deadline:
+                raise wait_failed()
+            if self._session is None:
+                raise RuntimeError(
+                    "transport session is degraded; a bounded recovery is running"
+                )
+            yield
+        finally:
+            self._lock.release()
+
+    def _current_session(self, what: str, key: str, deadline: float | None = None) -> Any:
+        with self._settled(what, key, deadline):
+            return self._session
+
+    def _with_session(
+        self, what: str, key: str, action: Callable[[Any], Any], *, deadline: float | None = None,
+    ) -> Any:
+        """Run one native action; on session closed, reopen once and retry.
+
+        ``failed`` carries the session that raised so the reopen primitive can
+        compare-and-swap: if another thread already installed a new session,
+        this caller retries on it instead of closing it again.
+        """
+
+        args = (what, key) if deadline is None else (what, key, deadline)
+        session = self._current_session(*args)
+        try:
+            return action(session)
+        except Exception as error:  # noqa: BLE001 - re-raised when not retryable
+            if not session_closed(error):
+                raise
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("transport put expired before native retry; outcome unknown") from error
+            if not reopen_native_once(self, failed=session, deadline=deadline):
+                raise
+            return action(self._current_session(*args))
 
     def _schedule_degraded_recovery(self, config: ZenohConfig) -> None:
         """Reopen a degraded session until it succeeds or the transport closes.
