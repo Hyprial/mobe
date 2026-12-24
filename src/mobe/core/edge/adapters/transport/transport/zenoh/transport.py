@@ -784,10 +784,10 @@ class ZenohTransport(ZenohLinkDiagnosticsMixin, TransportRecoveryMixin):
     def declare_queryable(
         self, key_expr: str, handler: Callable[[str], bytes | None]
     ) -> _QueryRegistration:
-        def answer(selector: str, _request: bytes | None):
-            payload = handler(selector)
+        def answer(key: str, _request: bytes | None):
+            payload = handler(key)
             if payload is not None:
-                yield selector.split("?", 1)[0], payload
+                yield key, payload
         return self._register_query(key_expr, answer)
 
     def declare_query_handler(

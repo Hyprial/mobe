@@ -90,8 +90,7 @@ class ZenohUserDeliveryEndpoint:
         if admission is not AdmissionResult.ACCEPTED:
             raise RuntimeError(f"user delivery ingress rejected: {admission.value}")
 
-    def _receipt(self, selector: str) -> bytes | None:
-        key = selector.split("?", 1)[0]
+    def _receipt(self, key: str) -> bytes | None:
         try:
             _, sender_segment, attempt_segment = key.rsplit("/", 2)
             sender = self._keys.decode_identity(sender_segment)
@@ -103,8 +102,7 @@ class ZenohUserDeliveryEndpoint:
         result = self._authority.receipt(attempt_id, sender=sender)
         return encode_user_result(result) if result is not None else None
 
-    def _status(self, selector: str) -> bytes | None:
-        key = selector.split("?", 1)[0]
+    def _status(self, key: str) -> bytes | None:
         try:
             _, owner_segment, sender_segment, operation_segment = key.rsplit("/", 3)
             owner = self._keys.decode_identity(owner_segment)

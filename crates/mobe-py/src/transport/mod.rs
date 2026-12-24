@@ -321,10 +321,10 @@ impl Transport {
     ) -> PyResult<Registration> {
         validate_callable(py, &handler)?;
         let log_key = key_expr.to_owned();
-        let native_handler = Box::new(move |selector: &str| {
+        let native_handler = Box::new(move |key: &str| {
             Python::attach(|py| {
                 let invoke = || -> PyResult<Option<Vec<u8>>> {
-                    let result = handler.bind(py).call1((selector,))?;
+                    let result = handler.bind(py).call1((key,))?;
                     if result.is_none() {
                         return Ok(None);
                     }
@@ -353,11 +353,11 @@ impl Transport {
         validate_callable(py, &handler)?;
         let log_key = key_expr.to_owned();
         let native_handler = Box::new(
-            move |selector: &str, payload: Option<&[u8]>, reply: &mut QueryReply<'_>| {
+            move |key: &str, payload: Option<&[u8]>, reply: &mut QueryReply<'_>| {
                 Python::attach(|py| {
                     let mut invoke = || -> PyResult<()> {
                         let request = payload.map(|value| PyBytes::new(py, value));
-                        let result = handler.bind(py).call1((selector, request))?;
+                        let result = handler.bind(py).call1((key, request))?;
                         for item in result.try_iter()? {
                             let (key, payload) = reply_parts(&item?)?;
                             py.detach(|| reply(key, payload)).map_err(to_py_err)?;

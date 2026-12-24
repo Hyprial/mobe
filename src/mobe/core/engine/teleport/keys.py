@@ -1,7 +1,8 @@
 """Parse teleport request keys back into their parts.
 
 Building keys is ``KeySpace.agent_teleport``; this module is the inverse.  A
-query selector (``?...``) is dropped because Zenoh hands handlers the selector.
+``?...`` suffix is dropped for direct callers; the transport hands handlers the
+key alone.
 Wildcard keys are rejected: a request always names one concrete operation.
 """
 

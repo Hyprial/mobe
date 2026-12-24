@@ -146,7 +146,7 @@ def test_query_callback_logs_one_error_and_survives(authorities, caplog, kind):
     ("utf-8: 雪", "utf-8: 雪".encode()),
     (None, None),
 ])
-def test_queryable_receives_full_selector_and_replies_on_key(authorities, value, expected):
+def test_queryable_receives_the_key_and_replies_on_it(authorities, value, expected):
     owner, connect, lifetime = authorities
     seen: list[str] = []
 
@@ -159,14 +159,14 @@ def test_queryable_receives_full_selector_and_replies_on_key(authorities, value,
     errors: list[str] = []
     selector = f"{STATUS}?field=a%3Bb;limit=1"
     replies = connect().get(selector, timeout=2, errors=errors)
-    assert seen == [selector]
+    assert seen == [STATUS]
     assert [(reply.key, reply.payload) for reply in replies] == (
         [] if expected is None else [(STATUS, expected)]
     )
     assert errors == []
 
 
-def test_multi_reply_receives_full_selector(authorities):
+def test_multi_reply_receives_the_key(authorities):
     owner, connect, lifetime = authorities
     selector = f"{BLOB}?limit=1"
     seen = []
@@ -179,7 +179,7 @@ def test_multi_reply_receives_full_selector(authorities):
     lifetime.callback(registration.close)
     errors: list[str] = []
     replies = connect().query(selector, b"", timeout=2, errors=errors, all_replies=True)
-    assert seen == [(selector, b"")]
+    assert seen == [(BLOB, b"")]
     assert [(reply.key, reply.payload) for reply in replies] == [(BLOB, b"")]
     assert errors == []
 

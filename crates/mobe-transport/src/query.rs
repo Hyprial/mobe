@@ -360,8 +360,7 @@ fn process_single(
 
     let mut guard = QueryGuard::new(query, events);
     let reply_key = guard.query().key_expr().as_str().to_owned();
-    let selector = guard.query().selector().to_string();
-    match catch_unwind(AssertUnwindSafe(|| handler(&selector))) {
+    match catch_unwind(AssertUnwindSafe(|| handler(&reply_key))) {
         Ok(Ok(Some(payload))) => {
             if guard
                 .query()
@@ -389,10 +388,10 @@ fn process_multi(
 
     let mut guard = QueryGuard::new(query, events);
     let query = guard.query();
-    let selector = query.selector().to_string();
+    let key_expr = query.key_expr().as_str();
     let payload = query.payload().map(|value| value.to_bytes());
     let result = catch_unwind(AssertUnwindSafe(|| {
-        handler(&selector, payload.as_deref(), &mut |key, bytes| {
+        handler(key_expr, payload.as_deref(), &mut |key, bytes| {
             let reply_expr = zenoh::key_expr::KeyExpr::new(key.as_str())
                 .map_err(|_| TransportError::KeyRejected)?;
             if !query.key_expr().intersects(&reply_expr) {

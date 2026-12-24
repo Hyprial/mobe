@@ -545,16 +545,15 @@ def decode_status_frame(frame: bytes) -> tuple[DeliveryStatus, ...]:
     return tuple(DeliveryStatus.from_json(item) for item in value["records"])
 
 
-def parse_status_selector(selector: str, keys: KeySpace) -> tuple[str, str | None]:
+def parse_status_selector(key: str, keys: KeySpace) -> tuple[str, str | None]:
     """Split ``msg/status/<sender>[/<message_id>]`` into its identities."""
 
-    key = selector.split("?", 1)[0]
     prefix = f"{keys.prefix}/msg/status/"
     if not key.startswith(prefix):
-        raise ValueError(f"not a delivery-status key: {selector}")
+        raise ValueError(f"not a delivery-status key: {key}")
     segments = [segment for segment in key[len(prefix) :].split("/") if segment]
     if not segments or len(segments) > 2:
-        raise ValueError(f"not a delivery-status key: {selector}")
+        raise ValueError(f"not a delivery-status key: {key}")
     sender = keys.decode_identity(segments[0])
     message_id = keys.decode_identity(segments[1]) if len(segments) == 2 else None
     return sender, message_id

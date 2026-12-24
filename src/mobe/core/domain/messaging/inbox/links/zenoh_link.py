@@ -429,20 +429,19 @@ class ZenohInboxEndpoint:
         if result is not PortAdmission.ACCEPTED:
             raise InboxAuthorityUnavailable(f"inbox ingress rejected: {result.value}")
 
-    def _receipt(self, selector: str) -> bytes | None:
-        message_id = self._message_id(selector)
+    def _receipt(self, key: str) -> bytes | None:
+        message_id = self._message_id(key)
         return b"ack" if self._service.has_received(message_id) else None
 
-    def _custody_receipt(self, selector: str) -> bytes | None:
-        message_id = self._message_id(selector)
+    def _custody_receipt(self, key: str) -> bytes | None:
+        message_id = self._message_id(key)
         return b"ack" if self._service.has_custody(message_id) else None
 
-    def _fetch_receipt(self, selector: str) -> bytes | None:
-        message_id = self._message_id(selector)
+    def _fetch_receipt(self, key: str) -> bytes | None:
+        message_id = self._message_id(key)
         return b"ack" if self._service.has_fetched(message_id) else None
 
-    def _message_id(self, selector: str) -> str:
-        key = selector.split("?", 1)[0]
+    def _message_id(self, key: str) -> str:
         return self._keys.decode_identity(key.rsplit("/", 1)[-1])
 
     def close(self) -> None:
