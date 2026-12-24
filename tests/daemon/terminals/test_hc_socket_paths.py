@@ -8,6 +8,12 @@
 # - Covers the preflight on a named pipe: no Path.exists(), no liveness probe,
 #   and "no member" only when neither the core nor a holder has a pipe. Each
 #   refusal names its case; on POSIX the text stays the general one.
+# - The implicit home (no argument) is ".mobe" in the account home and does not
+#   follow MOBE_HOME. The test sets both, so a change of that source shows.
+# - Literal POSIX paths go through _in_host_form: unchanged on POSIX, and with
+#   the separator of Path on Windows, where this file runs too.
+# - _RecordedProcess stands in for MemberProcess. Like it, it compares and
+#   hashes by identity, because the connector keeps its processes in a set.
 """POSIX parity and Windows named-pipe tests for private ``hc`` endpoints."""
 
 from __future__ import annotations
@@ -91,6 +97,23 @@ class _FakeSupervisor:
         self.rows = tuple(item for item in self.rows if item != row)
 
 
+class _RecordedProcess:
+    def __init__(self, endpoint: Path) -> None:
+        self.endpoint = endpoint
+        self.launch_binding: object | None = None
+        self.bind_calls = 0
+
+    def bind_if_confirmed(self) -> None:
+        self.bind_calls += 1
+
+    def detach(self) -> None:
+        raise AssertionError("a launch that succeeds must not detach its process")
+
+
+def _in_host_form(posix_text: str) -> str:
+    return posix_text.replace("/", os.sep)
+
+
 @pytest.fixture
 def short_home() -> Path:
     root = Path(tempfile.mkdtemp(prefix="hc-", dir=mobe_test_tmp_root()))
@@ -172,15 +195,11 @@ def _capture_connector_relay_endpoint(
             cleanup=lambda: None,
         )
 
-    def fake_member_process(*args: object) -> SimpleNamespace:
+    def fake_member_process(*args: object) -> _RecordedProcess:
         endpoint = args[7]
         assert isinstance(endpoint, Path)
         captured["process"] = endpoint
-        return SimpleNamespace(
-            launch_binding=None,
-            bind_if_confirmed=lambda: None,
-            detach=lambda: None,
-        )
+        return _RecordedProcess(endpoint)
 
     monkeypatch.setattr(connector_module, "uuid4", lambda: fixed_launch_id)
     monkeypatch.setattr(
@@ -188,7 +207,10 @@ def _capture_connector_relay_endpoint(
     )
     monkeypatch.setattr(connector_module, "prepare_launch", fake_prepare_launch)
     monkeypatch.setattr(connector_module, "MemberProcess", fake_member_process)
-    connector(spec, channel, None, {})
+    process = connector(spec, channel, None, {})
+    assert isinstance(process, _RecordedProcess)
+    assert process.endpoint == captured["process"]
+    assert process.bind_calls == 1
     return captured["prepare"], captured["process"]
 
 
@@ -203,11 +225,16 @@ def test_posix_hc_core_socket_path_bytes_are_unchanged(
     expected = resolved / "state" / "hc" / "core" / "hc.sock"
     actual = hc_core_socket_path(short_home)
     assert actual == expected
-    assert str(actual) == f"{resolved}/state/hc/core/hc.sock"
-    assert os.fsencode(actual) == os.fsencode(resolved) + b"/state/hc/core/hc.sock"
+    literal = str(resolved) + _in_host_form("/state/hc/core/hc.sock")
+    assert str(actual) == literal
+    assert os.fsencode(actual) == os.fsencode(literal)
 
-    monkeypatch.setenv("MOBE_HOME", str(short_home))
-    assert os.fsencode(hc_core_socket_path()) == os.fsencode(expected)
+    account = short_home / "account"
+    monkeypatch.setenv("HOME", str(account))
+    monkeypatch.setenv("USERPROFILE", str(account))
+    monkeypatch.setenv("MOBE_HOME", str(short_home / "selected"))
+    implicit = str(resolved) + _in_host_form("/account/.mobe/state/hc/core/hc.sock")
+    assert os.fsencode(hc_core_socket_path()) == os.fsencode(implicit)
 
 
 def test_posix_validate_hc_socket_paths_and_environment_bytes_are_unchanged(
@@ -227,8 +254,8 @@ def test_posix_validate_hc_socket_paths_and_environment_bytes_are_unchanged(
     )
     assert private["HC_SOCKET"] == str(expected_socket)
     assert private["HC_SOCKET"].encode("utf-8") == (
-        str(resolved).encode("utf-8") + b"/state/hc/core/hc.sock"
-    )
+        str(resolved) + _in_host_form("/state/hc/core/hc.sock")
+    ).encode("utf-8")
 
     validate_hc_socket_paths(short_home, path_limit=holder_len)
     with pytest.raises(HcSocketPathTooLongError) as failure:
@@ -288,8 +315,9 @@ def test_posix_member_connector_relay_endpoint_bytes_are_unchanged(
     expected = short_home.resolve() / "state" / "hc" / "core" / "m-0123456789abcdef0123"
     assert prepare_ep == expected
     assert process_ep == expected
-    assert os.fsencode(prepare_ep) == (
-        os.fsencode(short_home.resolve()) + b"/state/hc/core/m-0123456789abcdef0123"
+    assert os.fsencode(prepare_ep) == os.fsencode(
+        str(short_home.resolve())
+        + _in_host_form("/state/hc/core/m-0123456789abcdef0123")
     )
 
 
