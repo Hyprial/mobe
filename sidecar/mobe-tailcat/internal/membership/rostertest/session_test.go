@@ -7,6 +7,7 @@
 package rostertest
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -40,12 +41,14 @@ func (c *talk) challenge() (frame, bool) {
 	var asked frame
 	line, err := c.line()
 	if err != nil || json.Unmarshal([]byte(line), &asked) != nil || asked.Op != "roster-exchange" ||
-		c.reply(asked, "roster-challenge", map[string]any{"nonce": make([]byte, 32)}) != nil {
+		c.reply(asked, "roster-challenge", nonce()) != nil {
 		return asked, false
 	}
 	_, err = c.line()
 	return asked, err == nil
 }
+
+func nonce() map[string]any { return map[string]any{"nonce": bytes.Repeat([]byte{1}, 32)} }
 
 func noDigest() map[string]any {
 	return map[string]any{"digest": strings.Repeat("0", 64), "signer": nil, "changes": []row{}}
