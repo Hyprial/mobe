@@ -306,18 +306,20 @@ it.each([1, 2])('still hears groups when %i refusals were about the caller, not 
   expect(listed(view)).toContain('Added now');
 });
 
-it('keeps a waiting reread for the recent list when the chat page closes', async () => {
+it('keeps a waiting reread for the recent list when a chat page with no open conversation closes', async () => {
   const d = daemon();
   askForChangeFrames(d.connection);
   const capabilities = createConnectedGuiCapabilities(d.connection);
   const recent = renderHook(() => useConversationDirectory({ capabilities }));
-  const chat = renderHook(() => useChatController({ capabilities, route: { conversationId: DIRECT }, navigate: vi.fn() }));
+  const chat = renderHook(() => useChatController({ capabilities, route: {}, navigate: vi.fn() }));
   await pass(3000);
   d.world.rows = [direct, group(OTHER, 'New while leaving')];
   d.last().emit('groups');
+  const opened = d.streams.length;
   chat.unmount();
   await pass(1000);
   expect(recent.result.current.rows.map(row => row.title)).toContain('New while leaving');
+  expect(d.streams).toHaveLength(opened);
   d.last().emit('groups');
   d.calls.length = 0;
   recent.unmount();
