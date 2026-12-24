@@ -144,6 +144,21 @@ def test_a_start_by_hand_is_not_touched_when_the_old_end_becomes_final(make_worl
     assert seen["running"] and seen["stored"] == "running", seen
 
 
+@pytest.mark.parametrize("harness", PROGRAMS)
+@pytest.mark.parametrize("record", ["ended", "lost"])
+def test_every_restart_of_the_computer_brings_the_agent_back(make_world, record, harness) -> None:
+    """hc keeps the records of the earlier times, so each time finds one dead terminal more."""
+    world = make_world(harness)
+    for time_ in (1, 2, 3):
+        world.app.stop_event.set()
+        world.reopen()
+        world.end_programs(record)
+        world.restart_daemon(watch=True)
+        time.sleep(SETTLE_SECONDS)
+        seen = world.measure(f"restart {time_}, records {record}")
+        assert seen["running"] and seen["stored"] == "running" and seen["starts"] == 1, seen
+
+
 def test_a_program_that_ends_at_once_is_started_once_by_each_daemon(make_world) -> None:
     world = make_world()
     for _ in range(3):

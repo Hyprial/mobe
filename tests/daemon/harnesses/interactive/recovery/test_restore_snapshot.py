@@ -31,7 +31,14 @@ def test_live_replacement_wins_over_a_retired_record(reversed_order):
     assert reconcile_snapshot(EDITOR, "running", rows) == RestoreDecision("adopt", "new")
 
 
-@pytest.mark.parametrize("evidence", [TerminalEvidence.LIVE, TerminalEvidence.PROGRAM_ENDED, TerminalEvidence.UNKNOWN])
+@pytest.mark.parametrize("first", [TerminalEvidence.PROGRAM_ENDED, TerminalEvidence.HOST_LOST])
+@pytest.mark.parametrize("second", [TerminalEvidence.PROGRAM_ENDED, TerminalEvidence.HOST_LOST])
+def test_several_dead_records_say_that_nothing_runs(first, second):
+    rows = (observed("one", first), observed("two", second))
+    assert reconcile_snapshot(EDITOR, "running", rows) == RestoreDecision("relaunch")
+
+
+@pytest.mark.parametrize("evidence", [TerminalEvidence.LIVE, TerminalEvidence.UNKNOWN])
 def test_ambiguous_generations_cannot_be_resolved_by_snapshot_order(evidence):
     rows = (observed("one", evidence), observed("two", evidence))
     assert reconcile_snapshot(EDITOR, "running", rows) == RestoreDecision("defer")
