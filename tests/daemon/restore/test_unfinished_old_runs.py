@@ -69,6 +69,10 @@ STOPS = [
 UNFINISHED = {LifecycleState.RUNNING, LifecycleState.COMPENSATING}
 
 
+def _operation_id(name: str, old: Old) -> str:
+    return f"lifecycle-{'down' if old.kind == 'deactivate' else 'start'}:{name}"
+
+
 def _message(recipient: str, message_id: str) -> InboxMessage:
     return InboxMessage(
         message_id=message_id, conversation_id="c-1", sender="agent:unit:other:peer", recipient=recipient,
@@ -79,7 +83,7 @@ def _message(recipient: str, message_id: str) -> InboxMessage:
 
 def _write_old_run(db: sqlite3.Connection, app: Any, name: str, old: Old, work: Path) -> None:
     spec = HarnessLaunchSpec("claude", name, cwd=str(work), command=("/usr/bin/claude",))
-    operation = getattr(LifecycleOperation, old.kind)(f"old-{name}", app._lifecycle_spec(spec))
+    operation = getattr(LifecycleOperation, old.kind)(_operation_id(name, old), app._lifecycle_spec(spec))
     request = json.loads(_operation_json(operation))
     request["target"]["harness"].update(headless=True, sessionRef="old-session")
     if old.keep:
@@ -112,6 +116,7 @@ class Updated(NamedTuple):
     app: Any
     supervisor: Supervisor
     work: Path
+    old: dict[str, str]
 
     def uri(self, name: str) -> str:
         return self.app.agents.require(name).uri
@@ -129,10 +134,13 @@ class Updated(NamedTuple):
     def saved(self) -> dict[str, str]:
         return {row.name: row.status for row in self.app.desired_state.load().harnesses}
 
+    def result(self, name: str) -> Any:
+        return self.app._lifecycle_manager.result(self.old[name])
+
     def settle(self, *names: str) -> None:
         manager = self.app._lifecycle_manager
         _wait_for(lambda: manager.crashed or all(
-            manager.result(f"old-{name}").state not in UNFINISHED for name in names))
+            self.result(name).state not in UNFINISHED for name in names))
         assert not manager.crashed, manager.last_error
 
 
@@ -179,7 +187,8 @@ def update(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, managed_lifecycle: A
             stack.callback(connector.close)
             app._inbox = InboxService(home / "inbox.sqlite3", MemoryDeliveryTransport())
             stack.callback(app._inbox.close)
-            return Updated(app, supervisor, work)
+            return Updated(app, supervisor, work, {
+                "damaged": "damaged", **{name: _operation_id(name, run_) for name, run_ in old.items()}})
 
         yield run
 
@@ -228,7 +237,7 @@ def test_messages_from_before_and_after_the_update_are_kept(update: Any, old: Ol
 def test_the_user_can_start_it_again(update: Any, old: Old) -> None:
     home = update({"worker": old})
     home.settle("worker")
-    assert home.app._lifecycle_manager.result("old-worker").state is LifecycleState.FAILED
+    assert home.result("worker").state is LifecycleState.FAILED
     started = home.app.handle("agent.start", {"name": "worker", "harness": "claude", "cwd": str(home.work)})
     assert started["ok"] is True and len(home.supervisor.launches) == 1
     assert home.saved() == {"worker": "running"}
@@ -268,11 +277,11 @@ def test_several_old_runs_are_settled_one_by_one(update: Any) -> None:
     def damaged(db: sqlite3.Connection, _app: Any) -> None:
         db.execute(
             "INSERT INTO lifecycle_operations(operation_id, request_digest, request_json, state, error, error_code, "
-            "updated_at) VALUES('old-damaged', 'digest', '{not-json', 'running', NULL, NULL, 0.5)")
+            "updated_at) VALUES('damaged', 'digest', '{not-json', 'running', NULL, NULL, 0.5)")
 
     home = update({"one": START, "two": STOP_EARLY, "three": UNDOING_START}, extra=damaged)
     home.settle("one", "two", "three", "damaged")
-    results = {name: home.app._lifecycle_manager.result(f"old-{name}") for name in ("one", "two", "three", "damaged")}
+    results = {name: home.result(name) for name in ("one", "two", "three", "damaged")}
     assert {item.state for item in results.values()} == {LifecycleState.FAILED}
     assert {item.error_code for item in results.values()} == {"LEGACY_OPERATION_UNSUPPORTED"}
     for name in ("one", "two", "three"):
