@@ -15,7 +15,7 @@
  *   A failed launch, retained binding or uncertain observation cannot establish a completed first start.
  * - Recents hide the main Agent's direct rows by address or agent id; its unread count moves to the pinned slot.
  */
-import type { AgentDirectoryRow, AgentsApi } from '../../../agents';
+import { isDownloading, type AgentDirectoryRow, type AgentsApi } from '../../../agents';
 import type { RecentRow } from '../recents/recents-view-model';
 
 export type MainAgentCell = Awaited<ReturnType<NonNullable<AgentsApi['cellGet']>>>['cell'];
@@ -67,7 +67,7 @@ export function mainAgentOf(rows: readonly AgentDirectoryRow[], cell: MainAgentC
   if (!row?.agentId) return null;
   const missing = needsHarness(row, cell);
   const configured = Boolean(row.preferredHarness) || (cell !== null && !missing);
-  const failed = configured && row.startupFailure && row.runState.runtime !== 'online' && !row.runState.starting;
+  const failed = configured && row.startupFailure && !isDownloading(row.startupFailure.message) && row.runState.runtime !== 'online' && !row.runState.starting;
   const offline = configured && row.runState.runtime === 'offline' && row.runState.summaryState === 'abnormal';
   const stopped = failed ? 'failed' : offline ? 'stopped' : null;
   const continuing = previous?.agentId === row.agentId && previous.uri === row.uri && previous.setup !== null;

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import time
 from collections.abc import Callable, Collection, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import replace
@@ -18,7 +17,7 @@ from mobe.kernel import HarnessLaunchSpec
 if TYPE_CHECKING:
     from mobe.kernel import ActorHost
 
-from mobe.core.edge.adapters.harness.agent_sdk  import ClaudeAgentSdkProcess
+from mobe.core.edge.adapters.harness.agent_sdk  import ClaudeAgentSdkProcess, SdkDownload
 from mobe.core.edge.adapters.harness.agy import AgyAcpProcess
 from mobe.core.edge.adapters.harness.agy.protocol import ACP_REQUEST_TIMEOUT_SECONDS_DEFAULT
 from mobe.core.runtime.harness.model_provider import agy_provider_environment
@@ -33,7 +32,7 @@ from mobe.core.edge.adapters.harness.codex.client  import (
     CodexAppServerProcess,
     )
 from mobe.core.runtime.harness.protocol.common  import HarnessStartError
-from mobe.core.runtime.ports.interface import DeliveryEnqueueGate, PI_CONNECTION_KEY_ENV, SdkNotDownloadedError
+from mobe.core.runtime.ports.interface import DeliveryEnqueueGate, PI_CONNECTION_KEY_ENV, SdkDownloadPending, SdkNotDownloadedError
 from mobe.core.edge.adapters.harness.pi.rpc_process import (
     PI_RPC_STARTUP_TIMEOUT_SECONDS_DEFAULT,
     PiRpcProcess,
@@ -194,6 +193,7 @@ class HarnessLauncher:
         self._turn_completed_observer = turn_completed_observer
         self._process_observer = process_observer
         self._agent_sdk_uses_observer = agent_sdk_factory is None
+        self._sdk_download = SdkDownload()
         self._agent_sdk_factory = agent_sdk_factory or self._make_agent_sdk_process
         self._pi_rpc_factory = pi_rpc_factory or self._make_pi_process
         self._codex_app_server_factory = (
@@ -274,7 +274,12 @@ class HarnessLauncher:
             actor_host=self._actor_host,
             actor_host_fallback=self._actor_host_fallback,
             on_created=on_created,
+            sdk_download=self._sdk_download,
         )
+
+    def close_downloads(self) -> None:
+        """End the SDK download with the daemon."""
+        self._sdk_download.close()
 
     def _make_codex_process(self, spec: HarnessLaunchSpec) -> "CodexAppServerProcess":
         """ONE channel mint, ONE environment from that channel (B2)."""
@@ -475,7 +480,6 @@ class HarnessLauncher:
         else:
             process = self._agent_sdk_factory(spec)
             self._notify_created(process, on_created)
-        limit = time.monotonic() + START_TIMEOUT_SECONDS_DEFAULT
         wait_ready = getattr(process, "wait_ready", None)
         if not callable(wait_ready) or not wait_ready(timeout=START_TIMEOUT_SECONDS_DEFAULT):
             failure = process.creation_observer_error if isinstance(process, ClaudeAgentSdkProcess) else None
@@ -486,14 +490,10 @@ class HarnessLauncher:
                     failure.add_note(f"Could not stop the SDK wrapper: {stop_error}")
                 raise failure from None
             detail = getattr(process, "last_error", None)
-            client = getattr(process, "sdk_client", None)
-            timed_out = time.monotonic() >= limit
+            refusal = getattr(process, "last_failure", None)
             process.stop()
-            if timed_out and client is not None and client.downloads_sdk:
-                reason = client.missing_sdk()
-                if reason is not None:
-                    raise SdkNotDownloadedError(reason)
-                raise TimeoutError(f"harness start did not complete within {START_TIMEOUT_SECONDS_DEFAULT:g}s")
+            if isinstance(refusal, SdkDownloadPending | SdkNotDownloadedError):
+                raise refusal
             raise HarnessStartError(
                 "claude", spec.command, str(detail or "Claude SDK worker did not become ready")
             )

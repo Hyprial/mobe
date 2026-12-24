@@ -15,7 +15,7 @@ __all__ = [
     "STDERR_TAIL_BYTES",
     "STDERR_TAIL_LINES",
     "STDERR_TRUNCATION_MARKER",
-    "HarnessStartError", "SdkNotDownloadedError", "sdk_not_downloaded_reason",
+    "HarnessStartError", "SdkDownloadPending", "SdkNotDownloadedError", "sdk_not_downloaded_reason",
     "summarize_stderr",
 ]
 
@@ -62,18 +62,32 @@ class HarnessStartError(RuntimeError):
 
 
 class SdkNotDownloadedError(RuntimeError):
-    """The SDK is confirmed missing at the start limit (#2237); the text holds no program output."""
+    """The daemon could not download the SDK (#2237); the text holds no program output."""
 
     code = HARNESS_START_FAILED
     permanent_start_failure = True
     final_start_failure = True
-    MARK = "Claude SDK 没下完"
+    MARK = "组件没有下载成功"
+
+
+class SdkDownloadPending(RuntimeError):
+    """The SDK is being downloaded; ``sdk_download`` tells when the start can be repeated (#2237)."""
+
+    permanent_start_failure = True
+    MARK = "正在下载组件"
+
+    def __init__(self, sdk_download: object) -> None:
+        super().__init__(f"{self.MARK}（约 160 MB），下好后会自动启动")
+        self.sdk_download = sdk_download
+
+
+_SDK_MARKS = (SdkDownloadPending.MARK, SdkNotDownloadedError.MARK, "组件下载后仍不完整")
 
 
 def sdk_not_downloaded_reason(error: str) -> str | None:
-    """The text of ``SdkNotDownloadedError`` in a recorded failure, else ``None``."""
+    """The daemon-written text about a missing SDK in a recorded error, else ``None``."""
     text = error.removeprefix(f"harness.ensure failed: {HARNESS_START_FAILED}: ")
-    return text if text.startswith(SdkNotDownloadedError.MARK) else None
+    return text if text.startswith(_SDK_MARKS) else None
 
 
 def summarize_stderr(

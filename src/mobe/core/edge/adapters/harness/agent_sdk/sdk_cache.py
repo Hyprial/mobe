@@ -4,28 +4,24 @@
 0.5.6.2 kept one SDK copy per Agent. #1919 moved to one cache shared by a
 MOBE_HOME, which is empty after an update, so the first start had to download
 the whole SDK inside the start limit. A start now uses the Agent's own old
-cache if it is complete, else the shared one, else it downloads as before.
+cache if it is complete, else the shared one, else the one that the daemon
+downloaded. Without any of them the daemon downloads it before the next start.
 """
 
 from __future__ import annotations
 
 import asyncio
-import re
-import shlex
 import signal
-import subprocess
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
-from pathlib import Path
 
-from mobe.core.runtime.ports.interface import SdkNotDownloadedError
-from mobe.kernel import Logger, OwnedProcessGroup, hidden_subprocess_kwargs
+from mobe.kernel import Logger, OwnedProcessGroup
+
+from .sdk_download import SdkDownload, downloaded_copies
 
 OFFLINE_CHECK_SECONDS = 20.0
 _REAP_SECONDS = 1.0
-MISSING_CHECK_SECONDS = 2.0
-_POSIX_UV_CONFIG_FILES = (Path("/etc/xdg/uv/uv.toml"), Path("/etc/uv/uv.toml"))
 _ENDED_FROM_OUTSIDE = frozenset({-15, -9, 128 + 15, 128 + 9})
 _VERIFY_SDK = """\
 import csv
@@ -63,7 +59,7 @@ def _check_command(command: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def offline_commands(command: tuple[str, ...]) -> tuple[tuple[str, tuple[str, ...]], ...]:
-    """The starts without network: from the Agent's own cache, then from the shared one.
+    """The starts without network: from the Agent's own cache, the shared one, then the downloaded one.
 
     uv locks a package in a cache while it downloads it, and an offline start
     waits for that lock. The Agent's own cache comes first, because a download
@@ -80,7 +76,11 @@ def offline_commands(command: tuple[str, ...]) -> tuple[tuple[str, tuple[str, ..
         return ()
     at = command.index("--cache-dir")
     shared = (*command[:2], "--offline", *command[2:])
-    return ("agent", (*shared[: at + 1], *shared[at + 3 :])), ("shared", shared)
+    return (
+        ("agent", (*shared[: at + 1], *shared[at + 3 :])),
+        ("shared", shared),
+        *(("downloaded", (*shared[: at + 2], str(copy), *shared[at + 3 :])) for copy in downloaded_copies(command)),
+    )
 
 
 async def choose_sdk_cache(
@@ -91,6 +91,7 @@ async def choose_sdk_cache(
     group: OwnedProcessGroup,
     env: Mapping[str, str],
     logger: Logger | None,
+    download: SdkDownload | None = None,
 ) -> tuple[str, ...]:
     """Return the command to start: offline from a complete cache, else unchanged.
 
@@ -102,6 +103,9 @@ async def choose_sdk_cache(
     under a second. In #1919 starts with a full cache took 12 and 21 s on a slow
     disk; a much shorter limit would take a full cache there for a missing one
     and download again.
+
+    A start for which the checks confirm that no cache has the SDK ends with the
+    refusal of ``download``. If only the time ran out, it goes on as before.
     """
 
     choices = offline_commands(command)
@@ -120,10 +124,14 @@ async def choose_sdk_cache(
         ):
             source, command = name, candidate
             break
+    if source == "network" and loop.time() >= checks_end:
+        source, command = "unchecked", dict(choices).get("downloaded", command)
     await settled(group)
     if logger is not None:
         elapsed = round(time.monotonic() - began, 3)
         logger.info("worker.sdk_cache", source=source, elapsedSeconds=elapsed)
+    if source == "network" and download is not None:
+        raise download.refusal(_check_command(command), env=env, logger=logger, began=began)
     return command
 
 
@@ -201,64 +209,3 @@ async def _starts_offline(
     if code in _ENDED_FROM_OUTSIDE and not group.stop_requested:
         raise ConnectionError("the check for a cached Claude SDK was ended from outside")
     return code == 0
-
-
-def sdk_is_missing(command: tuple[str, ...], env: Mapping[str, str]) -> bool:
-    """Whether the shared cache is confirmed not to hold the SDK that ``command`` downloads.
-
-    Call it after the download has ended: a check waits for uv's lock on it.
-    The first run leaves the SDK out; only if that works does a failure of the
-    second mean a missing SDK. A timeout or an error confirms nothing.
-    """
-
-    offline = (*dict(offline_commands(command))["shared"][:-1], "--version")
-    at = offline.index("--with")
-    ends = time.monotonic() + MISSING_CHECK_SECONDS
-
-    def code(argv: tuple[str, ...]) -> int:
-        return subprocess.run(
-            argv, env=dict(env), stdin=subprocess.DEVNULL, capture_output=True,
-            timeout=max(0.01, ends - time.monotonic()), **hidden_subprocess_kwargs(),
-        ).returncode
-
-    try:
-        return code((*offline[:at], *offline[at + 2 :])) == 0 and code(offline) > 0
-    except (OSError, subprocess.SubprocessError):
-        return False
-
-
-def _download_config_args(command: tuple[str, ...], *, windows: bool) -> tuple[str, ...]:
-    """Pin the system configuration visible to the worker, not to the terminal.
-
-    The worker does not inherit XDG_CONFIG_DIRS, so uv searches its POSIX
-    defaults. On Windows uv looks below SYSTEMDRIVE, which the worker also
-    does not inherit. The shell's user or project config may choose another index.
-    """
-    if any(
-        value in ("--config-file", "--no-config") or value.startswith("--config-file=")
-        for value in command[1:-1]
-    ):
-        return ()
-    if not windows:
-        for path in _POSIX_UV_CONFIG_FILES:
-            with suppress(OSError):
-                if path.is_file():
-                    return ("--config-file", str(path))
-    return ("--no-config",)
-
-
-def sdk_not_downloaded_text(command: tuple[str, ...], *, windows: bool) -> str:
-    """What failed and what to do, with ``--version`` in place of the worker of the real command.
-
-    PowerShell runs a quoted program only after ``&``; typographic quotes also
-    end its single-quoted strings.
-    """
-
-    argv = (command[0], *_download_config_args(command, windows=windows), *command[1:-1], "--version")
-    line = shlex.join(argv)
-    if windows:
-        line = "& " + " ".join("'" + re.sub("(['‘’‚‛])", r"\1\1", item) + "'" for item in argv)
-    return (
-        f"{SdkNotDownloadedError.MARK}，所以这个 Agent 没有启动。请先在{'PowerShell' if windows else '终端'}"
-        f"运行下面的命令（需要联网），命令完成后再启动这个 Agent：\n{line}"
-    )

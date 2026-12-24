@@ -75,7 +75,7 @@ from mobe.core.app.lifecycle_manager  import (
     LifecycleState,
 )
 from mobe.core.app.lifecycle.primitives import session_ref_for
-from mobe.core.runtime.ports.interface import sdk_not_downloaded_reason
+from mobe.core.runtime.ports.interface import SdkDownloadPending, sdk_not_downloaded_reason
 from mobe.core.app.lifecycle.lifecycle_coordinator  import (
     LifecycleCoordinator,
     LifecycleReservationOutcomeUnknown,
@@ -116,9 +116,11 @@ def _visible_start_failure(
 
     for row in rows:
         if row.get("runtime") == harness and matches_member(row, name, member):
-            error = row.get("error")
+            error = str(row.get("error") or "")
+            if error.startswith(SdkDownloadPending.MARK):
+                return None
             if error:
-                return str(error)
+                return error
             if row.get("state") == "failed":
                 return "harness start failed"
     return None
@@ -791,7 +793,10 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             warning
             for row in (self._harnesses.status() if self._harnesses is not None else ())
             if row.get("runtime") == spec.harness and matches_member(row, spec.name, spec.member)
-            for warning in row.get("warnings", ())
+            for warning in (
+                *row.get("warnings", ()),
+                *(text for text in (row.get("error"),) if str(text).startswith(SdkDownloadPending.MARK)),
+            )
         ]
         if stored_args and params.get("ignoreStoredHarnessArgs") is True:
             warnings.append(

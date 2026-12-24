@@ -5,7 +5,7 @@ from .diagnostics import (
     STDERR_TAIL_BYTES,
     STDERR_TAIL_LINES,
     STDERR_TRUNCATION_MARKER,
-    HarnessStartError, SdkNotDownloadedError, sdk_not_downloaded_reason,
+    HarnessStartError, SdkDownloadPending, SdkNotDownloadedError, sdk_not_downloaded_reason,
     summarize_stderr,
 )
 from .session_files import (
@@ -58,7 +58,7 @@ __all__ = [
     "ConcurrentTurnProcess",
     "DeliveryEnqueueGate",
     "HarnessConcurrency",
-    "HarnessStartError", "SdkNotDownloadedError", "sdk_not_downloaded_reason",
+    "HarnessStartError", "SdkDownloadPending", "SdkNotDownloadedError", "sdk_not_downloaded_reason",
     "ObservationHealth",
     "ProgressObservation",
     "RunCertainty",

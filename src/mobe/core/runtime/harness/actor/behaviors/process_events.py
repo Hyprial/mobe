@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 import threading
-import time
 import uuid
 from mobe.kernel import AdmissionResult
 from mobe.kernel import capped_exponential
@@ -26,11 +25,9 @@ from mobe.core.runtime.harness.runtime.ports  import (
 )
 from mobe.kernel import ipc_errors
 from mobe.kernel import PortCommandRejected
-from mobe.kernel import START_TIMEOUT_SECONDS_DEFAULT, ReadinessReport
+from mobe.kernel import ReadinessReport
 
 from ..contracts import ProcessIdentity, _EnsureFailureFence, _LIFECYCLE_SETTLED_CAPACITY, _PendingCall, _Record
-
-_DOWNLOAD_VERDICT_SECONDS = 4.5
 
 
 def _failure_target(record: _Record) -> tuple[str, ...]:
@@ -104,6 +101,7 @@ class _ProcessEventsBehavior:
                 # Observation uncertainty must not change start/recovery policy.
                 pass
         record.starting = True
+        record.sdk_download = None
         record.attempt_kind = kind
         record.process = None
         record.identity = None
@@ -126,30 +124,29 @@ class _ProcessEventsBehavior:
         if allow_lifecycle:
             self._mark_lifecycle_native_admitted(correlation_id)
         if self._start_timeout_seconds > 0:
-            def elapsed() -> None:
-                self._await_download_verdict(key, generation, correlation_id)
-                self._emit_completion(
+            timer = threading.Timer(
+                self._start_timeout_seconds,
+                lambda: self._emit_completion(
                     HarnessStartTimerElapsedCommand(correlation_id, generation, scheduled_version, key)
-                )
-
-            timer = threading.Timer(self._start_timeout_seconds, elapsed)
+                ),
+            )
             timer.daemon = True
             self._timers[(key, generation)] = timer
             timer.start()
 
 
-    def _await_download_verdict(self, key: str, generation: int, correlation_id: str) -> None:
-        """Let the launcher first stop a running SDK download and check the cache (#2237).
+    def _defer_start(self, record: _Record, error: BaseException | None) -> bool:
+        """Keep ``record`` waiting if its start only began the SDK download (#2237).
 
-        Runs on the timer thread, never on the actor. It ends before the 65 s
-        that the lifecycle edge waits. Other starts time out at once.
+        Such a start is accepted, not failed: it uses no budget, a restore
+        keeps its row, and reconcile starts the harness when the download ends.
         """
-        assert self._io is not None
-        if self._start_timeout_seconds < START_TIMEOUT_SECONDS_DEFAULT or not self._io.downloads_sdk(correlation_id):
-            return
-        ends = time.monotonic() + _DOWNLOAD_VERDICT_SECONDS
-        while (key, generation) in self._timers and time.monotonic() < ends:
-            time.sleep(0.05)
+        download = getattr(error, "sdk_download", None)
+        if download is None:
+            return False
+        record.sdk_download = download
+        record.last_error = str(error)
+        return True
 
 
     def _is_failed(self, record: _Record) -> bool:
@@ -307,7 +304,7 @@ class _ProcessEventsBehavior:
         self._report_readiness(
             key,
             "ready"
-            if success
+            if success and record.sdk_download is None
             else ("failed" if self._is_failed(record) else "retrying"),
         )
         if record.explicit_correlation_id is not None:

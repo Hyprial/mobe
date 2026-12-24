@@ -911,7 +911,7 @@ it('projects a current startup refusal without inventing a stopped process', asy
 });
 
 it('shows the daemon text for an SDK that is not downloaded, and only that text', async () => {
-  const text = "Claude SDK 没下完，请先运行：\n'/a b/uv' run --version";
+  const text = '组件没有下载成功：下载超时。请检查网络后手动启动';
   const read = async (message: string) => {
     const { port } = portWith([{ ...AGENTS_LIST_ROW_NO_RUNSTATE[0],
       startupFailure: { operationId: 'failed-start', code: 'HARNESS_START_FAILED', message, failedAtMs: 1 },
@@ -919,5 +919,8 @@ it('shows the daemon text for an SDK that is not downloaded, and only that text'
     return (await createAgentsApi(port).list())[0].startupFailure?.message;
   };
   expect(await read(text)).toBe(`启动失败：${text}`);
+  expect(await read('组件下载后仍不完整，请手动启动')).toBe('启动失败：组件下载后仍不完整，请手动启动');
+  const waiting = '正在下载组件（约 160 MB），下好后会自动启动';
+  expect(await read(waiting)).toBe(waiting);
   expect(await read(`secret=not-for-ui ${text}`)).toBe('启动失败：运行程序未就绪，请检查配置后重新启动。');
 });

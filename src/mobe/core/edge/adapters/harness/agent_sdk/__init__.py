@@ -36,6 +36,7 @@ from mobe.core.runtime.ports.interface import (
     AgentRuntimeContext,
     ChildEnvironmentLaunch,
     ProgressObservation,
+    SdkDownloadPending,
     TurnClient,
     TurnClientFactory,
     TurnCompletedObserver,
@@ -72,7 +73,8 @@ from mobe.core.runtime.harness.streaming.process  import (
 from .launch_environment import _launch_runtime_context, _validate_runtime_context_environment
 from .missing_session import RECORD_NAME, claude_answered_missing, replace_session, transcript_is_absent
 from .readiness import observe_readiness, startup_stderr_tail
-from .sdk_cache import choose_sdk_cache, sdk_is_missing, sdk_not_downloaded_text, settled
+from .sdk_cache import choose_sdk_cache, settled
+from .sdk_download import SdkDownload
 
 # The turn-client seam predates the shared pump under these names; retain
 # them so existing composition and tests keep one import path.
@@ -404,7 +406,8 @@ class IsolatedAgentSdkClient:
             ),
         }
         self._startup_timeout_seconds = startup_timeout_seconds
-        self.downloads_sdk = False
+        self.sdk_download: SdkDownload | None = None
+        self.reconnects = False
         self._logger = logger
         self.last_ready: dict[str, object] | None = None
         self._process: asyncio.subprocess.Process | None = None
@@ -437,12 +440,6 @@ class IsolatedAgentSdkClient:
             f": {detail}" if detail else ""
         )
 
-    def missing_sdk(self) -> str | None:
-        """What to tell the user if this start is confirmed to lack the SDK; ask after it was stopped."""
-        if not self.downloads_sdk or not sdk_is_missing(self.command, self._env):
-            return None
-        return sdk_not_downloaded_text(self.command, windows=self._job_owned)
-
     async def _spawn(
         self, command: tuple[str, ...], **options: Any
     ) -> asyncio.subprocess.Process:
@@ -458,15 +455,19 @@ class IsolatedAgentSdkClient:
             self._on_created()
 
     async def __aenter__(self) -> Self:
-        self.command = await choose_sdk_cache(
-            self.command,
-            spawn=self._spawn,
-            started=self._cache_check_started,
-            group=self._process_group,
-            env=self._env,
-            logger=self._logger,
-        )
-        self.downloads_sdk = "--cache-dir" in self.command and "--offline" not in self.command
+        try:
+            self.command = await choose_sdk_cache(
+                self.command,
+                spawn=self._spawn,
+                started=self._cache_check_started,
+                group=self._process_group,
+                env=self._env,
+                logger=self._logger,
+                download=self.sdk_download,
+            )
+        except SdkDownloadPending as pending:
+            pending.permanent_start_failure = not self.reconnects
+            raise
         try:
             return await self._start_worker()
         except ConnectionError as refusal:
@@ -819,6 +820,7 @@ class ClaudeAgentSdkProcess(StreamingTurnProcess):
         actor_host: ActorHost | None = None,
         actor_host_fallback: Callable[[], object] | None = None,
         on_created: Callable[[Any], None] | None = None,
+        sdk_download: SdkDownload | None = None,
     ) -> None:
         if spec.harness != "claude" or not spec.headless:
             raise ValueError("Claude Agent SDK requires a managed headless spec")
@@ -834,6 +836,7 @@ class ClaudeAgentSdkProcess(StreamingTurnProcess):
         self._runtime_launch_custody = runtime_launch_custody
         self._on_created = on_created
         self.sdk_client: IsolatedAgentSdkClient | None = None
+        self._sdk_download = sdk_download
         _validated_claude_launch_environment(
             spec,
             env=env,
@@ -955,4 +958,6 @@ class ClaudeAgentSdkProcess(StreamingTurnProcess):
             complete_launch=self._complete_launch,
             runtime_launch_custody=self._runtime_launch_custody,
         )
+        self.sdk_client.sdk_download = self._sdk_download
+        self.sdk_client.reconnects = self._ready.is_set()
         return self.sdk_client

@@ -1,0 +1,349 @@
+"""The daemon downloads the Claude SDK once, before the start limit begins (#2237).
+
+The starts run the real launcher, actor and uv against a loopback index. Only
+the 60 s limit of a start is shortened. While the index holds a download back,
+it takes longer than that limit.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+import mobe.core.edge.adapters.harness.agent_sdk as agent_sdk
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
+from mobe.core.app.processes.supervisor import ManagedHarnessRuntime
+from mobe.core.edge.adapters.harness.agent_sdk import ClaudeAgentSdkProcess, sdk_cache, sdk_download
+from mobe.core.edge.adapters.harness.agent_sdk.sdk_download import SdkDownload
+from mobe.core.runtime.harness.runtime import launcher as launcher_module
+from mobe.core.runtime.ports.interface import SdkDownloadPending, SdkNotDownloadedError
+from mobe.kernel import HarnessLaunchSpec
+from tests.daemon.harnesses.agent_sdk.cache_choice.support import Index, Rig, write_wheel
+from tests.support.actor_hosts import module_actor_host_registry
+
+_LIMIT = 6.0
+
+posix = pytest.mark.skipif(os.name == "nt", reason="the stand-in uv is a POSIX script")
+
+
+@pytest.fixture
+def rig(tmp_path: Path):
+    root = tmp_path / "it's a dir"
+    root.mkdir()
+    index = Index(write_wheel(root))
+    yield Rig(root, index)
+    index.close()
+
+
+@pytest.fixture
+def daemon(rig: Rig, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(launcher_module, "START_TIMEOUT_SECONDS_DEFAULT", _LIMIT)
+    monkeypatch.setattr(
+        agent_sdk, "create_claude_sdk_client",
+        lambda spec, **options: rig.client(spec.name, process_group=options["process_group"]),
+    )
+    launcher = launcher_module.HarnessLauncher(
+        agent_sdk_factory=lambda spec: ClaudeAgentSdkProcess(
+            spec, env=rig.environment(spec.name), actor_host_fallback=module_actor_host_registry,
+            sdk_download=launcher._sdk_download,
+        ),
+        actor_host_fallback=module_actor_host_registry,
+        python_delivery_gate=python_worker_delivery_gate,
+        recorded_codex_versions=recorded_codex_versions,
+    )
+    runtime = ManagedHarnessRuntime(
+        launcher, start_timeout_seconds=_LIMIT, failure_budget=3, restart_backoff_seconds=60.0
+    )
+    try:
+        yield runtime
+    finally:
+        rig.index.released.set()
+        runtime.stop()
+
+
+@pytest.fixture
+def download():
+    one = SdkDownload()
+    yield one
+    one.close()
+
+
+def _spec(rig: Rig, name: str) -> HarnessLaunchSpec:
+    return HarnessLaunchSpec("claude", name, True, cwd=str(rig.root))
+
+
+def _rows(runtime: ManagedHarnessRuntime) -> dict[object, dict[str, object]]:
+    return {row["name"]: row for row in runtime.status()}
+
+
+def _until(condition, seconds: float = 30.0) -> None:
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, "the condition did not come true in time"
+        time.sleep(0.05)
+
+
+def _reconciled(runtime: ManagedHarnessRuntime, *names: str, key: str, value: object):
+    def reached() -> bool:
+        runtime.reconcile()
+        rows = _rows(runtime)
+        return all(rows[name].get(key) == value for name in names)
+
+    return reached
+
+
+def _copies(rig: Rig) -> list[Path]:
+    root = rig.shared.with_name("uv-sdk")
+    return sorted(root.iterdir()) if root.exists() else []
+
+
+def _check(rig: Rig, uv: str | None = None) -> tuple[str, ...]:
+    return sdk_cache._check_command(rig.client(uv=uv).command)
+
+
+def _refusal(download: SdkDownload, rig: Rig, uv: str | None = None) -> Exception:
+    return download.refusal(_check(rig, uv), env=rig.environment("a1"), logger=None, began=time.monotonic())
+
+
+def _ended(pending: Exception) -> sdk_download._Run:
+    assert isinstance(pending, SdkDownloadPending)
+    _until(lambda: not pending.sdk_download.running)
+    return pending.sdk_download
+
+
+@pytest.mark.parametrize("restored", [False, True], ids=["start", "restore"])
+def test_two_agents_wait_for_one_download_that_outlasts_the_limit(
+    rig: Rig, daemon: ManagedHarnessRuntime, restored: bool
+) -> None:
+    rig.index.hold.set()
+    specs = (_spec(rig, "a1"), _spec(rig, "a2"))
+    if restored:
+        daemon.restore(specs)
+    else:
+        for spec in specs:
+            assert daemon.start(spec)
+    _until(lambda: all(str(row.get("error")).startswith(SdkDownloadPending.MARK) for row in daemon.status()))
+    _until(lambda: rig.index.downloads == 1)
+
+    time.sleep(_LIMIT + 1)
+    daemon.reconcile()
+
+    for row in _rows(daemon).values():
+        assert str(row["error"]).startswith(SdkDownloadPending.MARK)
+        assert row.get("state") not in ("failed", "retrying")
+        assert not row["running"] and not row.get("starting")
+
+    rig.index.released.set()
+    _until(_reconciled(daemon, "a1", "a2", key="running", value=True))
+    assert rig.index.downloads == 1
+    assert all(row.get("error") is None for row in daemon.status())
+    assert len(_copies(rig)) == 1
+
+
+def test_a_failed_download_is_said_once_and_only_a_manual_start_tries_again(
+    rig: Rig, daemon: ManagedHarnessRuntime
+) -> None:
+    rig.index.gone.set()
+    for name in ("a1", "a2"):
+        assert daemon.start(_spec(rig, name))
+    _until(_reconciled(daemon, "a1", "a2", key="state", value="failed"))
+    asked = rig.index.downloads
+    for _ in range(5):
+        daemon.reconcile()
+        time.sleep(0.1)
+
+    for row in _rows(daemon).values():
+        assert row["error"] == "组件没有下载成功：连不上下载源，或下载中断。请检查网络后手动启动"
+    assert rig.index.downloads == asked
+    assert _copies(rig) == []
+
+    rig.index.gone.clear()
+    assert daemon.start(_spec(rig, "a1"))
+    _until(_reconciled(daemon, "a1", key="running", value=True))
+    assert _rows(daemon)["a2"]["state"] == "failed"
+
+
+def test_removing_one_waiting_agent_leaves_the_download_to_the_other(
+    rig: Rig, daemon: ManagedHarnessRuntime
+) -> None:
+    rig.index.hold.set()
+    for name in ("a1", "a2"):
+        assert daemon.start(_spec(rig, name))
+    _until(lambda: rig.index.downloads == 1)
+
+    daemon.remove("claude", "a1")
+    rig.index.released.set()
+    _until(_reconciled(daemon, "a2", key="running", value=True))
+
+    assert "a1" not in _rows(daemon) or not _rows(daemon)["a1"]["running"]
+    assert rig.index.downloads == 1
+
+
+def test_a_downloaded_sdk_starts_the_next_agent_without_the_network(
+    rig: Rig, daemon: ManagedHarnessRuntime
+) -> None:
+    assert daemon.start(_spec(rig, "a1"))
+    _until(_reconciled(daemon, "a1", key="running", value=True))
+    rig.index.requests.clear()
+
+    assert daemon.start(_spec(rig, "a2"))
+
+    assert _rows(daemon)["a2"]["running"]
+    assert rig.log.sources == ["downloaded"]
+    assert rig.index.requests == []
+
+
+def test_a_daemon_stop_ends_the_download_and_begins_no_other(rig: Rig, download: SdkDownload) -> None:
+    rig.index.hold.set()
+    pending = _refusal(download, rig)
+    assert isinstance(pending, SdkDownloadPending)
+    _until(lambda: rig.index.downloads == 1)
+    run = pending.sdk_download
+    pids = tuple(run._group.members()) if hasattr(run._group, "members") else ()
+
+    began = time.monotonic()
+    download.close()
+
+    assert time.monotonic() - began < 5
+    _until(lambda: not run.running, 5)
+    assert _copies(rig) == []
+    for pid in pids:
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+    assert isinstance(_refusal(download, rig), ConnectionError)
+    assert rig.index.downloads == 1
+
+
+def test_the_time_limit_ends_the_download(
+    rig: Rig, download: SdkDownload, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sdk_download, "DOWNLOAD_LIMIT_SECONDS", 2.0)
+    rig.index.hold.set()
+    run = _ended(_refusal(download, rig))
+    assert run.failure == "组件没有下载成功：下载超时。请检查网络后手动启动"
+    assert _copies(rig) == []
+
+
+def test_cleaning_up_leaves_another_uv_and_finished_copies_alone(
+    rig: Rig, download: SdkDownload, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = rig.shared.with_name("uv-sdk")
+    finished, left = root / "finished", root / "left-by-a-killed-daemon"
+    for path in (finished, left):
+        path.mkdir(parents=True)
+    (finished / ".mobe-complete").touch()
+    monkeypatch.setattr(sdk_download, "DOWNLOAD_LIMIT_SECONDS", 3.0)
+    rig.index.hold.set()
+    other = subprocess.Popen(
+        _check(rig), env=rig.environment("other"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    try:
+        _until(lambda: rig.index.downloads == 1)
+        run = _ended(_refusal(download, rig))
+        assert rig.index.downloads == 2
+        assert run.failure is not None
+        assert other.poll() is None
+        assert _copies(rig) == [finished]
+
+        rig.index.released.set()
+        assert other.wait(30) == 0
+    finally:
+        other.kill()
+        other.wait()
+
+
+def test_a_slower_start_shares_the_outcome_of_the_download_it_missed(rig: Rig, download: SdkDownload) -> None:
+    began = time.monotonic()
+    rig.index.gone.set()
+    run = _ended(_refusal(download, rig))
+    asked = rig.index.downloads
+
+    late = download.refusal(_check(rig), env=rig.environment("a2"), logger=None, began=began)
+
+    assert isinstance(late, SdkNotDownloadedError) and str(late) == run.failure
+    assert rig.index.downloads == asked
+
+
+def test_a_download_that_does_not_help_is_not_repeated(rig: Rig, download: SdkDownload) -> None:
+    assert _ended(_refusal(download, rig)).failure is None
+    assert len(_copies(rig)) == 1
+
+    refusal = _refusal(download, rig)
+
+    assert isinstance(refusal, SdkNotDownloadedError)
+    assert str(refusal) == "组件下载后仍不完整，请手动启动"
+    assert _copies(rig) == []
+    assert rig.index.downloads == 1
+
+
+@posix
+def test_a_full_disk_is_named(rig: Rig, download: SdkDownload) -> None:
+    uv = rig.root / "uv"
+    uv.write_text("#!/bin/sh\necho 'error: No space left on device (os error 28)' >&2\nexit 2\n", encoding="utf-8")
+    uv.chmod(0o755)
+    run = _ended(_refusal(download, rig, str(uv)))
+    assert run.failure == "组件没有下载成功：磁盘空间不足。请检查网络后手动启动"
+
+
+def test_a_uv_that_cannot_run_ends_the_download(rig: Rig, download: SdkDownload, tmp_path: Path) -> None:
+    run = _ended(_refusal(download, rig, str(tmp_path / "absent")))
+    assert run.failure == "组件没有下载成功：无法运行下载程序。请检查网络后手动启动"
+    assert _copies(rig) == []
+
+
+@posix
+@pytest.mark.anyio
+async def test_checks_that_ran_out_of_time_begin_no_download(
+    rig: Rig, download: SdkDownload, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.fill(shared=True)
+    uv = rig.root / "uv"
+    uv.write_text(
+        f'#!/bin/sh\ncase " $* " in *" --offline "*) sleep 60 & wait;; esac\nexec "{rig.uv}" "$@"\n', encoding="utf-8"
+    )
+    uv.chmod(0o755)
+    monkeypatch.setattr(sdk_cache, "OFFLINE_CHECK_SECONDS", 4.0)
+    client = rig.client(uv=str(uv))
+    client.sdk_download = download
+
+    async with client:
+        assert client.last_ready is not None
+
+    assert rig.log.sources == ["unchecked"]
+    assert download._run is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("reconnects", [False, True])
+async def test_only_a_first_start_ends_its_process_to_wait(
+    rig: Rig, download: SdkDownload, reconnects: bool
+) -> None:
+    rig.index.hold.set()
+    client = rig.client()
+    client.sdk_download, client.reconnects = download, reconnects
+    with pytest.raises(SdkDownloadPending) as pending:
+        await client.__aenter__()
+    assert pending.value.permanent_start_failure is not reconnects
+
+
+def test_an_early_failure_keeps_its_own_reason() -> None:
+    class Failed:
+        last_error = "worker refused"
+
+        def wait_ready(self, *, timeout: float) -> bool:
+            return False
+
+        def stop(self) -> None:
+            pass
+
+    launcher = launcher_module.HarnessLauncher(
+        agent_sdk_factory=lambda spec: Failed(),
+        python_delivery_gate=python_worker_delivery_gate,
+        recorded_codex_versions=recorded_codex_versions,
+    )
+    with pytest.raises(RuntimeError, match="worker refused"):
+        launcher.start(HarnessLaunchSpec("claude", "a1", True))

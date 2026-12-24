@@ -1,13 +1,15 @@
-"""One daemon text for a start that lacks the SDK, on every surface (#2237)."""
+"""What a start that waits for the SDK, or lacks it, says on every surface (#2237)."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
-from mobe.core.runtime.ports.interface import SdkNotDownloadedError
+from mobe.core.runtime.ports.interface import SdkDownloadPending, SdkNotDownloadedError
 from tests.daemon.ipc.contracts.agent.inventory.enumeration import _wire_af_unix
 
-_TEXT = f"{SdkNotDownloadedError.MARK}，请先运行：\n'/a b/uv' run --cache-dir '/{'long/' * 80}' --version"
+_TEXT = f"{SdkNotDownloadedError.MARK}：下载超时。请检查网络后手动启动"
 
 
 def _start(app, lifecycle_host, tmp_path, error):
@@ -21,16 +23,33 @@ def _start(app, lifecycle_host, tmp_path, error):
     response = _wire_af_unix(
         app, "agent.start", {"name": "worker", "harness": "claude", "mode": "headless", "cwd": str(tmp_path)}
     )
+    return response, len(launches)
+
+
+def _listed(app):
     row, = _wire_af_unix(app, "agent.list", {})["result"]["agents"]
-    return response["error"], row.get("startupFailure"), len(launches)
+    return row.get("startupFailure")
 
 
 def test_the_start_answer_and_the_agent_list_show_the_same_text_after_one_launch(
     app, pinned_binary, lifecycle_host, tmp_path
 ):
-    error, listed, launches = _start(app, lifecycle_host, tmp_path, SdkNotDownloadedError(_TEXT))
-    assert (error["code"], error["message"]) == ("HARNESS_START_FAILED", _TEXT)
+    response, launches = _start(app, lifecycle_host, tmp_path, SdkNotDownloadedError(_TEXT))
+    listed = _listed(app)
+    assert (response["error"]["code"], response["error"]["message"]) == ("HARNESS_START_FAILED", _TEXT)
     assert (listed["code"], listed["message"]) == ("HARNESS_START_FAILED", _TEXT)
+    assert launches == 1
+
+
+def test_a_start_that_waits_for_the_download_is_accepted_and_says_so(
+    app, pinned_binary, lifecycle_host, tmp_path
+):
+    pending = SdkDownloadPending(SimpleNamespace(running=True, failure=None))
+    response, launches = _start(app, lifecycle_host, tmp_path, pending)
+    assert "error" not in response, response
+    assert response["result"]["readiness"] == "unconfirmed"
+    assert str(pending) in response["result"]["warnings"]
+    assert _listed(app)["message"] == str(pending)
     assert launches == 1
 
 
@@ -41,7 +60,7 @@ def test_the_start_answer_and_the_agent_list_show_the_same_text_after_one_launch
 def test_other_failures_keep_their_retry_and_never_show_the_text(
     app, pinned_binary, lifecycle_host, tmp_path, error
 ):
-    answered, listed, launches = _start(app, lifecycle_host, tmp_path, error)
+    response, launches = _start(app, lifecycle_host, tmp_path, error)
     assert launches > 1
-    assert not answered["message"].startswith(SdkNotDownloadedError.MARK)
-    assert SdkNotDownloadedError.MARK not in str(listed)
+    assert not response["error"]["message"].startswith(SdkNotDownloadedError.MARK)
+    assert SdkNotDownloadedError.MARK not in str(_listed(app))

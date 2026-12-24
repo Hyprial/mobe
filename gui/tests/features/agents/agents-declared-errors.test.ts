@@ -312,7 +312,7 @@ it('shows a definite model refusal without echoing raw diagnostics', () => {
 });
 
 it('shows the daemon text for an SDK that is not downloaded', () => {
-  const text = "Claude SDK 没下完，请先运行：\n'/a b/uv' run --version";
+  const text = '组件没有下载成功：下载超时。请检查网络后手动启动';
   expect(startFailureMessage(new AgentRequestError('HARNESS_START_FAILED', text, 'dispatched')).text)
     .toBe(`启动失败：${text}`);
   expect(startFailureMessage(new AgentRequestError('HARNESS_START_FAILED', `worker said: ${text}`, 'dispatched')).text)

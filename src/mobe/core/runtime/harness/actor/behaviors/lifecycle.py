@@ -338,6 +338,8 @@ class _LifecycleBehavior:
         deadline = time.monotonic() + max(0.0, timeout)
         with self._generation_lock:
             self._closing = True
+        if self._io is not None:
+            self._io.close_downloads()
         for timer in tuple(self._lifecycle_retry_timers.values()):
             timer.cancel()
         self._lifecycle_retry_timers.clear()

@@ -494,6 +494,9 @@ class _DeliveryBehavior(_DeliveryGateMixin):
             record.starting = True
             record.completed_start = event
             return
+        if self._defer_start(record, event.error):
+            self._finish_start_attempt(event.harness_id, record, True, None)
+            return
         if event.error is not None:
             self._record_failure(
                 event.harness_id,

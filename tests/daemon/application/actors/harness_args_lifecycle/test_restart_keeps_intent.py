@@ -128,7 +128,7 @@ def test_a_restart_without_the_sdk_records_the_whole_command(
     app, launcher = real_rig
     cell = _started_with_template(app)
     allow, deny = _template_rules()
-    text = f"{SdkNotDownloadedError.MARK}\n{'x' * 600} --version"
+    text = f"{SdkNotDownloadedError.MARK}：{'x' * 600}"
 
     def failing(_spec: Any) -> Any:
         raise SdkNotDownloadedError(text)

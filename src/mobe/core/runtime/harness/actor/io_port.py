@@ -113,7 +113,6 @@ class ProcessIoPort:
         self._condition = threading.Condition(self._lock)
         self._in_flight: set[_CompletionReceipt] = set()
         self._process_owners: set[object] = set()
-        self._starting: dict[str, ManagedHarnessProcess] = {}
         self._slots = threading.BoundedSemaphore(max(1, max_workers) * 4)
 
     def start(
@@ -179,7 +178,6 @@ class ProcessIoPort:
                     if not validated_spec.headless:
                         return
                     created_process = raw
-                    self._starting[correlation_id] = raw
                     (
                         created_identity,
                         watcher_thread,
@@ -205,7 +203,6 @@ class ProcessIoPort:
                     raise
                 finally:
                     watch_done.set()
-                    self._starting.pop(correlation_id, None)
                     if watcher_thread is not None:
                         watcher_thread.join(_WATCHER_JOIN_TIMEOUT_SECONDS)
                     observed_process = (
@@ -294,10 +291,11 @@ class ProcessIoPort:
             orphan_start=True,
         )
 
-    def downloads_sdk(self, correlation_id: str) -> bool:
-        """Whether the start still running under ``correlation_id`` is downloading its SDK."""
-        client = getattr(self._starting.get(correlation_id), "sdk_client", None)
-        return client is not None and client.downloads_sdk
+    def close_downloads(self) -> None:
+        """End what the launcher downloads for later starts; no start waits for it here."""
+        close = getattr(self._launcher, "close_downloads", None)
+        if callable(close):
+            close()
 
     def stop(
         self,

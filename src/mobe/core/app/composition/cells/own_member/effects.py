@@ -356,7 +356,8 @@ class OwnMemberEffects:
         else:
             if self._own_running(harnesses, own):
                 self._own_down(own)
-            policies.forget(own.key)
+            if self._own_sdk_text(harnesses, own) is None:
+                policies.forget(own.key)
             self._policy_event("warn", POLICY_APPLY_FAILED_EVENT, intent, spec,
                                code=code, detail=detail, rolledBack=False, action=action)
             return self._completion(intent, None, code, detail)
@@ -474,7 +475,8 @@ class OwnMemberEffects:
         self, harnesses: Any, own: _OwnHarness, started: Any
     ) -> tuple[str | None, str | None]:
         if isinstance(started, Mapping) and started.get("readiness") == "unconfirmed":
-            return "MEMBER_NOT_READY", f"{own.harness_id} did not confirm readiness"
+            waiting = self._own_sdk_text(harnesses, own)
+            return "MEMBER_NOT_READY", waiting or f"{own.harness_id} did not confirm readiness"
         if not self._own_running(harnesses, own):
             return "MEMBER_NOT_RUNNING", f"{own.harness_id} is not running after start"
         return None, None
@@ -495,6 +497,13 @@ class OwnMemberEffects:
             {"target": own.actor, "provider": own.spec.harness, "agentsOnly": True},
             keep_intent=keep_intent,
         )
+
+    @staticmethod
+    def _own_sdk_text(harnesses: Any, own: _OwnHarness) -> str | None:
+        """What the daemon says about the SDK that the start of *own* waits for, if it does (#2237)."""
+
+        row = harnesses.actor.read_harness(own.harness_id)
+        return sdk_not_downloaded_reason(str(getattr(row, "error", None) or ""))
 
     @staticmethod
     def _own_running(harnesses: Any, own: _OwnHarness) -> bool:

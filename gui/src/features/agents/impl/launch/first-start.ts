@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AgentDirectoryRow } from '../api';
-import { startFailureMessage, toAgentRequestError } from '../api/agent-writes';
+import { isDownloading, startFailureMessage, toAgentRequestError } from '../api/agent-writes';
 import type { AgentModelConfiguration, AgentModelStatus } from '../api/model-binding';
 import type { AgentEditViewModel } from '../edit/agent-edit-view-model';
 import { draftFromCell, effectiveEntry, type CellDocument, type CellDraft } from '../edit/cell-draft';
@@ -133,6 +133,10 @@ export function useFirstStart(input: AgentEditControllerInput, state: Editing, a
         }
       }
       const failure = observed.startupFailure;
+      if (failure && isDownloading(failure.message)) {
+        baseline = observed;
+        return report({ state: 'check', message: failure.message });
+      }
       if (failure && failure.operationId !== baseline.startupFailure?.operationId) return failed(failure.message);
       report(CHECK);
     } catch {

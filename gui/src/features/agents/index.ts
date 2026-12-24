@@ -46,6 +46,7 @@ export {
 } from './impl/api/agent-adapter-bindings';
 export {
   agentFailureMessage,
+  isDownloading,
   startFailureMessage,
   toAgentRequestError,
 } from './impl/api/agent-writes';

@@ -116,7 +116,9 @@ class _ReconcileBehavior:
                 # harvests it -- that harvest is the disposition, so this
                 # is where its readiness report is written (reconcile-kind
                 # starts never reach `_finish_start_attempt`).
-                if completed.error is not None:
+                if self._defer_start(record, completed.error):
+                    self._report_readiness(key, "retrying")
+                elif completed.error is not None:
                     self._record_failure(
                         key,
                         record,
@@ -161,6 +163,14 @@ class _ReconcileBehavior:
                     self._report_readiness(key, "ready")
                     restarted += 1
                 self._finish_start(completed.correlation_id)
+            download = record.sdk_download
+            if download is not None:
+                if download.running:
+                    continue
+                record.sdk_download = None
+                if download.failure is not None:
+                    self._record_failure(key, record, download.failure, permanent=True)
+                    self._report_readiness(key, "failed")
             if self._is_failed(record):
                 # Failed is terminal: nothing in reconcile ever puts the
                 # harness back into the start queue.  The only ways out are

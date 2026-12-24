@@ -65,12 +65,14 @@ class Index:
     """Loopback package index; ``requests`` lists every path asked for.
 
     While ``hold`` is set, a wheel download sends its first half and then
-    waits, which is what a slow network looks like to uv.
+    waits, which is what a slow network looks like to uv. While ``gone`` is
+    set, the wheel cannot be downloaded.
     """
 
     def __init__(self, wheel: Path) -> None:
         self.requests: list[str] = []
         self.hold = threading.Event()
+        self.gone = threading.Event()
         self.released = threading.Event()
         index = self
 
@@ -89,7 +91,7 @@ class Index:
                     ).encode()
                 elif self.path == f"/files/{WHEEL}.metadata":
                     data = metadata
-                elif self.path == f"/files/{WHEEL}":
+                elif self.path == f"/files/{WHEEL}" and not index.gone.is_set():
                     slow = index.hold.is_set()
                 else:
                     self.send_error(404)

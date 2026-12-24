@@ -11,7 +11,7 @@ import uuid
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Generic, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Generic, TypeVar, cast
 from mobe.core.runtime.ports import (
     AgentDirectoryNotice,
     HarnessResult,
@@ -296,6 +296,7 @@ class _Record:
     # actually succeeds, or an explicit operator start, clears the counter.
     restart_after: float | None = None
     last_error: str | None = None
+    sdk_download: Any = None
     liveness_binding: object | None = None
     delivery_member: tuple[str, str] | None = None
     observation_entity_token: str | None = None

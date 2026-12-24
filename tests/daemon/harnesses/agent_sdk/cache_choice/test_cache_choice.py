@@ -220,11 +220,11 @@ async def test_the_checks_together_delay_the_worker_by_one_limit_and_leave_no_pr
     worker_began, offline = spawned[-1]
     assert not offline
     assert worker_began - began <= sdk_cache.OFFLINE_CHECK_SECONDS + 0.5
-    assert rig.log.sources == ["network"]
+    assert rig.log.sources == ["unchecked"]
     _assert_ended(runs, count)
 
 
-@pytest.mark.parametrize(("code", "source"), [(0, "agent"), (1, "network")], ids=["passed", "failed"])
+@pytest.mark.parametrize(("code", "source"), [(0, "agent"), (1, "unchecked")], ids=["passed", "failed"])
 async def test_cleanup_that_crosses_the_limit_is_finished_and_keeps_the_result(
     monkeypatch: pytest.MonkeyPatch, code: int, source: str
 ) -> None:

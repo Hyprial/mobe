@@ -247,6 +247,27 @@ describe('主 Agent 首次保存并启动', () => {
     expect(shell.navigate).toHaveBeenCalledTimes(1);
   });
 
+  it('shows a running download as waiting, and then the same failure as the last time', async () => {
+    const waiting = '正在下载组件（约 160 MB），下好后会自动启动';
+    const failed = '启动失败：组件没有下载成功：下载超时。请检查网络后手动启动';
+    const failure = (message: string) => ({ startupFailure: { operationId: message, message } });
+    const { result, row, list, start, launch } = await setup(failure(failed));
+    start.mockImplementationOnce(async () => {
+      list.mockResolvedValue([{ ...row, ...failure(waiting) }]);
+      return { accepted: true, running: false, warnings: [] };
+    });
+    await launch();
+    const view = render(<AgentEditView {...result.current} />);
+    expect(screen.getByText(waiting)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '重试启动' })).toBeNull();
+
+    list.mockResolvedValue([{ ...row, ...failure(failed) }]);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '检查状态' })); });
+    view.rerender(<AgentEditView {...result.current} />);
+    expect(screen.getByText(failed)).toBeInTheDocument();
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['SUBMIT_OUTCOME_UNKNOWN', 'AGENT_LAUNCH_IN_PROGRESS', 'AGENT_ALREADY_RUNNING',
     'LIFECYCLE_OPERATION_TIMEOUT', 'LIFECYCLE_COMPENSATION_TIMEOUT', 'DOMAIN_COMMAND_TIMEOUT'])(
     'checks %s by reading the directory, never repeating start', async code => {

@@ -1,1 +1,0 @@
-- Claude Agent 因 Claude SDK 没下完而在时限内启动不了时，CLI、`agent list` 和 GUI 会直接说明原因，并给出预下载命令；命令完成后再启动该 Agent 即可（#2237）

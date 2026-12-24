@@ -44,6 +44,7 @@ class _WorkerStatusSnapshot:
         desired: "DesiredState | None" = None,
         run_states: dict | None = None,
         start_failures: dict | None = None,
+        sdk_texts: dict[str, str] | None = None,
     ) -> None:
         self.statuses = statuses
         self.running_by_actor = running_by_actor
@@ -54,6 +55,7 @@ class _WorkerStatusSnapshot:
         self.desired = desired
         self.run_states = run_states or {}
         self.start_failures = start_failures or {}
+        self.sdk_texts = sdk_texts or {}
         self.start_models = StartupModels(desired) if self.start_failures and desired is not None else None
 
 
@@ -99,6 +101,10 @@ class _WorkerSnapshotMixin:
         snapshot = self._current_worker_snapshot()
         if snapshot is None:
             return {}
+        waiting = snapshot.sdk_texts.get(agent.uri)
+        if waiting is not None:
+            return {"startupFailure": {"operationId": f"sdk-download:{waiting}",
+                    "code": ipc_errors.HARNESS_START_FAILED, "message": waiting, "failedAtMs": 0}}
         row = getattr(snapshot, "start_failures", {}).get(agent.uri)
         if row is None:
             return {}
@@ -153,6 +159,7 @@ class _WorkerSnapshotMixin:
             f"{spec.harness}:{spec.member or spec.name}": spec for spec in specs
         }
         running_by_actor: dict[str, bool] = {}
+        sdk_texts: dict[str, str] = {}
         for status in statuses:
             if not isinstance(status, dict):
                 continue
@@ -163,12 +170,11 @@ class _WorkerSnapshotMixin:
                 continue
             running = bool(status.get("running"))
             status_spec = specs_by_status_id.get(str(status.get("id")))
-            running_by_actor.setdefault(
-                self._canonical_harness_uri(
-                    name, status_spec or specs_by_name.get(name)
-                ),
-                running,
-            )
+            uri = self._canonical_harness_uri(name, status_spec or specs_by_name.get(name))
+            running_by_actor.setdefault(uri, running)
+            text = sdk_not_downloaded_reason(str(status.get("error") or ""))
+            if text is not None and not running:
+                sdk_texts[uri] = text
             running_by_actor.setdefault(name, running)
         read_refs = getattr(self._harnesses, "projected_worker_session_refs", None)
         refs = read_refs() if callable(read_refs) else {}
@@ -186,6 +192,7 @@ class _WorkerSnapshotMixin:
         failures, stops = journal.read_runtime_receipts() if journal is not None else ({}, {})
         return _WorkerStatusSnapshot(
             start_failures=failures,
+            sdk_texts=sdk_texts,
             statuses=tuple(statuses),
             running_by_actor=running_by_actor,
             session_ref_by_actor=session_ref_by_actor,
