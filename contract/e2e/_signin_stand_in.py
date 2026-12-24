@@ -62,7 +62,7 @@ USER_KEY = "/api/auth/mobe/user-key"
 class Reject(Exception):
     """One refused request: the status and the public error body."""
 
-    def __init__(self, status: int, error: str, **extra: Any) -> None:
+    def __init__(self, status: int, error: str, /, **extra: Any) -> None:
         super().__init__(error)
         self.status = status
         self.body = {"error": error, **extra}
