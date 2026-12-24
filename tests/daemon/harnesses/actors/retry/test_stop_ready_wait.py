@@ -228,10 +228,11 @@ def test_a_start_without_a_known_program_says_how_to_go_on(rigs):
     rig.monkeypatch.setattr(rig.harness, "_start_timeout_seconds", 0.1)
     rig.prepared.clear()
     starting = rig.background(rig.preparing)
-    wait_until(lambda: "no program is known" in rig.row.get("error", ""), timeout=5)
+    wait_until(lambda: "No program is known" in rig.row.get("error", ""), timeout=5)
     assert "`mobe daemon restart`" in rig.row["error"]
     text = rig.not_stopped()
-    assert "`mobe daemon restart`" in text and "still appears is stopped" in text and "Only this Agent" in text
+    places = [text.index(step) for step in ("working folder can be opened", "look again", "`mobe daemon restart`", "still appears is stopped")]
+    assert places == sorted(places)
     rig.refused_beside_it()
     assert not rig.children
     rig.prepared.set()

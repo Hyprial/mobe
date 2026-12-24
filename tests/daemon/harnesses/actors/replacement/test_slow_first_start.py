@@ -113,7 +113,7 @@ def slow(real_rig, monkeypatch):
 
 def test_a_slow_first_start_is_waited_for(slow):
     starting = slow.background(slow.managed)
-    wait_until(lambda: "no answer for 0.1 s, and no program is known" in slow.row.get("error", ""), timeout=5)
+    wait_until(lambda: "no answer for 0.1 s. No program is known yet" in slow.row.get("error", ""), timeout=5)
     assert slow.row["starting"]
     slow.only_one()
     slow.answer.set()
@@ -139,7 +139,7 @@ def test_a_first_start_that_never_answers_can_be_stopped(slow, monkeypatch):
     starting.join(10)
     error, = slow.errors
     assert error.code == "LIFECYCLE_OPERATION_UNSETTLED"
-    assert str(error).startswith("Not started yet: the start of worker is slow. It hangs before any program is known")
+    assert str(error).startswith("Not started yet: the start of worker is slow. No program is known yet")
     assert "`mobe daemon restart`" in str(error) and "agent stop" not in str(error)
     monkeypatch.setattr(lifecycle_ops, "LIFECYCLE_WAIT_MARGIN_SECONDS", 0.3)
     with pytest.raises(DaemonRequestError, match=f"Not stopped yet: {KEY}.*`mobe daemon restart`.*still appears is stopped") as refused:

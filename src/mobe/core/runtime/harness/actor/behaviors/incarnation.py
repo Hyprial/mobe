@@ -44,6 +44,13 @@ from mobe.kernel import (
 from ..contracts import ProcessIdentity, _EnsureFailureFence
 
 
+_START_WAITS = (
+    "No program is known yet: the start may be waiting for its turn, or be stuck in its preparation "
+    "(working folder, disk). Stopping cannot end that. Check that the working folder can be opened, wait a "
+    "moment and look again. Only if this stays, restart the daemon: `mobe daemon restart`."
+)
+
+
 class _IncarnationBehavior:
     def _lifecycle_entity_error(self, request) -> tuple[str, str] | None:
         expected = request.expected_entity_token
@@ -90,12 +97,13 @@ class _IncarnationBehavior:
     def has_unstopped_process(self, actor: str) -> bool:
         return any(self._open_starts(actor))
 
-    def start_program_known(self, actor: str) -> bool:
-        """False says only that no program is known, not that there is none."""
+    def start_waits(self, actor: str) -> str | None:
+        """What to do while no program is known, which does not say that there is none."""
 
         starts = self._start_inflight.copy().items()
-        return self.has_unstopped_process(actor) or any(
+        known = self.has_unstopped_process(actor) or any(
             name == actor and self._io.program_known(start) for start, (_, name, _) in starts)
+        return None if known else _START_WAITS
 
     def _open_starts(self, actor: str) -> list[HarnessProcessStarted | None]:
         """The late process, or None while the launcher has not returned, of each open start."""
@@ -153,8 +161,8 @@ class _IncarnationBehavior:
         return any(start[0] == key for start in self._start_inflight.values())
 
     def _end_open_starts(self, key: str) -> None:
-        for correlation, start in self._start_inflight.items():
-            if start[0] == key:
+        for correlation, held in self._start_threads.items():
+            if held == key:
                 self._io.end_start(correlation)
 
     def left_by_start(self, key: str) -> str | None:
