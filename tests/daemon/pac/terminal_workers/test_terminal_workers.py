@@ -67,11 +67,13 @@ def world(composed):
         load_authored=load_authored_workflow,
     )
     app._workflow_service = service
+    app._inbox = SimpleNamespace(pending_messages=lambda _actor: ())
+    app._presence = SimpleNamespace(online_actors=lambda: ())
     try:
         yield SimpleNamespace(app=app, specs=specs, processes=launcher.processes,
                               sender=sender, service=service)
     finally:
-        app._workflow_service = None
+        app._workflow_service = app._inbox = app._presence = None
         assert service.close()
 
 
@@ -122,7 +124,7 @@ def test_a_workflow_worker_does_its_task_in_a_terminal_and_is_then_reclaimed(wor
         [node] = service.status(run_id=graph_id)["nodes"]
         assert node["state"] == "requested"
         [message] = _task_messages(world, "do the work")
-        assert message["recipient"] == node["owner"]
+        assert message["recipient"] == agent.uri
 
         assert _complete(app, agent, message)["ok"] is True
         service._tick()
