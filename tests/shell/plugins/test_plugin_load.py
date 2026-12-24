@@ -324,7 +324,7 @@ def test_plan_support_is_derived_from_capability_declaration(
     ]
 
     monkeypatch.setitem(
-        capabilities._DECLARATIONS[("pi", False)],
+        capabilities._DECLARATIONS["pi"],
         capabilities.Capability.PLUGIN_INJECTION,
         CapabilitySupport(SupportLevel.UNSUPPORTED),
     )

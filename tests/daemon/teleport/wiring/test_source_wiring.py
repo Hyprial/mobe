@@ -125,7 +125,7 @@ def test_describe_reads_the_launch_spec_after_syncing_session_refs(
         name=NAME,
         uri=URI,
         harness="claude",
-        headless=True,
+        headless=False,
         args=("--model", "m1"),
         session_ref="sess-1",
         cwd=None,
