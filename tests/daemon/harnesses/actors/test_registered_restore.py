@@ -167,7 +167,7 @@ def test_a_taken_over_target_keeps_its_ordinary_retries(fleet) -> None:
     held.launcher.broken.add("a")
     held.register("a")
 
-    with pytest.raises(RuntimeError, match="refuses to start"):
+    with pytest.raises(RuntimeError, match="private terminal host is unavailable"):
         held.facade.start(_spec("a"))
     held.launcher.broken.clear()
 

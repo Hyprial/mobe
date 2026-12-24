@@ -280,7 +280,7 @@ def test_an_immediate_second_stop_goes_on_as_before(rig):
 def test_a_launch_that_fails_after_the_stop_is_retried_as_before(rig):
     rig.begin()
     rig.launch_error = RuntimeError("injected launch failure")
-    rig.refuse(rig.new, "injected launch failure")
+    rig.refuse(rig.new, "private terminal host is unavailable")
     assert rig.record.process is None and rig.row["state"] == "retrying"
     rig.launch_error = None
     rig.restarted_once(rig.new)
