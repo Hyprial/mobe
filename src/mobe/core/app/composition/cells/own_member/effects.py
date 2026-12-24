@@ -365,7 +365,7 @@ class OwnMemberEffects:
                            rollbackCode=back_code, action=action)
         if back_code is not None:
             return self._completion(
-                intent, None, code, f"{detail}; rollback failed: {back_detail}"
+                intent, None, code, f"{detail}\nrollback failed: {back_detail}"
             )
         if previous is not None:
             policies.mark_verified(own.key)
@@ -455,7 +455,7 @@ class OwnMemberEffects:
                 policies.release(own.key)
             started = self._own_start(own, own.running_spec)
         except Exception as error:  # noqa: BLE001 - a failed relaunch is reported, never raised
-            return _error_code(error), str(error)[:300]
+            return _error_code(error), sdk_not_downloaded_reason(str(error)) or str(error)[:300]
         finally:
             policies.release(own.key)
         return self._own_started(harnesses, own, started)

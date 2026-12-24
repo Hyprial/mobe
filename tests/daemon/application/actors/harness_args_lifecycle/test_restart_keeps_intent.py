@@ -122,22 +122,31 @@ def test_a_policy_restart_whose_starts_fail_keeps_a_restorable_launch_intent(
     _keeps_intent_after_failed_restart(app, launcher, broken, cell.cell_id)
 
 
+@pytest.mark.parametrize("first_ensure", [False, True])
 def test_a_restart_without_the_sdk_records_the_whole_command(
-    real_rig: Any, monkeypatch: pytest.MonkeyPatch
+    real_rig: Any, monkeypatch: pytest.MonkeyPatch, first_ensure: bool
 ) -> None:
+    """Both failures keep their command whole, each alone at the end of its line."""
+
     app, launcher = real_rig
-    cell = _started_with_template(app)
-    allow, deny = _template_rules()
+    if first_ensure:
+        _start_without_cell_policy(app, monkeypatch)
+    else:
+        cell_id = _started_with_template(app).cell_id
     text = f"{SdkNotDownloadedError.MARK}\n{'x' * 600} --version"
 
     def failing(_spec: Any) -> Any:
         raise SdkNotDownloadedError(text)
 
     monkeypatch.setattr(launcher, "start", failing)
-    _set_rules(app, "foo", allow=allow, deny=[*deny, _EXTRA_DENY])
-    wait_until(lambda: (member := _member(app, cell.cell_id)) is not None
+    if first_ensure:
+        cell_id = _cell(app, "foo")[2].cell_id
+    else:
+        allow, deny = _template_rules()
+        _set_rules(app, "foo", allow=allow, deny=[*deny, _EXTRA_DENY])
+    wait_until(lambda: (member := _member(app, cell_id)) is not None
                and member.last_error is not None, timeout=30.0)
-    assert text in _member(app, cell.cell_id).last_error
+    assert _member(app, cell_id).last_error == f"{text}\nrollback failed: {text}"
 
 
 def test_a_first_compose_ensure_whose_starts_fail_keeps_a_restorable_launch_intent(
