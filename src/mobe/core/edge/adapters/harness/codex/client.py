@@ -66,7 +66,6 @@ from mobe.core.edge.adapters.harness.codex.process import (
     _CodexSession,
     _CodexTurnOutcome,
     _managed_process_group,
-    resolve_codex_executable,
     _spawn_managed_codex,
     _thread_id,
     encode_app_server_message,
@@ -180,10 +179,7 @@ class CodexAppServerClient(
                         "complete child environment disagrees with Codex runtime context"
                     )
                 if self._gateway_execution is None:
-                    prepare_codex_runtime_context(
-                        runtime_context,
-                        codex_executable=lambda: resolve_codex_executable(base_environment, command[0]),
-                    )
+                    prepare_codex_runtime_context(runtime_context)
                 launch_command = command
             else:
                 if (

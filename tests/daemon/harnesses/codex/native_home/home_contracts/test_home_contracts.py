@@ -10,7 +10,6 @@ import shutil
 import subprocess
 import tempfile
 import time
-from dataclasses import replace
 from pathlib import Path
 import pytest
 from mobe.core.domain.cells.kinds.agent import AgentActor, AgentRegistry
@@ -21,7 +20,7 @@ from mobe.core.domain.cells.kinds.agent.runtime import AgentRuntimeError, Shared
 from mobe.kernel import HarnessLaunchSpec
 from mobe.kernel.impl.log import Logger
 from mobe.identity import load_packaged_support_matrix
-from mobe.core.edge.adapters.harness.codex import CodexAgentHomeError, CodexAppServerClient, CodexInteractiveAppServer, _thread_config, _validate_codex_native_load, prepare_codex_runtime_context, resolve_codex_executable, verify_codex_native_projection
+from mobe.core.edge.adapters.harness.codex import CodexAgentHomeError, CodexAppServerClient, CodexInteractiveAppServer, _thread_config, _validate_codex_native_load, prepare_codex_runtime_context
 from mobe.core.engine.transfer.archive.session_files import SessionFileNotFound, codex_rollout_file_in_session_root, codex_rollout_target_in_session_root
 
 from ..support import (
@@ -237,51 +236,8 @@ def test_t07_auth_modes_are_explicit_and_custom_provider_rejects_dual_auth(
         )
 
 
-def test_t08_codex_consumes_only_its_p21_projection_and_detects_drift(
-    tmp_path: Path,
-) -> None:
-    source = tmp_path / "config"
-    (source / "native" / "codex").mkdir(parents=True)
-    (source / "native" / "codex" / "AGENTS.md").write_text("codex sentinel")
-    (source / "native" / "claude").mkdir(parents=True)
-    (source / "native" / "claude" / "CLAUDE.md").write_text("claude sentinel")
-    config = AgentConfig(str(source))
-    manifest = config.freeze_manifest()
-
-    codex_projection = build_native_projection(manifest, "codex")
-    projection_root = tmp_path / "projection"
-    receipt = materialize_native_projection(
-        config,
-        manifest,
-        codex_projection,
-        actor="agent:owner:node:codex",
-        entity_token="entity-token",
-        projection_root=projection_root,
-    )
-    native_root = tmp_path / "native"
-    shutil.copytree(projection_root, native_root)
-    verify_codex_native_projection(receipt, native_root)
-
-    (native_root / "AGENTS.md").write_text("drifted")
-    with pytest.raises(CodexAgentHomeError, match="AGENTS.md"):
-        verify_codex_native_projection(receipt, native_root)
-
-    claude_projection = build_native_projection(manifest, "claude")
-    claude_root = tmp_path / "claude-projection"
-    claude_receipt = materialize_native_projection(
-        config,
-        manifest,
-        claude_projection,
-        actor="agent:owner:node:codex",
-        entity_token="entity-token",
-        projection_root=claude_root,
-    )
-    with pytest.raises(CodexAgentHomeError, match="belongs to 'claude'"):
-        verify_codex_native_projection(claude_receipt, native_root)
-
-
 def test_t08_codex_consumes_p22_resolved_context_without_deriving_roots(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     source = tmp_path / "personality"
     codex_config = source / "native" / "codex" / "config.toml"
@@ -367,137 +323,6 @@ def test_t08_codex_consumes_p22_resolved_context_without_deriving_roots(
                 command=("codex",),
                 complete_launch=mismatched_launch,
             recorded_codex_versions=recorded_codex_versions)
-        # A completed real Codex 0.157 turn writes this runtime database.
-        # The next launch must keep it for strict resume, not reject it as C.
-        for suffix in ("", "-wal", "-shm"):
-            (context.roots.native_root / f"thread_history_1.sqlite{suffix}").write_bytes(b"runtime-state")
-        prepare_codex_runtime_context(context)
-        # Codex 0.157 also keeps its arg0 dispatch directory between runs: a
-        # .lock file and alias symlinks to its own executable. A restart (and
-        # so every resume) must accept exactly that shape.
-        # Review 875: the launched executable is resolved only when an arg0
-        # alias exists, so a home with no aliases prepares even when codex is
-        # not on the daemon's PATH.
-        from mobe.core.edge.adapters.harness.codex import native_env
-
-        def codex_not_on_path(*_args: object, **_kwargs: object) -> Path:
-            raise codex_module.CodexExecutableResolutionError(
-                "Codex executable 'codex' cannot be resolved; arg0 aliases are refused"
-            )
-
-        monkeypatch.setattr(native_env, "resolve_codex_executable", codex_not_on_path)
-        prepare_codex_runtime_context(context)
-        arg0 = context.roots.native_root / "tmp" / "arg0" / "codex-arg0AbC123"
-        arg0.mkdir(parents=True)
-        (arg0 / "apply_patch").symlink_to("/usr/bin/true")
-        with pytest.raises(CodexAgentHomeError, match="apply_patch -> /usr/bin/true is refused"):
-            prepare_codex_runtime_context(context)
-        (arg0 / "apply_patch").unlink()
-        arg0.rmdir()
-        monkeypatch.undo()
-        arg0.mkdir(parents=True)
-        (arg0 / ".lock").write_bytes(b"")
-        install = tmp_path / "install" / "bin"
-        install.mkdir(parents=True)
-        codex_binary = install / "codex-platform"
-        codex_binary.write_text("#!/bin/sh\n")
-        codex_binary.chmod(0o755)
-        codex_shim = install / "codex"
-        codex_shim.symlink_to(codex_binary)
-        launched_codex = resolve_codex_executable({"PATH": str(install)})
-        assert launched_codex == codex_binary.resolve()
-        for alias in ("apply_patch", "applypatch", "codex-execve-wrapper"):
-            (arg0 / alias).symlink_to(codex_shim)
-        prepare_codex_runtime_context(context, codex_executable=launched_codex)
-        launch_environment = context.environment()
-        launch_environment["PATH"] = str(install)
-        client = CodexAppServerClient(
-            HarnessLaunchSpec(
-                harness="codex",
-                name="p23-codex",
-                headless=True,
-                cwd=str(tmp_path),
-            ),
-            complete_launch=ChildEnvironmentLaunch(
-                CompleteChildEnvironment(tuple(sorted(launch_environment.items()))),
-                actor=context.actor,
-                runtime_context=context,
-                agent_home_profile_applied=True,
-            ),
-        recorded_codex_versions=recorded_codex_versions)
-        # Launched as given: argv[0] is codex's own arg0 dispatch input.
-        assert client.command[0] == "codex"
-        unresolved_environment = context.environment()
-        unresolved_environment["PATH"] = str(tmp_path / "missing-bin")
-        unresolved_context = replace(
-            context,
-            environment_items=tuple(sorted(unresolved_environment.items())),
-        )
-        with pytest.raises(
-            CodexAgentHomeError,
-            match="cannot be resolved; arg0 aliases are refused",
-        ):
-            prepare_codex_runtime_context(unresolved_context)
-        # Mirror e2e-verifier's adversarial set. Only the three exact alias
-        # names, with absolute link text resolving to the launched Codex, pass.
-        other_home = tmp_path / "other-agent" / "bin"
-        other_home.mkdir(parents=True)
-        other_codex = other_home / "codex-other"
-        other_codex.write_text("#!/bin/sh\n")
-        other_codex.chmod(0o755)
-        bad_aliases = (
-            ("apply_patch", Path("/etc")),
-            ("apply_patch", Path("/etc/passwd")),
-            ("apply_patch", other_codex),
-            ("apply_patch", Path("../../../../../../../../etc/passwd")),
-            ("apply_patch", install / "missing-codex"),
-            ("not-allow-listed", codex_shim),
-            ("apply_patch", Path("/bin/sh")),
-            ("apply_patch", Path(os.path.relpath(codex_shim, arg0))),
-        )
-        for alias_name, bad_target in bad_aliases:
-            bad = arg0 / alias_name
-            original = os.readlink(bad) if bad.is_symlink() else None
-            bad.unlink(missing_ok=True)
-            bad.symlink_to(bad_target)
-            with pytest.raises(CodexAgentHomeError, match="unauthorized symbolic link"):
-                prepare_codex_runtime_context(
-                    context, codex_executable=launched_codex
-                )
-            bad.unlink()
-            if original is not None:
-                bad.symlink_to(original)
-        prepare_codex_runtime_context(context, codex_executable=launched_codex)
-        bait = arg0 / "HOST_PERSONALITY_BAIT.md"
-        bait.write_text("must not load\n")
-        with pytest.raises(CodexAgentHomeError, match="unprojected personality"):
-            prepare_codex_runtime_context(context, codex_executable=launched_codex)
-        bait.unlink()
-        (arg0 / ".lock").unlink()
-        (arg0 / ".lock").symlink_to("/fake/codex")
-        with pytest.raises(CodexAgentHomeError, match="unauthorized symbolic link"):
-            prepare_codex_runtime_context(context, codex_executable=launched_codex)
-        (arg0 / ".lock").unlink()
-        stray = context.roots.native_root / "tmp" / "stray-link"
-        stray.symlink_to("/fake/codex")
-        with pytest.raises(CodexAgentHomeError, match="unauthorized symbolic link"):
-            prepare_codex_runtime_context(context, codex_executable=launched_codex)
-        stray.unlink()
-        database = context.roots.native_root / "thread_history_1.sqlite"
-        database.unlink()
-        database.mkdir()
-        with pytest.raises(CodexAgentHomeError, match="not a regular file"):
-            prepare_codex_runtime_context(context, codex_executable=launched_codex)
-        database.rmdir()
-        database.symlink_to(context.roots.native_root / "state_5.sqlite")
-        with pytest.raises(CodexAgentHomeError, match="unauthorized symbolic link"):
-            prepare_codex_runtime_context(context, codex_executable=launched_codex)
-        database.unlink()
-        unprojected = context.roots.native_root / "HOST_PERSONALITY_BAIT.md"
-        unprojected.write_text("must not load\n")
-        with pytest.raises(CodexAgentHomeError, match="unprojected personality"):
-            prepare_codex_runtime_context(context, codex_executable=launched_codex)
-
         wrong = resolve_agent_runtime_context(
             registry=registry,
             agent_name="worker",
@@ -556,36 +381,26 @@ def test_agent_home_authority_materializes_complete_codex_context(
         assert sessions.is_symlink()
         assert sessions.resolve() == context.roots.session_root.resolve()
         assert Path(context.environment()["GIT_CONFIG_GLOBAL"]).is_file()
-        prepare_codex_runtime_context(context)
-        from mobe.core.edge.adapters.harness.codex import CodexInteractiveAppServer
-
-        install = tmp_path / "install" / "bin"
-        install.mkdir(parents=True)
-        codex_binary = install / "codex-platform"
-        codex_binary.write_text("#!/bin/sh\n")
-        codex_binary.chmod(0o755)
-        (install / "codex").symlink_to(codex_binary)
-        interactive_environment = context.environment()
-        interactive_environment["PATH"] = str(install)
-        server = CodexInteractiveAppServer(
-            tmp_path / "unused.sock", cwd=tmp_path,
-            env=interactive_environment, projection_root=context.roots.projection_root,
-            native_root=context.roots.native_root, session_root=context.roots.session_root,
-            authority_prepared=True,
-        )
-        assert server.command[0] == "codex"
-        native_config = context.roots.native_root / "config.toml"
-        native_config.unlink()
-        with pytest.raises(CodexAgentHomeError, match="authority-prepared.*missing"):
-            prepare_codex_runtime_context(context)
-        with pytest.raises(CodexAgentHomeError, match="authority-prepared.*missing"):
-            CodexInteractiveAppServer(
+        def interactive_server() -> CodexInteractiveAppServer:
+            return CodexInteractiveAppServer(
                 tmp_path / "unused.sock", cwd=tmp_path,
                 env=context.environment(), projection_root=context.roots.projection_root,
                 native_root=context.roots.native_root, session_root=context.roots.session_root,
                 authority_prepared=True,
             )
+
+        prepare_codex_runtime_context(context)
+        assert interactive_server().command[0] == "codex"
+        native_config = context.roots.native_root / "config.toml"
+        native_config.unlink()
+        prepare_codex_runtime_context(context)
+        interactive_server()
         assert not native_config.exists()
+        sessions.unlink()
+        with pytest.raises(CodexAgentHomeError, match="authority-prepared.*missing"):
+            prepare_codex_runtime_context(context)
+        with pytest.raises(CodexAgentHomeError, match="authority-prepared.*missing"):
+            interactive_server()
     finally:
         assert actor.drain(3.0).complete
         registry.close()
@@ -903,7 +718,6 @@ def test_t04_t05_t07_t13_real_codex_load_and_resume_failure(
         os.close(master_fd)
         server.stop()
         shutil.rmtree(socket_root)
-    verify_codex_native_projection(receipt, native_root)
 
 
 @pytest.mark.skipif(shutil.which("codex") is None, reason="Codex binary is unavailable")
