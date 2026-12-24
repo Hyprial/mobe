@@ -27,7 +27,7 @@ from mobe.kernel import write_private_file_atomic
 
 from ..kinds.org.interface import TRANSFER_EXCLUSIONS_RELPATH, export_agent_exclusions_bytes
 from . import keys, records
-from .files import Whose, whose
+from .files import Whose, login_place, whose
 
 if TYPE_CHECKING:
     from ..kinds.agent.interface import Agent, AgentRegistry
@@ -50,6 +50,8 @@ class CellMovePart:
                          for name in keys.not_storable(kept, logins)]
             problems += [Problem(f"Not carried: the login {name} in the key store", blocks=False)
                          for name in kept if name in logins]
+            if keys.has_history(cell.home):
+                problems.append(Problem("Not carried: the history of the key store", blocks=False))
             problems += records.notices(cell, agent, self._registry, logins)
             named = set()
             for item, kind in self._files(cell):
@@ -61,6 +63,8 @@ class CellMovePart:
                 elif kind is not FileKind.FOLDER and owner in (Whose.HARNESS, Whose.UNKNOWN):
                     place = "/".join(item.name.split("/")[:6 if owner is Whose.HARNESS else 4])
                     named.add(f"Not carried: {place}" if owner is Whose.HARNESS else f"Carried, but its program is not known: {place}")
+                elif kind is not FileKind.FOLDER and (login := login_place(item.name)) is not None:
+                    named.add(f"Carried, and may hold a login: {login}")
         except (OSError, MoveError) as error:
             return (Problem(str(error)),)
         return (*problems, *(Problem(message, blocks=False) for message in sorted(named)))

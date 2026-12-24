@@ -11,6 +11,8 @@ travels and ``check`` names it.
   it is where Claude keeps its login, and earlier moves left keychains behind as well.
 - ``harness`` and ``secrets/native`` hold one folder for each harness. A folder of a
   harness this version does not know can hold a login, so it stays.
+- Programs keep logins there and in ``secrets/tools/xdg``. They are the agent's and
+  travel, and ``login_place`` tells ``check`` which places to name.
 - The key store does not travel as a file: its entries do, see ``keys``.
 """
 
@@ -42,6 +44,12 @@ _TOOLS = (
     ".config/gcloud", ".config/gh", ".config/git", ".config/glab-cli", ".config/pip", ".config/tea", ".config/uv",
     ".cache/go-build", ".cache/pip", ".cache/uv", ".local/share/uv",
 )
+_LOGINS = ("secrets/tools/xdg/*", *(f"state/home/{name}" for name in (
+    ".aws", ".azure", ".bundle/config", ".cargo/credentials*", ".docker/config.json", ".gem/credentials", ".git-credentials",
+    ".gnupg", ".gradle/gradle.properties", ".kube", ".m2/settings*.xml", ".netrc", ".npmrc", ".pypirc", ".ssh",
+    ".terraform.d/credentials.tfrc.json", ".yarnrc", ".yarnrc.yml", ".config/gcloud", ".config/gh", ".config/git/credentials",
+    ".config/glab-cli", ".config/pip", ".config/tea", ".config/uv", ".local/share/uv/credentials",
+)))
 _NAMES = (
     (Whose.DEVICE, ("state/home-receipt.json", ARRIVED, "state/org-agent-exclusions.json", ".secret-hmac-key", "secret-metrics.jsonl", KEY_STORE,
                     "state/config/*/*/tools/agent-git-v1-*",
@@ -57,5 +65,15 @@ def whose(name: str) -> Whose:
     return next((answer for answer, places in _NAMES if _inside(PurePosixPath(name), places)), Whose.CELL)
 
 
+def login_place(name: str) -> str | None:
+    """The known place of a login the file lies in."""
+    path = PurePosixPath(name)
+    return next((str(place) for place in (*reversed(path.parents), path) if _matches(place, _LOGINS)), None)
+
+
 def _inside(path: PurePosixPath, places: Iterable[str]) -> bool:
-    return any(PurePosixPath("/", above).match("/" + place) for above in (path, *path.parents) for place in places)
+    return any(_matches(above, places) for above in (path, *path.parents))
+
+
+def _matches(path: PurePosixPath, places: Iterable[str]) -> bool:
+    return any(PurePosixPath("/", path).match("/" + place) for place in places)

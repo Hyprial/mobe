@@ -9,7 +9,8 @@ wherever a whole string or a key equals it, the device, and paths below a folder
 moved.
 
 A grant that names another agent, an entry of the user, a harness login or a folder
-that does not move stays behind, and ``check`` names it.
+that does not move stays behind, and ``check`` names it. A grant that cannot be used is
+named by its ID only, because the error can repeat its text.
 """
 
 from __future__ import annotations
@@ -107,12 +108,20 @@ def corrected(cell: MovingCell, body: bytes) -> bytes:
         Agent.from_json(agent, "agent")
         from_document(records["cell"])
         for grant in records["capabilityGrants"]:
-            CapabilityGrant(**grant)
+            _require(grant, lambda grant: CapabilityGrant(**grant))
         for grant in records["keyGrants"]:
-            SecretGrant(**grant | {"source": SecretSource(grant["source"]), "environment_names": tuple(grant["environment_names"])})
+            _require(grant, lambda grant: SecretGrant(**grant | {
+                "source": SecretSource(grant["source"]), "environment_names": tuple(grant["environment_names"])}))
     except (ValueError, KeyError, TypeError, RuntimeError, CellError) as error:
-        raise MoveError(f"The records of the Cell cannot be used here: {error!r}") from error
+        raise MoveError(f"The records of the Cell cannot be used here: {error}") from error
     return json.dumps(records).encode()
+
+
+def _require(grant: dict[str, Any], make: Callable[[dict[str, Any]], object]) -> None:
+    try:
+        make(grant)
+    except (ValueError, KeyError, TypeError):
+        raise MoveError(f"grant {grant['grant_id']} is not valid") from None
 
 
 def _scope(cell: MovingCell, grant: dict[str, Any]) -> str:

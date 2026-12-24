@@ -6,7 +6,7 @@ error of the store or of the decoder, and none is raised while such an error is
 handled: it can hold the text it failed on.
 
 The store has no way to take over its event history or the key of its fingerprints,
-so the new store starts its own.
+so the new store starts its own. ``check`` says so if there is a history.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import hashlib
 import json
 import os
 import sqlite3
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from pathlib import Path
 
 from mobe.core.runtime.ports.interface import MoveError, MoveFile, made_entry
@@ -28,10 +28,18 @@ KEYS = f"{ARRIVED}/keys.json"
 
 def stored(home: Path) -> dict[str, StoredSecret]:
     """The entries by the name under which a harness declares its logins."""
+    return {f"{item.service}/{item.field}": item for item in _read(home, AgentSecretStore.list)}
+
+
+def has_history(home: Path) -> bool:
+    return bool(_read(home, AgentSecretStore.history))
+
+
+def _read(home: Path, rows: Callable[[AgentSecretStore], tuple]) -> tuple:
     if not os.path.lexists(home / KEY_STORE):
-        return {}
+        return ()
     try:
-        return {f"{item.service}/{item.field}": item for item in AgentSecretStore(home, read_only=True).list()}
+        return rows(AgentSecretStore(home, read_only=True))
     except (OSError, ValueError, sqlite3.Error):
         raise MoveError("The key store of the agent cannot be read") from None
 
