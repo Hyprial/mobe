@@ -44,7 +44,7 @@ InterceptContextProvider = Callable[[str, Mapping[str, Any]], Mapping[str, Any]]
 
 
 def harness_supports_delivery_intercept(harness: str) -> bool:
-    """Whether the harness reads prompt context; Jev, a worker without a prompt, does not."""
+    """Whether the harness reads prompt context; a worker without a prompt does not."""
 
     # Deferred to avoid the daemon/harness import cycle during module loading.
     from mobe.core.runtime.harness.capabilities import support

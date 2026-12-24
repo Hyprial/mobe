@@ -277,8 +277,9 @@ def main_checkout(root: Path) -> Path | None:
     try:
         if not marker.is_file():
             return None
-        name, _, target = marker.read_text(encoding="utf-8").strip().partition(":")
-        if name != "gitdir" or not target.strip():
+        line = marker.read_text(encoding="utf-8").strip()
+        target = line.removeprefix("gitdir:")
+        if target == line or not target.strip():
             raise ValueError("no gitdir line")
         git_dir = (Path(root) / target.strip()).resolve()
     except (OSError, RuntimeError, ValueError) as error:
