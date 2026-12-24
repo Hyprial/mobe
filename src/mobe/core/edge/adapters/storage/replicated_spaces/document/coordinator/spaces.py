@@ -375,7 +375,7 @@ class StateSpaces:
             self._refused_spaces[space_id] = (code, {**details, "message": f"{message}; {guidance}"})
 
     @_facade_locked
-    def join(self, space_id: str, *, timeout: float | None = None) -> SpaceInfo:
+    def join(self, space_id: str, *, timeout: float | None = None, tailnet_id: str | None = None) -> SpaceInfo:
         if self.mesh is None:
             with self._lock:
                 joining = space_id in self._joining
@@ -385,7 +385,8 @@ class StateSpaces:
             if existing is not None:
                 return existing.info
             raise OrgFsError("no-holder-online")
-        info = self.mesh.join(space_id) if timeout is None else self.mesh.join(space_id, timeout=timeout)
+        limits = {key: value for key, value in (("timeout", timeout), ("tailnet_id", tailnet_id)) if value is not None}
+        info = self.mesh.join(space_id, **limits)
         if not isinstance(info, SpaceInfo):
             raise OrgFsError(
                 "invalid-argument", {"message": "mesh returned invalid space info"}

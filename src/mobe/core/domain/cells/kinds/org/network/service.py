@@ -735,7 +735,7 @@ class OrgNetworkService(TailnetLifecycle):
             ipc_errors.INVALID_ARGUMENT, f"unknown bootstrap step {kind!r}"
         )
 
-    def _join_with_retry(self, space_id: str, *, await_reconciliation: bool = False) -> None:
+    def _join_with_retry(self, space_id: str, *, await_reconciliation: bool = False, **network: str) -> None:
         deadline = time.monotonic() + self._join_timeout_seconds
         leg = "join-orgfs"
         budget = self._join_budget
@@ -761,7 +761,7 @@ class OrgNetworkService(TailnetLifecycle):
                     raise kept_error or OrgFsError("unavailable", budget.seat_timeout(leg))
                 timeout = space_remaining if timeout is None else min(timeout, space_remaining)
             try:
-                self._fs.join(space_id) if timeout is None else self._fs.join(space_id, timeout=timeout)
+                self._fs.join(space_id, **network) if timeout is None else self._fs.join(space_id, timeout=timeout, **network)
                 if budget is not None:
                     budget.remaining(leg)
                 return
@@ -779,7 +779,8 @@ class OrgNetworkService(TailnetLifecycle):
                     and error.code == "not-a-member" and reason in (None, "not-a-member", "not-invited")
                 )
                 seat_error = error if awaiting_seat else None
-                retryable = unready_error is not None or awaiting_seat or error.code == "no-holder-online" or (
+                skipped = error.details.get("supplierRemoved") is True
+                retryable = unready_error is not None or awaiting_seat or skipped or error.code == "no-holder-online" or (
                     (error.code, reason) in (("not-a-member", "supplier-not-online"), ("unavailable", "sync-interrupted"))
                 )
                 if budget is not None:

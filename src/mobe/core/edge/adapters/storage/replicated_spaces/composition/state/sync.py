@@ -170,6 +170,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.holders
     CutList,
     HolderRounds,
     JoinNotAwaited,
+    check_joined_space,
     join_error_code,
     join_error_details,
     join_error_rank,
@@ -911,6 +912,7 @@ class StateLifecycle:
     def _fill_joined_space(self, space_id: str, holders: list[str]) -> tuple[SpaceInfo, str]:
         gate = joining_gate(self._device_owner_hint, space_id)
         temporary = self._new_sync(space_id, gate, node_level=False)
+        asked: set[str] = set()
         result: tuple[SpaceInfo, str] | None = None
         best: OrgFsError = OrgFsError(
             "no-holder-online", {"spaceId": space_id, "message": "no holder of the space is online"}
@@ -940,17 +942,21 @@ class StateLifecycle:
                     keep(self._join_error(space_id, holder, exc.code, exc.details, str(exc)))
                     continue
                 except SyncInterrupted as exc:
+                    asked.add(holder)
                     keep(join_interrupted(space_id, str(exc), supplier=holder))
                     continue
+                asked.add(holder)
                 if not self._supplier_online(holder):
                     keep(self._supplier_offline_error(space_id, holder, "supplier went offline"))
                     continue
                 reason = refusal(holder)
                 if reason is not None:
-                    keep(supplier_refused(space_id, holder, reason))
+                    keep(supplier_refused(space_id, holder, reason, removed=holder in gate.removed()))
                     continue
                 if not asking.awaited():
                     break
+                name = self.facade.space_meta(space_id).get("name")
+                check_joined_space(self._device_owner_hint, space_id, name, asked, self._spaces_root)
                 try:
                     info = self.facade.complete_join(
                         space_id, confirm=lambda: self._drop_join_marker(space_id)
