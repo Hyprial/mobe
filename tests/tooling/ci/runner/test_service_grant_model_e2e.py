@@ -6,6 +6,7 @@ import json
 import os
 import runpy
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -87,10 +88,105 @@ def test_missing_magpie_blocks_only_the_model_phases(runner, tmp_path):
     assert scenario.evidence["modelBranch"] == {"magpieUnderTest": "unavailable", "blocked": reason}
 
 
+STAND_IN = """#!{python}
+import json, os, sys
+from pathlib import Path
+config = Path(os.environ["XDG_CONFIG_HOME"]) / "magpie"
+if sys.argv[1] == "presets":
+    for ident in os.environ.get("STAND_IN_PRESETS", "deepseek synthetic").split():
+        print(f"  {{ident}}  magpie provider add {{ident}} <key>")
+    raise SystemExit(int(os.environ.get("STAND_IN_PRESETS_EXIT", "0")))
+config.mkdir(parents=True, exist_ok=True)
+(config / "added").write_text(" ".join(sys.argv[3:4]))
+pairs = dict(arg.split("=", 1) for arg in sys.argv[4:])
+row = {{"id": sys.argv[3], "name": sys.argv[3], "chat": pairs["url"], **json.loads(os.environ.get("STAND_IN_ROW", "{{}}"))}}
+(config / "providers.json").write_text(os.environ.get("STAND_IN_FILE") or json.dumps({{"providers": [row]}}))
+"""
+
+
+def stand_in(tmp_path: Path, **behaviour: str):
+    fixture = importlib.import_module("_model_gateway_fixture")
+    binary = tmp_path / "stand-in-magpie"
+    binary.write_text(STAND_IN.format(python=sys.executable))
+    binary.chmod(0o700)
+    env = {"XDG_CONFIG_HOME": str(tmp_path / "config"), "MAGPIE_ADDR": "127.0.0.1:1", **behaviour}
+    return fixture, fixture.IsolatedMagpie(str(binary), env, tmp_path / "log", proxy=False)
+
+
+def test_the_written_provider_is_no_preset_and_only_loopback(runner, tmp_path):
+    fixture, magpie = stand_in(tmp_path)
+    fixture.add_local_provider(magpie, "http://127.0.0.1:2/v1", "k")
+    assert (tmp_path / "config/magpie/added").read_text() == fixture.UPSTREAM
+
+
+@pytest.mark.parametrize("behaviour", [
+    {"STAND_IN_PRESETS": "deepseek mobe-e2e-local"},
+    {"STAND_IN_PRESETS": ""},
+    {"STAND_IN_PRESETS_EXIT": "1"},
+])
+def test_a_preset_name_or_unreadable_list_stops_before_the_add(runner, tmp_path, behaviour):
+    fixture, magpie = stand_in(tmp_path, **behaviour)
+    with pytest.raises(fixture.UnsafeProvider):
+        fixture.add_local_provider(magpie, "http://127.0.0.1:2/v1", "k")
+    assert not (tmp_path / "config/magpie/added").exists()
+
+
+@pytest.mark.parametrize("behaviour", [
+    {"STAND_IN_ROW": '{"anthropic": "https://api.synthetic.new/anthropic"}'},
+    {"STAND_IN_ROW": '{"decide": "api.example.test/v1"}'},
+    {"STAND_IN_ROW": '{"modelsURL": "http://10.0.0.1/v1/models"}'},
+    {"STAND_IN_ROW": '{"chat": "http://127.0.0.1@example.test/v1"}'},
+    {"STAND_IN_ROW": '{"proxy": "example.test:8080"}'},
+    {"STAND_IN_ROW": '{"preset": "synthetic"}'},
+    {"STAND_IN_ROW": '{"chat": ""}'},
+    {"STAND_IN_ROW": '{"id": "another"}'},
+    {"STAND_IN_FILE": "not json"},
+    {"STAND_IN_FILE": '{"providers": []}'},
+])
+def test_a_stored_provider_that_could_send_outside_is_refused(runner, tmp_path, behaviour):
+    fixture, magpie = stand_in(tmp_path, **behaviour)
+    with pytest.raises(fixture.UnsafeProvider):
+        fixture.add_local_provider(magpie, "http://127.0.0.1:2/v1", "k")
+
+
+def test_every_loopback_spelling_and_a_named_host_pass(runner, tmp_path):
+    fixture = importlib.import_module("_model_gateway_fixture")
+    (tmp_path / "magpie").mkdir()
+    rows = [
+        {"id": "a", "chat": "http://127.0.0.1:1/v1", "anthropic": "http://[::1]:1", "gemini": "http://localhost:1",
+         "website": "https://example.test"},
+        {"id": "b", "chat": "https://api.example.test/v1"},
+    ]
+    (tmp_path / "magpie/providers.json").write_text(json.dumps({"providers": rows}))
+    fixture.require_local_providers(tmp_path, frozenset(), {"a": (), "b": ("api.example.test",)})
+    with pytest.raises(fixture.UnsafeProvider):
+        fixture.require_local_providers(tmp_path, frozenset(), {"a": (), "b": ()})
+
+
+def test_magpie_processes_get_a_refusing_proxy_that_notes_hosts(runner, tmp_path):
+    fixture = importlib.import_module("_model_gateway_fixture")
+    env = {"MAGPIE_ADDR": "127.0.0.1:1"}
+    magpie = fixture.IsolatedMagpie(fake_binary(tmp_path), env, tmp_path / "log")
+    try:
+        assert "HTTP_PROXY" not in env and magpie.env["NO_PROXY"] == "127.0.0.1,localhost,::1"
+        port = int(magpie.env["HTTPS_PROXY"].rsplit(":", 1)[1])
+        for host in ("models.dev", "api.synthetic.new"):
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            connection.request("CONNECT", f"{host}:443")
+            assert connection.getresponse().status == 403
+            connection.close()
+        assert magpie.unexpected_hosts() == ["api.synthetic.new"]
+    finally:
+        magpie.stop()
+
+
 class FakeMagpie:
     """Stands in for one isolated gateway: Alice's chat goes to the real synthetic upstream."""
 
+    stored: dict[str, str] = {}
+
     def __init__(self, binary: str, env: dict[str, str], log: Path) -> None:
+        self.env = {**env, "XDG_CONFIG_HOME": str(log.parent / "config")}
         self.port = 1
         self.url = ""
         self.key = ""
@@ -98,13 +194,22 @@ class FakeMagpie:
     def start(self) -> dict[str, object]:
         return {"version": "0.0.0", "receiptMatchesPinnedAddress": True}
 
+    def unexpected_hosts(self) -> list[str]:
+        return []
+
     def cli(self, *args: str) -> subprocess.CompletedProcess[str]:
+        if args == ("presets",):
+            return subprocess.CompletedProcess(args, 0, "magpie provider add deepseek <key>\n", "")
         values = dict(arg.split("=", 1) for arg in args if "=" in arg)
         self.url, self.key = values["url"], values["key"]
+        config = Path(self.env["XDG_CONFIG_HOME"]) / "magpie"
+        config.mkdir(parents=True, exist_ok=True)
+        row = {"id": args[2], "chat": self.url, **self.stored}
+        (config / "providers.json").write_text(json.dumps({"providers": [row]}))
         return subprocess.CompletedProcess(args, 0, "", "")
 
     def models(self) -> list[str]:
-        return ["synthetic/e2e-model"]
+        return ["mobe-e2e-local/e2e-model"]
 
     def chat(self, model: str, prompt: str, timeout: float = 30) -> tuple[int, str | None]:
         host, port = self.url.removeprefix("http://").split("/", 1)[0].split(":")
@@ -140,6 +245,21 @@ def test_gateway_phase_protects_the_upstream_key(runner, scenario, tmp_path, mon
         runner["_publish"]({"leak": key}, scenario.protected)
 
 
+def test_gateway_phase_stops_before_any_prompt_when_an_address_is_outside(scenario, monkeypatch):
+    model = importlib.import_module("_service_grant_model")
+    monkeypatch.setattr(model, "IsolatedMagpie", FakeMagpie)
+    monkeypatch.setattr(FakeMagpie, "stored", {"anthropic": "https://api.synthetic.new/anthropic"})
+    monkeypatch.setattr(FakeMagpie, "chat", lambda *args, **kwargs: pytest.fail("a prompt was sent"))
+    monkeypatch.setattr(model, "magpie_version", lambda binary, env: "0.0.0")
+    branch = scenario.model_branch
+    try:
+        scenario._run_phase("11-model-gateways-and-upstream", branch.phase_gateways)
+    finally:
+        branch.close()
+    assert scenario.results[0]["status"] == "FAIL"
+    assert branch.ready("modelGateways") is False
+
+
 def prepare_recipient(scenario, provider: dict[str, object], *, ledger_mode: int = 0o600) -> str:
     fixture = importlib.import_module("_model_gateway_fixture")
     branch = scenario.model_branch
@@ -158,7 +278,7 @@ def prepare_recipient(scenario, provider: dict[str, object], *, ledger_mode: int
     ledger.chmod(ledger_mode)
     rows = {ident: {"id": ident, "name": ident, **provider}}
     branch.magpies["b"] = SimpleNamespace(
-        models=lambda: [f"{ident}/synthetic/e2e-model"],
+        models=lambda: [f"{ident}/mobe-e2e-local/e2e-model"],
         providers=lambda token: rows if token == ADMIN else {},
     )
     return ident
@@ -178,7 +298,7 @@ def test_recipient_phase_accepts_one_key_less_provider_and_protects_the_admin_ke
     row = recipient_phase(scenario, monkeypatch)
     assert row["status"] == "PASS", row
     assert row["providerId"] == ident
-    assert row["modelId"] == "/synthetic/e2e-model"
+    assert row["modelId"] == "/mobe-e2e-local/e2e-model"
     assert row["ledgerMode"] == "0o600"
     assert ADMIN in scenario.protected
     published = runner["_publish"]({"steps": scenario.results}, scenario.protected)
