@@ -39,7 +39,8 @@ after this daemon ran on for ``END_IS_FINAL_SECONDS``.  At a shutdown of the com
 the programs may end some time before the daemon, and how a program ended does not
 tell: hc 0.1.22 gives the reason "exited" for every end, also by a signal, and Pi
 exits with 0 on SIGTERM as it does when its user leaves.  The next daemon takes back
-an end that was not final, and one that no daemon saw.  Its price: an Agent the user
+an end that was not final, and one that no daemon saw; a start then removes the dead
+records of earlier launches from hc.  Its price: an Agent the user
 left less than that time before a shutdown, or while no daemon ran, comes back.
 What is stopped through mobe loses its row and does not.
 """
@@ -481,31 +482,11 @@ def restore_member(app, state, row):
     if row.harness == 'codex':
         pair = _read_member(app, row, token, lambda host: observe_pair(host, key),
                             lambda pair: pair.action == 'defer')
-        if pair is None:
-            return False
-        try:
-            if pair.action == 'retain-stopped':
-                pair.remove(member_supervisor(app))
-        except (OSError, ValueError, RuntimeError, HcTransportError):
-            app._log("warn", "daemon", "member.terminal.restore_deferred", member=key.member)
-            _remember_not_restored(app, row, token, "did not remove the ended terminal")
-            return False
-        return pair.action in ('adopt', 'relaunch', 'retain-stopped')
+        return pair is not None and pair.action in ('adopt', 'relaunch', 'retain-stopped')
     snapshot = _read_member(app, row, token, lambda host: host.member_snapshot(key),
                             lambda snapshot: reconcile_snapshot(key, row.status, snapshot).action == "defer")
-    if snapshot is None:
-        return False
-    decision = reconcile_snapshot(key, row.status, snapshot)
-    if decision.action == "retain-stopped":
-        observed = next(item for item in snapshot if item.ref == decision.observed_ref)
-        try:
-            if observed.launch_id:
-                member_supervisor(app).stop_member_terminal(observed, ended_only=True)
-        except (OSError, RuntimeError, HcTransportError):
-            app._log("warn", "daemon", "member.terminal.restore_deferred", member=key.member)
-            _remember_not_restored(app, row, token, "did not remove the ended terminal")
-            return False
-    return decision.action in ("relaunch", "adopt", "retain-stopped")
+    return snapshot is not None and reconcile_snapshot(key, row.status, snapshot).action in (
+        "adopt", "relaunch", "retain-stopped")
 
 
 def live_terminal_digest(app, agent_id, member, *, paired=False):

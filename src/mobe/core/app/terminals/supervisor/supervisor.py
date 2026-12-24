@@ -352,7 +352,7 @@ class PrivateCoreSupervisor:
             matches = member_observations((record,), observed.key, hello.core.id)
             if not matches or not observed.launch_id or matches[0].launch_id != observed.launch_id:
                 raise RuntimeError("Cannot stop a different member launch")
-            if ended_only and record.state != "finished":
+            if ended_only and record.state == "live":
                 return
             if record.state == "live":
                 client.terminal_kill(record.address)
