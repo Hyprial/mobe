@@ -190,6 +190,18 @@ CACHE_STEPS = [
 ]
 
 
+def verify_step(entries: list[dict], after_verify: list[str]) -> dict:
+    """The verify step: no condition, after all work, before only the named steps."""
+    work = [step for step in entries if "scripts/build" in step.get("run", "") or " pytest " in step.get("run", "")]
+    (verify,) = [step for step in entries if "native_conformance.py verify" in step.get("run", "")]
+    position = entries.index(verify)
+    assert "if" not in verify, "the verify step has a condition"
+    assert all(entries.index(step) < position for step in work), "the verify step runs before the work"
+    assert [step.get("name") for step in entries[position + 1 :]] == after_verify, "other steps follow the verify step"
+    assert not any("continue-on-error" in step for step in entries), "a step may fail unseen"
+    return verify
+
+
 @pytest.mark.parametrize(
     ("workflow", "job", "condition", "after_verify"),
     [
@@ -209,10 +221,22 @@ def test_both_workflows_run_the_suite_and_always_verify(workflow, job, condition
         "--free-threaded --conformance", "--conformance",
     ]
     assert "--actor-backend=native" in named["Run the conformance suite on native"]["run"]
-    (verify,) = [step for step in entries if "native_conformance.py verify" in step.get("run", "")]
-    position = entries.index(verify)
-    assert "if" not in verify
-    assert all(entries.index(step) < position for step in work)
-    assert [step.get("name") for step in entries[position + 1 :]] == after_verify
-    assert not any("continue-on-error" in step for step in entries)
+    verify = verify_step(entries, after_verify)
     assert ("--selected true" in verify["run"]) == (condition is None)
+
+
+@pytest.mark.parametrize(
+    ("mutate", "message"),
+    [
+        (lambda entries, verify: entries.append({"name": "Another step", "run": "true"}), "other steps follow"),
+        (lambda entries, verify: entries.insert(entries.index(verify) + 1, {"run": "true"}), "other steps follow"),
+        (lambda entries, verify: verify.update({"if": "always()"}), "has a condition"),
+        (lambda entries, verify: entries.insert(0, entries.pop(entries.index(verify))), "before the work"),
+        (lambda entries, verify: entries[-1].update({"continue-on-error": True}), "fail unseen"),
+    ],
+)
+def test_a_weaker_verify_step_is_reported(mutate, message):
+    entries = steps("gate.yml", "native-conformance")
+    mutate(entries, verify_step(entries, CACHE_STEPS))
+    with pytest.raises(AssertionError, match=message):
+        verify_step(entries, CACHE_STEPS)
