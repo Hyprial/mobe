@@ -3,6 +3,9 @@
 _CLOSE_UNBUDGETED_STEPS = (
     ("ipc-server", "closes a listening socket"),
     ("subscriptions", "sets one flag under an in-memory lock and wakes its waiters; no I/O or join"),
+    ("login-refresh", "sets one flag under an in-memory lock, no wait"),
+    ("login-refresh-answer", "final stop only: waits for a refresh that was already sent, at most the part of the "
+     "org-request-mailbox-worker budget that the worker left"),
     ("grant-recheck", "joins its timer thread for at most the service's own 1s; not registered in the kernel aggregate"),
     ("mobile-admission", "closes the mobile admission listener, joins worker threads (2s), and unlinks mobile.sock"),
     ("reserve-fd", "a single os.close"),
