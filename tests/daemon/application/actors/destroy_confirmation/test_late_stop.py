@@ -1,11 +1,11 @@
 """Deleting an Agent whose timed-out start returned a process that did not stop (#2279).
 
-A successful stop is enough to settle a late start: the wrapper has confirmed that
-nothing of it runs, while a program that was never spawned keeps liveness UNKNOWN.
+Only a stop that worked settles a late start.  A program that ended by itself after a
+failed stop stays unconfirmed until a daemon restart: a pid can name an earlier child
+of the same process, and an identity that cannot be read says nothing.
 """
 
 from dataclasses import replace
-from pathlib import Path
 from subprocess import Popen
 from threading import Event, Thread
 from time import monotonic
@@ -14,7 +14,6 @@ import pytest
 
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.app.lifecycle_manager import LifecycleOperation
-from mobe.core.app.processes import orphan_processes
 from mobe.core.edge.adapters.harness.agent_sdk import ClaudeAgentSdkProcess
 from mobe.core.edge.api.request_catalog.agent.destroy.specs import ERROR_CODES
 from mobe.core.runtime.harness.streaming import StreamingTurnProcess
@@ -124,14 +123,16 @@ class _Client(_IdleClient):
 
 
 class _LateReal(_Late):
-    """A real ``StreamingTurnProcess`` and a real child that its stop cannot end.
+    """A real ``StreamingTurnProcess`` and a real child that its stop cannot end until ``deadly``.
 
     ``direct`` has no liveness probe, like Pi and Agy; ``group`` probes its process
     group, like Claude and Codex. Nobody reaps the child once the manager thread ended.
     """
 
+    deadly = False
+
     def __init__(self, slow, monkeypatch, shape):
-        self.shape, self.signals, self.child = shape, 0, None
+        self.shape, self.signals, self.children = shape, 0, []
         super().__init__(slow, monkeypatch)
         self.process.running = False
         self.registry = self.harness._io._orphan_processes._registry
@@ -140,15 +141,12 @@ class _LateReal(_Late):
 
     def launch(self, spec):
         self.start_process(spec)
-        self.child = Popen(["sleep", "120"], start_new_session=self.shape == "group")
-        group = OwnedProcessGroup(label="test")
-        if self.shape == "group":
-            group.register(self.child.pid)
+        self.group = OwnedProcessGroup(label="test")
         self.real = StreamingTurnProcess(
-            harness="pi", label="test", thread_name="late-real", client_factory=lambda: _Client(self.child.pid),
-            stop_timeout_seconds=0.3, force_stop_join_seconds=0.3,
-            force_stop=self.signal, force_stopped=lambda: False,
-            liveness_probe=group.liveness if self.shape == "group" else None,
+            harness="pi", label="test", thread_name="late-real", client_factory=self.connect,
+            reconnect_delay_seconds=0.01, stop_timeout_seconds=0.3, force_stop_join_seconds=0.3,
+            force_stop=self.signal, force_stopped=lambda: self.child.poll() is not None,
+            liveness_probe=self.group.liveness if self.shape == "group" else None,
             actor_host_fallback=standalone_actor_host_registry,
         )
         assert self.real.wait_ready(timeout=5)
@@ -162,35 +160,60 @@ class _LateReal(_Late):
         assert self.returned.wait(10)
         return self.real
 
+    def connect(self):
+        self.children.append(Popen(["sleep", "120"], start_new_session=self.shape == "group"))
+        if self.shape == "group":
+            self.group.register(self.child.pid)
+        return _Client(self.child.pid)
+
+    def reconnect(self):
+        """The child ends and the process replaces it, as after a lost connection."""
+
+        old = self.child
+        old.kill()
+        old.wait()
+        self.real._io_requests.put(object())
+        wait_until(lambda: self.child is not old and self.real.pid == self.child.pid, timeout=5)
+
+    @property
+    def child(self):
+        return self.children[-1]
+
+    @property
+    def owner(self):
+        ((_, owner),) = self.harness._start_stops.values()
+        return owner
+
     def signal(self):
         self.signals += 1
+        if self.deadly:
+            self.child.kill()
+            self.child.wait()
 
     def lives(self):
-        return Path(f"/proc/{self.child.pid}/stat").read_text().rsplit(")", 1)[1].split()[0] not in "ZX"
+        return self.child.poll() is None
 
     def look(self, times=3):
         for _ in range(times):
             self.collect()
             self.slow.client.reconcile()
 
-    def exit(self, *, reaped):
-        self.child.kill()
-        if reaped:
-            self.child.wait()
-        else:
-            wait_until(lambda: not self.lives(), timeout=5)
-
     def settled(self):
         self.look()
         return not self.harness.has_inflight_start("worker")
+
+
+def _end(late):
+    for child in late.children:
+        child.kill()
+        child.wait()
 
 
 @pytest.fixture(params=["direct", "group"])
 def real(request, slow, monkeypatch):
     late = _LateReal(slow, monkeypatch, request.param)
     yield late
-    late.child.kill()
-    late.child.wait()
+    _end(late)
 
 
 def test_a_stop_request_and_an_ended_thread_do_not_count_as_the_end(slow, real):
@@ -203,37 +226,74 @@ def test_a_stop_request_and_an_ended_thread_do_not_count_as_the_end(slow, real):
     assert real.lives()
 
 
-@pytest.mark.parametrize("reaped", [True, False], ids=["reaped", "not-reaped"])
-def test_the_deletion_completes_once_the_program_itself_has_ended(slow, real, reaped):
+def test_the_deletion_completes_once_a_later_stop_worked(slow, real):
     real.refused()
-    real.exit(reaped=reaped)
+    real.deadly = True
+    wait_until(real.settled, timeout=5)
     stops, signals = real.stops, real.signals
-    assert real.settled()
     real.look()
-    assert (real.stops, real.signals) == (stops, signals)
+    assert (real.stops, real.signals) == (stops, signals) and not real.lives()
     slow.finish()
 
 
-def test_automatic_starts_resume_once_the_program_itself_has_ended(slow, real):
+def test_automatic_starts_resume_once_a_later_stop_worked(slow, real):
     slow.now += 1000.0
     real.look()
     assert slow.starts == 1
-    real.exit(reaped=True)
+    real.deadly = True
 
     def adopted():
         real.look(1)
         return slow.record.process is not None
 
     wait_until(adopted, timeout=5)
-    assert slow.starts == 2
+    assert slow.starts == 2 and not real.lives()
+
+
+def test_an_end_by_itself_after_a_failed_stop_stays_unconfirmed(slow, monkeypatch):
+    """A known limit: the clean-up forgets the program, and only a daemon restart frees the Agent."""
+
+    late = _LateReal(slow, monkeypatch, "direct")
+    try:
+        late.child.kill()
+        late.child.wait()
+        assert not late.settled()
+        late.refused()
+    finally:
+        _end(late)
 
 
 @pytest.mark.parametrize("shape", ["direct", "group"])
-def test_a_managed_start_past_its_deadline_settles_once_the_program_has_ended(slow, monkeypatch, shape):
-    """Its own retries of the stop end too, without another stop or signal."""
+def test_the_end_of_an_earlier_child_does_not_free_the_agent(slow, monkeypatch, shape):
+    """The process replaces its child between the identity check and the stop."""
 
+    orphans, late = slow.harness._io._orphan_processes, object.__new__(_LateReal)
+    observe, swapped = orphans.observe_stop, []
+
+    def replaced_after_the_check(*args, **kwargs):
+        if not swapped:
+            swapped.append(late.child)
+            late.reconnect()
+        return observe(*args, **kwargs)
+
+    monkeypatch.setattr(orphans, "observe_stop", replaced_after_the_check)
+    try:
+        late.__init__(slow, monkeypatch, shape)
+        assert swapped[0].poll() is not None and late.child is not swapped[0]
+        assert not late.settled()
+        late.refused()
+        with pytest.raises(RuntimeError):
+            late.owner.stop()
+        assert late.lives() and not late.settled()
+        late.refused()
+    finally:
+        _end(late)
+
+
+@pytest.mark.parametrize("shape", ["direct", "group"])
+def test_a_managed_start_past_its_deadline_settles_once_a_later_stop_worked(slow, monkeypatch, shape):
     late = object.__new__(_LateReal)
-    late.slow, late.harness, late.shape, late.stops, late.signals = slow, slow.harness, shape, 0, 0
+    late.slow, late.harness, late.shape, late.stops, late.signals, late.children = slow, slow.harness, shape, 0, 0, []
     late.collect, late.returned, launched = slow.harness._io._orphan_processes.collect_once, Event(), Event()
     start, slow.launch = slow.launch, late.launch
     late.start_process = lambda spec: (start(spec), launched.set())[0]
@@ -250,34 +310,21 @@ def test_a_managed_start_past_its_deadline_settles_once_the_program_has_ended(sl
         wait_until(lambda: late.stops >= 2, timeout=10)
         slow.launcher.launches[0][2].running = False
         late.refused()
-        late.exit(reaped=True)
-        assert late.settled()
-        stops, signals = late.stops, late.signals
+        late.deadly = True
         assert manager.wait("late", timeout=15).error_code == "LIFECYCLE_OPERATION_TIMEOUT"
-        assert (late.stops, late.signals) == (stops, signals)
+        assert late.settled() and not late.lives()
         slow.finish()
     finally:
         late.returned.set()
-        late.child.kill()
-        late.child.wait()
-        late.real._force_stopped = lambda: True
-
-
-def test_a_reused_pid_counts_as_the_end_and_is_not_signalled(slow, real):
-    real.monkeypatch.setattr(real.registry, "_identity_reader", lambda pid: "proc:1")
-    signals = real.signals
-    assert real.settled()
-    assert real.lives() and real.signals == signals
-    slow.finish()
+        late.deadly = True
+        _end(late)
 
 
 def test_an_unreadable_identity_does_not_count_as_the_end(slow, real):
     real.monkeypatch.setattr(real.registry, "_identity_reader", lambda pid: None)
-    if real.shape == "direct":
-        real.monkeypatch.setattr(orphan_processes, "probe_process_group_or_pid", lambda pid: ProcessLiveness(
-            ProcessLivenessState.ALIVE, observed=True, pid=pid))
     assert not real.settled()
     real.refused()
+    assert real.lives()
 
 
 @pytest.mark.parametrize("known", [True, False], ids=["still-running", "unknown"])

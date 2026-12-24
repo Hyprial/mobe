@@ -23,13 +23,11 @@ from mobe.kernel import (
     EffectCompleted,
     EffectRequest,
     ManagedHarnessProcess,
-    OwnedProcessGroup,
     ProcessLiveness,
     ProcessLivenessProbeError,
     ProcessLivenessState,
     atomic_json_write,
     probe_process_group_or_pid,
-    process_exited_unreaped,
     terminate_fenced_process,
 )
 
@@ -217,7 +215,6 @@ class OrphanProcessRegistry:
                 harness_id, process, pid=pid, marker=marker
             )
             if entry is not None:
-                entry.pid, entry.marker = (entry.pid, entry.marker) if pid is None else (pid, marker)
                 entry.owner_id = None
                 entry.orphan_since_ms = entry.orphan_since_ms or self._clock_ms()
             self._save_locked(orphan_id)
@@ -430,7 +427,7 @@ class OrphanProcessRegistry:
         entry: _OrphanEntry,
         process: ManagedHarnessProcess | None,
     ) -> ProcessLiveness:
-        if process is not None and (not isinstance(process, ProcessOwner) or entry.owner_id == self._owner_id or None in (entry.pid, entry.marker) or hasattr(process.custody_source, "identities")):
+        if process is not None:
             try:
                 observation = process.liveness()
             except AttributeError as error:
@@ -478,7 +475,7 @@ class OrphanProcessRegistry:
         if marker is not None:
             if _process_identities_match(expected_marker, marker):
                 return ProcessLiveness(
-                    ProcessLivenessState.DEAD if process_exited_unreaped(pid, expected_marker) and not OwnedProcessGroup._group_has_live_members(pid) else ProcessLivenessState.ALIVE,
+                    ProcessLivenessState.ALIVE,
                     observed=True,
                     pid=pid,
                     marker=expected_marker,

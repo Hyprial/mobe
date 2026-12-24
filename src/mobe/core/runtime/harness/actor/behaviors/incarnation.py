@@ -14,13 +14,12 @@ None never asked, True ended, False still there).  A start time-out decides noth
 the old process stays out of delivery, and no other start runs for the key, so one
 job at most can stop a process.  A managed start waits for it up to its own deadline.
 
-A late process keeps its start open until its stop succeeded or its cached facts say
-DEAD.  A successful stop is enough: a program stopped before it was spawned was never
-observed, so its liveness stays UNKNOWN for good.
+A late process keeps its start open until a stop of it worked, see ProcessOwner.ended.
+Nothing else counts as its end: a pid can name an earlier child of the same process.
 """
 
 from mobe.core.runtime.ports import OwnedHarnessProcess
-from mobe.kernel import ProcessLivenessState, ipc_errors
+from mobe.kernel import ipc_errors
 
 
 class _IncarnationBehavior:
@@ -67,8 +66,7 @@ class _IncarnationBehavior:
 
     def _ended_starts(self) -> dict[str, str]:
         return {stop: start for stop, (start, process) in self._start_stops.copy().items()
-                if isinstance(process, OwnedHarnessProcess) and not (facts := process.facts()).running
-                and facts.liveness is not None and facts.liveness.state is ProcessLivenessState.DEAD}
+                if isinstance(process, OwnedHarnessProcess) and process.ended()}
 
     def _finish_ended_starts(self) -> None:
         for stop, start in self._ended_starts().items():
@@ -118,7 +116,4 @@ class _IncarnationBehavior:
         self._finish_start(event.correlation_id)
 
     def _stop_completed(self, event) -> None:
-        if event.stopped:
-            start, _ = self._start_stops.pop(event.correlation_id, (None, None))
-            if start is not None:
-                self._finish_start(start)
+        self._finish_ended_starts()
