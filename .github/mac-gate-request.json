@@ -1,0 +1,13 @@
+{
+  "cases": ["A", "B", "F"],
+  "os": "macos-15",
+  "new_dmg": {
+    "url": "https://github.com/Hyprial/mobe/releases/download/clients-internal-62ba884/mobe_0.5.6.3_aarch64-signed.dmg",
+    "sha256": "875cf493e541a4cbfa2e534bba7ad52993668284b7ca08ccbf52259b839fb557"
+  },
+  "new_wheel": {
+    "url": "https://dl.hyprial.com/wheel/internal/mobe-0.5.6.3%2Bg62ba884-cp312-abi3-macosx_13_0_arm64.whl",
+    "sha256": "ae5df8824925a51c5357180eff4a9fe9493a1dae08d20f0d3f149f2f14c742e7",
+    "name": "mobe-0.5.6.3+g62ba884-cp312-abi3-macosx_13_0_arm64.whl"
+  }
+}
