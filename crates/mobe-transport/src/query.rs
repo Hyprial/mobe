@@ -1,3 +1,8 @@
+// A query accepted by an earlier session never reaches its handler. A rebuild
+// starts the native close of the session it replaces before it installs the next
+// one, so a worker that takes a query from the shared queue and finds its session
+// closed drops it: no answer could be sent, and the handler would act for a
+// generation that is over. A handler that was already running is not interrupted.
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
@@ -172,11 +177,14 @@ impl QueryTask {
             pool_place: _pool_place,
             place: _place,
         } = self;
+        let mut guard = QueryGuard::new(query, events, session, native_close);
+        if guard.when_open(|| Ok(())).is_none() {
+            guard.finish();
+            return;
+        }
         match handler {
-            Handler::Single(handler) => {
-                process_single(query, handler, events, session, native_close)
-            }
-            Handler::Multi(handler) => process_multi(query, handler, events, session, native_close),
+            Handler::Single(handler) => process_single(guard, handler),
+            Handler::Multi(handler) => process_multi(guard, handler),
         }
     }
 }
@@ -439,16 +447,9 @@ fn fail_query(guard: &mut QueryGuard) {
     }
 }
 
-fn process_single(
-    query: zenoh::query::Query,
-    handler: SingleHandler,
-    events: crate::events::EventRecorder,
-    session: zenoh::Session,
-    native_close: Arc<Mutex<NativeClose>>,
-) {
+fn process_single(mut guard: QueryGuard, handler: SingleHandler) {
     use zenoh::Wait;
 
-    let mut guard = QueryGuard::new(query, events, session, native_close);
     let reply_key = guard.query().key_expr().as_str().to_owned();
     match catch_unwind(AssertUnwindSafe(|| handler(&reply_key))) {
         Ok(Ok(Some(payload))) => {
@@ -470,16 +471,9 @@ fn process_single(
     }
 }
 
-fn process_multi(
-    query: zenoh::query::Query,
-    handler: Arc<StreamingQueryHandler>,
-    events: crate::events::EventRecorder,
-    session: zenoh::Session,
-    native_close: Arc<Mutex<NativeClose>>,
-) {
+fn process_multi(mut guard: QueryGuard, handler: Arc<StreamingQueryHandler>) {
     use zenoh::Wait;
 
-    let mut guard = QueryGuard::new(query, events, session, native_close);
     let query = guard.query();
     let key_expr = query.key_expr().as_str();
     let payload = query.payload().map(|value| value.to_bytes());

@@ -632,7 +632,13 @@ fn a_failed_close_of_a_rejected_candidate_is_offered_to_the_hub() {
     });
     let (owner, seen) = owner_with(&factory, Immediate);
     let closing = owner.clone();
-    owner.set_before_install_hook(Arc::new(move || close(&closing, false).unwrap()));
+    owner.set_before_install_hook(Arc::new(move || {
+        assert_eq!(
+            close(&closing, false),
+            Err(native("candidate close failed")),
+            "close does not report success for a candidate it could not close"
+        );
+    }));
     assert_eq!(
         owner.reconfigure(TransportConfig::default()),
         Err(TransportError::Closed)
@@ -641,6 +647,8 @@ fn a_failed_close_of_a_rejected_candidate_is_offered_to_the_hub() {
         reported(&owner, &seen),
         [OPENED, CLOSED, "zenoh.diagnostic.unavailable"]
     );
+    owner.close(Some(WAIT)).unwrap();
+    assert_eq!(owner.health().state, SessionState::Closed);
 }
 
 #[test]

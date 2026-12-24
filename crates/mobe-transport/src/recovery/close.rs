@@ -7,18 +7,20 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::rebuild::rebuild_close_deadline;
+use super::rebuild::{rebuild_close_deadline, Reservation, SESSION_CLOSE_BUDGET};
 use super::{ensure_accepting, ensure_not_closing, lock_poison, Inner, SessionOwner};
 use crate::deadline::{lock_before, remaining, TrackedGuard};
-use crate::{SessionState, TransportEvent, TransportResult};
+use crate::{SessionFactory, SessionState, TransportError, TransportEvent, TransportResult};
 
 pub(super) const REBUILD_QUERY_DRAIN_BUDGET: Duration = Duration::from_secs(5);
 
 impl SessionOwner {
     /// Closing is set and every waiter answered at once. Close then waits only
     /// for a producer that is closing the installed session; one that is
-    /// opening is cancelled by the state and cleans up by itself. After close
-    /// itself has closed the session and sent ``closed`` nothing can fail.
+    /// opening is cancelled by the state. An opened candidate is closed here,
+    /// because its producer may be held up in a hook. A native close that
+    /// failed still stops the shared workers; the error is returned and the
+    /// next close tries that session again.
     pub fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
         let end = Instant::now() + deadline.unwrap_or(Duration::from_secs(5));
         let _closing = lock_before(&self.shared.closing, end)?;
@@ -36,7 +38,7 @@ impl SessionOwner {
             inner.rebuild.clone()
         };
         self.shared.recovery.cancel();
-        if let Some(rebuild) = rebuild {
+        if let Some(rebuild) = &rebuild {
             rebuild.wait_retired(end)?;
         }
         let (opened, factory) = {
@@ -51,16 +53,26 @@ impl SessionOwner {
                 .or_else(|| inner.retiring_session.clone());
             (opened, Arc::clone(&inner.factory))
         };
-        let budget = remaining(end)?;
         let no_session = opened.is_none();
-        if let Some(opened) = opened {
+        let mut closed = self.close_candidate(factory.as_ref(), rebuild.as_deref(), end);
+        if let Some(opened) = opened.filter(|_| closed.is_ok()) {
             opened.session.mark_closing("transport-close");
-            opened.session.close(Some(budget))?;
-            *lock_poison(&self.shared.callback_workers_still_running) =
-                opened.session.callback_workers_still_running();
-            opened.emit_closed(&self.shared.diagnostics, "transport-close");
+            closed = remaining(end).and_then(|budget| opened.session.close(Some(budget)));
+            if closed.is_ok() {
+                *lock_poison(&self.shared.callback_workers_still_running) =
+                    opened.session.callback_workers_still_running();
+                opened.emit_closed(&self.shared.diagnostics, "transport-close");
+            }
         }
-        let still_running = factory.shutdown_workers(end)?;
+        if matches!(
+            closed,
+            Err(TransportError::Timeout | TransportError::CloseQueryDrainTimeout)
+        ) {
+            return closed;
+        }
+        let stopped = factory.shutdown_workers(end);
+        closed?;
+        let still_running = stopped?;
         if no_session {
             *lock_poison(&self.shared.callback_workers_still_running) = still_running;
         }
@@ -71,6 +83,28 @@ impl SessionOwner {
         inner.state = SessionState::Closed;
         inner.events.push(TransportEvent::SessionClosed);
         Ok(())
+    }
+
+    /// Taken out of ``inner``, the candidate is this thread's to close. When
+    /// that fails it goes back, for the next close or for its producer.
+    fn close_candidate(
+        &self,
+        factory: &dyn SessionFactory,
+        rebuild: Option<&Reservation>,
+        end: Instant,
+    ) -> TransportResult<()> {
+        let budget = remaining(end)?.min(SESSION_CLOSE_BUDGET);
+        let Some(candidate) = self.shared.inner.lock_before(end)?.candidate.take() else {
+            return Ok(());
+        };
+        if let Some(rebuild) = rebuild {
+            candidate.session.mark_closing(rebuild.rejected_by_close());
+        }
+        let closed = factory.close_candidate(Arc::clone(&candidate.session), Some(budget));
+        if closed.is_err() {
+            self.shared.inner.lock_poison().candidate = Some(candidate);
+        }
+        closed
     }
 
     pub(super) fn wait_for_reconfigure_drain<'a>(

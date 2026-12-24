@@ -12,6 +12,7 @@ pub(crate) struct RealFactory {
     fail_opens: AtomicUsize,
     pause_open: Mutex<Option<(usize, Sender<()>, Receiver<()>)>>,
     opened: Mutex<Vec<Arc<ZenohSession>>>,
+    forced_closes: AtomicUsize,
 }
 
 impl RealFactory {
@@ -22,6 +23,7 @@ impl RealFactory {
             fail_opens: AtomicUsize::new(0),
             pause_open: Mutex::new(None),
             opened: Mutex::new(Vec::new()),
+            forced_closes: AtomicUsize::new(0),
         })
     }
 
@@ -77,6 +79,8 @@ impl SessionFactory for RealFactory {
         deadline: Option<Duration>,
         force_native: bool,
     ) -> TransportResult<Option<TransportError>> {
+        self.forced_closes
+            .fetch_add(usize::from(force_native), Ordering::Relaxed);
         self.real.close_for_rebuild(session, deadline, force_native)
     }
 
@@ -135,6 +139,11 @@ fn reconfigure_starts_its_close_budget_after_background_recovery() {
     release.send(()).unwrap();
 
     second.join().unwrap().unwrap();
+    assert_eq!(
+        factory.forced_closes.load(Ordering::Relaxed),
+        0,
+        "the wait for recovery used up the close budget"
+    );
     assert!(factory.real(1).session.is_closed());
     assert!(!factory.real(2).session.is_closed());
     assert_eq!(owner.health().generation, 2);
@@ -392,4 +401,121 @@ fn a_plain_query_handler_keeps_its_limit_across_replay() {
         expect_drop(reply);
     }
     owner.close(Some(WAIT)).unwrap();
+}
+
+#[test]
+fn a_query_queued_before_a_reopen_never_reaches_its_handler() {
+    let factory = RealFactory::new();
+    let owner = SessionOwner::with_factory(TransportConfig::default(), factory.clone()).unwrap();
+    let first = factory.real(0);
+    let held = hold_workers(&first, 4);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    let _single = owner
+        .declare_queryable_native(
+            "effect/single",
+            Box::new(move |_| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Ok(Some(b"ok".to_vec()))
+            }),
+            0,
+        )
+        .unwrap();
+    let counted = Arc::clone(&calls);
+    let _multi = owner
+        .declare_query_handler_native(
+            "effect/multi",
+            Box::new(move |key, _| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Ok(vec![(key.to_owned(), b"ok".to_vec())])
+            }),
+            0,
+        )
+        .unwrap();
+    let queued = [
+        submit(&first.session, "effect/single"),
+        submit(&first.session, "effect/multi"),
+    ];
+    first.session.close().wait().unwrap();
+    owner.put("query/reopen", b"reopens").unwrap();
+    let current = factory.real(1);
+
+    held.release_without_reply();
+    for reply in queued {
+        expect_drop(reply);
+    }
+    current
+        .query_admission
+        .drain(Instant::now() + WAIT, false)
+        .unwrap();
+    first
+        .query_admission
+        .drain(Instant::now() + WAIT, false)
+        .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+    expect_reply(submit(&current.session, "effect/single"));
+    expect_reply(submit(&current.session, "effect/multi"));
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    owner.close(Some(WAIT)).unwrap();
+}
+
+fn fail_native_close(session: &ZenohSession) {
+    let (done, completion) = channel();
+    done.send(Err(TransportError::Native("close refused".to_owned())))
+        .unwrap();
+    *session.native_close.lock().unwrap() = NativeClose::Pending(completion);
+}
+
+#[test]
+fn a_failed_native_close_stops_the_workers_and_is_tried_again() {
+    let factory = RealFactory::new();
+    let owner = SessionOwner::with_factory(TransportConfig::default(), factory.clone()).unwrap();
+    let native = factory.real(0);
+    fail_native_close(&native);
+
+    assert_eq!(
+        owner.close(Some(WAIT)),
+        Err(TransportError::Native("close refused".to_owned()))
+    );
+    assert_eq!(native.query_pool.status(), [(0, 512)]);
+    assert!(native.callback_lanes.is_shutdown());
+    assert_eq!(owner.health().state, SessionState::Closing);
+
+    owner.close(Some(WAIT)).unwrap();
+    assert!(native.session.is_closed());
+    assert_eq!(owner.health().state, SessionState::Closed);
+}
+
+#[test]
+fn close_closes_a_candidate_whose_rebuild_is_held_up_in_a_hook() {
+    let factory = RealFactory::new();
+    let owner = SessionOwner::with_factory(TransportConfig::default(), factory.clone()).unwrap();
+    let (entered, in_hook) = channel();
+    let (release, held) = channel::<()>();
+    let held = Mutex::new(held);
+    let _hook = owner.on_rebuild(Arc::new(move || {
+        entered.send(()).unwrap();
+        let _ = held.lock().unwrap().recv();
+    }));
+    let reconfiguring = owner.clone();
+    let worker = thread::spawn(move || reconfiguring.reconfigure(TransportConfig::default()));
+    in_hook.recv_timeout(WAIT).unwrap();
+    let candidate = factory.real(1);
+    fail_native_close(&candidate);
+
+    assert_eq!(
+        owner.close(Some(WAIT)),
+        Err(TransportError::Native("close refused".to_owned()))
+    );
+    assert!(!candidate.session.is_closed());
+    owner.close(Some(WAIT)).unwrap();
+    let closed_in_time = candidate.session.is_closed();
+    let state = owner.health().state;
+
+    release.send(()).unwrap();
+    assert_eq!(worker.join().unwrap(), Err(TransportError::Closed));
+    assert!(closed_in_time, "close left the candidate open");
+    assert_eq!(state, SessionState::Closed);
+    assert_eq!(candidate.query_pool.status(), [(0, 512)]);
 }

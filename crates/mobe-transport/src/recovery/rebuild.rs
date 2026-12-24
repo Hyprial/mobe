@@ -8,10 +8,13 @@
 // a failed one the session stays in the retiring slot, unreported, and belongs
 // to close or to the next rebuild. Close waits for this phase only.
 //
-// Opening: everything from there to installation. The candidate belongs to the
-// producer alone and the producer reports nothing for it. Close does not wait;
-// the state is checked before every open and, under ``inner``, before and
-// after the before hooks, so a cancelled candidate is never installed.
+// Opening: everything from there to installation. Nothing is reported for the
+// candidate. Close does not wait; the state is checked before every open and,
+// under ``inner``, after it and before and after the before hooks, so a cancelled
+// candidate is never installed. An opened candidate is kept in ``inner``, and
+// whoever takes it out closes it: the producer, or close, which would otherwise
+// leave it open for as long as a before hook runs. Close puts it back when that
+// fails, for its own retry or for the producer.
 //
 // Installation, its events and the end of the reservation are one step under
 // ``inner``. Completion hooks run after it, when a panic or a close in a hook
@@ -19,8 +22,8 @@
 // declarations are replayed; queries.rs says what else may hold them back.
 //
 // A guard dropped without an installation leaves Degraded and starts recovery,
-// unless the transport is closing. Then it closes its candidate outside
-// ``inner``. A failure of that close is offered to the hub and is lost after
+// unless the transport is closing. Then it closes its candidate, if close has
+// not taken it, outside ``inner``. A failure of that close is offered to the hub and is lost after
 // the end marker: a producer thread never calls the Python logger.
 //
 // Lock order: ``inner``, then a reservation's own mutex or the hub's sender.
@@ -32,6 +35,9 @@
 // so a handler that outlasts that wait cannot keep the old listener bound.
 // Zenoh 1.9.0 allows 10 seconds for native close; the extra second covers
 // worker scheduling. Rebuild close does not wait for local callback workers.
+// The last attempt always runs, with at least one second, also when waiting for
+// the owner lock used up the budget: a rebuild never gives up on a session
+// without having started its native close.
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -45,8 +51,9 @@ use crate::{
     SessionFactory, SessionState, TransportConfig, TransportError, TransportEvent, TransportResult,
 };
 
-const SESSION_CLOSE_BUDGET: Duration = Duration::from_secs(5);
+pub(super) const SESSION_CLOSE_BUDGET: Duration = Duration::from_secs(5);
 pub(super) const REBUILD_CLOSE_BUDGET: Duration = Duration::from_secs(11);
+const LAST_CLOSE_BUDGET: Duration = Duration::from_secs(1);
 
 pub(super) fn rebuild_close_deadline(shared: &Shared) -> Instant {
     Instant::now() + *lock_poison(&shared.rebuild_close_budget)
@@ -88,6 +95,14 @@ impl Reservation {
             .unwrap_or(Err(TransportError::Timeout))
     }
 
+    pub(super) fn rejected_by_close(&self) -> &'static str {
+        if self.foreground {
+            "transport-close-during-reconfigure"
+        } else {
+            "recovery-race-close"
+        }
+    }
+
     pub(super) fn wait_retired(&self, end: Instant) -> TransportResult<()> {
         self.wait_while(end, |progress| progress.retiring).map(drop)
     }
@@ -119,7 +134,6 @@ pub(super) struct RebuildGuard {
     pub(super) config: TransportConfig,
     factory: Arc<dyn SessionFactory>,
     old_session: Option<Opened>,
-    candidate: Option<Opened>,
     failure: Option<TransportError>,
     tell_waiters: bool,
     installed: bool,
@@ -146,7 +160,6 @@ impl RebuildGuard {
             config: inner.config.clone(),
             factory: Arc::clone(&inner.factory),
             old_session,
-            candidate: None,
             failure: None,
             tell_waiters: false,
             installed: false,
@@ -172,19 +185,15 @@ impl RebuildGuard {
             remaining(end).and_then(|budget| close(budget.min(SESSION_CLOSE_BUDGET), false));
         let closed = match first {
             Err(first @ (TransportError::Timeout | TransportError::CloseQueryDrainTimeout)) => {
-                let retry = ensure_not_closing(&self.shared.inner.lock_poison())
-                    .and_then(|()| remaining(end));
-                match retry {
-                    Ok(budget) => match close(budget, true) {
-                        Err(TransportError::Timeout)
-                            if first == TransportError::CloseQueryDrainTimeout =>
-                        {
-                            Err(first)
-                        }
-                        result => result,
-                    },
-                    Err(TransportError::Timeout) => Err(first),
-                    Err(error) => Err(error),
+                let retry = ensure_not_closing(&self.shared.inner.lock_poison());
+                let budget = end.saturating_duration_since(Instant::now());
+                match retry.and_then(|()| close(budget.max(LAST_CLOSE_BUDGET), true)) {
+                    Err(TransportError::Timeout)
+                        if first == TransportError::CloseQueryDrainTimeout =>
+                    {
+                        Err(first)
+                    }
+                    result => result,
                 }
             }
             result => result,
@@ -204,8 +213,10 @@ impl RebuildGuard {
 
     pub(super) fn open(&mut self, config: &TransportConfig) -> TransportResult<()> {
         ensure_not_closing(&self.shared.inner.lock_poison())?;
-        self.candidate = Some(Opened::new(self.factory.open(config)?));
-        Ok(())
+        let candidate = Opened::new(self.factory.open(config)?);
+        let mut inner = self.shared.inner.lock_poison();
+        inner.candidate = Some(candidate);
+        admit(&mut inner)
     }
 
     /// Retire the old session, open its configuration again and install that.
@@ -273,7 +284,7 @@ impl RebuildGuard {
         });
         inner.replay_completion_hooks = after_hooks;
         inner.config = config;
-        let opened = self.candidate.take().expect("an opened candidate");
+        let opened = inner.candidate.take().expect("an opened candidate");
         inner.install_open_session(opened, event, announce, &shared.diagnostics);
         self.installed = true;
         let hooks = inner.take_completed_replay_hooks();
@@ -308,7 +319,7 @@ impl Drop for RebuildGuard {
         if self.installed {
             return;
         }
-        let closing = {
+        let (closing, candidate) = {
             let mut inner = self.shared.inner.lock_poison();
             inner.rebuild = None;
             let closing = ensure_not_closing(&inner).is_err();
@@ -329,16 +340,14 @@ impl Drop for RebuildGuard {
                 }
             }
             self.reservation.finish(Err(answer));
-            closing
+            (closing, inner.candidate.take())
         };
-        if let Some(candidate) = self.candidate.take() {
-            candidate
-                .session
-                .mark_closing(match (closing, self.reservation.foreground) {
-                    (true, true) => "transport-close-during-reconfigure",
-                    (true, false) => "recovery-race-close",
-                    (false, _) => "rebuild-abandoned",
-                });
+        if let Some(candidate) = candidate {
+            candidate.session.mark_closing(if closing {
+                self.reservation.rejected_by_close()
+            } else {
+                "rebuild-abandoned"
+            });
             if let Err(error) = self
                 .factory
                 .close_candidate(candidate.session, Some(SESSION_CLOSE_BUDGET))

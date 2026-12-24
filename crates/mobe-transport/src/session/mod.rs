@@ -511,11 +511,12 @@ pub(crate) struct ZenohSession {
 }
 
 impl ZenohSession {
+    /// Start the native close, or start it again after one that failed.
     pub(crate) fn start_native_close(&self, end: Instant) -> TransportResult<()> {
         use zenoh::Wait;
 
         let mut close = crate::deadline::lock_before(&self.native_close, end)?;
-        if matches!(*close, NativeClose::Ready) {
+        if matches!(*close, NativeClose::Ready | NativeClose::Complete(Err(_))) {
             let session = self.session.clone();
             let (done, completion) = mpsc::channel();
             thread::Builder::new()

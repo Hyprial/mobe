@@ -327,3 +327,69 @@ fn close_succeeds_when_its_budget_ran_out_inside_a_native_close_that_worked() {
         ["zenoh.session.opened", "zenoh.session.closed"]
     );
 }
+
+/// Its query drain ends when the test says so, and it counts its closes.
+struct DrainedSession {
+    draining: Mutex<Sender<()>>,
+    drained: Mutex<mpsc::Receiver<()>>,
+    closes: Arc<AtomicUsize>,
+}
+
+impl Session for DrainedSession {
+    fn wait_for_rebuild_queries(&self, _: Instant) -> TransportResult<()> {
+        self.draining.lock().unwrap().send(()).unwrap();
+        let _ = self.drained.lock().unwrap().recv();
+        Ok(())
+    }
+
+    fn close(&self, _: Option<Duration>) -> TransportResult<()> {
+        self.closes.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn close_for_rebuild(&self, deadline: Option<Duration>, _: bool) -> TransportResult<()> {
+        self.close(deadline)
+    }
+}
+
+struct DrainedFactory(Mutex<Option<Arc<DrainedSession>>>);
+
+impl SessionFactory for DrainedFactory {
+    fn open(&self, config: &TransportConfig) -> TransportResult<Arc<dyn Session>> {
+        match self.0.lock().unwrap().take() {
+            Some(first) => Ok(first),
+            None => TestFactory.open(config),
+        }
+    }
+
+    fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()> {
+        session.close(deadline)
+    }
+}
+
+#[test]
+fn a_rebuild_closes_the_old_session_when_the_owner_lock_used_up_its_budget() {
+    let (draining, in_drain) = channel();
+    let (finish_drain, drained) = channel();
+    let closes = Arc::new(AtomicUsize::new(0));
+    let first = Arc::new(DrainedSession {
+        draining: Mutex::new(draining),
+        drained: Mutex::new(drained),
+        closes: Arc::clone(&closes),
+    });
+    let factory = Arc::new(DrainedFactory(Mutex::new(Some(first))));
+    let owner = SessionOwner::with_factory(TransportConfig::default(), factory).unwrap();
+    owner.set_rebuild_close_budget_for_test(Duration::from_millis(100));
+    let rebuilding = owner.clone();
+    let worker = thread::spawn(move || rebuilding.reconfigure(TransportConfig::default()));
+    in_drain.recv_timeout(WAIT).unwrap();
+    let held = hold_the_lock(&owner, "declaring");
+    finish_drain.send(()).unwrap();
+    thread::sleep(Duration::from_millis(200));
+    held.release();
+
+    assert_eq!(worker.join().unwrap(), Ok(()));
+    assert_eq!(closes.load(Ordering::SeqCst), 1);
+    assert_eq!(owner.health().generation, 1);
+    owner.close(Some(WAIT)).unwrap();
+}
