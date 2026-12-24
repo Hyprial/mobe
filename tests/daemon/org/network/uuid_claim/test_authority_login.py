@@ -16,9 +16,15 @@ from mobe.core.domain.cells.kinds.org.network.request.ports import (
     MailboxCapacityReached,
     MailboxCreationThrottled,
 )
+from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 from mobe.core.domain.cells.kinds.user.interface import MailboxPrincipalMismatch
-from mobe.core.runtime.ports import Scope
-from mobe.identity import MailboxPrincipal, OrgRegistryRecord
+from mobe.core.runtime.ports import Scope, TailnetError
+from mobe.identity import (
+    MailboxPrincipal,
+    OrgRegistryPrincipalMismatch,
+    OrgRegistryRecord,
+    OrgRegistryUnavailable,
+)
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.support.tailnet_membership import key
 
@@ -154,7 +160,7 @@ def test_holder_can_offer_only_to_the_org_owner_and_matching_server(tmp_path, mo
 
 
 @contextmanager
-def _replica_activation(tmp_path, *, accept, failure):
+def _replica_activation(tmp_path, *, accept, failure, write_failure=None):
     from mobe.core.domain.cells.kinds.org.network.ipc import claim_and_create_default_org
     from .support import FakeOrgRegistryBackend
 
@@ -185,7 +191,13 @@ def _replica_activation(tmp_path, *, accept, failure):
         app.org_request_admission = admission
         principal = MailboxPrincipal(ISSUER, UID, app.owner, 1)
         admission.principal = lambda: principal
-        registry = SimpleNamespace(set_join_address=lambda space, address: addresses.append(address))
+
+        def set_join_address(space, address):
+            if write_failure is not None:
+                raise write_failure
+            addresses.append(address)
+
+        registry = SimpleNamespace(set_join_address=set_join_address)
 
         def activate():
             return activate_authority(
@@ -239,6 +251,101 @@ def test_replica_activation_still_raises_when_the_identity_changed(tmp_path):
         with pytest.raises(DaemonRequestError) as raised:
             state.activate()
         assert raised.value.code == ipc_errors.IDENTITY_CONFLICT
+
+
+def _fail_at(monkeypatch, step, error):
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(f"mobe.core.domain.cells.kinds.org.network.authorities.login.{step}", fail)
+
+
+@pytest.mark.parametrize(
+    "step",
+    ["execute_mailbox_create", "authority_server_public", "commit_request_policy_set"],
+)
+@pytest.mark.parametrize(
+    "error",
+    [
+        OrgNetworkError("MEMBERSHIP_NOT_INITIALIZED", "no authority key"),
+        OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", "not the authority device"),
+        TailnetError("sidecar unavailable"),
+    ],
+    ids=["membership", "authority", "tailnet"],
+)
+def test_replica_activation_with_the_switch_off_survives_any_mailbox_step(tmp_path, monkeypatch, step, error):
+    with _replica_activation(tmp_path, accept=False, failure=None) as state:
+        _fail_at(monkeypatch, step, error)
+        assert state.activate() is True
+        assert state.addresses == []
+        assert ("info", "org.org.authority.mailbox_later") in {
+            (level, event) for level, event, _ in state.app.events
+        }
+
+
+@pytest.mark.parametrize(
+    "step",
+    ["execute_mailbox_create", "authority_server_public", "commit_request_policy_set"],
+)
+def test_replica_activation_with_the_switch_on_raises_at_every_mailbox_step(tmp_path, monkeypatch, step):
+    with _replica_activation(tmp_path, accept=True, failure=None) as state:
+        _fail_at(monkeypatch, step, OrgNetworkError("MEMBERSHIP_NOT_INITIALIZED", "no authority key"))
+        with pytest.raises(DaemonRequestError) as raised:
+            state.activate()
+        assert raised.value.code == "MEMBERSHIP_NOT_INITIALIZED"
+
+
+@pytest.mark.parametrize("step", ["update_policy", "execute_mailbox_create"])
+def test_replica_activation_with_the_switch_off_raises_policy_and_identity_errors(tmp_path, monkeypatch, step):
+    code = "MEMBERSHIP_NOT_INITIALIZED" if step == "update_policy" else ipc_errors.IDENTITY_CONFLICT
+    with _replica_activation(tmp_path, accept=False, failure=None) as state:
+        _fail_at(monkeypatch, step, OrgNetworkError(code, "refused"))
+        with pytest.raises(DaemonRequestError) as raised:
+            state.activate()
+        assert raised.value.code == code
+        assert state.opened == []
+
+
+def test_replica_activation_with_the_switch_off_raises_a_reconcile_error(tmp_path, monkeypatch):
+    def reconcile(org):
+        raise OrgNetworkError("MEMBERSHIP_NOT_INITIALIZED", "no authority key")
+
+    with _replica_activation(tmp_path, accept=False, failure=None) as state:
+        admission = state.app.org_request_admission
+        build = admission.authority_service
+
+        def service():
+            built = build()
+            monkeypatch.setattr(built, "reconcile_authorities", reconcile)
+            return built
+
+        monkeypatch.setattr(admission, "authority_service", service)
+        with pytest.raises(DaemonRequestError) as raised:
+            state.activate()
+        assert raised.value.code == "MEMBERSHIP_NOT_INITIALIZED"
+        assert state.opened == []
+
+
+def test_replica_activation_with_the_switch_off_survives_a_refused_address_write(tmp_path):
+    with _replica_activation(
+        tmp_path, accept=False, failure=None, write_failure=OrgRegistryUnavailable("server-error"),
+    ) as state:
+        assert state.activate() is True
+        assert state.published() == (ISSUER, "new-mailbox")
+
+
+@pytest.mark.parametrize(
+    "accept, error",
+    [
+        (True, OrgRegistryUnavailable("server-error")),
+        (False, OrgRegistryPrincipalMismatch("identity-changed")),
+    ],
+    ids=["switch-on", "identity"],
+)
+def test_replica_activation_still_raises_an_address_write_failure(tmp_path, accept, error):
+    with _replica_activation(tmp_path, accept=accept, failure=None, write_failure=error) as state:
+        with pytest.raises(type(error)):
+            state.activate()
 
 
 def test_activation_without_a_replica_still_raises_a_refused_mailbox(tmp_path):
