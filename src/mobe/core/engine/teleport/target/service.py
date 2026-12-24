@@ -132,13 +132,17 @@ class TeleportTargetService:
         if (
             request.harness not in SUPPORTED_HARNESSES
             or not host.runtime_supported(request.harness)
-            or (
-                request.landing_mode == "dormant"
-                and not _teleport_switch.terminal_agent_teleport_enabled()
-            )
         ):
             raise TeleportError(
                 "TELEPORT_RUNTIME_UNSUPPORTED", f"harness {request.harness!r} is not available"
+            )
+        if (
+            request.landing_mode == "dormant"
+            and not _teleport_switch.terminal_agent_teleport_enabled()
+        ):
+            raise TeleportError(
+                "TELEPORT_RUNTIME_UNSUPPORTED",
+                f"node {host.node_id!r} does not accept terminal agents",
             )
         if host.agent_exists(request.agent):
             raise TeleportError(

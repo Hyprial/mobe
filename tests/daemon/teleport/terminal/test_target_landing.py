@@ -22,6 +22,7 @@ from mobe.core.app.application.model_binding.teleport import LandingState
 from mobe.core.app.composition.cells.agents import AgentCellRegistrar
 from mobe.core.domain.cells.kinds.agent.registry._core import AgentRegistry
 from mobe.core.edge.adapters.storage.bundle_stream.interface import unpack_stream
+from mobe.core.engine.teleport import TeleportError
 from mobe.core.engine.teleport.protocol import ReceiveRequest
 from mobe.core.engine.teleport.stream.sessions import TRANSCRIPT
 from mobe.core.engine.teleport.wiring.target import RegistryTargetHost
@@ -150,10 +151,10 @@ def _logical_packed(
 
 def test_target_refuses_dormant_prepare_when_switch_is_off(target_env) -> None:
     _app, service, _home = target_env
-    code = error_code(
-        service.prepare, prepare_request("op-off", landing_mode="dormant")
-    )
-    assert code == "TELEPORT_RUNTIME_UNSUPPORTED"
+    with pytest.raises(TeleportError) as caught:
+        service.prepare(prepare_request("op-off", landing_mode="dormant"))
+    assert caught.value.code == "TELEPORT_RUNTIME_UNSUPPORTED"
+    assert caught.value.message.endswith("does not accept terminal agents")
     assert service.state("op-off") is None
 
 

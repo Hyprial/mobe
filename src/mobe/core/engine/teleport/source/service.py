@@ -443,7 +443,8 @@ class AgentTeleportService:
         except Exception as error:
             raise TeleportRunError(
                 "TELEPORT_SOURCE_CLEANUP_FAILED",
-                f"agent {agent.name!r} landed stopped on {to!r} as {landed.agent_uri}, "
+                f"agent {agent.name!r} landed {'stopped' if agent.headless else 'dormant'} "
+                f"on {to!r} as {landed.agent_uri}, "
                 f"but removing {what} failed; the target routines "
                 "stay paused",
                 {

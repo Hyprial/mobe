@@ -133,3 +133,19 @@ def test_terminal_agents_keep_every_headless_preflight_check(
     error = expect_failure(lambda: r.run(to=target))
     assert error.code == expected_code
     assert r.link_ops() == []
+
+
+@pytest.mark.parametrize(
+    ("headless", "landing"), [(True, "stopped"), (False, "dormant")]
+)
+def test_failed_cleanup_names_how_the_agent_landed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, headless: bool, landing: str
+) -> None:
+    monkeypatch.setattr(teleport_pkg, "TERMINAL_AGENT_TELEPORT_ENABLED", True)
+    r = rig(tmp_path, agent=make_agent(_home(tmp_path), headless=headless))
+    r.host.failures["remove"] = RuntimeError("home was not deleted")
+    error = expect_failure(r.run)
+    assert error.code == "TELEPORT_SOURCE_CLEANUP_FAILED"
+    assert error.message.startswith(
+        f"agent {AGENT!r} landed {landing} on {TARGET_NODE!r} as "
+    )
