@@ -127,6 +127,39 @@ def test_a_workflow_worker_does_its_task_in_a_terminal_and_is_then_reclaimed(wor
         store.close()
 
 
+def test_an_existing_terminal_agent_executes_a_task_and_keeps_running(world, tmp_path):
+    app, service = world.app, world.service
+    app._ipc_lifecycle_start("lifecycle.start", {
+        "provider": "pi", "name": "helper", "headless": False,
+        "modelProvider": LAUNCH["provider"], "model": LAUNCH["model"],
+    })
+    agent = app.agents.require("helper")
+    assert agent.capabilities["interactive"] is True
+    graph_id = service.start(
+        yaml_text=yaml.safe_dump({"version": 2, "name": "borrowed-terminal", "nodes": [
+            {"id": "work", "task": "do the work", "owner": agent.uri, "role": "execute"},
+        ]}),
+        sender=f"user:{app.owner}", operation_key="borrowed-terminal",
+    )["graphId"]
+    service._tick()
+    [node] = service.status(run_id=graph_id)["nodes"]
+    assert [item["recipient"] for item in world.sender.sent
+            if "do the work" in item["text"]] == [agent.uri]
+
+    assert _complete(app, agent, graph_id, requestId=node["requestId"])["ok"] is True
+    service._tick()
+    store = PacGraphStore(service.database)
+    try:
+        ActorCoordinator(store, DaemonActorRuntime(app), daemon_epoch="epoch",
+                         resolver=FileLaunchResolver(tmp_path)).reconcile_all()
+    finally:
+        store.close()
+
+    assert service.status(run_id=graph_id)["nodes"][0]["state"] == "completed"
+    [process] = world.processes
+    assert process.running is True
+
+
 @pytest.fixture
 def routine(world):
     app = world.app
