@@ -3,8 +3,12 @@
 # the stored agent (ignoring ``last_active_at_ms``) while it applies the
 # update, so the fence is per agent.  The domain-wide ``expected_version``
 # refused such a swap whenever another agent was written concurrently.
+# A lifecycle turn that fails with anything unexpected refuses that one request: an escaping exception leaves the caller
+# waiting until its timeout, and the fourth in a minute quarantines the actor. The refusal and the log carry only the
+# error's type name, because its text may hold values.
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 
 from mobe.core.domain.cells.kinds.agent.actor.ports import AcquireAgentRuntimeLaunchCommand
@@ -195,6 +199,14 @@ class _GenerationOpsMixin:
             )
         except (TypeError, ValueError) as error:
             self._reject(request, ipc_errors.INVALID_ARGUMENT, str(error))
+        except Exception as error:  # noqa: BLE001 - one request fails; the actor serves the next
+            kind = type(error).__name__
+            logging.getLogger(__name__).error("agent lifecycle turn failed: %s", kind)
+            self._reject(
+                request, ipc_errors.LIFECYCLE_DOMAIN_FAILED,
+                f"The agent step could not be completed ({kind}). Run the command again; "
+                "if it fails the same way, restart the daemon and run it again.",
+            )
     def _finish_lifecycle(
         self,
         request: object,
