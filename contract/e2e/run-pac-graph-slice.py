@@ -183,17 +183,6 @@ def public_events(daemon: IsolatedDaemon, graph_id: str) -> list[dict[str, Any]]
     return [json.loads(line) for line in completed.stdout.splitlines()]
 
 
-def handed_messages(daemon: IsolatedDaemon, graph_id: str) -> dict[str, str]:
-    """Message ID to recipient, for every notice the graph recorded as delivered."""
-
-    events = public_events(daemon, graph_id)
-    recipients = {(event["data"]["eventId"], event["data"]["edge"]): event["data"]["recipient"]
-                  for event in events if event["type"] == "notification_planned"}
-    return {str(event["data"]["messageId"]): recipients[(event["data"]["eventId"], event["data"]["edge"])]
-            for event in events
-            if event["type"] == "delivery_changed" and event["data"].get("messageId")}
-
-
 def public_flag_events(daemon: IsolatedDaemon, graph_id: str) -> list[dict[str, Any]]:
     return [event["data"] for event in public_events(daemon, graph_id)
             if event["type"] in {"flag_set", "flag_reset"}]
@@ -281,21 +270,13 @@ class Cast:
                 self.rows[message_id] = None
         return self.rows[message_id]
 
-    def observed(self, actor: str) -> list[dict[str, Any]]:
+    def observed(self, actor: str, *shared: str) -> list[dict[str, Any]]:
+        """*shared* names rows that joined another row's turn: a turn logs only its first."""
         rows = pending_for(self.daemon, actor)
         seen = {str(item.get("messageId")) for item in rows}
         turns = [self.delivered(actor, message_id) for message_id
-                 in self.turn_message_ids(actor) if message_id not in seen]
+                 in dict.fromkeys((*self.turn_message_ids(actor), *shared)) if message_id not in seen]
         return rows + [row for row in turns if row is not None]
-
-    def handed_over(self, actor: str, handed: dict[str, str]) -> list[dict[str, Any]]:
-        """Also the rows that shared a turn with another one: a turn names only its first."""
-
-        rows = self.observed(actor)
-        seen = {str(row.get("messageId")) for row in rows}
-        shared = [self.delivered(actor, message_id) for message_id, recipient in handed.items()
-                  if recipient == actor and message_id not in seen]
-        return rows + [row for row in shared if row is not None]
 
 
 def wait_for_message(
@@ -768,24 +749,21 @@ def main() -> int:
             deadline = time.monotonic() + 30
             back_messages: list[tuple[str, dict[str, Any]]] = []
             while time.monotonic() < deadline:
-                handed = handed_messages(daemon, graph_id)
+                shared = [event["data"]["messageId"] for event in public_events(daemon, graph_id)
+                          if event["type"] == "delivery_changed" and "pm-helper" in event["data"]["edge"]]
                 back_messages = [
                     (recipient, item) for recipient in CAST
-                    for item in cast.handed_over(principal_uri(recipient, agents), handed)
+                    for item in cast.observed(principal_uri(recipient, agents),
+                                              *(shared if recipient == "pm-helper" else ()))
                     if str(item.get("messageId")) not in before_back[recipient]
                     and item.get("conversationId") == f"pac-{graph_id}"
                 ]
                 if len(back_messages) >= 2:
                     break
                 time.sleep(0.2)
-            assert len(back_messages) == 2, (
-                f"back-edge message count expected=2 actual={len(back_messages)} "
-                f"messages={back_messages}"
-            )
+            assert len(back_messages) == 2, f"back-edge messages expected=2 actual={back_messages}"
             back_recipients = {recipient for recipient, _ in back_messages}
-            assert back_recipients == {"pm-helper"}, (
-                f"back-edge recipients expected={{'pm-helper'}} actual={back_recipients}"
-            )
+            assert back_recipients == {"pm-helper"}, f"back-edge recipients actual={back_recipients}"
             back_bodies = {
                 str(item["messageId"]): body_text(item, recipient)
                 for recipient, item in back_messages
