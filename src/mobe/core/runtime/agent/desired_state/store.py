@@ -139,8 +139,8 @@ class DesiredStateStore(
                 self._sqlite_shadow.migrate_harness_status()
                 self._sqlite_shadow.drop_retired_session_tables()
                 self._sqlite_shadow.migrate_adapters()
-                self._sqlite_shadow.drop_retired_runs()
                 migrate_launch_reference(self.state_db)
+                self._end_retired_runs()
 
     def harness_spec(
         self, name: str, *, excluding: str | None = None

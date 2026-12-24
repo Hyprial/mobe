@@ -791,6 +791,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             if row.get("runtime") == spec.harness and matches_member(row, spec.name, spec.member)
             for warning in row.get("warnings", ())
         ]
+        warnings.extend(self._note_new_conversation(spec, retained_stopped_launch))
         if stored_args and params.get("ignoreStoredHarnessArgs") is True:
             warnings.append(
                 "Ignoring stored harness_args for this start only; "
@@ -824,6 +825,26 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 else {}
             ),
         }
+
+    def _note_new_conversation(
+        self, spec: HarnessLaunchSpec, retained: HarnessLaunchSpec | None
+    ) -> tuple[str, ...]:
+        """Say once that a start did not continue the conversation from before the update.
+
+        ``agent.list`` shows it as ``restoreStatus: new-session`` until the
+        next start of the Agent or of the daemon.
+        """
+
+        from mobe.core.runtime.agent.interface import NEW_CONVERSATION_NOTE, take_replaced_session
+
+        shown = self.__dict__.setdefault("_new_conversations", set())
+        shown.discard(spec.name)
+        if retained is None or take_replaced_session(
+            self.state_db, spec.harness, spec.member or spec.name
+        ) is None or spec.session_ref is not None:
+            return ()
+        shown.add(spec.name)
+        return (NEW_CONVERSATION_NOTE,)
 
     def _observe_start_readiness(self, harness: str, name: str, *, member: str | None = None) -> bool:
         """Wait for readiness or a refusal, whichever the actor reports first.

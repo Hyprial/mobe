@@ -51,6 +51,10 @@ request through ``orchestrator.start_member``.  The A8 wrapper for the
 lifecycle refusal therefore sits at that funnel's exit, before its rollback,
 in ``_start_claimed_member``.  The explicit Pi approval refusal stays
 wrapped here.
+
+2026-12-25 (#2464): an ended member starts with the model of its own row when
+the request and the Agent's saved model configuration name none, as it already
+did with its folder, command and arguments.
 """
 
 from __future__ import annotations
@@ -297,6 +301,10 @@ class _AgentStartMixin:
             launch["modelProvider"] = requested_provider
         if requested_model is not None:
             launch["model"] = requested_model
+        elif requested_provider is None and retained is not None and retained.model_binding is None:
+            launch.update({key: value for key, value in (
+                ("model", retained.model), ("modelProvider", retained.model_provider),
+            ) if value is not None})
         if selected.model_binding is not None:
             launch.update(modelBinding=dict(selected.model_binding), model=selected.model,
                           modelProvider=selected.model_provider)
