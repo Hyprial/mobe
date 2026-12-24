@@ -89,6 +89,7 @@ def stage_private_hc(daemon: IsolatedDaemon) -> bool:
 class GatewayModel:
     """A Magpie in front of one model. Create it before the daemon starts; use it as a context manager."""
 
+    is_real = True
     name = SCRIPTED
     other_name = f"{UPSTREAM}-other/{MODEL}"
 
@@ -137,6 +138,8 @@ class GatewayModel:
 
 class ScriptedModel(GatewayModel):
     """The model is a script in this process, so its answers prove the wiring and nothing about a real model."""
+
+    is_real = False
 
     def __init__(self, daemon: IsolatedDaemon, provider: FakeProvider) -> None:
         super().__init__(daemon)

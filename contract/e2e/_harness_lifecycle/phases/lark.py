@@ -265,9 +265,8 @@ def run_lark_phase(_entry: dict[str, Any], /, daemon, root, pinned_case, report,
         )
 
     # "The pinned agent received the DM" is proven by the worker's OWN
-    # session transcript carrying the probe nonce (read-only over the real
-    # pi sessions directory, content-matched — the same technique E2E-012
-    # uses on Codex rollouts).  The reply side is asserted separately by the
+    # session transcript carrying the probe nonce (read-only, in the test home,
+    # content-matched).  The reply side is asserted separately by the
     # bridge group per the PR #110 contract (docs/reference/p3-mcp.md, "Correlated
     # Lark reply bridge").
     inbound_queued = False
@@ -283,7 +282,7 @@ def run_lark_phase(_entry: dict[str, Any], /, daemon, root, pinned_case, report,
                 )
             except (AssertionError, OSError):
                 pass
-        for path in sorted(_entry['pi_sessions_root']().rglob("*.jsonl")):
+        for path in _entry['pi_transcripts'](root):
             try:
                 if path.stat().st_mtime < since_ms / 1000 - 5:
                     continue

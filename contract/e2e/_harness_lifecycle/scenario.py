@@ -2,9 +2,101 @@
 
 The explicit live entry mapping avoids a second cache or copied runtime state.
 These helpers do not start any scenario during import.
+
+The phases run in one daemon and build on each other: one lifecycle per program,
+the skill of Pi's project, two messages while a program is busy, another program
+and another model for the same Agent, ``kill -9``, the Lark part on the recovered
+Pi Agent, and last a stopped Agent that must stay stopped over a daemon restart.
+
+With a scripted model, everything that needs a model that understands its task is
+BLOCKED: running a shell command, applying a skill, remembering, sending files.
 """
 from __future__ import annotations
 from typing import Any
+SCRIPTED = "needs a real model; this run uses a scripted one"
+
+
+def _run_phases(_entry, daemon, root, report, cases, available, options, model, lark_chat_id, skill_token):
+    report.add("PASS", "preflight.model", f"{model.name} answers through the isolated Magpie")
+    _entry['stage_private_hc'](daemon)
+    try:
+        daemon.start()
+    except (AssertionError, OSError, KeyError) as error:
+        report.add("FAIL", "preflight.isolated-daemon", str(error))
+        return
+    report.add(
+        "PASS",
+        "preflight.isolated-daemon",
+        f"MOBE_HOME={root / 'home'} HARNESS_STATE_DIR={root / 'state'}",
+    )
+    daemon.command("agent", "create", "--name", _entry['DRIVER'], "--json")
+
+    def _down_all() -> None:
+        try:
+            daemon.command("agent", "stop", "--all", "--json")
+        except (AssertionError, OSError):
+            pass
+
+    def phase(checks, needed, run, *, real_model=False):
+        missing = [harness for harness in needed if not available.get(harness, False)]
+        if missing:
+            report.block(tuple(checks), f"{', '.join(missing)} unavailable")
+        elif real_model and not model.is_real:
+            report.block(tuple(checks), SCRIPTED)
+        else:
+            run()
+
+    with _entry['teardown_guard'](
+        _down_all,
+        daemon.stop,
+        record=lambda detail: report.add(
+            "FAIL", "teardown", f"daemon teardown also raised: {detail}"
+        ),
+    ):
+        for harness in ("claude", "pi", "codex"):
+            phase(
+                [f"{harness}.{check}" for check in _entry['HARNESS_CHECKS']], (harness,),
+                lambda case=cases[harness]: _entry['run_harness_case'](daemon, root, case, report, model=model),
+            )
+        phase(
+            _entry['SKILL_CHECKS'], ("pi",),
+            lambda: _entry['run_skill_probe_phase'](daemon, root, cases["pi"], report, skill_token), real_model=True,
+        )
+        for harness in ("pi", "codex"):
+            phase(
+                _entry['fifo_checks'](harness), (harness,),
+                lambda case=cases[harness]: _entry['run_fifo_phase'](daemon, root, case, report), real_model=True,
+            )
+        phase(
+            _entry['MORPH_CHECKS'], ("claude", "pi"),
+            lambda: _entry['run_morph_phase'](daemon, root, report, model=model),
+        )
+        phase(
+            _entry['MODEL_SWITCH_CHECKS'], ("claude",),
+            lambda: _entry['run_model_switch_phase'](daemon, root, cases["claude"], report, model=model),
+        )
+        phase(
+            _entry['LIVENESS_CHECKS'], ("pi",),
+            lambda: _entry['run_liveness_phase'](daemon, root, cases["pi"], report),
+        )
+        lark_checks = _entry['LARK_CHECKS'] + _entry['LARK_BRIDGE_CHECKS'] + _entry['LARK_AGENT_ATTACHMENT_CHECKS']
+        if lark_chat_id is None:
+            report.block(lark_checks, "Lark prerequisites are unavailable")
+        else:
+            phase(
+                lark_checks, ("pi",),
+                lambda: _entry['run_lark_phase'](
+                    daemon, root, cases["pi"], report,
+                    chat_id=lark_chat_id, skip_reply_bridge=options.skip_reply_bridge,
+                ),
+                real_model=True,
+            )
+        phase(
+            _entry['TEARDOWN_CHECKS'], ("codex",),
+            lambda: _entry['run_teardown_persistence_phase'](daemon, root, cases, available, report),
+        )
+
+
 def main(_entry: dict[str, Any], /):
     parser = _entry['argparse'].ArgumentParser(description=_entry['__doc__'])
     parser.add_argument(
@@ -15,6 +107,11 @@ def main(_entry: dict[str, Any], /):
             "running it; only meaningful for checkouts predating PR #110 "
             "(the bridge is on dev)"
         ),
+    )
+    parser.add_argument(
+        "--scripted-model",
+        action="store_true",
+        help="use a scripted model instead of DeepSeek; what needs a real model is BLOCKED",
     )
     options = parser.parse_args()
 
@@ -31,28 +128,17 @@ def main(_entry: dict[str, Any], /):
         prefix="mobe-e2e-013-", dir=_entry['short_temp_root']()
     ) as temporary:
         root = _entry['Path'](temporary)
-        # The CFGPROBE skill must exist before the pi worker launches with
-        # --skill pointing at it (and it persists for the liveness phase's
-        # desired-state relaunch of the same args).
-        skill_dir, skill_token = _entry['write_probe_skill'](root)
         cases = {
-            "claude": _entry['HarnessCase'](
-                "claude", _entry['DEEPSEEK_PROVIDER'], "e2e013-claude", "e2e013c",
-                (), "E2E013_CLAUDE_OK",
-            ),
-            "pi": _entry['HarnessCase'](
-                "pi", _entry['PI_PROVIDER'], "e2e013-pi", "e2e013p",
-                (
-                    "--skill", str(skill_dir), "--approve",
-                ),
-                "E2E013_PI_OK",
-            ),
-            "codex": _entry['HarnessCase'](
-                "codex", _entry['DEEPSEEK_PROVIDER'], "e2e013-codex", "e2e013x",
-                ("-a", "never", "-s", "workspace-write"),
-                "E2E013_CODEX_OK",
-            ),
+            harness: _entry['HarnessCase'](
+                harness, f"e2e013-{harness}", nickname, root / "work" / harness, args, f"E2E013_{harness.upper()}_OK"
+            )
+            for harness, nickname, args in (
+                ("claude", "e2e013c", ()), ("pi", "e2e013p", ("--approve",)), ("codex", "e2e013x", ()),
+            )
         }
+        for case in cases.values():
+            _entry['git_workspace'](case.cwd)
+        skill_token = _entry['write_probe_skill'](cases["pi"].cwd)
 
         _entry['write_channel_config'](
             root / "home",
@@ -63,128 +149,10 @@ def main(_entry: dict[str, Any], /):
         daemon = _entry['IsolatedDaemon'](executable, root, "e2e013-node")
         daemon.allow_feishu_test_apps(_entry['Path'](_entry['__file__']).name)
         try:
-            daemon.env.update(_entry['deepseek_environment']())
-        except _entry['DeepSeekUnavailable'] as error:
-            report.add("BLOCKED", "preflight.deepseek", str(error))
-            return report.exit_code()
-        report.add(
-            "PASS",
-            "preflight.deepseek",
-            f"provider={_entry['DEEPSEEK_PROVIDER']} model={_entry['DEEPSEEK_MODEL']} credential=ready",
-        )
-        try:
-            daemon.start()
-        except (AssertionError, OSError, KeyError) as error:
-            report.add("FAIL", "preflight.isolated-daemon", str(error))
-            return report.exit_code()
-        report.add(
-            "PASS",
-            "preflight.isolated-daemon",
-            f"MOBE_HOME={root / 'home'} HARNESS_STATE_DIR={root / 'state'}",
-        )
-        # resolve-or-reject (Allen b): the CLI probe sender must be a
-        # registered identity — no more bare node_id as sender.
-        daemon.command("agent", "create", "--name", _entry['DRIVER'], "--json")
-
-        def _down_all() -> None:
-            try:
-                daemon.command("agent", "stop", "--all", "--json")
-            except (AssertionError, OSError):
-                pass
-
-        with _entry['teardown_guard'](
-            _down_all,
-            daemon.stop,
-            record=lambda detail: report.add(
-                "FAIL", "teardown", f"daemon teardown also raised: {detail}"
-            ),
-        ):
-            # Phase 1: one full lifecycle per harness.
-            for harness in ("claude", "pi", "codex"):
-                case = cases[harness]
-                if not available.get(harness, False):
-                    report.block(
-                        tuple(f"{harness}.{check}" for check in _entry['HARNESS_CHECKS']),
-                        f"{harness} prerequisites are unavailable",
-                    )
-                    continue
-                _entry['run_harness_case'](daemon, root, case, report)
-
-            # Phase 1b: behavioral skill-load proof on the pi worker (the
-            # one harness with an explicit --skill launch flag).
-            if available.get("pi"):
-                _entry['run_skill_probe_phase'](
-                    daemon, root, cases["pi"], report, skill_token
-                )
-            else:
-                report.block(_entry['SKILL_CHECKS'], "pi is unavailable")
-
-            # Phase 1c: headless busy FIFO (E2E-008's cc TUI counterpart),
-            # once each against pi and codex.
-            for harness in ("pi", "codex"):
-                if available.get(harness):
-                    _entry['run_headless_fifo_phase'](
-                        daemon, root, cases[harness], report
-                    )
-                else:
-                    report.block(
-                        _entry['fifo_checks'](harness), f"{harness} is unavailable"
-                    )
-
-            # Phase 2: A9 mid-life harness switch (claude -> pi).
-            if available.get("claude") and available.get("pi"):
-                _entry['run_morph_phase'](daemon, root, report)
-            else:
-                report.block(
-                    _entry['MORPH_CHECKS'], "claude and pi are both required for the switch"
-                )
-
-            # Phase 3: same-harness model switch on the claude worker.
-            if available.get("claude"):
-                _entry['run_model_switch_phase'](daemon, root, cases["claude"], report)
-            else:
-                report.block(_entry['MODEL_SWITCH_CHECKS'], "claude is unavailable")
-
-            # Phase 4: #106 convergence under kill -9 (single pi child left).
-            if available.get("pi"):
-                _entry['run_liveness_phase'](daemon, root, cases["pi"], report)
-            else:
-                report.block(_entry['LIVENESS_CHECKS'], "pi is unavailable")
-
-            # Phase 5: real Lark leg pinned to the recovered pi worker.
-            if lark_secret is None:
-                report.block(
-                    _entry['LARK_CHECKS']
-                    + _entry['LARK_BRIDGE_CHECKS']
-                    + _entry['LARK_AGENT_ATTACHMENT_CHECKS'],
-                    "Lark prerequisites are unavailable",
-                )
-            elif not available.get("pi"):
-                report.block(
-                    _entry['LARK_CHECKS']
-                    + _entry['LARK_BRIDGE_CHECKS']
-                    + _entry['LARK_AGENT_ATTACHMENT_CHECKS'],
-                    "the pinned pi worker is unavailable",
-                )
-            else:
-                assert lark_chat_id is not None
-                _entry['run_lark_phase'](
-                    daemon,
-                    root,
-                    cases["pi"],
-                    report,
-                    chat_id=lark_chat_id,
-                    skip_reply_bridge=options.skip_reply_bridge,
-                )
-
-            # Phase 6: teardown persistence — a downed worker must stay down
-            # across a daemon restart while desired workers revive.
-            if available.get("codex"):
-                _entry['run_teardown_persistence_phase'](
-                    daemon, root, cases, available, report
-                )
-            else:
-                report.block(_entry['TEARDOWN_CHECKS'], "codex is unavailable")
+            with _entry['model_under_test'](daemon, scripted=options.scripted_model) as model:
+                _run_phases(_entry, daemon, root, report, cases, available, options, model, lark_chat_id, skill_token)
+        except _entry['ModelPrerequisite'] as error:
+            report.add("BLOCKED", "preflight.model", str(error))
 
     if report.secrets_clean():
         report.add("PASS", "no-secret-emitted", "no forbidden value in any line")

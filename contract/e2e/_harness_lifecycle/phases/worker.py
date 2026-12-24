@@ -6,24 +6,19 @@ These helpers do not start any scenario during import.
 from __future__ import annotations
 from typing import Any
 def start_worker(_entry: dict[str, Any], /, daemon, report, *, harness, name, nickname, cwd, args, check, model):
-    """`mobe agent start` with E2E-006's BLOCKED/FAIL separation."""
+    """Save program and model, then `mobe agent start`, with E2E-006's BLOCKED/FAIL separation."""
 
+    try:
+        _entry['configure_model'](daemon, harness, name, model)
+    except (AssertionError, OSError, KeyError) as error:
+        report.add("FAIL", check, f"program and model were not saved: {error}")
+        return None
     command = ["agent", "start", harness, "--name", name]
     if nickname is not None:
         command.extend(["--nickname", nickname])
-    command.extend(
-        [
-            "--cwd",
-            str(cwd),
-            "--provider",
-            _entry['DEEPSEEK_PROVIDER'],
-            "--model",
-            model,
-            "--json",
-            "--",
-            *args,
-        ]
-    )
+    command.extend(["--cwd", str(cwd), "--json"])
+    if args:
+        command.extend(["--", *args])
     code, value, diagnostic = _entry['run_cli'](daemon, *command)
     if code != 0 or value is None or value.get("ok") is not True:
         detail = (
@@ -40,9 +35,8 @@ def start_worker(_entry: dict[str, Any], /, daemon, report, *, harness, name, ni
     return value
 
 
-def run_harness_case(_entry: dict[str, Any], /, daemon, root, case, report):
+def run_harness_case(_entry: dict[str, Any], /, daemon, root, case, report, *, model):
     prefix = case.harness
-    connector_id = f"{case.harness}:{case.name}"
 
     code, value, diagnostic = _entry['run_cli'](
         daemon,
@@ -50,14 +44,8 @@ def run_harness_case(_entry: dict[str, Any], /, daemon, root, case, report):
         "create",
         "--name",
         case.name,
-        "--provider",
-        _entry['DEEPSEEK_PROVIDER'],
-        "--model",
-        _entry['DEEPSEEK_MODEL'],
         "--preferred-harness",
         case.harness,
-        "--cwd",
-        str(root),
         "--json",
     )
     agent_uri: str | None = None
@@ -68,16 +56,9 @@ def run_harness_case(_entry: dict[str, Any], /, daemon, root, case, report):
     else:
         agent = value.get("agent")
         agent = agent if isinstance(agent, dict) else {}
-        expected_model = _entry['DEEPSEEK_MODEL']
-        problems = [
-            f"{field}={agent.get(field)!r}"
-            for field, expectation in (
-                ("provider", _entry['DEEPSEEK_PROVIDER']),
-                ("model", expected_model),
-                ("preferredHarness", case.harness),
-            )
-            if agent.get(field) != expectation
-        ]
+        problems = []
+        if agent.get("preferredHarness") != case.harness:
+            problems.append(f"preferredHarness={agent.get('preferredHarness')!r}")
         if value.get("created") is not True:
             problems.append(f"created={value.get('created')!r}")
         uri = agent.get("uri")
@@ -95,8 +76,7 @@ def run_harness_case(_entry: dict[str, Any], /, daemon, root, case, report):
             report.add(
                 "PASS",
                 f"{prefix}.agent-create",
-                f"uri={agent_uri} provider={_entry['DEEPSEEK_PROVIDER']} "
-                f"model={expected_model} preferredHarness={case.harness}",
+                f"uri={agent_uri} preferredHarness={case.harness}",
             )
 
     started = _entry['start_worker'](
@@ -105,9 +85,10 @@ def run_harness_case(_entry: dict[str, Any], /, daemon, root, case, report):
         harness=case.harness,
         name=case.name,
         nickname=case.nickname,
-        cwd=root,
+        cwd=case.cwd,
         args=case.args,
         check=f"{prefix}.launch",
+        model=model.name,
     )
     if started is None:
         report.block(
@@ -119,33 +100,20 @@ def run_harness_case(_entry: dict[str, Any], /, daemon, root, case, report):
             "worker launch did not complete",
         )
         return
-    report.add("PASS", f"{prefix}.launch", f"id={started.get('id')} managed headless")
+    report.add("PASS", f"{prefix}.launch", f"id={started.get('id')} in a terminal")
 
     try:
-        _entry['wait_running'](daemon, connector_id)
+        row = _entry['wait_running'](daemon, case.harness, case.name)
     except (AssertionError, OSError, KeyError) as error:
         report.add("FAIL", f"{prefix}.ps-running", str(error))
     else:
-        report.add("PASS", f"{prefix}.ps-running", f"id={connector_id} running=true")
+        report.add("PASS", f"{prefix}.ps-running", f"pid={row['pid']} running=true")
 
-    # OS-level cwd: the worker process must actually run in the configured
-    # cwd, not merely record it (lsof, since macOS has no /proc).  Exactly
-    # one matching daemon descendant is demanded — phase 1 launches one
-    # worker per harness, and the claude probe targets the bundled CLI child
-    # (the only process in its chain that is given the spec's cwd).
     try:
-        owner = _entry['daemon_pid'](daemon)
-        probe = _entry['WORKER_CWD_PID_PROBES'][case.harness]
-        pids = daemon.wait(
-            lambda: probe(owner), lambda found: len(found) == 1, timeout=45.0
-        )
-        expected = root.resolve()
-        actual = _entry['worker_cwd_checked'](case.harness, pids[0]).resolve()
-        if actual != expected:
-            raise AssertionError(
-                f"worker pid={pids[0]} runs in {actual}, "
-                f"but the agent's configured cwd is {expected}"
-            )
+        expected = case.cwd.resolve()
+        pid, actual = _entry['program_cwd'](daemon, case.harness, case.name)
+        if actual.resolve() != expected:
+            raise AssertionError(f"program pid={pid} runs in {actual}, but the configured folder is {expected}")
     except _entry['ProbeObservationError'] as error:
         # 探针失效(pid 易主/lsof 读不到)≠ 被测失败 —— 单独归 BLOCKED。
         report.add("BLOCKED", f"{prefix}.worker-cwd", str(error))
@@ -155,7 +123,7 @@ def run_harness_case(_entry: dict[str, Any], /, daemon, root, case, report):
         report.add(
             "PASS",
             f"{prefix}.worker-cwd",
-            f"lsof cwd of worker pid={pids[0]} == configured cwd ({expected})",
+            f"lsof cwd of program pid={pid} == configured cwd ({expected})",
         )
 
     if agent_uri is None:
@@ -180,8 +148,9 @@ def run_harness_case(_entry: dict[str, Any], /, daemon, root, case, report):
             harness=case.harness,
             name=case.name,
             nickname=case.nickname,
-            cwd=root,
+            cwd=case.cwd,
             args=case.args,
+            model=model.name,
         )
     except (AssertionError, OSError, _entry['json'].JSONDecodeError) as error:
         report.add("FAIL", f"{prefix}.desired-state", str(error))
@@ -221,17 +190,11 @@ def run_harness_case(_entry: dict[str, Any], /, daemon, root, case, report):
 
 
 def run_skill_probe_phase(_entry: dict[str, Any], /, daemon, root, case, report, token):
-    """Behavioral proof that ``--skill`` loads from the given path (pi only).
+    """Behavioral proof that Pi loads a skill of its project.
 
-    pi is the one harness exposing an explicit skill *launch flag*
-    (``--skill <path>``); claude discovers skills through settings/cwd
-    conventions with no path flag on the CLI, and codex has no skill
-    mechanism at all — so this assertion group applies only to pi (the
-    scenario document records the reason).  The pi worker was started with
-    ``--skill`` pointing at the runner-generated CFGPROBE skill; a reply
-    carrying the nonce token proves the file at that path was loaded AND
-    changed behavior, not merely that the flag round-tripped into desired
-    state.
+    The skill was put into ``.pi/skills`` of the workspace before the start. The
+    token exists only inside that file, so a reply with it proves that the file was
+    loaded AND changed the behaviour.
     """
 
     nonce = f"N{_entry['time'].time_ns()}"
@@ -264,6 +227,6 @@ def run_skill_probe_phase(_entry: dict[str, Any], /, daemon, root, case, report,
         report.add(
             "PASS",
             "skill.pi-loaded",
-            f"CFGPROBE reply carries {token} ({placement}): the skill at the "
-            "--skill path was loaded and shaped behavior",
+            f"CFGPROBE reply carries {token} ({placement}): the skill of the "
+            "project was loaded and shaped behavior",
         )
