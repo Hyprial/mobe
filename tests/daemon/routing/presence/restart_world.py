@@ -19,7 +19,8 @@ to start.
   mode, so the same file measures both.  Before it, Codex runs in a pair of
   terminals (app-server and viewer) that the restore reads with ``observe_pair``;
   ``stand_in_for_the_codex_pair`` then replaces the connection to the app-server,
-  which the stand-in host cannot offer.  ``member-report.sha256`` is read by the
+  which the stand-in host cannot offer, and keeps the check of the environment.
+  ``member-report.sha256`` is read by the
   older connector only.
 """
 
@@ -295,7 +296,9 @@ def stand_in_for_the_codex_pair(monkeypatch, world: World) -> None:
         return SimpleNamespace(
             connect=lambda: None, disconnect=lambda: None, member_thread=lambda expected=None: world.session)
 
-    def prepare(spec, *, session_ref, **_options):
+    def prepare(spec, *, context, session_ref, **_options):
+        if context is None or context.harness != "codex":
+            raise ValueError("Codex pair requires an interactive Codex runtime context")
         program = spec.command[0]
         return SimpleNamespace(
             server_argv=(program, "app-server"), tui_argv=(program, "resume", str(session_ref)),
