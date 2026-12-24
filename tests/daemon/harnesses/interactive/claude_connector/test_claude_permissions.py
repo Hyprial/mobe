@@ -207,6 +207,86 @@ def test_no_ask_trusts_ahead_and_asking_again_takes_that_back(tmp_path, member, 
     assert trusted(member) == set()
 
 
+@pytest.fixture(params=["below", "worktree", "below-worktree"])
+def moved(member, request):
+    """A member in a folder mobe trusted, and the same member in one which that trust covers."""
+
+    repo = member["cwd"]
+    (repo / ".git" / "worktrees" / "w").mkdir(parents=True)
+    folder = repo / "sub"
+    if request.param != "below":
+        folder = repo.parent / "tree"
+        folder.mkdir()
+        (folder / ".git").write_text(f"gitdir: {repo / '.git' / 'worktrees' / 'w'}\n")
+        folder = folder / "sub" if request.param == "below-worktree" else folder
+    folder.mkdir(exist_ok=True)
+    return member, member | {"cwd": folder}
+
+
+def test_a_trust_mobe_gave_to_a_covering_folder_is_taken_back(tmp_path, moved):
+    above, now = moved
+    running = prepare(tmp_path, permissions="no-ask-any", **above)
+    key, path = above["cwd"].resolve().as_posix(), above["config_dir"] / ".claude.json"
+    files = {item: item.read_bytes() for item in running.directory.rglob("*") if item.is_file()}
+    state = json.loads(path.read_bytes())
+    state["projects"][key]["lastCost"] = 1
+    path.write_text(json.dumps({**state, "theme": "dark"}))
+    assert prepare(tmp_path, permissions="ask", **now).trust_question_expected is True
+    assert json.loads(path.read_bytes()) == {"theme": "dark", "projects": {key: {"lastCost": 1}}}
+    assert files == {item: item.read_bytes() for item in running.directory.rglob("*") if item.is_file()}
+    prepare(tmp_path, permissions="no-ask-any", **above)
+    assert trusted(above) == {key}
+    assert prepare(tmp_path, permissions="ask", **now).trust_question_expected is True
+    assert trusted(above) == set()
+
+
+def test_asking_in_mobes_workspace_takes_back_the_trust_of_its_main_checkout(tmp_path, own):
+    repo = tmp_path / "user" / "work"
+    (repo / ".git" / "worktrees" / "w").mkdir(parents=True)
+    (own["cwd"] / ".git").rmdir()
+    (own["cwd"] / ".git").write_text(f"gitdir: {repo / '.git' / 'worktrees' / 'w'}\n")
+    prepare(tmp_path, permissions="no-ask-any", **(own | {"cwd": repo, "mobe_workspace": False}))
+    assert trusted(own) == {repo.resolve().as_posix()}
+    assert prepare(tmp_path, permissions="ask", **own).trust_question_expected is True
+    assert trusted(own) == {own["cwd"].resolve().as_posix()}
+
+
+def test_a_trust_the_user_gave_to_a_covering_folder_stays(tmp_path, moved):
+    above, now = moved
+    key, path = above["cwd"].resolve().as_posix(), above["config_dir"] / ".claude.json"
+    path.write_text(json.dumps({"projects": {key: {"hasTrustDialogAccepted": True}}}))
+    prepare(tmp_path, permissions="no-ask-any", **above)
+    prepare(tmp_path, permissions="no-ask-any", **now)
+    assert prepare(tmp_path, permissions="ask", **now).trust_question_expected is False
+    assert trusted(above) == {key}
+
+
+def test_a_trust_beside_or_below_the_folder_stays(tmp_path, member):
+    beside, below = member["cwd"].parent / "beside", member["cwd"] / "below"
+    beside.mkdir()
+    below.mkdir()
+    for folder in (beside, below):
+        prepare(tmp_path, permissions="no-ask-any", **(member | {"cwd": folder}))
+    prepare(tmp_path, permissions="ask", **member)
+    assert trusted(member) == {beside.resolve().as_posix(), below.resolve().as_posix()}
+
+
+@pytest.mark.parametrize("content", ["not json", "entry", "note"])
+def test_a_covering_trust_that_cannot_be_taken_back_stops_the_launch(tmp_path, moved, content):
+    above, now = moved
+    prepare(tmp_path, permissions="no-ask-any", **above)
+    path = above["config_dir"] / ".claude.json"
+    if content == "note":
+        damage(above["config_dir"] / "mobe-folder-trust.json", "not json")
+    else:
+        entry = json.dumps({"projects": {above["cwd"].resolve().as_posix(): None}})
+        damage(path, entry if content == "entry" else content)
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="or one that covers it, earlier and cannot take that back"):
+        prepare(tmp_path, permissions="ask", **now)
+    assert path.read_bytes() == before
+
+
 @pytest.mark.parametrize("worktree", [False, True])
 def test_a_question_is_expected_where_claude_looks_trust_up_elsewhere(tmp_path, member, worktree):
     main = tmp_path / "user" / "main"

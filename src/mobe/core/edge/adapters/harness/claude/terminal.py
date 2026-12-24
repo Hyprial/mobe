@@ -24,6 +24,13 @@ Decision record (hc-only step 2, #2463, 2026-12-24):
 - Trust outlives a launch, so a trust given here is noted beside the config file
   and taken back when a later launch may not give it.  A trust without a note is
   the user's own and is never removed.
+- A trust covers the folders below it, and for a worktree the main checkout's
+  trust counts, so a launch that asks takes back every noted trust that covers
+  the folder, not only the folder's own.  All members of an agent share the config file: when
+  another member works in the folder above without asking, its trust goes too
+  and its next start gives it again.  Until a member that asks starts below it
+  the next time, that trust covers the folder below.  Only the trust key is
+  changed; a running member's own files are not touched.
 - Under a policy the folder is resolved once, and ``PreparedClaudeTerminal.cwd`` is
   the resolved path.  The caller starts the program there, so a link that changes
   afterwards cannot move it out of the folder that was judged.  Without a policy
@@ -31,9 +38,10 @@ Decision record (hc-only step 2, #2463, 2026-12-24):
 - Only the workspace itself is written.  Claude looks trust up by the Git root
   (for a worktree, the main checkout), so its question may still appear there;
   ``trust_question_expected`` says so.
-- mobe's own note is read first.  When it says that mobe gave the trust, or
-  cannot be read itself, and the trust cannot be taken back, the launch is
-  refused, also under ``ask``: the folder would stay trusted without the user.
+- mobe's own note is read first.  When it says that mobe gave a trust that covers
+  the folder, or cannot be read itself, and that trust cannot be taken back, the
+  launch is refused, also under ``ask``: the folder would stay trusted without the
+  user.
   When mobe gave no trust, a config file that cannot be read never stops a member
   that asks; nothing is written and the answer is None.  It stops a no-ask launch.
 - Only the entries of this folder and the folders above it are judged.  A damaged
@@ -207,6 +215,14 @@ def _trust_root(workspace: Path) -> Path:
         return root
 
 
+def _covering(workspace: Path) -> tuple[str, ...]:
+    """Every folder whose trust may count for *workspace*, itself first."""
+
+    root = _trust_root(workspace)
+    folders = (workspace, *workspace.parents, root, *root.parents)
+    return tuple(dict.fromkeys(folder.as_posix() for folder in folders))
+
+
 def _trust_notes(path: Path) -> dict:
     notes = _json_object(path)
     if any(value is not True for value in notes.values()):
@@ -224,7 +240,7 @@ def _trust_entry(projects: dict, folder: str) -> dict:
 def _trust_refused(path: Path, workspace: Path, *, required: bool) -> ValueError:
     reason = (
         "mobe cannot answer Claude's question about this folder" if required else
-        "mobe may have trusted this folder for the member earlier and cannot take that back"
+        "mobe may have trusted this folder, or one that covers it, earlier and cannot take that back"
     )
     return ValueError(
         f"Claude was not started in {workspace}: {reason}, because {path} cannot be read or changed. "
@@ -240,23 +256,43 @@ def _settle_trust(config: Path, workspace: Path, *, ahead: bool, required: bool)
         notes = _trust_notes(notes_path)
     except _FILE_ERRORS:
         notes = None
+    covering = _covering(workspace)
+    noted = [folder for folder in covering if folder in (notes or {})]
+    unwanted = [folder for folder in covering if not required and not (ahead and folder == key)]
     try:
         state = _json_object(path)
         projects = state.get("projects", {})
         if not isinstance(projects, dict):
             raise ValueError("Claude config file has an unexpected shape")
         entry = _trust_entry(projects, key)
+        given = {folder: _trust_entry(projects, folder) for folder in noted}
     except _FILE_ERRORS as error:
-        if required or notes is None or key in notes:
+        if required or notes is None or noted:
             raise _trust_refused(path, workspace, required=required) from error
         return None
 
     def save(target: Path, value: dict) -> None:
         write_private_file_atomic(target, json.dumps(value, ensure_ascii=False, indent=2).encode())
 
-    trusted = entry.get(_TRUST_KEY) is True
-    if notes is None and trusted != ahead and (required or trusted):
+    def holds(folder: str) -> bool:
+        item = projects.get(folder)
+        return isinstance(item, dict) and item.get(_TRUST_KEY) is True
+
+    trusted = holds(key)
+    if notes is None and (required and not trusted or any(map(holds, unwanted))):
         raise _trust_refused(notes_path, workspace, required=required)
+    if back := [folder for folder in noted if folder in unwanted]:
+        if any(map(holds, back)):
+            projects = {**projects, **{
+                folder: {name: value for name, value in given[folder].items() if name != _TRUST_KEY}
+                for folder in back if holds(folder)}}
+            try:
+                save(path, {**state, "projects": projects})
+            except _FILE_ERRORS as error:
+                raise _trust_refused(path, workspace, required=required) from error
+        notes = {folder: value for folder, value in notes.items() if folder not in back}
+        with contextlib.suppress(*_FILE_ERRORS):
+            save(notes_path, notes)
     if ahead and not trusted and notes is not None:
         granted = {**projects, key: {**entry, _TRUST_KEY: True}}
         try:
@@ -266,18 +302,8 @@ def _settle_trust(config: Path, workspace: Path, *, ahead: bool, required: bool)
         except _FILE_ERRORS as error:
             if required:
                 raise _trust_refused(path, workspace, required=required) from error
-    elif not ahead and notes and key in notes:
-        if trusted:
-            projects = {**projects, key: {name: value for name, value in entry.items() if name != _TRUST_KEY}}
-            try:
-                save(path, {**state, "projects": projects})
-            except _FILE_ERRORS as error:
-                raise _trust_refused(path, workspace, required=required) from error
-        with contextlib.suppress(*_FILE_ERRORS):
-            save(notes_path, {folder: value for folder, value in notes.items() if folder != key})
     root = _trust_root(workspace)
-    entries = [projects.get(folder.as_posix()) for folder in (root, *root.parents)]
-    return not any(isinstance(item, dict) and item.get(_TRUST_KEY) is True for item in entries)
+    return not any(holds(folder.as_posix()) for folder in (root, *root.parents))
 
 
 def _settings(
