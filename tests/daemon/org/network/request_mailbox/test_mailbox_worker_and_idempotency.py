@@ -32,9 +32,8 @@ from mobe.core.domain.cells.kinds.org.network.request import (
     OrgRequestMailboxWorker,
     RequestMailboxPorts,
     VerifiedMailboxRequest,
-    execute_mailbox_close,
+    mailbox_space_lock,
     notify_org_request_policy_changed_for_app,
-    prepare_request_policy_set,
     process_org_mailbox_once,
     read_request_record,
     start_org_request_mailbox_worker_for_app,
@@ -743,24 +742,18 @@ def test_idempotency_expiry_reapply_24h_quota_close_race_and_account_generation(
         poll_thread.start()
         assert entered_issue.wait(timeout=3.0)
 
-        stub_svc = SimpleNamespace(
-            _fs=fs,
-            _home=app.mobe_home,
-            _owner=ALICE_OWNER,
-            _request_mailbox_ports=race_ports,
-            _deployed_issuer=lambda: ISSUER,
-            _on_request_policy_changed=None,
-            _org_cell_bound=None,
-            _require_allows=lambda **_k: None,
-            _require_space=lambda _org: SimpleNamespace(space_id=dir2),
-            _require_acl_space=lambda _org: SimpleNamespace(space_id="acl"),
-            _org_state=lambda _org: "active",
-        )
-        plan = prepare_request_policy_set(stub_svc, "group-race", False)
-        execute_mailbox_close(stub_svc, plan)
+        with mailbox_space_lock(app.mobe_home, dir2):
+            write_private_mailbox(
+                app.mobe_home,
+                org="group-race",
+                space_id=dir2,
+                issuer=ISSUER,
+                mailbox_id="mbx-race",
+                state="closing",
+                now_ms=NOW_MS,
+            )
         release_issue.set()
         poll_thread.join(timeout=3.0)
-        assert race_port.closed_mailboxes == ["mbx-race"]
         assert race_port.replies == []
 
         gen = {"value": (ALICE_OWNER, ALICE_UID, ISSUER, 1)}

@@ -34,6 +34,15 @@ class Native:
     def put(self, key, payload):
         self.events.append(key)
 
+    def validate_endpoints(self, endpoints):
+        pass
+
+    def drain_queries(self):
+        pass
+
+    def resume_queries(self):
+        pass
+
     def reconfigure_connect(self, endpoints):
         self.events.append("rebuild")
         self.config = SimpleNamespace(connect=endpoints)
@@ -657,16 +666,25 @@ def test_answer_after_the_put_deadline(monkeypatch, failure):
 
     clock = SimpleNamespace(now=100.0)
     native = Native()
+    caller_waits = threading.Event()
 
     def late_put(key, payload, *, deadline):
+        assert caller_waits.wait(3)
         clock.now = deadline + 1
         if failure is not None:
             raise failure
 
     native.put = late_put
     owner = TransportSessionAuthority(native, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
+    original_wait = owner._wait
+
+    def wait(command, reply, timeout, **kwargs):
+        caller_waits.set()
+        return original_wait(command, reply, timeout, **kwargs)
+
     try:
         with monkeypatch.context() as patch:
+            patch.setattr(owner, "_wait", wait)
             patch.setattr(session_actor, "time", SimpleNamespace(monotonic=lambda: clock.now))
             expected = (TimeoutError, "outcome unknown") if failure is None else (RuntimeError, "refused")
             with pytest.raises(expected[0], match=expected[1]):
