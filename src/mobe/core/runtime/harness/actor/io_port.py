@@ -127,6 +127,7 @@ class ProcessIoPort:
         self._process_owners: set[object] = set()
         self._starts_halted = False
         self._launching: dict[str, ManagedHarnessProcess] = {}
+        self._unwanted: set[str] = set()
         self._slots = threading.BoundedSemaphore(max(1, max_workers) * 4)
         self._start_slots = threading.BoundedSemaphore(max(1, max_workers) * 4)
 
@@ -146,9 +147,25 @@ class ProcessIoPort:
     def _track_launch(self, correlation_id: str, process: ManagedHarnessProcess) -> None:
         with self._lock:
             self._launching[correlation_id] = process
-            halted = self._starts_halted
+            halted = self._starts_halted or correlation_id in self._unwanted
         if halted:
             _halt_reconnect(process)
+
+    def end_start(self, correlation_id: str) -> None:
+        """End the ready wait of one start, now or once its program is known.
+
+        The launcher then stops that program. Before that nothing ends: the
+        call may hang in the preparation, or may be creating the program.
+        """
+
+        with self._lock:
+            self._unwanted.add(correlation_id)
+            process = self._launching.get(correlation_id)
+        _halt_reconnect(process)
+
+    def program_known(self, correlation_id: str) -> bool:
+        with self._lock:
+            return correlation_id in self._launching
 
     def start(
         self,
@@ -542,6 +559,7 @@ class ProcessIoPort:
                 slots.release()
                 with self._condition:
                     self._in_flight.remove(receipt)
+                    self._unwanted.discard(completion.correlation_id)
                     self._condition.notify_all()
 
         def schedule_settlement(_future: object) -> None:

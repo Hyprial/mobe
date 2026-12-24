@@ -253,6 +253,11 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
         ready = self._ready.wait(timeout)
         return ready and self.startup is not None
 
+    def halt_reconnect(self) -> None:
+        """End the wait of a start; a ready worker works until it is stopped."""
+
+        self._ready.set()
+
     def liveness(self) -> ProcessLiveness:
         process = self._process
         if process is None:

@@ -90,6 +90,13 @@ class _IncarnationBehavior:
     def has_unstopped_process(self, actor: str) -> bool:
         return any(self._open_starts(actor))
 
+    def start_program_known(self, actor: str) -> bool:
+        """False says only that no program is known, not that there is none."""
+
+        starts = self._start_inflight.copy().items()
+        return self.has_unstopped_process(actor) or any(
+            name == actor and self._io.program_known(start) for start, (_, name, _) in starts)
+
     def _open_starts(self, actor: str) -> list[HarnessProcessStarted | None]:
         """The late process, or None while the launcher has not returned, of each open start."""
 
@@ -144,6 +151,11 @@ class _IncarnationBehavior:
 
     def _start_unfinished(self, key: str) -> bool:
         return any(start[0] == key for start in self._start_inflight.values())
+
+    def _end_open_starts(self, key: str) -> None:
+        for correlation, start in self._start_inflight.items():
+            if start[0] == key:
+                self._io.end_start(correlation)
 
     def _left_by_start(self, key: str) -> str | None:
         """What the user can do about a program that the last start left; a pid only if it is that program for sure."""

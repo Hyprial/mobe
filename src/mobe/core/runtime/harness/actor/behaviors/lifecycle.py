@@ -302,6 +302,7 @@ class _LifecycleBehavior:
         self._restore_eligibility.pop(command.member or command.name, None)
         self._restore_eligibility.pop(command.name, None)
         harness_id = f"{command.harness}:{command.member or command.name}"
+        self._end_open_starts(harness_id)
         record = self._records.get(harness_id)
         if record is None:
             self._emit_event(
@@ -704,14 +705,12 @@ class _LifecycleBehavior:
                 )
             )
             return
-        if record is not None and (record.retiring or self._start_unfinished(key)):
+        left = self._left_by_start(key)
+        if left or record is not None and (record.retiring or self._start_unfinished(key)):
             self._reject_correlation(
                 command.correlation_id, ipc_errors.HARNESS_LIFECYCLE_IN_PROGRESS,
-                f"The last start of {key} has not ended yet. Try again when it has.",
+                left or f"The last start of {key} has not ended yet. Try again when it has.",
             )
-            return
-        if (left := self._left_by_start(key)) is not None:
-            self._reject_correlation(command.correlation_id, ipc_errors.HARNESS_LIFECYCLE_IN_PROGRESS, left)
             return
         if record is None:
             record = _Record(spec=spec)
@@ -773,6 +772,7 @@ class _LifecycleBehavior:
                 f"{harness_id} is owned by an incomplete lifecycle effect",
             )
             return
+        self._end_open_starts(harness_id)
         self._redeliver_completed_start(self._records.get(harness_id))
         record = self._records.pop(harness_id, None)
         if record is None:

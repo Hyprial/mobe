@@ -529,7 +529,12 @@ class _DeliveryBehavior(_DeliveryGateMixin):
         ):
             return
         if event.correlation_id in self._lifecycle_ensure_io:
-            record.last_error = f"The start has not answered for {self._start_timeout_seconds:g} s; waiting for it."
+            slow = f"no answer for {self._start_timeout_seconds:g} s"
+            record.last_error = (
+                f"The start is slow: {slow}. You can stop it and try again."
+                if self._io.program_known(event.correlation_id)
+                else f"The start hangs: {slow}, and no program is known. Stopping cannot end it. "
+                "To start this Agent again, restart the daemon: `mobe daemon restart`.")
             return
         record.starting = False
         record.generation += 1
