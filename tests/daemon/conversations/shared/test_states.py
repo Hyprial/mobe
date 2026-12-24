@@ -503,10 +503,12 @@ def test_what_is_done_after_a_missing_number_is_not_given_again(devices, monkeyp
     name = mac.talk.send(ANN, BOB, "own", operation="1").conversation
     raw_message(mac, name, "one", 1)
     raw_message(mac, name, "three", 3, at=5_002)
+    step(mac, BOB, "handled")
+    step(mac, BOB, "handled")
     with monkeypatch.context() as broken:
         broken.setattr(ArrivalIndex, "advance", fail_index)
         with pytest.raises(Unavailable):
-            settle(mac, BOB)
+            step(mac, BOB, "handled")
     for again in (mac.restart, mac.lose_index):
         again()
         assert mac.talk.updates(BOB) == ()
