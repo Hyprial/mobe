@@ -117,7 +117,7 @@ def test_the_clock_also_runs_when_the_binding_cannot_be_released(make_world, mon
     world = make_world(final_after=SOON)
     clocks = []
     confirm = members._confirm_end
-    monkeypatch.setattr(members, "_confirm_end", lambda *args: (clocks.append(args), confirm(*args)))
+    monkeypatch.setattr(members, "_confirm_end", lambda app, token: (app is world.app and clocks.append(token), confirm(app, token)))
     refused = []
 
     def refuse(*_args, **_options):
@@ -135,15 +135,17 @@ def test_the_clock_also_runs_when_the_binding_cannot_be_released(make_world, mon
 def test_an_end_that_cannot_be_stored_as_final_is_tried_again(make_world, monkeypatch) -> None:
     world = make_world(final_after=SOON)
     desired = world.app.desired_state
-    confirm, tries = desired.confirm_terminal_end, []
+    confirm, tries = type(desired).confirm_terminal_end, []
 
-    def fails_twice(token):
+    def fails_twice(store, token):
+        if store is not desired:
+            return confirm(store, token)
         tries.append(token)
         if len(tries) < 3:
             raise OSError("the disk is full")
-        return confirm(token)
+        return confirm(store, token)
 
-    monkeypatch.setattr(type(desired), "confirm_terminal_end", lambda _self, token: fails_twice(token))
+    monkeypatch.setattr(type(desired), "confirm_terminal_end", fails_twice)
     _ended(world)
     assert world.wait(lambda: len(tries) == 3 and _clocks_over(world)), world.measure("the clock", tried=len(tries))
     told = [event for event, _ in world.events if event == "member.terminal.end_not_confirmed"]
