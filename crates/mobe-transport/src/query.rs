@@ -478,16 +478,6 @@ impl Session for ZenohSession {
         Some(crate::diagnostics::zenoh::zid(&self.session))
     }
 
-    fn link_diagnostic_counters(&self) -> crate::LinkCounters {
-        if let Some(hub) = self.diagnostics.as_ref() {
-            return hub.counters();
-        }
-        self.link_counters
-            .lock()
-            .map(|counters| counters.clone())
-            .unwrap_or_default()
-    }
-
     fn put(&self, key: &str, payload: &[u8]) -> TransportResult<()> {
         use zenoh::Wait;
 

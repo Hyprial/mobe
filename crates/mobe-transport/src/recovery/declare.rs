@@ -17,8 +17,6 @@ impl SessionOwner {
 
     fn declare_with_replay(
         &self,
-        _key: String,
-        _generation: u64,
         replay: ReplayDeclaration,
     ) -> TransportResult<crate::Registration> {
         let id = self.register_declaration(replay)?;
@@ -50,14 +48,9 @@ impl SessionOwner {
     ) -> TransportResult<crate::Registration> {
         let key = key.to_owned();
         let replay_sink = Arc::clone(&sink);
-        let replay_key = key.clone();
-        self.declare_with_replay(
-            key,
-            generation,
-            Arc::new(move |session| {
-                session.subscribe(&replay_key, Arc::clone(&replay_sink), generation)
-            }),
-        )
+        self.declare_with_replay(Arc::new(move |session| {
+            session.subscribe(&key, Arc::clone(&replay_sink), generation)
+        }))
     }
 
     pub fn observe_liveliness_native(
@@ -69,19 +62,9 @@ impl SessionOwner {
     ) -> TransportResult<crate::Registration> {
         let key = key.to_owned();
         let replay_sink = Arc::clone(&sink);
-        let replay_key = key.clone();
-        self.declare_with_replay(
-            key,
-            generation,
-            Arc::new(move |session| {
-                session.observe_liveliness(
-                    &replay_key,
-                    Arc::clone(&replay_sink),
-                    history,
-                    generation,
-                )
-            }),
-        )
+        self.declare_with_replay(Arc::new(move |session| {
+            session.observe_liveliness(&key, Arc::clone(&replay_sink), history, generation)
+        }))
     }
 
     pub fn declare_queryable_native(
@@ -91,22 +74,17 @@ impl SessionOwner {
         generation: u64,
     ) -> TransportResult<crate::Registration> {
         let key = key.to_owned();
-        let replay_key = key.clone();
         let handler: Arc<dyn Fn(&str) -> TransportResult<Option<Vec<u8>>> + Send + Sync> =
             handler.into();
         let replay_handler = Arc::clone(&handler);
-        self.declare_with_replay(
-            key,
-            generation,
-            Arc::new(move |session| {
-                let handler = Arc::clone(&replay_handler);
-                session.declare_queryable(
-                    &replay_key,
-                    Box::new(move |selector| handler(selector)),
-                    generation,
-                )
-            }),
-        )
+        self.declare_with_replay(Arc::new(move |session| {
+            let handler = Arc::clone(&replay_handler);
+            session.declare_queryable(
+                &key,
+                Box::new(move |selector| handler(selector)),
+                generation,
+            )
+        }))
     }
 
     pub fn declare_query_handler_native(
@@ -116,23 +94,18 @@ impl SessionOwner {
         generation: u64,
     ) -> TransportResult<crate::Registration> {
         let key = key.to_owned();
-        let replay_key = key.clone();
         let handler: Arc<
             dyn Fn(&str, Option<&[u8]>) -> TransportResult<Vec<(String, Vec<u8>)>> + Send + Sync,
         > = handler.into();
         let replay_handler = Arc::clone(&handler);
-        self.declare_with_replay(
-            key,
-            generation,
-            Arc::new(move |session| {
-                let handler = Arc::clone(&replay_handler);
-                session.declare_query_handler(
-                    &replay_key,
-                    Box::new(move |selector, payload| handler(selector, payload)),
-                    generation,
-                )
-            }),
-        )
+        self.declare_with_replay(Arc::new(move |session| {
+            let handler = Arc::clone(&replay_handler);
+            session.declare_query_handler(
+                &key,
+                Box::new(move |selector, payload| handler(selector, payload)),
+                generation,
+            )
+        }))
     }
 
     pub fn declare_streaming_query_handler(
@@ -142,20 +115,15 @@ impl SessionOwner {
         generation: u64,
     ) -> TransportResult<crate::Registration> {
         let key = key.to_owned();
-        let replay_key = key.clone();
         let handler: Arc<crate::StreamingQueryHandler> = handler.into();
-        self.declare_with_replay(
-            key,
-            generation,
-            Arc::new(move |session| {
-                let handler = Arc::clone(&handler);
-                session.declare_streaming_query_handler(
-                    &replay_key,
-                    Box::new(move |selector, payload, reply| handler(selector, payload, reply)),
-                    generation,
-                )
-            }),
-        )
+        self.declare_with_replay(Arc::new(move |session| {
+            let handler = Arc::clone(&handler);
+            session.declare_streaming_query_handler(
+                &key,
+                Box::new(move |selector, payload, reply| handler(selector, payload, reply)),
+                generation,
+            )
+        }))
     }
 
     pub fn declare_liveliness_native(
@@ -164,12 +132,9 @@ impl SessionOwner {
         generation: u64,
     ) -> TransportResult<crate::Registration> {
         let key = key.to_owned();
-        let replay_key = key.clone();
-        self.declare_with_replay(
-            key,
-            generation,
-            Arc::new(move |session| session.declare_liveliness(&replay_key, generation)),
-        )
+        self.declare_with_replay(Arc::new(move |session| {
+            session.declare_liveliness(&key, generation)
+        }))
     }
 
     fn retire_declaration(&self, id: u64) {

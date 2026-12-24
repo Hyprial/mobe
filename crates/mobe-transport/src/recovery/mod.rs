@@ -446,6 +446,7 @@ pub(super) enum Announce {
 /// the candidate through the installed and retiring slots and is cloned by
 /// competing closers, so no pointer, zid or generation can suppress a real
 /// close event, and no set of used keys has to be kept.
+#[derive(Clone)]
 pub(super) struct Opened {
     pub session: Arc<dyn Session>,
     pub closed: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -467,15 +468,6 @@ impl Opened {
 
     pub(super) fn emit_closed(&self, hub: &crate::diagnostics::DiagnosticHub, reason: &str) {
         hub.session_closed(&self.closed, &self.zid(), reason);
-    }
-}
-
-impl Clone for Opened {
-    fn clone(&self) -> Self {
-        Self {
-            session: Arc::clone(&self.session),
-            closed: std::sync::Arc::clone(&self.closed),
-        }
     }
 }
 

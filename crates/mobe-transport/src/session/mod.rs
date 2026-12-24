@@ -87,10 +87,6 @@ pub trait Session: Send + Sync {
         None
     }
 
-    fn link_diagnostic_counters(&self) -> crate::LinkCounters {
-        crate::LinkCounters::default()
-    }
-
     fn put(&self, _key: &str, _payload: &[u8]) -> TransportResult<()> {
         Err(TransportError::Native(
             "session operation unavailable".to_owned(),
@@ -301,9 +297,7 @@ impl SessionFactory for ZenohSessionFactory {
             events,
             callback_lanes,
             query_pool,
-            link_counters: Mutex::new(crate::LinkCounters::default()),
             native_close: Mutex::new(NativeClose::Ready),
-            diagnostics,
             closing,
             listeners,
         }))
@@ -340,9 +334,7 @@ pub(crate) struct ZenohSession {
     pub(crate) events: crate::events::EventRecorder,
     pub(crate) callback_lanes: Arc<crate::lanes::CallbackLanes>,
     pub(crate) query_pool: Arc<crate::query::QueryPool>,
-    pub(crate) link_counters: Mutex<crate::LinkCounters>,
     pub(crate) native_close: Mutex<NativeClose>,
-    pub(crate) diagnostics: Option<Arc<crate::diagnostics::DiagnosticHub>>,
     pub(crate) closing: crate::diagnostics::zenoh::CloseReason,
     #[allow(dead_code)]
     pub(crate) listeners: Option<crate::diagnostics::zenoh::Listeners>,

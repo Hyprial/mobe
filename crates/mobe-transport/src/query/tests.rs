@@ -30,9 +30,7 @@ fn open_session() -> ZenohSession {
         query_pool: Arc::new(
             QueryPool::new(TransportConfig::DEFAULT_QUERY_QUEUE_CAPACITY).unwrap(),
         ),
-        link_counters: Mutex::new(crate::LinkCounters::default()),
         native_close: Mutex::new(crate::session::NativeClose::Ready),
-        diagnostics: None,
         closing: crate::diagnostics::zenoh::close_reason(),
         listeners: None,
     }

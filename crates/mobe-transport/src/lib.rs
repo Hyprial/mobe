@@ -232,7 +232,6 @@ pub trait Sink: Send + Sync {
 
 pub struct Transport {
     initial_config: TransportConfig,
-    factory: Arc<dyn SessionFactory>,
     owner: recovery::SessionOwner,
     drops: Arc<session::CallbackDrops>,
     closed: AtomicBool,
@@ -266,12 +265,11 @@ impl Transport {
         factory.share_diagnostics(Arc::clone(&diagnostics));
         let owner = recovery::SessionOwner::with_factory_and_diagnostics(
             config.clone(),
-            Arc::clone(&factory),
+            factory,
             diagnostics,
         )?;
         Ok(Self {
             initial_config: config,
-            factory,
             owner,
             drops,
             closed: AtomicBool::new(false),
@@ -511,10 +509,6 @@ impl Transport {
         } else {
             Ok(())
         }
-    }
-
-    pub fn session_factory(&self) -> &Arc<dyn SessionFactory> {
-        &self.factory
     }
 }
 
