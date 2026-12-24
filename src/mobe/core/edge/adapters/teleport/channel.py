@@ -13,8 +13,10 @@
 # - The user, the operation and both devices are part of the derivation, so another value of any of them gives another key.
 # - Every failure, also one raised by the replies themselves, and close() drop the keys. The cipher is cleared inside
 #   its holder too, because a raised error can still refer to that holder. Python cannot erase the bytes from memory.
+# - An error can also refer to a frame that holds the key as an argument. without_key_frames() removes those, also from
+#   a cancellation, which keeps its type.
 # - A lock keeps two threads from using one number. It is not held while a caller waits for a reply, so close() is
-#   never delayed by the network.
+#   never delayed by the network. A second lock lets one caller read at a time, from its first candidate to its block.
 """The two ends of one move's encrypted channel."""
 
 from __future__ import annotations
@@ -46,6 +48,14 @@ _KIND = re.compile(r"[a-z][a-z0-9-]{0,31}")
 def _fields(*values: str) -> bytes:
     encoded = [value.encode() for value in values]
     return b"".join(len(value).to_bytes(4, "big") + value for value in encoded)
+
+
+def without_key_frames(error: BaseException) -> BaseException:
+    """The error to raise instead of one that came from a frame with the key; another error's text could quote it."""
+    if isinstance(error, Exception):
+        return MoveChannelBroken()
+    error.__cause__ = error.__context__ = None
+    return error.with_traceback(None)
 
 
 class _Direction:
@@ -98,6 +108,7 @@ class EncryptedMoveChannel:
         outgoing, incoming = (_fields(_LABEL, name, operation_id, peer.uid, *devices) for name in directions)
         self._peer = peer
         self._lock = Lock()
+        self._reading = Lock()
         self._secret: bytes | None = secret
         self._incoming_context = incoming
         salt = secrets.token_bytes(32)
@@ -123,18 +134,32 @@ class EncryptedMoveChannel:
 
     def seal(self, kind: str, data: bytes, *, last: bool) -> bytes:
         with self._lock:
-            sending = self._sending
-            if (
-                sending is None or not isinstance(kind, str) or not isinstance(data, bytes)
-                or _KIND.fullmatch(kind) is None or len(data) > MAX_MOVE_BLOCK_BYTES
-                or not sending.fits(kind)
-            ):
-                raise self._break()
-            name = kind.encode()
-            header = _HEADER.pack(_VERSION, sending.salt, bool(last), len(name)) + name
-            box = sending.encrypt(header, data)
-            sending.advance(kind, last)
-            return header + box
+            try:
+                return self._next_sent(kind, data, last)
+            except BaseException:
+                self._break()
+                raise
+
+    def _next_sent(self, kind: str, data: bytes, last: bool) -> bytes:
+        sending = self._sending
+        if (
+            sending is None or not isinstance(kind, str) or not isinstance(data, bytes)
+            or _KIND.fullmatch(kind) is None or len(data) > MAX_MOVE_BLOCK_BYTES
+            or not sending.fits(kind)
+        ):
+            raise MoveChannelBroken
+        name = kind.encode()
+        header = _HEADER.pack(_VERSION, sending.salt, bool(last), len(name)) + name
+        box = sending.encrypt(header, data)
+        sending.advance(kind, last)
+        return header + box
+
+    def _first_direction(self, salt: bytes) -> _Direction | BaseException:
+        """Returns the error, because one raised in the handler would stay attached to the first with its frames."""
+        try:
+            return _Direction(self._secret, salt, self._incoming_context, self._expected)
+        except BaseException as error:
+            return without_key_frames(error)
 
     def _try(self, wire: bytes) -> tuple[_Direction, MoveBlock] | None:
         """Decrypt without changing the channel; ``None`` when this is not the next block from the peer."""
@@ -155,7 +180,9 @@ class EncryptedMoveChannel:
         if direction is None:
             if self._secret is None:
                 return None
-            direction = _Direction(self._secret, salt, self._incoming_context, self._expected)
+            direction = self._first_direction(salt)
+            if isinstance(direction, BaseException):
+                raise direction
         elif salt != direction.salt:
             return None
         try:
@@ -168,7 +195,8 @@ class EncryptedMoveChannel:
 
     def open_reply(self, candidates: Iterable[bytes]) -> MoveBlock:
         try:
-            return self._next_block(candidates)
+            with self._reading:
+                return self._next_block(candidates)
         except BaseException:
             self.close()
             raise
@@ -209,4 +237,4 @@ class EncryptedMoveChannel:
                 raise self._break()
 
 
-__all__ = ["KEY_BYTES", "EncryptedMoveChannel"]
+__all__ = ["KEY_BYTES", "EncryptedMoveChannel", "without_key_frames"]

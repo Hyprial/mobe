@@ -126,7 +126,7 @@ class MoveChannel(Protocol):
     def seal(self, kind: str, data: bytes, *, last: bool) -> bytes: ...
 
     def open(self, block: bytes) -> MoveBlock:
-        """Open the next block; anything else breaks the channel."""
+        """Open the next block; anything else breaks the channel. Callers take turns."""
         ...
 
     def open_reply(self, candidates: Iterable[bytes]) -> MoveBlock:

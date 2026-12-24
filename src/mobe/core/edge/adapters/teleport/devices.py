@@ -5,6 +5,7 @@
 # - An unanswered roster is reported as unreachable, not as "not your device".
 # - Error text and causes from below are dropped, because the request holds the content key. The functions that hold the
 #   key return a refusal and their callers raise it, so the raised error does not refer to a frame that holds the key.
+#   That includes a cancellation at any step after the key exists.
 # - One DeviceMoves accepts an operation once. The caller stores the operation, so that one move does not land twice
 #   after a restart. A recorded move already fails in the channel.
 """Confirm the user's own devices and hand over the content key of one move."""
@@ -24,7 +25,7 @@ from mobe.core.runtime.ports.interface import (
     DeviceRosters, MoveChannelBroken, MoveKeyPort, MoveRefusal, MoveRefused, OwnDevice, RosterReader,
 )
 
-from .channel import KEY_BYTES, EncryptedMoveChannel
+from .channel import KEY_BYTES, EncryptedMoveChannel, without_key_frames
 
 _OFFER_FIELDS = {"v", "spaceId", "deviceId", "revision", "ciphertext"}
 _MAX_OFFER_BYTES = 16_384
@@ -106,45 +107,50 @@ class DeviceMoves:
 
     def offer(self, operation_id: str, device_id: str) -> tuple[bytes, EncryptedMoveChannel]:
         made = self._seal_new_key(operation_id, self.check(device_id))
-        if isinstance(made, Exception):
+        if isinstance(made, BaseException):
             raise made
         return made
 
-    def _seal_new_key(self, operation_id: str, target: OwnDevice) -> tuple[bytes, EncryptedMoveChannel] | MoveRefused:
-        key = secrets.token_bytes(KEY_BYTES)
-        params = _params(target) | {
-            "binding": _binding(operation_id, target.uid, target.local_device_id, target.device_id, key),
-            "payload": base64.urlsafe_b64encode(key).rstrip(b"=").decode("ascii"),
-        }
+    def _seal_new_key(self, operation_id: str, target: OwnDevice) -> tuple[bytes, EncryptedMoveChannel] | BaseException:
         try:
-            ciphertext = self._keys.seal_move_key(params, deadline=_KEY_SECONDS)["ciphertext"]
-        except TailnetError as error:
-            return _refusal(error) or MoveRefused(MoveRefusal.AUTHORITY_UNREACHABLE)
-        except (KeyError, TypeError):
-            return MoveRefused(MoveRefusal.AUTHORITY_UNREACHABLE)
-        offer = json.dumps({
-            "v": 1, "spaceId": target.space_id, "deviceId": target.local_device_id,
-            "revision": target.revision, "ciphertext": ciphertext,
-        }, separators=(",", ":")).encode()
-        return offer, EncryptedMoveChannel(key, operation_id, target, source=True)
+            key = secrets.token_bytes(KEY_BYTES)
+            params = _params(target) | {
+                "binding": _binding(operation_id, target.uid, target.local_device_id, target.device_id, key),
+                "payload": base64.urlsafe_b64encode(key).rstrip(b"=").decode("ascii"),
+            }
+            try:
+                ciphertext = self._keys.seal_move_key(params, deadline=_KEY_SECONDS)["ciphertext"]
+            except TailnetError as error:
+                return _refusal(error) or MoveRefused(MoveRefusal.AUTHORITY_UNREACHABLE)
+            except (KeyError, TypeError):
+                return MoveRefused(MoveRefusal.AUTHORITY_UNREACHABLE)
+            offer = json.dumps({
+                "v": 1, "spaceId": target.space_id, "deviceId": target.local_device_id,
+                "revision": target.revision, "ciphertext": ciphertext,
+            }, separators=(",", ":")).encode()
+            return offer, EncryptedMoveChannel(key, operation_id, target, source=True)
+        except BaseException as error:
+            return without_key_frames(error)
 
     def accept(self, operation_id: str, offer: bytes) -> EncryptedMoveChannel:
         frame = _read_offer(offer)
         source = self._confirm(frame["deviceId"], frame["spaceId"])
         opened = self._open_key(operation_id, source, frame)
-        if isinstance(opened, Exception):
+        if isinstance(opened, BaseException):
             raise opened
-        with self._lock:
-            repeated = operation_id in self._accepted
-            self._accepted.add(operation_id)
-        if repeated:
+        try:
+            with self._lock:
+                if operation_id in self._accepted:
+                    raise MoveChannelBroken
+                self._accepted.add(operation_id)
+        except BaseException:
             opened.close()
-            raise MoveChannelBroken
+            raise
         return opened
 
     def _open_key(
         self, operation_id: str, source: OwnDevice, frame: Mapping[str, str],
-    ) -> EncryptedMoveChannel | MoveRefused | MoveChannelBroken:
+    ) -> EncryptedMoveChannel | BaseException:
         if frame["revision"] != source.revision:
             return MoveChannelBroken()
         try:
@@ -157,8 +163,8 @@ class DeviceMoves:
                 return EncryptedMoveChannel(key, operation_id, source, source=False)
         except TailnetError as error:
             return _refusal(error) or MoveChannelBroken()
-        except (KeyError, TypeError, ValueError):
-            pass
+        except BaseException as error:
+            return without_key_frames(error)
         return MoveChannelBroken()
 
 
