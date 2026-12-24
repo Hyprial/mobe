@@ -2,6 +2,9 @@
 
 Nothing follows a link. Links are written after all files, so no file can be
 written through one. A link that points outside the home is kept as it is.
+
+A file gets its name only after its content was checked. One that did not arrive
+leaves nothing under that name, so it can be sent again.
 """
 
 from __future__ import annotations
@@ -9,12 +12,13 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
+import tempfile
 from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from functools import partial
 from pathlib import Path, PurePosixPath
 
-from mobe.kernel import harden_private_path, link_directory, path_is_reparse, unlink_directory_link
+from mobe.kernel import fsync_directory, harden_private_path, link_directory, path_is_reparse, unlink_directory_link
 
 from . import FileKind, MoveError, MoveFile
 
@@ -69,6 +73,8 @@ def made_entry(name: str, body: bytes) -> MoveFile:
 
 def renamed(item: MoveFile, home: Path, folders: Iterable[tuple[str, str]]) -> MoveFile:
     """The entry after some folders of the home got new names; a link into one of them follows."""
+    folders = tuple(folders)
+
     def pair(path: str) -> tuple[str, str] | None:
         return next((pair for pair in folders if PurePosixPath(path).is_relative_to(pair[0])), None)
 
@@ -106,9 +112,9 @@ def write_entries(home: Path, files: Iterable[MoveFile]) -> set[str]:
         path = _free_place(home, item.path)
         if item.kind is FileKind.FOLDER:
             path.mkdir(mode=0o700)
+            harden_private_path(path, mode=item.mode)
         else:
             _write_file(path, item)
-        harden_private_path(path, mode=item.mode)
     for item in links:
         link_directory(item.target, _free_place(home, item.path))
     return names
@@ -134,15 +140,23 @@ def _free_place(home: Path, name: str) -> Path:
 
 def _write_file(path: Path, item: MoveFile) -> None:
     digest, size = hashlib.sha256(), 0
-    with open(path, "xb", opener=partial(os.open, mode=0o600)) as stream:
-        for block in item.blocks():
-            digest.update(block)
-            size += len(block)
-            stream.write(block)
-        stream.flush()
-        os.fsync(stream.fileno())
-    if (size, digest.hexdigest()) != (item.size, item.sha256):
-        raise MoveError(f"{item.path} did not arrive as it was sent")
+    descriptor, temporary = tempfile.mkstemp(prefix=".mobe-move-", dir=path.parent)
+    try:
+        with open(descriptor, "wb") as stream:
+            for block in item.blocks():
+                digest.update(block)
+                size += len(block)
+                stream.write(block)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if (size, digest.hexdigest()) != (item.size, item.sha256):
+            raise MoveError(f"{item.path} did not arrive as it was sent")
+        harden_private_path(Path(temporary), mode=item.mode)
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+    fsync_directory(path.parent)
 
 
 def remove_entries(home: Path, names: Iterable[str]) -> None:
