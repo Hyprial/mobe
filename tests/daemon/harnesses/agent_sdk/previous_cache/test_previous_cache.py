@@ -23,6 +23,7 @@ import pytest
 from mobe.core.edge.adapters.harness.agent_sdk import AGENT_SDK_VERSION, IsolatedAgentSdkClient
 from mobe.core.edge.adapters.harness.agent_sdk.previous_cache import _own_cache
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
+from mobe.core.runtime.ports.interface import whitelist_replacement_environment
 from mobe.kernel import HarnessLaunchSpec, manysys
 
 WHEEL = f"claude_agent_sdk-{AGENT_SDK_VERSION}-py3-none-any.whl"
@@ -175,8 +176,14 @@ def test_the_old_cache_is_where_uv_looks_for_it(agents: Agents, variables: dict[
 def test_on_windows_the_old_cache_is_below_the_local_application_data(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(manysys, "file_modes_are_significant", lambda: False)
 
+    monkeypatch.setenv("LOCALAPPDATA", "/user")
+
     assert _own_cache({"LOCALAPPDATA": "/local", "XDG_CACHE_HOME": "/xdg"}) == Path("/local/uv/cache")
-    assert _own_cache({"XDG_CACHE_HOME": "/xdg"}) is None
+    worker = whitelist_replacement_environment(os.environ, {"XDG_CACHE_HOME": "/xdg"})
+    assert "LOCALAPPDATA" not in worker
+    assert _own_cache(worker) == Path("/user/uv/cache")
+    monkeypatch.delenv("LOCALAPPDATA")
+    assert _own_cache(worker) is None
 
 
 @pytest.fixture

@@ -36,12 +36,14 @@ def _own_cache(environment: Mapping[str, str]) -> Path | None:
     """The cache that uv 0.13.8 takes from *environment* without the option, None if unknown.
 
     ``~/Library/Caches/uv`` is an old macOS place that uv still prefers if it exists.
+    A worker gets no ``LOCALAPPDATA`` on Windows; uv then asks the system for the
+    folder of the user, which is the one in the environment of this process.
     """
 
     if (explicit := environment.get("UV_CACHE_DIR")) is not None:
         return Path(explicit) if explicit else None
     if not manysys.file_modes_are_significant():
-        local = environment.get("LOCALAPPDATA")
+        local = environment.get("LOCALAPPDATA") or os.environ.get("LOCALAPPDATA")
         return Path(local, "uv", "cache") if local else None
     if not (home := environment.get("HOME")):
         return None
