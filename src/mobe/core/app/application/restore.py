@@ -299,6 +299,7 @@ class _RestoreMixin:
                 spec.args,
                 ignore_stored=False,
                 reject_invalid=False,
+                **({"interactive_cwd": spec.cwd} if spec.harness == "pi" and not spec.headless else {}),
             )
             merged.append(spec if args == spec.args else replace(spec, args=args))
         return tuple(merged)
