@@ -118,7 +118,8 @@ class _MessageReplyMixin:
 
     def _not_pending_text(self, actor: str) -> str:
         text = "pending message was not found"
-        if actor in self._interactive_member_actors():
+        cell = self._terminal_member_cell(actor)
+        if cell is not None and cell[1] != cell[2]:
             text += "; a message sent to the Agent is answered only by the entry member of its cell"
         return text
 

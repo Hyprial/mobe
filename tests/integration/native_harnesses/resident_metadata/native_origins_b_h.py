@@ -782,4 +782,5 @@ NATIVE_ORIGINS_PART = {
     "core/domain/messaging/conversations/groups/membership.py": ("resident", ("new-module: commit manual group member changes and record retries (#2133)",)),
     "core/domain/cells/kinds/org/signed_roster/__init__.py": ("resident", ("new-module: signed device list rows (#2629)",)),
     "core/runtime/ports/agent_terminal/__init__.py": ("resident", ("new-module: the port to the terminal an Agent runs in (#2464)",)),
+    "core/app/composition/cells/member_rows/start_text.py": ("resident", ("new-module: what a cell member is told at its start about its colleagues (#2467)",)),
 }

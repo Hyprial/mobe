@@ -27,6 +27,7 @@ def team(cells: Cells) -> tuple[str, str, str]:
 def test_the_entry_is_told_reads_and_answers_as_the_agent(cells: Cells, team) -> None:
     agent, router, _ = team
     asker = cells.agent("asker")
+    cells.use_daemon_inbox()
     message = cells.send(asker, agent)
 
     waited = cells.app.handle("message.pending.wait", cells.signed(router, holdMs=0))
@@ -84,6 +85,18 @@ def test_the_agents_own_member_reads_nothing_beside_a_named_entry(cells: Cells) 
     with pytest.raises(DaemonRequestError) as refused:
         cells.reply(own, message)
     assert "entry member" in str(refused.value)
+
+
+def test_an_unknown_message_is_no_question_of_the_entry_for_the_entry(cells: Cells, team) -> None:
+    _, router, coder = team
+    texts = []
+    for member in (router, coder):
+        with pytest.raises(DaemonRequestError) as refused:
+            cells.reply(member, "no-such-message")
+        assert refused.value.code == ipc_errors.MESSAGE_REPLY_UNAVAILABLE
+        texts.append(str(refused.value))
+
+    assert "entry member" not in texts[0] and "only by the entry member" in texts[1]
 
 
 def test_a_new_entry_takes_over_at_the_next_request(cells: Cells, team) -> None:
@@ -301,7 +314,9 @@ def test_a_user_with_two_addresses_reads_as_before(cells: Cells) -> None:
     given = capture_batch(inbox, keys[0], keys=keys[:1]).response
     assert batch_ids(given) == ["m-first"]
     receive("m-older", keys[1])
+    receive("m-second", keys[0])
     newer = capture_batch(inbox, keys[0], keys=keys[:1], after_token=given["cursor"]).response
+    assert batch_ids(newer) == ["m-second"]
     receive("m-newer", keys[1])
 
     after = capture_batch(inbox, keys[0], keys=keys, after_token=newer["cursor"]).response

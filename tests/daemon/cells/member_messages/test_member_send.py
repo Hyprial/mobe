@@ -65,9 +65,11 @@ def test_a_name_in_the_request_does_not_make_a_colleague(cells: Cells, team) -> 
 
 
 def test_members_with_the_same_name_in_two_cells_do_not_mix(cells: Cells, team) -> None:
+    """The other Agent runs another program: in one home a program and member name has one owner (#2819)."""
+
     router, coder = team
     cells.publish("other", "router", "router", "coder")
-    other_router, other_coder = cells.start("other", "router"), cells.start("other", "coder")
+    other_router, other_coder = (cells.start("other", member, harness="pi") for member in ("router", "coder"))
 
     for sender, target in ((router, other_coder), (other_router, coder)):
         assert _refused(cells, sender, target).code == ipc_errors.UNSUPPORTED_TARGET

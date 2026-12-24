@@ -1,7 +1,8 @@
 """A daemon with real inbox rows and Agents whose members run in terminals.
 
 The cell snapshot is a stand-in: composing the real registry has its own timing,
-which must not decide a test.  Agents are therefore created before it is replaced.
+which must not decide a test.  Agents are therefore created before it is replaced,
+and the replaced registry is detached with the stand-in when the daemon closes.
 Members are launch rows with the session ref the
 daemon checks, so every request here passes the real session fence.
 """
@@ -15,7 +16,9 @@ from typing import Any
 
 from mobe.core.domain.cells.actor.contracts import CellActorState
 from mobe.core.domain.cells.actor.snapshot import CellActorMemberSnapshot, CellActorSnapshot
-from mobe.core.domain.messaging.inbox import InboxService
+from mobe.core.domain.messaging.inbox import DeliveryCustodyCoordinator, DeliveryCustodyFacade, InboxService
+from mobe.core.domain.messaging.inbox.links.io import CorrelatedInboxEventRouter
+from tests.support.actor_hosts import new_actor_host
 from tests.support.members import bring_member_online
 
 
@@ -27,7 +30,10 @@ class Cells:
     refs: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        self.app._cell_actor_registry = SimpleNamespace(snapshot=self.snapshots.get)
+        composed = getattr(self.app, "_cell_actor_registry", None)
+        self.app._cell_actor_registry = SimpleNamespace(
+            snapshot=self.snapshots.get, detach=composed.detach if composed is not None else lambda: None,
+        )
 
     def agent(self, name: str) -> str:
         return str(self.app.agents.require(name).uri)
@@ -41,9 +47,9 @@ class Cells:
             members=tuple(CellActorMemberSnapshot(member, "harness") for member in members),
         )
 
-    def start(self, name: str, member: str | None = None) -> str:
+    def start(self, name: str, member: str | None = None, *, harness: str = "claude") -> str:
         ref = f"ref-{name}-{member or 'own'}"
-        address = bring_member_online(self.app, name, ref, member=member)
+        address = bring_member_online(self.app, name, ref, member=member, harness=harness)
         self.refs[address] = ref
         return address
 
@@ -79,6 +85,21 @@ class Cells:
         old.close()
         transport = old._transport
         transport.service = InboxService(self.tmp_path / "inbox.sqlite3", transport)
+        self.app._inbox = transport.service
+
+    def use_daemon_inbox(self) -> None:
+        """Read the same rows through the facade the daemon composes; only that one can wait for a change."""
+
+        service = self.app._inbox
+        service.close()
+        database = self.tmp_path / "inbox.sqlite3"
+        transport = service._transport
+        transport.service = DeliveryCustodyFacade(
+            DeliveryCustodyCoordinator(
+                database, transport, CorrelatedInboxEventRouter(), node_id="node-1", actor_host=new_actor_host(),
+            ),
+            database,
+        )
         self.app._inbox = transport.service
 
 
