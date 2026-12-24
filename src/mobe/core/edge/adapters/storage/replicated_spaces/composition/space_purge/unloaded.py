@@ -10,9 +10,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
-from mobe.core.edge.adapters.storage.replicated_spaces.composition.space_purge.refused import (
-    _JOIN_TEMP_NAME, _REFUSED_CATALOG_DIRS, _REFUSED_CATALOG_FILES,
-)
 from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import (
     DOCS_DIR, JOIN_MARKER, SPACE_FILE, has_document_payload, space_directory_kind,
 )
@@ -48,9 +45,7 @@ class UnloadedSpacePurge:
             if self._kept_join_marker(space_id).exists(follow_symlinks=False):
                 return None
             if JOIN_MARKER in names:
-                ours = _REFUSED_CATALOG_DIRS | _REFUSED_CATALOG_FILES | {JOIN_MARKER}
-                unknown = any(name not in ours and not _JOIN_TEMP_NAME.fullmatch(name) for name in names)
-                return None if unknown or join_has_local_writes(path, self.author) else names
+                return None if join_has_local_writes(path, self.author) else names
             known = names <= {SPACE_FILE, DOCS_DIR} and space_directory_kind(path) in {"v3", "uninitialized"}
             return names if known and not has_document_payload(path) else None
         except OSError:

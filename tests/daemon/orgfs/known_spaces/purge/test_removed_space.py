@@ -291,10 +291,11 @@ def _lost_space(home, runtime):
     return node, lost, records
 
 
-def test_an_unreadable_leave_record_keeps_the_block(tmp_path, runtime):
+@pytest.mark.parametrize("content", ["{", "[" * 100_000], ids=["cut", "nested"])
+def test_an_unreadable_leave_record_keeps_the_block(tmp_path, runtime, content):
     home = tmp_path / "home"
     node, lost, records = _lost_space(home, runtime)
-    (records / f"{uuid4()}.json").write_text("{", encoding="utf-8")
+    (records / f"{uuid4()}.json").write_text(content, encoding="utf-8")
     assert node.purge_space(lost)["purged"]
     assert lost not in inventory(home)
     with pytest.raises(OrgFsError, match=BLOCKED):

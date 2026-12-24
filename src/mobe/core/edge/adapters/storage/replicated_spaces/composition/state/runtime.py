@@ -208,11 +208,7 @@ class OrgFsRuntime(
         self._lifecycle_authority: _LifecycleAuthority | None = None
         self._lifecycle_context = threading.local()
         self._lifecycle_closing = False
-        saved = self._saved_checkout_ids()
-        self._known_spaces.pending.update(saved)
-        known = self.blobs.known_space_ids(timeout=1.0)
-        self._known_space_ids = None if known is None else set(known | saved)
-        self.facade._on_space_published = self._register_spaces
+        self._begin_known_spaces()
         try:
             self._open_spaces()
         except BaseException:

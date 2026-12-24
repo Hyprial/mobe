@@ -118,6 +118,13 @@ class RuntimeBlobReclaims:
         self._register_spaces()
         self._retry_blob_reclaims()
 
+    def _begin_known_spaces(self) -> None:
+        saved = self._saved_checkout_ids()
+        self._known_spaces.pending.update(saved)
+        known = self.blobs.known_space_ids(timeout=1.0)
+        self._known_space_ids = None if known is None else set(known | saved)
+        self.facade._on_space_published = self._register_spaces
+
     def _complete_known_spaces(self) -> None:
         """Finish the startup inventory without the IDs this start removed; an unreadable list pauses deletion until the next start.
 

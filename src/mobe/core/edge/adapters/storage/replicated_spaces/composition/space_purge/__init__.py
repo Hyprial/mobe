@@ -617,7 +617,7 @@ class RuntimeSpacePurge(RefusedSpacePurge, UnloadedSpacePurge):
             paths = (self.state_dir / "orgfs" / "member-departures").glob("*.json")
             records = [json.loads(path.read_text("utf-8")) for path in paths]
             kept = any(not item.get("complete") and space_id in (item["directory"], item["acl"]) for item in records)
-        except (AttributeError, KeyError, OSError, TypeError, ValueError):
+        except (AttributeError, KeyError, OSError, RecursionError, TypeError, ValueError):
             kept = True
         if not kept:
             with self._resource_lock:
