@@ -113,6 +113,7 @@ class FakeDaemonApp(FakeMobilePort):
     has_mobile_admission: bool = True
     logs: list[tuple[str, str, str, dict[str, Any]]] = field(default_factory=list)
     clock_ms: Any = None
+    settings_name: str | None = None
     _store: MobileAccessStore | None = None
 
     def __post_init__(self) -> None:
@@ -162,6 +163,9 @@ class FakeDaemonApp(FakeMobilePort):
 
     def trusted_owner_uid(self) -> str | None:
         return None if not self.owner else bound_user_uid(self.mobe_home, self.owner, self.user_id, self.user_issuer)
+
+    def mobile_owner_name(self) -> str | None:
+        return self.settings_name
 
     def mobile_forwarding_server_public(self) -> str | None:
         sup = self.forwarding_supervisor
