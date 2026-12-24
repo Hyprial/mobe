@@ -220,7 +220,7 @@ remove it and archive its state directory before a fresh install. The steps are 
 
    ```bash
    mobe agent create --name <name> --provider <provider> --model <model> --preferred-harness <harness>
-   mobe agent start <harness> --name <name> --headless
+   mobe agent start <harness> --name <name>
    mobe agent list
    ```
 

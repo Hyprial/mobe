@@ -46,10 +46,10 @@ Read the current revisions, then save the exact model:
 
 ```text
 mobe agent model status NAME --json
-mobe agent model configure NAME --harness HARNESS --mode headless --model MODEL_ID --binding-revision B --cell-revision C --operation-id ID --json
+mobe agent model configure NAME --harness HARNESS --model MODEL_ID --binding-revision B --cell-revision C --operation-id ID --json
 ```
 
-Use the binding revision (`0` for the first configuration) and the cell revision that `status` returns, and a new unique operation ID. `--mode` must match how the agent will start: `headless` with `mobe agent start ... --headless`, `interactive` without it; a start in the other mode is refused. To use a saved model connection, add `--connection REF --config-revision N` with the values the product shows. If the result is unknown, read `status` again and retry with the same operation ID and exactly the same input. Configuring does not start the agent, and a saved binding is not a successful model request.
+Use the binding revision (`0` for the first configuration) and the cell revision that `status` returns, and a new unique operation ID. An agent has one model setting. To use a saved model connection, add `--connection REF --config-revision N` with the values the product shows. If the result is unknown, read `status` again and retry with the same operation ID and exactly the same input. Configuring does not start the agent, and a saved binding is not a successful model request.
 
 ## Per-agent native login or key grant
 
@@ -68,12 +68,12 @@ Use these only when the user asks for them or the device model account does not 
 ## Start, verify, stop, or restart
 
 ```text
-mobe agent start HARNESS --name NAME --headless
+mobe agent start HARNESS --name NAME
 mobe agent list --json
 mobe agent stop NAME --json
 ```
 
-Run `stop` only when asked; it is not part of verifying a start. There is no restart command: after changing the harness or model, stop the agent and start it again, with the user's approval. Check `mobe agent start --help` before starting with a different configuration. Verify that the chosen harness is available to mobe. For Pi workspace trust, use the installed command's help and get permission for the exact working directory before approving it. Report the actual run state from the list. If the user wants to verify the model end to end, send one authorized test request as the user using [Messages](messages.md) and look for an actual reply; registration, credential import, and startup alone do not prove model access.
+The agent runs in a background terminal. In a real terminal `start` opens its screen; add `--detach` (or `--json`) to stay out. Run `stop` only when asked; it is not part of verifying a start. There is no restart command: after changing the harness or model, stop the agent and start it again, with the user's approval. Check `mobe agent start --help` before starting with a different configuration. Verify that the chosen harness is available to mobe. For Pi workspace trust, use the installed command's help and get permission for the exact working directory before approving it. Report the actual run state from the list. If the user wants to verify the model end to end, send one authorized test request as the user using [Messages](messages.md) and look for an actual reply; registration, credential import, and startup alone do not prove model access.
 
 ## Rename, reset or delete
 
@@ -91,7 +91,7 @@ mobe agent destroy NAME --yes --json
 
 An agent session on the same host may run `reset` and `destroy` too, but only after telling the user exactly what will run and getting their yes in the conversation. The main agent can then run them itself. An ordinary member agent often cannot: its managed Claude session denies `mobe agent destroy`, and its Codex sandbox blocks the daemon connection. When a command is denied, give the user the exact command to run in their own terminal, or point them to the matching place in the mobe app.
 
-## Reattach to an interactive session
+## Reattach to a running member
 
 Run `mobe agent cell show AGENT --json` to check which harness in the agent needs attention. In `snapshot.members`, find it by name (the default harness or an additional harness). When its `terminal.status` is `blocked`, `statusKind` can identify a permission prompt, question, or authentication prompt. `statusSinceMs` gives the start of the reported state in Unix milliseconds. A missing or null status means the terminal state is unknown.
 

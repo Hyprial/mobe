@@ -100,7 +100,7 @@ Use the one-shot flag when stored state must be excluded from exactly one
 start or resume attempt:
 
 ```sh
-mobe agent start claude --name <name> --headless --ignore-stored-args
+mobe agent start claude --name <name> --ignore-stored-args
 mobe agent start claude --name <name> --resume <session-id> \
   --ignore-stored-args
 ```

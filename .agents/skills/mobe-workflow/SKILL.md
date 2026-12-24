@@ -260,7 +260,7 @@ remains available. See `contract/daemon-request/model-binding-storage.md`.
 
 For a manual Codex or Claude launch, set reasoning with the public
 `mobe agent start ... --effort <level>` option before `--`; it also works with
-`--headless`, `--resume`, and a Codex/Claude tier. Omission preserves provider
+`--resume`, and a Codex/Claude tier. Omission preserves provider
 defaults (DeepSeek/mobe: Codex `high`, Claude `max`). Codex accepts
 `none|minimal|low|medium|high|xhigh|max|ultra`; Claude accepts
 `low|medium|high|xhigh|max`, subject to the selected model/client. For DeepSeek
