@@ -283,6 +283,12 @@ describe('Agent panel on fake ports', () => {
     expect((await readTrialEntry(ports, 'a.worker'))?.matches(agent.uri)).toBe(true);
   });
 
+  it('says when the earlier conversation was not resumed', async () => {
+    mount({ list: async () => [row('online', { newSession: true })], cellGet: async () => cellResult() });
+
+    await screen.findByText('运行中 · 本机 · 没有接上之前的对话，已新开');
+  });
+
   it('shows the cell rows: harness and adapter counts, responsibility and the adapter it holds', async () => {
     const ports: AgentPanelPorts = { list: async () => [row('online')], cellGet: async () => cellResult() };
     const onOpenMembers = vi.fn();
