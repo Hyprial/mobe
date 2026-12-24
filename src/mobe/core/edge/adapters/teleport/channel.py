@@ -63,6 +63,10 @@ class _Direction:
         answered = self._next == 0 or self.confirms is not None
         return answered and self._next < MAX_MOVE_BLOCKS and self.open_kind in (None, kind)
 
+    @property
+    def only_first_block(self) -> bool:
+        return self._next < 2
+
     def _bound(self, header: bytes) -> bytes:
         confirmed = self.confirms if self._next and self.confirms is not None else _NOTHING
         return self._context + confirmed + header
@@ -169,11 +173,16 @@ class EncryptedMoveChannel:
             self.close()
             raise
 
+    def _require_open(self) -> None:
+        if self._sending is None:
+            raise self._break()
+
     def _next_block(self, candidates: Iterable[bytes]) -> MoveBlock:
+        with self._lock:
+            self._require_open()
         for wire in candidates:
             with self._lock:
-                if self._sending is None:
-                    raise self._break()
+                self._require_open()
                 opened = self._try(wire)
                 if opened is None:
                     continue
@@ -192,7 +201,11 @@ class EncryptedMoveChannel:
 
     def finish(self) -> None:
         with self._lock:
-            if self._receiving is None or self._receiving.open_kind is not None:
+            receiving = self._receiving
+            if (
+                receiving is None or receiving.open_kind is not None
+                or (not self._source and receiving.only_first_block)
+            ):
                 raise self._break()
 
 

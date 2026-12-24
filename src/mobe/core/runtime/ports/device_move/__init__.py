@@ -8,8 +8,10 @@ fails or is cancelled.
 
 The source sends one block and then waits for the first reply; content follows
 only after it. That first block can come from a recorded move, and a recording
-fails at the second block at the latest. Until the second block has opened, the
-target writes nothing, stops nothing and does not report the move as received.
+fails at the source's second block at the latest. Until the source's second block
+has opened, the target writes nothing, also not the new operation ID, reserves
+nothing, stops nothing and does not report the move as received. It closes the
+channel if that block does not come in time.
 """
 
 from __future__ import annotations
@@ -132,7 +134,7 @@ class MoveChannel(Protocol):
         ...
 
     def finish(self) -> None:
-        """Confirm that the last received message is complete."""
+        """Confirm that the last received message is complete; the target needs more than the first block."""
         ...
 
     def close(self) -> None:
@@ -150,7 +152,8 @@ class DeviceMovePort(Protocol):
     def accept(self, operation_id: str, offer: bytes) -> MoveChannel:
         """Check the source and return the target end, once per operation ID.
 
-        The caller stores the ID, so that one move does not land twice after a restart.
+        The caller refuses an ID it has stored before, so that one move does not land
+        twice after a restart. It stores a new ID once the source's second block has opened.
         """
         ...
 
