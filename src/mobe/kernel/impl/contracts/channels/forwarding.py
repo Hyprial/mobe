@@ -14,10 +14,15 @@
 #   and ``FORWARDING_UP_ENV`` so tailnet sidecar configuration and daemon
 #   configuration share the same env keys and error type without edge importing
 #   ``core/app``.
+# - ADDRESS_NOTICE_ENV (#2699): the sidecar reads the same variable. With it on, the
+#   address of the managing device may differ between invitation, receipt and settings;
+#   the device number, both keys, the owner and the port still have to match. It is for
+#   trials and is not a setting for users, so no command or document for users names it.
 """Dependency-free constants shared by forwarding configuration and runtime."""
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Mapping
@@ -38,7 +43,12 @@ FORWARDING_COMMAND_ENV = "MOBE_FORWARDING_COMMAND"
 FORWARDING_UP_ENV = "MOBE_FORWARDING_UP"
 FORWARDING_TARGET_ENV = "MOBE_FORWARDING_INBOUND_TARGET"
 TAILCAT_DERP_ENV = "MOBE_TAILCAT_DERP"
+ADDRESS_NOTICE_ENV = "MOBE_ADDRESS_NOTICE"
 FORWARDING_SETTINGS_KEY = "forwarding"
+
+
+def address_notice_enabled() -> bool:
+    return os.environ.get(ADDRESS_NOTICE_ENV) == "1"
 
 
 class ForwardingConfigurationError(RuntimeError):

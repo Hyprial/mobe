@@ -432,7 +432,7 @@ func verifyRedemption(frame []byte, requestID string, server key.NodePrivate, de
 func validRedemptionRoster(data json.RawMessage, p RedeemParams, s Sender) bool {
 	var out Roster
 	if decodeParams(data, &out) != nil || out.DeviceID != s.DeviceID || out.TailnetID != p.Invite.TailnetID ||
-		out.Authority != p.Invite.Authority || out.Closed || out.Revision == 0 || out.Revision > MaxNumber {
+		!sameAuthority(out.Authority, p.Invite.Authority) || out.Closed || out.Revision == 0 || out.Revision > MaxNumber {
 		return false
 	}
 	server := out.Authority.ServerPublic

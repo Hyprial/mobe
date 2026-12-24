@@ -86,6 +86,7 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) {
 			_ = json.NewEncoder(conn).Encode(response(r, data, err))
 			return
 		}
+		m.addresses.Joined(r.Sender.ServerPublic, err == nil)
 		m.mu.Lock()
 		hook := m.changed
 		id, _ := paramsIdentity(r)
@@ -378,6 +379,26 @@ func sameAuthority(a, b Authority) bool {
 		b.Address = a.Address
 	}
 	return a == b
+}
+
+func (m *Manager) current(a Authority) Authority {
+	if addressbook.Enabled() && isAuthority(a, m.self) && m.self.Address != "" {
+		a.Address = m.self.Address
+	}
+	return a
+}
+
+func (m *Manager) currentInvite(inv InviteV3) InviteV3 {
+	now := m.current(inv.Authority)
+	inv.Authority, inv.AddressChanged = now, now != inv.Authority
+	return inv
+}
+
+func (m *DecisionStore) recordedLocked(inv InviteV3) InviteV3 {
+	if tn := m.store.Tailnets[inv.TailnetID]; tn != nil && sameAuthority(inv.Authority, tn.Authority) {
+		inv.Authority, inv.AddressChanged = tn.Authority, false
+	}
+	return inv
 }
 
 func (m *Manager) openAddresses(dial Dial) {
