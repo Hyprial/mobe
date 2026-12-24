@@ -90,6 +90,8 @@ export interface DevicePageActions {
 }
 
 export function daemonLabel(status: DaemonStatusResult): string {
+  if (status.network === 'waiting') return '运行中 · 正在等网络';
+  if (status.network === 'untrusted') return '运行中 · 网络需要登录，或本机时间不准';
   return status.phase === 'reconciled' ? '运行中 · 恢复完成' : '运行中';
 }
 
