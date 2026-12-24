@@ -33,6 +33,10 @@ Decision notes:
   address form (the retired ``channel:`` spelling, any unknown scheme) is
   refused with ``MESSAGE_REPLY_UNAVAILABLE`` before submit, so the original
   stays pending instead of being acked into an undeliverable outbox row.
+- The entry member in a terminal answers the Agent's mail as the Agent (#2467).
+  Its read keys are asked for in this call, so a former entry finds no message.
+  Every other terminal member answers its own mail from its own address.  The
+  scope of a supervised turn is for headless members only.
 """
 
 from __future__ import annotations
@@ -97,8 +101,10 @@ class _MessageReplyMixin:
             if agent is None or agent.uri != actor:
                 return None
             if self._harness_entry_member(agent) != actor:
-                raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "pending message was not found")
+                raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, self._not_pending_text(actor))
             return None if actor in self._interactive_member_actors() else (actor, agent.cell_id, actor)
+        if actor in self._interactive_member_actors():
+            return None
         name, _ = member
         agent = self.agents.get(name)
         if (
@@ -108,6 +114,16 @@ class _MessageReplyMixin:
         ):
             raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "pending message was not found")
         return agent.uri, agent.cell_id, member[1]
+
+    def _not_pending_text(self, actor: str) -> str:
+        text = "pending message was not found"
+        cell = self._terminal_member_cell(actor)
+        if cell is None or cell[1] == cell[2]:
+            return text
+        return (
+            f"{text}; you are not the entry member of agent {cell[0].actor!r}. A message sent to the agent "
+            f"is answered by its entry {cell[2]!r} only and waits there, so leave it to that member"
+        )
 
     def submit_message_reply(self, method, params, _trusted_message_origin: str | None = None) -> Any:
         caller = self._authenticated_message_caller(
@@ -193,8 +209,7 @@ class _MessageReplyMixin:
                 or retained.recipient not in consumer_keys
             ):
                 raise DaemonRequestError(
-                    ipc_errors.MESSAGE_REPLY_UNAVAILABLE,
-                    "pending message was not found",
+                    ipc_errors.MESSAGE_REPLY_UNAVAILABLE, self._not_pending_text(actor),
                 )
             original = retained
             original_key = retained.recipient
@@ -213,6 +228,8 @@ class _MessageReplyMixin:
                 raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "pending message was not found")
             if original.recipient == address:
                 caller = replace(caller, sender=address)
+        elif caller.via == "session" and original.recipient in consumer_keys:
+            caller = replace(caller, sender=original.recipient)
         if is_group_id_segment(original.conversation_id):
             from ..groups.messages import group_reply_answer, reply_in_group
 

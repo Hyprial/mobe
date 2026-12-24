@@ -514,6 +514,10 @@ class _MessageSendMixin(_SendReceiptsMixin):
                 capabilities = USER_TARGET_FACTS
             else:
                 self._refuse_deleting_agent(target)
+                if reply_to is None and recorded_message_id is None:
+                    self._refuse_non_entry_member(
+                        target, session_sender=caller.subject if caller.via == "session" else None
+                    )
                 entity = self.agents.get(target)
                 capabilities = entity.capabilities if entity is not None else {}
             dispatch_gate(

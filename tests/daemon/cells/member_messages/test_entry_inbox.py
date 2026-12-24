@@ -1,0 +1,137 @@
+"""The entry member in a terminal reads and answers the Agent's mail (#2467).
+
+A message from outside is kept at the Agent's address.  A named member has an
+address of its own, so a named entry never saw such a message, and no error said
+so.  The entry is asked for at every request: these tests change it in between.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from mobe.kernel import DaemonRequestError, ipc_errors
+
+from .support import Cells, batch_ids
+
+
+@pytest.fixture
+def team(cells: Cells) -> tuple[str, str, str]:
+    cells.publish("team", "router", "router", "coder")
+    return cells.agent("team"), cells.start("team", "router"), cells.start("team", "coder")
+
+
+def test_the_entry_is_told_reads_and_answers_as_the_agent(cells: Cells, team) -> None:
+    agent, router, _ = team
+    asker = cells.agent("asker")
+    message = cells.send(asker, agent)
+
+    waited = cells.app.handle("message.pending.wait", cells.signed(router, holdMs=0))
+    assert waited["changed"] is True
+    assert cells.listed(router) == [message]
+    shown = cells.batch(router)
+    assert batch_ids(shown) == [message] and "please look" in shown["delivery"]["text"]
+    assert cells.reply(router, message)["acknowledged"] is True
+
+    (answer,) = cells.rows(asker)
+    assert (answer.sender, answer.intent) == (agent, "reply")
+    assert json.loads(answer.payload)["replyTo"] == message
+    assert cells.rows(agent) == [] and cells.listed(router) == []
+
+
+def test_the_shape_the_gui_builds_reaches_its_named_entry(cells: Cells) -> None:
+    """The GUI adds a named harness beside the Agent's own member and makes it the entry."""
+
+    agent = cells.agent("team")
+    cells.publish("team", "harness", agent, "harness")
+    entry = cells.start("team", "harness")
+    message = cells.send(cells.agent("asker"), agent)
+
+    assert batch_ids(cells.batch(entry)) == [message]
+    assert cells.reply(entry, message)["replied"] is True
+
+
+def test_a_member_that_is_not_the_entry_reads_and_answers_nothing(cells: Cells, team) -> None:
+    agent, _, coder = team
+    message = cells.send(cells.agent("asker"), agent)
+
+    assert cells.listed(coder) == [] and batch_ids(cells.batch(coder)) == []
+    assert cells.app.handle("message.ack", cells.signed(coder, messageId=message))["ok"] is False
+    with pytest.raises(DaemonRequestError) as body:
+        cells.app.handle("message.read_body", cells.signed(coder, messageId=message))
+    assert body.value.code == ipc_errors.MESSAGE_BODY_UNAVAILABLE
+    with pytest.raises(DaemonRequestError) as refused:
+        cells.reply(coder, message)
+    assert refused.value.code == ipc_errors.MESSAGE_REPLY_UNAVAILABLE
+    assert [row.message_id for row in cells.rows(agent)] == [message]
+
+
+def test_the_agents_own_member_reads_nothing_beside_a_named_entry(cells: Cells) -> None:
+    agent = cells.agent("team")
+    cells.publish("team", agent, agent, "router")
+    own = cells.start("team")
+    message = cells.send(cells.agent("asker"), agent)
+    before = cells.batch(own)
+    assert batch_ids(before) == [message]
+
+    cells.publish("team", "router", agent, "router")
+
+    assert cells.listed(own) == []
+    assert batch_ids(cells.batch(own, afterCursor=before["cursor"])) == []
+    with pytest.raises(DaemonRequestError) as refused:
+        cells.reply(own, message)
+    assert "'router'" in str(refused.value)
+
+
+def test_a_new_entry_takes_over_at_the_next_request(cells: Cells, team) -> None:
+    agent, router, coder = team
+    asker = cells.agent("asker")
+    taken = cells.send(asker, agent, "taken by the old entry")
+    old = cells.batch(router)
+    unread = cells.send(asker, agent, "nobody read this")
+    assert batch_ids(old) == [taken]
+
+    cells.publish("team", "coder", "router", "coder")
+
+    assert cells.listed(router) == []
+    assert batch_ids(cells.batch(router, cursor=old["cursor"])) == []
+    with pytest.raises(DaemonRequestError) as refused:
+        cells.reply(router, taken)
+    assert refused.value.code == ipc_errors.MESSAGE_REPLY_UNAVAILABLE
+    assert "not the entry member" in str(refused.value) and "'coder'" in str(refused.value)
+    assert cells.listed(coder) == [taken, unread]
+    assert cells.reply(coder, taken)["acknowledged"] is True
+    assert {row.sender for row in cells.rows(asker)} == {agent}
+
+
+def test_a_running_member_that_becomes_the_entry_is_shown_older_unread_mail(cells: Cells, team) -> None:
+    """Its cursor is newer than the mail, so a successor batch used to skip it."""
+
+    agent, router, coder = team
+    asker = cells.agent("asker")
+    taken = cells.send(asker, agent, "taken by the old entry")
+    assert batch_ids(cells.batch(router)) == [taken]
+    unread = cells.send(asker, agent, "nobody read this")
+    cursor = cells.batch(coder)["cursor"]
+    cells.publish("team", "coder", "router", "coder")
+
+    after = cells.batch(coder, afterCursor=cursor)
+
+    assert batch_ids(after) == [unread]
+    assert batch_ids(cells.batch(coder, afterCursor=after["cursor"])) == []
+    assert batch_ids(cells.batch(coder)) == [taken, unread]
+
+
+def test_mail_waits_through_a_restart(cells: Cells, team) -> None:
+    agent, router, _ = team
+    message = cells.send(cells.agent("asker"), agent)
+    cells.reopen_inbox()
+    published = dict(cells.snapshots)
+    cells.snapshots.clear()
+    assert cells.listed(router) == []
+
+    cells.snapshots.update(published)
+
+    assert batch_ids(cells.batch(router)) == [message]
+    assert cells.reply(router, message)["acknowledged"] is True

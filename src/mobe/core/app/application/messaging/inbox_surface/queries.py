@@ -964,11 +964,16 @@ class _MessageQueriesMixin(_OriginCustodyMixin, _MessageSendLookupMixin, _Member
         apply, resolved first; losing sight of durable rows is not an
         acceptable form of breaking compatibility.  A session
         (``sessionRef``) or on-behalf caller reads only its own consumer
-        read keys (``_consumer_read_keys``).
+        read keys (``_consumer_read_keys``).  The Agent's own member in a
+        terminal shares the Agent's address, so it reads nothing while another
+        member is the entry.
         """
 
         actor = actor or self._message_consumer_actor(params)
         if "sessionRef" in params or "onBehalfOf" in params:
+            cell = self._terminal_member_cell(actor) if "sessionRef" in params else None
+            if cell is not None and cell[1] == cell[0].uri != cell[2]:
+                return ()
             return self._consumer_read_keys(actor)
         raw = _actor(params)
         if actor != raw:
