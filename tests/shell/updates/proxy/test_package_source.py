@@ -7,7 +7,6 @@ tests in tests/kernel/package_source.
 from __future__ import annotations
 
 import subprocess
-import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -38,8 +37,11 @@ class _Update:
         self.clock, self.resolved = 0.0, {}
         monkeypatch.setattr(package_source, "choose_package_source", lambda env: self.first)
         monkeypatch.setattr(package_source, "next_package_source", self._next)
+        self.gone = True
+        monkeypatch.setattr(pending_restart, "_run_owned", self._run)
         monkeypatch.setattr(pending_restart, "subprocess", SimpleNamespace(
-            run=self._run, TimeoutExpired=subprocess.TimeoutExpired, CompletedProcess=subprocess.CompletedProcess,
+            run=self._run_unchosen, TimeoutExpired=subprocess.TimeoutExpired,
+            CompletedProcess=subprocess.CompletedProcess,
         ))
         monkeypatch.setattr(pending_restart, "time", SimpleNamespace(monotonic=lambda: self.clock))
 
@@ -47,14 +49,14 @@ class _Update:
         self.asked_again.append(failed)
         return self.second
 
-    def _run(self, command: list[str], *, env: dict[str, str], timeout: float, **options: Any) -> Any:
+    def _run(self, command: list[str], env: dict[str, str], timeout: float, options: Any) -> Any:
         self.runs.append((env.get("UV_DEFAULT_INDEX"), timeout))
         code = self.ends[len(self.runs) - 1]
-        if code is None:
-            self.clock += timeout
-            raise subprocess.TimeoutExpired(command, timeout)
-        self.clock += 10
-        return subprocess.CompletedProcess(command, code, "", "")
+        self.clock += timeout if code is None else 10
+        return None if code is None else subprocess.CompletedProcess(command, code, "", ""), self.gone
+
+    def _run_unchosen(self, command: list[str], *, env: dict[str, str], timeout: float, **options: Any) -> Any:
+        return self._run(command, env, timeout, options)[0]
 
     def install(self) -> Any:
         return pending_restart._install_channel_wheel(
@@ -80,24 +82,19 @@ def test_the_chosen_mirror_is_used_for_this_uv_child_only(update: _Update, monke
     assert "UV_DEFAULT_INDEX" not in pending_restart.os.environ
 
 
-def test_the_record_of_uv_does_not_keep_the_mirror(update: _Update, tmp_path: Path) -> None:
-    """The text is what uv 0.11.7 writes for an install with ``UV_DEFAULT_INDEX``."""
+def test_no_second_run_while_the_first_may_still_be_there(update: _Update) -> None:
+    update.gone, update.ends = False, [2]
+    with pytest.raises(_CliError, match="exit 2"):
+        update.install()
+    assert len(update.runs) == 1 and update.asked_again == []
 
-    receipt = tmp_path / "stage/mobe/uv-receipt.toml"
-    receipt.parent.mkdir(parents=True)
-    receipt.write_text(
-        '[tool]\nrequirements = [{ name = "mobe", path = "/w/mobe.whl" }]\nentrypoints = [\n'
-        '    { name = "mobe", install-path = "/b/mobe", from = "mobe" },\n]\n\n[tool.options]\n'
-        f'index = [{{ url = "{MIRROR.index_url}", explicit = false, default = true, '
-        'format = "simple", authenticate = "auto" }]\nresolution = "highest"\n',
-        encoding="utf-8",
-    )
-    pending_restart._run_from_source(
-        ["uv"], update.first, {"UV_TOOL_DIR": str(tmp_path / "stage")}, 1.0, {}, update.resolved
-    )
-    tool = tomllib.loads(receipt.read_text(encoding="utf-8"))["tool"]
-    assert tool["options"] == {"resolution": "highest"}
-    assert tool["entrypoints"][0]["install-path"] == "/b/mobe"
+
+def test_no_second_run_over_remains(update: _Update, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pending_restart._updates().staging, "clear_attempt", lambda stage, wheel: False)
+    update.ends = [2]
+    with pytest.raises(_CliError, match="exit 2"):
+        update.install()
+    assert len(update.runs) == 1
 
 
 def test_a_fast_official_source_adds_no_index(update: _Update) -> None:
@@ -158,11 +155,23 @@ def test_an_index_of_the_user_is_kept(monkeypatch: pytest.MonkeyPatch, tmp_path:
     assert update.sources == []
 
 
+@pytest.mark.parametrize("record", [
+    '[tool.options]\nindex = [{ url = "https://packages.example/simple", default = true }]\n',
+    '[tool.options]\nno-index = true\n',
+    "not a record [",
+], ids=["index", "no-index", "unreadable"])
+def test_an_index_in_the_record_of_the_tool_in_use_is_the_users(update: _Update, record: str) -> None:
+    (update.tool_dir / "mobe" / "uv-receipt.toml").write_text(record, encoding="utf-8")
+    update.install()
+    assert update.runs == [(None, 900.0)]
+    assert update.sources == []
+
+
 def test_a_uv_that_cannot_run_is_not_tried_again(update: _Update, monkeypatch: pytest.MonkeyPatch) -> None:
     def missing(*args: Any, **options: Any) -> Any:
         raise OSError("no uv")
 
-    monkeypatch.setattr(pending_restart.subprocess, "run", missing)
+    monkeypatch.setattr(pending_restart, "_run_owned", missing)
     with pytest.raises(_CliError, match="cannot run uv"):
         update.install()
     assert update.asked_again == []

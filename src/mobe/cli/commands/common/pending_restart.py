@@ -9,6 +9,7 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Any
 
@@ -18,6 +19,8 @@ from mobe.kernel import (
     file_modes_are_significant,
     ipc_errors,
     package_source,
+    spawn_kwargs as group_spawn_kwargs,
+    terminate_process_tree,
 )
 
 from mobe.cli.commands.common.daemon_stop import (
@@ -32,6 +35,7 @@ from mobe.cli.commands.common.support import (
 )
 
 FIRST_MIRROR_SECONDS = 600.0
+STOP_SECONDS = 5.0
 
 
 def _updates():
@@ -173,7 +177,7 @@ def _install_channel_wheel(
                 path = updates.download_wheel(wheel, stage)
             except updates.UpdateProbeError as error:
                 raise services.CliError("UPGRADE_CHECK_FAILED", str(error), resolved) from error
-            completed = _run_uv_install(uv, path, stage, suffix, resolved)
+            completed = _run_uv_install(uv, path, stage, root, suffix, resolved)
             with updates.installation_lock():
                 if receipt is not None and updates.read_install_receipt() != receipt:
                     raise OSError("installation or track changed while preparing the upgrade")
@@ -195,12 +199,13 @@ def _install_channel_wheel(
 
 
 def _run_uv_install(
-    uv: str, path: Path, stage: Path, suffix: str, resolved: JsonObject,
+    uv: str, path: Path, stage: Path, root: Path, suffix: str, resolved: JsonObject,
 ) -> subprocess.CompletedProcess[str]:
     """Install from the package source that is fast now, and once more from another if uv fails.
 
     Both runs and the measurements share ``UV_INSTALL_TIMEOUT``. A mirror that is
     used first leaves time for the official source. ``resolved`` records the sources.
+    The second run starts only in an emptied ``stage``, after the first one is gone.
     """
 
     updates = _updates()
@@ -212,17 +217,23 @@ def _run_uv_install(
         with updates.staging.install_guard(stage) as spawn_kwargs:
             command = [uv, "tool", "install", "--force", "--compile-bytecode", "--python",
                        sys.executable, str(path)]
-            choice = package_source.choose_package_source(child_env)
+            if updates.staging.records_index(root / "mobe" / "uv-receipt.toml"):
+                choice = package_source.PackageSourceChoice(
+                    package_source.OFFICIAL_SOURCE, "set by the user", chosen=False
+                )
+            else:
+                choice = package_source.choose_package_source(child_env)
             if choice.chosen:
                 limit = ends - time.monotonic()
                 if choice.index_url is not None:
                     limit = min(limit, FIRST_MIRROR_SECONDS)
-            completed = _run_from_source(command, choice, child_env, limit, spawn_kwargs, resolved)
-            if completed is None or completed.returncode:
+            completed, ended = _run_from_source(command, choice, child_env, limit, spawn_kwargs, resolved)
+            failed = completed is None or completed.returncode
+            if failed and ended and updates.staging.clear_attempt(stage, path):
                 left = ends - time.monotonic() - package_source.LIMIT_SECONDS
                 other = package_source.next_package_source(child_env, choice) if left > 0 else None
                 if other is not None:
-                    completed = _run_from_source(
+                    completed, _ = _run_from_source(
                         command, other, child_env, ends - time.monotonic(), spawn_kwargs, resolved
                     )
     except updates.UpdateProbeError as error:
@@ -245,36 +256,69 @@ def _run_from_source(
     choice: package_source.PackageSourceChoice,
     environment: dict[str, str],
     timeout: float,
-    spawn_kwargs: dict[str, Any],
+    spawn_options: dict[str, Any],
     resolved: JsonObject,
-) -> subprocess.CompletedProcess[str] | None:
-    """Run ``command`` with the index of ``choice``; ``None`` if it ran out of time."""
+) -> tuple[subprocess.CompletedProcess[str] | None, bool]:
+    """Run ``command`` with the index of ``choice``.
 
-    if choice.chosen:
-        resolved.setdefault("packageSources", []).append(
-            {"name": choice.source.name, "reason": choice.reason, "seconds": round(choice.seconds, 3)}
+    The result is ``None`` if it ran out of time. The flag tells whether the
+    command and its children are known to be gone.
+    """
+
+    if not choice.chosen:
+        try:
+            return subprocess.run(
+                command, text=True, capture_output=True, check=False,
+                env=environment, timeout=timeout, **spawn_options,
+            ), False
+        except subprocess.TimeoutExpired:
+            return None, False
+    resolved.setdefault("packageSources", []).append(
+        {"name": choice.source.name, "reason": choice.reason, "seconds": round(choice.seconds, 3)}
+    )
+    if choice.index_url is None:
+        return _run_owned(command, environment, timeout, spawn_options)
+    completed, ended = _run_owned(
+        command, {**environment, "UV_DEFAULT_INDEX": choice.index_url}, timeout, spawn_options
+    )
+    if completed is not None and not completed.returncode:
+        _updates().staging.forget_index(
+            Path(environment["UV_TOOL_DIR"]) / "mobe" / "uv-receipt.toml", choice.index_url
         )
-    if choice.index_url is not None:
-        environment = {**environment, "UV_DEFAULT_INDEX": choice.index_url}
-    try:
-        completed = subprocess.run(
-            command, text=True, capture_output=True, check=False, env=environment, timeout=timeout, **spawn_kwargs
+    return completed, ended
+
+
+def _run_owned(
+    command: list[str], environment: dict[str, str], timeout: float, spawn_options: dict[str, Any]
+) -> tuple[subprocess.CompletedProcess[str] | None, bool]:
+    """Run ``command`` in its own process group and, unless it succeeds, end the whole group.
+
+    The output goes to files: a child that outlives uv would keep a pipe open,
+    and reading it would wait for that child.
+    """
+
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        process = subprocess.Popen(
+            command, stdout=stdout, stderr=stderr, env=environment,
+            **group_spawn_kwargs(), **spawn_options,
         )
-    except subprocess.TimeoutExpired:
-        return None
-    if choice.index_url is not None and not completed.returncode:
-        _forget_index(Path(environment["UV_TOOL_DIR"]) / "mobe" / "uv-receipt.toml", choice.index_url)
-    return completed
-
-
-def _forget_index(receipt: Path, index_url: str) -> None:
-    """Take the source of this one install out of uv's record, which ``uv tool upgrade`` would use again."""
-
-    with suppress(FileNotFoundError):
-        lines = receipt.read_text(encoding="utf-8").splitlines(keepends=True)
-        kept = [line for line in lines if not (line.startswith("index = [") and f'"{index_url}"' in line)]
-        if kept != lines:
-            receipt.write_text("".join(kept), encoding="utf-8")
+        ended = False
+        try:
+            with suppress(subprocess.TimeoutExpired):
+                process.wait(timeout=timeout)
+            code = process.poll()
+        finally:
+            if process.returncode != 0:
+                ended = terminate_process_tree(
+                    process, process.pid, stop_timeout=STOP_SECONDS, kill_timeout=STOP_SECONDS
+                )
+        if code is None:
+            return None, ended
+        output = []
+        for stream in (stdout, stderr):
+            stream.seek(0)
+            output.append(stream.read().decode("utf-8", errors="replace"))
+        return subprocess.CompletedProcess(command, code, *output), ended
 
 
 def _record_install(root: Path, wheel: Any) -> None:
