@@ -611,7 +611,7 @@ describe('AgentEditView', () => {
         runState: { runtime: 'online' }, cwd: null, homeMtimeMs: null, createdAtMs: null,
         hasLastSessionId: null, lastActiveAtMs: null, main: false,
       }],
-    })} actions={actions({ onSetModel: vi.fn() })} />);
+    })} actions={actions({ onSetHarnessKind: vi.fn(), onSetModel: vi.fn() })} />);
     const notice = within(screen.getByRole('dialog')).getByRole('status');
     expect(notice.textContent).toBe('等你确认权限。请在运行它的电脑上执行 mobe agent tui attach research --member lead');
   });

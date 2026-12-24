@@ -1,6 +1,6 @@
 // @vitest-environment node
 // GUI rework P2 layer 6 (2026-12-09): model binding port and state mapping (P2-plan §3.4, v2.12).
-// Covers the model port and its state mapping, including both published binding shapes.
+// Covers the model port and its state mapping, including the published binding shape.
 import { describe, expect, it } from 'vitest';
 
 import { connectContractMock } from '../../../src/dev/contract-mock/index';
@@ -179,7 +179,7 @@ describe('model binding ports', () => {
 
   it('writes and reads the published logical model binding examples', async () => {
     const bootstrap = await connectContractMock({ scenario: 'success', cases: {
-      'agent.model.configure': 'logical-selection', 'agent.model.status': 'logical-bound',
+      'agent.model.configure': 'read-back', 'agent.model.status': 'bound',
     } });
     const { readMember, configureMember } = createAgentPorts(bootstrap.connection).model;
     expect(readMember).toBeDefined();
@@ -194,15 +194,7 @@ describe('model binding ports', () => {
     const stored = await readMember!(target);
     expect(stored.binding).toEqual(result.binding);
     expect(stored.operation).toEqual(result.operation);
-  });
-
-  it('reads an older Pi connection binding from the published bound example', async () => {
-    const bootstrap = await connectContractMock({ scenario: 'success', cases: { 'agent.model.status': 'bound' } });
-    const { readMember } = createAgentPorts(bootstrap.connection).model;
-    expect(readMember).toBeDefined();
-    const stored = await readMember!({ name: 'worker', member: 'member-example', operationId: 'configure-example' });
-    expect(stored.binding?.configuration).toMatchObject({ authKind: 'connection', harness: 'pi', model: 'hy4-flash' });
-    expect(modelBindingStateOf(stored)).toMatchObject({ kind: 'configured', configuration: { harness: 'pi', model: 'hy4-flash' } });
+    expect(modelBindingStateOf(stored)).toMatchObject({ kind: 'configured', configuration: selection });
   });
 
   it('needs status and configure capabilities with no model catalog', () => {

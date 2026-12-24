@@ -1,8 +1,8 @@
 /**
  * P2 model binding (2026-12-09, #546): the daemon's status supplies both revisions for a configure request.
  * The 0.5.6 editor takes a model ID and sends the logical selection only when the user publishes. Prepared and
- * uncertain outcomes stay attached to the original operation ID for explicit status readback. Both logical
- * schema version 2 and older connection bindings can be read.
+ * uncertain outcomes stay attached to the original operation ID for explicit status readback. A binding is
+ * the logical selection, schema version 2.
  * A selection is a harness and a model: every Agent runs one way, so no run mode is chosen or sent.
  */
 import { accessRefusal, type MethodAccess } from '../../../../client';
@@ -23,7 +23,6 @@ export interface AgentModelBinding {
   readonly configuration: AgentModelConfiguration & {
     readonly intentDigest: string;
     readonly schemaVersion?: 2;
-    readonly authKind?: 'connection';
   };
 }
 
