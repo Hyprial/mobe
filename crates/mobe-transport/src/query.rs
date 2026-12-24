@@ -288,12 +288,12 @@ fn declare_handler(
     session: &ZenohSession,
     key_expr: &str,
     handler: Handler,
+    outstanding: Arc<AtomicUsize>,
 ) -> TransportResult<Registration> {
     use zenoh::Wait;
 
     let sender = session.query_pool.sender()?;
     let admission = session.query_admission.clone();
-    let outstanding = Arc::new(AtomicUsize::new(0));
     let drops = Arc::clone(&session.drops);
     let events = session.events.clone();
     let native_session = session.session.clone();
@@ -688,9 +688,24 @@ impl Session for ZenohSession {
         &self,
         key_expr: &str,
         handler: QueryableHandler,
-        _generation: u64,
+        generation: u64,
     ) -> TransportResult<Registration> {
-        declare_handler(self, key_expr, Handler::Single(handler.into()))
+        self.declare_queryable_with_state(
+            key_expr,
+            handler,
+            generation,
+            Arc::new(AtomicUsize::new(0)),
+        )
+    }
+
+    fn declare_queryable_with_state(
+        &self,
+        key_expr: &str,
+        handler: QueryableHandler,
+        _generation: u64,
+        outstanding: Arc<AtomicUsize>,
+    ) -> TransportResult<Registration> {
+        declare_handler(self, key_expr, Handler::Single(handler.into()), outstanding)
     }
 
     fn declare_query_handler(
@@ -715,9 +730,24 @@ impl Session for ZenohSession {
         &self,
         key_expr: &str,
         handler: Box<StreamingQueryHandler>,
-        _generation: u64,
+        generation: u64,
     ) -> TransportResult<Registration> {
-        declare_handler(self, key_expr, Handler::Multi(handler.into()))
+        self.declare_streaming_query_handler_with_state(
+            key_expr,
+            handler,
+            generation,
+            Arc::new(AtomicUsize::new(0)),
+        )
+    }
+
+    fn declare_streaming_query_handler_with_state(
+        &self,
+        key_expr: &str,
+        handler: Box<StreamingQueryHandler>,
+        _generation: u64,
+        outstanding: Arc<AtomicUsize>,
+    ) -> TransportResult<Registration> {
+        declare_handler(self, key_expr, Handler::Multi(handler.into()), outstanding)
     }
 
     fn get_liveliness(

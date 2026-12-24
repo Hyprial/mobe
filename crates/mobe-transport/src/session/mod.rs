@@ -5,7 +5,7 @@
 // the retiring session no longer owns any listeners. Err keeps it quarantined.
 // `Session::retired` is that confirmation: the native close has succeeded, and
 // what is left, such as a handler still running, does not hold up a rebuild.
-use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -162,6 +162,16 @@ pub trait Session: Send + Sync {
         ))
     }
 
+    fn declare_queryable_with_state(
+        &self,
+        key_expr: &str,
+        handler: QueryableHandler,
+        generation: u64,
+        _outstanding: Arc<AtomicUsize>,
+    ) -> TransportResult<Registration> {
+        self.declare_queryable(key_expr, handler, generation)
+    }
+
     fn declare_query_handler(
         &self,
         _key_expr: &str,
@@ -182,6 +192,16 @@ pub trait Session: Send + Sync {
         Err(TransportError::Native(
             "session operation unavailable".to_owned(),
         ))
+    }
+
+    fn declare_streaming_query_handler_with_state(
+        &self,
+        key_expr: &str,
+        handler: Box<crate::StreamingQueryHandler>,
+        generation: u64,
+        _outstanding: Arc<AtomicUsize>,
+    ) -> TransportResult<Registration> {
+        self.declare_streaming_query_handler(key_expr, handler, generation)
     }
 
     fn get_liveliness(

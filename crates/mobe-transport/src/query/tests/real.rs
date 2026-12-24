@@ -210,3 +210,34 @@ fn the_query_limit_is_shared_by_old_and_new_sessions() {
     }
     owner.close(Some(WAIT)).unwrap();
 }
+
+#[test]
+fn the_per_handler_limit_survives_replay() {
+    let factory = RealFactory::new();
+    let owner = SessionOwner::with_factory(TransportConfig::default(), factory.clone()).unwrap();
+    let first = factory.real(0);
+    let held = hold_workers(&first, 4);
+    let _capped = owner
+        .declare_queryable_native("capped", Box::new(|_| Ok(None)), 0)
+        .unwrap();
+    let queued: Vec<_> = (0..256).map(|_| submit(&first.session, "capped")).collect();
+    first.session.close().wait().unwrap();
+    owner.put("query/reopen", b"reopens").unwrap();
+    let current = factory.real(1);
+
+    let rejected = submit(&current.session, "capped");
+    expect_drop(rejected);
+    assert_eq!(current.query_overflow_count(), 1);
+    let mut other = current
+        .declare_queryable("other", Box::new(|_| Ok(None)), 0)
+        .unwrap();
+    let accepted = submit(&current.session, "other");
+
+    held.release_without_reply();
+    for reply in queued {
+        expect_drop(reply);
+    }
+    expect_drop(accepted);
+    other.close();
+    owner.close(Some(WAIT)).unwrap();
+}

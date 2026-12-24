@@ -1,3 +1,4 @@
+use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
 
 use super::{ReplayDeclaration, SessionOwner, Subscription};
@@ -77,12 +78,14 @@ impl SessionOwner {
         let handler: Arc<dyn Fn(&str) -> TransportResult<Option<Vec<u8>>> + Send + Sync> =
             handler.into();
         let replay_handler = Arc::clone(&handler);
+        let outstanding = Arc::new(AtomicUsize::new(0));
         self.declare_with_replay(Arc::new(move |session| {
             let handler = Arc::clone(&replay_handler);
-            session.declare_queryable(
+            session.declare_queryable_with_state(
                 &key,
                 Box::new(move |selector| handler(selector)),
                 generation,
+                Arc::clone(&outstanding),
             )
         }))
     }
@@ -116,12 +119,14 @@ impl SessionOwner {
     ) -> TransportResult<crate::Registration> {
         let key = key.to_owned();
         let handler: Arc<crate::StreamingQueryHandler> = handler.into();
+        let outstanding = Arc::new(AtomicUsize::new(0));
         self.declare_with_replay(Arc::new(move |session| {
             let handler = Arc::clone(&handler);
-            session.declare_streaming_query_handler(
+            session.declare_streaming_query_handler_with_state(
                 &key,
                 Box::new(move |selector, payload, reply| handler(selector, payload, reply)),
                 generation,
+                Arc::clone(&outstanding),
             )
         }))
     }
