@@ -57,6 +57,7 @@ def _render(result: Mapping[str, Any]) -> str:
                 for item in routines
             )
         )
+    lines.extend(f"  warning: {notice}" for notice in result.get("notices", ()))
     commit = result.get("commit")
     if commit is not None and not commit["ok"]:
         paused = ", ".join(commit["pausedRoutines"]) or "none listed"
@@ -106,7 +107,9 @@ def agent_teleport(
                 )
             question = (
                 f"Stop agent {agent!r}, move it to node {to!r} and remove it "
-                "from this node. Continue?"
+                "from this node. Keys and tool logins stored for the agent do "
+                "not travel; they are kept on this node, and --dry-run lists "
+                "them. Continue?"
             )
             if not confirm(question):
                 raise services.CliError("CANCELLED", "agent teleport cancelled")

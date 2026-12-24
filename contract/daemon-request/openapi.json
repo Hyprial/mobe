@@ -214123,6 +214123,13 @@
             ],
             "type": "object"
           },
+          "notices": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          },
           "ok": {
             "const": true
           },

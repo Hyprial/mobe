@@ -1,0 +1,1 @@
+- 搬迁 Agent 后，给它存的密钥和工具登录不再随原目录删除，而是保存在原设备 Mobe 目录下的 `state/teleport/kept/` 里，不会自动删除；它们不随 Agent 搬走，需要在新设备上重新设置。`mobe agent teleport --dry-run` 会在搬迁前列出这些密钥的服务和字段名（不显示内容）以及会因此失去共用密钥的其他 Agent，搬迁结果里也会写明保存位置。（#PRNUM）

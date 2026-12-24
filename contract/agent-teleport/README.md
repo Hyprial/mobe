@@ -197,6 +197,9 @@ mobe/v1/agent-teleport/<targetNode>/<op>/<operationId>
 - dry-run：`to.uri` 为 `null`，`bytes` 为 0，没有 `commit`。
 - `commit.ok=false` 表示目标没有确认 commit，整体仍是成功；`pausedRoutines` 列出目标上仍处于 paused 的
   routine，需由 operator 在目标手工 `routine resume`。
+- `notices`（可选，非空才出现）是给用户看的说明：不随迁的已存密钥（只列服务和字段名，至多五个再加计数，绝不含值或指纹）、
+  工具登录、它们的保存目录，以及因此失去共用密钥的本机其他 agent。dry-run 在任何改动之前给出，目录中的
+  operation id 以 `<operation id>` 占位；正式执行时随成功结果给出。
 - `routines` 列出随 agent 迁移的 routine 及其在步骤 0 时的 `enabled`（含已停用者），顺序与 `executed_by` 一致；dry-run 同样列出但不触碰任何 routine。详见「routine 迁移」。
 
 ### errors
@@ -207,7 +210,7 @@ agent）。只有两个码带 `data`（封闭对象）：
 - `TELEPORT_UNRESOLVED`：`operationId`、`targetNode`、`agent`、`sourceAgentUri`、`bytesSent`、
   `sourceState`（恒为 `"stopped"`）、`pausedRoutines`、`manualCheck`（人工检查步骤文本）。
   含义：receive 无应答或应答不可读，目标可能已落地该 agent；源 agent 保持停止、不自动恢复。人工检查：
-  在目标查看该 agent 是否存在；存在且会话完好则在源移除，不存在则在源手工 `agent start`。
+  在目标查看该 agent 是否存在；存在且会话完好则在源移除（会连同源端存的密钥和工具登录一起删除，需先复制），不存在则在源手工 `agent start`。
 - `TELEPORT_SOURCE_CLEANUP_FAILED`：`operationId`、`agent`、`targetNode`、`targetAgentUri`、
   `pausedRoutines`。含义：agent 已在目标运行，源侧停止的副本未能移除，未发 commit。
 
@@ -221,7 +224,7 @@ agent）。只有两个码带 `data`（封闭对象）：
 | 3 | 导出 bundle 并打成 tar。源端跳过环境凭据解析，归档排除 agent 私有 `secrets/` 与 `state/credential-backups/`，不声明凭据信封。`model-launch/` 随 agent 迁移，只留下对话目录之外各 harness 的登录文件及其备份、临时副本（文件名以登录文件名开头，可多一个前导点），以及程序自己建立的链接。停止后再查一遍搬不走的文件，有则报 `RUNTIME_UNSUPPORTED`。 | 同上 |
 | 4 | 逐块发送（每块 15 s ×3，同一 offset） | 重启源、发 abort、报发送器给出的码（耗尽为 `INCOMPLETE`） |
 | 5 | receive（`strictTimeoutSeconds + 60` s ×1，从不重试） | `ok:false`：重启源、不发 abort、报其码。无应答或应答不可读或意外异常：**不重启源**，`UNRESOLVED` |
-| 6 | 源清理：移除源 agent 及其 home | 不发 commit，`SOURCE_CLEANUP_FAILED` |
+| 6 | 源清理：先把 `secrets.sqlite` 及其附属文件、`.secret-hmac-key` 和 `secrets/tools/` 改名移到 `<mobe home>/state/teleport/kept/<agent>-<operation id>/`（0700，不覆盖，不自动删除；没有内容则不建目录），再移除源 agent 及其 home | 不发 commit，`SOURCE_CLEANUP_FAILED`；移不走时 home 不删除，消息写明数据所在位置 |
 | 7 | commit（15 s ×2） | 整体仍成功，`commit.ok=false` |
 
 - 重启失败不会替换原错误码，失败原因追加到消息里。

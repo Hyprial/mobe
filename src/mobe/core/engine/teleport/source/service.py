@@ -174,6 +174,8 @@ class AgentTeleportService:
             agent, self._host.node_id, to, operation_id, migrating, dry_run
         )
         if dry_run:
+            if notices := self._host.notices(agent, "<operation id>"):
+                result["notices"] = notices
             return result
         workdir = Path(tempfile.mkdtemp(prefix="teleport-", dir=self._workdir_root))
         try:
@@ -204,7 +206,8 @@ class AgentTeleportService:
         )
         sent = self._send(agent, to, operation_id, exported, plan)
         landed = self._receive(agent, to, operation_id, exported, sent, plan)
-        self._remove_source(agent, to, operation_id, landed, migrating)
+        if notices := self._remove_source(agent, to, operation_id, landed, migrating):
+            result["notices"] = notices
         result["bytes"] = sent.total
         result["to"] = {"node": to, "uri": landed.agent_uri}
         result["commit"] = self._commit(to, operation_id, landed)
@@ -420,20 +423,26 @@ class AgentTeleportService:
         operation_id: str,
         landed: ReceiveReply,
         migrating: tuple[RoutineRef, ...],
-    ) -> None:
+    ) -> list[str]:
         what = ""
+        notices: list[str] = []
         try:
             for item in migrating:
                 what = f"routine {item.name!r}"
                 self._routines.remove(item.name)
             what = "the stopped source copy"
+            notices = self._host.notices(agent, operation_id)
+            self._host.keep(agent, operation_id)
             self._host.remove(agent)
+            return notices
         except Exception as error:
+            if isinstance(error, TeleportError):
+                notices = [error.message]
             raise TeleportRunError(
                 "TELEPORT_SOURCE_CLEANUP_FAILED",
                 f"agent {agent.name!r} landed stopped on {to!r} as {landed.agent_uri}, "
                 f"but removing {what} failed; the target routines "
-                "stay paused",
+                "stay paused" + "".join(f". {notice}" for notice in notices),
                 {
                     "operationId": operation_id,
                     "agent": agent.name,
@@ -494,7 +503,8 @@ class AgentTeleportService:
             f"Check node {to!r}: run `mobe agent list` there and look for "
             f"{agent.name!r}. If it exists and its session is intact, remove "
             f"the stopped source agent here with `mobe agent destroy "
-            f"{agent.name}`. If it does not exist, start the source agent "
+            f"{agent.name}`; this also deletes the keys and tool logins stored "
+            "for it here, so copy them first. If it does not exist, start the source agent "
             f"again with `mobe agent start {agent.name}`."
         )
         return TeleportRunError(

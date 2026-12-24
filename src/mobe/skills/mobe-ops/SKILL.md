@@ -387,7 +387,8 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   本片只记账与格式校验，不限制运行权限，不代替 secret grant，也不证明调用方身份；执行者记为本机 host owner。
 - `mobe agent teleport <name> --to <node> [--dry-run | --yes] [--json]`
   — 经 daemon 网络把本机 agent 连同 home 与会话迁到另一个节点：本机停止并导出，目标保存同一会话和已提交的逻辑模型 ID，状态为 `stopped`，凭据留在本机。
-  目标确认持久化后本机的 agent 与 home 被移除。需要运行时，在目标执行 `mobe agent start <name>`；启动时校验目标的模型网关。`--to` 是目标的 node id（对方 daemon 的 `MOBE_NODE_ID`，未设置时为对方 home 里 `node-id` 文件的值），
+  目标确认持久化后本机的 agent 与 home 被移除。给该 agent 存的密钥（`secrets.sqlite`）和工具登录（`secrets/tools`）先移到本机
+  `<mobe home>/state/teleport/kept/<agent>-<operation id>/`，不会自动删除；`--dry-run` 与结果的 `notices` 列出服务和字段名（不含值），需在新机器上重新设置。需要运行时，在目标执行 `mobe agent start <name>`；启动时校验目标的模型网关。`--to` 是目标的 node id（对方 daemon 的 `MOBE_NODE_ID`，未设置时为对方 home 里 `node-id` 文件的值），
   不是 SSH 主机名，也没有 host 解析。只允许在同一用户 owner 的主机之间迁移。只迁已有 agent home、headless、harness 为 claude/codex/pi、无 pinned adapter、
   cwd 未设置或为 `<home>/workspace` 的 agent；缺少 home 时，源端预检和 readiness 会给出 `mobe agent start <harness> --name <agent> --headless`。daemon 在该次受管启动中按原身份准备 home。启动完成后重试检查。以该 agent 为执行主体的 routine（含已停用的）随 agent 迁移：本机先暂停原本启用的 routine 并等在途任务
   结束（上限 120 s，超时为 `TELEPORT_IN_FLIGHT_TIMEOUT`，agent 与 routine 原样恢复），目标先以暂停状态创建（YAML 里指向源 agent 的 URI 改写为目标 agent），
@@ -395,7 +396,7 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   交互终端可改为确认提示，`--json` 或非终端无 `--yes` 返回 `CONFIRMATION_REQUIRED`。这是唯一的迁移命令；旧的 SSH 迁移链路已移除。
   失败时源 agent 会被重启并保持原状，**唯一例外是 `TELEPORT_UNRESOLVED`**：目标对 receive 没有可读应答，
   目标可能已经在跑该 agent，所以源 agent 刻意保持停止。此时按错误 `data.manualCheck` 人工核对：在目标 `mobe agent list`
-  看是否有同名 agent；有且会话完好则在本机移除已停止的源 agent，没有则在本机 `mobe agent start <name>`。
+  看是否有同名 agent；有且会话完好则在本机移除已停止的源 agent，没有则在本机 `mobe agent start <name>`。移除会连同本机存的密钥和工具登录一起删除，先自行复制。
   `TELEPORT_UNRESOLVED` 时本机不恢复也不删除任何 routine，`data.pausedRoutines` 是本次暂停的 routine，按核对结果处理：agent 在目标则这些
   routine 也已在目标（暂停，待恢复），本机副本随 agent 一起删除；agent 没到目标则在本机逐个 `mobe routine resume <name>`。
   `TELEPORT_SOURCE_CLEANUP_FAILED` 表示 agent 已在目标运行、本机已停止的副本没移掉（或某个 routine 没删掉），须手工清理；此时没有发 commit，

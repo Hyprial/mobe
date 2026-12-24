@@ -195,6 +195,12 @@ class FakeHost:
             session_ref=agent.session_ref,
         )
 
+    def notices(self, agent: Any, operation_id: str) -> list[str]:
+        return []
+
+    def keep(self, agent: Any, operation_id: str) -> None:
+        self._maybe_fail("keep")
+
     def remove(self, agent: Any) -> None:
         self.events.append(("remove", agent.name))
         self._maybe_fail("remove")

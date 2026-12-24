@@ -167,6 +167,20 @@ class AppSourceHost:
         binding = self._app._teleport_source_binding(spec)
         return export_agent_stream(self._app, agent, spec=spec, binding=binding, workdir=workdir)
 
+    def notices(self, agent: SourceAgent, operation_id: str) -> list[str]:
+        from mobe.core.engine.teleport.wiring.kept import kept_folder, notices
+
+        grants = self._app._agent_session_domains.agent.read_secret_inventory()
+        borrowers = {item.actor for item in grants if item.owner_actor == agent.name} - {agent.name}
+        folder = kept_folder(self._app.mobe_home, agent.name, operation_id)
+        return [] if agent.home is None else notices(agent.home, folder, sorted(borrowers))
+
+    def keep(self, agent: SourceAgent, operation_id: str) -> None:
+        from mobe.core.engine.teleport.wiring.kept import keep, kept_folder
+
+        if agent.home is not None:
+            keep(agent.home, kept_folder(self._app.mobe_home, agent.name, operation_id))
+
     def remove(self, agent: SourceAgent) -> None:
         from mobe.core.app.lifecycle_manager import LifecycleOperation
 

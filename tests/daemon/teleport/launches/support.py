@@ -116,6 +116,9 @@ class Move:
     queries: list[str] = field(default_factory=list)
     silent: set[str] = field(default_factory=set)
     on_stop: Any = None
+    on_remove: Any = None
+    app: Any = None
+    grants: list[Any] = field(default_factory=list)
 
     def run(self, *, dry_run: bool = False) -> dict[str, Any]:
         return self.service.run(NAME, to="node-b", dry_run=dry_run)
@@ -194,6 +197,8 @@ def make_move(tmp_path: Path, harness: str, model: str | None) -> Move:
         elif operation.kind is LifecycleKind.CREATE:
             active[:] = [operation.target]
         elif operation.kind is LifecycleKind.REMOVE:
+            if move.on_remove is not None:
+                move.on_remove()
             known.clear()
             shutil.rmtree(source)
 
@@ -201,7 +206,9 @@ def make_move(tmp_path: Path, harness: str, model: str | None) -> Move:
         agent_id=row.agent_id, member_id=row.uri,
         configuration=LogicalConfiguration(model, harness, "headless", "0" * 64),
     )
+    grants: list[Any] = []
     app = SimpleNamespace(
+        _agent_session_domains=SimpleNamespace(agent=SimpleNamespace(read_secret_inventory=lambda: grants)),
         node_id="node-a", owner=OWNER, mobe_home=source_root, state_dir=source_root / "state",
         agents=SimpleNamespace(get=known.get, require=known.__getitem__),
         desired_state=SimpleNamespace(load=lambda: DesiredState(harnesses=tuple(active))),
@@ -238,5 +245,5 @@ def make_move(tmp_path: Path, harness: str, model: str | None) -> Move:
     service = AgentTeleportService(
         source_host, AppSourceRoutines(app), link, workdir_root=workdir, new_operation_id=lambda: "op-1"
     )
-    move = Move(source, target, spec, service, link, registry, landing)
+    move = Move(source, target, spec, service, link, registry, landing, app=app, grants=grants)
     return move

@@ -8,7 +8,9 @@
 #   raises ``TeleportError`` whose code the service reports unchanged.
 # - ``quiesce`` returns the quiescence proof as a bool; ``restart`` is the
 #   non-strict rollback that puts the stopped agent back; ``remove`` retires
-#   the agent identity and its home on this node.
+#   the agent identity and its home on this node.  ``keep`` runs just before
+#   it and moves the stored keys and tool logins out of the home; ``notices``
+#   says so to the user, in the dry run and in the result.
 # - ``SourceRoutines`` is complete for slice 6 (export, pause, drain, remove);
 #   slice 5 only reads ``executed_by`` and migrates nothing.
 """Ports and value types of the source side of an agent teleport."""
@@ -75,6 +77,10 @@ class SourceHost(Protocol):
     def export_stream(
         self, agent: SourceAgent, *, workdir: Path
     ) -> ExportedStream: ...
+
+    def notices(self, agent: SourceAgent, operation_id: str) -> list[str]: ...
+
+    def keep(self, agent: SourceAgent, operation_id: str) -> None: ...
 
     def remove(self, agent: SourceAgent) -> None: ...
 

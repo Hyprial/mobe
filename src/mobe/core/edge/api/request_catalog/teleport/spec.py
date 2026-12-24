@@ -52,6 +52,7 @@ _RESULT = {
         "from": _END,
         "to": _END,
         "bytes": {"type": "integer", "minimum": 0},
+        "notices": {"type": "array", "items": _STRING},
         "routines": {
             "type": "array",
             "items": {

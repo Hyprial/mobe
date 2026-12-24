@@ -124,6 +124,22 @@ def test_dry_run_text_says_nothing_moved(monkeypatch, interactive) -> None:
     assert "node-b" in result.stdout
 
 
+@pytest.mark.parametrize("answer", [DRY, RESULT])
+def test_notices_are_shown(monkeypatch, interactive, answer) -> None:
+    _install(monkeypatch, {**answer, "notices": ["stored keys (github/TOKEN) stay in /kept/w1"]})
+    result = _invoke("w1", "--to", "node-b", "--dry-run" if answer is DRY else "--yes")
+    assert result.exit_code == 0, result.output
+    assert "warning: stored keys (github/TOKEN) stay in /kept/w1" in result.stdout
+
+
+def test_question_says_that_keys_stay_before_anything_is_sent(monkeypatch, interactive) -> None:
+    daemon = _install(monkeypatch, RESULT)
+    interactive(True)
+    result = _invoke("w1", "--to", "node-b", input="n\n")
+    assert "do not travel" in " ".join(result.stderr.split())
+    assert daemon.calls == []
+
+
 def test_success_text_names_the_target_agent(monkeypatch, interactive) -> None:
     _install(monkeypatch, RESULT)
     result = _invoke("w1", "--to", "node-b", "--yes")
