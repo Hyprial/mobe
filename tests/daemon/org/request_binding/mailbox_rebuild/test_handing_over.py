@@ -174,3 +174,23 @@ def test_a_replaced_mailbox_the_issuer_closed_is_settled(home: Home) -> None:
     home.drive()
 
     _assert_released(home)
+
+
+def test_an_unreadable_credential_of_a_replaced_mailbox_does_not_stop_the_pass(
+    home: Home, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    request = home.ask(MAILBOX_ID)
+
+    def unreadable(_mailbox_id: str) -> bool:
+        raise OSError("temporarily unreadable")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(home.issuer, "holds_mailbox", unreadable)
+        home.poll()
+    assert home.answer(request) is None
+    _assert_kept(home)
+
+    home.drive()
+
+    assert home.answer(request) is not None
+    _assert_released(home)
