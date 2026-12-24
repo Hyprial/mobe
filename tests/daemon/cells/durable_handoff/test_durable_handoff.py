@@ -1,0 +1,261 @@
+"""The explicit handoff over a real application and a real inbox file.
+
+Only the cell snapshot is a stand-in: it is a fixed published value, because the
+cell actor is not what these tests are about.  Session checks, addresses and the
+inbox entry are the product's own.  A restart closes the inbox file and opens it
+again behind the same application object, so it proves what the file keeps, not a
+whole daemon start.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from dataclasses import replace
+from typing import Any
+
+import pytest
+
+from mobe.core.app.runtime.cell_results.handoff import (
+    HANDOFF_FIELD,
+    hand_off_cell_work,
+    handoff_message_id,
+)
+from mobe.core.domain.cells.actor.contracts import CellActorState
+from mobe.core.domain.cells.actor.snapshot import CellActorSnapshot
+from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.support.members import bring_member_online
+
+from .support import (
+    ASKER,
+    CELL,
+    CODER,
+    METHOD,
+    OWN_SESSION,
+    REVIEWER,
+    ROUTER,
+    SESSIONS,
+    World,
+    pending_ids,
+    row,
+    snapshot,
+)
+
+def _stored(world: World, message_id: str) -> Any:
+    found = world.inbox.harness_failure_original(message_id)
+    assert found is not None
+    return found
+
+
+def test_the_next_member_gets_its_own_durable_row(world: World) -> None:
+    answer = world.hand_off(ROUTER, "m-1")
+    next_id = handoff_message_id("m-1")
+    assert answer == {
+        "ok": True,
+        "messageId": "m-1",
+        "handoffId": next_id,
+        "to": CODER,
+        "hop": 1,
+        "duplicate": False,
+    }
+    assert pending_ids(world.inbox, ROUTER) == []
+    assert pending_ids(world.inbox, CODER) == [next_id]
+    source, handed = _stored(world, "m-1"), _stored(world, next_id)
+    assert handed.sender == source.sender == ASKER
+    assert handed.conversation_id == source.conversation_id
+    assert handed.intent == source.intent
+    body = json.loads(handed.payload)
+    assert body["message"] == "please build"
+    assert body["origin"] == {"via": "session"}
+    assert body[HANDOFF_FIELD] == {
+        "sourceMessageId": "m-1",
+        "rootMessageId": "m-1",
+        "hop": 1,
+        "label": "code",
+        "holder": ROUTER,
+    }
+
+
+def test_the_chain_continues_from_the_handed_row(world: World) -> None:
+    first = world.hand_off(ROUTER, "m-1")["handoffId"]
+    second = world.hand_off(CODER, first, "review", "please review")
+    assert (second["to"], second["hop"]) == (REVIEWER, 2)
+    record = json.loads(_stored(world, second["handoffId"]).payload)[HANDOFF_FIELD]
+    assert record["rootMessageId"] == "m-1"
+    assert record["sourceMessageId"] == first
+
+
+def test_sending_twice_delivers_once(world: World) -> None:
+    first = world.hand_off(ROUTER, "m-1")
+    again = world.hand_off(ROUTER, "m-1")
+    assert again == {**first, "duplicate": True}
+    assert pending_ids(world.inbox, CODER) == [first["handoffId"]]
+
+
+def test_a_repeat_after_the_next_member_finished_delivers_nothing(world: World) -> None:
+    first = world.hand_off(ROUTER, "m-1")
+    assert world.inbox.ack(CODER, first["handoffId"]).acknowledged
+    assert world.hand_off(ROUTER, "m-1") == {**first, "duplicate": True}
+    assert pending_ids(world.inbox, CODER) == []
+
+
+def test_a_repeat_ignores_a_changed_cell(world: World) -> None:
+    first = world.hand_off(ROUTER, "m-1")
+    world.cell = snapshot(entry="reviewer", connections=())
+    assert world.hand_off(ROUTER, "m-1") == {**first, "duplicate": True}
+
+
+@pytest.mark.parametrize("change", [{"label": "other"}, {"text": "something else"}])
+def test_a_repeat_with_other_content_is_refused(world: World, change: dict[str, str]) -> None:
+    first = world.hand_off(ROUTER, "m-1")
+    assert world.refused(ROUTER, "m-1", **change) == "already_handed_off"
+    assert pending_ids(world.inbox, CODER) == [first["handoffId"]]
+
+
+def test_a_repeat_after_a_restart_answers_from_the_file(world: World) -> None:
+    first = world.hand_off(ROUTER, "m-1")
+    world.restart()
+    assert pending_ids(world.inbox, ROUTER) == []
+    assert world.hand_off(ROUTER, "m-1") == {**first, "duplicate": True}
+    assert pending_ids(world.inbox, CODER) == [first["handoffId"]]
+
+
+@pytest.mark.parametrize("actor", [CODER, REVIEWER])
+def test_a_member_without_the_work_is_refused(world: World, actor: str) -> None:
+    assert world.refused(actor, "m-1") == "not_current_hop"
+    assert pending_ids(world.inbox, ROUTER) == ["m-1"]
+
+
+def test_a_later_member_cannot_hand_on_a_row_it_was_not_handed(world: World) -> None:
+    assert world.inbox.receive(row("m-direct", CODER)).accepted
+    assert world.refused(CODER, "m-direct", "review") == "not_current_hop"
+
+
+def test_an_acknowledged_row_can_no_longer_be_handed_on(world: World) -> None:
+    assert world.inbox.ack(ROUTER, "m-1").acknowledged
+    assert world.refused(ROUTER, "m-1") == "not_current_hop"
+
+
+def test_a_copied_handoff_field_does_not_make_a_holder(world: World) -> None:
+    real = _stored(world, world.hand_off(ROUTER, "m-1")["handoffId"])
+    forged = replace(
+        real, message_id="m-forged", recipient=REVIEWER, idempotency_key="forged"
+    )
+    assert world.inbox.receive(forged).accepted
+    foreign = replace(
+        real,
+        message_id=handoff_message_id("m-far"),
+        recipient=REVIEWER,
+        idempotency_key="cell-handoff:m-far",
+        origin_node="node-far",
+        payload=real.payload.replace(b'"sourceMessageId":"m-1"', b'"sourceMessageId":"m-far"'),
+    )
+    assert world.inbox.receive(foreign).accepted
+    for message_id in ("m-forged", foreign.message_id):
+        assert world.refused(REVIEWER, message_id, "redo") == "not_current_hop"
+    assert world.app._cell_delivery.interactive_admission(REVIEWER) is None
+
+
+def test_the_member_session_is_required(world: World) -> None:
+    params = world.params(ROUTER, "m-1", "code", "please build")
+    for changed in ({"sessionRef": "s-coder"}, None):
+        attempt = {**params, **changed} if changed else {
+            key: value for key, value in params.items() if key != "sessionRef"
+        }
+        with pytest.raises(DaemonRequestError) as raised:
+            hand_off_cell_work(world.app, attempt, method=METHOD)
+        assert raised.value.code == ipc_errors.STALE_SESSION
+    assert pending_ids(world.inbox, CODER) == []
+
+
+@pytest.mark.parametrize(
+    ("cell", "label", "reason"),
+    [
+        (snapshot(), "unknown", "no_next_member"),
+        (snapshot(state=CellActorState.EMPTY), "code", "cell_not_ready"),
+        (snapshot(state=CellActorState.RETIRED), "code", "cell_retired"),
+    ],
+)
+def test_a_cell_that_cannot_route_changes_nothing(
+    world: World, cell: CellActorSnapshot, label: str, reason: str
+) -> None:
+    world.cell = cell
+    assert world.refused(ROUTER, "m-1", label) == reason
+    assert pending_ids(world.inbox, ROUTER) == ["m-1"]
+    assert pending_ids(world.inbox, CODER) == []
+
+
+def test_an_unknown_label_follows_fail_open_like_the_headless_hop(world: World) -> None:
+    world.cell = snapshot(fail_open="reviewer")
+    assert world.hand_off(ROUTER, "m-1", "unknown")["to"] == REVIEWER
+
+
+def test_a_member_without_a_terminal_is_not_given_work(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        world.app, "_interactive_member_actors", lambda: frozenset({ROUTER})
+    )
+    assert world.refused(ROUTER, "m-1") == "next_member_unavailable"
+    assert pending_ids(world.inbox, ROUTER) == ["m-1"]
+    assert pending_ids(world.inbox, CODER) == []
+
+
+def test_workflow_work_is_not_handed_on(world: World) -> None:
+    assert world.inbox.receive(row("workflow-1", ROUTER)).accepted
+    assert world.refused(ROUTER, "workflow-1") == "workflow_work"
+
+
+def test_the_agents_own_member_uses_the_agent_address(world: World) -> None:
+    own = world.agent_address
+    world.cell = snapshot(
+        entry=own,
+        members=(own, "coder"),
+        connections=(replace(snapshot().connections[0], from_member=own),),
+    )
+    assert bring_member_online(world.app, "team", OWN_SESSION) == own
+    assert world.inbox.receive(row("m-own", own)).accepted
+    assert world.hand_off(own, "m-own")["to"] == CODER
+
+
+def test_the_read_gate_admits_only_the_member_holding_the_work(world: World) -> None:
+    """Drives the gate itself.
+
+    Member sessions do not reach it today: a valid member session is classified
+    as a worker, and the next test shows what keeps them apart instead.
+    """
+
+    own = world.agent_address
+    admit: Callable[[str], Any] = world.app._cell_delivery.interactive_admission
+
+    def gate(actor: str) -> bool:
+        return world.app._admit_interactive_acquisition(actor, is_interactive=True)
+
+    assert [gate(actor) for actor in (ROUTER, CODER, REVIEWER, own)] == [False] * 4
+    next_id = world.hand_off(ROUTER, "m-1")["handoffId"]
+    held = admit(CODER)
+    assert held is not None
+    assert (held.cell_id, held.member) == (CELL, "coder")
+    assert [gate(actor) for actor in (ROUTER, CODER, REVIEWER, own)] == [False, True, False, False]
+    world.hand_off(CODER, next_id, "review", "please review")
+    assert [gate(actor) for actor in (ROUTER, CODER, REVIEWER, own)] == [False, False, True, False]
+
+
+def test_a_handed_body_is_read_only_at_its_own_address(world: World) -> None:
+    read = {"messageId": world.hand_off(ROUTER, "m-1")["handoffId"]}
+    for actor in (ROUTER, REVIEWER):
+        with pytest.raises(DaemonRequestError) as raised:
+            world.app.read_message_body(
+                "message.read_body", {"from": actor, "sessionRef": SESSIONS[actor], **read}
+            )
+        assert raised.value.code == ipc_errors.MESSAGE_BODY_UNAVAILABLE
+    answer = world.app.read_message_body(
+        "message.read_body", {"from": CODER, "sessionRef": SESSIONS[CODER], **read}
+    )
+    assert "please build" in json.dumps(answer)
+
+
+def test_a_member_that_left_the_cell_loses_the_right_to_read(world: World) -> None:
+    world.hand_off(ROUTER, "m-1")
+    world.cell = snapshot(members=("router", "reviewer"))
+    assert world.app._cell_delivery.interactive_admission(CODER) is None

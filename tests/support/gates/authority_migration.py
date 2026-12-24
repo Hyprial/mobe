@@ -80,6 +80,7 @@ SANCTIONED_INBOX_OPERATIONS = frozenset({
     ('src/mobe/core/domain/messaging/inbox/actor/custody/lifecycle.py', 'DeliveryCustodyLifecycleMixin._handle', 'drain_system_notices'),
     ('src/mobe/core/domain/messaging/inbox/actor/custody/lifecycle.py', 'DeliveryCustodyLifecycleMixin._handle', 'fail'),
     ('src/mobe/core/domain/messaging/inbox/actor/custody/lifecycle.py', 'DeliveryCustodyLifecycleMixin._handle', 'fetch_pending'),
+    ('src/mobe/core/domain/messaging/inbox/actor/custody/lifecycle.py', 'DeliveryCustodyLifecycleMixin._handle', 'hand_on'),
     ('src/mobe/core/domain/messaging/inbox/actor/custody/lifecycle.py', 'DeliveryCustodyLifecycleMixin._handle', 'prune_outbox'),
     ('src/mobe/core/domain/messaging/inbox/actor/custody/lifecycle.py', 'DeliveryCustodyLifecycleMixin._handle', 'receive'),
     ('src/mobe/core/domain/messaging/inbox/actor/custody/lifecycle.py', 'DeliveryCustodyLifecycleMixin._handle', 'receive_progress_event'),

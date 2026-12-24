@@ -55,6 +55,7 @@ from mobe.core.domain.messaging.inbox.contracts.ports  import (
     FailureMutationCompleted,
     HarnessFailureSettled,
     FetchPendingCommand,
+    HandOnMessageCommand,
     GrantBodyReleaseCommand,
     InboxClosed,
     InboxPruneCompleted,
@@ -319,21 +320,19 @@ class DeliveryCustodyFacade:
         return self._coordinator.submit(command)
 
     def ack(self, recipient: str, message_id: str) -> AckResult:
-        event = self._call(
-            AcknowledgeMessageCommand(
-                self._correlation("ack"), recipient, message_id
-            ),
-            AcknowledgeCompleted,
-        )
+        event = self._call(AcknowledgeMessageCommand(self._correlation("ack"), recipient, message_id), AcknowledgeCompleted)
         assert isinstance(event, AcknowledgeCompleted)
         return event.result
 
+    def hand_on(self, source: InboxMessage, successor: InboxMessage) -> ReceiveResult:
+        """Settle ``source`` and store ``successor`` in one transaction, or neither."""
+
+        event = self._call(HandOnMessageCommand(self._correlation("hand-on"), source, successor), ReceiveCompleted)
+        assert isinstance(event, ReceiveCompleted)
+        return event.result
+
     def refresh_hold(self, message_id: str, *, now_ms: int | None = None) -> bool:
-        return self._bool(
-            RefreshHoldCommand(
-                self._correlation("refresh-hold"), message_id, now_ms
-            )
-        )
+        return self._bool(RefreshHoldCommand(self._correlation("refresh-hold"), message_id, now_ms))
 
     def fail(self, recipient: str, message_id: str, detail: str) -> FailureResult:
         event = self._call(

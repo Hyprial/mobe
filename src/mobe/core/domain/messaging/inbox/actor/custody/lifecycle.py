@@ -49,6 +49,7 @@ from mobe.core.domain.messaging.inbox.contracts.ports  import (
     OutboxPruneCompleted,
     PruneOutboxCommand,
     PruneInboxCommand,
+    HandOnMessageCommand,
     ReceiveCompleted,
     ReceiveMessageCommand,
     ReceiveProgressCommand,
@@ -252,6 +253,21 @@ class DeliveryCustodyLifecycleMixin:
                     correlation_id=command.correlation_id,
                     generation=self._generation,
                     version=version,
+                    result=result,
+                )
+            )
+            return
+        if isinstance(command, HandOnMessageCommand):
+            result = self._service.hand_on(command.source, command.successor)
+            if result.accepted:
+                self._origin_claims.forget_origin(command.source.message_id)
+                self._origin_claims.forget_origin(command.successor.message_id)
+                self._committed_version()
+            self._publish(
+                ReceiveCompleted(
+                    correlation_id=command.correlation_id,
+                    generation=self._generation,
+                    version=self._version,
                     result=result,
                 )
             )

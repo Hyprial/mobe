@@ -17,12 +17,19 @@ Decision notes (cell model I5-2 parts B/C):
   behind short locks; neither waits on a cell handler, the inbox or a
   harness.  When the cell world is not composed yet the port answers None
   on every call and the bridge leaves its rows pending.
+- ``explicit_handoff`` is the same routing rule for a member that names its
+  label itself.  It answers the next member only and builds no envelope.  The
+  first hop belongs to the published entry; a later hop to a current member.
+  An address can stand for more than one name, so the caller offers every name
+  and exactly one must be a member.  Only a harness member can be the next one.
+- ``handed_work`` is optional and answers nobody by default.  An actor that is
+  not the entry is admitted to read only while it holds a row handed to it.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from mobe.core.runtime.ports import HarnessDelivery
 from mobe.kernel import member_actor_parts, parse_agent_uri
@@ -125,6 +132,28 @@ def build_next_hop_envelope(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class MemberHandoffRoute:
+    """The next member of an explicit handoff, or why there is none."""
+
+    action: str
+    member: str | None = None
+    hop_index: int = 0
+
+
+NOT_HOLDER = "not_holder"
+HARNESS_ROLE = "harness"
+
+
+def _nobody_holds_handed_work(_actor: str) -> tuple[str, tuple[str, ...]] | None:
+    return None
+
+
+def _one_member(snapshot: CellActorSnapshot, names: tuple[str, ...]) -> str | None:
+    found = {item.name for item in snapshot.members if item.name in names}
+    return found.pop() if len(found) == 1 else None
+
+
 class HeadlessCellDelivery:
     """The bridge-side port over the app's published cell snapshots."""
 
@@ -132,7 +161,11 @@ class HeadlessCellDelivery:
         self,
         cell_of_worker: Callable[[str], str | None],
         snapshot_of_cell: Callable[[str], CellActorSnapshot | None],
+        handed_work: Callable[
+            [str], tuple[str, tuple[str, ...]] | None
+        ] = _nobody_holds_handed_work,
     ) -> None:
+        self._handed_work = handed_work
         self._cell_of_worker = cell_of_worker
         self._snapshot_of_cell = snapshot_of_cell
 
@@ -163,8 +196,70 @@ class HeadlessCellDelivery:
         return build_steer_envelope(stamp, delivery_id)
 
     def interactive_admission(self, actor: str) -> InteractiveAdmission | None:
-        """Admit one interactive actor when its cell publishes it as entry."""
+        """Admit the published entry, or a member that holds handed work."""
 
+        return self._entry_admission(actor) or self._handed_admission(actor)
+
+    def _handed_admission(self, actor: str) -> InteractiveAdmission | None:
+        try:
+            held = self._handed_work(actor)
+            if held is None:
+                return None
+            worker, names = held
+            cell_id = self._cell_of_worker(worker)
+            snapshot = self._snapshot_of_cell(cell_id) if cell_id is not None else None
+        except Exception:  # noqa: BLE001 - a failed read admits nobody
+            return None
+        if snapshot is None or not headless_admission(snapshot).admitted:
+            return None
+        member = _one_member(snapshot, names)
+        if member is None:
+            return None
+        return InteractiveAdmission(
+            cell_id=snapshot.cell_id,
+            member=member,
+            epoch=snapshot.epoch,
+            revision=snapshot.effective_revision,
+        )
+
+    def explicit_handoff(
+        self, worker: str, *, members: tuple[str, ...], label: str, hop_index: int
+    ) -> MemberHandoffRoute:
+        """Route work that one of ``members`` of ``worker``'s cell hands on."""
+
+        cell_id = self._cell_of_worker(worker)
+        snapshot: CellActorSnapshot | None = None
+        if cell_id is not None:
+            try:
+                snapshot = self._snapshot_of_cell(cell_id)
+            except Exception:  # noqa: BLE001 - a failed snapshot read routes nothing
+                snapshot = None
+        member = _one_member(snapshot, members) if snapshot is not None else None
+        decision = resolve_terminal_routing(
+            snapshot,
+            from_member=member or members[0],
+            outcome="next",
+            label=label,
+            hop_index=hop_index,
+        )
+        if decision.action in {CellTerminalAction.PENDING, CellTerminalAction.RETIRED}:
+            return MemberHandoffRoute(decision.action.value)
+        assert snapshot is not None and cell_id is not None
+        entry = admitted_entry_member(cell_id, snapshot)
+        if entry is None:
+            return MemberHandoffRoute(CellTerminalAction.PENDING.value)
+        if member is None or (hop_index == 0 and member != entry):
+            return MemberHandoffRoute(NOT_HOLDER)
+        if all(
+            item.name != decision.member or item.role != HARNESS_ROLE
+            for item in snapshot.members
+        ):
+            return MemberHandoffRoute(CellTerminalAction.DONE.value)
+        return MemberHandoffRoute(
+            decision.action.value, decision.member, decision.hop_index
+        )
+
+    def _entry_admission(self, actor: str) -> InteractiveAdmission | None:
         cell_id = self._cell_of_worker(actor)
         if cell_id is None:
             return None
@@ -252,6 +347,8 @@ class HeadlessCellDelivery:
 
 __all__ = [
     "HeadlessCellDelivery",
+    "MemberHandoffRoute",
+    "NOT_HOLDER",
     "build_headless_envelope",
     "build_next_hop_envelope",
     "build_steer_envelope",
