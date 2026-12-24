@@ -55,6 +55,7 @@ from mobe.identity import (
     LogoutError,
     LogoutPartialRemoval,
     OnboardingSubject,
+    login_expired,
     read_device_record,
     read_identity_snapshot,
     read_onboarding_identity,
@@ -531,10 +532,8 @@ class ServingOnboardingGateway:
         with _translated(unavailable_code=ipc_errors.DAEMON_ERROR):
             receipts = self._operations.status(effective)
         projected = status_snapshot(
-            effective,
-            (),
-            account=account,
-            first_run=self._first_run_for(trusted),
+            effective, (), account=account,
+            first_run=self._first_run_for(trusted), login_expired=login_expired(self._home),
         )
         from mobe.core.app.onboarding.lifecycle.user_cell import login_cell_status
 

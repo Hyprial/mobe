@@ -17,8 +17,13 @@ def status_snapshot(
     account: AccountStatus | None = None,
     first_run: FirstRunSnapshot | None = None,
     username: str | None = None,
+    login_expired: bool = False,
 ) -> dict:
-    """Project visible receipts into the onboarding.status public shape."""
+    """Project visible receipts into the onboarding.status public shape.
+
+    ``loginExpired`` is present only for an account whose login this daemon
+    knows to have ended; without the field nothing is known (#2671).
+    """
 
     visible = tuple(records)
     authenticated = context.owner is not None
@@ -58,6 +63,8 @@ def status_snapshot(
     }
     if first_run is not None:
         result["firstRun"] = first_run.as_status()
+    if login_expired and authenticated:
+        result["loginExpired"] = True
     if account is None:
         return result
     projected = dict(result)
