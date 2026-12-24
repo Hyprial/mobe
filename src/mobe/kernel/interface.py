@@ -266,7 +266,7 @@ from mobe.kernel.impl.manysys.interface import (
     append_private_file,
     apply_private_umask,
     bind_current_process_to_parent,
-    connect_foreign_local_ipc, connect_local_ipc,
+    ForeignLocalIpcOwnerError, connect_foreign_local_ipc, connect_local_ipc,
     create_relative_file_symlink,
     create_owned_process_group,
     current_uid,
@@ -335,7 +335,7 @@ from mobe.kernel.impl.manysys.interface import (
     windows_process_identity,
     write_private_file_atomic,
 )
-from mobe.kernel.impl.manysys.process.ports import find_npm_package_root
+from mobe.kernel.impl.manysys.process.ports import find_npm_package_root, hc_holder_pipe_present
 from mobe.kernel.impl.primitives import (
     uri,
 )
@@ -492,7 +492,7 @@ __all__ = [
     "CommandSink",
     "configured_mobe_home",
     "configured_harness_state_dir",
-    "connect_foreign_local_ipc", "connect_local_ipc",
+    "ForeignLocalIpcOwnerError", "connect_foreign_local_ipc", "connect_local_ipc",
     "create_relative_file_symlink",
     "LocalIpcListener",
     "LocalIpcPeer",
@@ -609,7 +609,7 @@ __all__ = [
     "HarnessLaunchSpec",
     "MemberLaunchKey",
     "hc_bin_root",
-    "hc_core_root",
+    "hc_holder_pipe_present", "hc_core_root",
     "hc_core_socket_path",
     "hc_session_name",
     "hc_state_root",

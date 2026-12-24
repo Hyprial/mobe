@@ -15,7 +15,10 @@ from typing import Any
 
 from mobe.kernel.impl.manysys.ipc.foreign import validate_timeout
 from mobe.kernel.impl.manysys.ipc.posix import read_peer_uid
-from mobe.kernel.impl.manysys.ipc.streams import LocalIpcStream
+from mobe.kernel.impl.manysys.ipc.streams import (
+    ForeignLocalIpcOwnerError,
+    LocalIpcStream,
+)
 
 __all__ = ["connect_posix_foreign_socket"]
 
@@ -44,7 +47,7 @@ def _verify_posix_server_uid(connection: socket.socket) -> None:
             errno.EACCES, "Unix socket peer owner is unavailable"
         )
     if peer_uid != os.geteuid():
-        raise PermissionError(
+        raise ForeignLocalIpcOwnerError(
             errno.EACCES, "Unix socket server belongs to another user"
         )
 

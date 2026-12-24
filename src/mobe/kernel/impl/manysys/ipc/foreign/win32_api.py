@@ -6,13 +6,20 @@
 #   verification closes the handle.
 # - Resolves server ownership via kernel32.GetNamedPipeServerProcessId +
 #   win32api.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) + TokenUser, and
-#   reads pipe DACL entries via win32security.GetSecurityInfo on the open
-#   handle (supporting both pywin32 312 nested ACE tuples and flat 4-tuples).
+#   reads the pipe's owner and DACL entries in one win32security.GetSecurityInfo
+#   call on the open handle (supporting both pywin32 312 nested ACE tuples and
+#   flat 4-tuples).
+# - Microsoft documents GetNamedPipeServerProcessId for handles made by
+#   CreateNamedPipe; here it gets a CreateFile handle, which only a run on
+#   Windows can prove. If it fails, every connection is refused.
+# - Every pywintypes.error crosses the seam as Win32CallError: it is not an
+#   OSError, so callers above the seam would not catch it.
 """Lazy Win32 bindings implementing ``Win32ForeignPipeApi``."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 import ctypes
 from ctypes import wintypes
 import errno
@@ -20,6 +27,7 @@ import time
 from typing import Any
 
 from mobe.kernel.impl.manysys.ipc.foreign.windows import (
+    PipeClientIdentity,
     Win32CallError,
     Win32ForeignPipeApi,
 )
@@ -76,8 +84,15 @@ class _RealWin32ForeignPipeApi:
         self._win32security = win32security
         self._kernel32 = kernel32
 
-    def open_pipe(self, name: str) -> Any:
+    @contextmanager
+    def _translated(self) -> Iterator[None]:
         try:
+            yield
+        except self._pywintypes.error as error:
+            raise Win32CallError(int(error.winerror), str(error)) from error
+
+    def open_pipe(self, name: str) -> Any:
+        with self._translated():
             return self._win32file.CreateFile(
                 name,
                 self._win32con.GENERIC_READ | self._win32con.GENERIC_WRITE,
@@ -87,31 +102,40 @@ class _RealWin32ForeignPipeApi:
                 self._win32file.FILE_FLAG_OVERLAPPED | _SECURITY_SQOS_ANONYMOUS,
                 None,
             )
-        except self._pywintypes.error as error:
-            raise Win32CallError(int(error.winerror), str(error)) from error
 
     def close_handle(self, handle: Any) -> None:
         handle.Close()
 
-    def _token_user_sid(self, process_handle: Any) -> str:
-        try:
+    @contextmanager
+    def _process_token(self, process_handle: Any) -> Iterator[Any]:
+        with self._translated():
             token = self._win32security.OpenProcessToken(
                 process_handle, self._win32con.TOKEN_QUERY
             )
-        except self._pywintypes.error as error:
-            raise Win32CallError(int(error.winerror), str(error)) from error
-        try:
-            sid, _ = self._win32security.GetTokenInformation(
-                token, self._win32security.TokenUser
-            )
-            return str(self._win32security.ConvertSidToStringSid(sid))
-        except self._pywintypes.error as error:
-            raise Win32CallError(int(error.winerror), str(error)) from error
-        finally:
-            token.Close()
+            try:
+                yield token
+            finally:
+                token.Close()
 
-    def current_user_sid(self) -> str:
-        return self._token_user_sid(self._win32api.GetCurrentProcess())
+    def _sid_text(self, sid: Any) -> str:
+        return str(self._win32security.ConvertSidToStringSid(sid))
+
+    def _token_user_sid(self, token: Any) -> str:
+        security = self._win32security
+        return self._sid_text(security.GetTokenInformation(token, security.TokenUser)[0])
+
+    def client_identity(self) -> PipeClientIdentity:
+        security = self._win32security
+        with self._process_token(self._win32api.GetCurrentProcess()) as token:
+            return PipeClientIdentity(
+                user_sid=self._token_user_sid(token),
+                owner_sid=self._sid_text(
+                    security.GetTokenInformation(token, security.TokenOwner)
+                ),
+                elevated=bool(
+                    security.GetTokenInformation(token, security.TokenElevation)
+                ),
+            )
 
     def pipe_server_user_sid(self, handle: Any) -> str:
         server_pid = wintypes.ULONG(0)
@@ -123,57 +147,56 @@ class _RealWin32ForeignPipeApi:
         pid = int(server_pid.value)
         if pid <= 0:
             raise Win32CallError(errno.ESRCH, "invalid named pipe server PID")
-        try:
+        with self._translated():
             process_handle = self._win32api.OpenProcess(
                 _PROCESS_QUERY_LIMITED_INFORMATION, False, pid
             )
-        except self._pywintypes.error as error:
-            raise Win32CallError(int(error.winerror), str(error)) from error
         if process_handle is None:
             raise Win32CallError(errno.EACCES, "OpenProcess returned no handle")
         try:
-            return self._token_user_sid(process_handle)
+            with self._process_token(process_handle) as token:
+                return self._token_user_sid(token)
         finally:
             process_handle.Close()
 
-    def pipe_dacl_aces(
+    def pipe_security(
         self, handle: Any
-    ) -> tuple[tuple[int, int, int, str], ...] | None:
-        try:
-            descriptor = self._win32security.GetSecurityInfo(
+    ) -> tuple[str | None, tuple[tuple[int, int, int, str], ...] | None]:
+        security = self._win32security
+        with self._translated():
+            descriptor = security.GetSecurityInfo(
                 handle,
-                self._win32security.SE_KERNEL_OBJECT,
-                self._win32security.DACL_SECURITY_INFORMATION,
+                security.SE_KERNEL_OBJECT,
+                security.OWNER_SECURITY_INFORMATION
+                | security.DACL_SECURITY_INFORMATION,
             )
+            owner = descriptor.GetSecurityDescriptorOwner()
+            owner_sid = None if owner is None else self._sid_text(owner)
             dacl = descriptor.GetSecurityDescriptorDacl()
             if dacl is None:
-                return None
+                return owner_sid, None
             entries: list[tuple[int, int, int, str]] = []
             for index in range(dacl.GetAceCount()):
                 ace_type, ace_flags, access_mask, sid = _ace_fields(
                     dacl.GetAce(index)
                 )
-                trustee = str(self._win32security.ConvertSidToStringSid(sid))
-                entries.append((ace_type, ace_flags, access_mask, trustee))
-            return tuple(entries)
-        except self._pywintypes.error as error:
-            raise Win32CallError(int(error.winerror), str(error)) from error
+                entries.append((ace_type, ace_flags, access_mask, self._sid_text(sid)))
+            return owner_sid, tuple(entries)
 
     def create_overlapped(self) -> Any:
-        operation = self._pywintypes.OVERLAPPED()
-        operation.hEvent = self._win32event.CreateEvent(None, True, False, None)
-        return operation
+        with self._translated():
+            operation = self._pywintypes.OVERLAPPED()
+            operation.hEvent = self._win32event.CreateEvent(None, True, False, None)
+            return operation
 
     def close_overlapped(self, operation: Any) -> None:
         if getattr(operation, "hEvent", None) is not None:
             operation.hEvent.Close()
 
     def start_read(self, handle: Any, size: int, operation: Any) -> Any:
-        try:
+        with self._translated():
             _, buffer = self._win32file.ReadFile(handle, size, operation)
             return buffer
-        except self._pywintypes.error as error:
-            raise Win32CallError(int(error.winerror), str(error)) from error
 
     def start_write(self, handle: Any, data: bytes, operation: Any) -> None:
         try:
@@ -188,9 +211,10 @@ class _RealWin32ForeignPipeApi:
             if timeout is None
             else max(0, int(timeout * 1000))
         )
-        state = self._win32event.WaitForSingleObject(
-            operation.hEvent, milliseconds
-        )
+        with self._translated():
+            state = self._win32event.WaitForSingleObject(
+                operation.hEvent, milliseconds
+            )
         if state == self._win32event.WAIT_OBJECT_0:
             return True
         if state == self._win32event.WAIT_TIMEOUT:

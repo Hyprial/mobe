@@ -4,27 +4,42 @@
 #   and concurrent close/read settlement can be unit-tested on POSIX hosts.
 # - Only local `\\.\pipe\<leaf>` endpoints (length <= 256, single segment, no
 #   remote SMB host) are accepted.
-# - Ownership verification is fail-closed on the open pipe handle:
-#   (1) GetNamedPipeServerProcessId -> OpenProcess -> OpenProcessToken(TokenUser)
-#       must equal the current process TokenUser SID, defeating cross-user pipe
-#       squatters even if a squatter forged a DACL naming only the victim; and
-#   (2) GetSecurityInfo(..., SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION) must
-#       contain a non-empty DACL of ACCESS_ALLOWED_ACE entries restricted to the
-#       current user SID and optional LOCAL_SYSTEM (S-1-5-18, matching hc 0.1.22
-#       SDDL `D:P(A;;GA;;;SY)(A;;GA;;;{sid})S:(ML;;NRNW;;;{level})`), with
+# - Ownership verification is fail-closed, all on the open pipe handle:
+#   (1) the pipe object's owner must be the current TokenUser or this process's
+#       own TokenOwner; Administrators counts only when this process is
+#       elevated. Windows lets no ordinary process name another account as
+#       owner, so this still holds when the server's process number was reused;
+#   (2) GetNamedPipeServerProcessId -> OpenProcess -> OpenProcessToken(TokenUser)
+#       must equal the current TokenUser SID; and
+#   (3) the DACL must be a non-empty list of ACCESS_ALLOWED_ACE entries for only
+#       the current user SID and optional LOCAL_SYSTEM (S-1-5-18, matching hc
+#       0.1.22 SDDL `D:P(A;;GA;;;SY)(A;;GA;;;{sid})S:(ML;;NRNW;;;{level})`), with
 #       active read+write rights granted to the current user.
-# - ForeignPipeStream coordinates concurrent recv/sendall and close() via a
-#   Condition (_active_io and _cancelling refcounts plus post-start _closing
-#   cancellation) so close() from another thread wakes blocked overlapped reads
-#   and waits for settlement before closing the Win32 handle without raising
-#   BlockingIOError.
+# - Only a server proven to belong to another account raises
+#   ForeignLocalIpcOwnerError. A failed check, or Administrators as owner seen
+#   from an unelevated process (possibly the user's own elevated hc), stays a
+#   plain PermissionError.
+# - Accepted limit: the pipe name is derived from the home path, so another
+#   account can take it first and block terminals. Nothing is sent to it.
+# - ForeignPipeStream runs one read or write at a time. CancelIoEx can only be
+#   aimed at the whole handle here (pywin32 hides the OVERLAPPED address), so a
+#   second operation waits its turn within its own time limit; a time-out can
+#   then cancel nothing but its own operation.
+# - close() and shutdown() set a flag before cancelling, and every operation
+#   checks it after starting, so a request that starts late is cancelled too.
+# - No wait is unbounded because a cancel failed: after _SETTLE_SECONDS the
+#   operation, its event and its buffer are kept alive in _ABANDONED, since the
+#   system may still write to them; the stream takes no further operation, and
+#   close() leaves the handle to the last operation that returns.
 """Windows foreign named-pipe connector and overlapped stream behind a seam."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 import errno
+import logging
 import os
 from pathlib import Path
 import threading
@@ -32,10 +47,14 @@ import time
 from typing import Any, Protocol
 
 from mobe.kernel.impl.manysys.ipc.foreign import validate_timeout
-from mobe.kernel.impl.manysys.ipc.streams import LocalIpcStream
+from mobe.kernel.impl.manysys.ipc.streams import (
+    ForeignLocalIpcOwnerError,
+    LocalIpcStream,
+)
 
 __all__ = [
     "ForeignPipeStream",
+    "PipeClientIdentity",
     "Win32CallError",
     "Win32ForeignPipeApi",
     "connect_windows_foreign_pipe",
@@ -46,6 +65,7 @@ __all__ = [
 _PIPE_PREFIX = "\\\\.\\pipe\\"
 _MAX_WINDOWS_PIPE_PATH = 256
 _LOCAL_SYSTEM_SID = "S-1-5-18"
+_ADMINISTRATORS_SID = "S-1-5-32-544"
 _ACCESS_ALLOWED_ACE_TYPE = 0
 _INHERIT_ONLY_ACE = 0x8
 _PIPE_READ_MASK = 0x1 | 0x80000000 | 0x10000000
@@ -56,6 +76,10 @@ _ERROR_PIPE_BUSY = 231
 _ERROR_OPERATION_ABORTED = 995
 _BROKEN_PIPE_WINERRORS = frozenset({109, 232, 233})
 _PIPE_BUSY_RETRY_SECONDS = 0.01
+_SETTLE_SECONDS = 5.0
+
+_LOG = logging.getLogger(__name__)
+_ABANDONED: list[tuple[Any, Any]] = []
 
 
 class Win32CallError(Exception):
@@ -67,6 +91,19 @@ class Win32CallError(Exception):
         super().__init__(self.message)
 
 
+class _PipeStopped(OSError):
+    """An operation that ended because this stream was closed or shut down."""
+
+
+@dataclass(frozen=True, slots=True)
+class PipeClientIdentity:
+    """The accounts this process may see as owner of its own user's pipes."""
+
+    user_sid: str
+    owner_sid: str
+    elevated: bool
+
+
 class Win32ForeignPipeApi(Protocol):
     """Minimal OS seam for opening, verifying, and streaming a Windows named pipe."""
 
@@ -74,13 +111,13 @@ class Win32ForeignPipeApi(Protocol):
 
     def close_handle(self, handle: Any) -> None: ...
 
-    def current_user_sid(self) -> str: ...
+    def client_identity(self) -> PipeClientIdentity: ...
 
     def pipe_server_user_sid(self, handle: Any) -> str: ...
 
-    def pipe_dacl_aces(
+    def pipe_security(
         self, handle: Any
-    ) -> tuple[tuple[int, int, int, str], ...] | None: ...
+    ) -> tuple[str | None, tuple[tuple[int, int, int, str], ...] | None]: ...
 
     def create_overlapped(self) -> Any: ...
 
@@ -118,29 +155,44 @@ def validate_windows_pipe_endpoint(endpoint: Path | str) -> str:
     return _PIPE_PREFIX + leaf
 
 
+def _verify_object_owner(owner_sid: str | None, identity: PipeClientIdentity) -> None:
+    if owner_sid == _ADMINISTRATORS_SID:
+        if not identity.elevated:
+            raise PermissionError(
+                errno.EACCES, "named pipe is owned by Administrators"
+            )
+        return
+    if owner_sid is None:
+        raise PermissionError(errno.EACCES, "named pipe has no owner")
+    if owner_sid not in {identity.user_sid, identity.owner_sid}:
+        raise ForeignLocalIpcOwnerError(
+            errno.EACCES, "named pipe object belongs to another user"
+        )
+
+
 def verify_pipe_server_owner(handle: Any, api: Win32ForeignPipeApi) -> None:
-    """Verify on ``handle`` that the pipe server process and DACL belong to the current user."""
+    """Verify on ``handle`` that the pipe, its server and its DACL belong to the current user."""
     try:
-        current_sid = api.current_user_sid()
+        identity = api.client_identity()
+        owner_sid, aces = api.pipe_security(handle)
+    except (Win32CallError, OSError) as error:
+        raise PermissionError(
+            errno.EACCES, "cannot inspect named pipe owner and DACL"
+        ) from error
+    current_sid = identity.user_sid
+    if not isinstance(current_sid, str) or not current_sid.startswith("S-1-"):
+        raise PermissionError(errno.EACCES, "cannot read the current user SID")
+    _verify_object_owner(owner_sid, identity)
+    try:
         server_sid = api.pipe_server_user_sid(handle)
     except (Win32CallError, OSError) as error:
         raise PermissionError(
             errno.EACCES, "cannot verify named pipe server owner"
         ) from error
-    if (
-        not isinstance(current_sid, str)
-        or not current_sid.startswith("S-1-")
-        or server_sid != current_sid
-    ):
-        raise PermissionError(
+    if server_sid != current_sid:
+        raise ForeignLocalIpcOwnerError(
             errno.EACCES, "named pipe server belongs to another user"
         )
-    try:
-        aces = api.pipe_dacl_aces(handle)
-    except (Win32CallError, OSError) as error:
-        raise PermissionError(
-            errno.EACCES, "cannot inspect named pipe DACL"
-        ) from error
     if not aces:
         raise PermissionError(
             errno.EACCES, "named pipe has an unsafe empty or null DACL"
@@ -180,210 +232,219 @@ class ForeignPipeStream:
         self._clock = time if clock is None else clock
         self._timeout: float | None = None
         self._cond = threading.Condition()
-        self._active_io = 0
-        self._cancelling = 0
+        self._users = 0
+        self._io_busy = False
         self._closing = False
-        self._closed = False
+        self._close_deferred = False
+        self._shutdown = False
 
     def settimeout(self, timeout: float | None) -> None:
         self._timeout = None if timeout is None else validate_timeout(timeout)
 
+    def _deadline(self) -> float | None:
+        timeout = self._timeout
+        return None if timeout is None else self._clock.monotonic() + timeout
+
+    def _remaining(self, deadline: float | None) -> float | None:
+        return None if deadline is None else max(0.0, deadline - self._clock.monotonic())
+
+    def _stopped(self) -> bool:
+        return self._closing or self._shutdown
+
     @contextmanager
     def _pin_handle(self) -> Iterator[Any]:
         with self._cond:
-            if self._closing or self._closed or self._handle is None:
+            if self._closing or self._handle is None:
                 raise OSError(errno.EBADF, "named pipe is closed")
             handle = self._handle
-            self._active_io += 1
+            self._users += 1
         try:
             yield handle
         finally:
+            self._unpin()
+
+    def _unpin(self) -> None:
+        with self._cond:
+            self._users -= 1
+            self._cond.notify_all()
+            handle = None
+            if self._close_deferred and self._users == 0:
+                handle, self._handle = self._handle, None
+        if handle is not None:
+            self._api.close_handle(handle)
+
+    @contextmanager
+    def _own_io(self, verb: str, deadline: float | None) -> Iterator[Any]:
+        with self._pin_handle() as handle:
             with self._cond:
-                self._active_io -= 1
-                if self._active_io == 0:
+                if not self._cond.wait_for(
+                    lambda: self._stopped() or not self._io_busy,
+                    self._remaining(deadline),
+                ):
+                    raise TimeoutError(f"named pipe {verb} timed out")
+                if self._stopped():
+                    raise _PipeStopped(errno.EBADF, "named pipe is closed")
+                self._io_busy = True
+            try:
+                yield handle
+            finally:
+                with self._cond:
+                    self._io_busy = False
                     self._cond.notify_all()
 
-    def _safe_cancel(self, handle: Any) -> None:
+    def _cancel(self, handle: Any) -> None:
         try:
             self._api.cancel_io(handle)
-        except (Win32CallError, OSError):
-            pass
+        except (Win32CallError, OSError) as error:
+            _LOG.warning("cannot cancel named pipe I/O: %s", error)
+
+    def _settle(self, handle: Any, operation: Any) -> bool:
+        self._cancel(handle)
+        try:
+            return self._api.wait_overlapped(operation, _SETTLE_SECONDS)
+        except (Win32CallError, OSError) as error:
+            _LOG.warning("cannot wait for cancelled named pipe I/O: %s", error)
+            return False
+
+    def _transfer(
+        self,
+        handle: Any,
+        verb: str,
+        start: Callable[[Any], Any],
+        deadline: float | None,
+    ) -> tuple[int, Any]:
+        """Run one overlapped operation to its end and return its count and buffer."""
+        operation = self._api.create_overlapped()
+        buffer = None
+        pending = False
+        timed_out = False
+        unsettled = False
+        try:
+            buffer = start(operation)
+            pending = True
+            if self._stopped():
+                self._cancel(handle)
+            if not self._api.wait_overlapped(operation, self._remaining(deadline)):
+                timed_out = True
+                unsettled = not self._settle(handle, operation)
+                if unsettled:
+                    raise OSError(
+                        errno.EIO, f"named pipe {verb} did not end after cancellation"
+                    )
+            pending = False
+            try:
+                return self._api.finish_overlapped(handle, operation), buffer
+            except Win32CallError as error:
+                if error.winerror != _ERROR_OPERATION_ABORTED:
+                    raise
+                if self._stopped():
+                    raise _PipeStopped(errno.EBADF, "named pipe is closed") from error
+                if timed_out:
+                    raise TimeoutError(f"named pipe {verb} timed out") from error
+                raise
+        finally:
+            if pending and (unsettled or not self._settle(handle, operation)):
+                self._shutdown = True
+                _ABANDONED.append((operation, buffer))
+            else:
+                self._api.close_overlapped(operation)
 
     def peer_disconnected(self) -> bool:
         try:
             with self._pin_handle() as handle:
-                return not self._api.peek_connected(handle)
+                return self._shutdown or not self._api.peek_connected(handle)
         except OSError:
             return True
 
     def recv(self, size: int) -> bytes:
         if size <= 0:
             return b""
-        with self._pin_handle() as handle:
-            operation = self._api.create_overlapped()
-            settled = False
-            try:
-                try:
-                    buffer = self._api.start_read(handle, size, operation)
-                except Win32CallError as error:
-                    settled = True
-                    if error.winerror in _BROKEN_PIPE_WINERRORS:
-                        return b""
-                    raise OSError(
-                        error.winerror, f"named pipe read failed: {error.message}"
-                    ) from error
-                with self._cond:
-                    closing = self._closing
-                if closing:
-                    self._safe_cancel(handle)
-                signaled = self._api.wait_overlapped(operation, self._timeout)
-                timed_out = not signaled
-                if timed_out:
-                    self._safe_cancel(handle)
-                try:
-                    count = self._api.finish_overlapped(handle, operation)
-                    settled = True
-                except Win32CallError as error:
-                    settled = True
-                    if error.winerror in _BROKEN_PIPE_WINERRORS:
-                        return b""
-                    if error.winerror == _ERROR_OPERATION_ABORTED:
-                        with self._cond:
-                            was_closing = self._closing
-                        if timed_out and not was_closing:
-                            raise TimeoutError("named pipe read timed out") from error
-                        return b""
-                    raise OSError(
-                        error.winerror, f"named pipe read failed: {error.message}"
-                    ) from error
-                return bytes(memoryview(buffer)[:count])
-            finally:
-                if not settled:
-                    self._safe_cancel(handle)
-                    try:
-                        self._api.finish_overlapped(handle, operation)
-                    except (Win32CallError, OSError):
-                        pass
-                self._api.close_overlapped(operation)
-
-    def _write_once(
-        self, handle: Any, payload: bytes, timeout: float | None
-    ) -> int:
-        operation = self._api.create_overlapped()
-        settled = False
+        deadline = self._deadline()
         try:
-            try:
-                self._api.start_write(handle, payload, operation)
-            except Win32CallError as error:
-                settled = True
-                raise OSError(
-                    error.winerror, f"named pipe write failed: {error.message}"
-                ) from error
-            with self._cond:
-                closing = self._closing
-            if closing:
-                self._safe_cancel(handle)
-            signaled = self._api.wait_overlapped(operation, timeout)
-            timed_out = not signaled
-            if timed_out:
-                self._safe_cancel(handle)
-            try:
-                count = self._api.finish_overlapped(handle, operation)
-                settled = True
-            except Win32CallError as error:
-                settled = True
-                if error.winerror == _ERROR_OPERATION_ABORTED:
-                    with self._cond:
-                        was_closing = self._closing
-                    if timed_out and not was_closing:
-                        raise TimeoutError("named pipe write timed out") from error
-                    raise OSError(errno.EBADF, "named pipe is closed") from error
-                raise OSError(
-                    error.winerror, f"named pipe write failed: {error.message}"
-                ) from error
-            if count <= 0:
-                raise BrokenPipeError("named pipe wrote zero bytes")
-            if count > len(payload):
-                raise OSError("named pipe returned an invalid write count")
-            return count
-        finally:
-            if not settled:
-                self._safe_cancel(handle)
-                try:
-                    self._api.finish_overlapped(handle, operation)
-                except (Win32CallError, OSError):
-                    pass
-            self._api.close_overlapped(operation)
+            with self._own_io("read", deadline) as handle:
+                count, buffer = self._transfer(
+                    handle,
+                    "read",
+                    lambda operation: self._api.start_read(handle, size, operation),
+                    deadline,
+                )
+                return bytes(memoryview(buffer)[:count])
+        except _PipeStopped:
+            return b""
+        except Win32CallError as error:
+            if error.winerror in _BROKEN_PIPE_WINERRORS:
+                return b""
+            raise OSError(
+                error.winerror, f"named pipe read failed: {error.message}"
+            ) from error
+
+    def _write_once(self, handle: Any, payload: bytes, deadline: float | None) -> int:
+        def start(operation: Any) -> bytes:
+            self._api.start_write(handle, payload, operation)
+            return payload
+
+        try:
+            count, _ = self._transfer(handle, "write", start, deadline)
+        except Win32CallError as error:
+            raise OSError(
+                error.winerror, f"named pipe write failed: {error.message}"
+            ) from error
+        if count <= 0:
+            raise BrokenPipeError("named pipe wrote zero bytes")
+        if count > len(payload):
+            raise OSError("named pipe returned an invalid write count")
+        return count
 
     def send(self, data: bytes | bytearray | memoryview) -> int:
         payload = bytes(data)
         if not payload:
             return 0
-        with self._pin_handle() as handle:
-            return self._write_once(handle, payload, self._timeout)
+        deadline = self._deadline()
+        with self._own_io("write", deadline) as handle:
+            return self._write_once(handle, payload, deadline)
 
     def sendall(self, data: bytes | bytearray | memoryview) -> None:
-        remaining_bytes = memoryview(bytes(data))
-        if not remaining_bytes:
+        payload = bytes(data)
+        if not payload:
             return
-        timeout = self._timeout
-        deadline = None if timeout is None else self._clock.monotonic() + timeout
-        with self._pin_handle() as handle:
+        deadline = self._deadline()
+        with self._own_io("write", deadline) as handle:
             offset = 0
-            while offset < len(remaining_bytes):
-                budget = (
-                    None
-                    if deadline is None
-                    else deadline - self._clock.monotonic()
-                )
-                if budget is not None and budget <= 0:
+            while offset < len(payload):
+                if offset and self._remaining(deadline) == 0:
                     raise TimeoutError("named pipe write timed out")
-                written = self._write_once(
-                    handle, bytes(remaining_bytes[offset:]), budget
-                )
-                offset += written
+                offset += self._write_once(handle, payload[offset:], deadline)
+
+    def _stop_io(self) -> None:
+        with self._cond:
+            handle = self._handle if self._io_busy else None
+            if handle is not None:
+                self._users += 1
+            self._cond.notify_all()
+        if handle is not None:
+            try:
+                self._cancel(handle)
+            finally:
+                self._unpin()
 
     def shutdown(self, _how: int) -> None:
+        """End both directions for good; a pipe cannot close only one."""
         with self._cond:
-            handle = self._handle
-            if self._closed or handle is None:
+            if self._closing:
                 return
-            self._cancelling += 1
-        try:
-            self._safe_cancel(handle)
-        finally:
-            with self._cond:
-                self._cancelling -= 1
-                self._cond.notify_all()
+            self._shutdown = True
+        self._stop_io()
 
     def close(self) -> None:
         with self._cond:
-            if self._closed:
-                return
-            was_closing = self._closing
             self._closing = True
-            handle = self._handle
-            need_cancel = (
-                not was_closing and handle is not None and self._active_io > 0
-            )
-            if need_cancel:
-                self._cancelling += 1
-        if need_cancel:
-            try:
-                self._safe_cancel(handle)
-            finally:
-                with self._cond:
-                    self._cancelling -= 1
-                    self._cond.notify_all()
+        self._stop_io()
         with self._cond:
-            while self._active_io > 0 or self._cancelling > 0:
-                self._cond.wait()
-            if self._closed:
+            if not self._cond.wait_for(lambda: self._users == 0, _SETTLE_SECONDS):
+                self._close_deferred = True
+                _LOG.warning("named pipe close is left to an operation that has not ended")
                 return
-            handle = self._handle
-            self._handle = None
-            self._closed = True
-            self._cond.notify_all()
+            handle, self._handle = self._handle, None
         if handle is not None:
             self._api.close_handle(handle)
 

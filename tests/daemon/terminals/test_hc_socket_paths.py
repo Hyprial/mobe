@@ -3,9 +3,10 @@
 #   validate_hc_socket_paths, preflight.check_member, and
 #   MemberTerminalConnector member relay endpoint paths.
 # - Covers Windows per-home named-pipe selection in hc_core_socket_path via
-#   hc_session_name, hc holder pipe length budget (<= 256), preflight named-pipe
-#   probing without calling Path.exists(), and keeping the member carrier relay
-#   file under hc_core_root on all platforms.
+#   hc_session_name, hc holder pipe length budget (<= 256), and keeping the
+#   member carrier relay file under hc_core_root on all platforms.
+# - Covers the preflight on a named pipe: no Path.exists(), no liveness probe,
+#   and "no member" only when neither the core nor a holder has a pipe.
 """POSIX parity and Windows named-pipe tests for private ``hc`` endpoints."""
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import shutil
+import socket
 import tempfile
 from types import SimpleNamespace
 from uuid import UUID
@@ -33,9 +35,11 @@ from mobe.core.app.terminals.supervisor.naming import member_terminal_labels
 from mobe.core.runtime.ports import MemberTerminalKey, ObservedTerminal, TerminalEvidence
 from mobe.kernel import (
     DaemonRequestError,
+    ForeignLocalIpcOwnerError,
     HarnessLaunchSpec,
     hc_core_root,
     hc_core_socket_path,
+    hc_holder_pipe_present,
     hc_session_name,
     ipc_errors,
 )
@@ -254,9 +258,9 @@ def test_posix_preflight_check_member_uses_filesystem_socket_existence(
     preflight.check_member(app, agent, spec, ())
     assert calls == []
 
-    socket = hc_core_socket_path(short_home)
-    socket.parent.mkdir(parents=True, exist_ok=True)
-    socket.touch()
+    endpoint = hc_core_socket_path(short_home)
+    endpoint.parent.mkdir(parents=True, exist_ok=True)
+    endpoint.touch()
     live = SimpleNamespace(
         state="live",
         labels=member_terminal_labels("agent-1", "editor", "tui", "digest"),
@@ -270,7 +274,7 @@ def test_posix_preflight_check_member_uses_filesystem_socket_existence(
     with pytest.raises(DaemonRequestError) as finishing:
         preflight.check_member(app, agent, spec, ())
     assert finishing.value.code == ipc_errors.TERMINAL_STILL_FINISHING
-    assert calls == [socket]
+    assert calls == [endpoint]
 
 
 def test_posix_member_connector_relay_endpoint_bytes_are_unchanged(
@@ -347,92 +351,205 @@ def test_windows_validate_hc_socket_paths_enforces_pipe_holder_budget(
     assert "limit is 256" in str(default_limit_failure.value)
 
 
-def test_windows_preflight_check_member_never_calls_exists_on_named_pipe(
-    short_home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+_AGENT = SimpleNamespace(agent_id="agent-1", actor="worker", entity_token="tok")
+_INTERACTIVE = HarnessLaunchSpec("pi", "worker", False, member="editor")
+_HEADLESS = HarnessLaunchSpec("pi", "worker", True, member="editor")
+_MISSING = FileNotFoundError(2, "named pipe not found")
+_FOREIGN = ForeignLocalIpcOwnerError(13, "named pipe server belongs to another user")
+_DENIED = PermissionError(13, "named pipe access denied")
+_BUSY = TimeoutError("named pipe connect timed out")
+
+
+@pytest.fixture
+def named_pipe(short_home: Path, monkeypatch: pytest.MonkeyPatch) -> _ForbidExistsPipePath:
+    pipe = _ForbidExistsPipePath(f"\\\\.\\pipe\\hc-{hc_session_name(short_home)}.sock")
     monkeypatch.setattr(environment_module, "local_ipc_path_limit", lambda: None)
-    pipe = _ForbidExistsPipePath(
-        f"\\\\.\\pipe\\hc-{hc_session_name(short_home)}.sock"
-    )
     monkeypatch.setattr(preflight, "hc_core_socket_path", lambda _home: pipe)
+    monkeypatch.setattr(environment_module, "hc_core_socket_path", lambda _home: pipe)
+
+    def no_probe(_path: Path) -> bool:
+        raise AssertionError("the liveness probe must not decide for a named pipe")
+
+    monkeypatch.setattr(preflight, "probe_socket_alive", no_probe)
+    return pipe
+
+
+def _answer(
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: OSError | tuple[object, ...],
+    *,
+    holder: bool | OSError = False,
+) -> list[Path]:
+    searched: list[Path] = []
+
+    def terminal_list(**_kwargs: object) -> tuple[object, ...]:
+        if isinstance(outcome, OSError):
+            raise HcTransportError(str(outcome)) from outcome
+        return outcome
+
+    def holder_present(pipe: Path) -> bool:
+        searched.append(pipe)
+        if isinstance(holder, OSError):
+            raise holder
+        return holder
+
     monkeypatch.setattr(
-        environment_module, "hc_core_socket_path", lambda _home: pipe
+        preflight, "HcClient", lambda _path: SimpleNamespace(terminal_list=terminal_list)
     )
-    agent = SimpleNamespace(agent_id="agent-1", actor="worker", entity_token="tok")
-    interactive_spec = HarnessLaunchSpec("pi", "worker", False, member="editor")
-    headless_spec = HarnessLaunchSpec("pi", "worker", True, member="editor")
+    monkeypatch.setattr(preflight, "hc_holder_pipe_present", holder_present)
+    return searched
 
-    def missing_pipe_client(_path: Path) -> SimpleNamespace:
-        def fail(**_kwargs: object) -> tuple[object, ...]:
-            raise HcTransportError("named pipe not found") from FileNotFoundError(
-                2, "named pipe not found"
-            )
 
-        return SimpleNamespace(terminal_list=fail)
+@pytest.mark.parametrize(
+    ("spec", "previous"),
+    [
+        pytest.param(_INTERACTIVE, (), id="interactive"),
+        pytest.param(_HEADLESS, (), id="headless-no-row"),
+        pytest.param(_HEADLESS, (_HEADLESS,), id="headless-after-headless"),
+        pytest.param(_HEADLESS, (_INTERACTIVE,), id="headless-after-interactive"),
+    ],
+)
+def test_windows_missing_core_pipe_means_no_member_only_without_a_holder(
+    short_home: Path,
+    named_pipe: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    spec: HarnessLaunchSpec,
+    previous: tuple[HarnessLaunchSpec, ...],
+) -> None:
+    app = _preflight_app(short_home)
+    assert _answer(monkeypatch, _MISSING) == []
+    preflight.check_member(app, _AGENT, spec, previous)
 
-    monkeypatch.setattr(preflight, "HcClient", missing_pipe_client)
-    preflight.check_member(_preflight_app(short_home), agent, interactive_spec, ())
-    preflight.check_member(
-        _preflight_app(short_home),
-        agent,
-        headless_spec,
-        (interactive_spec,),
-    )
+    searched = _answer(monkeypatch, _MISSING, holder=True)
+    with pytest.raises(DaemonRequestError) as crashed:
+        preflight.check_member(app, _AGENT, spec, previous)
+    assert crashed.value.code == ipc_errors.TERMINAL_HOST_UNAVAILABLE
+    assert searched == [named_pipe]
 
-    probes: list[Path] = []
-    client_calls: list[Path] = []
-    monkeypatch.setattr(
-        preflight,
-        "probe_socket_alive",
-        lambda path: probes.append(path) or False,
-    )
-    monkeypatch.setattr(
-        preflight,
-        "HcClient",
-        lambda path: client_calls.append(path)
-        or SimpleNamespace(terminal_list=lambda **_kw: ()),
-    )
-    preflight.check_member(_preflight_app(short_home), agent, headless_spec, ())
-    assert probes == [pipe]
-    assert client_calls == []
+    _answer(monkeypatch, _MISSING, holder=OSError("directory unreadable"))
+    with pytest.raises(DaemonRequestError) as unknown:
+        preflight.check_member(app, _AGENT, spec, previous)
+    assert unknown.value.code == ipc_errors.TERMINAL_HOST_UNAVAILABLE
 
-    def denied_pipe_client(_path: Path) -> SimpleNamespace:
-        def fail(**_kwargs: object) -> tuple[object, ...]:
-            raise HcTransportError("access denied") from PermissionError(
-                13, "named pipe server belongs to another user"
-            )
 
-        return SimpleNamespace(terminal_list=fail)
-
-    monkeypatch.setattr(preflight, "HcClient", denied_pipe_client)
+@pytest.mark.parametrize("cause", [_BUSY, _DENIED], ids=["busy", "denied"])
+@pytest.mark.parametrize(
+    ("spec", "previous"),
+    [(_INTERACTIVE, ()), (_HEADLESS, ()), (_HEADLESS, (_INTERACTIVE,))],
+    ids=["interactive", "headless", "headless-after-interactive"],
+)
+def test_windows_busy_or_denied_core_pipe_refuses_every_start(
+    short_home: Path,
+    named_pipe: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    spec: HarnessLaunchSpec,
+    previous: tuple[HarnessLaunchSpec, ...],
+    cause: OSError,
+) -> None:
+    searched = _answer(monkeypatch, cause)
     with pytest.raises(DaemonRequestError) as unavailable:
-        preflight.check_member(_preflight_app(short_home), agent, interactive_spec, ())
+        preflight.check_member(_preflight_app(short_home), _AGENT, spec, previous)
     assert unavailable.value.code == ipc_errors.TERMINAL_HOST_UNAVAILABLE
+    assert searched == []
 
+
+def test_windows_core_pipe_of_another_user_passes_only_headless_without_a_holder(
+    short_home: Path, named_pipe: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = _preflight_app(short_home)
+    _answer(monkeypatch, _FOREIGN)
+    preflight.check_member(app, _AGENT, _HEADLESS, ())
+    preflight.check_member(app, _AGENT, _HEADLESS, (_HEADLESS,))
+    for spec, previous in ((_INTERACTIVE, ()), (_HEADLESS, (_INTERACTIVE,))):
+        with pytest.raises(DaemonRequestError) as refused:
+            preflight.check_member(app, _AGENT, spec, previous)
+        assert refused.value.code == ipc_errors.TERMINAL_HOST_UNAVAILABLE
+    _answer(monkeypatch, _FOREIGN, holder=True)
+    with pytest.raises(DaemonRequestError) as held:
+        preflight.check_member(app, _AGENT, _HEADLESS, ())
+    assert held.value.code == ipc_errors.TERMINAL_HOST_UNAVAILABLE
+
+
+@pytest.mark.parametrize("spec", [_INTERACTIVE, _HEADLESS], ids=["interactive", "headless"])
+def test_windows_live_terminal_refuses_the_start(
+    short_home: Path,
+    named_pipe: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    spec: HarnessLaunchSpec,
+) -> None:
     live = SimpleNamespace(
         state="live",
         labels=member_terminal_labels("agent-1", "editor", "tui", "digest"),
     )
-    monkeypatch.setattr(
-        preflight,
-        "HcClient",
-        lambda _path: SimpleNamespace(terminal_list=lambda **_kw: (live,)),
-    )
+    _answer(monkeypatch, (live,))
     with pytest.raises(DaemonRequestError) as finishing:
-        preflight.check_member(_preflight_app(short_home), agent, interactive_spec, ())
+        preflight.check_member(_preflight_app(short_home), _AGENT, spec, ())
     assert finishing.value.code == ipc_errors.TERMINAL_STILL_FINISHING
 
-    running_row = HarnessLaunchSpec(
-        "pi", "worker", False, member="editor", status="running"
-    )
+    running = HarnessLaunchSpec("pi", "worker", False, member="editor", status="running")
     with pytest.raises(DaemonRequestError) as already_running:
         preflight.check_member(
-            _preflight_app(short_home, desired_rows=(running_row,)),
-            agent,
-            interactive_spec,
-            (running_row,),
+            _preflight_app(short_home, desired_rows=(running,)), _AGENT, spec, (running,)
         )
     assert already_running.value.code == "AGENT_ALREADY_RUNNING"
+
+
+@pytest.mark.parametrize(
+    ("leaves", "present"),
+    [
+        pytest.param(["lsass", "hc-mobe-0123456789ab.sock"], False, id="core-only"),
+        pytest.param(["hc-mobe-0123456789ab.holder.deadbeef.sock"], True, id="holder"),
+        pytest.param(["HC-Mobe-0123456789AB.Holder.DEADBEEF.Sock"], True, id="case"),
+        pytest.param(["hc-mobe-0123456789ab.holder.sock"], True, id="oldest-name"),
+        pytest.param(["hc-mobe-0123456789ab.holder." + "a" * 32 + ".sock"], True, id="old-id"),
+        pytest.param(["hc-mobe-ffffffffffff.holder.deadbeef.sock"], False, id="other-home"),
+        pytest.param(["hc-mobe-0123456789ab.holder.deadbeef.tmp"], False, id="other-suffix"),
+    ],
+)
+def test_holder_pipe_search_matches_only_this_session(
+    monkeypatch: pytest.MonkeyPatch, leaves: list[str], present: bool
+) -> None:
+    listed: list[object] = []
+    monkeypatch.setattr(
+        process_ports,
+        "os",
+        SimpleNamespace(listdir=lambda path: listed.append(path) or list(leaves)),
+    )
+    assert hc_holder_pipe_present(Path(r"\\.\pipe\hc-mobe-0123456789ab.sock")) is present
+    assert listed == ["\\\\.\\pipe\\"]
+
+
+def test_holder_pipe_search_never_turns_a_failure_into_absence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pipe = Path(r"\\.\pipe\hc-mobe-0123456789ab.sock")
+
+    def unreadable(_path: object) -> list[str]:
+        raise PermissionError(13, "denied")
+
+    for listdir in (unreadable, lambda _path: []):
+        monkeypatch.setattr(process_ports, "os", SimpleNamespace(listdir=listdir))
+        with pytest.raises(OSError):
+            hc_holder_pipe_present(pipe)
+    with pytest.raises(ValueError):
+        hc_holder_pipe_present(Path("state/hc/core/hc.sock"))
+
+
+@pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="POSIX AF_UNIX test")
+def test_posix_stale_socket_file_keeps_its_two_answers(
+    short_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    endpoint = hc_core_socket_path(short_home)
+    endpoint.parent.mkdir(parents=True)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as crashed_core:
+        crashed_core.bind(str(endpoint))
+    assert endpoint.exists()
+    app = _preflight_app(short_home)
+    preflight.check_member(app, _AGENT, _HEADLESS, ())
+    for spec, previous in ((_INTERACTIVE, ()), (_HEADLESS, (_INTERACTIVE,))):
+        with pytest.raises(DaemonRequestError) as refused:
+            preflight.check_member(app, _AGENT, spec, previous)
+        assert refused.value.code == ipc_errors.TERMINAL_HOST_UNAVAILABLE
 
 
 def test_windows_member_connector_relay_endpoint_stays_under_core_root(

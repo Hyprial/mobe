@@ -14,8 +14,13 @@
 #   closes a client connection (consuming a waiting server pipe instance) and
 #   raises uncaught ``OSError(winerror=231)`` on ``ERROR_PIPE_BUSY``. Named
 #   pipes vanish when the server closes its last handle, so pipe endpoints skip
-#   ``socket.exists()`` and treat a ``FileNotFoundError`` connect cause as an
-#   absent private core while preserving POSIX ``socket.exists()`` unchanged.
+#   ``socket.exists()`` while preserving POSIX ``socket.exists()`` unchanged.
+# - A pipe has no stale state, so the liveness probe would only hide errors: it
+#   is skipped and ``terminal_list`` decides. "No member" needs a missing core
+#   pipe and no holder pipe, because holders keep members alive while a crashed
+#   core is away. A headless start without an earlier interactive row also
+#   passes when the core pipe is proven to belong to another account (our core
+#   cannot hold that name) and no holder pipe exists. Everything else refuses.
 """Read member launch evidence before changing the Agent or its launch intent."""
 
 import time
@@ -24,9 +29,11 @@ from pathlib import Path
 from mobe.core.runtime.harness import safe_gateway_setting
 from mobe.identity import AgentAlreadyRunning, AgentHomeError, AgentSecretStore
 from mobe.kernel import (
+    ForeignLocalIpcOwnerError,
     LIFECYCLE_WAIT_MARGIN_SECONDS,
     DaemonRequestError,
     hc_core_socket_path,
+    hc_holder_pipe_present,
     ipc_errors,
 )
 from mobe.core.app.terminals import (
@@ -172,6 +179,16 @@ def _confirmed_status(harnesses, spec, confirm_deadline):
     return harnesses.status()
 
 
+def _pipe_terminals(socket, *, without_interactive_row):
+    try:
+        return HcClient(socket).terminal_list(all=False)
+    except HcTransportError as error:
+        absent = (FileNotFoundError, ForeignLocalIpcOwnerError) if without_interactive_row else FileNotFoundError
+        if isinstance(error.__cause__, absent) and not hc_holder_pipe_present(socket):
+            return ()
+        raise
+
+
 def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_deadline=None):
     if not spec.headless and requires_secret(app, agent, spec.harness, logical=logical):
         raise DaemonRequestError(
@@ -201,15 +218,14 @@ def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_dead
     is_named_pipe = str(socket).lower().startswith("\\\\.\\pipe\\")
     if not is_named_pipe and not socket.exists():
         return
-    if spec.headless and all(row.headless for row in previous_rows) and not probe_socket_alive(socket):
+    without_interactive_row = spec.headless and all(row.headless for row in previous_rows)
+    if not is_named_pipe and without_interactive_row and not probe_socket_alive(socket):
         return
     with terminal_errors():
-        try:
+        if is_named_pipe:
+            terminals = _pipe_terminals(socket, without_interactive_row=without_interactive_row)
+        else:
             terminals = HcClient(socket).terminal_list(all=False)
-        except HcTransportError as error:
-            if is_named_pipe and isinstance(error.__cause__, FileNotFoundError):
-                return
-            raise
     for terminal in terminals:
         identity = parse_member_terminal_labels(terminal.labels)
         if (

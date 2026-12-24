@@ -32,12 +32,14 @@ from mobe.kernel.impl.manysys.fs.private_access import secure_private_directory
 from mobe.kernel.impl.manysys.ipc.posix import peer_process_id
 from mobe.kernel.impl.manysys.ipc.servers import local_ipc_stream_server_base
 from mobe.kernel.impl.manysys.ipc.streams import (
+    ForeignLocalIpcOwnerError,
     LocalIpcListener,
     LocalIpcPeer,
     LocalIpcStream,
 )
 
 __all__ = [
+    "ForeignLocalIpcOwnerError",
     "LocalIpcBackend",
     "LocalIpcListener",
     "LocalIpcPeer",
