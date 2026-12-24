@@ -64,6 +64,13 @@ export function readAcceptRequests(
   return null;
 }
 
+export function readRequestMailboxOpen(org: string, network: unknown): boolean | null {
+  const openMap = isRecord(network) ? network.requestMailboxOpen : undefined;
+  if (!isRecord(openMap) || !Object.prototype.hasOwnProperty.call(openMap, org)) return null;
+  const open = openMap[org];
+  return typeof open === 'boolean' ? open : null;
+}
+
 export function createOrgRequestActions(deps: {
   readonly api: OrgRequestApi;
   readonly canReadNetwork: (orgId: string) => boolean;

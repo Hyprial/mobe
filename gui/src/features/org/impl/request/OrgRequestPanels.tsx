@@ -305,6 +305,9 @@ export function RequestPolicyControl({ api }: { readonly api: PolicyApi }) {
           ) : null}
         </div>
       </div>
+      {detail?.requestMailboxOpen === false ? (
+        <Notice tone="info">{ORG_COPY.invitationRequired}</Notice>
+      ) : null}
       {currentPolicy === null ? (
         <div className="org-request-panel__actions">
           <Button

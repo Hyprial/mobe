@@ -138,6 +138,7 @@ export const ORG_COPY = {
   resumeRequest: '再次查询',
   requestFailed: (reason: string) => `申请未完成：${reason}`,
   requestUnknown: '结果未知：加入申请可能已生效。请点击「再次查询」确认。',
+  invitationRequired: '这个组织暂时需要邀请才能加入',
   acceptRequests: '接受申请',
   acceptRequestsHint: '开启后，非成员持有组织地址也可申请加入，通过核验后自动加入。关闭后仅拒绝非成员的新申请，已有成员的新设备仍可自动加入。',
   acceptRequestsEnabled: '已开启',

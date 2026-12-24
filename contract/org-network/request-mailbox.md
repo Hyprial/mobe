@@ -51,6 +51,11 @@ it again answers 200. The daemon therefore:
   closed first and the create is repeated once.
 - Setting `acceptRequests` to false does not close the organization's public
   mailbox; it only rejects non-member requests and hides `org.address`.
+- `org.network` answers an optional `requestMailboxOpen` map, organization to
+  boolean: true when the directory publishes a request mailbox. An organization
+  that is unavailable or whose directory cannot say has no key, and an older
+  daemon omits the map. A client shows that joining currently needs an
+  invitation, as information and not as an error, only when the value is false.
 - Deleting an organization closes its public and invitation mailboxes. If the
   issuer is offline the deletion still completes and the sweep retries.
 

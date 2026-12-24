@@ -61,6 +61,7 @@ _TOP_RESULT = {
 _NETWORK_RESULT = {
     "orgs": [_ROOT_ORG],
     "acceptRequests": {_ROOT_ORG: True},
+    "requestMailboxOpen": {_ROOT_ORG: True},
     "unavailableOrgs": [],
     "dataProblems": [],
     "directory": {
@@ -145,6 +146,7 @@ _SUB_ORG_NETWORK_RESULT = {
     **_NETWORK_RESULT,
     "orgs": _MULTI_ORGS,
     "acceptRequests": {name: name == _ROOT_ORG for name in _MULTI_ORGS},
+    "requestMailboxOpen": {name: True for name in _MULTI_ORGS},
     "directory": {
         'group-33345678-1234-4234-8234-123456789abc': [_device_row("node-1", "alice", "1"), _device_row("node-3", "carol", "5")],
         _SUB_ORG: [_device_row("node-1", "alice", "1"), _device_row("node-2", "bob", "3")],
@@ -421,6 +423,7 @@ _ORG_NETWORK = MethodExampleSet(
                 **_NETWORK_RESULT,
                 "orgs": [],
                 "acceptRequests": {},
+                "requestMailboxOpen": {},
                 "directory": {},
                 "directoryPending": {},
                 "mappedPeers": None,

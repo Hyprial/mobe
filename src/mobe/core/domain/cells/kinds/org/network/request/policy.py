@@ -216,18 +216,33 @@ def read_request_mailbox_ref(fs: Any, space_id: str) -> tuple[str, str] | None:
         return None
 
 
-def org_accept_requests(fs: Any, org: str) -> bool:
-    """Read ``acceptRequests`` for ``org`` by name; fail closed to False."""
-
+def _directory_space_id(fs: Any, org: str) -> str | None:
     from ..binding import resolve_org_directory_space
 
     try:
         directory_space, _reason = resolve_org_directory_space(fs, org)
     except ValueError:
-        return False
-    if directory_space is None:
-        return False
-    return read_accept_requests(fs, directory_space.space_id)
+        return None
+    return None if directory_space is None else directory_space.space_id
+
+
+def org_accept_requests(fs: Any, org: str) -> bool:
+    """Read ``acceptRequests`` for ``org`` by name; fail closed to False."""
+
+    space_id = _directory_space_id(fs, org)
+    return False if space_id is None else read_accept_requests(fs, space_id)
+
+
+def org_request_mailbox_open(fs: Any, org: str) -> bool | None:
+    """Whether ``org`` publishes a request mailbox; None when its directory cannot say."""
+
+    space_id = _directory_space_id(fs, org)
+    if space_id is None:
+        return None
+    record = _read_org_meta(fs, space_id)
+    if record is None or record.get("state") in _NON_ACTIVE_STATES:
+        return None
+    return read_request_mailbox_ref(fs, space_id) is not None
 
 
 def _org_address_payload(service: Any, org: str, *, require_accept: bool) -> dict[str, Any] | None:
@@ -648,6 +663,7 @@ __all__ = [
     "org_accept_requests",
     "org_address",
     "org_mailbox_locator",
+    "org_request_mailbox_open",
     "policy_operation_lock",
     "prepare_request_policy_set",
     "read_accept_requests",
