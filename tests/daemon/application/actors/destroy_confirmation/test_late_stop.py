@@ -5,7 +5,9 @@ nothing of it runs, while a program that was never spawned keeps liveness UNKNOW
 """
 
 from dataclasses import replace
+from subprocess import Popen
 from threading import Event, Thread
+from time import monotonic
 
 import pytest
 
@@ -107,6 +109,83 @@ def test_the_deletion_completes_once_the_late_process_has_ended(slow, monkeypatc
     late = _Late(slow, monkeypatch)
     late.refused()
     late.end(how)
+    slow.finish()
+
+
+class _LateUnknown(_Late):
+    """Pi and Agy: UNKNOWN with a pid while they run, DEAD only after a stop that worked."""
+
+    def launch(self, spec):
+        process = super().launch(spec)
+        self.child, self.stopped, self.hold = Popen(["sleep", "60"]), False, Event()
+        self.hold.set()
+        process.pid, stop = self.child.pid, process.stop
+
+        def stop_process():
+            stop()
+            assert self.hold.wait(20)
+            self.stopped = True
+
+        process.stop = stop_process
+        process.liveness = lambda: ProcessLiveness(
+            ProcessLivenessState.DEAD if self.stopped else ProcessLivenessState.UNKNOWN, observed=True, pid=process.pid)
+        return process
+
+    def exit(self):
+        self.child.kill()
+        self.child.wait()
+        self.process.running, self.may_stop = False, True
+
+
+@pytest.fixture
+def unknown(slow, monkeypatch):
+    late = _LateUnknown(slow, monkeypatch)
+    yield late
+    late.hold.set()
+    late.child.kill()
+    late.child.wait()
+
+
+def _settled(slow, late):
+    late.exit()
+    for _ in range(3):
+        late.collect()
+    wait_until(lambda: not slow.harness.has_inflight_start("worker"), timeout=5)
+    assert late.stops == 2
+
+
+def test_the_deletion_completes_once_a_process_of_unknown_liveness_has_ended(slow, unknown):
+    unknown.refused()
+    _settled(slow, unknown)
+    slow.finish()
+
+
+def test_automatic_starts_resume_once_a_process_of_unknown_liveness_has_ended(slow, unknown):
+    slow.now += 1000.0
+    slow.client.reconcile()
+    assert slow.starts == 1
+    _settled(slow, unknown)
+
+    def adopted():
+        slow.client.reconcile()
+        return slow.record.process is not None
+
+    wait_until(adopted, timeout=5)
+    assert slow.starts == 2
+
+
+def test_the_last_stop_of_an_ended_process_does_not_hold_up_the_clean_up(slow, unknown):
+    unknown.hold.clear()
+    unknown.exit()
+    before = monotonic()
+    for _ in range(3):
+        unknown.collect()
+        slow.client.reconcile()
+    assert monotonic() - before < 2
+    wait_until(lambda: unknown.stops == 2, timeout=5)
+    unknown.refused()
+    unknown.hold.set()
+    wait_until(lambda: not slow.harness.has_inflight_start("worker"), timeout=5)
     slow.finish()
 
 

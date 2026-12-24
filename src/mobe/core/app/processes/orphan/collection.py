@@ -128,6 +128,8 @@ def collect_orphans(registry: OrphanProcessRegistry) -> int:
                 current.unknown_since_ms = None
             if observation.state is ProcessLivenessState.DEAD:
                 registry._retire_locked(orphan_id)
+                if not owned_by_current_daemon and hasattr(process, "request_stop") and process.liveness().state is ProcessLivenessState.UNKNOWN:
+                    process.request_stop()
                 dirty.add(orphan_id)
                 retired += 1
                 fields = {

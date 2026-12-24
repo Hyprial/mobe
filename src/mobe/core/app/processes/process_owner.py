@@ -8,7 +8,6 @@
 #   handler is built is settled with ACTOR_RESTARTED_UNDELIVERED when it
 #   reaches that handler, and is never executed. Operations admitted after
 #   the replacement exists execute normally.
-# - A stop can still raise after its program has ended; the cached facts then say DEAD.
 """Per-process I/O ownership with cache-only facts for the Harness authority."""
 
 from __future__ import annotations
@@ -548,6 +547,10 @@ class ProcessOwner:
         self._wait(reply)
         if not self._effects.close(1.0) or not self._cell.stop(1.0):
             raise TimeoutError("process owner did not drain after stop")
+
+    def request_stop(self):
+        with suppress(RuntimeError):
+            self._submit(StopProcess())
 
     def detach(self, timeout=1.0):
         """Drain adapter custody without signaling a native process.
