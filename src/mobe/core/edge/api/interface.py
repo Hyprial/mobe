@@ -1,6 +1,10 @@
 """Shared wire operations for daemon IPC hosts."""
 
 from mobe.core.edge.api.ipc.subscription import METHOD as _STREAM_METHOD
+from .ipc.page import (
+    OPEN_METHOD, PAGE_VERSION, PageSession, PageSessions, hold_window, page_params, page_reply,
+    page_request, run_page_call,
+)
 from .ipc.subscription import ipc_request_metadata, same_user_peer, serve_subscription
 from .ports import (
     AdapterPort, AdapterRemoval, AgentDirectory, AgentPort, ConversationsPort,
@@ -37,9 +41,13 @@ __all__ = [
     "ModelConfigurationPort",
     "NetworkPort",
     "NotificationsPort",
+    "OPEN_METHOD",
     "OnboardingApplicationPort",
     "OrgPort",
+    "PAGE_VERSION",
     "PacControlPort",
+    "PageSession",
+    "PageSessions",
     "RequestFailureLogPort",
     "RoutinePort",
     "SUBSCRIPTION_METHOD",
@@ -54,7 +62,12 @@ __all__ = [
     "current_onboarding_context",
     "daemon_catalog",
     "daemon_openapi",
+    "hold_window",
     "ipc_request_metadata",
+    "page_params",
+    "page_reply",
+    "page_request",
+    "run_page_call",
     "same_user_peer",
     "serve_subscription",
 ]
