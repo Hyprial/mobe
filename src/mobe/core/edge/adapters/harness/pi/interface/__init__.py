@@ -7,7 +7,9 @@ judged at every launch; that mobe made it is proven, not taken on the caller's
 word.  mobe's Pi launcher runs trusted folders only and Pi's
 own question is never shown, so any other folder is refused as today until the
 user types ``--approve``.  Under a policy the folder is resolved once and
-``PiSdkLaunch.cwd`` names it, so the caller starts the program there.
+``PiSdkLaunch.cwd`` names it, so the caller starts the program there.  A link to
+the member's own workspace is replaced by the workspace, because the trust receipt
+accepts a workspace outside Git by its own path only.
 """
 
 from __future__ import annotations
@@ -64,6 +66,7 @@ def prepare_pi_terminal(
         folder, typed = Path(cwd).resolve(strict=True), '--approve' in args
         if mobe_workspace:
             require_agent_workspace(folder, context.roots.workspace_root)
+            cwd = context.roots.workspace_root
         if typed or _trust_ahead(folder, permissions, mobe_workspace):
             trust = resolve_approved_pi_project(
                 cwd=str(cwd), runtime_args=args if typed else (*args, '--approve'),

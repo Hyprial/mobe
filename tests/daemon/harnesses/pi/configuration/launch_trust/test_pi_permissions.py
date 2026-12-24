@@ -80,6 +80,11 @@ def test_a_workspace_outside_git_starts_as_with_a_typed_approval(workspace, perm
     for asked in (spec, without_approval(spec)):
         launch = prepare_pi_terminal(asked, permissions=permissions, mobe_workspace=True, **kwargs)
         assert (launch.argv, launch.cwd) == (typed.argv, own.resolve())
+    link = own.parent / "link-to-workspace"
+    link.symlink_to(own)
+    linked = prepare_pi_terminal(
+        without_approval(spec), permissions=permissions, mobe_workspace=True, **(kwargs | {"cwd": link}))
+    assert (linked.argv, linked.cwd) == (typed.argv, own.resolve())
 
 
 @pytest.mark.parametrize("permissions", ["ask", "no-ask-any"])
