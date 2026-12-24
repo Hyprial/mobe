@@ -174,6 +174,6 @@ def test_a_member_no_record_can_tell_about_moves_and_the_notice_says_so(home):
 
 def test_a_conversation_only_an_older_folder_holds_is_not_none(home):
     write(home, f"{WAITING_FOLDER}/sessions/1_talk.jsonl", pi_talk(name="talk"))
-    (home / "harness" / member_folder_name("helper") / "pi").mkdir(parents=True)
+    write(home, f"harness/{member_folder_name('helper')}/pi/agent/models.json")
     with pytest.raises(MoveError, match="older version"):
         list(part().export(cell(home, replace(WAITING, session_ref="talk"))))

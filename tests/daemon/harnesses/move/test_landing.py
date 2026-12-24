@@ -262,7 +262,9 @@ def test_the_landing_fails_if_the_conversation_in_use_did_not_arrive(places, har
     here = replace(target, members=(UNBOUND[harness],))
     with pytest.raises(MoveError, match="talk"):
         part().land(here, [told(worker=True)])
+    part().undo(here)
     part().land(replace(target, members=(replace(UNBOUND[harness], session_ref=None),)), [told(worker=False)])
+    part().undo(here)
     body = pi_talk(target.home, "talk") if harness == "pi" else "{}\n"
     part().land(here, [told(worker=True), made_entry(TALKS[harness], body.encode())])
 
@@ -283,6 +285,7 @@ def test_the_landing_finds_the_conversation_of_a_bound_member(places):
     here = replace(target, members=(replace(WAITING, session_ref="talk"),))
     with pytest.raises(MoveError, match="talk"):
         part().land(here, [told(helper=True), made_entry("state/pi/1_talk.jsonl", pi_talk(target.home, "talk").encode())])
+    part().undo(here)
     name = f"harness/{member_folder_name('helper')}/pi/sessions/1_talk.jsonl"
     part().land(here, [told(helper=True), made_entry(name, pi_talk(target.home, "talk").encode())])
 
