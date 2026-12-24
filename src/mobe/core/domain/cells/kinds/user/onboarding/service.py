@@ -436,9 +436,7 @@ class IdentityCredentialService(IdentityCredentialPort):
                 issuer=issuer,
                 client_id=client_id,
                 fetch_endpoints=lambda wait: client.fetch_endpoints(profile, timeout=wait),
-                post_token=lambda url, data, wait: client.request_json(
-                    url, data=data, timeout=wait
-                ),
+                post_token=client.post_refresh,
                 write_credential=write_login_credential,
                 now=lambda: datetime.now(UTC),
                 remaining=remaining,

@@ -17,6 +17,15 @@ Decisions recorded here instead of inline:
 * ``RefreshError`` is an ``IdentityError`` whose codes and messages equal the
   former ``LoginError`` ones; ``status`` and ``oauth_refused`` tell an OAuth
   4xx refusal from an unproven answer, both of which are ``REFRESH_FAILED``.
+* The sign-in service's own busy answer (``LoginServiceBusy``) is the one
+  non-OAuth answer that proves the token was not spent (#2504; t1rd ruling
+  2026-12-24, which leaves the KP-271 rule for unknown outcomes as it is).
+  The intent is cleared, ``RefreshBusy`` is raised, and this home sends no
+  refresh before the wait is over.  The wait is kept here, in memory per home,
+  because every refresh passes here under the identity lock, so all callers
+  share it.  A usable hint from the service is followed; otherwise the wait
+  doubles up to a limit.  A random part keeps devices from returning
+  together, and an accepted refresh forgets the wait.
 * ``TokenSet`` returns the access token and the answer's ``id_token``; neither
   is persisted nor shown in ``repr``.
 
@@ -59,6 +68,9 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
+import math
+import random
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -74,10 +86,15 @@ from .credential_store import (
     credential_path,
     read_login_credential,
 )
-from .oidc import OidcClient, _token_error
+from .oidc import LoginServiceBusy, OidcClient, _token_error
 
 REFRESH_GRANT_TYPE = "refresh_token"
 REFRESH_INTENT_FILENAME = "refresh-intent.json"
+_BUSY_FIRST_WAIT_S = 15.0
+_BUSY_LONGEST_WAIT_S = 300.0
+_BUSY_SPREAD_S = 10.0
+_clock = time.monotonic
+_busy_homes: dict[Path, _BusyWait] = {}
 
 
 class RefreshError(IdentityError):
@@ -95,6 +112,24 @@ class RefreshError(IdentityError):
         super().__init__(code, message, data)
         self.status = status
         self.oauth_refused = oauth_refused
+
+
+class RefreshBusy(RefreshError):
+    """The sign-in service is busy; the login is intact and ``wait`` seconds remain."""
+
+    def __init__(self, wait: float) -> None:
+        super().__init__(
+            "RATE_LIMITED",
+            "the sign-in service is busy; the login is kept, try again later",
+            data={"retryAfterMs": math.ceil(wait * 1000)},
+        )
+        self.wait = wait
+
+
+@dataclass(frozen=True, slots=True)
+class _BusyWait:
+    until: float
+    times: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,17 +167,22 @@ def refresh_locked(
                 data={"identityGeneration": credential.identity_generation},
             )
         _clear_intent(intent)
+    _require_not_busy(home)
     endpoints = fetch_endpoints(remaining())
     _record_intent(intent, credential, now)
-    status, payload = post_token(
-        endpoints.token_endpoint,
-        {
-            "grant_type": REFRESH_GRANT_TYPE,
-            "client_id": client_id,
-            "refresh_token": credential.refresh_token,
-        },
-        remaining(),
-    )
+    try:
+        status, payload = post_token(
+            endpoints.token_endpoint,
+            {
+                "grant_type": REFRESH_GRANT_TYPE,
+                "client_id": client_id,
+                "refresh_token": credential.refresh_token,
+            },
+            remaining(),
+        )
+    except LoginServiceBusy as busy:
+        _clear_intent(intent)
+        raise RefreshBusy(_begin_wait(home, busy.wait)) from None
     error = _token_error(status, payload, where="refresh token")
     if error is not None:
         refused = 400 <= status < 500 and isinstance(payload, dict) and isinstance(
@@ -159,6 +199,7 @@ def refresh_locked(
         )
     if not isinstance(payload, dict):
         raise RefreshError("REFRESH_FAILED", "refresh response invalid", status=status)
+    _busy_homes.pop(home.absolute(), None)
     rotated = payload.get("refresh_token")
     if isinstance(rotated, str) and rotated and rotated != credential.refresh_token:
         _write_rotated_credential(
@@ -190,6 +231,25 @@ def refresh_locked(
         id_token=id_token if isinstance(id_token, str) and id_token else None,
         expires_in=expires_in,
     )
+
+
+def _require_not_busy(home: Path) -> None:
+    state = _busy_homes.get(home.absolute())
+    left = 0.0 if state is None else state.until - _clock()
+    if left > 0:
+        raise RefreshBusy(left)
+
+
+def _begin_wait(home: Path, hint: int | None) -> float:
+    """Start this home's next wait and return its length; the caller holds the identity lock."""
+
+    key = home.absolute()
+    previous = _busy_homes.get(key)
+    times = 0 if previous is None else previous.times + 1
+    wait = float(hint) if hint is not None else min(_BUSY_LONGEST_WAIT_S, _BUSY_FIRST_WAIT_S * 2 ** min(times, 10))
+    wait += random.random() * max(_BUSY_SPREAD_S, wait / 2)
+    _busy_homes[key] = _BusyWait(_clock() + wait, times)
+    return wait
 
 
 def revoke_locked(
@@ -375,6 +435,7 @@ def _write_rotated_credential(
 __all__ = [
     "REFRESH_GRANT_TYPE",
     "REFRESH_INTENT_FILENAME",
+    "RefreshBusy",
     "RefreshError",
     "TokenSet",
     "refresh_intent_pending",

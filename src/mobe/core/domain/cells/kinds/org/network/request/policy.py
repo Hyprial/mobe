@@ -62,7 +62,8 @@ from .address import (
 )
 from .invitations.upkeep import INVITE_PREFIX, forget_closed_mailbox, mailbox_is_gone, reclaim_one, releasing
 from .ports import (
-    MailboxCapacityReached, MailboxCreated, MailboxCreationThrottled, RequestMailboxPorts, mailbox_failure_cause,
+    MailboxCapacityReached, MailboxCreated, MailboxCreationThrottled, RequestMailboxPorts, login_busy_text,
+    mailbox_failure_cause,
 )
 from .store import (
     MailboxStoreError,
@@ -419,7 +420,9 @@ def mailbox_failure(log: Callable[..., None], operation: str, error: Exception) 
     phase, reason = mailbox_failure_cause(error)
     unexpected = {"errorClass": type(error).__name__} if phase == "daemon" else {}
     log("warn", "org", "org.mailbox.failed", operation=operation, phase=phase, reason=reason, **unexpected)
-    if phase in ("local-state", "daemon"):
+    if busy := login_busy_text(error):
+        text = busy
+    elif phase in ("local-state", "daemon"):
         text = f"This device could not process the request mailbox ({phase}: {reason}). Retry or run 'mobe doctor'."
     else:
         text = f"The invitation and request service is unavailable ({phase}: {reason}). Try again later."

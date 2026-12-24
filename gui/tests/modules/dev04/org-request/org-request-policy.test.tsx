@@ -306,6 +306,23 @@ describe('org request mailbox: accept requests policy switch', () => {
   });
 
   it.each([
+    ['SERVICE_UNAVAILABLE', { phase: 'token', reason: 'refused' }],
+    ['unavailable', { leg: 'login-busy' }],
+  ])('says that the login service is busy for %s and never asks for a sign-in', async (code, data) => {
+    const port = fakePort((method) => {
+      throw new DomainError(code, 'raw', data, diagnostics('dispatched', method));
+    });
+    const source = createOrgLiveSourceForPort(port);
+    let snap = source.initial;
+    const gw = source.createGateway({ get: () => snap, update: (fn) => { snap = fn(snap); } });
+    for (const result of [await gw.setRequestPolicy!('group-mobe-dev', true), await gw.createInvite('group-mobe-dev', true)]) {
+      expect(result).toMatchObject({
+        kind: 'failed', code: 'LOGIN_SERVICE_BUSY', message: '登录服务繁忙，请稍后再试',
+      });
+    }
+  });
+
+  it.each([
     [{ phase: 'mailbox', reason: 'timeout' }, /申请服务暂时离线/],
     [{ phase: 'local-state', reason: 'unavailable' }, /本机处理.*mobe doctor/],
     [{ phase: 'daemon', reason: 'unexpected' }, /本机处理.*mobe doctor/],

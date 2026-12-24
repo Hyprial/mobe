@@ -256,6 +256,11 @@ export const ORG_FAILURE_REASONS: Readonly<Record<string, string>> = {
 export const ORG_LOCAL_PHASES: ReadonlySet<string> = new Set(['local-state', 'daemon']);
 export const ORG_LOCAL_FAILURE = '本机处理邀请和申请信箱时失败。请重试，或在终端运行 mobe doctor 检查。';
 
+/** 登录服务繁忙时的本地码与文案：登录仍有效，不提示重新登录。 */
+export const LOGIN_SERVICE_BUSY = 'LOGIN_SERVICE_BUSY';
+const LOGIN_BUSY_COPY = { reason: '登录服务繁忙', next: '请稍后再试' } as const;
+export const LOGIN_BUSY_FAILURE = `${LOGIN_BUSY_COPY.reason}，${LOGIN_BUSY_COPY.next}`;
+
 /** 组织申请开关设置专用的失败文案；未列出的码沿用 ORG_FAILURE_REASONS。 */
 export const ORG_POLICY_REASONS: Readonly<Record<string, string>> = {
   ORG_ACTION_NOT_AUTHORIZED: '当前身份没有修改「接受申请」开关的权限，请在管理设备上使用有权限的账号操作。',
@@ -266,6 +271,7 @@ export const ORG_POLICY_REASONS: Readonly<Record<string, string>> = {
 export const ORG_REQUEST_FAILURES: Readonly<
   Record<string, { readonly reason: string; readonly next: string }>
 > = {
+  [LOGIN_SERVICE_BUSY]: LOGIN_BUSY_COPY,
   INVALID_ARGUMENT: {
     reason: '组织地址无效或格式错误',
     next: '请确认粘贴的是完整的组织地址（以 mobe-org:v2: 开头）',
@@ -426,6 +432,7 @@ export const MIGRATION_STATUS_LABELS: Readonly<Record<MigrationStatus, string>> 
 export const JOIN_FAILURES: Readonly<
   Record<string, { readonly reason: string; readonly next: string; readonly retry: boolean }>
 > = {
+  [LOGIN_SERVICE_BUSY]: { ...LOGIN_BUSY_COPY, retry: true },
   expired: { reason: '邀请已过期（1 小时）', next: '请邀请人重新生成邀请链接', retry: false },
   used: { reason: '邀请已被使用', next: '请邀请人重新生成邀请链接', retry: false },
   invalid: { reason: '邀请无效或格式错误', next: '请邀请人重新生成邀请链接', retry: false },

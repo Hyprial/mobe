@@ -29,11 +29,12 @@ redirect-refusing opener and returns only the HTTP status.
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from typing import Any, Literal, Mapping
+from typing import Any, Callable, Literal, Mapping
 from urllib.parse import urlsplit
 
 from mobe import __version__
@@ -114,6 +115,27 @@ def _token_error(status: int, payload: Any, *, where: str) -> IdentityError | No
     )
 
 
+class LoginServiceBusy(IdentityError):
+    """The sign-in service turned a refresh away unread; ``wait`` is its whole-second hint, if usable."""
+
+    def __init__(self, wait: int | None) -> None:
+        super().__init__("RATE_LIMITED", "the sign-in service is busy; try again later")
+        self.wait = wait
+
+
+def _busy_answer(status: int, payload: Any, header: str | None) -> LoginServiceBusy | None:
+    """Recognize the service's own busy answer and nothing that merely resembles it."""
+
+    if status != 429 or not isinstance(payload, dict) or set(payload) != {"message"}:
+        return None
+    message = payload["message"]
+    if not isinstance(message, str) or not message or header is None:
+        return None
+    if re.fullmatch(r"-?[0-9]+", header) is None:
+        return None
+    return LoginServiceBusy(int(header) if len(header) <= 4 and int(header) > 0 else None)
+
+
 class _RefuseRedirect(urllib.request.HTTPRedirectHandler):
     """Turn every 3xx into an ``HTTPError`` instead of a second request."""
 
@@ -135,6 +157,7 @@ class OidcClient:
         data: Mapping[str, str] | None = None,
         headers: Mapping[str, str] | None = None,
         timeout: float | None = None,
+        on_error_headers: Callable[[Any], None] | None = None,
     ) -> tuple[int, Any]:
         body = None
         request_headers = dict(headers or {})
@@ -144,7 +167,22 @@ class OidcClient:
             request_headers.setdefault(
                 "Content-Type", "application/x-www-form-urlencoded"
             )
-        return self._request(url, body, request_headers, timeout)
+        return self._request(url, body, request_headers, timeout, on_error_headers)
+
+    def post_refresh(
+        self, url: str, data: Mapping[str, str], timeout: float | None
+    ) -> tuple[int, Any]:
+        """POST one refresh grant; the service's own busy answer raises ``LoginServiceBusy``."""
+
+        answered: list[str | None] = []
+        status, payload = self.request_json(
+            url, data=data, timeout=timeout,
+            on_error_headers=lambda headers: answered.append(headers.get("X-Retry-After")),
+        )
+        busy = _busy_answer(status, payload, answered[0] if answered else None)
+        if busy is not None:
+            raise busy
+        return status, payload
 
     def request_json_body(
         self,
@@ -166,6 +204,7 @@ class OidcClient:
         body: bytes | None,
         headers: Mapping[str, str],
         timeout: float | None,
+        on_error_headers: Callable[[Any], None] | None = None,
     ) -> tuple[int, Any]:
         request = urllib.request.Request(url, data=body, headers=dict(headers))
         try:
@@ -184,6 +223,8 @@ class OidcClient:
                 ) from None
             status = error.code
             raw = error.read()
+            if on_error_headers is not None:
+                on_error_headers(error.headers)
         except urllib.error.URLError as error:
             raise IdentityError(
                 "ISSUER_UNREACHABLE", f"cannot reach {url}: {error.reason}"

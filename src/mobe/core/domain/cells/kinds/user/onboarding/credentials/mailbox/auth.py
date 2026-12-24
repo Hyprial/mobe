@@ -49,7 +49,7 @@ from ..credential_store import (
     write_login_credential,
 )
 from ..oidc import OidcClient
-from ..refresh import TokenSet, refresh_intent_pending, refresh_locked
+from ..refresh import RefreshBusy, TokenSet, refresh_intent_pending, refresh_locked
 from .errors import map_refresh_error
 
 MAILBOX_CLIENT_AUDIENCE = "mobe"
@@ -274,6 +274,16 @@ class MailboxAccessTokenProvider:
             with self._tokens.guard:
                 self._tokens.refreshing.pop(session)
 
+    def _renew_later(self, session: BoundSession, wait: float) -> None:
+        """Let the token still in use be renewed after a busy service's wait."""
+
+        with self._tokens.guard:
+            cached = self._tokens.cache.get(session)
+            if cached is not None:
+                self._tokens.cache[session] = _CachedAccessToken(
+                    cached.token, cached.expires_at, min(cached.expires_at, self._clock() + wait)
+                )
+
     def _exchange(self, session: BoundSession, flight: _Refresh) -> str:
         deadline = self._clock() + _REFRESH_BUDGET_S
 
@@ -344,7 +354,7 @@ class MailboxAccessTokenProvider:
 
                 def post_token(url: str, data: Any, wait: float | None):
                     flight.step = "token"
-                    return client.request_json(url, data=data, timeout=wait)
+                    return client.post_refresh(url, data, wait)
 
                 try:
                     tokens = refresh_locked(
@@ -365,6 +375,9 @@ class MailboxAccessTokenProvider:
         except MailboxError as failure:
             error = failure
         except IdentityError as failure:
+            if isinstance(failure, RefreshBusy):
+                flight.step = "token"
+                self._renew_later(session, failure.wait)
             error = map_refresh_error(failure, intent_kept=intent_kept)
             flight.invalid_grant = error.detail == "refresh-refused" and failure.data.get("error") == "invalid_grant"
         except TimeoutError:
