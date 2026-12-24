@@ -146,7 +146,7 @@ export const ORG_COPY = {
   renameRefreshUnknown: '改名已提交，但组织列表尚未确认新名称；请重新读取核对，不要重复提交。',
   removeUnknown: '结果未知：移出请求可能已生效，未自动重试；请刷新成员名册确认。',
   inviteUnknown: '结果未知：请求可能已经生成链接，但当前未收到可用链接。系统没有自动重试。',
-  joinUnknown: '结果未知：加入请求可能已生效，未自动重试；请先刷新组织列表确认。',
+  joinUnknown: '加入结果未知，请在组织列表中打开目标组织的名册，核对自己的账号和设备。刷新不会再次提交。',
   inviteOwnerOnly: '只有工作组织的所有者可以发出邀请。',
   claimImpact: '加入后，组织成员可以和你的 Agent 通信，前提是组织配置允许。',
   claiming: (name: string) => zh`正在加入 ${name}…`,

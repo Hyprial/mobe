@@ -4,6 +4,7 @@ import { createOrgLiveSource } from '../../../src/features/org';
 import { orgBackendFor } from '../../support/org-backend';
 import {
   createResult,
+  domainError,
   harnessRoute,
   harnessShell,
   harnessViewedOrg,
@@ -61,13 +62,31 @@ describe('the organisation pill', () => {
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
   });
 
-  it('is a join or create button when the list is empty, and opens the organisation dialog', async () => {
+  it('opens the invitation input over the workspace and cancels without writing', async () => {
     const { port } = listing([]);
     await renderOrgShell(port);
 
+    const before = harnessRoute();
     fireEvent.click(await within(sidebar()).findByRole('button', { name: '加入 / 创建组织' }));
-    expect(await screen.findByRole('dialog', { name: '加入或创建组织' })).toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog', { name: '加入或创建组织' });
+    const input = within(dialog).getByLabelText('邀请码或邀请链接');
+    fireEvent.change(input, { target: { value: 'v4.example' } });
+    expect(within(dialog).getByText(/向组织提供当前账号和设备证明/)).toBeVisible();
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    expect(dialog).not.toBeInTheDocument();
+    expect(harnessRoute()).toEqual(before);
+    expect(port.calls.filter(call => call.method.startsWith('org.join'))).toHaveLength(0);
+    expect(within(sidebar()).getByRole('button', { name: '加入 / 创建组织' })).toHaveFocus();
     expect(within(sidebar()).queryByRole('button', { name: '当前组织，点击切换' })).toBeNull();
+  });
+
+  it('keeps creation available when invitations are not supported', async () => {
+    const { port } = listing([]);
+    const orgSource = createOrgLiveSource(orgBackendFor(port), method =>
+      method.startsWith('org.join') ? { available: false, code: 'METHOD_NOT_FOUND' } : { available: true });
+    await renderOrgShell(port, { capabilities: { orgSource } });
+    fireEvent.click(await within(sidebar()).findByRole('button', { name: '加入 / 创建组织' }));
+    expect(await screen.findByLabelText('组织名称')).toBeVisible();
   });
 
   it('draws nothing without an organisation source', async () => {
@@ -315,7 +334,38 @@ describe('the shell organisation follows the list', () => {
     expect(harnessRoute()).toEqual({ page: 'org', orgId: 'group-new' });
   });
 
-  it('writes the joined organisation and opens its page', async () => {
+  it.each(['完成', '关闭'])('preserves the work page on %s after a verified join', async close => {
+    const { port, state } = listing([]);
+    const key = 'group-' + JOIN_SPACE_ID;
+    port.handler = method => {
+      if (method === 'org.join') {
+        state.rows = [{ org: key, name: 'partner', role: 'member', spaceId: JOIN_SPACE_ID }];
+        return joinResult(key);
+      }
+      if (method === 'org.list') return orgList(state.rows);
+      if (method === 'targets') return { targets: [] };
+      return notServed(method);
+    };
+    await renderOrgShell(port);
+    const before = harnessRoute();
+    const workspace = screen.getByRole('heading', { name: '探针页' });
+    fireEvent.click(await within(sidebar()).findByRole('button', { name: '加入 / 创建组织' }));
+    const dialog = await screen.findByRole('dialog', { name: '加入或创建组织' });
+    fireEvent.click(within(dialog).getByRole('tab', { name: '用邀请链接加入' }));
+    fireEvent.change(within(dialog).getByLabelText('邀请码或邀请链接'), { target: { value: 'v4.example' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '加入组织' }));
+    expect(await within(dialog).findByText('已加入 partner')).toBeVisible();
+    fireEvent.click(within(dialog).getByRole('button', { name: close }));
+    await waitFor(() => expect(harnessViewedOrg()).toBe(key));
+    expect(dialog).not.toBeInTheDocument();
+    expect(harnessRoute()).toEqual(before);
+    expect(workspace).toBeVisible();
+    expect(await pill()).toHaveAccessibleDescription('partner');
+    expect(await pill()).toHaveFocus();
+    expect(port.calls.filter(call => call.method.startsWith('org.join')).map(call => call.method)).toEqual(['org.join']);
+  });
+
+  it('writes the joined organisation and opens its page after preview and confirmation', async () => {
     const { port, state } = listing(TREE);
     port.handler = (method) => {
       if (method === 'org.join.preview') {
@@ -340,6 +390,63 @@ describe('the shell organisation follows the list', () => {
 
     await waitFor(() => expect(harnessViewedOrg()).toBe('group-' + JOIN_SPACE_ID));
     expect(harnessRoute()).toEqual({ page: 'org', orgId: 'group-' + JOIN_SPACE_ID });
+  });
+
+  it('keeps a missing membership unconfirmed across manual refresh', async () => {
+    const { port } = listing([]);
+    port.handler = method => {
+      if (method === 'org.join') throw domainError('TIMEOUT', 'org.join', 'unknown');
+      if (method === 'org.list') return orgList([]);
+      if (method === 'targets') return { targets: [] };
+      return notServed(method);
+    };
+    await renderOrgShell(port);
+    fireEvent.click(await within(sidebar()).findByRole('button', { name: '加入 / 创建组织' }));
+    const dialog = await screen.findByRole('dialog', { name: '加入或创建组织' });
+    fireEvent.change(within(dialog).getByLabelText('邀请码或邀请链接'), { target: { value: 'v4.example' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '加入组织' }));
+    const check = await within(dialog).findByRole('button', { name: '核对组织列表' });
+    const before = port.calls.length;
+    fireEvent.click(check);
+    expect(await within(dialog).findByText(/组织列表为空/)).toBeVisible();
+    expect(port.calls.slice(before).filter(call => call.method === 'org.list')).toHaveLength(1);
+    expect(port.calls.filter(call => call.method === 'org.join')).toHaveLength(1);
+    expect(within(dialog).queryByText('完成')).toBeNull();
+  });
+
+  it.each([true, false])('reads only the chosen roster after a lost reply (existing organisation=%s)', async existing => {
+    const { port, state } = listing(existing ? TREE.slice(0, 1) : []);
+    const key = 'group-' + JOIN_SPACE_ID;
+    port.handler = method => {
+      if (method === 'org.join') {
+        state.rows = [...state.rows, { org: key, name: 'partner', role: 'member', spaceId: JOIN_SPACE_ID }];
+        throw domainError('TIMEOUT', 'org.join', 'unknown');
+      }
+      if (method === 'org.list') return orgList(state.rows);
+      if (method === 'targets') return { targets: [] };
+      return notServed(method);
+    };
+    await renderOrgShell(port);
+    if (existing) {
+      const switcher = await openSwitcher();
+      fireEvent.click(within(switcher).getByRole('button', { name: '加入或创建组织' }));
+    } else {
+      fireEvent.click(await within(sidebar()).findByRole('button', { name: '加入 / 创建组织' }));
+    }
+    const dialog = await screen.findByRole('dialog', { name: '加入或创建组织' });
+    const before = port.calls.length;
+    fireEvent.change(within(dialog).getByLabelText('邀请码或邀请链接'), { target: { value: 'v4.example' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '加入组织' }));
+    expect(await within(dialog).findByText(/结果未知.*组织列表/)).toBeVisible();
+    expect(within(dialog).queryByText('完成')).toBeNull();
+    const reads = () => port.calls.slice(before).filter(call => call.method === 'orgfs.members');
+    expect(reads()).toHaveLength(0);
+    fireEvent.click(within(dialog).getByRole('button', { name: '核对组织列表' }));
+    const list = await screen.findByRole('group', { name: '切换组织' });
+    fireEvent.click(within(rowOf(list, key)).getByRole('button', { name: /组织名册/ }));
+    await waitFor(() => expect(reads().some(call => call.params.spaceId === JOIN_SPACE_ID)).toBe(true));
+    expect(reads().every(call => call.params.spaceId === JOIN_SPACE_ID)).toBe(true);
+    expect(port.calls.filter(call => call.method === 'org.join')).toHaveLength(1);
   });
 });
 

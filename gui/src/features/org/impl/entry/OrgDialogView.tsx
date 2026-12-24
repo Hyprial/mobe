@@ -181,6 +181,11 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
               ) : outcome.next ? <span className="org-dialog__next">{outcome.next}</span> : null}
             </Notice>
           ) : null}
+          {outcome?.reviewMembership ? (
+            <Button type="button" variant="secondary" disabled={busy || checking} onClick={onRecheck}>
+              核对组织列表
+            </Button>
+          ) : null}
           {pending || requestUnknown ? (
             <Button type="button" variant="secondary" disabled={waiting || busy || cooldown > 0} onClick={onRecheck}>
               {ORG_COPY.resumeRequest}
