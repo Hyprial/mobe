@@ -13,8 +13,6 @@ Decision record (hc-only step 2, #2463, 2026-12-24):
   could run more than the member may (t1rd, 2026-12-24).
   Codex looks from the Git root down to the folder, and for a worktree also in
   the main checkout.  A ``.git`` folder without ``HEAD`` is no Git root to it.
-- Under a policy ``prepare_codex_terminals`` resolves the folder once, and its
-  pair names the resolved path in ``cwd``, where the caller starts both programs.
 - When mobe cannot tell whether such a ``.codex`` exists, it counts as found.
 - ``trust_question_expected`` only forecasts Codex's question, so a config file
   that cannot be read gives None, "unknown", and never stops a launch.  Paths are
@@ -317,3 +315,124 @@ def build_codex_launch_inputs(
         expected_session_flags=flags,
         environment=provider_environment,
     )
+
+
+def _option_values(args: tuple[str, ...], *options: str) -> list[str]:
+    values: list[str] = []
+    index = 0
+    while index < len(args):
+        value = args[index]
+        if value in options:
+            if index + 1 >= len(args) or args[index + 1].startswith("-"):
+                raise ValueError(f"Codex app-server argument {value!r} needs a value")
+            values.append(args[index + 1])
+            index += 2
+            continue
+        matched = next(
+            (option for option in options if value.startswith(f"{option}=")), None
+        )
+        if matched is not None:
+            option_value = value[len(matched) + 1 :]
+            if not option_value:
+                raise ValueError(
+                    f"Codex app-server argument {matched!r} needs a value"
+                )
+            values.append(option_value)
+        index += 1
+    return values
+
+
+def _thread_execution_params(args: tuple[str, ...]) -> dict[str, object]:
+    """Translate Codex CLI execution-policy flags to app-server fields."""
+
+    from mobe.core.runtime.ports.interface import split_effort_args
+
+    args, effort = split_effort_args("codex", args)
+    value_options = {
+        "--model": ("--model", "-m"),
+        "--ask-for-approval": ("--ask-for-approval", "-a"),
+        "--sandbox": ("--sandbox", "-s"),
+    }
+    flags = {
+        "--approve-for-me",
+        "--dangerously-bypass-approvals-and-sandbox",
+    }
+    consumed: set[int] = set()
+    parsed: dict[str, str] = {}
+    index = 0
+    while index < len(args):
+        argument = args[index]
+        matched_name = next(
+            (
+                name
+                for name, spellings in value_options.items()
+                if argument in spellings
+                or any(argument.startswith(f"{spelling}=") for spelling in spellings)
+            ),
+            None,
+        )
+        if matched_name is not None:
+            values = _option_values(args, *value_options[matched_name])
+            if len(values) != 1:
+                raise ValueError(
+                    f"Codex app-server argument {matched_name!r} must appear once"
+                )
+            parsed[matched_name] = values[0]
+            if "=" not in argument:
+                consumed.update({index, index + 1})
+                index += 2
+            else:
+                consumed.add(index)
+                index += 1
+            continue
+        if argument in flags:
+            consumed.add(index)
+        index += 1
+    unsupported = [value for i, value in enumerate(args) if i not in consumed]
+    if unsupported:
+        raise ValueError(
+            "Codex app-server argument is not supported in managed mode: "
+            + ", ".join(repr(value) for value in unsupported)
+        )
+    if "--approve-for-me" in args and "--ask-for-approval" in parsed:
+        raise ValueError(
+            "Codex app-server arguments '--approve-for-me' and "
+            "'--ask-for-approval' cannot be combined"
+        )
+    if "--dangerously-bypass-approvals-and-sandbox" in args and (
+        "--ask-for-approval" in parsed or "--sandbox" in parsed
+    ):
+        raise ValueError(
+            "Codex app-server argument '--dangerously-bypass-approvals-and-sandbox' "
+            "cannot be combined with approval or sandbox overrides"
+        )
+
+    params: dict[str, object] = {}
+    if effort is not None:
+        params["config"] = {"model_reasoning_effort": effort}
+    model = parsed.get("--model")
+    if model is not None:
+        params["model"] = model
+    approval = parsed.get("--ask-for-approval")
+    if approval is not None:
+        if approval not in {"untrusted", "on-request", "never"}:
+            raise ValueError(
+                f"Codex app-server argument '--ask-for-approval' has invalid value {approval!r}"
+            )
+        params["approvalPolicy"] = approval
+    sandbox = parsed.get("--sandbox")
+    if sandbox is not None:
+        if sandbox not in {"read-only", "workspace-write", "danger-full-access"}:
+            raise ValueError(
+                f"Codex app-server argument '--sandbox' has invalid value {sandbox!r}"
+            )
+        params["sandbox"] = sandbox
+    if "--approve-for-me" in args:
+        params.update(
+            {"approvalsReviewer": "auto_review", "sandbox": "workspace-write"}
+        )
+    if "--dangerously-bypass-approvals-and-sandbox" in args:
+        params.update(
+            {"approvalPolicy": "never", "sandbox": "danger-full-access"}
+        )
+    return params
