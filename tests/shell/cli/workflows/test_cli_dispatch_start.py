@@ -21,10 +21,11 @@ from mobe.cli.commands.common.services import get_services as _cli_get_services
 import shutil as _cli_shutil
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
+from tests.support.providers.codex_login import codex_login as codex_login
 
 
 @pytest.fixture
-def wired(tmp_path, monkeypatch):
+def wired(tmp_path, monkeypatch, codex_login):
     app = application(tmp_path / "state")
     calls = []
 
