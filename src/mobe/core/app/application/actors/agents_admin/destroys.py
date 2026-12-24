@@ -461,8 +461,7 @@ class _AgentDestroyMixin:
         from mobe.core.app.application.model_binding.cleanup import mark_destroy, purge_deleted
 
         token = self._reserve_agent_destroy(agent.actor).reservation_token
-        plan = None
-        stopped, removed_routines, unbound, destroyed_messages = [], [], [], 0
+        plan, stopped, removed_routines, unbound, destroyed_messages = None, [], [], [], 0
         try:
             planned = self.agents.find_destroy_plan(agent.actor)
             if (recovering and (planned is None or planned[0].last_error is not None)
@@ -501,18 +500,19 @@ class _AgentDestroyMixin:
             last_error = "Automatic continuation interrupted" if recovering else plan.last_error
             live = (record := self.agents.current(agent.actor)) is not None and record.entity_token == plan.entity_token
             attempt = f"plan:{agent.agent_id}"
-            for step in ("1", "2", "3", "4", "5"):
+            self.agents.record_destroy_step(plan, step="1", last_error=last_error)
+            plan = replace(plan, step="1", last_error=last_error)
+            workspace = self._destroy_preview_workspace(agent.actor, live=live)
+            if live:
+                mark_destroy(self, current, attempt)
+                self._settle_destroy_launches(agent)
+                stopped = self._stop_agent_runtime(actor, keep=None, deleting=True)
+                self._drop_persona_route(actor)
+                self._release_agent_binding(actor)
+            for step in ("2", "3", "4", "5"):
                 self.agents.record_destroy_step(plan, step=step, last_error=last_error)
                 plan = replace(plan, step=step, last_error=last_error)
-                if step == "1":
-                    workspace = self._destroy_preview_workspace(agent.actor, live=live)
-                    if live:
-                        mark_destroy(self, current, attempt)
-                        self._settle_destroy_launches(agent)
-                        stopped = self._stop_agent_runtime(actor, keep=None, deleting=True)
-                        self._drop_persona_route(actor)
-                        self._release_agent_binding(actor)
-                elif step == "2" and live:
+                if step == "2" and live:
                     removed_routines = self._remove_agent_routines(agent, plan, self._destroy_routines(agent))
                 elif step == "3" and live:
                     destroyed_messages = self._destroy_agent_messages(agent)
