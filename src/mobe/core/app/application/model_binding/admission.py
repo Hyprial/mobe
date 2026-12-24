@@ -246,10 +246,13 @@ def _has_ended(row):
     try:
         if probe_process_group_or_pid(pid).state is ProcessLivenessState.DEAD:
             probe_process(pid)
-        running = process_birth_identity(pid)
     except ProcessLookupError:
         return True
     except (OSError, ProcessLivenessProbeError):
+        return False
+    try:
+        running = process_birth_identity(pid)
+    except OSError:
         return False
     return bool(marker and running and process_identities_comparable(marker, running)
                 and not process_identities_match(marker, running))

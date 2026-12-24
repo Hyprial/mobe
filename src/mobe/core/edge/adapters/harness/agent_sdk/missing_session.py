@@ -39,13 +39,19 @@ def claude_answered_missing(stderr: bytes | bytearray, session_id: str) -> bool:
 
 
 def transcript_is_absent(environment: Mapping[str, str], session_id: str) -> bool:
-    """True only if every directory that could hold the transcript was read."""
+    """Whether no directory that could hold the transcript has it; one that cannot be read refuses the start."""
 
-    names = _transcript_names(environment)
-    if names is None or f"{session_id}.jsonl" in names:
-        return False
+    transcript = f"{session_id}.jsonl"
     home = environment.get("MOBE_AGENT_DIR")
-    return not home or _absent_from_older_folders(os.path.join(home, "model-launch"), f"{session_id}.jsonl")
+    try:
+        return transcript not in _transcript_names(environment) and (
+            not home or _absent_from_older_folders(os.path.join(home, "model-launch"), transcript)
+        )
+    except OSError as error:
+        raise ConnectionError(
+            f"Claude has no conversation {session_id}, and no new one was opened because "
+            f"it may still be in a folder that cannot be read: {error}"
+        ) from error
 
 
 def _absent_from_older_folders(older: str, transcript: str) -> bool:
@@ -53,41 +59,33 @@ def _absent_from_older_folders(older: str, transcript: str) -> bool:
         folders = os.listdir(older)
     except FileNotFoundError:
         return True
-    except OSError:
-        return False
     for folder in folders:
         config = os.path.join(older, folder, "claude")
         try:
             os.stat(os.path.join(config, "projects"))
         except (FileNotFoundError, NotADirectoryError):
             continue
-        except OSError:
-            return False
-        names = _transcript_names({"CLAUDE_CONFIG_DIR": config})
-        if names is None or transcript in names:
+        if transcript in _transcript_names({"CLAUDE_CONFIG_DIR": config}):
             return False
     return True
 
 
-def _transcript_names(environment: Mapping[str, str]) -> set[str] | None:
+def _transcript_names(environment: Mapping[str, str]) -> set[str]:
     config = environment.get("CLAUDE_CONFIG_DIR") or os.path.join(
         environment.get("HOME", ""), ".claude"
     )
     if not os.path.isabs(config):
-        return None
+        raise OSError(f"{config} is not an absolute path")
     names: set[str] = set()
-    try:
-        with os.scandir(os.path.join(config, "projects")) as projects:
-            for entry in projects:
-                if not entry.is_dir():
-                    if entry.is_symlink():
-                        return None
-                    names.add(entry.name)
-                    continue
-                with os.scandir(entry.path) as transcripts:
-                    names.update(item.name for item in transcripts)
-    except OSError:
-        return None
+    with os.scandir(os.path.join(config, "projects")) as projects:
+        for entry in projects:
+            if not entry.is_dir():
+                if entry.is_symlink():
+                    raise OSError(f"{entry.path} is a link that leads to no directory")
+                names.add(entry.name)
+                continue
+            with os.scandir(entry.path) as transcripts:
+                names.update(item.name for item in transcripts)
     return names
 
 
@@ -99,8 +97,6 @@ def replace_session(
     recorded = _recorded_successors(directory, missing)
     if recorded:
         names = _transcript_names(environment)
-        if names is None:
-            raise OSError("cannot read the transcripts of the recorded sessions")
         for session_id in reversed(recorded):
             if f"{session_id}.jsonl" in names:
                 return "resume", session_id

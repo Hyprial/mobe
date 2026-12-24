@@ -24,8 +24,9 @@ Verified facts the rules rest on:
   date path is preserved verbatim on the target so the app-server's rollout
   scan finds the thread unchanged.
 
-``glob`` skips a directory it cannot read, so an empty result proves nothing by
-itself: "not found" is raised only after every directory searched was read.
+``glob`` skips a directory it cannot read, so an empty result would prove nothing.
+Each search is one pass that returns the files and raises on the first directory it
+cannot read; a second look could succeed where the first one failed.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -70,15 +72,28 @@ def _real_cwd(cwd: str) -> str:
     return str(Path(cwd).expanduser().resolve())
 
 
-def _require_readable(searched: Path) -> None:
-    """Raise unless every directory below *searched* can be listed; a missing one holds nothing."""
+def _scan(searched: Path, matches: Callable[[str], bool], *, depth: int | None) -> list[Path]:
+    """List the matching files *depth* folders below *searched* (None: at any depth) in one pass."""
 
-    def stop(error: OSError) -> None:
-        if not isinstance(error, FileNotFoundError):
-            raise SessionFileError(f"cannot read {error.filename}: {error.strerror}") from error
-
-    for _ in os.walk(searched, onerror=stop):
-        pass
+    found: list[Path] = []
+    pending = [(Path(searched), 0)]
+    while pending:
+        folder, level = pending.pop()
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=depth is not None):
+                        if depth is None or level < depth:
+                            pending.append((Path(entry.path), level + 1))
+                    elif depth in (None, level) and matches(entry.name):
+                        found.append(Path(entry.path))
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            raise SessionFileError(
+                f"cannot read {error.filename or folder}: {error.strerror or error}"
+            ) from error
+    return sorted(found)
 
 
 def claude_session_file(config_home: Path, cwd: str, session_id: str) -> Path:
@@ -103,9 +118,8 @@ def claude_session_file_in_session_root(
     direct = projects / claude_project_dir_name(cwd) / f"{session_id}.jsonl"
     if direct.is_file():
         return direct
-    matches = sorted(projects.glob(f"*/{session_id}.jsonl")) if projects.is_dir() else []
+    matches = _scan(projects, f"{session_id}.jsonl".__eq__, depth=1)
     if not matches:
-        _require_readable(projects)
         raise SessionFileNotFound(
             f"no claude session file for {session_id} under {projects}"
         )
@@ -180,13 +194,8 @@ def pi_session_file_in_dir(session_dir: Path, session_ref: str) -> Path:
     from mobe.core.edge.adapters.harness.pi.session import pi_session_id
 
     sanitized = pi_session_id(session_ref)
-    matches = (
-        sorted(session_dir.glob(f"*_{sanitized}.jsonl"))
-        if session_dir.is_dir()
-        else []
-    )
+    matches = _scan(session_dir, lambda name: name.endswith(f"_{sanitized}.jsonl"), depth=0)
     if not matches:
-        _require_readable(session_dir)
         raise SessionFileNotFound(
             f"no pi session file for {session_ref!r} (pi id {sanitized!r}) "
             f"under {session_dir}"
@@ -291,11 +300,8 @@ def codex_rollout_file_in_session_root(
     """Locate a Codex rollout from P22's already-resolved session root."""
 
     sessions = Path(session_root)
-    matches = (
-        sorted(sessions.rglob(f"*{thread_id}.jsonl")) if sessions.is_dir() else []
-    )
+    matches = _scan(sessions, lambda name: name.endswith(f"{thread_id}.jsonl"), depth=None)
     if not matches:
-        _require_readable(sessions)
         raise SessionFileNotFound(
             f"no codex rollout for thread {thread_id} under {sessions}"
         )
