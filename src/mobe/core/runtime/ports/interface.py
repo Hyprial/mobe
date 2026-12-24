@@ -40,6 +40,10 @@ from .agent_runtime import (
     validate_shared_credential_binding, validate_shared_credential_environment,
     verify_native_projection, whitelist_replacement_environment,
 )
+from .device_move import (
+    MAX_MOVE_BLOCK_BYTES, MAX_MOVE_BLOCKS, DeviceMovePort, DeviceRosters, MoveBlock, MoveChannel, MoveChannelBroken,
+    MoveKeyPort, MoveRefusal, MoveRefused, OwnDevice, RosterReader,
+)
 from .harness import (
     PROCESS_FORCE_JOIN_SECONDS, STDERR_TAIL_BYTES, STDERR_TAIL_LINES,
     STDERR_TRUNCATION_MARKER, TURN_IDLE_TIMEOUT_ENV, TURN_TIMEOUT_ENV, BaseRunState,
@@ -794,5 +798,7 @@ __all__ = [
     "pi_effective_model_selection", "pi_model_args", "pi_model_definitions",
     "pi_provider_environment", "require_deepseek_key", "split_effort_args",
     "validate_endpoint", "validate_key", "validate_model_selection", "with_reasoning_effort",
+    "MAX_MOVE_BLOCK_BYTES", "MAX_MOVE_BLOCKS", "DeviceMovePort", "DeviceRosters", "MoveBlock", "MoveChannel", "MoveChannelBroken",
+    "MoveKeyPort", "MoveRefusal", "MoveRefused", "OwnDevice", "RosterReader",
     "ignore_agent_directory_notice",
 ]

@@ -770,4 +770,8 @@ NATIVE_ORIGINS_PART = {
     "core/app/autoupdate/retry.py": ("resident", ("new-module: daemon-owned upgrade retry journal",)),
     "core/domain/messaging/conversations/groups/membership.py": ("resident", ("new-module: commit manual group member changes and record retries (#2133)",)),
     "core/domain/cells/kinds/org/signed_roster/__init__.py": ("resident", ("new-module: signed device list rows (#2629)",)),
+    "core/runtime/ports/device_move/__init__.py": ("resident", ("new-module: device check and encrypted channel port of an Agent move (#2720)",)),
+    "core/edge/adapters/teleport/__init__.py": ("binding", ("new-module: encrypted transfer between two devices of one user (#2720)",)),
+    "core/edge/adapters/teleport/channel.py": ("resident", ("new-module: encrypted blocks of one Agent move (#2720)",)),
+    "core/edge/adapters/teleport/devices.py": ("resident", ("new-module: confirm own devices and hand over the content key (#2720)",)),
 }
