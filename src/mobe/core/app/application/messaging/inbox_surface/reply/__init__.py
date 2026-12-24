@@ -35,7 +35,8 @@ Decision notes:
   stays pending instead of being acked into an undeliverable outbox row.
 - The entry member in a terminal answers the Agent's mail as the Agent (#2467).
   Its read keys are asked for in this call, so a former entry finds no message.
-  The scope of a supervised turn is for headless members only.
+  Every other terminal member answers its own mail from its own address.  The
+  scope of a supervised turn is for headless members only.
 """
 
 from __future__ import annotations
@@ -102,8 +103,7 @@ class _MessageReplyMixin:
             if self._harness_entry_member(agent) != actor:
                 raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, self._not_pending_text(actor))
             return None if actor in self._interactive_member_actors() else (actor, agent.cell_id, actor)
-        cell = self._terminal_member_cell(actor)
-        if cell is not None and cell[1] == cell[2]:
+        if actor in self._interactive_member_actors():
             return None
         name, _ = member
         agent = self.agents.get(name)
