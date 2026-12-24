@@ -5,6 +5,7 @@ mod listener;
 
 use crate::{
     ensure_same_user, platform, Canceller, Connection, ErrorKind, Result, MAX_REQUEST_BYTES,
+    MAX_RESPONSE_BYTES,
 };
 use listener::{Listener, Peer};
 use std::io::{Read, Write};
@@ -112,6 +113,41 @@ fn an_unreadable_identity_is_refused() {
     assert_eq!(kind(refused), ErrorKind::IdentityUnreadable);
     let (_listener, client, _peer) = pair();
     ensure_same_user(client.inner.stream.peer_identity(), &own).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn an_administrators_pipe_is_refused_under_its_own_error() {
+    let own = platform::own_identity().unwrap();
+    let administrators = vec![1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x20, 2, 0, 0];
+    let refused = ensure_same_user(Ok(administrators), &own);
+    assert_eq!(kind(refused), ErrorKind::OwnedByAdministrators);
+    let mut other = own.clone();
+    listener::alter(&mut other);
+    let refused = ensure_same_user(Ok(other), &own);
+    assert_eq!(kind(refused), ErrorKind::NotSameUser);
+    let (_listener, client, mut peer) = pair();
+    assert_round_trip(&client, &mut peer);
+}
+
+#[test]
+fn a_line_that_is_too_long_to_read_ends_the_connection() {
+    let mut line = vec![b'x'; MAX_RESPONSE_BYTES];
+    let (_listener, client, mut peer) = pair();
+    thread::scope(|scope| {
+        let received = scope.spawn(|| client.read_line(LONG).unwrap());
+        peer.write_all(&line).unwrap();
+        peer.write_all(b"\n").unwrap();
+        assert!(received.join().unwrap() == line);
+    });
+    line.push(b'x');
+    thread::scope(|scope| {
+        let refused = scope.spawn(|| kind(client.read_line(LONG)));
+        peer.write_all(&line).unwrap();
+        assert_eq!(refused.join().unwrap(), ErrorKind::InvalidInput);
+    });
+    assert_eq!(kind(client.read_line(LONG)), ErrorKind::Cancelled);
+    assert_eq!(kind(client.write_line(b"next", LONG)), ErrorKind::Cancelled);
 }
 
 #[test]

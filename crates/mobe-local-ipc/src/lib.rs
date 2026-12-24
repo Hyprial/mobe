@@ -44,6 +44,11 @@ pub enum ErrorKind {
     IdentityUnreadable,
     /// The peer belongs to another user; the connection was refused.
     NotSameUser,
+    /// The Windows pipe belongs to the Administrators group; the connection was
+    /// refused. This is usually an older daemon started as administrator, so
+    /// callers should tell the user to update the command line tool and restart
+    /// the daemon.
+    OwnedByAdministrators,
     /// The peer closed the connection.
     Closed,
     /// The queue or pipe was still full at the deadline.
@@ -185,7 +190,8 @@ impl Connection {
     }
 
     /// Returns the next line without its newline. A timeout keeps the bytes
-    /// received so far for the next call.
+    /// received so far for the next call; a line that is too long ends the
+    /// connection.
     pub fn read_line(&self, timeout: Duration) -> Result<Vec<u8>> {
         let deadline = deadline_after(timeout)?;
         let mut incoming = lock(&self.inner.incoming);
@@ -194,6 +200,8 @@ impl Connection {
             let newline = incoming[scanned..].iter().position(|byte| *byte == b'\n');
             scanned = newline.map_or(incoming.len(), |offset| scanned + offset);
             if scanned > MAX_RESPONSE_BYTES {
+                *incoming = Vec::new();
+                self.close();
                 return Err(ErrorKind::InvalidInput.into());
             }
             if newline.is_some() {
@@ -245,10 +253,11 @@ impl Connection {
 }
 
 fn ensure_same_user(peer: Result<Identity>, own: &Identity) -> Result<()> {
-    if peer? == *own {
+    let peer = peer?;
+    if peer == *own {
         return Ok(());
     }
-    Err(ErrorKind::NotSameUser.into())
+    Err(platform::refusal(&peer).into())
 }
 
 fn deadline_after(timeout: Duration) -> Result<Instant> {

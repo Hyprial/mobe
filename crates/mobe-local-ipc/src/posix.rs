@@ -134,6 +134,11 @@ pub(crate) fn own_identity() -> Result<Identity> {
     Ok(unsafe { libc::geteuid() })
 }
 
+/// The error for a peer that is not the current user.
+pub(crate) fn refusal(_peer: &Identity) -> ErrorKind {
+    ErrorKind::NotSameUser
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) fn peer_identity(fd: RawFd) -> Result<Identity> {
     let (credential, length) =

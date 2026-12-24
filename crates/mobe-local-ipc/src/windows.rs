@@ -1,8 +1,8 @@
 //! Named-pipe transport matching `windows_pipe.py`: the endpoint file names the
 //! pipe, and the pipe is opened with anonymous impersonation so that the server
 //! cannot act as this user. The peer is judged by the owner SID of the connected
-//! pipe object, which must be the current user; the Administrators group is not
-//! accepted. Every overlapped operation is settled before its buffers go away.
+//! pipe object, which must be the current user; the Administrators group is
+//! refused under its own error. Every overlapped operation is settled before its buffers go away.
 
 use crate::{Error, ErrorKind, Result, RETRY_INTERVAL};
 use std::fs::{File, OpenOptions};
@@ -20,8 +20,8 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
 use windows_sys::Win32::Security::{
-    GetLengthSid, GetTokenInformation, IsValidSid, TokenUser, OWNER_SECURITY_INFORMATION, PSID,
-    TOKEN_QUERY, TOKEN_USER,
+    GetLengthSid, GetTokenInformation, IsValidSid, IsWellKnownSid, TokenUser,
+    WinBuiltinAdministratorsSid, OWNER_SECURITY_INFORMATION, PSID, TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     ReadFile, WriteFile, FILE_FLAG_OVERLAPPED, SECURITY_ANONYMOUS,
@@ -189,6 +189,15 @@ pub(crate) fn own_identity() -> Result<Identity> {
         return Err(unreadable());
     }
     unsafe { sid_bytes((*pointer.cast::<TOKEN_USER>()).User.Sid) }
+}
+
+/// The error for a peer that is not the current user.
+pub(crate) fn refusal(peer: &Identity) -> ErrorKind {
+    let sid = peer.as_ptr().cast_mut().cast();
+    if unsafe { IsWellKnownSid(sid, WinBuiltinAdministratorsSid) } != 0 {
+        return ErrorKind::OwnedByAdministrators;
+    }
+    ErrorKind::NotSameUser
 }
 
 pub(crate) fn peer_identity(pipe: HANDLE) -> Result<Identity> {
