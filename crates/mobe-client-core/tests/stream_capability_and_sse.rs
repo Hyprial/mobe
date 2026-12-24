@@ -5,7 +5,7 @@ mod support;
 use mobe_client_core::{
     build_stream_request, compute_catalog_digest, compute_method_revision, open_event_stream,
     ClientError, HelloOk, MethodDescriptor, MobileSession, SessionTimeouts, ValidatedDescriptor,
-    CAPABILITY_SERVER_STREAM, WIRE_VERSION,
+    CAPABILITY_OWNER_NAME, CAPABILITY_SERVER_STREAM, WIRE_VERSION,
 };
 use serde_json::{json, Value};
 use support::{
@@ -116,7 +116,10 @@ fn connect_falls_back_to_legacy_hello_and_forbids_unary_stream_calls() {
     let t = FakeTransport::new();
     let (s_reject_caps, tx_reject) = FakeStream::from_responders(vec![Box::new(|req| {
         assert_eq!(req["type"], "hello");
-        assert_eq!(req["capabilities"], json!([CAPABILITY_SERVER_STREAM]));
+        assert_eq!(
+            req["capabilities"],
+            json!([CAPABILITY_SERVER_STREAM, CAPABILITY_OWNER_NAME])
+        );
         json_frame(json!({
             "wire": WIRE_VERSION,
             "type": "response",
@@ -155,7 +158,10 @@ fn connect_falls_back_to_legacy_hello_and_forbids_unary_stream_calls() {
     assert_eq!(decode_frames(&tx_legacy.lock().unwrap().written).len(), 1);
 
     let (s_stream, tx_stream) = FakeStream::from_responders(vec![Box::new(|req| {
-        assert_eq!(req["capabilities"], json!([CAPABILITY_SERVER_STREAM]));
+        assert_eq!(
+            req["capabilities"],
+            json!([CAPABILITY_SERVER_STREAM, CAPABILITY_OWNER_NAME])
+        );
         json_frame(stream_hello_ok_json(
             req["requestId"].as_str().unwrap(),
             "u:owner-new",
@@ -193,6 +199,36 @@ fn connect_falls_back_to_legacy_hello_and_forbids_unary_stream_calls() {
     assert!(matches!(auth_err, ClientError::Wire(ref w) if w.code == "CALLER_NOT_AUTHORIZED"));
     assert_eq!(decode_frames(&tx_auth_fail.lock().unwrap().written).len(), 1);
     assert!(tx_unused.lock().unwrap().written.is_empty());
+}
+
+#[test]
+fn connect_reads_the_owner_name_and_accepts_a_daemon_that_does_not_send_it() {
+    for (sent, read) in [
+        (Some("alice"), Some("alice")),
+        (Some("  "), None),
+        (None, None),
+    ] {
+        let t = FakeTransport::new();
+        let (stream, _tx) = FakeStream::from_responders(vec![Box::new(move |req| {
+            let mut reply =
+                stream_hello_ok_json(req["requestId"].as_str().unwrap(), "u:owner", 3, true);
+            if let Some(name) = sent {
+                reply["ownerName"] = json!(name);
+            }
+            json_frame(reply)
+        })]);
+        t.push(stream);
+        let mut session = MobileSession::new(
+            t.clone(),
+            intro_a(),
+            [0x11; 32],
+            bearer(),
+            SessionTimeouts::default(),
+        );
+        let descriptor = session.connect().unwrap();
+        assert_eq!(descriptor.owner_name(), read);
+        assert_eq!(descriptor.owner_scope(), "u:owner");
+    }
 }
 
 #[test]
