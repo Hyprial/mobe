@@ -6,7 +6,7 @@ PAC：`wf-f46d28966d1f4848b4e7c232a1cf9602` / node `visual`
 
 ## 范围与基线
 
-- worktree：`/home/huangjiajia/HyprialOS/.worktrees/gui-dev01-v17-visual-20261028`
+- worktree：`/workspace/repo/.worktrees/gui-dev01-v17-visual-20261028`
 - branch：`feat/gui-dev01-v17-visual-20261028`
 - base：`c0cae2b71159f8369d40c250b5346959c812537a`
 - 未修改正在运行的预览 worktree `gui-dev01-onboarding-20261028`；未 push、未合 dev/intg、未发布或重启服务。
@@ -14,8 +14,8 @@ PAC：`wf-f46d28966d1f4848b4e7c232a1cf9602` / node `visual`
 
 ## 原型与资产来源
 
-- 原型：`/mnt/d/Users/nity/Downloads/Hyprial-mvp-desktop-v17.html`，只读视觉参考，**不声明为团队全站最新设计**。
-- 经批准的 vendor 副本：`/home/huangjiajia/HyprialOS/gui-fix-records/2026-10-25-prototype-v17/vendor/Hyprial-mvp-desktop-v17.html`。
+- 原型：`/workspace/downloads/Hyprial-mvp-desktop-v17.html`，只读视觉参考，**不声明为团队全站最新设计**。
+- 经批准的 vendor 副本：`/workspace/repo/gui-fix-records/2026-10-25-prototype-v17/vendor/Hyprial-mvp-desktop-v17.html`。
 - 原型 SHA-256：`c7e5ae80067c29dfe773f394bb95fa3fb9f2883c11504c012c28201013017348`。
   - 源文件直接 `sha256sum` 被工具策略阻止；已用 `cmp` 验证 vendor 副本与源文件逐字节一致，SHA 取自该批准副本，不声称直接对源文件取哈希。
 - 品牌资产：`../../src/features/dev01/onboarding/assets/hyprial-lock-full.png`

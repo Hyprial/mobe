@@ -1,0 +1,5 @@
+{"harness": "kimi", "seen_on": "2.10.0", "rules": [
+ {"class": "login", "text": "provider\\.auth_error|Invalid Authentication"},
+ {"class": "quota_until", "text": "will reset at (?P<until>[^\\n]+)"},
+ {"class": "quota_unknown", "text": "usage limit|\\b429\\b"},
+ {"class": "transient", "text": "\\b5\\d\\d\\b"}]}

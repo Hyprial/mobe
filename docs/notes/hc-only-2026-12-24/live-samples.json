@@ -1,0 +1,110 @@
+[
+ {
+  "source": "live terminal",
+  "harness": "claude",
+  "status": {
+   "app": "claude-code",
+   "msg": "API Error: Request rejected (429) · Kimi Code: You've reached your 5-hour usage limit. Your quota will reset when the current 5-hour window ends. To continue now, purchase extra usage or upgrade your plan: https://www.kimi.com/settings/subscription?tab=quota (out of its allowance: not asked again before 08:42 UTC+8)",
+   "state": "error"
+  },
+  "screen_bottom": [
+   "⎿  UserPromptSubmit says: 🕐 2026-12-24 08:14:54",
+   "∷ API Error: Request rejected (429) · Kimi Code: You've reached your 5-hour usage limit. Your quota will reset when the current 5-hour window ends. To continue now, purchase extra usage or",
+   "upgrade your plan: https://www.kimi.com/settings/subscription?tab=quota (out of its allowance: not asked again before 08:42 UTC+8)",
+   "✔ Update installed · Restart to update",
+   "❯",
+   "<user>'s <dir>/ group/high-tier (75% remaining)",
+   "-- INSERT -- ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 1 agent"
+  ]
+ },
+ {
+  "source": "live terminal",
+  "harness": "claude",
+  "status": {
+   "app": "claude-code",
+   "msg": "API Error: 502 ChatGPT: <account>'s sign-in has expired — add the account again to use it. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (127.0.0.1:3425).",
+   "state": "error"
+  },
+  "screen_bottom": [
+   "⎿  UserPromptSubmit says: 🕐 2026-12-23 17:03:19",
+   "∷ API Error: 502 ChatGPT: <account>'s sign-in has expired — add the account again to use it. This is a server-side issue, usually temporary — try again in a moment.",
+   "If it persists, check your inference gateway (127.0.0.1:3425).",
+   "new task? /clear to save 146.8k tokens · ✔ Update installed · Restart to update",
+   "❯ Send a message to try again",
+   "<user>'s <dir>/ GPT-6.3 Astra · ChatGPT (46% remaining)",
+   "-- INSERT -- ⏵⏵ bypass permissions on (shift+tab to cycle) · PR #1871 · ← 1 agent"
+  ]
+ },
+ {
+  "source": "live terminal",
+  "harness": "claude",
+  "status": {
+   "app": "claude-code",
+   "msg": "API Error: Request rejected (429) · Kimi Code: You've reached your 5-hour usage limit. Your quota will reset when the current 5-hour window ends. To continue now, purchase extra usage or upgrade your plan: https://www.kimi.com/settings/subscription?tab=quota (out of its allowance: not asked again before 08:42 UTC+8)",
+   "state": "error"
+  },
+  "screen_bottom": [
+   "⎿  UserPromptSubmit says: 🕐 2026-12-24 06:58:21",
+   "∷ API Error: Request rejected (429) · Kimi Code: You've reached your 5-hour usage limit. Your quota will reset when the current 5-hour window ends. To continue now, purchase extra usage or",
+   "upgrade your plan: https://www.kimi.com/settings/subscription?tab=quota (out of its allowance: not asked again before 08:42 UTC+8)",
+   "new task? /clear to save 153.3k tokens · ✔ Update installed · Restart to update",
+   "❯",
+   "<user>'s <dir>/ group/high-tier (44% remaining)",
+   "-- INSERT -- ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 1 agent"
+  ]
+ },
+ {
+  "source": "live terminal",
+  "harness": "claude",
+  "status": {
+   "app": "claude-code",
+   "msg": "API Error: Request rejected (429) · Kimi Code: You've reached your 5-hour usage limit. Your quota will reset when the current 5-hour window ends. To continue now, purchase extra usage or upgrade your plan: https://www.kimi.com/settings/subscription?tab=quota (out of its allowance: not asked again before 08:42 UTC+8)",
+   "state": "error"
+  },
+  "screen_bottom": [
+   "106",
+   "∷ API Error: Request rejected (429) · Kimi Code: You've reached your 5-hour usage limit. Your quota will reset when the current 5-hour window ends. To continue now, purchase extra usage or",
+   "upgrade your plan: https://www.kimi.com/settings/subscription?tab=quota (out of its allowance: not asked again before 08:42 UTC+8)",
+   "new task? /clear to save 215.9k tokens",
+   "❯",
+   "<user>'s <dir>/ group/high-tier (21% remaining)",
+   "-- INSERT -- ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 1 agent"
+  ]
+ },
+ {
+  "source": "live terminal",
+  "harness": "claude",
+  "status": {
+   "app": "claude-code",
+   "msg": "API Error: Request rejected (429) · ChatGPT: The usage limit has been reached (out of its allowance: not asked again before Dec 27 05:59 UTC+8)",
+   "state": "error"
+  },
+  "screen_bottom": [
+   "⎿  Referenced file <path>",
+   "Ran 1 shell command",
+   "⎿  Skills restored (hc)",
+   "∷ API Error: Request rejected (429) · ChatGPT: The usage limit has been reached (out of its allowance: not asked again before Dec 27 05:59 UTC+8)",
+   "❯",
+   "<user>'s <dir>/ group/high-tier (100% remaining)",
+   "-- INSERT -- ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 1 agent"
+  ]
+ },
+ {
+  "source": "live terminal",
+  "harness": "claude",
+  "status": {
+   "app": "claude-code",
+   "msg": "API Error: Request rejected (429) · Kimi Code: You've reached your 5-hour usage limit. Your quota will reset when the current 5-hour window ends. To continue now, purchase extra usage or upgrade your plan: https://www.kimi.com/settings/subscription?tab=quota (out of its allowance: not asked again before 08:42 UTC+8)",
+   "state": "error"
+  },
+  "screen_bottom": [
+   "… +15 lines",
+   "∷ API Error: Request rejected (429) · Kimi Code: You've reached your 5-hour usage limit. Your quota will reset when the current 5-hour window ends. To continue now, purchase extra usage or",
+   "upgrade your plan: https://www.kimi.com/settings/subscription?tab=quota (out of its allowance: not asked again before 08:42 UTC+8)",
+   "new task? /clear to save 192k tokens",
+   "❯",
+   "<user>'s <dir>/ group/high-tier (30% remaining)",
+   "-- INSERT -- ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 1 agent"
+  ]
+ }
+]

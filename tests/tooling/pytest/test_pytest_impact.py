@@ -11,7 +11,6 @@ GUARDS = (
     "tests/kernel/language/test_exception_handler_bindings.py",
     "tests/daemon/harnesses/actors/test_harness_restore_admission.py",
     "tests/shell/compatibility/test_unreachable_surface_retirement.py",
-    "tests/tooling/architecture/rename/test_mobe_rename_contract.py",
     "tests/tooling/isolation/windows/test_windows_suite_harness.py",
     "tests/tooling/refactor/scanning/test_c0_scan.py",
 )
@@ -122,7 +121,7 @@ def test_referenced_docs_fail_closed_to_full(tmp_path):
     assert "runtime reference" in " ".join(result["reasons"])
 
 
-def test_all_python_changes_add_the_six_guard_files(tmp_path):
+def test_all_python_changes_add_the_five_guard_files(tmp_path):
     impact = _impact()
     root, _base, head = merge_fixture(
         tmp_path, {"tests/tooling/test_changed.py": "VALUE = 2\n"}

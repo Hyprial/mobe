@@ -1,4 +1,4 @@
-import { Stepper, type StepDefinition } from '../../../../components/primitives';
+import { Notice, Stepper, type StepDefinition } from '../../../../components/primitives';
 import { ORG_COPY } from '../domain/copy';
 import type { LeavePreview, RemovalPreview } from '../domain/types';
 
@@ -16,44 +16,48 @@ export function RemovalPreviewView({
   readonly previous?: RemovalPreview | LeavePreview | null;
 }) {
   const isNew = (device: string) => Boolean(previous) && !previous?.devices.includes(device);
+  const isRemoval = 'revision' in preview;
   return (
-    <dl className="org-manage-dialog__facts">
-      <div>
-        <dt>受影响的设备</dt>
-        <dd>
-          {preview.devices.length > 0 ? (
-            <ul className="org-manage-dialog__devices">
-              {preview.devices.map((device) => (
-                <li key={device}>
-                  {device}
-                  {isNew(device) ? <span className="org-manage-dialog__tag">新出现</span> : null}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            '没有设备'
-          )}
-        </dd>
-      </div>
-      <div>
-        <dt>tailnet</dt>
-        <dd>{preview.tailnet}</dd>
-      </div>
-      <div>
-        <dt>管理设备</dt>
-        <dd>{preview.authority}</dd>
-      </div>
-      <div>
-        <dt>{'revision' in preview ? ORG_COPY.removalImpactLabel : ORG_COPY.leaveImpactLabel}</dt>
-        <dd>{preview.impact}</dd>
-      </div>
-      {'revision' in preview ? (
+    <>
+      <dl className="org-manage-dialog__facts">
         <div>
-          <dt>预览版本</dt>
-          <dd>{preview.revision}</dd>
+          <dt>受影响的设备</dt>
+          <dd>
+            {preview.devices.length > 0 ? (
+              <ul className="org-manage-dialog__devices">
+                {preview.devices.map((device) => (
+                  <li key={device}>
+                    {device}
+                    {isNew(device) ? <span className="org-manage-dialog__tag">新出现</span> : null}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              '没有设备'
+            )}
+          </dd>
         </div>
-      ) : null}
-    </dl>
+        <div>
+          <dt>tailnet</dt>
+          <dd>{preview.tailnet}</dd>
+        </div>
+        <div>
+          <dt>管理设备</dt>
+          <dd>{preview.authority}</dd>
+        </div>
+        <div>
+          <dt>{isRemoval ? ORG_COPY.removalImpactLabel : ORG_COPY.leaveImpactLabel}</dt>
+          <dd>{preview.impact}</dd>
+        </div>
+        {isRemoval ? (
+          <div>
+            <dt>预览版本</dt>
+            <dd>{preview.revision}</dd>
+          </div>
+        ) : null}
+      </dl>
+      <Notice tone="warning">{isRemoval ? ORG_COPY.removalRejoinWarning : ORG_COPY.leaveRejoinWarning}</Notice>
+    </>
   );
 }
 

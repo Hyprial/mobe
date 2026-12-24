@@ -6,7 +6,7 @@ Push, schedule, workflow-dispatch, malformed pull-request data, `main`, and `rel
 
 Unreferenced `docs/**/*.md` changes map to `tests/tooling/`. A documentation path is referenced when its full path or basename occurs in the runtime corpus. The corpus covers tests, active scripts, contract files, source Python with tokenizer comments removed, `.github`, `pyproject.toml`, and `GLOSSARY.md`. Scan failures use the complete suite.
 
-Pure test changes are selected conservatively. An unreferenced test module may run alone. A helper, fixture, deleted module, referenced module, unsafe dynamic import, unreadable source, or cross-directory dependency expands the selection through the reverse reference closure. Any Python change adds the six cross-repository guard tests. A missing guard uses the complete suite.
+Pure test changes are selected conservatively. An unreferenced test module may run alone. A helper, fixture, deleted module, referenced module, unsafe dynamic import, unreadable source, or cross-directory dependency expands the selection through the reverse reference closure. Any Python change adds the five cross-repository guard tests. A missing guard uses the complete suite.
 
 The selector enumerates tests with `git ls-files -z` and validates every returned path as a regular non-symlink file. `--plan-only` prints the plan. `--emit-shard K/N --out PATH --meta PATH` writes one path per line and a controlled metadata file. Selected plans of 16 files or fewer place all files in shard 1. Larger selected plans and full plans use zero-based round-robin assignment with `i % N == K - 1`.
 
