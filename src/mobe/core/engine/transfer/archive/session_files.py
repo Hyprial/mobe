@@ -72,6 +72,17 @@ def _real_cwd(cwd: str) -> str:
     return str(Path(cwd).expanduser().resolve())
 
 
+def _leads_to_folder(entry: os.DirEntry[str], *, links: bool) -> bool:
+    """Whether to look inside; a link that leads nowhere holds nothing and is passed over."""
+
+    if not entry.is_symlink():
+        return entry.is_dir(follow_symlinks=False)
+    try:
+        return links and entry.is_dir()
+    except OSError:
+        return False
+
+
 def _scan(searched: Path, matches: Callable[[str], bool], *, depth: int | None) -> list[Path]:
     """List the matching files *depth* folders below *searched* (None: at any depth) in one pass."""
 
@@ -82,9 +93,8 @@ def _scan(searched: Path, matches: Callable[[str], bool], *, depth: int | None) 
         try:
             with os.scandir(folder) as entries:
                 for entry in entries:
-                    if entry.is_dir(follow_symlinks=depth is not None):
-                        if depth is None or level < depth:
-                            pending.append((Path(entry.path), level + 1))
+                    if (depth is None or level < depth) and _leads_to_folder(entry, links=depth is not None):
+                        pending.append((Path(entry.path), level + 1))
                     elif depth in (None, level) and matches(entry.name):
                         found.append(Path(entry.path))
         except FileNotFoundError:
