@@ -166,10 +166,8 @@ def test_whitelist_git_triple_only_complete(monkeypatch):
 # ── per-site spawn env equality (T04, parametrized) ─────────────────────────
 
 
-def test_codex_process_forwards_complete_launch(tmp_path, monkeypatch):
-    """The launcher's codex factory mints the channel ONCE and hands the
-    complete environment to the process, which forwards it to every
-    (re)connected app-server client."""
+def test_codex_terminal_gets_the_complete_launch(tmp_path):
+    """The launcher mints the channel ONCE and hands the complete environment to the terminal."""
 
     from mobe.core.runtime.harness.runtime.launcher import HarnessLauncher
 
@@ -180,19 +178,18 @@ def test_codex_process_forwards_complete_launch(tmp_path, monkeypatch):
         minted.append(channel)
         return channel
 
+    started: list[tuple] = []
     launcher = HarnessLauncher(
         worker_channel_factory=factory,
         child_environment_factory=lambda spec, channel: _launch(channel),
-    python_delivery_gate=python_worker_delivery_gate)
-    process = launcher._codex_app_server_factory(_spec())
-    try:
-        assert len(minted) == 1  # single mint
-        launch = getattr(process, "_complete_launch")
-        assert launch is not None
-        frozen = launch.environment.for_exec()
-        assert frozen["MOBE_OWNER"] == "new-owner"
-    finally:
-        process.stop()  # drains the streaming threads + process group
+        interactive_connectors={"codex": lambda *call: started.append(call) or object()},
+        python_delivery_gate=python_worker_delivery_gate,
+    )
+    launcher.start(_spec())
+    (channel,) = minted
+    ((_, used, launch, ambient),) = started
+    assert used is channel and ambient == {}
+    assert launch.environment.for_exec()["MOBE_OWNER"] == "new-owner"
 
 
 # ── codex provider path via the resolver ─────────────────────────────────────

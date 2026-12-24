@@ -98,11 +98,11 @@ def test_start_help_documents_resume_support_and_precise_refusals() -> None:
     result = CliRunner().invoke(_cli_root_app, ["agent", "start", "--help"])
     assert result.exit_code == 0, result.output
     text = " ".join(click.unstyle(result.output).replace("│", " ").split())
-    assert "interactive claude, pi, and codex" in text
+    assert "session by id: claude, pi, and codex" in text
     assert "jev has no persistent session" in text
 
 
-def test_start_claude_headless_remains_daemon_managed(
+def test_start_claude_sends_the_start_to_the_daemon(
     monkeypatch: Any, tmp_path: Path
 ) -> None:
     calls: list[tuple[str, dict[str, Any]]] = []

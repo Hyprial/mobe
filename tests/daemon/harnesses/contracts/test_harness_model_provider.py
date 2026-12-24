@@ -1,5 +1,4 @@
 from __future__ import annotations
-from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 
 import json
 import shutil
@@ -356,35 +355,3 @@ def test_agy_model_selection_and_provider_environment() -> None:
     }
     with pytest.raises(AgentProviderCredentialMissing, match="GEMINI_API_KEY"):
         agy_provider_environment(google_spec, {})
-
-
-def test_make_agy_process_enforces_canonical_provider_and_effort_authority(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    from mobe.core.runtime.harness.model_provider import AgentProviderCredentialMissing
-    from mobe.core.runtime.harness.runtime.launcher import HarnessLauncher
-
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    launcher = HarnessLauncher(env={}, python_delivery_gate=python_worker_delivery_gate)
-
-    invalid_effort_spec = HarnessLaunchSpec(
-        "agy",
-        "worker",
-        True,
-        cwd=str(tmp_path),
-        model="gemini-pro-orchestrator",
-        effort="high",
-    )
-    with pytest.raises(ModelProviderError, match="does not support --effort"):
-        launcher._make_agy_process(invalid_effort_spec)
-
-    missing_key_spec = HarnessLaunchSpec(
-        "agy",
-        "worker",
-        True,
-        cwd=str(tmp_path),
-        model_provider="google",
-        model="gemini-3.8-flash",
-    )
-    with pytest.raises(AgentProviderCredentialMissing, match="GEMINI_API_KEY"):
-        launcher._make_agy_process(missing_key_spec)

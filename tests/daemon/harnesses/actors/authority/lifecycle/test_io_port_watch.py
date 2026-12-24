@@ -167,9 +167,8 @@ def test_custody_observer_failure_stops_the_worker_and_preserves_the_error(actor
 
     process = ReadyProcess(44001)
     launcher = HarnessLauncher(
-        codex_app_server_factory=lambda _spec: process,
+        interactive_connectors={"codex": lambda *_launch: process},
         python_delivery_gate=python_worker_delivery_gate,
-        
     )
     port = _watched_port(launcher, RejectingCustody(), actor_host, lambda _pid: "birth:test")
     completions = []

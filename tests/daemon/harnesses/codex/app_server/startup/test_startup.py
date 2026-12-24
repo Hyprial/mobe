@@ -1,5 +1,4 @@
 from __future__ import annotations
-from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import asyncio
@@ -10,7 +9,6 @@ import subprocess
 import threading
 from pathlib import Path
 import pytest
-from mobe.core.runtime.harness import HarnessLauncher, is_streaming_spec
 from mobe.core.edge.adapters.harness.codex import (
     APP_SERVER_STARTUP_MARGIN_SECONDS,
     APP_SERVER_STARTUP_TIMEOUT_SECONDS_DEFAULT,
@@ -35,7 +33,6 @@ from ..support import (
     _git_repo,
     assert_owned_group_gone,
     spawn_owned_group,
-    spec,
 )
 
 
@@ -245,50 +242,6 @@ def test_empty_cwd_gets_no_git_grant_outside_workspace_write(
     assert _sandbox_writable_roots_config(plain, {"sandbox": sandbox}) is None
 
 
-def test_default_launcher_gives_headless_codex_an_app_server_process() -> None:
-    launched = []
-
-    class FakeAppServerProcess:
-        running = True
-
-        def wait_ready(self, *, timeout: float | None = None) -> bool:
-            return True
-
-        def stop(self) -> None:
-            self.running = False
-
-    process = FakeAppServerProcess()
-    launcher = HarnessLauncher(
-        codex_app_server_factory=lambda launch: launched.append(launch) or process, 
-    python_delivery_gate=python_worker_delivery_gate)
-    launch = spec(args=("--model", "gpt-5.6-codex"))
-
-    assert is_streaming_spec(launch)
-    assert launcher.start(launch) is process
-    assert launched == [launch]
-
-
-def test_launcher_fails_loudly_when_app_server_never_becomes_ready() -> None:
-    class UnreadyAppServerProcess:
-        running = True
-        last_error = "Codex authentication failed"
-
-        def wait_ready(self, *, timeout: float | None = None) -> bool:
-            return False
-
-        def stop(self) -> None:
-            self.running = False
-
-    process = UnreadyAppServerProcess()
-    launcher = HarnessLauncher(
-        codex_app_server_factory=lambda _launch: process,
-        python_delivery_gate=python_worker_delivery_gate)
-
-    with pytest.raises(Exception, match="authentication failed"):
-        launcher.start(spec())
-    assert process.running is False
-
-
 def test_codex_client_configuration_error_fails_start_once_and_is_logged(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -489,15 +442,6 @@ def test_app_server_startup_budget_composes_from_the_inner_waits() -> None:
     assert APP_SERVER_STARTUP_TIMEOUT_SECONDS_DEFAULT >= (
         REQUEST_TIMEOUT_SECONDS_DEFAULT + THREAD_START_TIMEOUT_SECONDS_DEFAULT
     )
-
-
-def test_launcher_codex_startup_budget_is_the_composed_default() -> None:
-    default = (
-        inspect.signature(HarnessLauncher.__init__)
-        .parameters["codex_startup_timeout_seconds"]
-        .default
-    )
-    assert default == APP_SERVER_STARTUP_TIMEOUT_SECONDS_DEFAULT
 
 
 def test_interactive_app_server_budgets_cover_provider_prewarm() -> None:
