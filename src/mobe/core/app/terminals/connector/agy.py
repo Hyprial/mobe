@@ -25,6 +25,7 @@ class AgyMemberLaunch:
     argv: tuple[str, ...]
     environment: dict[str, str]
     directory: Path
+    cwd: Path
     startup_warnings: tuple[str, ...]
 
     def cleanup(self):
@@ -62,5 +63,6 @@ def prepare_agy_member(spec, *, member, channel, context, environment, cwd, sess
         shutil.rmtree(directory)
         raise
     return AgyMemberLaunch(
-        launch.argv, {**launch.environment, 'MOBE_WORKER_SESSION_REF': session_ref}, directory, launch.warnings,
+        launch.argv, {**launch.environment, 'MOBE_WORKER_SESSION_REF': session_ref}, directory, launch.cwd,
+        launch.warnings,
     )
