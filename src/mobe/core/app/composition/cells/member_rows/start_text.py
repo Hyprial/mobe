@@ -24,16 +24,15 @@ def member_start_text(app: Any, agent: Any, member: str) -> str | None:
     names = [item.name for item in snapshot.members
              if item.role == "harness" and (item.name != own or own in (entry, member))]
     others = [name for name in names if name != member]
-    hops = {hop.to: ", ".join(sorted(hop.on)) for hop in snapshot.connections
-            if hop.from_member == member and hop.to in others}
+    following = {hop.to for hop in snapshot.connections if hop.from_member == member}.intersection(others)
     if not others:
         return None
     label = {name: agent.actor if name == own else name for name in (entry, *names)}
     lines = [f"You are member {label[member]!r} of Agent {agent.actor!r}. Messages sent to the Agent go to its entry, "
              + ("which is you." if member == entry else f"{label[entry]!r}.")]
-    for name in hops or others:
+    for name in [name for name in others if name in following] or others:
         address = own if name == own else app._agent_address(member_actor_uri(agent.actor, name), agent.owner)
-        lines.append(f"Next member: {label[name]!r}{f' (for: {hops[name]})' if hops else ''}. To give it work, call "
+        lines.append(f"Next member: {label[name]!r}. To give it work, call "
                      f'harness_send(to="{address}", summary="<one line>", message="<the work>").')
     lines.append("Its answer comes back to you as a message. Answer a member with harness_reply; when no answer is "
                  "needed use harness_ack, so that two members do not answer each other for ever.")

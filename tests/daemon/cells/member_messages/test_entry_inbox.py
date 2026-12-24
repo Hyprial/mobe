@@ -11,6 +11,8 @@ import json
 
 import pytest
 
+from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage
+from mobe.core.domain.messaging.inbox.batch import capture_batch
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 from .support import Cells, batch_ids
@@ -81,7 +83,7 @@ def test_the_agents_own_member_reads_nothing_beside_a_named_entry(cells: Cells) 
     assert batch_ids(cells.batch(own, afterCursor=before["cursor"])) == []
     with pytest.raises(DaemonRequestError) as refused:
         cells.reply(own, message)
-    assert "'router'" in str(refused.value)
+    assert "entry member" in str(refused.value)
 
 
 def test_a_new_entry_takes_over_at_the_next_request(cells: Cells, team) -> None:
@@ -99,7 +101,7 @@ def test_a_new_entry_takes_over_at_the_next_request(cells: Cells, team) -> None:
     with pytest.raises(DaemonRequestError) as refused:
         cells.reply(router, taken)
     assert refused.value.code == ipc_errors.MESSAGE_REPLY_UNAVAILABLE
-    assert "not the entry member" in str(refused.value) and "'coder'" in str(refused.value)
+    assert "only by the entry member" in str(refused.value)
     assert cells.listed(coder) == [taken, unread]
     assert cells.reply(coder, taken)["acknowledged"] is True
     assert {row.sender for row in cells.rows(asker)} == {agent}
@@ -135,3 +137,68 @@ def test_mail_waits_through_a_restart(cells: Cells, team) -> None:
 
     assert batch_ids(cells.batch(router)) == [message]
     assert cells.reply(router, message)["acknowledged"] is True
+
+
+def test_a_batch_that_was_given_is_not_given_again(cells: Cells, team) -> None:
+    """Giving a batch writes the fetched stamp first; no reply or ack is needed."""
+
+    agent, router, _ = team
+    asker = cells.agent("asker")
+    first = cells.send(asker, agent, "first")
+    given = cells.batch(router)
+    assert batch_ids(given) == [first]
+    second = cells.send(asker, agent, "second")
+
+    after = cells.batch(router, afterCursor=given["cursor"])
+
+    assert batch_ids(after) == [second]
+    assert batch_ids(cells.batch(router, afterCursor=after["cursor"])) == []
+    assert batch_ids(cells.batch(router, cursor=given["cursor"])) == [first]
+    assert [row.message_id for row in cells.rows(agent)] == [first, second]
+
+
+def test_the_entry_changes_while_the_old_one_answers(cells: Cells, team, monkeypatch) -> None:
+    agent, router, _ = team
+    asker = cells.agent("asker")
+    message = cells.send(asker, agent)
+    pending = cells.app._inbox.pending_messages
+
+    def found_then_replaced(key: str, **options):
+        rows = pending(key, **options)
+        if key == agent:
+            cells.publish("team", "coder", "router", "coder")
+        return rows
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cells.app._inbox, "pending_messages", found_then_replaced)
+        with pytest.raises(DaemonRequestError) as refused:
+            cells.reply(router, message)
+
+    assert refused.value.code == ipc_errors.MESSAGE_REPLY_UNAVAILABLE
+    assert cells.rows(asker) == []
+    assert [row.message_id for row in cells.rows(agent)] == [message]
+
+
+def test_a_user_with_two_addresses_reads_as_before(cells: Cells) -> None:
+    """The user also reads two addresses; a newer cursor still skips older mail there."""
+
+    inbox, sender = cells.app._inbox, cells.agent("asker")
+    keys = ("user:op", "user:u.bound")
+
+    def receive(message_id: str, recipient: str) -> None:
+        assert inbox.receive(InboxMessage(
+            message_id=message_id, conversation_id="c-user", sender=sender, recipient=recipient,
+            payload=b'{"message":"hi"}', intent="request", lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
+            idempotency_key=message_id, created_at_ms=1,
+        )).accepted
+
+    receive("m-first", keys[0])
+    given = capture_batch(inbox, keys[0], keys=keys[:1]).response
+    assert batch_ids(given) == ["m-first"]
+    receive("m-older", keys[1])
+    newer = capture_batch(inbox, keys[0], keys=keys[:1], after_token=given["cursor"]).response
+    receive("m-newer", keys[1])
+
+    after = capture_batch(inbox, keys[0], keys=keys, after_token=newer["cursor"]).response
+
+    assert batch_ids(after) == ["m-newer"]

@@ -34,7 +34,8 @@ Decision notes:
   refused with ``MESSAGE_REPLY_UNAVAILABLE`` before submit, so the original
   stays pending instead of being acked into an undeliverable outbox row.
 - The entry member in a terminal answers the Agent's mail as the Agent (#2467).
-  Its read keys are asked for in this call, so a former entry finds no message.
+  Its read keys are asked for in this call, and again before the answer is
+  written, so a former entry is refused even when the entry changes in between.
   Every other terminal member answers its own mail from its own address.  The
   scope of a supervised turn is for headless members only.
 """
@@ -117,13 +118,9 @@ class _MessageReplyMixin:
 
     def _not_pending_text(self, actor: str) -> str:
         text = "pending message was not found"
-        cell = self._terminal_member_cell(actor)
-        if cell is None or cell[1] == cell[2]:
-            return text
-        return (
-            f"{text}; you are not the entry member of agent {cell[0].actor!r}. A message sent to the agent "
-            f"is answered by its entry {cell[2]!r} only and waits there, so leave it to that member"
-        )
+        if actor in self._interactive_member_actors():
+            text += "; a message sent to the Agent is answered only by the entry member of its cell"
+        return text
 
     def submit_message_reply(self, method, params, _trusted_message_origin: str | None = None) -> Any:
         caller = self._authenticated_message_caller(
@@ -228,7 +225,10 @@ class _MessageReplyMixin:
                 raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "pending message was not found")
             if original.recipient == address:
                 caller = replace(caller, sender=address)
-        elif caller.via == "session" and original.recipient in consumer_keys:
+        elif caller.via == "session" and original.recipient != actor:
+            self._fence_live_principal_session(actor, params)
+            if original.recipient not in self._message_consumer_keys(params, actor=actor):
+                raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, self._not_pending_text(actor))
             caller = replace(caller, sender=original.recipient)
         if is_group_id_segment(original.conversation_id):
             from ..groups.messages import group_reply_answer, reply_in_group

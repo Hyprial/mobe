@@ -1,6 +1,7 @@
 from __future__ import annotations
 from collections.abc import Callable
 from typing import Self
+from mobe.kernel import member_actor_parts, parse_agent_uri
 from mobe.core.domain.messaging.inbox.contracts.api  import (
     InboxMessage,
     InboxPruneItem,
@@ -521,10 +522,13 @@ class InboxServiceProjectionMixin:
 
     @staticmethod
     def _batch_since(keys: tuple[str, ...], since: int | None) -> tuple[str, tuple[object, ...]]:
-        """Rows after ``since``, and rows nobody read at a key the reader gained later."""
+        """Rows after ``since``; a cell's entry member also gets the Agent's unread rows."""
 
-        if since is None or not keys:
+        if since is None:
             return "", ()
+        reader = parse_agent_uri(keys[0]) if len(keys) > 1 else None
+        if reader is None or member_actor_parts(reader[2]) is None:
+            return "AND arrival_ordinal > ?", (since,)
         return "AND (arrival_ordinal > ? OR (recipient <> ? AND fetched_at_ms IS NULL))", (since, keys[0])
 
     def _batch_live_inbox(
@@ -723,8 +727,8 @@ class InboxServiceProjectionMixin:
         reads only that vector and subtracts settled members.  An
         ``after`` successor admits the predecessor's still-deferred rows plus
         rows above its capture bound, and never repeats a predecessor member.
-        It also admits unread rows of every key but the first: a member that
-        becomes the entry gains the Agent's key, with mail older than its cursor.
+        A member that becomes its cell's entry gains the Agent's key, so its
+        successor also admits rows there that nobody was given (no fetched stamp).
         Confirmation stamps the replay only when every prepared member matches.
         """
 
