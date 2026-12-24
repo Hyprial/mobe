@@ -5,20 +5,36 @@ the session host's ``_listen`` socket option by capability
 (``SO_EXCLUSIVEADDRUSE`` where present, ``SO_REUSEADDR`` otherwise) rather than
 branching on ``os.name``.  An exclusive bind's ``EACCES`` is mapped to port
 conflict only after a second socket probe confirms an active listener.
+
+Decision (2026-12-24): the browser gets the launch link through a private file.
+``new_launch_page`` makes an empty page only the user can read and ``open_browser`` fills it and opens
+it.  It sits in the user's home, not in the runtime directory: a browser installed as
+a snap reads neither hidden directories nor ``/tmp`` (measured on hosted runners).
+The session host removes it when the link is used or expires, the launcher on stop.
 """
 
 from __future__ import annotations
 
 import errno
+from html import escape
+import os
 from pathlib import Path
 import socket
 import subprocess
 import sys
+import tempfile
 import webbrowser
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from mobe.kernel import harden_private_path
+
 from ..errors import GuiError
+
+_LAUNCH_PAGE = (
+    '<!doctype html><meta charset="utf-8"><title>mobe</title>'
+    '<meta http-equiv="refresh" content="0;url={url}"><a href="{url}">Open mobe</a>\n'
+)
 
 
 def child_output(json_output: bool) -> tuple[Any, Any]:
@@ -106,10 +122,29 @@ def join_url(base: str, path: str) -> str:
     return f"{base.rstrip('/')}/{path.lstrip('/')}"
 
 
-def open_browser(url: str, opener: Callable[[str], Any] | None) -> None:
+def new_launch_page() -> Path:
+    page: Path | None = None
+    try:
+        descriptor, name = tempfile.mkstemp(prefix="mobe-open-", suffix=".html", dir=Path.home())
+        os.close(descriptor)
+        page = Path(name)
+        harden_private_path(page, mode=0o600)
+        return page
+    except (OSError, RuntimeError) as error:
+        if page is not None:
+            page.unlink(missing_ok=True)
+        raise GuiError(
+            "GUI_BROWSER_FAILED",
+            "cannot write the page that opens the browser in your home directory; use --no-open",
+        ) from error
+
+
+def open_browser(url: str, page: Path, opener: Callable[[str], Any] | None) -> None:
     open_ = opener or webbrowser.open
     try:
-        opened = open_(url)
+        with page.open("r+", encoding="utf-8") as handle:
+            handle.write(_LAUNCH_PAGE.format(url=escape(url)))
+        opened = open_(page.as_uri())
     except Exception as error:
         raise GuiError("GUI_BROWSER_FAILED", "the system browser could not be opened") from error
     if opened is False:
@@ -122,5 +157,6 @@ __all__ = [
     "child_output",
     "frontend_url",
     "join_url",
+    "new_launch_page",
     "open_browser",
 ]

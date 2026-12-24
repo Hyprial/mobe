@@ -55,16 +55,16 @@ REPAIR_GUIDANCE = (
 )
 
 
-def _runtime(state_dir: Path, events: Events | None = None) -> OrgFsRuntime:
-    return OrgFsRuntime(state_dir, node_id="node-a", author="user:owner", logger=events, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
+def _runtime(state_dir: Path, events: Events | None = None, *, author: str = "user:owner") -> OrgFsRuntime:
+    return OrgFsRuntime(state_dir, node_id="node-a", author=author, logger=events, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
 
 
 def _space_dir(state_dir: Path, space_id: str) -> Path:
     return state_dir / "orgfs" / "spaces" / space_id
 
 
-def _seed(state_dir: Path) -> str:
-    runtime = _runtime(state_dir)
+def _seed(state_dir: Path, *, author: str = "user:owner") -> str:
+    runtime = _runtime(state_dir, author=author)
     try:
         space = runtime.facade.create_space("kept")
         runtime.facade.write_text(space.space_id, "a.md", "alpha")
@@ -81,7 +81,7 @@ def _new_dir(root: Path) -> Path:
 
 def test_live_load_does_not_publish_a_refused_unfinished_join(tmp_path, monkeypatch):
     state_dir = tmp_path / "node"
-    space_id = _seed(state_dir)
+    space_id = _seed(state_dir, author="user:remote")
     path = _space_dir(state_dir, space_id)
     marker = path / "join.pending"
     marker.write_text(json.dumps({"spaceId": space_id}))
@@ -111,6 +111,44 @@ def test_live_load_does_not_publish_a_refused_unfinished_join(tmp_path, monkeypa
     try:
         assert not path.exists()
         assert not restarted.facade.has_refused_space(space_id)
+    finally:
+        restarted.close()
+
+
+def test_live_load_preserves_a_refused_unfinished_join_with_local_writes(tmp_path, monkeypatch):
+    state_dir = tmp_path / "node"
+    space_id = _seed(state_dir)
+    path = _space_dir(state_dir, space_id)
+    marker = path / "join.pending"
+    marker.write_text(json.dumps({"spaceId": space_id}))
+    scandir = os.scandir
+
+    def fail_startup_scan(directory):
+        if directory == path:
+            raise OSError(errno.EIO, "injected directory read failure")
+        return scandir(directory)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", fail_startup_scan)
+        runtime = _runtime(state_dir)
+    try:
+        assert runtime.facade.has_refused_space(space_id)
+        before = snapshot(path)
+        with pytest.raises(OrgFsError) as failure:
+            runtime.facade.load_space(space_id)
+        assert (failure.value.code, failure.value.details["reason"]) == ("unavailable", "join-incomplete")
+        assert runtime.facade.has_refused_space(space_id)
+        assert runtime.facade.spaces() == ()
+        assert space_id not in runtime.stores
+        assert snapshot(path) == before
+    finally:
+        runtime.close()
+    restarted = _runtime(state_dir)
+    try:
+        assert restarted.facade.spaces() == ()
+        assert restarted.facade.has_refused_space(space_id)
+        assert marker.is_file()
+        assert snapshot(path) == before
     finally:
         restarted.close()
 

@@ -194,7 +194,7 @@
 | KP-192 | 服务管理测试的夹具用真实家目录做「假」家目录，用户名恰为旧产品名时 `installed` 误报 | 已修复（v0.5.5.5，#112） |
 | KP-193 | 账号邀请拾取随 Casdoor 退役 | 已过时（账号邀请拾取已退役，#166） |
 | KP-194 | 旧模型网关与新 OIDC issuer 的验收范围 | 已过时（旧模型网关已退役，#281） |
-| KP-195 | 旧名门仍把 GitHub 组织路径的部分出现计入旧产品名额度 | 延后（本轮只放行公共仓库作为 `npx skills add` 的仓库参数）；核实 2026-12-14 |
+| KP-195 | 旧名门仍把 GitHub 组织路径的部分出现计入旧产品名额度 | 已过时（旧产品名检查与改名执行工具已于 2026-12-24 退役，见 [d-drop-old-name-gate](decisions.md#d-drop-old-name-gate)） |
 | KP-196 | PAC 迁移测试读取活跃日志时可能读到半行 JSONL | 待修（重跑失败分片，core-restructure 跟进）；核实 2026-12-14 |
 | KP-197 | 显式加入已写目录但 ACL 加入失败时，同一邀请链接无法补齐 | 已修复（v0.5.5.5，#304） |
 | KP-198 | 状态 IPC 投影测试偶发超过 0.5 秒门限 | 待核实 |
@@ -264,7 +264,7 @@
 | KP-297 | 进程 umask 为 002 时，自己造 supervisor unit 文件的测试失败：第一批 `tests/shell` 下 4 个文件 12 例（stop 不经 supervisor、start 自己 spawn），第二批 `tests/daemon/application/composition/service/` 下 4 个文件 14 例（unit 判为不归属）；umask 022 下全过，CI 绿 | 已修复（v0.5.5.6，#439） |
 | KP-298 | 交互式成员程序刚结束就 `agent.create existing=reuse`，偶发 `AGENT_ALREADY_RUNNING`：desired-state 已写 stopped，绑定与状态投影还没跟上 | 已修复（v0.5.5.6，#454） |
 | KP-299 | onboarding GUI 测试先绑端口 0 再关、把端口号交给 GUI 子进程，其间端口可被占，偶发 `GUI_PORT_IN_USE` | 已修复（v0.5.5.6，#454） |
-| KP-430 | 残留门与 `rename.py` 的豁免规则不同步，allowlist 无法用工具重新生成 | 已登记（2026-12-11；Gap 3 手工纯缩减 7 个条目，工具保护规则待与门同步）；核实 2026-12-14 |
+| KP-430 | 残留门与 `rename.py` 的豁免规则不同步，allowlist 无法用工具重新生成 | 已过时（旧产品名检查与改名执行工具已于 2026-12-24 退役，见 [d-drop-old-name-gate](decisions.md#d-drop-old-name-gate)） |
 | KP-431 | E2E-004 运维文档把实测 Linux ARM64 runner 写成 macOS；E2E-011 registry 的真实环境标记易被误读为 CI 前缀也需要生产环境 | 已修复（unreleased (dev)，#640） |
 | KP-432 | macOS 薄壳被 SIGKILL 时，正在运行的独立 bootstrap 进程组会继续成为 orphan；SIGTERM/SIGINT 已走受管退出并整组回收 | 已知限制（2026-12-12 真机实测；SIGKILL 不可捕获，macOS 无 pdeathsig 保证，不硬绕；只能按已核实的测试进程身份清理）；核实 2026-12-14 |
 | KP-433 | 慢网络下 uv 读取依赖响应体超时，macOS DMG 首开和 CLI 安装可能失败 | 待修（2026-12-12；进程级 `UV_HTTP_TIMEOUT` 临时规避；DMG 改离线种子，CLI 在线安装另行处理超时和镜像）；核实 2026-12-14 |
@@ -2875,7 +2875,7 @@
 
 ## KP-195 旧名门仍把 GitHub 组织路径的部分出现计入旧产品名额度
 
-- 决定：延后（本轮只放行公共仓库作为 `npx skills add` 的仓库参数）；核实 2026-12-14
+- 决定：已过时（旧产品名检查与改名执行工具已于 2026-12-24 退役，见 [d-drop-old-name-gate](decisions.md#d-drop-old-name-gate)；原记录为 2026-12-14 延后，以下现象与核实依据均为历史记录，不再描述当前树）
 - 核实依据：`scripts/verify/check_mobe_merge_residuals.py:57-59` 仍仅在 `npx skills add` 参数位置免计公开仓库路径（另仅定点豁免 Go import 前缀与公开下载域名），`scripts/verify/mobe_rename_allowlist.json:50,66` 等处仍将 GitHub 组织路径计入旧名额度，全仓免计规则尚未实施。
 
 - 现象：旧名门按文件和拼写为已有的 GitHub 组织路径计数。#271 的 README 安装命令原本会把大写开头的拼写从 5 处增到 6 处，触发超额与 `STALE` 诊断。
@@ -4893,7 +4893,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-430 残留门与 `rename.py` 的豁免规则不同步，allowlist 无法用工具重新生成
 
-- 决定：已登记（2026-12-11；Gap 3 手工纯缩减 7 个条目，工具保护规则待与门同步）；核实 2026-12-14
+- 决定：已过时（旧产品名检查与改名执行工具已于 2026-12-24 退役，见 [d-drop-old-name-gate](decisions.md#d-drop-old-name-gate)；原记录为 2026-12-11 登记，以下现象与核实依据均为历史记录，不再描述当前树）
 - 核实依据：`scripts/verify/check_mobe_merge_residuals.py:55-73` 对设备客户端标识有精确例外，生成清单的改名脚本未采用同一规则。
 
 - 现象：`scripts/rename/rename.py allowlist` 在 dev（`e666059adf`）拒绝生成：`tests/integration/e2e/harness/diagnostics/test_e2e025_staging_login.py` 的两处 `hyprial-cli` 不在工具的保护规则内。同一 tree 上 `check_mobe_merge_residuals.py --base-ref refs/remotes/origin/dev` 是 residues=0、failures=0：门在 2026-12-05/07 之后认识精确 device client ID、GitHub 组织路径（KP-195）、公网下载 host 等豁免，`rename.py` 的保护规则没有同步。

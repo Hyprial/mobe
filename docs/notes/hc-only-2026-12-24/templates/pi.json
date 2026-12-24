@@ -1,0 +1,7 @@
+{"harness": "pi", "seen_on": "1.5.0", "rules": [
+ {"class": "login", "text": "^401|invalid_api_key|sign-in has expired"},
+ {"class": "quota_until", "text": "not asked again before (?P<until>[^)]+)\\)"},
+ {"class": "quota_unknown", "text": "insufficient_quota|usage limit|usage cap|usage unread|^429"},
+ {"class": "too_long", "text": "context_length_exceeded"},
+ {"class": "model", "text": "model_not_found"},
+ {"class": "transient", "text": "^5\\d\\d|Connection error|timed? ?out"}]}

@@ -37,9 +37,9 @@ from mobe.kernel import (
 
 from mobe.kernel import EffectCompleted, EffectRequest
 
-from mobe.core.edge.adapters.transport.transport import KeySpace, TransportSample, TransportSession
+from mobe.core.runtime.ports.interface import KeySpace, TransportSample, TransportSession
 
-from mobe.core.edge.adapters.transport.transport.presence_actor import ActorOnlineTransition
+from mobe.core.runtime.ports.interface import ActorOnlineTransition
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api  import OrgFsError
 

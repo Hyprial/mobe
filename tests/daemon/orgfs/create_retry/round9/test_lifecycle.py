@@ -95,6 +95,9 @@ def test_startup_isolates_an_unfinished_space_whose_discard_fails(tmp_path, runt
     node = runtime(home)
     healthy = node.facade.create_space("healthy")
     node.facade.write_text(healthy.space_id, "readable.md", "healthy data")
+    if layout == "unfinished-join":
+        node.close()
+        node = runtime(home, author="user:remote")
     sid = node.facade.create_space("unfinished").space_id
     path = space_path(home, sid)
     retired = path.with_name(f".discard-{sid}")

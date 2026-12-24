@@ -279,6 +279,7 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/cells/runtime/mirror.py": ("resident", ("new-module: phase A S3 cell runtime",)),
     "daemon/impl/cells/runtime/places.py": ("resident", ("new-module: cell document directories found by node id (#1689)",)),
     "daemon/impl/cells/runtime/service.py": ("resident", ("new-module: phase A S3 cell runtime",)),
+    "core/domain/cells/runtime/retirement/__init__.py": ("resident", ("new-module: Agent retirement and withdrawal",)),
     "core/domain/cells/runtime/maintenance.py": ("resident", ("new-module: cell document upkeep moved out of the runtime",)),
     "core/domain/cells/runtime/holder/__init__.py": ("resident", ("new-module: Agent cell holder decisions",)),
     "core/domain/cells/runtime/holder/copies.py": ("resident", ("new-module: apply Agent holder actions",)),
