@@ -16,6 +16,11 @@ Decision record (hc-only step 2, #2463, t1rd 2026-12-24):
   the member asks: all tools instead of a list, a listed rule that was not
   confirmed, or a confirmed deny rule that is gone.  Rules are compared as text.
   The row stays, so the choice holds again once the answer is back within it.
+- The user agreed to this folder and these permissions, so the row holds both.
+  Another folder or a wider start option makes the member ask, and ``Asking``
+  names the option.  ``launch_scope.py`` holds the list of options and the rules.
+  A row without these fields was written before they existed and reads as "ask".
+- Known limit: the model is not part of it.  Another model asks no new question.
 - An answer that cannot be confirmed (an unreadable document, or rules the
   harness cannot apply) makes the member ask as well.
 - ``Asking`` says why.  Its truth value is the answer, so a caller that forgets
@@ -24,11 +29,14 @@ Decision record (hc-only step 2, #2463, t1rd 2026-12-24):
   logged does not happen.  The log names the asking process and its parents by
   id, and the member terminal when the caller can tell.  A command line may hold
   secrets, so neither it nor any other text of the process is logged.  The
-  confirmed rules appear as a digest only.
+  confirmed rules, the folder and the start options appear as digests, and the
+  options that carry permission by name, never with a value.
 - A row holds the harness it was given for.  Another harness under the same
   member name reads as "ask", even before ``members_changed`` deletes the row.
 - ``members_changed`` only ever makes a member ask again, so it takes no origin.
   Its caller must pass a readable cell: an absent cell is not an empty one.
+- ``agent_reset`` deletes every choice of an Agent.  A reset keeps the Agent's row
+  and token, so nothing else would delete them.
 - No request method, command or launch uses this yet.
 """
 
@@ -44,12 +52,14 @@ from typing import Any, Protocol
 from mobe.kernel import ipc_errors, process_parent_pid
 
 from .._base import AgentError
+from .launch_scope import MemberLaunch, launch_permissions, wider_permission
 
 CHANGED_EVENT = "agent.member_ask_changed"
-REQUESTED, MEMBER_LEFT, HARNESS_CHANGED = "requested", "member-left", "harness-changed"
+REQUESTED, MEMBER_LEFT, HARNESS_CHANGED, AGENT_RESET = "requested", "member-left", "harness-changed", "agent-reset"
 NOT_CHOSEN, OTHER_HARNESS, UNREADABLE_CHOICE = "not-chosen", "other-harness", "unreadable-choice"
 UNCONFIRMABLE, ALL_TOOLS_NOW, TOOLS_ADDED, DENY_REMOVED = (
     "unconfirmable-tools", "all-tools-now", "tools-added", "deny-removed")
+FOLDER_CHANGED, OPTION_WIDER, UNCONFIRMABLE_LAUNCH = "folder-changed", "start-option-wider", "unconfirmable-launch"
 _NO_ASK = "no-ask"
 _ANY, _LISTED = "no-ask-any", "no-ask-listed"
 _CONFIRMABLE_REASONS = ("no-list", "shipped-list", "changed-list")
@@ -74,9 +84,13 @@ class Tools(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class Asking:
-    """Whether a member asks, and why; *reason* is None when it does not."""
+    """Whether a member asks, and why; *reason* is None when it does not.
+
+    *option* names the start option that became wider, for ``OPTION_WIDER`` only.
+    """
 
     reason: str | None
+    option: str | None = None
 
     @property
     def asks(self) -> bool:
@@ -90,21 +104,35 @@ def _confirmable(tools: Tools) -> bool:
     return tools.permissions in (_ANY, _LISTED) and tools.reason in _CONFIRMABLE_REASONS
 
 
-def _encoded(tools: Tools) -> str:
+def _encoded(tools: Tools) -> dict[str, object]:
     rules = {"allow": tools.allow, "deny": tools.deny}
     if any(isinstance(value, str) or not all(isinstance(rule, str) for rule in value) for value in rules.values()):
         raise ValueError("confirmed tool rules must be lists of text")
-    return json.dumps({"permissions": tools.permissions, **{key: sorted(set(value)) for key, value in rules.items()}})
+    return {"permissions": tools.permissions, **{key: sorted(set(value)) for key, value in rules.items()}}
 
 
-def _decoded(stored: object) -> tuple[str, frozenset[str], frozenset[str]]:
-    value = json.loads(stored) if isinstance(stored, str) else None
+def _digest(value: Mapping[str, object]) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def _decoded(value: object) -> tuple[str, frozenset[str], frozenset[str]]:
     if not isinstance(value, dict) or value.get("permissions") not in (_ANY, _LISTED):
         raise ValueError("unreadable confirmed tools")
     rules = [value.get("allow"), value.get("deny")]
     if not all(isinstance(item, list) and all(isinstance(rule, str) for rule in item) for item in rules):
         raise ValueError("unreadable confirmed tools")
     return value["permissions"], frozenset(rules[0]), frozenset(rules[1])
+
+
+def _launch_asks(harness: str, stored: Mapping[str, object], launch: Mapping[str, object]) -> Asking:
+    """Whether *launch* leaves the folder or the permissions the user agreed to."""
+
+    if not isinstance(stored.get("folder"), str):
+        raise ValueError("no agreed folder")
+    option = wider_permission(harness, stored.get("options"), launch["options"])
+    if stored["folder"] != launch["folder"]:
+        return Asking(FOLDER_CHANGED)
+    return Asking(OPTION_WIDER, option) if option else Asking(None)
 
 
 def _wider(stored: object, now: Tools) -> str | None:
@@ -138,8 +166,12 @@ class MemberAskChoices:
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_member_ask_choices'"
         ).fetchone() is not None
 
-    def asks(self, actor: str, member: str, harness: str, now: Tools) -> Asking:
-        """Does not ask only while a readable choice covers *now*, the current answer of ``member_tools``."""
+    def asks(self, actor: str, member: str, harness: str, now: Tools, launch: MemberLaunch) -> Asking:
+        """Does not ask only while a readable choice covers *now* and *launch*.
+
+        *now* is the current answer of ``member_tools``; *launch* holds the folder
+        and the start options this very launch uses.
+        """
 
         try:
             agent = self._registry.get(actor)
@@ -157,21 +189,30 @@ class MemberAskChoices:
                 return Asking(OTHER_HARNESS)
             if row[1] != _NO_ASK:
                 return Asking(UNREADABLE_CHOICE)
-            return Asking(_wider(row[2], now) if _confirmable(now) else UNCONFIRMABLE)
+            stored = json.loads(row[2]) if isinstance(row[2], str) else None
+            reason = _wider(stored, now) if _confirmable(now) else UNCONFIRMABLE
+            if reason is not None:
+                return Asking(reason)
+            try:
+                current = launch_permissions(harness, launch)
+            except ValueError:
+                return Asking(UNCONFIRMABLE_LAUNCH)
+            return _launch_asks(harness, stored, current)
         except (sqlite3.Error, AgentError, ValueError):
             return Asking(UNREADABLE_CHOICE)
 
     def set(
         self, actor: str, member: str, harness: str, *, ask: bool, origin: str | None,
-        confirmed: Tools | None = None, peer_pid: int | None = None,
+        confirmed: Tools | None = None, launch: MemberLaunch | None = None, peer_pid: int | None = None,
         terminal_of: Callable[[tuple[int, ...]], str | None] | None = None,
     ) -> bool:
         """Store the choice and return whether it changed.
 
         *origin* and *peer_pid* are what the socket recorded, never request
-        parameters.  Turning the questions off needs *confirmed*, the answer of
-        ``member_tools`` the user was shown.  *terminal_of* maps the asking
-        processes to the name of the member terminal they run in.
+        parameters.  Turning the questions off needs what the user agreed to:
+        *confirmed*, the answer of ``member_tools``, and *launch*, the folder and
+        the start options.  *terminal_of* maps the asking processes to the name of
+        the member terminal they run in.
         """
 
         ipc_errors.require_local_operator(origin, "Only this computer can change whether a member asks.")
@@ -179,7 +220,11 @@ class MemberAskChoices:
             raise ValueError("a member name, its harness and a true or false choice are required")
         if not ask and (confirmed is None or not _confirmable(confirmed)):
             raise ValueError("turning the questions off needs tools that the user can confirm")
+        if not ask and launch is None:
+            raise ValueError("turning the questions off needs the folder and the start options the user agreed to")
         tools = None if ask else _encoded(confirmed)
+        place = None if ask else launch_permissions(harness, launch)
+        agreed = None if ask else json.dumps({**tools, **place}, sort_keys=True)
         agent = self._registry.require(actor)
         processes = _asking_processes(peer_pid)
         terminal = terminal_of(tuple(processes)) if terminal_of is not None and processes else None
@@ -187,7 +232,7 @@ class MemberAskChoices:
         with self._registry._lock, db:
             db.execute("BEGIN IMMEDIATE")
             db.execute(_TABLE)
-            wanted = (agent.entity_token, harness, _NO_ASK, tools)
+            wanted = (agent.entity_token, harness, _NO_ASK, agreed)
             before = None if ask else db.execute(
                 "SELECT entity_token, harness, choice, confirmed FROM agent_member_ask_choices "
                 "WHERE actor = ? AND member = ?", (agent.actor, member),
@@ -199,12 +244,13 @@ class MemberAskChoices:
             if not ask:
                 db.execute(
                     "INSERT INTO agent_member_ask_choices VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (agent.actor, agent.entity_token, member, harness, _NO_ASK, tools, self._registry.now_ms()),
+                    (agent.actor, agent.entity_token, member, harness, _NO_ASK, agreed, self._registry.now_ms()),
                 )
             if changed:
                 self._log("info", "agents", CHANGED_EVENT, agent=agent.actor, member=member,
                           ask=ask, tools=None if ask else confirmed.permissions,
-                          toolsDigest=None if ask else hashlib.sha256(tools.encode()).hexdigest(), cause=REQUESTED,
+                          toolsDigest=None if ask else _digest(tools), launchDigest=None if ask else _digest(place),
+                          permissionOptions=[] if ask else sorted(place["options"]), cause=REQUESTED,
                           askedByPids=processes, askedInTerminal=terminal)
         return changed
 
@@ -215,19 +261,31 @@ class MemberAskChoices:
         harness, None while that is unknown, which leaves its row alone.
         """
 
+        def cause(member: str, harness: str) -> str | None:
+            if member not in members:
+                return MEMBER_LEFT
+            return None if members[member] in (None, harness) else HARNESS_CHANGED
+
+        return self._delete(actor, cause)
+
+    def agent_reset(self, actor: str) -> tuple[str, ...]:
+        """Delete every choice of an Agent that is reset; return the names of its members."""
+
+        return self._delete(actor, lambda member, harness: AGENT_RESET)
+
+    def _delete(self, actor: str, cause_of: Callable[[str, str], str | None]) -> tuple[str, ...]:
+        """Delete and log every choice of *actor* that *cause_of* gives a cause for, all or none."""
+
         agent = self._registry.require(actor)
         db = self._registry._db
         with self._registry._lock:
             if not self._has_table():
                 return ()
-            stale = [
-                (member, HARNESS_CHANGED if member in members else MEMBER_LEFT)
-                for member, harness in db.execute(
-                    "SELECT member, harness FROM agent_member_ask_choices WHERE actor = ? ORDER BY member",
-                    (agent.actor,),
-                ).fetchall()
-                if member not in members or members[member] not in (None, harness)
-            ]
+            rows = db.execute(
+                "SELECT member, harness FROM agent_member_ask_choices WHERE actor = ? ORDER BY member",
+                (agent.actor,),
+            ).fetchall()
+            stale = [(member, cause) for member, harness in rows if (cause := cause_of(member, harness)) is not None]
             if not stale:
                 return ()
             with db:
@@ -236,13 +294,13 @@ class MemberAskChoices:
                     db.execute("DELETE FROM agent_member_ask_choices WHERE actor = ? AND member = ?",
                                (agent.actor, member))
                     self._log("info", "agents", CHANGED_EVENT, agent=agent.actor, member=member,
-                              ask=True, tools=None, toolsDigest=None, cause=cause,
-                              askedByPids=[], askedInTerminal=None)
+                              ask=True, tools=None, toolsDigest=None, launchDigest=None, permissionOptions=[],
+                              cause=cause, askedByPids=[], askedInTerminal=None)
         return tuple(member for member, _ in stale)
 
 
 __all__ = [
-    "ALL_TOOLS_NOW", "Asking", "CHANGED_EVENT", "DENY_REMOVED", "HARNESS_CHANGED", "MEMBER_LEFT",
-    "MemberAskChoices", "NOT_CHOSEN", "OTHER_HARNESS", "REQUESTED", "TOOLS_ADDED", "UNCONFIRMABLE",
-    "UNREADABLE_CHOICE",
+    "AGENT_RESET", "ALL_TOOLS_NOW", "Asking", "CHANGED_EVENT", "DENY_REMOVED", "FOLDER_CHANGED", "HARNESS_CHANGED",
+    "MEMBER_LEFT", "MemberAskChoices", "MemberLaunch", "NOT_CHOSEN", "OPTION_WIDER", "OTHER_HARNESS", "REQUESTED",
+    "TOOLS_ADDED", "UNCONFIRMABLE", "UNCONFIRMABLE_LAUNCH", "UNREADABLE_CHOICE",
 ]

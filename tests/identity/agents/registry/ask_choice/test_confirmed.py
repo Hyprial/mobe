@@ -1,5 +1,6 @@
 """The choice covers what the user confirmed, and a wider answer makes the member ask again."""
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -14,6 +15,7 @@ from mobe.core.domain.cells.kinds.agent.registry.ask_choice import (
     UNCONFIRMABLE,
     UNREADABLE_CHOICE,
     MemberAskChoices,
+    MemberLaunch,
 )
 from mobe.core.domain.cells.reconcile.policy import (
     REASON_TOOLS_CHANGED_LIST,
@@ -26,6 +28,8 @@ from mobe.core.domain.cells.reconcile.policy import (
 from mobe.core.runtime.harness.turn_delivery.channel.templates import load_worker_channel_template
 from mobe.identity import AgentRegistry
 from tests.daemon.cells.member_tools.test_member_tools import cell
+
+HERE = MemberLaunch(Path(__file__).parent)
 
 
 @pytest.fixture
@@ -51,11 +55,11 @@ UNSUPPORTED = MemberTools("no-ask-listed", ("Read",), (), REASON_TOOLS_RULES_UNS
 
 
 def confirm(store, tools):
-    return store.choices.set("alpha", "editor", "claude", ask=False, origin="ipc", confirmed=tools)
+    return store.choices.set("alpha", "editor", "claude", ask=False, origin="ipc", confirmed=tools, launch=HERE)
 
 
 def why(store, now, harness="claude"):
-    found = store.choices.asks("alpha", "editor", harness, now)
+    found = store.choices.asks("alpha", "editor", harness, now, HERE)
     assert bool(found) is found.asks is (found.reason is not None)
     return found.reason
 
@@ -182,7 +186,7 @@ def test_an_edited_cell_cannot_widen_what_the_user_confirmed(store):
 
 def test_rules_added_to_a_codex_member_make_it_ask(store):
     empty = member_tools(cell(), "w1", "codex")
-    store.choices.set("alpha", "editor", "codex", ask=False, origin="ipc", confirmed=empty)
+    store.choices.set("alpha", "editor", "codex", ask=False, origin="ipc", confirmed=empty, launch=HERE)
     assert why(store, empty, harness="codex") is None
     ruled = member_tools(cell({"allow": ["Read"]}), "w1", "codex")
     assert why(store, ruled, harness="codex") == UNCONFIRMABLE
