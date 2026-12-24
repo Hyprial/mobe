@@ -266,6 +266,32 @@ def test_stopped_member_is_confirmed_running_then_explicitly_stopped(app, lifecy
     assert not app.desired_state.load().harnesses
 
 
+@pytest.mark.parametrize("member", ["worker", "harness-2"])
+def test_an_ended_agy_member_starts_again_with_its_session(app, lifecycle_host, tmp_path, member):
+    from mobe.kernel import HarnessLaunchSpec
+    from tests.daemon.harnesses.actors.authority.support import _Process
+
+    attempts = []
+
+    def launch(spec):
+        attempts.append(spec)
+        process = _Process()
+        process.session_ref = spec.session_ref
+        return process
+
+    agent = app.agents.create("worker")
+    app.desired_state.upsert_harness(HarnessLaunchSpec(
+        "agy", agent.actor, False, cwd=str(tmp_path), member=member, command=("/worker/agy",),
+        session_ref="mobe-session", status="stopped"))
+    lifecycle_host(launch)
+    request = {"name": agent.actor, "member": member, "mode": "interactive"}
+    refused = _wire_af_unix(app, "agent.start", {**request, "sessionRef": "other"})
+    assert "not agy" in refused["error"]["message"], refused
+    started = _wire_af_unix(app, "agent.start", request)
+    assert started.get("result", {}).get("running") is True, started
+    assert [(spec.harness, spec.member, spec.session_ref) for spec in attempts] == [("agy", member, "mobe-session")]
+
+
 @pytest.mark.parametrize("selection", ["same", "changed", "reapproved", "explicit-args", "implicit", "implicit-alias"])
 @pytest.mark.parametrize("store_approval", [False, True])
 def test_stopped_pi_approval_is_bound_to_its_directory(

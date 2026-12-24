@@ -392,7 +392,7 @@ class _AgentDestroyMixin:
             ):
                 continue
             member = spec.member or spec.name
-            if deleting and not spec.headless and spec.harness in {"claude", "pi", "codex"}:
+            if deleting and not spec.headless and spec.harness in {"claude", "pi", "codex", "agy"}:
                 status = harness.read_harness(f"{spec.harness}:{member}") if harness is not None else None
                 if status is None or not status.running:
                     from mobe.core.app.terminals.members import member_supervisor

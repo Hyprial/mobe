@@ -769,7 +769,7 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
         live_spec: Any,
         policy_digest: str | None,
     ) -> str | None:
-        if not live_spec.headless and live_spec.harness in {"claude", "pi", "codex"}:
+        if not live_spec.headless and live_spec.harness in {"claude", "pi", "codex", "agy"}:
             from mobe.core.app.terminals.members import live_terminal_digest
 
             return live_terminal_digest(self._app, intent.agent_id, live_spec.member or live_spec.name,

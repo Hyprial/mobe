@@ -243,36 +243,22 @@ _DECLARATIONS: dict[tuple[str, bool], dict[Capability, CapabilitySupport]] = {
         ),
     },
     ("agy", False): {
-        Capability.INTERACTIVE_ATTACH: _unsupported(
-            "agy interactive TUI attach is deferred to phase 2 after cell-org I5-3"
+        Capability.INTERACTIVE_ATTACH: _native("launch_args"),
+        Capability.WAKE_PUSH: _unsupported("agy itself has no way to be told; the terminal host types the notice"),
+        Capability.PROACTIVE_SEND: _native("launch_args"),
+        Capability.SESSION_LIFECYCLE: _degraded(
+            "launch_args",
+            "a restart continues the conversation only when the member opened exactly one since its first start, "
+            "in the same folder; otherwise a new one starts and the start result says so",
         ),
-        Capability.WAKE_PUSH: _unsupported(
-            "agy interactive TUI attach is deferred to phase 2 after cell-org I5-3"
+        Capability.TOOL_INJECTION: _degraded(
+            "launch_args", "the mobe tools are registered in the member's own home; agy may ask before those that are not for messages",
         ),
-        Capability.PROACTIVE_SEND: _unsupported(
-            "agy interactive TUI attach is deferred to phase 2 after cell-org I5-3"
-        ),
-        Capability.SESSION_LIFECYCLE: _unsupported(
-            "agy interactive TUI attach is deferred to phase 2 after cell-org I5-3"
-        ),
-        Capability.TOOL_INJECTION: _unsupported(
-            "agy interactive TUI attach is deferred to phase 2 after cell-org I5-3"
-        ),
-        Capability.PLUGIN_INJECTION: _unsupported(
-            "agy interactive TUI attach is deferred to phase 2 after cell-org I5-3"
-        ),
-        Capability.TURN_CONTROL: _unsupported(
-            "agy interactive TUI attach is deferred to phase 2 after cell-org I5-3"
-        ),
-        Capability.EVENT_STREAM: _unsupported(
-            "agy interactive TUI attach is deferred to phase 2 after cell-org I5-3"
-        ),
-        Capability.MODEL_SELECT: _unsupported(
-            "agy interactive TUI attach is deferred to phase 2 after cell-org I5-3"
-        ),
-        Capability.PERMISSION_SET: _unsupported(
-            "agy interactive TUI attach is deferred to phase 2 after cell-org I5-3"
-        ),
+        Capability.PLUGIN_INJECTION: _unsupported("plugins are not passed to agy"),
+        Capability.TURN_CONTROL: _unsupported(),
+        Capability.EVENT_STREAM: _unsupported(),
+        Capability.MODEL_SELECT: _native("launch_args"),
+        Capability.PERMISSION_SET: _unsupported("agy decides with its own automatic approval mode"),
     },
 }
 

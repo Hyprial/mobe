@@ -28,9 +28,17 @@ class _ResumeSupportMixin:
         children: pi given an unknown ``--session-id`` warns and begins a
         fresh session under that very id, so the post-start id comparison in
         :meth:`_verify_started_resume` passes on a cold start.  For pi this
-        file check is the gate that holds.
+        file check is the gate that holds.  The session of an agy terminal
+        member is mobe's own name and has no transcript, so only the session
+        that this member already holds passes.
         """
 
+        if spec.harness == "agy" and not spec.headless and any(
+            (row.harness, row.name, row.member or row.name, row.session_ref)
+            == ("agy", spec.name, spec.member or spec.name, session_ref)
+            for row in self.desired_state.load().harnesses
+        ):
+            return
         if spec.model_binding is not None:
             from mobe.core.app.application.model_binding.admission import saved_session_model, select, refuse
             from mobe.core.runtime.agent.interface import LogicalConfiguration

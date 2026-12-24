@@ -82,7 +82,7 @@ def shelve_member_launch(app, row, token, *, launch_binding=None):
 
 
 def restore_member(app, state, row):
-    if row.headless or row.harness not in {"claude", "pi", "codex"}:
+    if row.headless or row.harness not in {"claude", "pi", "codex", "agy"}:
         return True
     agent = app.agents.get(row.name)
     token = launch_resource_token(state, row)
@@ -174,7 +174,7 @@ def _resolve_attach(app, params):
     member = params.get("member", agent.actor)
     state = app.desired_state.load()
     rows = [row for row in state.harnesses if row.name == agent.actor and (row.member or row.name) == member
-            and not row.headless and row.harness in {"claude", "pi", "codex"} and row.status == "running"]
+            and not row.headless and row.harness in {"claude", "pi", "codex", "agy"} and row.status == "running"]
     if not rows:
         return {"state": "ended"}, None
     if len(rows) != 1:
