@@ -1,19 +1,20 @@
-"""One restore round, run inline, for tests that call the daemon's restore steps."""
+"""One restore round, run inline, for tests that call the daemon's restore steps.
+
+A terminal Agent is restored only after the terminal host answered for it.  A
+rig with a stand-in launcher has no host; ``empty_terminal_host`` answers that
+no program of the Agent is left, which is what a reboot leaves behind.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from mobe.core.runtime.harness.runtime.ports import HarnessRestoreProjection
-
-
-def use_empty_terminal_host(app: Any) -> None:
-    """Let a terminal host answer that it has no terminal, so a restore starts every member it may."""
-
-    app._member_terminal_supervisor = SimpleNamespace(
-        member_snapshot=lambda _key: (), close_for_daemon_shutdown=lambda: None,
-    )
 
 
 class BatchRestore:
@@ -52,6 +53,14 @@ class BatchRestore:
     def restore_result(self, settlement_id: str) -> Any:
         del settlement_id
         return self._summary
+
+
+@contextmanager
+def empty_terminal_host() -> Iterator[None]:
+    host = SimpleNamespace(member_snapshot=lambda _key: (), member_roles_snapshot=lambda _keys: ())
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("mobe.core.app.terminals.members.member_supervisor", lambda _app: host)
+        yield
 
 
 def restore_harnesses(app: Any) -> None:

@@ -15,7 +15,7 @@ answers that it has no terminal, so the daemon decides to start each member.
 
 from __future__ import annotations
 
-from tests.support.restore_round import BatchRestore, restore_harnesses, use_empty_terminal_host
+from tests.support.restore_round import BatchRestore, empty_terminal_host, restore_harnesses
 from tests.support.agent_destroy import destroy_agent
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
@@ -354,10 +354,10 @@ def test_restore_withdraws_only_the_failed_members_own_route(
                 raise TimeoutError("not acknowledged")
 
             monkeypatch.setattr(app._routes, "drop", reject)
-        use_empty_terminal_host(app)
         supervisor = Failure()
         app._harnesses = supervisor
-        restore_harnesses(app)
+        with empty_terminal_host():
+            restore_harnesses(app)
         assert supervisor.attempts == 1
         if case in ("status-unavailable", "drop-refused"):
             assert "harness.recovery.completed" in events
