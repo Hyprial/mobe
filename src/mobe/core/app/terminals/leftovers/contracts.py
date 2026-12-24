@@ -12,7 +12,9 @@
 # - keep time back for the second look;
 # - end processes that were started while the others were being ended;
 # - forget finished launches, and store the birth identity so that a check is
-#   still possible after a daemon restart.
+#   still possible after a daemon restart;
+# - refuse a marker made of the pid alone: the kernel's CPU sample falls back to
+#   "pid:<pid>", which is not a birth identity.
 """Values and the mechanism port for processes a finished terminal left behind."""
 
 from __future__ import annotations

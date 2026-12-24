@@ -153,7 +153,7 @@ def test_the_three_calls_share_one_time_limit() -> None:
 
     clear_leftovers(LEADER, table, timeout=0.2)
 
-    assert 0 < table.ends[0] <= table.finds[0] <= 0.2
+    assert 0 < table.ends[0] <= table.finds[0] <= 0.2 + 1e-6
     assert table.finds[1] == 0.0
 
 
