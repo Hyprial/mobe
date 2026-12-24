@@ -464,7 +464,7 @@ function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
 
 function startupFailureText(failure: { code?: unknown; message?: unknown }, harness: unknown): string {
   if (failure.code === 'HARNESS_BINARY_MISSING') {
-    return missingProgramText(String(failure.message ?? '').split(' ')[0] || harness);
+    return missingProgramText(/^(\S+) was not found\.$/.exec(String(failure.message ?? ''))?.[1] ?? harness);
   }
   if (failure.code === 'INTERACTIVE_KEY_CONNECTION_UNSUPPORTED') return TERMINAL_KEY_TEXT;
   if (failure.code === 'INTERACTIVE_PROVIDER_UNSUPPORTED') return TERMINAL_PROVIDER_TEXT;
