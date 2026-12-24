@@ -250,11 +250,8 @@ class _AdapterAdminMixin:
     def adapter_routes_send(self, params, *, trusted_message_origin=None) -> Any:
         from uuid import uuid4
 
-        from mobe.core.edge.adapters.transport.network.route_delivery import (
-            RouteDeliveryError, parse_route_resources,
-        )
-        from mobe.core.edge.adapters.transport.network.route_push import (
-            PushFailure, push_to_adapter_route, push_to_route_name,
+        from mobe.core.edge.adapters.transport.network.interface import (
+            PushFailure, RouteDeliveryError, parse_route_resources, push_to_adapter_route, push_to_route_name,
         )
 
         route = _required_string(params.get("route"), "route")
@@ -268,13 +265,9 @@ class _AdapterAdminMixin:
         else:
             sender = caller.subject
         raw_message = params.get("message")
-        if raw_message is not None and (
-            not isinstance(raw_message, str) or not raw_message.strip()
-        ):
-            raise DaemonRequestError(
-                ipc_errors.INVALID_ARGUMENT, "message must be a non-empty string"
-            )
-        text: str | None = raw_message
+        text = _required_string(raw_message, "message") if raw_message is not None else None
+        if text is not None:
+            _required_string(text.strip(), "message")
         raw_resources = params.get("resourcePaths")
         if text is None and not (isinstance(raw_resources, list) and raw_resources):
             raise DaemonRequestError(

@@ -27,7 +27,7 @@ from mobe.core.runtime.ports.platform_messaging import (
 )
 from mobe.kernel import ipc_errors, listen_local_ipc
 from tests.daemon.conversations.bypass.bypass_support import boot
-from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon as golden_daemon
+from tests.support.golden.app import ADAPTER, OWNER_USER, golden_daemon as golden_daemon
 
 
 def _serve_once(

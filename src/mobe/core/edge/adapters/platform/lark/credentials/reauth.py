@@ -57,6 +57,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from mobe.error import codes
+from mobe.error.domain import DaemonRestartRequiredError
 
 STATE_FILENAME = "lark-reauth.json"
 ENV_NOTIFY_ROUTE = "MOBE_LARK_REAUTH_NOTIFY_ROUTE"
@@ -540,10 +541,6 @@ def _resolve_config(
 
 RETIRED_NOTIFY_ROUTE = "notify-route-retired"
 DAEMON_RESTART_REQUIRED = "daemon-restart-required"
-
-
-class DaemonRestartRequiredError(RuntimeError):
-    """The running daemon is older than the CLI and refused the new notice schema."""
 
 
 def _is_retired_route(route: str | None) -> bool:

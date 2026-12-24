@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from mobe.cli.output import warn
+from mobe.error.domain import DaemonRestartRequiredError
 
 from mobe.cli.commands.common.services import get_services
 
@@ -83,9 +84,7 @@ def _lark_auth_send(sender: str, route: str, text: str) -> None:
         )
     except Exception as error:
         if _is_stale_route_send_daemon(error):
-            from mobe.daemon import credentials_reauth as reauth
-
-            raise reauth.DaemonRestartRequiredError(str(error)) from error
+            raise DaemonRestartRequiredError(str(error)) from error
         raise
 
 

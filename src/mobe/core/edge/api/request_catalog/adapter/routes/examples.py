@@ -33,7 +33,7 @@ EXAMPLES = tuple(MethodExampleSet(method=spec.name, cases=(
                       params={"route": "missing", "message": "hello", "from": "user:demo", "onBehalfOf": "agent:demo:node:worker"},
                       error=MethodExampleError("ROUTE_NOT_FOUND", "no configured adapter has this route")),
         MethodExample(name="operation-unsupported", kind="domain-error", description="platform declares attachments unsupported",
-                      params={"route": "main", "from": "user:demo", "resourcePaths": [{"path": "/tmp/report.pdf", "kind": "file"}]},
+                      params={"route": "main", "from": "user:demo", "resourcePaths": [{"path": "report.pdf", "kind": "file"}]},
                       error=MethodExampleError(
                           ipc_errors.ADAPTER_OPERATION_FAILED,
                           "platform does not support attachments",
