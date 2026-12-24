@@ -106,6 +106,10 @@ from mobe.core.app.application.actors.harness_args import _HarnessArgsLifecycleM
 #: longer wait would delay every successful start, while this window keeps a
 #: visible refusal from being reported as success.
 START_FAILURE_OBSERVATION_SECONDS = 1.0
+_START_HANGS = (
+    "It hangs before any program is known, and stopping cannot end that. "
+    "Only this Agent is affected. To start it again, restart the daemon: `mobe daemon restart`."
+)
 
 
 def _visible_start_failure(
@@ -382,8 +386,9 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             )
             raise DaemonRequestError(
                 ipc_errors.LIFECYCLE_OPERATION_UNSETTLED,
-                f"Not started yet: the start of {operation.target.harness.name} has not answered. Nothing else is started "
-                f"meanwhile. Check again later, or stop it with `mobe agent stop {operation.target.harness.name}`."
+                f"Not started yet: the start of {operation.target.harness.name} is slow. "
+                + (f"You can stop it and try again: `mobe agent stop {operation.target.harness.name}`."
+                   if self._start_programs_known(operation.target.harness.name) else _START_HANGS)
                 if operation.kind in (LifecycleKind.CREATE, LifecycleKind.RESUME)
                 else f"lifecycle operation did not settle: {operation_id}",
             ) from error
@@ -866,6 +871,10 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             time.sleep(0.05)
         return False
 
+    def _start_programs_known(self, name: str) -> bool:
+        known = getattr(getattr(self._harnesses, "actor", None), "start_program_known", None)
+        return known is not None and known(name)
+
     def lifecycle_down(self, params, *, keep_intent: bool = False) -> Any:
         """Stop what ``params`` names: what is saved as running, and what is starting.
 
@@ -960,13 +969,11 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             pending = tuple(dict.fromkeys((*pending, *left)))
         if pending:
             left_by_start = getattr(getattr(self._harnesses, "actor", None), "left_by_start", lambda _key: None)
-            ways = [way for key in pending if (way := left_by_start(key))]
+            ways = [left_by_start(key) or ("Its program is being stopped; check again later."
+                                           if self._start_programs_known(key.partition(":")[2])
+                                           else f"{_START_HANGS} A program that still appears is stopped.") for key in pending]
             raise DaemonRequestError(
                 ipc_errors.HARNESS_LIFECYCLE_IN_PROGRESS,
-                f"Not stopped yet: {', '.join(pending)}. {' '.join(ways)}" if len(ways) == len(pending) else
-                f"Not stopped yet: {', '.join(pending)}. Its last start is still ending and is "
-                "normally stopped once it answers. Check again later, and stop it again if "
-                "it still runs. Wait before starting it: a start is refused until then. "
-                "If the start never ends, restart the daemon.",
+                f"Not stopped yet: {', '.join(pending)}. {' '.join(dict.fromkeys(ways))}",
             )
         return {"ok": True, "removed": removed}

@@ -784,11 +784,12 @@ class _ProcessEventsBehavior:
             if correlation.startswith(f"{request.correlation_id}:io:"):
                 timer.cancel()
                 self._lifecycle_retry_timers.pop(correlation)
-        for _correlation, (attempt, harness_id, generation) in tuple(
+        for correlation, (attempt, harness_id, generation) in tuple(
             self._lifecycle_ensure_io.items()
         ):
             if attempt == attempt_token:
                 self._cancel_start_timer(harness_id, generation)
+                self._io.end_start(correlation)
         if not any(
             pending[0] == attempt_token
             for pending in self._lifecycle_ensure_failure_stops.values()
