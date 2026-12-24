@@ -5,6 +5,21 @@ Agent the registry does not hold. A document can arrive after the cleanup of the
 same pass looked, so that reader asks here for every document and never relies on
 what the cleanup saw. Until the record list has been read, nothing is known and
 nothing is adopted. A record that could not be checked holds back its own Agent only.
+
+Every record lives thirty days from the time stored in it, read with the clock that
+wrote it; the record itself says when that is over, and the registry asks it again
+inside the deleting transaction. After that a retired document is withdrawn like any other. A pass that finds
+nothing left of the Agent deletes the local cell and then the record: no pending
+withdrawal anywhere, every listed space read, no document of this device in them, and
+no remembered copy in a space that is not listed now. A withdrawal and the deletion
+never share a pass. A local cell that names another device is a living Agent there
+and stays; only the record goes. A time that is missing, zero or ahead of the clock
+never expires.
+
+The two last steps never wait for the registry. The check before the local cell goes
+runs under the runtime lock, so it only asks a registry lock that is free; the deletion
+of the record does the same. A busy registry is no error and no warning: the cell or
+the record stays and the next pass comes back.
 """
 
 from __future__ import annotations
@@ -35,6 +50,7 @@ class Retirement:
         self._compact: dict[tuple[str, str], tuple[str, str, str]] = {}
         self._other: dict[tuple[str, str], tuple[str, str, str]] = {}
         self._current: dict[str, object] | None = None
+        self._due: set[str] = set()
 
     def adoptable(self, cid: str, found) -> bool:
         """Whether a reader that does not hold this Agent may take the document."""
@@ -53,6 +69,7 @@ class Retirement:
         previous, self._compact = self._compact, {}
         other, self._other = self._other, {}
         self._current = None
+        self._due = set()
         failed = set()
 
         def warn(cid, sid, error):
@@ -94,6 +111,11 @@ class Retirement:
                 (cid, sid): (aid, node, version, path)
                 for cid, sid, aid, node, version, path in self.rt._cache.withdrawals()
             }
+            now = getattr(self.registry, "cleanup_now_ms", None)
+            if callable(now):
+                at = now()
+                self._due = {cid for cid, record in valid.items() if record.expired(at)}
+            unfinished = {cid for cid, _ in pending}
             for space in targets:
                 sid = space.space_id
                 try:
@@ -108,6 +130,7 @@ class Retirement:
                     )
                 except Exception as error:
                     self.copies.deferred.update((cid, sid) for cid in valid)
+                    unfinished.update(valid)
                     warn("", sid, error)
                     continue
                 for cid in todo:
@@ -128,12 +151,22 @@ class Retirement:
                                     found.version,
                                 )
                             documents = ()
+                        if documents:
+                            unfinished.add(cid)
                         self._space(
                             record, cid, space, documents, blanks, pending.get(key)
                         )
                     except Exception as error:
                         self.copies.deferred.add(key)
+                        unfinished.add(cid)
                         warn(*key, error)
+            listed = {space.space_id for space in targets}
+            for cid in sorted(self._due - unfinished):
+                try:
+                    if self.rt._cache.copies(cid).keys() <= listed:
+                        self._finish(valid[cid], cid)
+                except Exception as error:
+                    warn(cid, "", error)
         except Exception as error:
             warn("", "", error)
         finally:
@@ -168,6 +201,7 @@ class Retirement:
                     self._other[key] = stamp
                 elif (
                     record.reason == "destroyed"
+                    and cid not in self._due
                     and previous.get(key) == stamp
                     and self.copies.publication._excluded(record.agent_id, sid, False)
                     is False
@@ -217,7 +251,12 @@ class Retirement:
             ):
                 raise StorageError("cleanup-mismatch")
         for found in documents:
-            if record.reason == "destroyed" and not excluded and not found.old_layout:
+            if (
+                record.reason == "destroyed"
+                and cid not in self._due
+                and not excluded
+                and not found.old_layout
+            ):
                 self._retire(space, found, record, confirm)
             else:
                 path = cell_path(
@@ -249,6 +288,25 @@ class Retirement:
         if cache.copies(cid).get(sid, (node,))[0] == node:
             cache.drop_copy(cid, sid)
             self.copies.written.pop((cid, sid), None)
+
+    def _finish(self, record, cid: str) -> None:
+        """Cell before record: a retired cell without its record has no reason to stay quiet."""
+        rt = self.rt
+        with rt._lock:
+            current = self.registry.cleanup_current(record, wait=False)
+            if current is None:
+                return
+            if not current:
+                raise StorageError("cleanup-mismatch")
+            local = rt._cells.get(cid)
+            if local is not None and local.param("agent.device") == record.machine:
+                rt._cache.drop_cell(cid)
+                del rt._cells[cid]
+                rt._dirty.discard(cid)
+                for key in [k for k in self.copies.written if k[0] == cid]:
+                    del self.copies.written[key]
+                rt._publish(cid)
+        self.registry.forget_cleanup(record)
 
     def _retire(self, space: SpaceRef, found: RemoteCopy, record, confirm) -> None:
         """Remember the written version only with the last check, under the lock. If the
