@@ -7,6 +7,7 @@
  * - Problems are collected and asserted together, so a run on the old code reports the overlap itself. A view that
  *   stops half way is one more problem and does not hide the others.
  * - A phone keyboard is imitated by a shorter window. Real keyboards are not covered here.
+ * - A notice in the narrow column beside a panel must not be squeezed to one character per line; its height shows that.
  * - MOBE_NOTICE_SHOTS names a folder that receives screenshots.
  */
 import assert from 'node:assert/strict';
@@ -87,6 +88,8 @@ test('notices that stay never cover the composer, a panel or a dialog', { timeou
         }
         if (phone && data.dock.bottom - data.dock.top > data.view.height / 4 + 1) problems.push({ label, dock: data.dock });
         const { newest, dock } = data;
+        const tall = data.toasts.find(toast => toast.bottom - toast.top > 120);
+        if (tall) problems.push({ label, squeezed: tall });
         if (newest && (newest.top < dock.top - 0.5 || newest.bottom > dock.bottom + 0.5)) problems.push({ label, newestCut: newest, dock });
         if (shots) await page.screenshot({ path: `${shots}/${name}-${where}.png` });
         return data;
