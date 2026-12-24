@@ -77,7 +77,7 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		if err != nil {
 			return nil, err
 		}
-		return bounded(createResult{Invite: inv})
+		return bounded(createResult{Invite: m.currentInvite(inv)})
 	case "invite-decisions":
 		var p DecisionsParams
 		json.Unmarshal(r.Params, &p)
@@ -180,10 +180,11 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 	if exchangeOp(r.Op) {
 		var p RedeemParams
 		json.Unmarshal(r.Params, &p)
-		if p.Invite.Authority != pin {
+		if !sameAuthority(p.Invite.Authority, pin) {
 			m.mu.Unlock()
 			return nil, fail("AUTHORITY_PIN_MISMATCH")
 		}
+		pin = p.Invite.Authority
 		if p.Invite.Version != 3 {
 			m.mu.Unlock()
 			return nil, fail("INVITE_VERSION_UNSUPPORTED")
@@ -832,6 +833,7 @@ func (m *DecisionStore) redeem(conn net.Conn, r Request, peer string, server key
 	}
 	s := *r.Sender
 	m.mu.Lock()
+	p.Invite = m.recordedLocked(p.Invite)
 	issued, err := m.admissionLocked(p, s, peer)
 	m.mu.Unlock()
 	if err != nil {
@@ -962,7 +964,7 @@ func (m *DecisionStore) Create(p CreateParams) (InviteV3, error) {
 	if err != nil {
 		return InviteV3{}, err
 	}
-	inv := InviteV3{3, p.TailnetID, tn.Authority, record.InviteID, record.Token, record.ExpiresAtMs}
+	inv := InviteV3{3, p.TailnetID, tn.Authority, record.InviteID, record.Token, record.ExpiresAtMs, false}
 	if err := m.commitInvitationLocked(next, r, createResult{Invite: inv}); err != nil {
 		return InviteV3{}, err
 	}

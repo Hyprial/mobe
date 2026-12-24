@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/addressbook"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/outbound"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/redeemproof"
 	"tailscale.com/types/key"
@@ -50,7 +51,7 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) {
 	if err != nil {
 		return
 	}
-	if m.roster.Serve(conn, frame, peer, deadline) {
+	if m.addresses.Serve(conn, frame, peer, deadline) || m.roster.Serve(conn, frame, peer, deadline) {
 		return
 	}
 	r, err := Parse(frame, true)
@@ -372,6 +373,46 @@ func (m *Manager) publishDMRoster(ctx context.Context, r Request, peer string) (
 	return result, err
 }
 
+func sameAuthority(a, b Authority) bool {
+	if addressbook.Enabled() {
+		b.Address = a.Address
+	}
+	return a == b
+}
+
+func (m *Manager) current(a Authority) Authority {
+	if addressbook.Enabled() && isAuthority(a, m.self) && m.self.Address != "" {
+		a.Address = m.self.Address
+	}
+	return a
+}
+
+func (m *Manager) currentInvite(inv InviteV3) InviteV3 {
+	now := m.current(inv.Authority)
+	inv.Authority, inv.AddressChanged = now, now != inv.Authority
+	return inv
+}
+
+func (m *DecisionStore) recordedLocked(inv InviteV3) InviteV3 {
+	if tn := m.store.Tailnets[inv.TailnetID]; tn != nil && sameAuthority(inv.Authority, tn.Authority) {
+		inv.Authority, inv.AddressChanged = tn.Authority, false
+	}
+	return inv
+}
+
+func (m *Manager) openAddresses(connect Dial) {
+	m.addresses = addressbook.Open(m.path+".addresses", rosterHost{m}, m.self.Address, func(a, server string) bool { return address(a, server, false) })
+	if m.addresses == nil || connect == nil {
+		return
+	}
+	m.dial = func(ctx context.Context, a Authority) (net.Conn, error) {
+		return m.addresses.Try(ctx, a.ServerPublic, a.Address, func(ctx context.Context, address string) (net.Conn, error) {
+			a.Address = address
+			return connect(ctx, a)
+		})
+	}
+}
+
 func (m *Manager) ExchangeRedemption(ctx context.Context, pin Authority, r Request) (json.RawMessage, error) {
 	var p RedeemParams
 	if r.Op != "invite-redeem" || decodeParams(r.Params, &p) != nil || !validInviteV3(p.Invite) {
@@ -588,6 +629,7 @@ func (m *Manager) Run(ctx context.Context) {
 		case <-m.rosterWake:
 		case <-ticker.C:
 			m.Expire()
+			m.addresses.Step(ctx, exchange.Go)
 		}
 		if running && !periodic && m.hasPendingRosters() {
 			select {
@@ -941,7 +983,7 @@ func (m *Manager) fetchRoster(ctx context.Context, pins []Authority, r Request, 
 		stop()
 		if err == nil {
 			var snapshot Roster
-			if Decode(data, &snapshot) != nil || snapshot.Authority != pin || snapshot.TailnetID != id {
+			if Decode(data, &snapshot) != nil || !sameAuthority(snapshot.Authority, pin) || snapshot.TailnetID != id {
 				return nil, fail("AUTHORITY_PIN_MISMATCH")
 			}
 			return data, nil

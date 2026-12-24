@@ -1,0 +1,186 @@
+// The way of an address from the device that moved to the devices that have to know it.
+package addresstest
+
+import (
+	"bytes"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
+)
+
+func TestMembersLearnANewAddressOfTheManagingDevice(t *testing.T) {
+	t.Parallel()
+	n, d := network(t, "a", "b", "c")
+	a, b, c := d[0], d[1], d[2]
+	recorded := a.address
+	n.move(a, 2)
+	for _, m := range []*device{b, c} {
+		n.eventually(m.id+" learns the address", n.knows(m, a))
+		if err := n.fetch(m); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(n.bytes(m, ".addresses"), "null") {
+			t.Fatal("an empty list became null")
+		}
+	}
+	n.eventually("all confirmed", n.settled(a))
+	for _, m := range d {
+		if n.recorded(m) != recorded {
+			t.Fatalf("%s changed the recorded address", m.id)
+		}
+	}
+	since := n.mark()
+	n.down(b)
+	n.up(b)
+	n.eventually("b connects after a restart", func() bool { return n.fetch(b) == nil })
+	if first := n.toward(b, a, since)[0]; first.address != a.address || !first.reached {
+		t.Fatal("a restart lost the learned address")
+	}
+}
+
+func TestAnAddressTravelsBetweenMembersAndToTheManagingDevice(t *testing.T) {
+	t.Parallel()
+	n, d := network(t, "a", "b", "c")
+	n.move(d[1], 2)
+	n.eventually("a learns", n.knows(d[0], d[1]))
+	n.eventually("c learns", n.knows(d[2], d[1]))
+	n.eventually("all confirmed", n.settled(d[1]))
+}
+
+func TestAMemberThatWasOfflineLearnsTheAddressLater(t *testing.T) {
+	t.Parallel()
+	n, d := network(t, "a", "b", "c")
+	a, b := d[0], d[1]
+	n.down(b)
+	n.move(a, 2)
+	n.eventually("only b is left", func() bool { return slices.Equal(n.file(a).Pending, []string{b.serverPublic()}) })
+	n.down(a)
+	n.up(a)
+	if !slices.Equal(n.file(a).Pending, []string{b.serverPublic()}) {
+		t.Fatal("a restart lost the open notice")
+	}
+	n.up(b)
+	n.eventually("b learns", n.knows(b, a))
+	n.eventually("b connects", func() bool { return n.fetch(b) == nil })
+	n.eventually("all confirmed", n.settled(a))
+}
+
+func TestANoticeWithoutConfirmationIsSentAgain(t *testing.T) {
+	t.Parallel()
+	n, d := network(t, "a", "b")
+	a, b := d[0], d[1]
+	cut := 0
+	n.set(func() {
+		n.saved = func(from *device, line []byte) bool {
+			if cut == 0 && bytes.Contains(line, []byte(`"event":"address-saved"`)) {
+				cut++
+				return false
+			}
+			return true
+		}
+	})
+	n.move(a, 2)
+	n.eventually("b learns", n.knows(b, a))
+	number := n.learned(b, a).Number
+	if slices.Equal(n.file(a).Pending, []string{}) {
+		t.Fatal("the notice went away without a confirmation")
+	}
+	n.eventually("confirmed at the second try", n.settled(a))
+	if n.learned(b, a).Number != number {
+		t.Fatal("the repeated notice has another number")
+	}
+}
+
+func TestAReturnToTheRecordedAddressIsAChange(t *testing.T) {
+	t.Parallel()
+	n, d := network(t, "a", "b")
+	a, b := d[0], d[1]
+	recorded := a.address
+	n.move(a, 2)
+	n.eventually("b learns the second address", n.knows(b, a))
+	n.eventually("confirmed", n.settled(a))
+	before := n.learned(b, a).Number
+	n.move(a, 1)
+	if a.address != recorded {
+		t.Fatal("the test did not return to the first address")
+	}
+	n.eventually("b learns the first address again", n.knows(b, a))
+	if n.learned(b, a).Number <= before {
+		t.Fatal("the number did not grow")
+	}
+	since := n.mark()
+	if err := n.fetch(b); err != nil {
+		t.Fatal(err)
+	}
+	if got := n.toward(b, a, since); got[0].address != recorded || !got[0].reached {
+		t.Fatal("b still tries the address in between first")
+	}
+	if strings.Contains(string(n.invite(a, "back")), "addressChanged") {
+		t.Fatal("an invitation is marked although the recorded address is right")
+	}
+}
+
+func TestAMemberAwayDuringTwoMovesLearnsTheLastAddress(t *testing.T) {
+	t.Parallel()
+	n, d := network(t, "a", "b")
+	a, b := d[0], d[1]
+	n.down(b)
+	n.move(a, 2)
+	between := a.address
+	n.move(a, 3)
+	n.up(b)
+	n.eventually("b learns", n.knows(b, a))
+	n.eventually("b connects", func() bool { return n.fetch(b) == nil })
+	if slices.ContainsFunc(n.attempts(b, 0), func(x attempt) bool { return x.address == between }) {
+		t.Fatal("b heard of the address in between")
+	}
+}
+
+func TestADeviceThatMovedBeforeTheFileExistedTellsEverybody(t *testing.T) {
+	t.Parallel()
+	n := newMesh(t)
+	a, b := n.device("a"), n.device("b")
+	recorded := a.pin()
+	n.set(func() { a.address = a.at(2) })
+	n.open(a)
+	n.open(b)
+	n.join(a, recorded, a.member(), b.member())
+	n.join(b, recorded)
+	n.down(a)
+	n.forgetFile(a)
+	n.up(a)
+	n.run(b)
+	n.eventually("b learns", n.knows(b, a))
+}
+
+func TestAPeerThatDoesNotKnowTheNoticeStaysOpen(t *testing.T) {
+	t.Parallel()
+	n, d := network(t, "a", "b")
+	a, b := d[0], d[1]
+	n.set(func() { b.old = true })
+	n.move(a, 2)
+	n.eventually("a asked b", func() bool { return n.asked(a, b) == 1 })
+	if !slices.Equal(n.file(a).Pending, []string{b.serverPublic()}) {
+		t.Fatal("a peer without the notice counts as told")
+	}
+	if len(n.file(b).Learned) != 0 {
+		t.Fatal("b learned something")
+	}
+}
+
+func TestSeveralManagingDevices(t *testing.T) {
+	t.Parallel()
+	n, d := network(t, "a", "b", "c")
+	a, b, c := d[0], d[1], d[2]
+	set := membership.AuthoritySetParams{TailnetID: org, DeviceIDs: []string{"a", "b"}}
+	for _, m := range d {
+		n.eventually(m.id+" has two managing devices", func() bool { _, err := n.call(m, "authority-set", set); return err == nil })
+	}
+	n.move(b, 2)
+	n.eventually("c learns about b", n.knows(c, b))
+	n.eventually("a learns about b", n.knows(a, b))
+	n.down(a)
+	n.eventually("c reads the roster from b", func() bool { return n.fetch(c) == nil })
+}

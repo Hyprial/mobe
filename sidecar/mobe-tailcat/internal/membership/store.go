@@ -80,6 +80,7 @@ func Open(path string, self Sender, derive Derive, dial Dial) (*Manager, error) 
 	}
 	m.roster = rosterexchange.Open(path+".signed-roster", rosterHost{m})
 	_ = m.roster.Clean(func(org string) bool { return m.store.Tailnets[org] != nil })
+	m.openAddresses(dial)
 	m.keyFile, m.keyFileErr = signingkeys.Load(path+".signing-keys", decodeStore)
 	return m, nil
 }
@@ -478,7 +479,8 @@ func (m *Manager) applyRosterLocked(r Roster, start time.Time) error {
 	if old == nil {
 		return fail("MEMBERSHIP_NOT_INITIALIZED")
 	}
-	if !slices.Contains(old.pins(), r.Authority) {
+	pin := slices.IndexFunc(old.pins(), func(p Authority) bool { return sameAuthority(p, r.Authority) })
+	if pin < 0 {
 		return fail("AUTHORITY_PIN_MISMATCH")
 	}
 	if r.Revision < old.Revision {
@@ -491,7 +493,7 @@ func (m *Manager) applyRosterLocked(r Roster, start time.Time) error {
 	tn := next.Tailnets[r.TailnetID]
 	tn.Revision = r.Revision
 	if !isAuthority(old.Authority, m.self) {
-		tn.Authority = r.Authority
+		tn.Authority = old.pins()[pin]
 	}
 	tn.Members = map[string]Member{}
 	for _, row := range r.Members {
@@ -713,7 +715,7 @@ func (m *Manager) allowReplica(p replicaAllow) (json.RawMessage, error) {
 		return nil, fail("OPERATION_CONFLICT")
 	}
 	m.setSyncLink(p.TailnetID, &replicaLink{owner: p.Owner, peer: p.Peer})
-	return bounded(tn.Authority)
+	return bounded(m.current(tn.Authority))
 }
 
 func (m *Manager) acceptReplica(r Request, peer string) (json.RawMessage, error) {
@@ -862,7 +864,7 @@ func (m *Manager) fillAuthorityGap(dest *Tailnet, ids []string) error {
 }
 
 func (m *Manager) stageAuthorityRows(id string, gap *authorityGap, pin Authority, snapshot Roster) {
-	if snapshot.TailnetID != id || snapshot.Authority != pin || snapshot.Closed || snapshot.Revision == 0 || len(snapshot.Members) > 1024 {
+	if snapshot.TailnetID != id || !sameAuthority(snapshot.Authority, pin) || snapshot.Closed || snapshot.Revision == 0 || len(snapshot.Members) > 1024 {
 		return
 	}
 	m.mu.Lock()

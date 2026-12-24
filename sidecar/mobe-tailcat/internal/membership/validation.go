@@ -15,10 +15,12 @@ import (
 	"io"
 	"net"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/addressbook"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rosterexchange"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/signingkeys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/redeemproof"
@@ -234,6 +236,36 @@ func (h rosterHost) Dial(ctx context.Context, org rosterexchange.Org, peer roste
 	return h.dial(ctx, Authority{peer.Owner, peer.Device, peer.MasterPublic, peer.ServerPublic, peer.Address, org.Port})
 }
 
+func (h rosterHost) Peers() []addressbook.Peer {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := []addressbook.Peer{}
+	for id, tn := range h.store.Tailnets {
+		own, recorded := tn.Members[h.self.DeviceID].Address, tn.Authority.Address
+		manages := isAuthority(tn.Authority, h.self)
+		if !manages {
+			recorded = own
+		}
+		for _, row := range tn.Members {
+			if !tn.Closed && row.State == "active" && row.DeviceID != h.self.DeviceID {
+				out = append(out, addressbook.Peer{Org: id, Missed: recorded != h.self.Address, Ready: !manages || own == h.self.Address,
+					Member: rosterexchange.Member{Owner: row.Owner, Device: row.DeviceID, MasterPublic: row.MasterPublic, ServerPublic: row.ServerPublic, Address: row.Address}})
+			}
+		}
+	}
+	return out
+}
+
+func (h rosterHost) Moved(server string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for id, tn := range h.store.Tailnets {
+		if !tn.Closed && !isAuthority(tn.Authority, h.self) && slices.ContainsFunc(tn.pins(), func(p Authority) bool { return p.ServerPublic == server }) {
+			h.queueRosterLocked(id, pendingRoster{tn.Authority, tn.Revision + 1})
+		}
+	}
+}
+
 func (h rosterHost) Unknown(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -400,7 +432,7 @@ func verifyRedemption(frame []byte, requestID string, server key.NodePrivate, de
 func validRedemptionRoster(data json.RawMessage, p RedeemParams, s Sender) bool {
 	var out Roster
 	if decodeParams(data, &out) != nil || out.DeviceID != s.DeviceID || out.TailnetID != p.Invite.TailnetID ||
-		out.Authority != p.Invite.Authority || out.Closed || out.Revision == 0 || out.Revision > MaxNumber {
+		!sameAuthority(out.Authority, p.Invite.Authority) || out.Closed || out.Revision == 0 || out.Revision > MaxNumber {
 		return false
 	}
 	server := out.Authority.ServerPublic

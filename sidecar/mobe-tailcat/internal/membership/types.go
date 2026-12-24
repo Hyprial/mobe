@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/addressbook"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rosterexchange"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/signingkeys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/outbound"
@@ -203,7 +204,19 @@ type InviteV3 struct {
 	InviteID    string    `json:"inviteId"`
 	Token       string    `json:"token"`
 	ExpiresAtMs int64     `json:"expiresAtMs"`
+
+	AddressChanged addressChanged `json:"addressChanged,omitempty"`
 }
+
+type addressChanged bool
+
+func (c *addressChanged) UnmarshalJSON(data []byte) error {
+	if *c = string(data) == "true"; !bool(*c) || !addressbook.Enabled() {
+		return fail("BAD_REQUEST")
+	}
+	return nil
+}
+
 type Tailnet = storedTailnet[InvitationRecord]
 
 type storedTailnet[I any] struct {
@@ -455,6 +468,7 @@ type Manager struct {
 	refreshMu            sync.Mutex
 	pendingRosters       map[string]pendingRoster
 	roster               *rosterexchange.Exchange
+	addresses            *addressbook.Book
 	rosterWake           chan struct{}
 	retries              map[string]rosterRetry
 	rosterApplied        chan struct{}
@@ -644,6 +658,7 @@ func (m *DecisionStore) checkInvite(conn net.Conn, r Request, peer string, serve
 	}
 	s := *r.Sender
 	m.mu.Lock()
+	p.Invite = m.recordedLocked(p.Invite)
 	issued, err := m.checkLocked(p, s, peer)
 	m.mu.Unlock()
 	if err != nil {
